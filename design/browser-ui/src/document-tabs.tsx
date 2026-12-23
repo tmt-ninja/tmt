@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { Check, ChevronDown, FileText, Layers, LoaderCircle, UsersRound, X } from 'lucide-react';
 import { BrowserAvatar } from './avatar.js';
 import { browserUiClasses } from './static.js';
@@ -10,6 +10,7 @@ const c = {
   tab: 'tmt-ui-document-tab',
   tabTitle: 'tmt-ui-document-tab-title',
   tabClose: 'tmt-ui-document-tab-close',
+  tabMark: 'tmt-ui-document-tab-mark',
   tabSync: 'tmt-ui-document-tab-sync',
   tabIcon: 'tmt-ui-document-tab-icon',
   more: 'tmt-ui-document-tabs-more',
@@ -50,9 +51,8 @@ const ENGLISH: BrowserDocumentTabsWords = {
   needsYou: 'needs you',
 };
 
-/** What a tab's width depends on. */
-const measureKey = (tab: BrowserDocumentTab) =>
-  [tab.id, tab.title, tab.kind, tab.attention, tab.syncing].join('\n');
+const onButton = (event: { target: EventTarget }) =>
+  (event.target as Element).closest('button') !== null;
 
 /** A tab's mark: the agent's avatar, or a team or page icon. */
 function TabIcon({ tab }: { tab: BrowserDocumentTab }) {
@@ -67,34 +67,38 @@ function TabIcon({ tab }: { tab: BrowserDocumentTab }) {
 export const DOCUMENT_TABS_MORE_WIDTH = 72;
 const TAB_GAP = 2;
 const ROW_EDGES = 6;
-/** A tab not drawn yet, or in a page that lays nothing out. */
-export const DOCUMENT_TAB_WIDTH = 168;
+/** The widest a tab gets, and the narrowest before the rest wait in the list. */
+export const DOCUMENT_TAB_MAX_WIDTH = 184;
+export const DOCUMENT_TAB_MIN_WIDTH = 144;
 
 /** A strip this narrow draws one count button instead (a phone). */
 export const documentTabsCompact = (width: number) => width < 392;
 
 /**
- * Which tabs a strip of `width` px draws, in order, and which go to the overflow list: as many as
- * fit beside the overflow button, never wrapping. The current tab is always drawn, in the last place
- * if it would otherwise be in the list (storyboard tabs v2, frame 3).
+ * Which tabs a strip of `width` px draws, in order, which go to the overflow list, and how wide each
+ * drawn tab is. All are equally wide, and only the number of tabs and the strip's width say how wide
+ * (#8815): never a title, a mark or which tab is chosen, so none of those moves a tab. `guest` is the
+ * tab called from the list, which has the last place on the row.
  */
 export function documentTabsLayout(
   tabs: readonly BrowserDocumentTab[],
-  current: string | undefined,
+  guest: string | undefined,
   width: number,
-  widthOf: (tab: BrowserDocumentTab) => number = () => DOCUMENT_TAB_WIDTH,
-): { shown: BrowserDocumentTab[]; hidden: BrowserDocumentTab[] } {
-  const taken = (list: readonly BrowserDocumentTab[]) =>
-    list.reduce((sum, tab) => sum + widthOf(tab) + TAB_GAP, ROW_EDGES);
-  if (taken(tabs) <= width) return { shown: [...tabs], hidden: [] };
-  const own = tabs.find((tab) => tab.id === current);
-  let shown: BrowserDocumentTab[] = [];
-  for (let count = tabs.length - 1; count > 0; count -= 1) {
-    const first = tabs.slice(0, count);
-    shown = own && !first.includes(own) ? [...first.slice(0, -1), own] : first;
-    if (taken(shown) + DOCUMENT_TABS_MORE_WIDTH <= width) break;
-  }
-  return { shown, hidden: tabs.filter((tab) => !shown.includes(tab)) };
+): { shown: BrowserDocumentTab[]; hidden: BrowserDocumentTab[]; tabWidth: number } {
+  const room = width - ROW_EDGES;
+  const fit = (space: number) =>
+    Math.max(1, Math.floor(space / (DOCUMENT_TAB_MIN_WIDTH + TAB_GAP)));
+  const all = fit(room) >= tabs.length;
+  const space = all ? room : room - DOCUMENT_TABS_MORE_WIDTH;
+  const count = all ? tabs.length : Math.min(fit(space), tabs.length - 1);
+  const tabWidth = Math.max(
+    DOCUMENT_TAB_MIN_WIDTH,
+    Math.min(DOCUMENT_TAB_MAX_WIDTH, Math.floor(space / Math.max(1, count)) - TAB_GAP),
+  );
+  const shown = tabs.slice(0, count);
+  const called = tabs.find((tab) => tab.id === guest);
+  if (called && !shown.includes(called)) shown.splice(-1, 1, called);
+  return { shown, hidden: tabs.filter((tab) => !shown.includes(tab)), tabWidth };
 }
 
 export interface BrowserDocumentTabsProps {
@@ -110,8 +114,8 @@ export interface BrowserDocumentTabsProps {
 }
 
 /**
- * Document tabs (#7522): the pages open in this window, one row that never wraps. Tabs that do not
- * fit wait in a "+N" list; the current one is always on the row. Left and Right move between tabs,
+ * Document tabs (#7522): the pages open in this window, one row that never wraps, every tab equally
+ * wide. Tabs that do not fit wait in a "+N" list; the current one is always on the row. Left and Right move between tabs,
  * Home and End go to the ends, Enter or Space opens one, Delete closes it. Drawing only: the host
  * owns which pages are open, which is current and what each one's attention is.
  */
@@ -136,36 +140,16 @@ export function BrowserDocumentTabs({
     measure();
     return () => observer.disconnect();
   }, []);
-  // Each tab is as wide as its title needs. One not measured yet is drawn once, before the browser
-  // paints, and then takes its place on the row or in the list.
-  const [widths, setWidths] = useState<ReadonlyMap<string, number>>(new Map());
   const compact = documentTabsCompact(width);
-  const unmeasured = !compact && tabs.some((tab) => !widths.has(measureKey(tab)));
-  const { shown, hidden } = unmeasured
-    ? { shown: [...tabs], hidden: [] }
-    : documentTabsLayout(tabs, current, width, (tab) => widths.get(measureKey(tab))!);
-  useLayoutEffect(() => {
-    if (!unmeasured) return;
-    const drawn = [...strip.current!.querySelectorAll<HTMLElement>('[data-document-tab]')];
-    setWidths(
-      new Map(
-        tabs.map((tab) => [
-          measureKey(tab),
-          drawn.find((node) => node.dataset.documentTab === tab.id)?.offsetWidth ||
-            DOCUMENT_TAB_WIDTH,
-        ]),
-      ),
-    );
-  }, [unmeasured, tabs]);
-  useLayoutEffect(() => {
-    // Titles drawn before the page's own font arrived are measured again.
-    let held = true;
-    const fonts = strip.current?.ownerDocument.fonts;
-    if (fonts?.status === 'loading') void fonts.ready.then(() => held && setWidths(new Map()));
-    return () => {
-      held = false;
-    };
-  }, []);
+  // The tab last called from the list keeps the row's last place when another one is chosen, so
+  // choosing a tab on the row changes nothing else there.
+  const [called, setCalled] = useState(current);
+  let layout = documentTabsLayout(tabs, called, width);
+  if (current !== undefined && layout.hidden.some((tab) => tab.id === current)) {
+    setCalled(current);
+    layout = documentTabsLayout(tabs, current, width);
+  }
+  const { shown, hidden, tabWidth } = layout;
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const canExpand = compact || hidden.length > 0;
@@ -312,7 +296,10 @@ export function BrowserDocumentTabs({
     );
   return (
     <div className={c.tabs} ref={strip}>
-      <div className={c.row}>
+      <div
+        className={c.row}
+        style={{ '--tmt-ui-document-tab-width': `${tabWidth}px` } as CSSProperties}
+      >
         <div role="tablist" aria-label={label} onKeyDown={keydown}>
           {shown.map((tab) => (
             <div
@@ -324,16 +311,20 @@ export function BrowserDocumentTabs({
               tabIndex={tab.id === tabbable ? 0 : -1}
               title={tab.title}
               onFocus={() => setFocused(tab.id)}
-              onClick={() => onSelect(tab.id)}
+              // A mouse chooses on its press, as a browser's tabs do; a finger may still be scrolling.
+              onPointerDown={(event) => {
+                if (event.pointerType === 'mouse' && event.button === 0 && !onButton(event))
+                  onSelect(tab.id);
+              }}
+              onClick={() => tab.id !== current && onSelect(tab.id)}
+              onMouseDown={(event) => event.button === 1 && event.preventDefault()}
+              onAuxClick={(event) => event.button === 1 && onClose(tab.id)}
             >
-              {tab.syncing ? (
-                <LoaderCircle className={c.tabSync} aria-hidden="true" />
-              ) : (
+              <span className={c.tabMark} data-syncing={tab.syncing || undefined}>
                 <TabIcon tab={tab} />
-              )}
-              <span className={c.tabTitle} data-title={tab.title}>
-                {tab.title}
+                {tab.syncing && <LoaderCircle className={c.tabSync} aria-hidden="true" />}
               </span>
+              <span className={c.tabTitle}>{tab.title}</span>
               {tab.attention && (
                 <>
                   <span className="tmt-ui-attention-dot" aria-hidden="true" />

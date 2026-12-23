@@ -16,7 +16,7 @@ import { text } from './strings.js';
 import './colab-header.css';
 import { QuickSwitcherControl } from './quick-switcher-control.js';
 import { SharedTopBar } from './shared-top-bar.js';
-import { DocumentStrip, useDocumentStrip } from './document-tabs.js';
+import { useDocumentStrip } from './document-tabs.js';
 import { getThemeChoice, subscribeTheme } from './theme.js';
 import { setStoredTheme, THEMES } from '@tmt/browser-ui/theme';
 import { Sun } from 'lucide-react';
@@ -201,6 +201,7 @@ export function ColabHeader({
   // A page route whose title sits in the bar (an HTML or shell page) joins it into the pill once the
   // window scrolls, so nothing unbacked sits over the content passing under the bare bar (12-02).
   const scrolled = useWindowScrolled(pageRoute && !structuredPage);
+  // The window's document tabs (#8815) stand in the bar in front of this header.
   const tabs = useDocumentStrip() !== undefined && !embedded;
   if (embedded)
     return (
@@ -295,7 +296,7 @@ export function ColabHeader({
             : undefined
         }
         title={
-          tabs || titleVisible || headingSuffix !== undefined || caption !== undefined ? (
+          titleVisible || headingSuffix !== undefined || caption !== undefined ? (
             // The connection identity names the title's group for assistive technology, as the
             // module's own header names itself; nothing of it shows.
             <div
@@ -306,7 +307,6 @@ export function ColabHeader({
               data-block-title={structuredPage ? '' : undefined}
               data-tabs={tabs ? '' : undefined}
             >
-              {tabs && <DocumentStrip title={title} />}
               {titleVisible && (
                 <TitleElement
                   className={accessibleTitle ? 'colab-topbar-label' : undefined}

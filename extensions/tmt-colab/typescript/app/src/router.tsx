@@ -20,7 +20,7 @@ import { useMedia } from './use-media.js';
 import { Sheet, SheetContent, SheetTitle, UiTheme } from '@tmt/browser-ui/ui';
 import { PageStatusDetails } from './page-status-details.js';
 import { PageBarSummary, pageStatusIdentity } from './page-bar-summary.js';
-import { PageOutline } from './page-outline.js';
+import { PageOutline, type OutlineAgent } from './page-outline.js';
 import { AskTodoContext, askTodoProgress } from './ask-todo-line.js';
 import { usePageWorkflow } from './use-page-workflow.js';
 import { AddSubpageDialog } from './work-add-dialog.js';
@@ -109,7 +109,12 @@ import { AppHeader } from './app-header.js';
 import { SharedTopBar } from './shared-top-bar.js';
 import { ColabHeader } from './colab-header.js';
 import { keepTabs, tabSearch } from './document-search.js';
-import { DocumentTabsContext, useDocumentTabs } from './document-tabs.js';
+import {
+  DocumentStrip,
+  DocumentTabsContext,
+  useDocumentTabs,
+  useOpenPageTitle,
+} from './document-tabs.js';
 import { creatorName, PageAttribution } from './page-attribution.js';
 import { PageLayoutSection } from './page-layout-section.js';
 import { ErrorDetails, NoticeCard, RecoveryBody } from './notice-card.js';
@@ -149,7 +154,7 @@ import {
   useRouterState,
   useRouter,
 } from '@tanstack/react-router';
-import type { PageView, PageSnapshot, PageSummary, PageTransport, SpaceHome } from './transport.js';
+import type { PageView, PageSnapshot, PageTransport, SpaceHome } from './transport.js';
 import type { PageRouting } from './page-routing.js';
 import {
   EmbeddedPageContext,
@@ -932,14 +937,13 @@ function PageOpenFailure({
     </NoticeCard>
   );
 }
-const NO_PAGES: readonly PageSummary[] = [];
 /** A page that cannot open keeps the window's other tabs in reach (#8723). Nothing has read the list
  * yet when the window opens on such a page, so their titles are read here. */
 function useFailedPageTabs(pageId: string | undefined) {
   const { transport, space } = useRouter().options.context as AppContext;
   const location = useRouterState({ select: (state) => state.location });
   const listed = useSyncExternalStore(onRememberedPages, () => rememberedPages(transport, space));
-  const documents = useDocumentTabs(pageId, location.pathname, location.search, listed ?? NO_PAGES);
+  const documents = useDocumentTabs(pageId, location.pathname, location.search, listed);
   const unread = listed === undefined && (documents?.tabs.length ?? 0) > 1;
   useEffect(() => {
     if (unread)
@@ -987,7 +991,10 @@ const root = createRootRouteWithContext<AppContext>()({
       hostSlot ? (
         <HostedShell slot={hostSlot} menu={undefined}>
           <DocumentTabsContext.Provider value={documents}>
-            <SharedTopBar value={hostSlot.topBarReady()}>{view}</SharedTopBar>
+            <SharedTopBar value={hostSlot.topBarReady()}>
+              <DocumentStrip />
+              {view}
+            </SharedTopBar>
           </DocumentTabsContext.Provider>
         </HostedShell>
       ) : (
@@ -1217,9 +1224,11 @@ const page = createRoute({
     return openedPage(snapshot, signal);
   },
   // The router keeps the old screen until the load resolves; a slow one gets this frame instead.
+  // Its tab says at once that it loads (document-tabs.tsx), so most pages come straight after the one
+  // on screen, without a frame that flashes between the two and holds them up.
   pendingComponent: PageFrame,
-  pendingMs: 150,
-  pendingMinMs: 300,
+  pendingMs: 400,
+  pendingMinMs: 200,
   onEnter: () => markOpen(openMarks.page, openMarks.start),
   // A loaded page owns a live connection that closes when the reader leaves it. The router must not
   // keep the match, or entering the page again shows that closed snapshot as Live while it reloads.
@@ -2144,6 +2153,7 @@ function OpenPage({
   // the icon is the row's tile and the status sits on the meta line; the bar holds only the pill
   // until the heading scrolls away.
   const pageHead = !design && !embedded && view.pageType !== 'shell';
+  useOpenPageTitle(snapshot.id, view.title || snapshot.title || text.unknownPageTitle);
   const selectionLayer = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!design) return;
@@ -2757,7 +2767,7 @@ function OpenPage({
   // The layer outlives the last lock: it tells who waited, and marks what changed.
   const blockLocksSeen = useRef<string>(undefined);
   if (editLockLayer.blockLocks.length) blockLocksSeen.current = snapshot.id;
-  const changedLocked = useRef(new Set<string>());
+  const changedLocked = useRef(new Map<string, string>());
   const lockedBlocks = useMemo(
     () => new Set(editLockLayer.blockLocks.flatMap((lock) => lock.blocks)),
     [editLockLayer.blockLocks],
@@ -3147,6 +3157,7 @@ function OpenPage({
     () => new Map((pageSections ?? []).map((section) => [section.id, section])),
     [pageSections],
   );
+  const [outlineAgents, setOutlineAgents] = useState<ReadonlyMap<string, OutlineAgent>>();
   const outlineHeadings = useMemo(
     () =>
       structuredBlocks.flatMap((block) =>
@@ -4473,6 +4484,7 @@ function OpenPage({
                 locate={locateStructuredHeading}
                 sections={pageSections}
                 sectionCounts={outlineExtraCounts}
+                agents={outlineAgents}
                 collapsedRail={railCollapsed}
                 inlinePinFits={structuredPinFits}
                 waiting={waitingQuestions.size}
@@ -4511,7 +4523,7 @@ function OpenPage({
                       blocks={view.blocks}
                       todoNumbers={view.todoNumbers}
                       lockedBlocks={lockedBlocks}
-                      onLockedChange={(block) => changedLocked.current.add(block)}
+                      onLockedChange={(block, locked) => changedLocked.current.set(block, locked)}
                       seq={view.seq}
                       sections={sectionsById}
                       annotations={blockAnchors}
@@ -4602,6 +4614,8 @@ function OpenPage({
                       stage={structuredStage}
                       locks={editLockLayer.blockLocks}
                       changed={changedLocked.current}
+                      headings={outlineHeadings}
+                      onSections={setOutlineAgents}
                     />
                   </Suspense>
                 )}

@@ -320,19 +320,16 @@ button.colab-work-number:focus-visible {
     display: none;
   }
 }
-/* Open document tabs (#7522) take the title's place on a wide bar, where the current tab names the
-   page. A phone draws one count button and keeps the title after it, so the button never moves. */
-.colab-document-tabs {
-  flex: 1;
-  min-width: 0;
-}
+/* The window's document tabs (#7522, #8815) stand in front of the page's title on every width. On a
+   wide bar the current tab names the page instead of it; a phone draws one count button of a fixed
+   size and keeps the title. */
 @media (min-width: 901px) {
   .colab-topbar-identity[data-tabs] > :is(h1, .colab-topbar-label) {
     display: none;
   }
 }
 @media (max-width: 900px) {
-  .colab-document-tabs {
+  .tmt-ui-topbar-lead:has(> .colab-document-tabs) {
     flex: none;
     width: 64px;
   }

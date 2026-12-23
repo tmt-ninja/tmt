@@ -7,7 +7,7 @@ import type { ManagementPort } from '../src/management.js';
 import { createAppRouter, shellLocation } from '../src/router.js';
 import { localTransport, type PageSnapshot, type PageSummary } from '../src/transport.js';
 
-const id = (n: number) => `c010000${n}-1111-4111-8111-000000000001`;
+const id = (n: number) => `c01${String(n).padStart(5, '0')}-1111-4111-8111-000000000001`;
 const lead = id(1);
 const page = (
   n: number,
@@ -32,7 +32,7 @@ const page = (
     ...(fields.parent ? { parent: { page: fields.parent, index: 0 } } : {}),
   } as PageSummary['summary'],
 });
-const pages = [
+const listed = [
   page(1, 'GUI squad board', { team: 'tmt-gui' }),
   page(2, 'Chat panel follow-ups', { owner: 'gui-6', parent: lead, needsYou: 1 }),
   page(3, 'Core decisions', { team: 'tmt-core' }),
@@ -45,6 +45,22 @@ const pages = [
   page(9, 'Install checks: a second long title that the overflow list has to cut short as well'),
 ];
 
+/** Eleven more, for a window with many tabs: short, Chinese and equal titles, and pages of blocks. */
+const crowd = [
+  // Shared, so its bar says a word the others do not.
+  {
+    ...page(10, '專案討論與進度追蹤：這一週要決定的事情和下一步', { team: 'tmt-gui', needsYou: 2 }),
+    sharing: 'link' as const,
+  },
+  page(11, 'QA', { owner: 'gui-6' }),
+  page(12, '週報', { team: 'tmt-core' }),
+  page(13, 'Untitled'),
+  page(14, 'Untitled'),
+  ...Array.from({ length: 6 }, (_, at) => page(15 + at, `Topic ${15 + at}`)),
+];
+/** Pages of blocks; every other page is HTML. */
+const blockPages = [id(3), id(11), id(15)];
+
 let root: Root | undefined;
 let opened: string[] = [];
 let live: string[] = [];
@@ -54,8 +70,19 @@ let bindings: WeakRef<object>[] = [];
 /** Bindings of the pages opened since the mount that are still in memory. */
 export const held = () => bindings.filter((binding) => binding.deref()).length;
 
-/** `unread` is a page whose title the list has not read yet. */
-export function mountTabs(url: string, unread?: string) {
+/** `unread` is a page whose title the list has not read yet. A page's load takes `wait` and the
+ * list's `listWait` milliseconds; `many` adds the pages of a window with twenty tabs. */
+export function mountTabs(
+  url: string,
+  unread?: string,
+  {
+    wait = 0,
+    listWait = 0,
+    many = false,
+    blocks,
+  }: { wait?: number; listWait?: number; many?: boolean; blocks?: PageSnapshot['blocks'] } = {},
+) {
+  const pages = many ? [...listed, ...crowd] : listed;
   root?.unmount();
   document.getElementById('tabs-fixture')?.remove();
   document.getElementById('root')?.setAttribute('hidden', '');
@@ -72,6 +99,20 @@ export function mountTabs(url: string, unread?: string) {
     'Colab',
     pages.map((row): PageSnapshot => ({
       ...row,
+      ...(many && (blockPages.includes(row.id) || (blocks && row.id !== lead))
+        ? {
+            pageType: 'blocks' as const,
+            blocks: blocks ?? {
+              [id(90)]: {
+                type: 'paragraph',
+                parent: 'root',
+                pos: 'A',
+                props: {},
+                text: { s: `Body of ${row.title}`, marks: [] },
+              },
+            },
+          }
+        : {}),
       layout: 'column',
       source: `<h1>${row.title}</h1><p>Body of ${row.title}</p>${row.id === lead ? `<a href="/colab/pages/${id(4)}">Plan</a>` : ''}<div style="height:2400px"></div>`,
     })),
@@ -79,6 +120,7 @@ export function mountTabs(url: string, unread?: string) {
   const open = transport.page;
   transport.page = async (pageId, signal) => {
     const name = pages.find((row) => row.id === pageId)!.title;
+    if (wait) await new Promise((done) => setTimeout(done, wait));
     const snapshot = await open(pageId, signal);
     opened = [...opened, name];
     live = [...live, name];
@@ -107,16 +149,19 @@ export function mountTabs(url: string, unread?: string) {
     bindings.push(new WeakRef(page.binding));
     return page;
   };
-  transport.spaceHome = async () => ({
-    title: 'Colab',
-    pages: pages.map((row) =>
-      row.id === unread ? { ...row, title: '', titleMissing: true, workNumber: 'W-3' } : row,
-    ),
-    pageIds: [
-      ...pages.map((row) => ({ pageId: row.id, deleted: false })),
-      { pageId: id(0), deleted: true },
-    ],
-  });
+  transport.spaceHome = async () => {
+    if (listWait) await new Promise((done) => setTimeout(done, listWait));
+    return {
+      title: 'Colab',
+      pages: pages.map((row) =>
+        row.id === unread ? { ...row, title: '', titleMissing: true, workNumber: 'W-3' } : row,
+      ),
+      pageIds: [
+        ...pages.map((row) => ({ pageId: row.id, deleted: false })),
+        { pageId: id(0), deleted: true },
+      ],
+    };
+  };
   // The Teams menu shows for a signed-in owner; nothing here uses the port.
   Object.assign(transport, { management: {} as ManagementPort });
   root = createRoot(host);

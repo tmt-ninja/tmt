@@ -1,5 +1,5 @@
 /* Document tabs (#7522): the pages open in a window, one row beside the capsule that never wraps.
-   A tab is as wide as its title up to a limit; the rest wait behind "+N". The sizes a layout counts
+   Every tab is equally wide, whatever it says; the rest wait behind "+N". The sizes a layout counts
    on are in document-tabs.tsx. Its own entry, like the tree: only a host that draws tabs loads it. */
 .tmt-ui-document-tabs {
   min-width: 0;
@@ -33,9 +33,7 @@
   flex: none;
   align-items: center;
   gap: var(--tmt-ui-space-xs);
-  width: max-content;
-  min-width: 88px;
-  max-width: 184px;
+  width: var(--tmt-ui-document-tab-width);
   height: 26px;
   padding: 0 calc(var(--tmt-ui-space-xs) - var(--tmt-ui-rule-width)) 0
     calc(var(--tmt-ui-space-s) - var(--tmt-ui-rule-width));
@@ -69,17 +67,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The bold width is always kept, so choosing a tab moves none of the others. */
-.tmt-ui-document-tab-title[data-title]::after {
-  content: attr(data-title) / '';
-  display: block;
-  height: 0;
-  overflow: hidden;
-  font-weight: 600;
+/* The turning mark stands in the place of the tab's own, so the title stays where it is. */
+.tmt-ui-document-tab-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+}
+.tmt-ui-document-tab-mark > * {
+  grid-area: 1 / 1;
+}
+.tmt-ui-document-tab-mark[data-syncing] > :first-child {
   visibility: hidden;
 }
 .tmt-ui-document-tabs .tmt-ui-document-tab-sync {
-  flex: none;
   width: 14px;
   height: 14px;
   color: var(--tmt-ui-color-secondary);

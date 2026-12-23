@@ -344,6 +344,14 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .page-attention[data-attention='reconnecting'] > [aria-hidden] {
   color: var(--tmt-ui-color-waiting);
 }
+/* Beside the window's tabs the words keep to the place the bar holds for them (#8815). */
+@media (min-width: 901px) {
+  .tmt-ui-topbar:has(.tmt-ui-topbar-lead) .page-attention {
+    flex-shrink: 1;
+    line-height: 1.2;
+    white-space: normal;
+  }
+}
 @media (max-width: 479px) {
   /* The Shared mark leaves a phone bar that holds the page's status dot, the only way into the
      page's details (#6675); More → Share… still names the page's sharing. */

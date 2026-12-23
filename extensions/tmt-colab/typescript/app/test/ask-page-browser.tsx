@@ -3322,6 +3322,12 @@ export function editBlock({ id: block, text }: { id: string; text: string }) {
   emit();
 }
 
+/** The page's blocks after one committed batch: inserts, moves, changes and deletes arrive together. */
+export function setBlocks(blocks: NonNullable<Projection['blocks']>) {
+  current = { ...current, blocks: structuredClone(blocks) };
+  emit();
+}
+
 /** Public directory snapshots for lock lifecycle cases; no authored frame can reach this seam. */
 export function setEditLockHolders(input: {
   holders: Pick<AgentDestination, 'agent' | 'presence' | 'activity'>[];

@@ -356,14 +356,14 @@ for (const theme of ['light', 'dark'] as const)
     const long = id(5);
     await mount(page, at(gui, ['-', long, ...[2, 3, 4, 6, 7, 8, 9].map(id)].join(',')));
     await expect(body(page, 'GUI squad board')).toBeVisible();
-    // A tab is as wide as its title up to a limit, where the title ends in an ellipsis.
+    // Every tab is equally wide (#8815); a title with no room ends in an ellipsis.
     const cut = tab(page, 'Go rewrite');
     const widths = await tabs(page).evaluateAll((all) =>
       all.map((one) => one.getBoundingClientRect().width),
     );
-    expect(Math.max(...widths)).toBe(184);
-    expect(await cut.evaluate((one) => one.getBoundingClientRect().width)).toBe(184);
-    expect(Math.min(...widths)).toBeLessThan(150);
+    expect(new Set(widths).size).toBe(1);
+    expect(widths[0]).toBeGreaterThanOrEqual(144);
+    expect(widths[0]).toBeLessThanOrEqual(184);
     const title = cut.locator('.tmt-ui-document-tab-title');
     await expect(title).toHaveCSS('text-overflow', 'ellipsis');
     expect(await title.evaluate((one) => one.scrollWidth > one.clientWidth)).toBe(true);

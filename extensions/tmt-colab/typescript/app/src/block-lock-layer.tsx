@@ -1,5 +1,6 @@
 import './block-lock-layer.css';
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -10,22 +11,17 @@ import {
 } from 'react';
 import { BrowserAction } from '@tmt/browser-ui/react';
 import { BlockToast } from '@tmt/browser-ui/blocks';
-import { advance, type Left, type Visit } from './block-lock-visits.js';
-import { lockedRuns, lockFrames, pictureBands, type FrameBox } from './block-lock-frames.js';
+import { advance, type Changed, type Left, type Visit } from './block-lock-visits.js';
+import { lockedRegions, pictureBands, regionBox, type FrameBox } from './block-lock-frames.js';
 import type { BlockLock } from './edit-lock-layer.js';
+import type { OutlineAgent } from './page-outline.js';
 import { text } from './strings.js';
 
-/** What one frame says: an agent at work on these blocks, or that it just changed them. */
-interface Mark {
-  readonly key: string;
-  readonly holder: BlockLock['holder'];
-  readonly blocks: readonly string[];
-  readonly updated: boolean;
-}
 interface Drawn {
   readonly key: string;
-  readonly mark: Mark;
-  /** The frame's first block. */
+  readonly holder: BlockLock['holder'];
+  readonly state: Visit['state'];
+  /** The region's first block. */
   readonly first: string;
   readonly box: FrameBox;
   /** The frame's tint, without the blocks that show a picture. */
@@ -35,8 +31,11 @@ export interface BlockLockLayerProps {
   readonly stage: RefObject<HTMLElement | null>;
   /** The live locks; the same array while none changed. */
   readonly locks: readonly BlockLock[];
-  /** Locked blocks that someone else changed; the page adds them, and a visit's end takes them. */
-  readonly changed: Set<string>;
+  /** What someone else changed under a lock; the page adds it, and its release takes it. */
+  readonly changed: Changed;
+  /** The outline's headings, and where it learns in which of their sections an agent is. */
+  readonly headings: readonly { readonly id: string }[];
+  readonly onSections: (agents: ReadonlyMap<string, OutlineAgent>) => void;
 }
 interface Question {
   readonly holder: BlockLock['holder'];
@@ -45,12 +44,12 @@ interface Question {
 }
 
 const strings = text.blockLock;
-const TONES = 4;
+const INKS = ['working', 'review', 'link', 'waiting'].map((name) => `var(--tmt-ui-color-${name})`);
 /** How far a frame reaches past its blocks. Above and below little: list items stand close together. */
 const INSET = 6;
 const INSET_BLOCK = 1;
 /** The name rises this far over the frame's edge. */
-const NAME_RISE = 17;
+const NAME_RISE = 21;
 /** Between the column and a name beside it; the most room it takes and the least it needs. */
 const NAME_GAP = 14;
 /** A name's height and the space to the next one. */
@@ -59,16 +58,15 @@ const NAME_ROOM = 320;
 const NAME_LEAST = 120;
 const QUESTION_WIDTH = 330;
 const DONE_MS = 8000;
-const UPDATED_MS = 3000;
 
 /** The first agent seen on the page takes the working tone, the next ones the others; an agent keeps
  * its tone while the page is open. */
 function useTones(): (holder: string) => number {
   const seen = useRef(new Map<string, number>());
-  return (holder) => {
-    if (!seen.current.has(holder)) seen.current.set(holder, seen.current.size % TONES);
+  return useCallback((holder) => {
+    if (!seen.current.has(holder)) seen.current.set(holder, seen.current.size % INKS.length);
     return seen.current.get(holder)!;
-  };
+  }, []);
 }
 
 /** The frame's area without `bands`, for `clip-path`. */
@@ -85,28 +83,50 @@ function tintPath(
   return `path(evenodd, "${whole}${cut.join('')}")`;
 }
 
-/** The frames, measured again when a block or the column moves or changes size. */
-function useFrames(stage: RefObject<HTMLElement | null>, marks: readonly Mark[]): Drawn[] {
+/** The block or one inside it changed. */
+const touches = (block: HTMLElement, touched: ReadonlySet<string>) =>
+  touched.has(block.dataset.blockId!) ||
+  [...block.querySelectorAll<HTMLElement>('[data-block-id]')].some((inner) =>
+    touched.has(inner.dataset.blockId!),
+  );
+
+/** The regions, measured again when a block or the column moves or changes size. */
+function useRegions(
+  stage: RefObject<HTMLElement | null>,
+  visits: readonly Visit[],
+  changed: Changed,
+): Drawn[] {
   const [drawn, setDrawn] = useState<Drawn[]>([]);
   useLayoutEffect(() => {
     const page = stage.current;
     // Nothing to draw: nothing on the page is watched.
-    if (!page || !marks.length) return setDrawn((old) => (old.length ? [] : old));
+    if (!page || !visits.length) return setDrawn((old) => (old.length ? [] : old));
     const measure = () => {
       const origin = page.getBoundingClientRect();
       const place = (block: HTMLElement) => {
         const { left, top, width, height } = block.getBoundingClientRect();
         return { left: left - origin.left, top: top - origin.top, width, height };
       };
-      const next = marks.flatMap((mark) =>
-        lockFrames(lockedRuns(page, new Set(mark.blocks)), place).map(({ blocks, box }) => ({
-          key: `${mark.key}:${blocks[0]!.dataset.blockId}`,
-          mark,
-          first: blocks[0]!.dataset.blockId!,
-          box,
-          tint: tintPath(box, pictureBands(blocks, place)),
-        })),
-      );
+      const next = visits.flatMap(({ key, holder, state, shown, touched }) => {
+        const blocks = new Set(shown);
+        // What the agent puts into its region belongs to it at once.
+        for (const [block, locked] of changed) if (shown.has(locked)) blocks.add(block);
+        return lockedRegions(page, blocks).flatMap((region, at): Drawn[] => {
+          const box = regionBox(region, place);
+          if (!box) return [];
+          if (touched.size && !region.some((block) => touches(block, touched))) return [];
+          return [
+            {
+              key: `${key}:${at}`,
+              holder,
+              state,
+              first: region[0]!.dataset.blockId!,
+              box,
+              tint: tintPath(box, pictureBands(region, place)),
+            },
+          ];
+        });
+      });
       setDrawn((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
     };
     const sizes = new ResizeObserver(measure);
@@ -130,7 +150,7 @@ function useFrames(stage: RefObject<HTMLElement | null>, marks: readonly Mark[])
       changes.disconnect();
       document.fonts?.removeEventListener('loadingdone', measure);
     };
-  }, [stage, marks]);
+  }, [stage, visits, changed]);
   return drawn;
 }
 
@@ -142,10 +162,10 @@ function roomBeside(area: Element, from: number): number | undefined {
 }
 
 interface Names {
-  /** Frames whose top has scrolled away while the rest is in sight, with the room beside them. */
+  /** The regions that say their agent's name: for each agent the first one in sight. */
+  named: ReadonlySet<string>;
+  /** Of those, the ones whose top has scrolled away, with the room beside them. */
   passed: ReadonlyMap<string, number | undefined>;
-  /** A working frame is at the label's place, so its own name is enough. */
-  near: boolean;
   /** The room beside the column for the label. */
   room?: number;
 }
@@ -157,72 +177,58 @@ function useNames(
   stage: RefObject<HTMLElement | null>,
   drawn: readonly Drawn[],
 ): Names {
-  const [names, setNames] = useState<Names>({ passed: new Map(), near: false });
+  const [names, setNames] = useState<Names>({ named: new Set(), passed: new Map() });
   useLayoutEffect(() => {
-    const rows = [...(layer.current?.querySelectorAll<HTMLElement>('.block-lock-frame') ?? [])];
     const area = stage.current?.closest('.structured-layout') ?? stage.current;
-    if (!rows.length || !area)
-      return setNames((old) =>
-        old.passed.size || old.near ? { passed: new Map(), near: false } : old,
-      );
-    // The line at which the names stop scrolling, as the stylesheet sets it.
-    const line = parseFloat(getComputedStyle(rows[0]!.querySelector('.block-lock-chip')!).top) || 0;
     const look = () => {
-      const room = roomBeside(area, layer.current!.getBoundingClientRect().right);
-      // Beside the column only a name that is there too can meet the label.
-      const reach = line + (room === undefined ? NAME_LINE : 0);
+      const rows = [...(layer.current?.querySelectorAll<HTMLElement>('.block-lock-frame') ?? [])]
+        .map((node, at) => ({ node, ...drawn[at]!, rect: node.getBoundingClientRect() }))
+        .sort((a, b) => a.rect.top - b.rect.top);
       const passed = new Map<string, number | undefined>();
-      let near = false;
-      for (const [at, row] of rows.entries()) {
-        const { top, bottom, right } = row.getBoundingClientRect();
-        // The 1px line at the frame's top has left, as the observers below see it.
-        const name = top + 1 - NAME_RISE;
-        if (bottom < line) continue;
-        if (name < reach && !drawn[at]!.mark.updated) near = true;
-        if (name < line) passed.set(drawn[at]!.key, roomBeside(area, right + NAME_GAP));
+      const named = new Map<string, string>();
+      for (const { node, key, holder, rect } of rows) {
+        // The line at which the names stop scrolling, as the stylesheet sets it.
+        const line = parseFloat(getComputedStyle(node.querySelector('.block-lock-chip')!).top) || 0;
+        const name = rect.top - NAME_RISE;
+        if (
+          named.has(holder.id) ||
+          rect.bottom < line + NAME_LINE ||
+          name + NAME_LINE > innerHeight
+        )
+          continue;
+        named.set(holder.id, key);
+        if (name < line) passed.set(key, roomBeside(area!, rect.right + NAME_GAP));
       }
-      const next: Names = { passed, near, room };
-      setNames((old) =>
-        old.near === near &&
-        old.room === room &&
-        old.passed.size === passed.size &&
-        [...passed].every(([key, beside]) => old.passed.has(key) && old.passed.get(key) === beside)
-          ? old
-          : next,
-      );
+      const room = area
+        ? roomBeside(area, layer.current!.getBoundingClientRect().right)
+        : undefined;
+      const next: Names = { named: new Set(named.values()), passed, room };
+      const same = (names: Names) =>
+        JSON.stringify([[...names.named], [...names.passed], names.room ?? 0]);
+      setNames((old) => (same(old) === same(next) ? old : next));
     };
     look();
-    // Below the window counts as in sight, so a jump past a frame's top is seen too.
-    // One observer for each edge that `look` compares with.
-    const watches = [line, line + NAME_RISE, line + NAME_LINE + NAME_RISE].map(
-      (at) =>
-        new IntersectionObserver(look, {
-          rootMargin: `${-Math.round(at)}px 0px 1000000px 0px`,
-        }),
-    );
-    for (const row of rows)
-      for (const watch of watches) {
-        watch.observe(row.querySelector('.block-lock-top')!);
-        watch.observe(row);
-      }
+    if (!drawn.length || !area) return;
+    addEventListener('scroll', look, { capture: true, passive: true });
+    addEventListener('resize', look);
     const size = new ResizeObserver(look);
     size.observe(area);
     return () => {
-      for (const watch of watches) watch.disconnect();
+      removeEventListener('scroll', look, { capture: true });
+      removeEventListener('resize', look);
       size.disconnect();
     };
   }, [layer, stage, drawn]);
   return names;
 }
 
-/** The agents at work and what they just finished, from the live locks. */
+/** The agents on the page, from the live locks and what changed under them. */
 function useVisits(
   locks: readonly BlockLock[],
-  changed: Set<string>,
+  changed: Changed,
   onLeft: (left: Left) => void,
-) {
+): readonly Visit[] {
   const [visits, setVisits] = useState<ReadonlyMap<string, Visit>>(new Map());
-  const [updated, setUpdated] = useState<readonly (Mark & { until: number })[]>([]);
   const held = useRef(visits);
   const latest = useRef(onLeft);
   latest.current = onLeft;
@@ -230,73 +236,82 @@ function useVisits(
     let timer: ReturnType<typeof setTimeout> | undefined;
     const step = () => {
       const now = Date.now();
-      const { visits: next, left, next: again } = advance(held.current, locks, now);
+      const { visits: next, left, next: again } = advance(held.current, locks, changed, now);
       held.current = next;
       setVisits(next);
       for (const row of left) latest.current(row);
-      const fresh = left.flatMap(({ holder, blocks }) => {
-        const ours = blocks.filter((block) => changed.delete(block));
-        return ours.length
-          ? [
-              {
-                key: `${holder.id}:${now}`,
-                holder,
-                blocks: ours,
-                updated: true,
-                until: now + UPDATED_MS,
-              },
-            ]
-          : [];
-      });
-      if (fresh.length) setUpdated((old) => [...old, ...fresh]);
       if (again !== undefined) timer = setTimeout(step, Math.max(0, again - now));
     };
     step();
     return () => clearTimeout(timer);
   }, [locks, changed]);
-  useEffect(() => {
-    if (!updated.length) return;
-    const timer = setTimeout(
-      () => setUpdated((old) => old.filter((row) => row.until > Date.now())),
-      Math.max(0, Math.min(...updated.map((row) => row.until)) - Date.now()) + 1,
-    );
-    return () => clearTimeout(timer);
-  }, [updated]);
-  const working = useMemo(
-    () =>
-      [...visits.values()].map(({ holder, blocks }): Mark => ({
-        key: holder.id,
-        holder,
-        blocks: [...blocks.keys()],
-        updated: false,
-      })),
-    [visits],
-  );
-  return { working, marks: useMemo(() => [...updated, ...working], [updated, working]) };
+  return useMemo(() => [...visits.values()], [visits]);
+}
+
+/** Tells the outline in which sections agents are at work, and which they changed just now. A block is
+ * in the section of the last heading before it. */
+function useSections(
+  { stage, headings, onSections, changed }: BlockLockLayerProps,
+  visits: readonly Visit[],
+  drawn: readonly Drawn[],
+  tone: (holder: string) => number,
+) {
+  const told = useRef('[]');
+  useLayoutEffect(() => {
+    const ids = new Set(headings.map(({ id }) => id));
+    const agents = new Map<string, OutlineAgent>();
+    for (const { holder, state, shown, touched } of visits) {
+      if (state === 'hidden') continue;
+      const own = new Set(state === 'working' ? shown : touched);
+      if (state === 'working')
+        for (const [block, locked] of changed) if (shown.has(locked)) own.add(block);
+      let section: string | undefined;
+      for (const block of stage.current?.querySelectorAll<HTMLElement>('[data-block-id]') ?? []) {
+        const id = block.dataset.blockId!;
+        if (ids.has(id)) section = id;
+        if (!section || agents.get(section)?.state === 'working') continue;
+        let at: HTMLElement | null | undefined = block;
+        while (at && !own.has(at.dataset.blockId!))
+          at = at.parentElement?.closest<HTMLElement>('[data-block-id]');
+        if (at) agents.set(section, { name: holder.name, ink: INKS[tone(holder.id)]!, state });
+      }
+    }
+    const next = JSON.stringify([...agents]);
+    if (next === told.current) return;
+    told.current = next;
+    onSections(agents);
+  }, [stage, headings, onSections, changed, visits, drawn, tone]);
+  useEffect(() => () => onSections(new Map()), [onSections]);
 }
 
 /** Shows which blocks agents are changing (#8722). Everything here is over the page and takes no
  * room in it. A person is never held back: a click in a locked block edits as always, and asks once
  * per visit whether to wait. */
-export function BlockLockLayer({ stage, locks, changed }: BlockLockLayerProps) {
+export function BlockLockLayer(props: BlockLockLayerProps) {
+  const { stage, locks, changed } = props;
   const asked = useRef(new Set<string>());
   const waiting = useRef(new Set<string>());
   const [question, setQuestion] = useState<Question>();
   const [done, setDone] = useState<Left>();
-  const { working, marks } = useVisits(locks, changed, (left) => {
+  const visits = useVisits(locks, changed, (left) => {
     asked.current.delete(left.holder.id);
     if (waiting.current.delete(left.holder.id)) setDone(left);
   });
-  const drawn = useFrames(stage, marks);
+  const holding = useMemo(() => visits.filter((visit) => visit.locked.size), [visits]);
+  const drawn = useRegions(stage, visits, changed);
   const tone = useTones();
+  useSections(props, visits, drawn, tone);
   const open =
-    question && working.some((mark) => mark.holder.id === question.holder.id)
+    question &&
+    visits.some(
+      ({ holder, quiet, locked }) => holder.id === question.holder.id && (quiet || locked.size),
+    )
       ? question
       : undefined;
 
   useEffect(() => {
     const page = stage.current;
-    if (!page || !working.length) return;
+    if (!page || !holding.length) return;
     const ask = (event: MouseEvent) => {
       const target = event.target as Element;
       if (target.closest('.block-lock-layer')) return;
@@ -304,7 +319,7 @@ export function BlockLockLayer({ stage, locks, changed }: BlockLockLayerProps) {
       let holder: BlockLock['holder'] | undefined;
       while (block && !holder) {
         const id = block.dataset.blockId!;
-        holder = working.find((mark) => mark.blocks.includes(id))?.holder;
+        holder = holding.find((visit) => visit.locked.has(id))?.holder;
         block = block.parentElement?.closest<HTMLElement>('[data-block-id]') ?? null;
       }
       if (!holder) return setQuestion(undefined);
@@ -319,30 +334,19 @@ export function BlockLockLayer({ stage, locks, changed }: BlockLockLayerProps) {
     };
     page.addEventListener('click', ask);
     return () => page.removeEventListener('click', ask);
-  }, [stage, working]);
+  }, [stage, holding]);
   useEffect(() => {
     if (!done) return;
     const timer = setTimeout(() => setDone(undefined), DONE_MS);
     return () => clearTimeout(timer);
   }, [done]);
 
-  const first = working[0];
   const layer = useRef<HTMLDivElement>(null);
-  const [frameSeen, setFrameSeen] = useState(true);
-  useEffect(() => {
-    const seen = new Set<Element>();
-    const watch = new IntersectionObserver((entries) => {
-      for (const { target, isIntersecting } of entries)
-        if (isIntersecting) seen.add(target);
-        else seen.delete(target);
-      setFrameSeen(seen.size > 0);
-    });
-    for (const frame of layer.current?.querySelectorAll('.block-lock-frame:not([data-updated])') ??
-      [])
-      watch.observe(frame);
-    return () => watch.disconnect();
-  }, [drawn]);
-  const { passed, near, room } = useNames(layer, stage, drawn);
+  const { named, passed, room } = useNames(layer, stage, drawn);
+  // The label speaks for the agents at work of whom no region in sight says the name.
+  const seen = new Set(drawn.filter(({ key }) => named.has(key)).map(({ holder }) => holder.id));
+  const away = visits.filter(({ state, holder }) => state === 'working' && !seen.has(holder.id));
+  const first = away[0];
   const visited = useRef(0);
   const go = (blocks: readonly string[]) => {
     const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
@@ -355,10 +359,13 @@ export function BlockLockLayer({ stage, locks, changed }: BlockLockLayerProps) {
       {first && (
         <div
           className="block-lock-lane"
-          data-frame-seen={frameSeen || undefined}
-          data-near={near || undefined}
           data-beside={room !== undefined || undefined}
-          style={{ '--block-lock-room': `${room ?? 0}px` } as CSSProperties}
+          style={
+            {
+              '--block-lock-room': `${room ?? 0}px`,
+              '--block-lock-ink': INKS[tone(first.holder.id)],
+            } as CSSProperties
+          }
         >
           <button
             type="button"
@@ -366,7 +373,9 @@ export function BlockLockLayer({ stage, locks, changed }: BlockLockLayerProps) {
             data-tone={tone(first.holder.id)}
             onClick={() => {
               // Each click goes on to the next place.
-              const places = drawn.filter(({ mark }) => !mark.updated);
+              const places = drawn.filter(({ holder }) =>
+                away.some((row) => row.holder.id === holder.id),
+              );
               const place = places[visited.current++ % places.length];
               if (place) go([place.first]);
             }}
@@ -375,26 +384,29 @@ export function BlockLockLayer({ stage, locks, changed }: BlockLockLayerProps) {
             <span className="block-lock-name">{first.holder.name}</span>{' '}
             <span>
               {strings.changing(
-                working.length - 1,
-                working.reduce((sum, mark) => sum + mark.blocks.length, 0),
+                away.length - 1,
+                away.reduce((sum, { locked }) => sum + locked.size, 0),
               )}
             </span>
           </button>
         </div>
       )}
-      {drawn.map(({ key, mark, box, tint }) => (
+      {drawn.map(({ key, holder, state, box, tint }) => (
         <div
           key={key}
           className="block-lock-frame"
           data-testid="block-lock"
-          data-tone={tone(mark.holder.id)}
-          data-updated={mark.updated || undefined}
+          data-tone={tone(holder.id)}
+          data-updated={state !== 'working' || undefined}
+          data-leaving={state === 'leaving' || undefined}
+          data-named={named.has(key) || undefined}
           data-beside={passed.get(key) !== undefined || undefined}
           aria-hidden
           style={
             {
               left: box.left - INSET,
               top: box.top - INSET_BLOCK,
+              '--block-lock-ink': INKS[tone(holder.id)],
               '--block-lock-width': `${box.width}px`,
               '--block-lock-room': `${passed.get(key) ?? 0}px`,
               height: box.height + 2 * INSET_BLOCK,
@@ -402,16 +414,15 @@ export function BlockLockLayer({ stage, locks, changed }: BlockLockLayerProps) {
           }
         >
           <span className="block-lock-tint" style={{ clipPath: tint }} />
-          <span className="block-lock-top" />
           <span className="block-lock-chip">
-            {mark.updated ? (
+            {state !== 'working' ? (
               <span className="block-lock-name">
-                {text.updatedJustNow} · {mark.holder.name}
+                {text.updatedJustNow} · {holder.name}
               </span>
             ) : (
               <>
                 <span className="block-lock-dot" />
-                <span className="block-lock-name">{mark.holder.name}</span>{' '}
+                <span className="block-lock-name">{holder.name}</span>{' '}
                 <span className="block-lock-doing">{strings.here}</span>
               </>
             )}

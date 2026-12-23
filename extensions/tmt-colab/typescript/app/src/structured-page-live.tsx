@@ -101,7 +101,7 @@ export function LiveStructuredPage({
   todoNumbers?: Readonly<Record<string, string>>;
   /** Blocks an agent has locked: the lock layer marks their updates (#8722). */
   lockedBlocks?: ReadonlySet<string>;
-  onLockedChange?(block: string): void;
+  onLockedChange?(block: string, locked: string): void;
   /** The view's local order (`PageView.seq`). */
   seq?: number;
   binding?: PageBinding;

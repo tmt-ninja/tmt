@@ -5,12 +5,6 @@ export interface FrameBox {
   width: number;
   height: number;
 }
-/** One frame: the blocks it covers, in page order, and the box around them. */
-export interface LockFrame {
-  readonly blocks: readonly HTMLElement[];
-  readonly box: FrameBox;
-}
-
 const usable = ({ left, top, width, height }: FrameBox) =>
   [left, top, width, height].every(Number.isFinite) && width > 0 && height > 0;
 
@@ -25,26 +19,33 @@ function join(boxes: readonly FrameBox[]): FrameBox {
   };
 }
 
-/** The page's blocks that `ids` lock, without those inside another locked block, in runs: two
- * blocks are in one run when they are neighbours in the same container. */
-export function lockedRuns(page: ParentNode, ids: ReadonlySet<string>): HTMLElement[][] {
-  const runs: HTMLElement[][] = [];
-  const last = new Map<Element | null, HTMLElement[] | undefined>();
+/** So many free blocks between two locked ones still leave one region. */
+const FREE_BETWEEN = 2;
+
+/** The page's blocks in `ids`, without those inside another such block, in regions (#8818): two
+ * blocks of one container are in one region when at most two others are between them. */
+export function lockedRegions(page: ParentNode, ids: ReadonlySet<string>): HTMLElement[][] {
+  const regions: HTMLElement[][] = [];
+  const last = new Map<Element | null, { region: HTMLElement[]; free: number }>();
   for (const block of page.querySelectorAll<HTMLElement>('[data-block-id]')) {
     const container = block.parentElement?.closest<HTMLElement>('[data-block-id]') ?? null;
     let outer = container;
     while (outer && !ids.has(outer.dataset.blockId!))
       outer = outer.parentElement?.closest<HTMLElement>('[data-block-id]') ?? null;
     if (outer) continue;
-    let run: HTMLElement[] | undefined;
-    if (ids.has(block.dataset.blockId!)) {
-      run = last.get(container);
-      if (run) run.push(block);
-      else runs.push((run = [block]));
+    const open = last.get(container);
+    if (!ids.has(block.dataset.blockId!)) {
+      if (open) open.free++;
+    } else if (open && open.free <= FREE_BETWEEN) {
+      open.region.push(block);
+      open.free = 0;
+    } else {
+      const region = [block];
+      regions.push(region);
+      last.set(container, { region, free: 0 });
     }
-    last.set(container, run);
   }
-  return runs;
+  return regions;
 }
 
 /** Closer than this, two pictures have no other block between them. */
@@ -73,25 +74,11 @@ export function pictureBands(
   return bands;
 }
 
-/** One frame for each run. A block that is not drawn has no box and no frame; when the boxes that are
- * left cannot be joined, each block gets its own frame. */
-export function lockFrames(
-  runs: readonly (readonly HTMLElement[])[],
+/** The one box around a region. A block that is not drawn has no box; a region without any has none. */
+export function regionBox(
+  region: readonly HTMLElement[],
   measure: (block: HTMLElement) => FrameBox,
-): LockFrame[] {
-  return runs.flatMap((run) => {
-    const drawn = run.flatMap((block) => {
-      const box = measure(block);
-      return usable(box) ? [{ block, box }] : [];
-    });
-    if (!drawn.length) return [];
-    // Side by side blocks are neighbours too, but one box around them could cover a third one.
-    const stacked = drawn.every(
-      ({ box }, index) => index === 0 || box.top >= drawn[index - 1]!.box.top,
-    );
-    const box = join(drawn.map((row) => row.box));
-    return stacked && usable(box)
-      ? [{ blocks: drawn.map((row) => row.block), box }]
-      : drawn.map((row) => ({ blocks: [row.block], box: row.box }));
-  });
+): FrameBox | undefined {
+  const boxes = region.map(measure).filter(usable);
+  return boxes.length ? join(boxes) : undefined;
 }
