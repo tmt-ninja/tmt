@@ -260,12 +260,19 @@ func (e everybody) missingMembers(rows []bindingPresence, outcomes map[string]me
 		switch binding := row.binding; {
 		case row.conflict != nil:
 		case binding == nil:
-			if row.identity.Lifetime != core.LifetimeSaved || row.resume == nil && row.driverSupport == "" {
-				continue // No agent of this identity ever ran.
+			if row.identity.Lifetime != core.LifetimeSaved {
+				continue // A temporary name ends with its pane.
 			}
-			missing.Reason, missing.Message = "no_pane", "it was in no pane when the workspace was saved"
-			if row.resume == nil {
-				missing.Reason, missing.Message = "no_session", "it was in no pane, and no conversation was recorded for it"
+			// Whether a person took it out of its pane or an old release lost
+			// the record looks the same here, so the text claims neither.
+			missing.Reason, missing.Message = "no_pane", "no pane is recorded for it"
+			switch {
+			case row.resume == nil && row.driverSupport == "":
+				missing.Reason, missing.Message = "no_agent", "no pane, conversation or agent is recorded for it, so there is nothing to bring back"
+				next := flavor.Binary + " run " + core.CommandWord(missing.Name) + " <agent>"
+				missing.NextStep = &next
+			case row.resume == nil:
+				missing.Reason, missing.Message = "no_session", "no pane and no conversation is recorded for it"
 			}
 		case binding.Session.RuntimeState == "ended" && row.presence == "active":
 			continue // Its agent ended in a pane that is still open.
@@ -348,8 +355,9 @@ func othersText(others []missingMember) string {
 		}
 	}
 	for _, kind := range []struct{ reason, text, next string }{
-		{"no_pane", "In no pane when the workspace was saved", "To bring one back, run " + flavor.Binary + " resume <name>"},
-		{"no_session", "In no pane, and without a recorded conversation", "To start one anew, run " + flavor.Binary + " resume --new <name>"},
+		{"no_pane", "No pane is recorded for these, so they were not started", "To bring one back, run " + flavor.Binary + " resume <name>"},
+		{"no_session", "No pane and no conversation is recorded for these", "To start one anew, run " + flavor.Binary + " resume --new <name>"},
+		{"no_agent", "No pane, conversation or agent is recorded for these, so there is nothing to bring back", "To start an agent under a name, run " + flavor.Binary + " run <name> <agent>"},
 	} {
 		names, more := idle[kind.reason], ""
 		if len(names) == 0 {
