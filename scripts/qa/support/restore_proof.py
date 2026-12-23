@@ -201,6 +201,9 @@ class World:
         rows = self.query('SELECT runtime_pid FROM bindings WHERE identity_id = ?', member['id'])
         return bool(rows) and any(a['pid'] == rows[0][0] and a['provider'] == provider for a in self.agents())
 
+    def died(self, member):
+        return all(a['pid'] != member['pid'] for a in self.agents())
+
     def start(self, name, host, provider, how, pane=None):
         first = 'Before' + name if how in ('rename', 'board') else name
         command = f'tmt run --save {first} {provider}'
@@ -216,7 +219,7 @@ class World:
         except Broken as error:
             m = self.member(first)
             if m and m['host'] and not m['session'] and self.answers(m, provider):
-                self.unrecorded.append({'member': name, 'host': host, 'provider': provider, 'named': False, 'old': self.all_old or name in OLD,
+                self.unrecorded.append({'pid': self.query('SELECT runtime_pid FROM bindings WHERE identity_id = ?', m['id'])[0][0], 'member': name, 'host': host, 'provider': provider, 'named': False, 'old': self.all_old or name in OLD,
                                         'why': 'runs, but its session was never recorded: its first hook failed'})
                 return
             raise Broken(f'{error}\nstore {self.member(first)}\nagents {self.agents()[-2:]}\n{self.screen(self.pane[name]) if host == "tmux" else self.run("tmt", "check", first, "30")[1]}')
@@ -574,7 +577,9 @@ def one(kind, number, args):
         for member in world.unrecorded:
             lines = [l for l in said.splitlines() if member['member'] in l]
             member['named'] = any(re.search('no (session|remembered conversation)|without a recorded conversation', l) for l in lines)
-            if not (member['old'] and member['named']):  # No restore can bring it back; it has to say so.
+            now = world.member(member['member'])
+            member['runs_on'] = bool(now) and world.answers(now, member['provider']) and not world.died(member)
+            if not member['runs_on'] and not (member['old'] and member['named']):  # No restore can bring it back; it has to say so.
                 lost = lost + [member]
         result['never_recorded'] = [m['member'] for m in world.unrecorded]
         result.update(lost=lost, said=said[-6000:])
