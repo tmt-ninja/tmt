@@ -7,18 +7,49 @@
     8858
   ],
   "start": [
-    "A new user account without TMT, with one provider signed in."
+    "A new user account without TMT, on a hosted CI runner. It has tmux and one provider.",
+    "The provider is fake; a real sign-in is not part of it."
   ],
   "steps": [
     "Install as the website says.",
-    "Follow only what the screen says until an agent runs and answers one message."
+    "`tmt setup`, with the proposed answers.",
+    "Start an agent and send it a message."
   ],
   "expect": [
-    "It works without reading anything else, in at most 5 commands and 5 minutes.",
-    "Each message names the next step."
+    "The installer brings the release under test and names the next command.",
+    "Setup succeeds, and the message arrives once.",
+    "All of it takes less than 5 minutes."
   ],
   "symptom": [
     "The user stops because a message does not say what to do."
   ],
-  "automated_by": "No script yet; the release proofs install and upgrade each archive"
+  "control": "The account has no TMT before the installer runs.",
+  "proof": {
+    "fails_on": [],
+    "passes_on": [],
+    "by": "nobody yet: the script has never run on a hosted runner"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 400,
+  "run": "first_start.py",
+  "variants": [
+    {
+      "name": "first-start",
+      "runs": 1,
+      "what": "the latest public release"
+    }
+  ],
+  "automated_by": "The release proofs install and upgrade each archive; none starts an agent. On any other computer the script refuses"
 }

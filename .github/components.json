@@ -370,6 +370,7 @@
         "scripts/hosted-test.sh",
         "scripts/qa/**",
         ".github/workflows/hosted-test.yml",
+        ".github/workflows/qa-first-start.yml",
         "typescript/scripts/hosted-test.mjs",
         "typescript/scripts/hosted-test.d.mts",
         "typescript/scripts/ci-failure-watch.mjs",

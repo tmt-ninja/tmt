@@ -1,0 +1,27 @@
+{
+  "id": "QA-124",
+  "title": "Click another agent while a chat has the keyboard",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    7776,
+    7786
+  ],
+  "start": [
+    "The board shows the chat of agent A, and its input has the keyboard."
+  ],
+  "steps": [
+    "Click the name of agent B in the list.",
+    "Type a line.",
+    "Click the chat input of B and type again."
+  ],
+  "expect": [
+    "The chat of B opens. No other input box appears, and the keyboard is not caught in one.",
+    "A click into the chat input gives it the keyboard.",
+    "No typed text goes to A."
+  ],
+  "symptom": [
+    "The keyboard stays in a message box at the bottom of the screen."
+  ],
+  "automated_by": "No script yet"
+}

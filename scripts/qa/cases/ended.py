@@ -77,8 +77,9 @@ def board(choice):
         view.zoom('READY claude')
         time.sleep(1)
         view.send('/exit\r')
-        view.wait('Agent ended')
+        view.wait(('Agent ended', 'has ended'))  # The second form since #8859.
         gone(w, first)
+        time.sleep(2)  # Since then keys typed across the end choose nothing.
         if choice == 'elsewhere':
             w.must('resume', 'worker')
         else:

@@ -26,12 +26,14 @@
   ],
   "control": "With the old version, each member gets a message.",
   "proof": {
-    "fails_on": [],
+    "fails_on": [
+      "bed07f548d (prompt: about 54 s)"
+    ],
     "passes_on": [
       "e1deabfb36 (busy)",
       "bed07f548d (idle)"
     ],
-    "by": "qa-claude, from build 919; no build is known to fail"
+    "by": "qa-claude, from build 919; the pass side of prompt waits for the first release with #8905"
   },
   "needs": {
     "platform": [
@@ -59,6 +61,11 @@
       "name": "busy",
       "runs": 3,
       "what": "two members work, and one message waits for each"
+    },
+    {
+      "name": "prompt",
+      "runs": 3,
+      "what": "a message sent right after the upgrade arrives within 15 s; the old release needs the fix of #8905 too"
     }
   ],
   "automated_by": "The download, `tmt upgrade` itself and Colab are not part of it; the release proofs cover the archives"

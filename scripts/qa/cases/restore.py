@@ -1,7 +1,7 @@
 """QA-101: one restore brings back every member. The proof itself is support/restore_proof.py."""
 import argparse, os, signal, subprocess, sys, tempfile
 
-VARIANTS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'stores', 'nested', 'nestedrun', 'nestedname')
+VARIANTS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'detached', 'stores', 'nested', 'nestedrun', 'nestedname')
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('variant', choices=VARIANTS)
@@ -14,7 +14,8 @@ if not args.old:
 proof = os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support', 'restore_proof.py')
 with tempfile.TemporaryDirectory(prefix='tmtqa-restore-') as out:
     run = subprocess.Popen([sys.executable, proof, '--new', args.bin + '/tmt', '--old', args.old + '/tmt', '--only', args.variant,
-                            '--runs', '1', '--jobs', '1', '--out', out], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                            '--runs', '1', '--jobs', '1', '--out', out], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                           start_new_session=True)  # A second signal, sent to the whole group, would end it before it cleans up.
     signal.signal(signal.SIGTERM, lambda *_: run.terminate())  # The proof ends its own world.
     said = run.communicate()[0]
 code = run.returncode if run.returncode in (0, 1) else 2

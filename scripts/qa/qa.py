@@ -206,14 +206,30 @@ def tested(folder):
     return {'version': version[-1] if version else None, 'commit': commits['tmt'] + mixed, 'binary': digest.hexdigest()[:16]}
 
 
+RUNNING, STOPPED = set(), []
+
+
+def stop(*_):
+    """A stopped run starts nothing more, and each running script removes its world."""
+    if not STOPPED:
+        STOPPED.append(True)
+        for process in list(RUNNING):
+            process.send_signal(signal.SIGTERM)
+
+
 def one(case, variant, number, args, build, batch):
+    if STOPPED:
+        return None
     folder = os.path.join(os.path.dirname(RESULTS), 'evidence', batch)
     os.makedirs(folder, exist_ok=True)
     evidence = f'{folder}/{case["id"]}-{variant}-{number}.log'
     command = [sys.executable, f'{CASES}/{case["run"]}', variant, '--bin', args.bin, *(['--old', args.old] if args.old else [])]
     began, late = time.time(), False
     with open(evidence, 'w') as log:
-        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        RUNNING.add(process)
+        if STOPPED:  # The stop came while this one started.
+            process.send_signal(signal.SIGTERM)
         try:
             code = process.wait(case['limit_seconds'])
         except subprocess.TimeoutExpired:
@@ -226,6 +242,9 @@ def one(case, variant, number, args, build, batch):
                 process.wait()
             code = 2
             log.write(f'\nNOT TESTED no end within {case["limit_seconds"]} s\n')
+        RUNNING.discard(process)
+    if STOPPED:
+        return None  # Nobody can say what a stopped run would have shown.
     row = {'case': case['id'], 'variant': variant, 'run': number, 'batch': batch, 'at': time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime(began)),
            'seconds': round(time.time() - began, 1), 'result': VERDICT.get(code, 'not tested'), **build,
            'platform': f'{platform.system().lower()}-{platform.machine()}', 'evidence': evidence}
@@ -255,11 +274,13 @@ def run(args):
         return 2
     print(f'{len(jobs)} runs of {build["version"]} {build["commit"] or ""}, {args.jobs} at a time; results: {RESULTS}', flush=True)
     os.makedirs(os.path.dirname(RESULTS), exist_ok=True)
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, stop)
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        rows = [future.result() for future in [pool.submit(one, *job, args, build, batch) for job in jobs]]
+        rows = [row for row in [future.result() for future in [pool.submit(one, *job, args, build, batch) for job in jobs]] if row]
     counts = {kind: sum(row['result'] == kind for row in rows) for kind in ('pass', 'fail', 'not tested')}
-    print(', '.join(f'{count} {kind}' for kind, count in counts.items()))
-    return 1 if counts['fail'] else 2 if counts['not tested'] else 0
+    print(', '.join(f'{count} {kind}' for kind, count in counts.items()) + (', stopped before the end' if STOPPED else ''))
+    return 1 if counts['fail'] else 2 if counts['not tested'] or STOPPED else 0
 
 
 def main():

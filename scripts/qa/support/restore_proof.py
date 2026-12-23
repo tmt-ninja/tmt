@@ -12,7 +12,8 @@ starts on the restarted tmux server first, where it gets the pane ID of an old o
 types `tmt workspace restore` once in a new pane as a person would, and compares every member by identity id and provider session with what its own agent recorded before.
 The truth comes from the fake agents and the store, never from a snapshot or a count.
 
-A member is LOST when its session was never recorded although its agent runs, or when its identity is gone or not running, runs another session, runs on
+A member is LOST when its session was never recorded although its agent runs (one that the older
+release started is excused if the restore names it and says that it has no conversation), or when its identity is gone or not running, runs another session, runs on
 another host, or runs twice. --builtin also types `tmt workspace restore --host pty`; it only
 helps to tell the causes apart and is not the proof.
 Two more cases cover a pane that is taken over (second cause in #8844): `stores` runs a second
@@ -23,11 +24,11 @@ Every program runs with TMT's test guard, so none can reach the person's own tmu
 run in which the guard had to refuse something counts as broken. Before any member opens, the
 panes prove that they are private, as tmuxtest.CheckPane does (#8846).
 Exit status: 0 no member lost in any run, 1 members lost, 2 the script itself failed."""
-import argparse, concurrent.futures, json, os, shlex, shutil, signal, sqlite3, subprocess, sys, tempfile, threading, time, traceback
+import argparse, concurrent.futures, json, os, re, shlex, shutil, signal, sqlite3, subprocess, sys, tempfile, threading, time, traceback
 
 import world  # The fake agent, beside this file.
 TMUX = shutil.which('tmux') or '/opt/homebrew/bin/tmux'
-KINDS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse')
+KINDS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'detached')
 EXTRA = ('stores', 'nested', 'nestedrun', 'nestedname')  # Ways a member's pane is taken over; see takeover().
 # name, host, provider, first binary, how it was started, talks after its start
 TEAM = [
@@ -43,6 +44,8 @@ TEAM = [
     ('PtyBoard', 'pty', 'claude', 'new', 'board', True), ('PtyBoardCodex', 'pty', 'codex', 'new', 'board', False),
     ('PtyRenamed', 'pty', 'codex', 'new', 'rename', True),
 ]
+
+OLD = {row[0] for row in TEAM if row[3] == 'old'}
 
 
 stop = threading.Event()
@@ -211,7 +214,7 @@ class World:
         except Broken as error:
             m = self.member(first)
             if m and m['host'] and not m['session'] and self.answers(m, provider):
-                self.unrecorded.append({'member': name, 'host': host, 'provider': provider, 'named': False,
+                self.unrecorded.append({'member': name, 'host': host, 'provider': provider, 'named': False, 'old': self.all_old or name in OLD,
                                         'why': 'runs, but its session was never recorded: its first hook failed'})
                 return
             raise Broken(f'{error}\nstore {self.member(first)}\nagents {self.agents()[-2:]}\n{self.screen(self.pane[name]) if host == "tmux" else self.run("tmt", "check", first, "30")[1]}')
@@ -245,6 +248,7 @@ class World:
                 raise Broken(f'{name} resumed another session')
 
     def build(self, all_old):
+        self.all_old = all_old
         self.private()
         waves = [('old', self.old), ('new', self.new)] if not all_old else [('old', self.old)]
         for wave, binary in waves:
@@ -318,13 +322,17 @@ class World:
                     held = False
             if os.path.exists(done) and open(done).read().strip():
                 break
-            if not answered and 'Restore this smaller workspace' in self.screen(pane):
-                self.type(pane, 'y')
-                answered = True
+            text = self.screen(pane).rstrip()
+            last = (text.splitlines() or [''])[-1]
+            if not answered and ('Restore this smaller workspace' in text or 'Which one?' in last):
+                self.type(pane, 'y' if 'Restore this smaller' in text else '')  # Enter: everybody, each where they were.
+                answered = time.time()
+            elif time.time() - (answered or began) > 15 and re.search(r'\?( \[.*\])?:?$', last):
+                raise Broken(f'the restore asks something that this proof has no answer for: {last}')
             time.sleep(.2)
         else:
             return 'no answer in 180s\n' + self.screen(pane)
-        return f'exit {open(done).read().strip()}{" after a yes" if answered else ""}\n' + self.screen(pane)
+        return f'exit {open(done).read().strip()}{" after one answer" if answered else ""}\n' + self.screen(pane)
 
     def inside(self):
         """Every process under each pane of the running tmux server: pane IDs start again after a restart."""
@@ -469,6 +477,17 @@ def one(kind, number, args):
                 time.sleep(32)  # Hooks save the workspace at most once in 30 seconds.
             world.run('tmt', 'talk', 'ClaudeRun', 'after the upgrade', '--detach')
             time.sleep(world.settle)
+        if kind == 'detached':  # A person ended this member and took it off its pane, before the last save.
+            gone = next(i for i, m in expected.items() if m['name'] == 'ClaudeIdle')
+            away = expected.pop(gone)
+            world.type(away['pane'], '/exit')
+            until('the agent ended', lambda: all(a['session'] != away['session'] for a in world.agents()))
+            time.sleep(1)
+            world.type(away['pane'], 'tmt unbind')
+            until('detached', lambda: not world.query('SELECT 1 FROM bindings WHERE identity_id = ?', gone))
+            time.sleep(32)  # Hooks save the workspace at most once in 30 seconds.
+            world.run('tmt', 'talk', 'ClaudeRun', 'after the detach', '--detach')
+            time.sleep(world.settle)
         if kind != 'coldupgrade':
             result['unsaved'] = world.saved(expected)
         if kind == 'ending':  # The old agents end only when the restore has reached them.
@@ -497,6 +516,11 @@ def one(kind, number, args):
         if args.builtin:
             said += world.restore('--host pty')
         lost = world.judge(expected, said)
+        if kind == 'detached':
+            back = any(a['session'] == away['session'] for a in world.agents())
+            if back or not any('ClaudeIdle' in l and 'resumed' not in l for l in said.splitlines()):
+                lost.append({'member': 'ClaudeIdle', 'host': 'tmux', 'provider': 'claude', 'named': back,
+                             'why': 'was started although a person had detached it' if back else 'was detached, and restore does not say so'})
         if kind == 'twice':
             result['first'] = lost
             said2 = world.restore()             # Asked again at once.
@@ -513,7 +537,12 @@ def one(kind, number, args):
             lost, said = list(seen.values()), said + said2 + said3
         if kind == 'ending':
             result['waited'] = world.waited
-        lost = lost + world.unrecorded
+        for member in world.unrecorded:
+            lines = [l for l in said.splitlines() if member['member'] in l]
+            member['named'] = any(re.search('no (session|remembered conversation)|without a recorded conversation', l) for l in lines)
+            if not (member['old'] and member['named']):  # No restore can bring it back; it has to say so.
+                lost = lost + [member]
+        result['never_recorded'] = [m['member'] for m in world.unrecorded]
         result.update(lost=lost, said=said[-6000:])
     except Exception as error:  # noqa: BLE001 - every fault of the proof is reported.
         result.update(broken=str(error) if isinstance(error, Broken) else traceback.format_exc())

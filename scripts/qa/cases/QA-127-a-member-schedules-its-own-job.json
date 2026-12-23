@@ -1,0 +1,24 @@
+{
+  "id": "QA-127",
+  "title": "A member manages its own scheduled jobs",
+  "area": "jobs",
+  "severity": "medium",
+  "origin": [
+    7420
+  ],
+  "start": [
+    "A squad with a lead and two members."
+  ],
+  "steps": [
+    "A member adds, changes, pauses and removes a job for itself.",
+    "It tries the same for the other member."
+  ],
+  "expect": [
+    "Its own jobs work without the lead or the user.",
+    "For the other member it is refused, nothing changes, and the message says who can do it."
+  ],
+  "symptom": [
+    "\"Only the recorded user or this squad's lead can change jobs\" for its own job."
+  ],
+  "automated_by": "No script yet"
+}
