@@ -60,12 +60,10 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          # The first restore key ends in `-`, so it takes the newest dated entry. Without it
-          # an entry named exactly like the bare prefix would win over every dated one.
+          # The restore key ends in `-`, so it takes the newest dated entry. Never add the bare
+          # prefix: an old entry of exactly that name wins over every dated one.
           key: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}-newest
-          restore-keys: |
-            go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}-
-            go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
+          restore-keys: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}-
       - uses: ./.github/actions/setup-node-toolchain
         with:
           node-version: 26.15.1
