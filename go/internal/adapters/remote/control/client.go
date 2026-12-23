@@ -173,7 +173,7 @@ func (c Client) Status(ctx context.Context, p Projection) (map[string]jsontext.V
 		return nil, err
 	}
 	size := len(d)
-	if body, listed := d["origins"]; listed {
+	if body, listed := d["origins"]; listed && p == Ordinary {
 		var origins []string
 		if json.Unmarshal(body, &origins) != nil || len(origins) != 2 || origins[0] != d.text("origin") || !remoteprotocol.NetworkOrigin(origins[1]) {
 			return nil, socketError("invalid live status descriptor")

@@ -83,6 +83,10 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 	if got := string(status["origins"]); status.text("origin") != local || got != `["`+local+`","`+entryOrigin+`"]` {
 		t.Fatalf("status = %v", status)
 	}
+	// Colab reads this form strictly to find the loopback entry.
+	if machine := checkDocument(t, w.run(true, "status", "--machine", "--json")); len(machine) != 4 || machine.text("origin") != local || machine.text("machineId") == "" {
+		t.Fatalf("machine status = %v", machine)
+	}
 
 	get := func(listener, host, path string) int {
 		t.Helper()

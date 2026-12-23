@@ -46,7 +46,7 @@ credentials, query, fragment or explicit default port.
 
 Host must equal the public authority. POST and upgrades require the exact Origin,
 including on CLI requests. Reject foreign and null origins. No cross-origin API
-is exposed. While the entry is open, local status adds `origins`: the loopback origin, then
+is exposed. While the entry is open, plain `status` adds `origins`: the loopback origin, then
 the public one. The readiness document adds `networkAddress`. A signed-in
 owner browser can read it at `<prefix>/x/-/shell`. The public origin persists in
 `remote.db`. Changing it with outstanding grants requires `--change-origin`,

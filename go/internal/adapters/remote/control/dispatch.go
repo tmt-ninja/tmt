@@ -93,11 +93,13 @@ func (s *Server) dispatch(ctx context.Context, d document) (any, error) {
 		}
 	case "status":
 		v := row{"running": true, "origin": cfg.Origin, "path": cfg.Prefix}
-		if cfg.Invites != nil {
-			v["origins"] = []string{cfg.Origin, cfg.Invites.Origin}
-		}
 		switch {
 		case d.only("op"):
+			// Extensions read the other two forms strictly, and they use the
+			// loopback entry only.
+			if cfg.Invites != nil {
+				v["origins"] = []string{cfg.Origin, cfg.Invites.Origin}
+			}
 			return v, nil
 		case d.only("op", "machine") && string(d["machine"]) == "true":
 			v["machineId"] = cfg.Pairing.MachineID()
