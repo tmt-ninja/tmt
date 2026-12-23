@@ -279,6 +279,10 @@ func (c *TerminalConnection) withDeadline(ctx context.Context, operation func() 
 	if !stop() || ctx.Err() != nil {
 		return ctx.Err()
 	}
+	// The socket can time out a moment before ctx does.
+	if err != nil && !deadline.IsZero() && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
 	return err
 }
 
