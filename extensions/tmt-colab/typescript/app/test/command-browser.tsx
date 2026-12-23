@@ -4,6 +4,7 @@ import '@tmt/browser-ui/static.css';
 import '../src/style.css';
 import { createRoot } from 'react-dom/client';
 import { ShareDialog } from '../src/share-dialog.js';
+import { GuestRefused, type GuestPort, type GuestView } from '../src/guest-port.js';
 import type { ManagementPort, ManagementView } from '../src/management.js';
 
 const params = new URLSearchParams(location.search);
@@ -130,10 +131,47 @@ const port: ManagementPort = {
   readTemplates: async () => ({ default: 'starter', templates: [] }),
   setProjects: async () => {},
 };
+/** The person the page is shared with (#8764), by the state the serve would answer. */
+const guest = params.get('guest');
+const person = (state: 'invited' | 'joined', name = 'Sam') => ({
+  id: '33333333-3333-4333-8333-333333333333',
+  name,
+  state,
+  ...(state === 'invited' && { expiresAt: Date.now() + 86_400_000 }),
+});
+let guests: GuestView = {
+  person: guest === 'invited' || guest === 'joined' ? person(guest) : null,
+  cleaning: guest === 'cleaning',
+  ...(guest === 'other-page' || guest === 'blocks-only' ? { unavailable: guest } : {}),
+};
+const guestCalls: string[] = [];
+Object.assign(window, {
+  guestCalls,
+  guestJoins: () => (guests = { ...guests, person: person('joined', guests.person?.name) }),
+});
+const guestPort: GuestPort = {
+  read: async () => {
+    if (guest === 'unread') throw new Error('fixture read failed');
+    return guests;
+  },
+  invite: async (_page, name) => {
+    guestCalls.push(`invite ${name}`);
+    if (guest === 'refused') throw new GuestRefused();
+    guests = { person: person('invited', name), cleaning: false };
+    // The invite was made, and its answer was lost on the way.
+    if (guest === 'lost') throw new Error('fixture answer lost');
+    return { view: guests, url: `https://hub.example/r/fixture/join#${'k'.repeat(43)}` };
+  },
+  remove: async () => {
+    guestCalls.push('remove');
+    guests = { person: null, cleaning: guests.person?.state === 'joined' };
+    return guests;
+  },
+};
 const root = createRoot(document.getElementById('root')!);
 root.render(
   <ShareDialog
-    port={port}
+    port={guest === null ? port : { ...port, guests: guestPort }}
     pageId={pageId}
     title="Review notes"
     close={() => {}}

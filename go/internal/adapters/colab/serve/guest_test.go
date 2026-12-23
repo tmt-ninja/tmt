@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -240,7 +242,7 @@ func TestAGuestAsksForNothingElse(t *testing.T) {
 	f.otherPage(t, 9)
 	f.guestTab(t).join()
 	h := contextHeader(t, memberContext(guestMember, guestPhone))
-	want := string(f.request(t, "GET", "/api/guest", nil, h, 403))
+	want := string(f.request(t, "POST", guestPath, nil, h, 403))
 	for _, path := range []string{"/api/pages", "/api/pages/" + id(1), "/api/pages/" + id(9), "/api/pages/" + id(98), "/api/templates", "/api/serve-release", "/api/devices/register", "/api/events", "/sync", "/api/guest/x", ManagementPath, AttachReadPath, BrowserManagementPath} {
 		for _, method := range []string{"GET", "POST"} {
 			if got := string(f.request(t, method, path, nil, h, 403)); got != want {
@@ -286,6 +288,71 @@ func TestOnlyTheInvitedPersonComesIn(t *testing.T) {
 	plain := typedFixture(t) // not a hub
 	if _, code := plain.dialGuest(t, memberContext(guestMember, guestPhone)); code != 403 {
 		t.Error("a space without guests let one in")
+	}
+}
+
+func TestAGuestIsToldWhetherTheyStillHaveAccess(t *testing.T) {
+	f := hubFixture(t)
+	ask := func(f *fixture, d colabstore.DeviceContext) int {
+		r := httptest.NewRequest("GET", guestPath, nil)
+		r.Header = contextHeader(t, d)
+		w := httptest.NewRecorder()
+		f.ServeHTTP(w, r)
+		if w.Body.Len() != 0 && w.Code == 204 {
+			t.Error(w.Body)
+		}
+		return w.Code
+	}
+	d := memberContext(guestMember, guestPhone)
+	if code := ask(f, d); code != 204 {
+		t.Fatal(code)
+	}
+	if code := ask(f, memberContext(72, 73)); code != 403 {
+		t.Error("a stranger:", code)
+	}
+	must(t, f.removeGuest(t.Context(), id(1), id(guestMember)))
+	if code := ask(f, d); code != 403 {
+		t.Error("after the removal:", code)
+	}
+	if code := ask(typedFixture(t), d); code != 403 {
+		t.Error("a space without guests:", code)
+	}
+}
+
+func TestTheAppOpensAsTheGuestsViewForAGuestOnly(t *testing.T) {
+	app, err := ReadApp(fstest.MapFS{
+		"index.html":    {Data: []byte(`<head></head><script src="./assets/app.js"></script>`)},
+		"renderer.html": {Data: []byte("opaque")}, "mockup-renderer.html": {Data: []byte("opaque")}, "reader.html": {Data: []byte("<head></head>")},
+		"assets/app.js": {Data: []byte("app")}, "assets/app.css": {Data: []byte("body{}")},
+	})
+	must(t, err)
+	get := func(f *fixture, path, context string) *httptest.ResponseRecorder {
+		f.app = app
+		r := httptest.NewRequest("GET", path, nil)
+		if context != "" {
+			r.Header.Set("Tmt-Device-Context", context)
+		}
+		w := httptest.NewRecorder()
+		f.ServeHTTP(w, r)
+		return w
+	}
+	const mark = `name="tmt-colab-guest"`
+	guest := string(wire(t, memberContext(guestMember, guestPhone)))
+	owner := `{"owner":true,"deviceId":"d","name":"n"}`
+	hub := hubFixture(t)
+	if w := get(hub, "/", guest); w.Code != 200 || !strings.Contains(w.Body.String(), mark) {
+		t.Errorf("a guest: %d %s", w.Code, w.Body)
+	}
+	if w := get(hub, "/assets/"+app.version+"/app.js", guest); w.Code != 200 {
+		t.Error("a guest's script:", w.Code)
+	}
+	for name, w := range map[string]*httptest.ResponseRecorder{"the owner": get(hub, "/", owner), "nobody": get(hub, "/", "")} {
+		if w.Code != 200 || strings.Contains(w.Body.String(), mark) {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	if w := get(typedFixture(t), "/", guest); w.Code != 400 {
+		t.Error("a space without guests:", w.Code)
 	}
 }
 

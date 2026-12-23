@@ -117,6 +117,8 @@ import { type Drag, useBlockDrag } from './use-block-drag.js';
 import {
   BLOCK_MENU_ACTIONS,
   blockMenuActions,
+  guestMay,
+  type GuestMay,
   type BlockMenuAction,
   type BlockUpload,
   type DeleteToast,
@@ -304,6 +306,9 @@ export interface StructuredPageProps {
   ): boolean;
   /** No editing at all: a reader, or a page this device may not change. */
   readonly?: boolean;
+  /** The page is shared with this person, who edits it as a guest (#8764): no files, no other pages,
+   * and some blocks only move (`guestMay`). */
+  guest?: boolean;
   /** The insert menu open under the focused block. */
   menu?: InsertMenu;
   /** An insert entry was chosen, or the pointer is over one. */
@@ -718,8 +723,14 @@ export function StructuredPage(props: StructuredPageProps) {
         onPasteCapture={(event) => {
           const files = carried(event.clipboardData);
           if (!files.length) return;
+          if (props.guest) {
+            // The text beside the files still pastes; a paste of files alone does nothing.
+            props.onFilesRefused?.();
+            if (event.clipboardData.getData('text/plain')) return;
+          }
           event.preventDefault();
           event.stopPropagation();
+          if (props.guest) return;
           if (!props.onAttach || props.readonly) props.onFilesRefused?.();
           else props.onAttach(files, landedOn(event.target));
         }}
@@ -1123,6 +1134,7 @@ function Blocks({
           canComment={!!rest.onAnnotateBlock}
           canCopy={!!rest.canCopyBlockLink?.(block.id)}
           hasEarlier={rest.hasEarlier}
+          guest={rest.guest ? guestMay(tree, block.id) : undefined}
           onAction={rest.onAction}
           onHoverAction={rest.onHoverAction}
           onClose={rest.onCloseBlockMenu}
@@ -1308,6 +1320,7 @@ function ActionsPopover({
   canComment,
   canCopy,
   hasEarlier,
+  guest,
   onAction,
   onHoverAction,
   onClose,
@@ -1319,6 +1332,7 @@ function ActionsPopover({
   canComment: boolean;
   canCopy: boolean;
   hasEarlier?: boolean;
+  guest?: GuestMay;
   onAction?(action: BlockMenuAction, id: string): void;
   onHoverAction?(action: string): void;
   onClose?(): void;
@@ -1373,7 +1387,7 @@ function ActionsPopover({
         activeId={active && `block-action-${active}`}
       >
         {list === 'turn-into' &&
-          blockMenuActions(block, list).map((id) => {
+          blockMenuActions(block, list, false, false, false, guest).map((id) => {
             const turn = id.slice('turn-'.length) as keyof typeof strings.blockActions.turnTypes;
             return (
               <BlockMenuItem
@@ -1394,7 +1408,7 @@ function ActionsPopover({
             );
           })}
         {!list &&
-          blockMenuActions(block, undefined, canComment, canCopy, hasEarlier)
+          blockMenuActions(block, undefined, canComment, canCopy, hasEarlier, guest)
             .filter((id) => !id.startsWith('progress-') && !id.startsWith('topic-'))
             .map((id) => {
               // Turn into (#6742) opens its list in this menu; the rest are the catalog's actions.
@@ -2490,7 +2504,13 @@ function Content({
             selected={spec.selected}
           />
         );
-      return <ParentPageView spec={spec} source={rest.pageViewSource} />;
+      return (
+        <ParentPageView
+          spec={spec}
+          source={rest.pageViewSource}
+          closed={rest.guest ? strings.guest.listClosed : undefined}
+        />
+      );
     }
     case 'question':
       // A writer edits it in place; answers go through the page's answer path; without one (a

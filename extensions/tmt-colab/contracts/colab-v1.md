@@ -2233,23 +2233,27 @@ Remote confirms it or does not know the member; until then `cleaning` is true.
 **What a guest can ask for** is only this. Everything else gets one and the same 403, whether it exists or not:
 
 - `GET api/guest`, a WebSocket with the protocol `colab-guest-v1`. The guest names no page; the grant does.
+- `GET api/guest` without that protocol: 204 while they have access. A socket that does not open cannot say why.
 - `GET api/guest/files/<attachment ID>`: the bytes of a file that a block on the page shows. A file of a comment, of Chat,
   of another page, or one that is listed and not shown, is refused like one that does not exist.
+
+The app itself is not in this list. Any person of the network gets its files, which are the same for everyone, and
+`index.html` with `<meta name="tmt-colab-guest">`, by which it opens as the guest's view and tells who was removed so.
 
 The device has to be the browser of a person that Remote admitted to its network, who is not its owner. The
 first one joins with it while the invite lasts. A device keeps its key and never goes back to an earlier
 revision. The grant is checked at the start, with each message, and in the transaction that stores a change.
 
-| Message        | From  | Holds                                                                                                                                                                                     |
-| -------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `page-join`    | Guest | `writer` and `fresh`, as [a tab](#a-tab-on-its-page) sends them                                                                                                                           |
-| `page-joined`  | Serve | The whole page as it is now, always: changes that were missed could hold what was deleted since                                                                                           |
-| `page-change`  | Guest | One `change`                                                                                                                                                                              |
-| `page-changed` | Serve | One stored change                                                                                                                                                                         |
-| `page-refused` | Serve | As for a tab                                                                                                                                                                              |
-| `threads`      | Serve | `{writer, threads, replies}`: all comments on the page's blocks, in the form of `conversations.json`, and what agents answered in them, each time they change. `writer` signs the guest's |
-| `comment`      | Guest | `operation` and `comment`                                                                                                                                                                 |
-| `commented`    | Serve | The `operation`, and `code` if it was refused                                                                                                                                             |
+| Message        | From  | Holds                                                                                                                                                                                                          |
+| -------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `page-join`    | Guest | `writer` and `fresh`, as [a tab](#a-tab-on-its-page) sends them                                                                                                                                                |
+| `page-joined`  | Serve | The whole page as it is now, always: changes that were missed could hold what was deleted since                                                                                                                |
+| `page-change`  | Guest | One `change`                                                                                                                                                                                                   |
+| `page-changed` | Serve | One stored change                                                                                                                                                                                              |
+| `page-refused` | Serve | As for a tab                                                                                                                                                                                                   |
+| `threads`      | Serve | `{page, writer, threads, replies}`: the page's ID, all comments on the page's blocks, in the form of `conversations.json`, and what agents answered in them, each time they change. `writer` signs the guest's |
+| `comment`      | Guest | `operation` and `comment`                                                                                                                                                                                      |
+| `commented`    | Serve | The `operation`, and `code` if it was refused                                                                                                                                                                  |
 
 What the serve sends is JSON cut into frames with `type`, `index`, `count` and `bytes`, at most 32 KiB each. Any other
 message, or a field that is not listed, ends the connection.

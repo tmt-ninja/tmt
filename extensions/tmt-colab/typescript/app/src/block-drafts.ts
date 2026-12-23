@@ -136,6 +136,34 @@ export function blockDraftStore(space: string, device: string) {
   }
   return { load, ...draftOperations(change) };
 }
+/** Drafts kept only while the page is open: a guest's device keeps nothing of a page that is
+ * someone else's (#8764). `unsent` is every text that did not reach the page. */
+export function memoryBlockDraftStore() {
+  let drafts: BlockDraft[] = [];
+  let unsent: readonly string[] = [];
+  const changed = new Set<() => void>();
+  const store = {
+    load: async () => [...drafts],
+    ...draftOperations(async (_page, edit) => {
+      const next = edit([...drafts]);
+      if (next === false) return false;
+      if (next) {
+        drafts = next;
+        unsent = drafts.map(({ value }) => value).filter((value) => value.trim());
+        for (const notify of changed) notify();
+      }
+      return true;
+    }),
+  };
+  return {
+    store: store as BlockDraftStore,
+    unsent: () => unsent,
+    subscribe(notify: () => void) {
+      changed.add(notify);
+      return () => void changed.delete(notify);
+    },
+  };
+}
 export type BlockDraftStore = ReturnType<typeof blockDraftStore> & {
   recover?(page: string): Promise<{ drafts: BlockDraft[]; issues: DraftRecoveryIssue[] }>;
   markRecoveryIssuesSeen?(page: string, issues: readonly DraftRecoveryIssue[]): Promise<void>;

@@ -1,0 +1,57 @@
+.guest-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.guest-page[data-panel] {
+  grid-template-columns: minmax(0, 1fr) 380px;
+}
+.guest-page > .tmt-ui-panel {
+  padding-inline: 24px;
+  border-inline-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  position: sticky;
+  top: var(--colab-header-height);
+  height: calc(100dvh - var(--colab-header-height));
+}
+/* The title starts where the blocks' text does. A guest's page has no outline, so the block column
+   takes the place that style.css keeps for one. */
+.guest-title {
+  margin: 32px 0 16px;
+  padding-inline: calc(var(--tmt-ui-header-padding-inline) + var(--colab-block-inset))
+    var(--colab-lane);
+  overflow-wrap: anywhere;
+  font: 600 28px/1.25 var(--tmt-ui-font-body);
+}
+@media (min-width: 641px) {
+  .guest-page .canvas {
+    box-sizing: border-box;
+    width: min(100%, 960px);
+    margin-inline: auto;
+    padding-inline: 0 var(--colab-lane);
+  }
+  .guest-title {
+    padding-inline: var(--colab-block-inset) 0;
+  }
+  .guest-page .structured-layout {
+    grid-template-columns: minmax(0, 1fr);
+    margin-inline: 0;
+  }
+}
+.guest-composer {
+  display: grid;
+  justify-items: end;
+  gap: 8px;
+}
+.guest-composer > :not(button) {
+  width: 100%;
+}
+.guest-unsent pre {
+  max-height: 40dvh;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-field);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}

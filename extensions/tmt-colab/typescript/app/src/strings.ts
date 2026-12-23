@@ -32,6 +32,49 @@ const waitingOnPr = 'Waiting on a PR';
 export const FAILED_MARK = '✕';
 
 export const text = {
+  /** One person on one shared page (#8764): the share dialog's section and the guest's own view. */
+  guest: {
+    heading: 'People',
+    name: 'Name',
+    role: 'Can edit',
+    invite: 'Create invite link',
+    inviting: 'Creating…',
+    sees: 'They see this page and its comments. They cannot talk to your agents.',
+    linkOnce:
+      'Send this link to them. It works once, for 24 hours, and is shown only here and only now.',
+    linkFor: (name: string) => `Invite link for ${name}`,
+    invited: (when: string) => `Not opened yet. The link ends ${when}.`,
+    expired: 'The link ended before it was opened.',
+    joined: 'Can edit and comment',
+    cancel: 'Cancel invite',
+    remove: 'Remove…',
+    removeTitle: (name: string) => `Remove ${name}?`,
+    removeBody:
+      'They lose this page at once, on every device. What they wrote stays. What they already read or copied cannot be taken back.',
+    removeConfirm: 'Remove',
+    keep: 'Keep',
+    cleaning: 'Access has ended. The clean-up of their sign-in is still running.',
+    otherPage: 'One person can be a guest at a time, and someone already is on another page.',
+    blocksOnly: 'Only a page made of blocks can be shared with a person.',
+    failed: 'That did not work, and nothing changed. Try again.',
+    unknown: 'The answer did not arrive. Check who is listed before you try again.',
+    unread: 'The people on this page could not be loaded.',
+    again: 'Try again',
+    noFiles: 'Files cannot be added on a page shared with you, so none was.',
+    moveOnly: 'You can move this block, but not copy or delete it.',
+    listClosed: 'Only the page’s owner sees this list.',
+    opening: 'Opening shared page…',
+    openingBody: 'Checking your access and loading the page.',
+    caption: 'Shared with you',
+    reconnecting: 'Reconnecting…',
+    ended: 'Your access has ended',
+    endedBody: 'The owner removed your access to this page, or it ran out.',
+    unsent: 'Not sent. Copy anything you want to keep:',
+    openFailed: 'The page could not be opened',
+    openFailedBody: 'Check your connection, then try again.',
+    comments: (count: number) => (count ? `Comments (${count})` : 'Comments'),
+    commentSend: 'Send comment',
+  },
   updatedJustNow: 'Updated just now',
   /** An agent's lock on blocks of the page (#8722). */
   blockLock: {
