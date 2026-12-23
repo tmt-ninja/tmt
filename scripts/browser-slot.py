@@ -1,25 +1,33 @@
-"""The host's slots: one for Playwright/Chromium (#8136), two for heavy jobs (#8666).
+"""The host's slots: one for Playwright/Chromium (#8136), places for heavy and quick jobs (#8666).
 Start both through browser-slot.sh.
 
   browser-slot.sh --identity <self> --tests N --minutes M [--lead-ok <ref>] -- <command...>
   browser-slot.sh --heavy [--wait-min N] -- <command...>
+  browser-slot.sh --quick [--wait-min N] -- <command...>
   browser-slot.sh --status | --pause <reason> | --resume
 
-Heavy jobs (Go or vitest suites, builds, installs, tree copies) share two places,
-first come, first served, waiting up to 30 minutes by default. The command gets
-GOMAXPROCS=3 unless one is set. A call below a process that holds a place passes
-through. Exit 75: no place in time, the command did not run; otherwise the
-command's own code. --pause stops browser runs only.
+Heavy jobs (Go or vitest suites, builds, installs, tree copies) share places 1 and 2,
+first come, first served, waiting up to 30 minutes by default. Places 3 and up are
+given only while load1 is below the number of cores and memory pressure is normal,
+at most one per 60 s, because a new job takes that long to show in the load.
 
-The places are POSIX record locks on the files 1 and 2 of one directory, which is
-what zsh's `zsystem flock` takes, so a script using it counts the same two places.
+A quick job has one more place and its own line. After 60 s its process group is
+stopped and the exit code is 76: run it with --heavy instead.
+
+Either kind gets GOMAXPROCS=3 unless one is set, and a call below a process that
+holds a place passes through. Exit 75: no place in time, the command did not run;
+otherwise the command's own code. Each job is logged to jobs.log beside the places.
+--pause stops browser runs only.
+
+The places are POSIX record locks on files of one directory (1, 2, ... and quick),
+which is what zsh's `zsystem flock` takes, so a script using it counts the same places.
 
 Browser runs are first come, first served. Every waiter holds a kernel lock on its
 own numbered ticket, so a holder that dies frees its place at once; there is no
 timeout. The holder runs the host-health gate, keeping its place and asking again for up to
 10 minutes while the host is busy, looks for other browsers right before the
 command, and keeps the slot closed while anything its run started is still alive.
-While it waits at that gate the heavy line gives out no new place: the running jobs
+While it waits at that gate no heavy or quick place is given out: the running jobs
 end, the host calms down, the browser runs, and the line goes on in its order.
 
 Exit codes: the command's own; 2 usage or needs the GUI lead's OK; 3 refused
@@ -27,8 +35,9 @@ before the command started; 70 the run left processes behind.
 
 The gate is this repository's host-health.sh; TMT_HOST_HEALTH names another for tests.
 TMT_HEAVY_SLOT_DIR, TMT_BROWSER_SLOT_DIR, TMT_BROWSER_SLOT_PS,
-TMT_BROWSER_SLOT_POLL, TMT_BROWSER_SLOT_GATE_WAIT and TMT exist for isolated tests:
-another directory is another queue.
+TMT_BROWSER_SLOT_POLL, TMT_BROWSER_SLOT_GATE_WAIT, TMT_HEAVY_EXTRA_SETTLE,
+TMT_QUICK_SECONDS, TMT_HOST_READING (a file holding "<load1> <cores> <pressure level>")
+and TMT exist for isolated tests: another directory is another queue.
 """
 
 import argparse
@@ -60,7 +69,15 @@ BROWSER = re.compile(
 )
 RUNNER = re.compile(r"((playwright(-core)?|@playwright/test)/cli\.js|(^|/)playwright) test( |$)")
 DOORS = ("tmt-remote", "tmt-colab")
-PLACES = ("1", "2")
+HIGHEST_PLACE = 4
+BASE_PLACES = ("1", "2")
+EXTRA_PLACES = tuple(str(number) for number in range(3, HIGHEST_PLACE + 1))
+QUICK = "quick"
+PLACES = (*BASE_PLACES, *EXTRA_PLACES, QUICK)
+EXTRA_SETTLE_SECONDS = 60
+QUICK_SECONDS = 60
+QUICK_STOP_GRACE_SECONDS = 5
+TOO_LONG = 76
 HEAVY_WAIT_MINUTES = 30
 HEAVY_POLL_SECONDS = 2
 NO_PLACE = 75
@@ -524,24 +541,71 @@ def nested(root):
     return any(holder_of(root, place)[0] in above and place_held(root, place) for place in PLACES)
 
 
-def acquire(root, command, deadline):
+def host_reading():
+    """(load1, cores, memory pressure level; 1 is normal). None for what cannot be read."""
+    fake = os.environ.get("TMT_HOST_READING")
+    try:
+        if fake:
+            load, cores, level = Path(fake).read_text().split()
+            return float(load), int(cores), int(level)
+        load, cores = os.getloadavg()[0], os.cpu_count()
+    except (OSError, ValueError):
+        return None, None, None
+    try:
+        level = int(output(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"]))
+    except (OSError, ValueError):
+        level = None
+    return load, cores, level
+
+
+def take_heavy(root):
+    """(place, lock handle) of a heavy place this caller may have now, or None."""
+    for place in BASE_PLACES:
+        taken = take_place(root / place)
+        if taken:
+            return place, taken
+    given = root / "extra-given"
+    try:
+        since = time.time() - float(given.read_text())
+    except (OSError, ValueError):
+        since = float("inf")
+    if since < float(os.environ.get("TMT_HEAVY_EXTRA_SETTLE", EXTRA_SETTLE_SECONDS)):
+        return None
+    load, cores, level = host_reading()
+    if load is None or not cores or load >= cores or level != 1:
+        return None
+    for place in EXTRA_PLACES:
+        taken = take_place(root / place)
+        if taken:
+            # Written by the head of the line, so the next one reads it.
+            given.write_text(str(time.time()))
+            return place, taken
+    return None
+
+
+def take_quick(root):
+    taken = take_place(root / QUICK)
+    return (QUICK, taken) if taken else None
+
+
+def acquire(root, command, deadline, quick):
     """(place, lock handle) in arrival order, or None at the deadline."""
-    queue = queue_dir(root / "queue")
+    queue = queue_dir(root / ("quick-queue" if quick else "queue"))
+    kind = "quick" if quick else "heavy"
     ticket, handle = take_ticket(queue, {"pid": os.getpid(), "worktree": os.getcwd(), "command": command})
     try:
-        first = lambda entry: f"pid {entry.get('pid')} is next for a heavy place"
+        first = lambda entry: f"pid {entry.get('pid')} is next for a {kind} place"
         if not wait_for_turn(queue, ticket, first, deadline):
             return None
         announced = None
         while True:
             held_back = browser_waits(root)
-            for place in () if held_back else PLACES:
-                taken = take_place(root / place)
-                if taken:
-                    return place, taken
+            got = None if held_back else (take_quick if quick else take_heavy)(root)
+            if got:
+                return got
             if time.time() >= deadline:
                 return None
-            busy = "a browser run waits for a calm host" if held_back else "both heavy places busy"
+            busy = "a browser run waits for a calm host" if held_back else f"no {kind} place free"
             if busy != announced:
                 say(f"{busy}, waiting up to {(deadline - time.time()) / 60:.0f} min")
                 announced = busy
@@ -553,7 +617,40 @@ def acquire(root, command, deadline):
         handle.close()
 
 
-def run_heavy(command, wait_minutes):
+def signal_group(child, number):
+    try:
+        os.killpg(child.pid, number)
+    except (ProcessLookupError, PermissionError):
+        pass  # Gone; macOS says EPERM for a group of zombies.
+
+
+def stop_overdue(child):
+    signal_group(child, signal.SIGTERM)
+    try:
+        child.wait(QUICK_STOP_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        pass
+    signal_group(child, signal.SIGKILL)
+    child.wait()
+
+
+def log_job(root, place, waited, ran, code, load):
+    entry = {
+        "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "place": place,
+        "waitedSeconds": round(waited),
+        "ranSeconds": round(ran),
+        "exit": code,
+        "load1": None if load is None else round(load, 1),
+    }
+    try:
+        with open(root / "jobs.log", "a") as log:
+            log.write(json.dumps(entry) + "\n")
+    except OSError as error:
+        say(f"the job was not logged: {error}")
+
+
+def run_job(command, wait_minutes, quick):
     root = heavy_dir()
     try:
         inside = nested(root)
@@ -561,33 +658,43 @@ def run_heavy(command, wait_minutes):
         say(f"{unknown}; queueing as a new job")
         inside = False
     env = {**os.environ, "GOMAXPROCS": os.environ.get("GOMAXPROCS") or "3"}
-    place = handle = None
+    place = handle = load = None
+    asked = started = time.time()
     if not inside:
-        got = acquire(root, command, time.time() + wait_minutes * 60)
+        got = acquire(root, command, asked + wait_minutes * 60, quick)
         if not got:
-            say("no heavy place in time, command NOT run")
+            say(f"no {'quick' if quick else 'heavy'} place in time, command NOT run")
+            log_job(root, None, time.time() - asked, 0, NO_PLACE, host_reading()[0])
             return NO_PLACE
         place, handle = got
-        say(f"got heavy place {place}")
+        say(f"got {'the quick place' if quick else f'heavy place {place}'}")
         (root / f"{place}.holder").write_text(f"{os.getpid()} {os.getcwd()}\n")
         # Only a script that trusts the variable reads it, so its nested calls still pass.
         env["TMT_HEAVY_SLOT"] = place
+        started, load = time.time(), host_reading()[0]
+    # A nested call is bounded by its holder. A quick job needs a group of its own to be stopped.
+    limit = float(os.environ.get("TMT_QUICK_SECONDS", QUICK_SECONDS)) if quick and handle else None
     child = None
     stopped = []
 
     def forward(number, _frame):
         stopped.append(number)
         if child:
-            child.send_signal(number)
+            signal_group(child, number) if limit else child.send_signal(number)
 
     for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
         signal.signal(number, forward)
     try:
-        # The caller's process group and descriptors, so whatever stops the caller stops the job.
-        child = subprocess.Popen(command, env=env, close_fds=False)
+        # A heavy job keeps the caller's process group, so whatever stops the caller stops it.
+        child = subprocess.Popen(command, env=env, close_fds=False, start_new_session=bool(limit))
         if stopped:
-            child.send_signal(stopped[0])
-        code = child.wait()
+            forward(stopped.pop(), None)
+        try:
+            code = child.wait(limit)
+        except subprocess.TimeoutExpired:
+            say(f"stopped after {limit:g} s, too long for --quick: run it with --heavy")
+            stop_overdue(child)
+            code = TOO_LONG
     except OSError as error:
         say(f"cannot start the command: {error}")
         code = 127
@@ -596,25 +703,33 @@ def run_heavy(command, wait_minutes):
             (root / f"{place}.holder").unlink(missing_ok=True)
             handle.close()
     if stopped:
-        return 128 + stopped[0]
-    return 128 - code if code < 0 else code
+        code = 128 + stopped[0]
+    elif code < 0:
+        code = 128 - code
+    if place:
+        log_job(root, place, started - asked, time.time() - started, code, load)
+    return code
 
 
 def heavy_status():
     root = heavy_dir()
     for place in PLACES:
+        name = "quick" if place == QUICK else f"heavy {place}"
         if place_held(root, place):
             pid, where = holder_of(root, place)
-            print(f"heavy {place} holds: pid {pid or 'unknown'} {where}")
+            print(f"{name} holds: pid {pid or 'unknown'} {where}")
         else:
-            print(f"heavy {place}: free")
+            extra = " (only while the host has room)" if place in EXTRA_PLACES else ""
+            print(f"{name}: free{extra}")
     if browser_waits(root):
         print("heavy: no new place while a browser run waits for a calm host")
-    queue = queue_dir(root / "queue")
-    with mutex(queue):
-        for path in queued(queue):
-            entry = read_json(path) or {}
-            print(f"heavy waits: pid {entry.get('pid')} {entry.get('worktree')} {' '.join(entry.get('command', []))}")
+    for kind, line in (("heavy", "queue"), ("quick", "quick-queue")):
+        queue = queue_dir(root / line)
+        with mutex(queue):
+            for path in queued(queue):
+                entry = read_json(path) or {}
+                print(f"{kind} waits: pid {entry.get('pid')} {entry.get('worktree')} {' '.join(entry.get('command', []))}")
+    print(f"jobs log: {root / 'jobs.log'}")
 
 
 def status(root):
@@ -643,19 +758,21 @@ def arguments(argv):
     parser.add_argument("--minutes", type=int)
     parser.add_argument("--lead-ok", help="where tmt-gui-lead allowed this long or repeated run")
     parser.add_argument("--heavy", action="store_true")
-    parser.add_argument("--wait-min", type=int, help="heavy jobs only")
+    parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--wait-min", type=int, help="heavy and quick jobs only")
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--pause", metavar="REASON")
     parser.add_argument("--resume", action="store_true")
     cut = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:cut])
     args.command = argv[cut + 1 :]
-    if args.heavy:
-        if not args.command or (args.identity or args.tests or args.minutes or args.lead_ok):
-            parser.error("--heavy takes only --wait-min and -- <command>")
+    if args.heavy or args.quick:
+        other = args.identity or args.tests or args.minutes or args.lead_ok
+        if not args.command or other or (args.heavy and args.quick):
+            parser.error("--heavy or --quick takes only --wait-min and -- <command>")
         return args
     if args.wait_min is not None:
-        parser.error("--wait-min goes with --heavy")
+        parser.error("--wait-min goes with --heavy or --quick")
     if not (args.status or args.resume or args.pause is not None):
         if not (args.identity and args.command and (args.tests or 0) > 0 and (args.minutes or 0) > 0):
             parser.error("--identity, --tests, --minutes and -- <command> are required")
@@ -664,9 +781,9 @@ def arguments(argv):
 
 def main():
     args = arguments(sys.argv[1:])
-    if args.heavy:
+    if args.heavy or args.quick:
         wait = HEAVY_WAIT_MINUTES if args.wait_min is None else args.wait_min
-        return run_heavy(args.command, wait)
+        return run_job(args.command, wait, args.quick)
     root = state_dir()
     if args.status:
         status(root)
