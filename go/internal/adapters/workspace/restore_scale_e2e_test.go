@@ -217,8 +217,10 @@ func (s *scaleTeam) layout() []string {
 type restoredTeam struct {
 	Status   string
 	Sessions []struct{ Name, Action string }
-	Revival  []struct{ Name, Native, Status, Message string }
+	Revival  []restoredMember
 }
+
+type restoredMember struct{ Name, Native, Status, Message string }
 
 func (r restoredTeam) statuses() map[string]int {
 	counts := make(map[string]int)
@@ -364,6 +366,18 @@ func TestWorkspaceRestoreBringsAWholeTeamBackHoweverOftenItIsAsked(t *testing.T)
 			if want := map[bool]string{true: "created", false: "skip_existing"}[session.Name == "core"]; session.Action != want {
 				t.Fatalf("%q was %s, want %s", session.Name, session.Action, want)
 			}
+		}
+
+		// A member that a person started somewhere else meanwhile stays there.
+		w.tmux("kill-session", "-t", "=core")
+		w.waitFor(10*time.Second, "the closed session's members to end", func() bool { return len(team.live()) < scaleMembers })
+		w.tmux("new-window", "-d", "-t", "=misc:", "-n", "elsewhere", "-e", "PATH="+w.paneEnv, shellWord(w.rt.executable)+" resume member-08")
+		w.waitFor(10*time.Second, "the member to run elsewhere", func() bool { return strings.Contains(team.live()["member-08"], "|elsewhere|") })
+		moved := team.restore(0)
+		index := slices.IndexFunc(moved.Revival, func(row restoredMember) bool { return row.Name == "member-08" })
+		if index < 0 || moved.Revival[index].Message != "skipped (already running)" ||
+			!strings.Contains(team.live()["member-08"], "|elsewhere|") || len(team.live()) != scaleMembers {
+			t.Fatalf("restore beside a moved member = %+v, members %v", moved.Revival, team.live())
 		}
 	})
 }

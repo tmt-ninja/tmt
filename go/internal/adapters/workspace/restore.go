@@ -520,11 +520,11 @@ func (r *restoreApplication) orderAsShown(rows []preparedRevival) {
 		pane            uint64
 	}
 	places := make(map[string]place)
-	for i, session := range r.snapshot.Sessions {
+	for _, session := range r.snapshot.Sessions {
 		number, _ := strconv.Atoi(strings.TrimPrefix(session.ID, "$"))
-		for j, link := range session.Windows {
+		for index, link := range session.Windows {
 			if at, seen := places[link.Window]; !seen || number < at.session {
-				places[r.snapshot.Sessions[i].Windows[j].Window] = place{session: number, window: j}
+				places[link.Window] = place{session: number, window: index}
 			}
 		}
 	}
