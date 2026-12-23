@@ -296,6 +296,22 @@ test('a page that cannot open keeps the other tabs in reach (#8723)', async ({ p
   await expect.poll(() => here(page)).toBe(at(core, `${gui},${id(0)},-`));
 });
 
+test('a page that cannot open keeps its own tab when it is the only one (#8814)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page.evaluate(
+    async ({ app, url }) => (await import(app)).mountHostApp(url, undefined, true),
+    { app: '/test/spa-links-browser.tsx', url: at(id(0)) },
+  );
+  await expect(page.locator('main').getByRole('heading', { level: 2 })).toBeVisible();
+  await expect(tabs(page)).toHaveText(['Unknown page']);
+  await expect(tabs(page)).toHaveAttribute('aria-selected', 'true');
+  await expect(tabs(page).getByRole('button')).toHaveCount(0);
+  await reviewScreenshot(page, '8814-one-tab-failed-1440-light.png');
+});
+
 test('the address of a deleted page keeps the other tabs in reach (#8723)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mount(page, `/colab/p/${id(0).slice(0, 8)}?tabs=${gui},-,${core}`);

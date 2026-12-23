@@ -954,7 +954,7 @@ function useFailedPageTabs(pageId: string | undefined) {
   const location = useRouterState({ select: (state) => state.location });
   const listed = useSyncExternalStore(onRememberedPages, () => rememberedPages(transport, space));
   const documents = useDocumentTabs(pageId, location.pathname, location.search, listed);
-  const unread = listed === undefined && (documents?.tabs.length ?? 0) > 1;
+  const unread = listed === undefined && (documents?.tabs.length ?? 0) > 0;
   useEffect(() => {
     if (unread)
       transport.spaceHome?.().then(

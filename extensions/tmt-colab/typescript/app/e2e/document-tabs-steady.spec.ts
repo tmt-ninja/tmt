@@ -265,6 +265,48 @@ for (const [width, theme] of [
     expect([...widths]).toHaveLength(1);
   });
 
+// A side panel and an open thread stand beside a lone tab as beside several (#8814).
+for (const [width, theme] of [
+  [1440, 'light'],
+  [980, 'dark'],
+  [390, 'light'],
+] as const)
+  test(`a lone tab keeps its place beside a panel and a thread at ${width} (#8814)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    await mount(page, `/colab/pages/${id(3)}`, { large: true });
+    await shown(page, 3);
+    const view = page.locator('#tabs-fixture');
+    const own =
+      width === 390 ? page.getByRole('button', { name: '1 tab', exact: true }) : tab(page, 3);
+    await expect(own).toBeInViewport({ ratio: 1 });
+    const rest = (await own.boundingBox())!;
+    await view
+      .getByRole('button', { name: /^Comments/ })
+      .first()
+      .click();
+    const panel = view.getByRole('complementary', { name: 'Page panel' });
+    await expect(panel).toBeVisible();
+    await reviewScreenshot(page, `8814-one-tab-panel-${width}-${theme}.png`);
+    await panel.locator('.tmt-thread-card').first().click();
+    await expect(view.getByTestId('comment-thread')).toBeVisible();
+    await reviewScreenshot(page, `8814-one-tab-thread-${width}-${theme}.png`);
+    // A phone's sheet lies over the page and its bar; beside a wide panel the tab is whole.
+    if (width !== 390) {
+      const beside = (await own.boundingBox())!;
+      expect(beside.x).toBe(rest.x);
+      expect(beside.x + beside.width).toBeLessThanOrEqual((await panel.boundingBox())!.x);
+    }
+    await panel
+      .getByRole('button', { name: /^Close/ })
+      .first()
+      .click();
+    await expect(panel).toHaveCount(0);
+    expect(await own.boundingBox()).toEqual(rest);
+  });
+
 test('the phone keeps one button in one place (#8815)', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mount(page, at(8), { wait: 600 });
