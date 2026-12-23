@@ -215,7 +215,7 @@ func (app application) requestHandoff(ctx context.Context, root home.Root, store
 		"Do not stop yourself or launch another agent. This request is made once and the launcher waits at most 30 seconds. "+
 		"Identity UUID: %s.", identity.ID)
 	plan, failure := prepareTalk(root, invocation{operands: []string{string(identity.Name), message},
-		options: map[string]string{"urgent": "", "kind": string(core.DigestKindFyi)}})
+		options: map[string]string{"urgent": "", "reply": "", "kind": string(core.DigestKindFyi)}})
 	if failure != nil {
 		return nil
 	}

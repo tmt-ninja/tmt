@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -237,6 +238,62 @@ func TestUnboundTalkPersistsDigestHoldAndUrgentBypass(t *testing.T) {
 	checkLow(90_000, core.RequestKindRequest, "--kind", "review", "--detach")
 	checkLow(30_000, core.RequestKindRequest, "--max-wait", "30s")
 	checkLow(3_600_000, core.RequestKindAnnouncement, "--no-reply", "--max-wait", "60m")
+
+	// An explicit fyi says all three facts, in both outputs.
+	note := talk("--kind", "fyi")
+	if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+		attempt, err := tx.Requests().FindByID(note.RequestID)
+		if err != nil || attempt == nil || attempt.Kind != core.RequestKindAnnouncement || attempt.WaitActive {
+			t.Fatalf("stored fyi: %+v, %v", attempt, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := note.MarshalJSON()
+	var fyi map[string]any
+	if err != nil || json.Unmarshal(wire, &fyi) != nil || fyi["priority"] != "low" || fyi["replyExpected"] != false ||
+		fyi["lowMaxWaitMs"] != float64(90_000) || fyi["digestUntilMs"] != float64(*note.DigestUntilMs) {
+		t.Fatalf("fyi JSON: %s, %v", wire, err)
+	}
+	var human bytes.Buffer
+	if err := note.Human(&human); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Queued low-priority message " + string(note.RequestID), "at the latest in 90 seconds", "No reply requested."} {
+		if !strings.Contains(human.String(), want) {
+			t.Fatalf("fyi output lost %q: %s", want, &human)
+		}
+	}
+	if strings.Contains(human.String(), "tmt result") {
+		t.Fatalf("fyi output offers a result: %s", &human)
+	}
+	// A named priority keeps the ordinary hold, still without a reply.
+	human.Reset()
+	if ordinary := talk("--kind", "fyi", "--priority", "normal"); ordinary.Priority != "normal" || ordinary.LowMaxWaitMs != 0 ||
+		ordinary.Human(&human) != nil || !strings.Contains(human.String(), "is in digest mode for") || !strings.Contains(human.String(), "No reply requested.") {
+		t.Fatalf("normal fyi: %+v %s", ordinary, &human)
+	}
+	// Without a Digest policy an unbound recipient keeps it in the inbox.
+	inv, problem := parse([]string{"talk", "Lead", "message", "--kind", "fyi"})
+	if problem != nil {
+		t.Fatal(problem)
+	}
+	plan, problem := prepareTalk(root, inv)
+	if problem != nil {
+		t.Fatal(problem)
+	}
+	human.Reset()
+	if kept, ok := app.talk(t.Context(), plan).(talkReport); !ok || kept.Priority != "low" || kept.DigestUntilMs != nil || !kept.Offline ||
+		kept.Human(&human) != nil || !strings.Contains(human.String(), "inbox pull.\nNo reply requested.\n") {
+		t.Fatalf("fyi without a Digest: %+v %s", kept, &human)
+	}
+	// --reply keeps the receipt at low priority.
+	human.Reset()
+	if asked := talk("--kind", "fyi", "--reply"); asked.Priority != "low" || asked.noReply ||
+		asked.Human(&human) != nil || !strings.Contains(human.String(), "result "+string(asked.RequestID)) {
+		t.Fatalf("fyi with a reply: %+v %s", asked, &human)
+	}
 	for range 2 {
 		grant := talk("--priority", "urgent", "--detach")
 		if grant.Priority != "urgent" || grant.Digest {
@@ -290,6 +347,58 @@ func TestTalkPriorityGrammar(t *testing.T) {
 	for _, args := range [][]string{{"talk", "worker", "hello", "--priority", "high"}, {"talk", "worker", "hello", "--urgent", "--priority", "low"}, {"talk", "worker", "hello", "--no-reply", "--priority", "low", "--timeout", "10"}} {
 		if _, fail := parse(args); fail == nil {
 			t.Fatalf("accepted %v", args)
+		}
+	}
+}
+
+// Only a kind the sender typed changes the defaults, and a named flag wins.
+func TestTalkExplicitFyiDefaults(t *testing.T) {
+	world := t.TempDir()
+	root := home.Root{Dir: world, Config: filepath.Join(world, "config.json")}
+	t.Chdir(world)
+	for _, tc := range []struct {
+		args     []string
+		priority string
+		noReply  bool
+	}{
+		{nil, "", false},
+		{[]string{"--detach"}, "", false},
+		{[]string{"--kind", "decision"}, "", false},
+		{[]string{"--kind", "review"}, "", false},
+		{[]string{"--kind", "fyi"}, "low", true},
+		{[]string{"--kind=fyi", "--detach"}, "low", true},
+		{[]string{"--kind", "fyi", "--max-wait", "1m"}, "low", true},
+		{[]string{"--kind", "fyi", "--priority", "normal"}, "normal", true},
+		{[]string{"--kind", "fyi", "--priority", "urgent"}, "urgent", true},
+		{[]string{"--kind", "fyi", "--urgent"}, "urgent", true},
+		{[]string{"--kind", "fyi", "--reply"}, "low", false},
+		{[]string{"--kind", "fyi", "--timeout", "10"}, "low", false},
+		{[]string{"--kind", "fyi", "--priority", "normal", "--reply"}, "normal", false},
+		{[]string{"--kind", "fyi", "--no-reply", "--urgent"}, "urgent", true},
+		{[]string{"--kind", "fyi", "--passthrough"}, "", false},
+		{[]string{"--reply"}, "", false},
+	} {
+		inv, failure := parse(append([]string{"talk", "worker", "message"}, tc.args...))
+		if failure != nil {
+			t.Fatalf("%v: %+v", tc.args, failure)
+		}
+		plan, failure := prepareTalk(root, inv)
+		if failure != nil {
+			t.Fatalf("%v: %+v", tc.args, failure)
+		}
+		if plan.priority != tc.priority || plan.noReply != tc.noReply {
+			t.Errorf("%v: priority %q, no reply %t", tc.args, plan.priority, plan.noReply)
+		}
+	}
+	for _, args := range [][]string{
+		{"--reply", "--no-reply"},
+		{"--kind", "fyi", "--reply", "--no-reply"},
+		{"--reply", "--passthrough"},
+		{"--kind", "fyi", "--priority", "normal", "--max-wait", "1m"},
+		{"--kind", "fyi", "--no-reply", "--timeout", "10"},
+	} {
+		if _, failure := parse(append([]string{"talk", "worker", "message"}, args...)); failure == nil || failure.Code != "USAGE_ERROR" {
+			t.Errorf("accepted %v: %+v", args, failure)
 		}
 	}
 }

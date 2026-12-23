@@ -691,20 +691,22 @@ describe('native Digest held delivery and checklist seam', () => {
       untilMs: Date.now() + 600_000,
     };
     expect((await api(sandbox, 'digest.policy.set', set)).status).toBe(0);
-    const talk = async (message: string, kind: string) => {
+    const send = async (message: string, ...flags: string[]) => {
       const result = await runCli(sandbox, [
         'talk',
         'Worker',
         message,
         '--identity',
         'Sender',
-        '--kind',
-        kind,
+        ...flags,
         '--json',
       ]);
       expect(result.status).toBe(0);
-      return JSON.parse(result.stdout).requestId as string;
+      return JSON.parse(result.stdout);
     };
+    // Every kind as an ordinary request: an explicit fyi alone asks for no reply.
+    const talk = async (message: string, kind: string) =>
+      (await send(message, '--kind', kind, '--priority', 'normal', '--reply')).requestId as string;
     const claim = async (identityId: string) =>
       (await api(sandbox, 'digest.checklist.claim', { identityId, opportunity: 'turn_boundary' }))
         .body;
@@ -715,7 +717,7 @@ describe('native Digest held delivery and checklist seam', () => {
         attemptToken: batch.checklist.attemptToken,
         outcome: 'delivered',
       });
-    return { target, sender, set, talk, claim, settle };
+    return { target, sender, set, send, talk, claim, settle };
   }
 
   it('pastes a three-item batch whole: each message framed as a live delivery with its own reply line', async () => {
@@ -764,6 +766,31 @@ describe('native Digest held delivery and checklist seam', () => {
       const sealed = delivery.page.items as { requestId: string; replyCommand: string }[];
       expect(sealed.map((item) => item.requestId)).toEqual(ids);
       for (const item of sealed) expect(text).toContain(item.replyCommand);
+    });
+  });
+
+  it('delivers an explicit fyi with the next batch, at low priority and without a reply line', async () => {
+    await withSandbox(async (sandbox) => {
+      const { target, send, talk, claim } = await holdingWorker(sandbox);
+      const note = await send('Nightly run passed', '--kind', 'fyi');
+      expect(note).toMatchObject({
+        status: 'queued',
+        digest: true,
+        priority: 'low',
+        lowMaxWaitMs: 3_600_000,
+        replyExpected: false,
+      });
+      expect(note.remainingMs).toBeGreaterThan(3_500_000);
+      const asked = await talk('Which head?', 'decision');
+      const delivery = await claim(target);
+      expect(delivery.page.items.map((item: { requestId: string }) => item.requestId)).toEqual([
+        note.requestId,
+        asked,
+      ]);
+      expect(delivery.text).toContain('Nightly run passed');
+      expect(delivery.text).not.toContain(`tmt reply ${note.requestId}`);
+      expect(delivery.text.match(/<\/tmt-reply>/g)).toHaveLength(1);
+      expect(delivery.text).toContain(`tmt reply ${asked} --receipt `);
     });
   });
 
