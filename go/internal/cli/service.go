@@ -196,7 +196,7 @@ func serviceFields(status tick.ServiceStatus) []clistyle.DetailField {
 	}
 	path := "the one of the terminal where a person last ran `" + flavor.Binary + " service start`"
 	if !status.PathRecorded {
-		path = "system folders only; run `" + flavor.Binary + " service start` in your own terminal to record yours"
+		path = "the standard folders only; run `" + flavor.Binary + " service start` in your own terminal to record yours"
 		if status.PathError != "" {
 			path += " (the record is unused: " + status.PathError + ")"
 		}

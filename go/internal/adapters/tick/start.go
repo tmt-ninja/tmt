@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 const (
@@ -17,8 +18,10 @@ const (
 	// startReport is how long a requested start waits for the clock's report.
 	startReport = 5 * time.Second
 	// systemPath follows the installation's own folder when no person's PATH is
-	// recorded. The self-test adds the folder of a running host.
+	// recorded.
 	systemPath = "/usr/bin:/bin:/usr/sbin:/sbin"
+	// packagePath follows it: package managers put tmux there.
+	packagePath = ":/opt/homebrew/bin:/usr/local/bin"
 )
 
 // backgroundVariables is everything a background clock takes from its caller.
@@ -46,6 +49,9 @@ func (s Starter) environment(root home.Root, path string) []string {
 	})
 	if path == "" {
 		path = systemPath
+		if _, guarded := invoke.LookupEnv(invoke.TmuxGuardEnv); !guarded {
+			path += packagePath // a test must not reach the programs of its host
+		}
 	}
 	return append(env, "PATH="+filepath.Dir(s.Executable)+string(os.PathListSeparator)+path)
 }

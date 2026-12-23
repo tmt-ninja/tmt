@@ -4,18 +4,15 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"math"
 	"net"
 	"os"
-	"path/filepath"
 	"sync/atomic"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
-	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
-	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 const (
@@ -28,7 +25,7 @@ const (
 
 var (
 	errClockHost = errors.New("The background clock may not connect to a terminal host that members use.")
-	errClockTmux = errors.New("The background clock did not find tmux. Start it once from your own terminal, so that it knows your PATH.")
+	errClockTmux = errors.New("The background clock did not find tmux. In your own terminal, run: " + flavor.Binary + " service start. It then uses the PATH of that terminal.")
 	// errClockDeclined ends a background clock that a person's stop overtook.
 	errClockDeclined = errors.New("The background clock was stopped before it started.")
 )
@@ -52,27 +49,9 @@ func probeClock(ctx context.Context, store *storage.Storage) error {
 			continue
 		}
 		_ = conn.Close()
-		if err := findHostProgram(server); err != nil {
-			return err
+		if _, found := invoke.FindExecutable("tmux", os.Getenv("PATH")); server.Host == "tmux" && !found {
+			return errClockTmux
 		}
-	}
-	return nil
-}
-
-// findHostProgram adds the folder of a running host's own program to PATH when
-// PATH does not have it. The clock often starts without a person's PATH, and
-// the server shows which program its members use.
-func findHostProgram(server core.ServerEvidence) error {
-	if _, found := invoke.FindExecutable(server.Host, os.Getenv("PATH")); found {
-		return nil
-	}
-	if server.PID <= math.MaxInt32 {
-		if program := sys.ProcessExecutable(int(server.PID)); filepath.Base(program) == server.Host && invoke.IsExecutable(program) {
-			return os.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+filepath.Dir(program))
-		}
-	}
-	if server.Host == "tmux" {
-		return errClockTmux
 	}
 	return nil
 }

@@ -740,12 +740,13 @@ installation's launcher, never from PATH. When one is missing there, its duty is
 skipped: the minute report has `state` `not_installed` with a `reason`.
 
 PATH for approved checks is the one of the terminal where a person last ran
-`tmt service start`; an agent's PATH is never recorded. It is kept for each data
-folder in `$XDG_STATE_HOME/tmt/clock-path/`, else `~/.local/state/tmt/clock-path/`, in a
-private file (0600 in a 0700 folder) and never in the data folder. A path in the
-clock's record of an earlier build is ignored. Without a usable record PATH is the
-installation's folder, the system folders and the folder of a running host's own
-program, and `tmt service status` says that `tmt service start` records it.
+`tmt service start`; an agent's PATH is never recorded. It is kept in the user's own
+state, `$XDG_STATE_HOME/tmt/clock/`, else `~/.local/state/tmt/clock/`, with one private
+folder (0700, files 0600) for each data folder, and never in a data folder. A path in
+the clock's record of an earlier build is ignored. Without a usable record PATH is the
+installation's folder, the system folders, `/opt/homebrew/bin` and `/usr/local/bin`, and
+`tmt service status` says that `tmt service start` records it. `tmt uninstall --purge`
+deletes this state together with the data.
 
 `board.service`, `service.start`, `service.stop` and `service.ensure` take `{}`.
 `service.duty` takes `{"name":"idle-scan","active":true|false}`. Each answers with:

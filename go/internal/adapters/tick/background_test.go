@@ -314,7 +314,7 @@ func TestBackgroundClockWithoutItsHostGivesTheLeaseBack(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The recorded server process is not tmux, so only PATH can name it.
+	// Only PATH names tmux; what is recorded of the server does not.
 	if err := probeClock(t.Context(), store); !errors.Is(err, errClockTmux) {
 		t.Fatalf("a host without its program = %v", err)
 	}
@@ -341,31 +341,6 @@ func TestBackgroundClockWithoutItsHostGivesTheLeaseBack(t *testing.T) {
 	}
 	if err := probeClock(t.Context(), store); err != nil {
 		t.Fatalf("a host that is gone stopped the clock: %v", err)
-	}
-}
-
-func TestBackgroundClockFindsTheProgramOfARunningHost(t *testing.T) {
-	program, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The system's own folders can hold a real tmux.
-	t.Setenv("PATH", t.TempDir())
-	running := core.ServerEvidence{Host: filepath.Base(program), PID: uint64(os.Getpid())}
-	if err := findHostProgram(running); err != nil {
-		t.Fatal(err)
-	}
-	// The process shows its program without links.
-	folder, err := filepath.EvalSymlinks(filepath.Dir(program))
-	if err != nil {
-		t.Fatal(err)
-	}
-	last := filepath.SplitList(os.Getenv("PATH"))
-	if got, err := filepath.EvalSymlinks(last[len(last)-1]); err != nil || got != folder || len(last) != 2 {
-		t.Fatalf("PATH = %v, %v; want %s last", last, err, folder)
-	}
-	if err := findHostProgram(core.ServerEvidence{Host: "tmux", PID: uint64(os.Getpid())}); !errors.Is(err, errClockTmux) {
-		t.Fatalf("another process stood in for tmux: %v", err)
 	}
 }
 

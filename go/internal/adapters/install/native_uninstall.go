@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/userstate"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -108,6 +109,14 @@ func (p NativeUninstallPlan) Apply(ctx context.Context) (NativeUninstallResult, 
 		info, err := parent.Lstat(name)
 		if err != nil || !os.SameFile(info, p.dataInfo) {
 			return result, errors.New("The data directory changed after planning.")
+		}
+		// First, because a second run no longer finds a deleted data directory.
+		records, err := userstate.Forget(p.root)
+		if records != "" {
+			result.Removed = append(result.Removed, records)
+		}
+		if err != nil {
+			return result, err
 		}
 		if err := parent.RemoveAll(name); err != nil {
 			return result, err

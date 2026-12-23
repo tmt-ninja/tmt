@@ -45,7 +45,7 @@ type ServiceStatus struct {
 	StoppedAtMs   *uint64        `json:"stoppedAtMs"`
 	LastError     *ServiceFault  `json:"lastError"`
 	// PathRecorded reports a PATH of a person's terminal for the clock. Without
-	// one it has the system folders only; PathError says why a record is unused.
+	// one it has the standard folders only; PathError says why a record is unused.
 	PathRecorded bool   `json:"pathRecorded"`
 	PathError    string `json:"pathError,omitempty"`
 	// Hint tells an agent that reads this answer what it may do about the state.

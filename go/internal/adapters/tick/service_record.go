@@ -1,7 +1,6 @@
 package tick
 
 import (
-	"crypto/rand"
 	json "encoding/json/v2"
 	"errors"
 	"io"
@@ -75,7 +74,7 @@ func ReadService(root home.Root) (ServiceRecord, error) {
 	if err != nil {
 		return ServiceRecord{}, err
 	}
-	defer dir.close()
+	defer dir.Close()
 	return dir.readService()
 }
 
@@ -132,7 +131,7 @@ func changeService(root home.Root, replaceDamaged bool, change func(*ServiceReco
 	if err != nil {
 		return ServiceRecord{}, err
 	}
-	defer dir.close()
+	defer dir.Close()
 	lock, err := dir.open(serviceLockName, os.O_CREATE|os.O_RDWR)
 	if err != nil {
 		return ServiceRecord{}, err
@@ -158,5 +157,5 @@ func changeService(root home.Root, replaceDamaged bool, change func(*ServiceReco
 	if err != nil {
 		return ServiceRecord{}, err
 	}
-	return record, dir.replace(serviceName, ".service-"+rand.Text(), body)
+	return record, dir.Replace(serviceName, body)
 }

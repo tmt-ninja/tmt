@@ -363,6 +363,13 @@ func Environment(input []string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Core test XDG_CONFIG_HOME: %w", err)
 	}
+	// The user's own decisions lie there, outside every Core root. Without the
+	// variable it is below HOME, which is private.
+	if state := values["XDG_STATE_HOME"]; state != "" {
+		if _, err := privatePath(state); err != nil {
+			return nil, fmt.Errorf("Core test XDG_STATE_HOME: %w", err)
+		}
+	}
 	path := values["PATH"]
 	if path == "" {
 		path = ToolPath
@@ -628,7 +635,7 @@ func PaneEnvironment(t testing.TB, env []string) []string {
 		values[key] = value
 	}
 	var options []string
-	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "TMT_HOME", "TMT_GO_HOME", "PATH", "TMUX_TMPDIR", invoke.TmuxGuardEnv} {
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "TMT_HOME", "TMT_GO_HOME", "PATH", "TMUX_TMPDIR", invoke.TmuxGuardEnv} {
 		if values[key] != "" {
 			options = append(options, "-e", values[key])
 		}
@@ -658,6 +665,7 @@ func BeginProcessRoots() (func() error, error) {
 	err = PinProcessRoots([]string{
 		"HOME=" + fixtureHome,
 		"XDG_CONFIG_HOME=" + filepath.Join(dir, "config"),
+		"XDG_STATE_HOME=" + filepath.Join(dir, "state"),
 		"TMT_HOME=" + filepath.Join(dir, "native"),
 		"TMT_GO_HOME=" + filepath.Join(dir, "go"),
 		"PATH=" + ToolPath,
@@ -691,7 +699,7 @@ func PinProcessRoots(input []string) error {
 	}
 	for _, entry := range env {
 		key, value, _ := strings.Cut(entry, "=")
-		if key == "HOME" || key == "XDG_CONFIG_HOME" || key == "TMT_HOME" ||
+		if key == "HOME" || key == "XDG_CONFIG_HOME" || key == "XDG_STATE_HOME" || key == "TMT_HOME" ||
 			key == "TMT_GO_HOME" || invoke.IsProviderHomeKey(key) {
 			if err := os.Setenv(key, value); err != nil {
 				return err
