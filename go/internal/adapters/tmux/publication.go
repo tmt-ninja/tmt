@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -135,7 +134,7 @@ type priorBindingMetadata struct {
 }
 
 func (c Client) publishBinding(ctx context.Context, binding core.Binding, identity core.Identity, prior priorBindingMetadata) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, c.several())
 	defer cancel()
 	document, raw, err := c.bindingDocumentForPublication(ctx, binding, identity, prior)
 	if err != nil || document == nil {
@@ -156,7 +155,7 @@ func (c Client) publishBinding(ctx context.Context, binding core.Binding, identi
 // ClearBinding removes the exact binding marker from Go pane metadata.
 // It preserves other fields and returns false for a changed or absent marker.
 func (c Client) ClearBinding(ctx context.Context, binding core.Binding, identity core.Identity) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, c.several())
 	defer cancel()
 	document, raw, err := c.bindingDocument(ctx, binding, identity)
 	if err != nil || document == nil || bindingMarker(raw) == nil {

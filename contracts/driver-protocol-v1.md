@@ -861,6 +861,11 @@ a start; a workspace restore runs `resume` and holds no launch code.
   pane is proven gone is ending, not running: `resume` waits up to 10 s for that
   exact process and its launcher to end, then starts. If they do not end, it
   refuses with `RUNTIME_CONFLICT` and names the process.
+- **A start on a busy machine:** each tmux command of `run` and `resume` has 5 s
+  to answer. The refusal names the one that did not; it is never sent again. When
+  only the member's record changed, because another command cleared its lost pane,
+  `resume` looks again, at most twice, and starts it. When another command starts
+  the member, the refusal says where.
 
 #### Built-in driver switch
 

@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -59,7 +58,7 @@ func (c Client) ProbeBinding(ctx context.Context, pane ports.PaneRef) (core.Endp
 	if !ok || len(scope) != 1 {
 		return core.EndpointProbe{}, errors.New("invalid tmux pane ID")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, c.several())
 	defer cancel()
 	text, err := c.run(ctx, pane.Server, evidenceMaxBytes, nil, "list-panes", "-a", "-f", filter, "-F", bindingFormat)
 	if err != nil {
@@ -92,7 +91,7 @@ func (c Client) PaneListed(ctx context.Context, pane ports.PaneRef) (bool, error
 	if !ok || len(scope) != 1 {
 		return false, errors.New("invalid tmux pane ID")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, c.several())
 	defer cancel()
 	text, err := c.run(ctx, pane.Server, evidenceMaxBytes, nil, "list-panes", "-a", "-f", filter, "-F", "#{pane_id}")
 	if err != nil {
@@ -174,7 +173,7 @@ func (c Client) probeBindingsOnly(ctx context.Context, recorded core.ServerEvide
 	if !ok {
 		return core.EndpointProbe{}, details, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, c.several())
 	defer cancel()
 
 	if len(scope) != 0 {

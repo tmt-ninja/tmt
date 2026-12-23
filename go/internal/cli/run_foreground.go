@@ -70,7 +70,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		if err != nil {
 			return refuse(bindingUnverified())
 		}
-		runner, probeBinding = client.Process, client.ProbeBinding
+		runner, probeBinding = client.Process, startClient(client).ProbeBinding
 	}
 	app.caller.probe = probeBinding
 	pane := ports.PaneRef{Server: entry.binding.Server.Socket, PaneID: entry.binding.PaneID}

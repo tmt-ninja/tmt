@@ -22,7 +22,17 @@ var operationTimeout = time.Second
 type Client struct {
 	Process ports.Process
 	Path    string // absolute path to the tmux client
+	// Budget bounds each command, operationTimeout when zero. The start of a
+	// member needs all its commands to answer: on a busy machine a longer wait
+	// is better than a member that stays behind (#8844).
+	Budget time.Duration
+	// Slow, when set, names the last command that did not answer in time.
+	Slow *string
 }
+
+// command is the bound of one tmux command, several that of a few in a row.
+func (c Client) command() time.Duration { return max(c.Budget, operationTimeout) }
+func (c Client) several() time.Duration { return max(3*c.Budget, 3*time.Second) }
 
 // commandExit preserves a completed tmux status separately from runner failures.
 type commandExit struct {
@@ -86,7 +96,7 @@ func (c Client) runPaneRead(ctx context.Context, socket string, limit int, args 
 }
 
 func (c Client) runCommand(ctx context.Context, limit int, input []byte, prefix, args []string) (string, error) {
-	return c.runCommandWithin(ctx, operationTimeout, limit, input, prefix, args)
+	return c.runCommandWithin(ctx, c.command(), limit, input, prefix, args)
 }
 
 // runCommandWithin is runCommand with its own bound, for the one command
@@ -113,6 +123,9 @@ func (c Client) runCommandWithin(ctx context.Context, timeout time.Duration, lim
 		Stdin: input, Timeout: timeout, MaxOut: limit,
 	})
 	if err != nil {
+		if c.Slow != nil && errors.Is(err, context.DeadlineExceeded) {
+			*c.Slow = args[0]
+		}
 		return "", &commandFailure{fmt.Errorf("tmux %s: %w", args[0], err)}
 	}
 	if result.Truncated {
