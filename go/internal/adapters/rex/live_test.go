@@ -69,12 +69,12 @@ func (r *liveRex) start() {
 	// Before any other pane opens, one proves that it cannot reach the host.
 	seen := filepath.Join(r.home, "pane-environment")
 	_ = os.Remove(seen)
-	r.rex("new", "-d", "-s", "guard", "--", "/bin/sh", "-c", clitest.HostPaneReport(seen))
+	r.rex("new", "guard", "--shell=none", "--json", "--", "/bin/sh", "-c", clitest.HostPaneReport(seen))
 	r.wait("a pane to report its environment", func() bool { _, err := os.Stat(seen); return err == nil })
 	if err := clitest.CheckHostPane(seen); err != nil {
 		r.t.Fatal(err)
 	}
-	r.wait("that session to end", func() bool { return !strings.Contains(string(r.rex("ls", "--json")), `"guard"`) })
+	r.rex("kill", "guard")
 }
 
 func (r *liveRex) stopServer(server *exec.Cmd) {
