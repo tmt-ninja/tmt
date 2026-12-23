@@ -1,0 +1,97 @@
+"""QA-109: a scheduled job goes on after the board closes, the computer restarts and an upgrade."""
+import os, sys, time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
+from world import Failed, NotTested, Terminal, main, until
+
+TEXT = 'job-tick'
+
+
+def ran(w):
+    return w.deliveries(TEXT)
+
+
+def build(w):
+    w.member('worker')
+    w.squad('qa', 'worker')
+    w.must('ops', 'squad', 'cron', 'add', 'qa', 'worker', '--every', '1m', TEXT, '--identity', 'worker')
+    if w.tmt('service', 'status')[0] == 0:  # Only an installed TMT starts its clock by itself.
+        w.must('service', 'start')
+        return True
+    return False
+
+
+def more(w, count, seconds):
+    try:
+        until('the job', lambda: len(ran(w)) >= count, seconds, Failed)
+        return True
+    except Failed:
+        return False
+
+
+def steady(w, since=0):
+    """Runs are a minute apart: none twice, none in a burst. The first one after a gap may be early."""
+    at = [t for t in ran(w) if t >= since]
+    gaps = [round(b - a) for a, b in zip(at, at[1:])]
+    w.check(all(gap >= 45 for gap in gaps[1:]) and all(gap >= 5 for gap in gaps[:1]), 'the job runs once a minute, never twice', gaps)
+
+
+def board_closed(w):
+    background = build(w)
+    board = Terminal(w, 'tmt', 'ops', 'ui')
+    board.wait('Actions')
+    if not more(w, 1, 130):
+        raise NotTested('control: the job does not run while the board is open:\n' + w.tmt('tick', 'status')[1])
+    board.close()
+    until('the board to close', lambda: not any('tmt-ops' in name for name in w.programs().values()), 15)
+    time.sleep(1)
+    before = len(ran(w))
+    w.check(more(w, before + 2, 160), 'the job runs two more times after the board was closed',
+            f'{len(ran(w)) - before} more; background clock: {background}\n{w.tmt("tick", "status")[1]}')
+    steady(w)
+
+
+def clock(w):
+    pane = w.pane()
+    w.type(pane, 'tmt tick run')
+    return pane
+
+
+def restarted(w):
+    build(w)
+    clock(w)
+    if not more(w, 1, 130):
+        raise NotTested('control: the job does not run with a clock')
+    w.end_everything()
+    time.sleep(100)  # The computer is off while at least one run is due.
+    pane, since = w.pane(), time.time()
+    w.type(pane, 'tmt resume worker')
+    until('the member', lambda: w.agent('worker'))
+    if w.tmt('service', 'status')[0] == 0:
+        w.must('service', 'start')
+    else:
+        clock(w)
+    before = len(ran(w))
+    w.check(more(w, before + 2, 160), 'the job goes on after the computer restarted', w.tmt('ops', 'squad', 'cron', 'ls')[1])
+    w.check(len([t for t in ran(w) if since <= t < since + 45]) <= 1, 'missed runs do not arrive in a burst', [round(t - since) for t in ran(w)])
+    steady(w, since)
+
+
+def upgraded(w):
+    if not w.old:
+        raise NotTested('needs --old: a folder with an older release')
+    w.install(w.old)  # Nothing of the new version may touch the store before the upgrade.
+    build(w)
+    clock(w)
+    if not more(w, 1, 130):
+        raise NotTested('control: the job does not run with the old clock')
+    w.install(w.binaries)
+    w.must('ls')
+    if w.tmt('service', 'status')[0] == 0:
+        w.tmt('service', 'start')
+    before = len(ran(w))
+    w.check(more(w, before + 2, 160), 'the job goes on after the upgrade', w.tmt('tick', 'status')[1])
+    steady(w)
+
+
+if __name__ == '__main__':
+    main({'board-closed': board_closed, 'restarted': restarted, 'upgraded': upgraded}, __doc__)

@@ -1,0 +1,25 @@
+{
+  "id": "QA-113",
+  "title": "`tmt upgrade` while a team works",
+  "area": "install",
+  "severity": "high",
+  "origin": [
+    8858,
+    8850
+  ],
+  "start": [
+    "An installed older alpha with members in tmux and the built-in host, one of them busy, and the board open."
+  ],
+  "steps": [
+    "`tmt upgrade`.",
+    "Send each member a message."
+  ],
+  "expect": [
+    "No member ends, no key and no message is lost.",
+    "The board, the clock and Colab run the new version within a minute, or say what is left to do."
+  ],
+  "symptom": [
+    "Something still runs the old version, and nothing says so."
+  ],
+  "automated_by": "No script yet; QA-102 covers the board"
+}

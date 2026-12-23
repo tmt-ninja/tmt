@@ -1,0 +1,62 @@
+{
+  "id": "QA-110",
+  "title": "Restore and resume where the conversations are missing",
+  "area": "restore",
+  "severity": "high",
+  "origin": [
+    8732,
+    8844
+  ],
+  "start": [
+    "Three members; the team's data folder is here, the provider's conversations are not, as on a second computer.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "`tmt workspace restore`, or `tmt resume` for each member."
+  ],
+  "expect": [
+    "Restore names every member that did not start, on every host, and says why.",
+    "It does not report success, and no member is shown as running.",
+    "Every member is still known as the same identity.",
+    "Resume names the command that starts the member fresh, and that command works."
+  ],
+  "symptom": [
+    "Restore says \"started\", but the member is gone."
+  ],
+  "control": "Every member had a turn and a snapshot before the move.",
+  "proof": {
+    "fails_on": [
+      "6b4e544c32"
+    ],
+    "passes_on": [],
+    "by": "qa-claude; the pass side waits for a fix"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 150,
+  "run": "elsewhere.py",
+  "variants": [
+    {
+      "name": "restore",
+      "runs": 3,
+      "what": "one restore"
+    },
+    {
+      "name": "resume",
+      "runs": 3,
+      "what": "each member by hand"
+    }
+  ],
+  "automated_by": "None"
+}

@@ -1,0 +1,24 @@
+{
+  "id": "QA-112",
+  "title": "Install, first start and the first agent",
+  "area": "install",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new user account without TMT, with one provider signed in."
+  ],
+  "steps": [
+    "Install as the website says.",
+    "Follow only what the screen says until an agent runs and answers one message."
+  ],
+  "expect": [
+    "It works without reading anything else, in at most 5 commands and 5 minutes.",
+    "Each message names the next step."
+  ],
+  "symptom": [
+    "The user stops because a message does not say what to do."
+  ],
+  "automated_by": "No script yet; the release proofs install and upgrade each archive"
+}

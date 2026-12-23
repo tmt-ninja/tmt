@@ -1,0 +1,22 @@
+{
+  "id": "QA-122",
+  "title": "Opening the board never changes where members are",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    8732
+  ],
+  "start": [
+    "Nested members, one of which is missing for a moment."
+  ],
+  "steps": [
+    "Open the board while the member is missing, then bring it back."
+  ],
+  "expect": [
+    "Every member has its old place."
+  ],
+  "symptom": [
+    "Members that were nested are flat after the board was open."
+  ],
+  "automated_by": "Needs the fix of #8732 first"
+}

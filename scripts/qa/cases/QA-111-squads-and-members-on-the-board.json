@@ -1,0 +1,76 @@
+{
+  "id": "QA-111",
+  "title": "Create a squad and add members on the board",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    8834
+  ],
+  "start": [
+    "A squad with one agent; three more agents are free. None is saved.",
+    "The board is open."
+  ],
+  "steps": [
+    "Create a squad: type its name, lead and member without waiting.",
+    "Add a member while someone else joins the squad.",
+    "Let an unsaved agent join a second squad.",
+    "Press Esc in Edit agent, then `n` on the squad."
+  ],
+  "expect": [
+    "Every typed letter is in its field, and the new squad has the lead and the member.",
+    "The addition is made although the squad changed.",
+    "The agent is in both squads; nobody has to save it first.",
+    "`n` opens New agent, not the form that was left."
+  ],
+  "symptom": [
+    "\"The displayed squad changed; close and refresh\". \"… is temporary; save it first\". The first letters of a name are missing."
+  ],
+  "control": "The board shows the squad, and each form opens.",
+  "proof": {
+    "fails_on": [
+      "cd431c4e9b"
+    ],
+    "passes_on": [
+      "the open fix of #8834"
+    ],
+    "by": "tui-claude-13, 3 rounds per side; ported and run again by qa-claude"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 90,
+  "run": "members_on_the_board.py",
+  "variants": [
+    {
+      "name": "create",
+      "runs": 3,
+      "what": "Create squad, typed without a pause"
+    },
+    {
+      "name": "add",
+      "runs": 3,
+      "what": "Add member while another one joins"
+    },
+    {
+      "name": "join",
+      "runs": 3,
+      "what": "an unsaved agent joins a second squad"
+    },
+    {
+      "name": "new",
+      "runs": 3,
+      "what": "New agent after an unfinished Edit"
+    }
+  ],
+  "automated_by": "The fix brings native Ops tests"
+}

@@ -1,0 +1,24 @@
+{
+  "id": "QA-121",
+  "title": "Move a running member between tmux and the built-in host, and back",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    8731
+  ],
+  "start": [
+    "A member with a conversation, an open request, notes, a squad and a job."
+  ],
+  "steps": [
+    "Move it to the other host and back.",
+    "Break one move: the other host cannot start."
+  ],
+  "expect": [
+    "Conversation, requests, notes, squad and settings are the same after each move.",
+    "After a failed move the member runs in the old place or can be resumed; it never runs twice."
+  ],
+  "symptom": [
+    "The member is in two places or in none."
+  ],
+  "automated_by": "No script yet"
+}

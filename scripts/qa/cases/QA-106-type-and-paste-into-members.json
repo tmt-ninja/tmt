@@ -1,0 +1,74 @@
+{
+  "id": "QA-106",
+  "title": "Type and paste into a member: nothing lost, doubled or misplaced",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    8832
+  ],
+  "start": [
+    "One member in the built-in host that records every byte."
+  ],
+  "steps": [
+    "Type plain and wide letters, control keys and pastes up to 100 KB, also while output runs and right after a resize.",
+    "Type for half a minute at a person's pace.",
+    "Open the terminal and type at once, 12 times.",
+    "Work in a person's own terminal on the board for 20 s."
+  ],
+  "expect": [
+    "The member receives exactly the bytes that were sent, in order.",
+    "No key typed right after opening is lost: 0 of 12.",
+    "The person's own terminal keeps the keyboard while the board refreshes."
+  ],
+  "symptom": [
+    "The terminal says \"Input not sent\". Letters go to the board and open forms."
+  ],
+  "control": "The recorder runs and its screen is shown.",
+  "proof": {
+    "fails_on": [
+      "6b4e544c32 for opening and own-terminal"
+    ],
+    "passes_on": [
+      "#8859 for opening"
+    ],
+    "by": "qa-claude"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 180,
+  "run": "typing.py",
+  "variants": [
+    {
+      "name": "board",
+      "runs": 3,
+      "what": "the member's full screen on the board"
+    },
+    {
+      "name": "attach",
+      "runs": 3,
+      "what": "`tmt attach` in a terminal"
+    },
+    {
+      "name": "opening",
+      "runs": 3,
+      "what": "typing right after the terminal opens"
+    },
+    {
+      "name": "own-terminal",
+      "runs": 3,
+      "what": "a person's own terminal on the board"
+    }
+  ],
+  "automated_by": "None: needs the real board over time"
+}

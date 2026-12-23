@@ -1,0 +1,74 @@
+{
+  "id": "QA-104",
+  "title": "Restart a provider in its place, for example to apply its update",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    8832,
+    8735
+  ],
+  "start": [
+    "Two members with a conversation, in tmux or in the built-in host.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "`tmt restart worker`, three times.",
+    "Type a line after each one."
+  ],
+  "expect": [
+    "The new agent has the same conversation, in the same pane or host, and is the only one.",
+    "The typed line arrives once, wide letters included.",
+    "The other member goes on undisturbed."
+  ],
+  "symptom": [
+    "The member must be closed and started by hand, or comes back with an empty conversation."
+  ],
+  "control": "Both members run and have a remembered conversation.",
+  "proof": {
+    "fails_on": [
+      "--fault forgets, on tmux-claude and pty-codex"
+    ],
+    "passes_on": [
+      "6b4e544c32"
+    ],
+    "by": "qa-claude; no build is known on which it fails"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "restart.py",
+  "variants": [
+    {
+      "name": "tmux-claude",
+      "runs": 3,
+      "what": "Claude in tmux"
+    },
+    {
+      "name": "tmux-codex",
+      "runs": 3,
+      "what": "Codex in tmux"
+    },
+    {
+      "name": "pty-claude",
+      "runs": 3,
+      "what": "Claude in the built-in host"
+    },
+    {
+      "name": "pty-codex",
+      "runs": 3,
+      "what": "Codex in the built-in host"
+    }
+  ],
+  "automated_by": "go/internal/cli tests cover the steps; none restarts three times and types"
+}

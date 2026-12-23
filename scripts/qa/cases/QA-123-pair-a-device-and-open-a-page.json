@@ -1,0 +1,23 @@
+{
+  "id": "QA-123",
+  "title": "Pair a device and open a page on it",
+  "area": "remote",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A computer with TMT and a phone that was never paired."
+  ],
+  "steps": [
+    "Follow the screen from `tmt remote` until a page is open on the phone."
+  ],
+  "expect": [
+    "At most 3 minutes, without a term that needs an explanation.",
+    "Closing and opening the browser keeps the device paired."
+  ],
+  "symptom": [
+    "The pairing stops without a next step."
+  ],
+  "automated_by": "No script yet"
+}

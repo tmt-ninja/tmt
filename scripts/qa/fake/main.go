@@ -1,0 +1,237 @@
+// Command fake stands in for a provider in a private QA world. Installed as
+// "claude" or "codex" it reports its session through the real TMT hooks and
+// answers each line; under any other name it only records its input.
+//
+// Its records are the truth that a case compares with, never the screen:
+//
+//	$HOME/agents/<pid>      provider, session and how it started
+//	$HOME/input/<pid>       every byte it received
+//	$HOME/turns.jsonl       one line per message, with the session
+//	$HOME/hooks.jsonl       what TMT answered to each hook; a provider reads it as context
+//
+// Lines it understands: /exit, /crash, "/busy SECONDS" and
+// "sh:COMMAND". Ctrl-Z suspends it and Ctrl-C ends it.
+// The file $HOME/flood makes it print numbered lines without a pause.
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+var uuid = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
+type agent struct {
+	name, home, session, transcript, cwd, fault string
+	provider                                    bool
+	turn                                        int
+}
+
+func (a *agent) hook(event string, more map[string]any) {
+	if !a.provider {
+		return
+	}
+	body := map[string]any{"hook_event_name": event, "session_id": a.session, "transcript_path": a.transcript, "cwd": a.cwd, "model": "fake"}
+	for key, value := range more {
+		body[key] = value
+	}
+	in, _ := json.Marshal(body)
+	hook := exec.Command("tmt", "__hook", a.name)
+	hook.Stdin = bytes.NewReader(in)
+	hook.Env = append(os.Environ(), "CLAUDE_PID="+strconv.Itoa(os.Getpid()))
+	out, err := hook.CombinedOutput()
+	row := map[string]any{"at": time.Now().UnixMilli(), "event": event, "session": a.session, "output": string(out)}
+	if err != nil {
+		row["error"] = err.Error()
+	}
+	a.record("hooks.jsonl", row)
+}
+
+func (a *agent) record(file string, row map[string]any) {
+	line, _ := json.Marshal(row)
+	if f, err := os.OpenFile(filepath.Join(a.home, file), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		f.Write(append(line, '\n'))
+		f.Close()
+	}
+}
+
+func say(format string, values ...any) { fmt.Printf(format+"\r\n", values...) }
+
+func stty(args ...string) string {
+	c := exec.Command("stty", args...)
+	c.Stdin = os.Stdin
+	out, _ := c.Output()
+	return strings.TrimSpace(string(out))
+}
+
+func main() {
+	a := &agent{name: filepath.Base(os.Args[0]), home: os.Getenv("HOME")}
+	a.provider = a.name == "claude" || a.name == "codex"
+	args := os.Args[1:]
+	if a.provider && len(args) > 0 && (args[0] == "--version" || args[0] == "-V") {
+		fmt.Println(map[string]string{"claude": "2.1.0 (Claude Code)", "codex": "codex-cli 0.150.0"}[a.name])
+		return
+	}
+	fault, _ := os.ReadFile(filepath.Join(a.home, "fault")) // A deliberate mistake that a case has to catch.
+	a.fault = strings.TrimSpace(string(fault))
+	id := make([]byte, 16)
+	rand.Read(id)
+	id[6], id[8] = id[6]&15|64, id[8]&63|128
+	a.session = fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
+	source, resume := "startup", false
+	for i, arg := range args {
+		switch {
+		case resume && uuid.MatchString(arg) && a.fault != "forgets":
+			a.session, source, resume = arg, "resume", false
+		case arg == "--resume" || arg == "resume":
+			resume = true
+		case arg == "--session-id" && i+1 < len(args):
+			a.session = args[i+1]
+		}
+	}
+	a.cwd, _ = os.Getwd()
+	for _, dir := range []string{"agents", "input"} {
+		os.MkdirAll(filepath.Join(a.home, dir), 0o700)
+	}
+	pid := strconv.Itoa(os.Getpid())
+	record, _ := json.Marshal(map[string]any{"provider": a.name, "session": a.session, "source": source, "args": args})
+	os.WriteFile(filepath.Join(a.home, "agents", pid), record, 0o600)
+	if a.provider {
+		dir := filepath.Join(a.home, ".claude/projects", strings.NewReplacer("/", "-", ".", "-").Replace(a.cwd))
+		a.transcript = filepath.Join(dir, a.session+".jsonl")
+		if a.name == "codex" {
+			dir = filepath.Join(a.home, ".codex/sessions/2026/01/01")
+			a.transcript = filepath.Join(dir, "rollout-2026-01-01T00-00-00-"+a.session+".jsonl")
+		} else {
+			os.Setenv("CLAUDECODE", "1")
+			os.Setenv("CLAUDE_CODE_SESSION_ID", a.session)
+		}
+		if _, err := os.Stat(a.transcript); err != nil && source == "resume" {
+			fmt.Println("No conversation found with session ID:", a.session) // As Claude Code answers.
+			os.Exit(1)
+		}
+		os.MkdirAll(dir, 0o700)
+		if f, err := os.OpenFile(a.transcript, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			fmt.Fprintf(f, "{\"type\":\"user\",\"sessionId\":%q}\n", a.session)
+			f.Close()
+		}
+	}
+	input, _ := os.OpenFile(filepath.Join(a.home, "input", pid), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+
+	saved := stty("-g")
+	stty("raw", "-echo")
+	leave := func(code int) {
+		if a.provider {
+			a.hook("SessionEnd", map[string]any{"reason": "prompt_input_exit"})
+		}
+		fmt.Print("\x1b[?2004l")
+		stty(saved)
+		os.Exit(code)
+	}
+	ended := make(chan os.Signal, 1)
+	signal.Notify(ended, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
+	go func() { <-ended; leave(0) }()
+	go flood(filepath.Join(a.home, "flood"))
+	fmt.Print("\x1b[?2004h")
+	a.hook("SessionStart", map[string]any{"source": source})
+	say("READY %s pid=%s %s session=%s", a.name, pid, source, a.session)
+
+	// Like a real provider, it goes on reading while a turn runs and queues what arrives.
+	lines := make(chan string, 1000)
+	go a.turns(lines, leave)
+	var line []byte
+	buffer := make([]byte, 65536)
+	paste := false
+	for {
+		n, err := os.Stdin.Read(buffer)
+		if n > 0 {
+			input.Write(buffer[:n])
+		}
+		if err != nil {
+			leave(0)
+		}
+		for _, c := range buffer[:n] {
+			line = append(line, c)
+			switch {
+			case bytes.HasSuffix(line, []byte("\x1b[200~")):
+				line, paste = line[:len(line)-6], true
+			case bytes.HasSuffix(line, []byte("\x1b[201~")):
+				line, paste = line[:len(line)-6], false
+			case c == '\r' && !paste:
+				lines <- string(line[:len(line)-1])
+				line = nil
+			case c == 3 && a.provider:
+				leave(0)
+			case c == 26 && a.provider: // Ctrl-Z, as Claude Code does it.
+				line = nil
+				stty(saved)
+				say("suspended")
+				syscall.Kill(os.Getpid(), syscall.SIGSTOP)
+				stty("raw", "-echo")
+				say("BACK")
+			}
+		}
+	}
+}
+
+func (a *agent) turns(lines <-chan string, leave func(int)) {
+	for text := range lines {
+		text = strings.Trim(text, "\x1b \t")
+		if a.provider && text == "/exit" {
+			leave(0)
+		}
+		if text == "/crash" {
+			syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		}
+		if text == "" {
+			continue
+		}
+		if command, ok := strings.CutPrefix(text, "sh:"); ok { // What an agent's own shell tool runs.
+			out, err := exec.Command("/bin/sh", "-c", command).CombinedOutput()
+			say("%s %v", strings.ReplaceAll(string(out), "\n", "\r\n"), err)
+			continue
+		}
+		a.turn++
+		id := fmt.Sprintf("turn-%d", a.turn)
+		if a.fault == "loses" && a.turn%3 == 0 {
+			continue
+		}
+		if a.fault == "doubles" && a.turn%3 == 0 {
+			a.record("turns.jsonl", map[string]any{"at": time.Now().UnixMilli(), "session": a.session, "pid": os.Getpid(), "text": text})
+		}
+		a.record("turns.jsonl", map[string]any{"at": time.Now().UnixMilli(), "session": a.session, "pid": os.Getpid(), "text": text})
+		a.hook("UserPromptSubmit", map[string]any{"turn_id": id, "prompt": text})
+		if seconds, ok := strings.CutPrefix(text, "/busy "); ok {
+			n, _ := strconv.Atoi(seconds)
+			say("BUSY %d", n)
+			time.Sleep(time.Duration(n) * time.Second)
+		}
+		say("GOT[%.300s]", strings.ReplaceAll(text, "\n", "|"))
+		a.hook("Stop", map[string]any{"turn_id": id, "stop_hook_active": false, "last_assistant_message": "ok"})
+	}
+}
+
+func flood(file string) {
+	for n := 0; ; {
+		if _, err := os.Stat(file); err != nil {
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		for range 20 {
+			n++
+			say("line %06d abcdefghijklmnopqrstuvwxyz 中文測試", n)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}

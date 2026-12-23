@@ -1,0 +1,72 @@
+{
+  "id": "QA-102",
+  "title": "An upgrade while a member terminal is open and a message is not sent",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    8850
+  ],
+  "start": [
+    "One member in the built-in host, in a squad, with the board open.",
+    "For `attach`: the member was started by an older release.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Open the member's terminal and type, or type a message and close it without sending.",
+    "Install another version of the programs.",
+    "Wait 6 s, then go on typing, or open the message again."
+  ],
+  "expect": [
+    "Every key arrives at the member, in order; the terminal stays open.",
+    "No key starts something on the board.",
+    "The text of the message is still there.",
+    "The board moves to the new version once the terminal is closed, and says that a version waits if it holds the reload back."
+  ],
+  "symptom": [
+    "The terminal closes by itself after an upgrade. Letters open forms or rename members. An unsent message is gone."
+  ],
+  "control": "Typed text arrives, and a closed draft is kept, before the new version comes.",
+  "proof": {
+    "fails_on": [
+      "6b4e544c32"
+    ],
+    "passes_on": [
+      "#8861"
+    ],
+    "by": "qa-claude, one run per side"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake",
+    "old": "any older release"
+  },
+  "limit_seconds": 120,
+  "run": "upgrade.py",
+  "variants": [
+    {
+      "name": "keys",
+      "runs": 3,
+      "what": "typing in the member's full screen"
+    },
+    {
+      "name": "draft",
+      "runs": 3,
+      "what": "an unsent message to the member"
+    },
+    {
+      "name": "attach",
+      "runs": 3,
+      "what": "`tmt attach` in a plain terminal"
+    }
+  ],
+  "automated_by": "The fix in #8861 brings its own test"
+}

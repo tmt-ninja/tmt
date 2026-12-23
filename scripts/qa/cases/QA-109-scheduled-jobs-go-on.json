@@ -1,0 +1,67 @@
+{
+  "id": "QA-109",
+  "title": "A scheduled job goes on after the board closes, a restart and an upgrade",
+  "area": "jobs",
+  "severity": "high",
+  "origin": [
+    7862,
+    8801
+  ],
+  "start": [
+    "One member with a job every minute.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Close the board, or end everything for 100 s, or install a new version while the clock runs.",
+    "Wait for two more runs."
+  ],
+  "expect": [
+    "The job runs two more times within 150 s.",
+    "Runs are a minute apart: never twice, and missed ones do not come in a burst."
+  ],
+  "symptom": [
+    "Jobs stop without a word when the board closes."
+  ],
+  "control": "The job ran at least once before the change.",
+  "proof": {
+    "fails_on": [
+      "6b4e544c32 for board-closed"
+    ],
+    "passes_on": [],
+    "by": "qa-claude; the pass side waits for #8801"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake",
+    "old": "any older release"
+  },
+  "limit_seconds": 420,
+  "run": "jobs.py",
+  "variants": [
+    {
+      "name": "board-closed",
+      "runs": 3,
+      "what": "the board was the only clock"
+    },
+    {
+      "name": "restarted",
+      "runs": 3,
+      "what": "the computer was off for 100 s"
+    },
+    {
+      "name": "upgraded",
+      "runs": 3,
+      "what": "a new version while the clock runs"
+    }
+  ],
+  "automated_by": "Tests of #8801 cover the background clock"
+}

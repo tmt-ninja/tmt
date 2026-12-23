@@ -1,0 +1,22 @@
+{
+  "id": "QA-120",
+  "title": "Read commands answer quickly with a large team",
+  "area": "commands",
+  "severity": "medium",
+  "origin": [
+    8849
+  ],
+  "start": [
+    "10 squads with 80 members."
+  ],
+  "steps": [
+    "Run `tmt ops squad ls`, `squad cron ls` and `squad rankings` 20 times each."
+  ],
+  "expect": [
+    "The median is under 200 ms and grows less than twice from 5 to 10 squads."
+  ],
+  "symptom": [
+    "`squad ls` takes 0.6 s."
+  ],
+  "automated_by": "No script yet; measured by hand on 80a7d1cf1d"
+}
