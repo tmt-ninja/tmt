@@ -1,4 +1,4 @@
-import { createContext, useEffect, useState, useSyncExternalStore } from 'react';
+import { createContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { ACTIVITY_READ_INTERVAL_MS } from './ask-attempt.js';
 import { ReadRefusedError, SessionEndedError } from './ask-remote.js';
 import type { AgentDestination, AgentDirectoryObservation } from './live-ask.js';
@@ -123,6 +123,28 @@ export function useAgentDirectory(binding: DirectorySource | undefined): {
   const directory = useSyncExternalStore(store?.subscribe ?? noSubscription, snapshot, snapshot);
   useEffect(() => store?.mounted(), [store]);
   return { directory, retry: () => store?.retry() };
+}
+
+/** The directory an Ask list offers (#7122): every agent but the row Core marks as the person,
+ * who is not someone to ask. Only the mark decides it, never a name or presence. Owner and Creator
+ * fields read the whole directory. `person` is the marked identity, once a read has named it. */
+export function useAskDirectory(binding: DirectorySource | undefined): {
+  directory: AgentDirectory;
+  person?: string;
+  retry(): void;
+} {
+  const { directory, retry } = useAgentDirectory(binding);
+  const offered = useMemo(
+    () =>
+      directory.state === 'ready'
+        ? {
+            directory: { ...directory, agents: directory.agents.filter((agent) => !agent.person) },
+            person: directory.agents.find((agent) => agent.person)?.agent,
+          }
+        : { directory },
+    [directory],
+  );
+  return { ...offered, retry };
 }
 
 /** Read-only presentation scope, distinct from the composer's destination admission. */

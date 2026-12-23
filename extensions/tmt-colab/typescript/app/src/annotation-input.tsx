@@ -22,7 +22,7 @@ import { useCreatorDefault } from './creator-default.js';
 import { AttachmentDraft } from './attachment-draft.js';
 import { AttachmentStaleError } from './attachment-service.js';
 import { AttachButton, PendingAttachments } from './attachment-tray.js';
-import { useAgentDirectory } from './agent-directory.js';
+import { useAskDirectory } from './agent-directory.js';
 import { AgentChip, agentSentence, agentsSentence } from './components/agent-chip.js';
 import { MessageComposer } from './components/message-composer.js';
 import { MessageToolbar } from './components/message-toolbar.js';
@@ -154,7 +154,7 @@ export function AnnotationInput({
   const echoHost = useContext(MessageEchoContext);
   const pendingMessages = useContext(PendingMessageContext);
   const creatorPreference = useCreatorDefault();
-  const { directory, retry } = useAgentDirectory(binding);
+  const { directory, person, retry } = useAskDirectory(binding);
   const agents = directory.state === 'ready' ? directory.agents : undefined;
   // Legacy preferences contain no label. Keep their existing directory lookup;
   // current creator metadata supplies both identity and presentation immediately.
@@ -169,8 +169,10 @@ export function AnnotationInput({
       : undefined;
   const legacyCreator = legacyMatches?.length === 1 ? legacyMatches[0] : undefined;
   const creatorName = creationRecipient?.label ?? legacyCreator?.agentName;
+  // A page the person created has no creator to ask: no default mention and no creator row.
+  const creatorIsPerson = person !== undefined && creationRecipient?.agentId === person;
   const creator =
-    creationRecipient && creatorName !== undefined
+    creationRecipient && creatorName !== undefined && !creatorIsPerson
       ? {
           agent: creationRecipient.agentId,
           machine: creationRecipient.machineId ?? legacyCreator?.machine,
@@ -340,6 +342,15 @@ export function AnnotationInput({
         : freshEdit(),
     );
   }, [creationRecipient, directory, creatorPreference.enabled, diagramReport]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The default was seeded from the page's metadata before the read could say who the person is.
+  useEffect(() => {
+    if (!creatorIsPerson) return;
+    setEdit((previous) =>
+      !previous.edited && previous.mentions?.some((mention) => mention.defaultCreator)
+        ? freshEdit()
+        : previous,
+    );
+  }, [creatorIsPerson]); // eslint-disable-line react-hooks/exhaustive-deps
   const decide = (current: ComposerEdit) =>
     messageRecipient({
       writable: !archived && !blocked && !!discussion,

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { useAgentDirectory } from './agent-directory.js';
+import { useAskDirectory } from './agent-directory.js';
 import type { ReaderMetadata } from './link-metadata.js';
 import {
   RecipientRefused,
@@ -37,7 +37,7 @@ export function useQuestionRecipient(
       ? { link: (input) => reader!.send(input) }
       : {};
   const enabled = canChooseRecipient(sender);
-  const { directory, retry } = useAgentDirectory(enabled ? binding?.ask : undefined);
+  const { directory, retry } = useAskDirectory(enabled ? binding?.ask : undefined);
   const [pending, setPending] = useState<string>();
   const [failure, setFailure] = useState<{ question: string; message: string }>();
   const busy = useRef(false);

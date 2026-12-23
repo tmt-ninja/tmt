@@ -720,26 +720,41 @@ func TestAgentsListObservationTimeFollowsATransitionDuringTheCoreRead(t *testing
 	assertOneList(t, door, core, journal)
 }
 
-// The first send resolves the person, whom Core's list then marks. They are not
-// an agent to ask; an agent that holds the same name still is.
-func TestAgentsListLeavesOutThePersonAfterAFirstSend(t *testing.T) {
-	agent := remoteprotocol.NewID()
-	door := newOwnerDoor(t, doorOptions{kind: "browser"})
-	core := newCoreFixture(t)
-	core.identityRenamed()
-	operations := core.operations()
-	session := door.open()
-	accepted := door.append(operations, door.sendWire(session, 1, remoteprotocol.NewID(), agent, "hello"))
-	if accepted["state"] != "accepted" || core.create()["identity"] != person {
-		t.Fatalf("accepted = %v", accepted)
-	}
-	core.write("agents", string(mustJSON(object_("identities", []any{
-		object_("id", agent, "name", "owner", "presence", "active"),
-		object_("id", person, "name", "owner-user", "presence", "offline", "person", true),
-	}))))
-	listed := door.append(operations, door.wire(session, 2, "agents.list", []byte("{}")))["identities"].([]any)
-	if len(listed) != 1 || path(listed[0], "id") != agent || has(listed[0].(map[string]any), "person") {
-		t.Fatalf("identities = %v", listed)
+// The first send resolves the person, whom Core's list then marks. The row and
+// its mark reach the client; an agent that holds the same name stays unmarked,
+// and the grant still decides which rows are listed.
+func TestAgentsListForwardsThePersonMarkAfterAFirstSend(t *testing.T) {
+	agent, hidden := remoteprotocol.NewID(), remoteprotocol.NewID()
+	for _, row := range []struct {
+		allowed []string
+		want    []string
+	}{{[]string{agent, person}, []string{agent, person}}, {[]string{agent}, []string{agent}}} {
+		door := newOwnerDoor(t, doorOptions{kind: "browser", agents: sortedIDs(row.allowed...)})
+		core := newCoreFixture(t)
+		operations := core.operations()
+		session := door.open()
+		accepted := door.append(operations, door.sendWire(session, 1, remoteprotocol.NewID(), agent, "hello"))
+		if accepted["state"] != "accepted" || core.create()["identity"] != person {
+			t.Fatalf("accepted = %v", accepted)
+		}
+		core.write("agents", string(mustJSON(object_("identities", []any{
+			object_("id", agent, "name", "owner", "presence", "active"),
+			object_("id", person, "name", "owner", "presence", "offline", "person", true),
+			object_("id", hidden, "name", "other", "presence", "offline", "person", false),
+		}))))
+		listed := door.append(operations, door.wire(session, 2, "agents.list", []byte("{}")))["identities"].([]any)
+		var ids []string
+		for _, value := range listed {
+			entry := value.(map[string]any)
+			id := entry["id"].(string)
+			ids = append(ids, id)
+			if marked := entry["person"] == true; marked != (id == person) || has(entry, "person") != marked {
+				t.Fatalf("row = %v", entry)
+			}
+		}
+		if !slices.Equal(ids, row.want) {
+			t.Fatalf("identities = %v", listed)
+		}
 	}
 }
 

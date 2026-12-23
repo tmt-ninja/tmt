@@ -252,8 +252,7 @@ func (o *Operations) agents(permit *session.Permit) (jsontext.Value, error) {
 		if !idOK {
 			return nil, invalid()
 		}
-		// Core marks the person's own identity, which is never an agent to ask.
-		if person, ok := parsed.get("person"); ok && string(person) == "true" || !permit.Authority.PermitsAgent(id) {
+		if !permit.Authority.PermitsAgent(id) {
 			continue
 		}
 		name, nameOK := text(get("name"))
@@ -265,6 +264,10 @@ func (o *Operations) agents(permit *session.Permit) (jsontext.Value, error) {
 		projected.set("id", raw(id))
 		projected.set("name", raw(name))
 		projected.set("presence", raw(presence))
+		// Core marks the person's own identity; clients decide where that row belongs.
+		if person, ok := parsed.get("person"); ok && string(person) == "true" {
+			projected.set("person", person)
+		}
 		if delivery, ok := parsed.get("delivery"); ok {
 			projected.set("delivery", delivery)
 		}

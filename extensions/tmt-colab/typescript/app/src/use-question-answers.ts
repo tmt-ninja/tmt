@@ -7,7 +7,7 @@ import { askedMessageIds, sendAnswers, type BatchAnswer } from './answer-batch.j
 import type { AskAgainInput } from './ask-again.js';
 import type { AskBinding, PageAsk } from './ask-panel.js';
 import { sameMessageIds } from './ask-records.js';
-import { useAgentDirectory } from './agent-directory.js';
+import { useAskDirectory } from './agent-directory.js';
 import type { MessageSendFailure } from './comment-send.js';
 import type { AgentDestination } from './live-ask.js';
 import {
@@ -202,7 +202,7 @@ export function useQuestionAnswers({
     );
   const [sending, setSending] = useState<readonly string[]>([]);
   const busy = useRef(false);
-  const { directory, retry } = useAgentDirectory(ask);
+  const { directory, retry } = useAskDirectory(ask);
   const agents = directory.state === 'ready' ? directory.agents : undefined;
   // Commit the defaults in the same render as the resolved directory: an effect
   // would briefly expose an enabled comment-only Send before its chips appear.
