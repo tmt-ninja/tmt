@@ -40,7 +40,7 @@ func restartCase(t *testing.T, scene string, look Look) *boardApp {
 		operation := ""
 		if strings.HasPrefix(scene, "restart-rows") {
 			if scene == "restart-rows-login" && member.name == "builder" {
-				member.operation = `{"state":"needs_you","reason":"codex runs, but has not started its conversation. It may wait for a login or trust answer in its pane."}`
+				member.operation = `{"state":"needs_you","reason":"codex waits. Its pane may ask for a login or trust."}`
 			}
 			operation = fmt.Sprintf(`,"operation":{"id":"op-%d","kind":"restart","sinceMs":%d,%s`, index, app.nowMS, member.operation[1:])
 		}
@@ -79,7 +79,7 @@ func restartCase(t *testing.T, scene string, look Look) *boardApp {
 		t.Fatal(app.notice)
 	}
 	app.jobs = nil
-	batch.loaded = newMemberLoaded(t)
+	batch.loaded = bothToolsLoaded(t)
 	for index := range batch.rows {
 		batch.rows[index].effort = "medium"
 	}

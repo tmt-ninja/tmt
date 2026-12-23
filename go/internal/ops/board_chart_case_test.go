@@ -954,8 +954,14 @@ func newMemberLoaded(t *testing.T) *launchLoaded {
 	}
 	config := &Config{document: mustParseTOML(t, "")}
 	return &launchLoaded{hosts: hosts, config: config, executable: "/tool/tmt", displayExecutable: "tmt",
-		choices: map[string]launchChoices{"codex": {models: []string{"gpt-6.1-sol", "gpt-6.1-terra"}, efforts: []string{"low", "medium", "high"}},
-			"claude": {models: []string{"claude-opus-5-6", "claude-sonnet-5-6"}, efforts: []string{"low", "medium", "high", "max"}}}}
+		choices: map[string]launchChoices{"codex": {models: []string{"gpt-6.1-sol", "gpt-6.1-terra"}, efforts: []string{"low", "medium", "high"}}}}
+}
+
+// bothToolsLoaded also suggests settings for Claude.
+func bothToolsLoaded(t *testing.T) *launchLoaded {
+	loaded := newMemberLoaded(t)
+	loaded.choices["claude"] = launchChoices{models: []string{"claude-opus-5-6", "claude-sonnet-5-6"}, efforts: []string{"low", "medium", "high", "max"}}
+	return loaded
 }
 
 // newMemberCase is new_member/tests/captures.rs case.
@@ -1056,7 +1062,7 @@ func editCase(t *testing.T, scene string, look Look) *boardApp {
 			app.newMember.edit.failed = operation
 		}
 		codex, medium := "codex", "medium"
-		app.finishedMemberEditLoad(newMemberLoaded(t), &launchPreset{executable: &codex, effort: &medium, associated: true, remembered: []string{"codex"}}, "")
+		app.finishedMemberEditLoad(bothToolsLoaded(t), &launchPreset{executable: &codex, effort: &medium, associated: true, remembered: []string{"codex"}}, "")
 	}
 	c := app.newMember
 	if c == nil || c.edit == nil {
@@ -1091,6 +1097,7 @@ func editCase(t *testing.T, scene string, look Look) *boardApp {
 		c.draft.set(slotName, "worker-two")
 		c.reopened = true
 	case "edit-member-pending":
+		c.draft.set(slotName, "worker-two")
 		c.stage = memberStageLaunching
 	case "edit-member-partial":
 		c.stage, c.result = memberStageResult, "✓ Applied · Name: worker-two\n? Unknown · Runtime launch: no new container was observed.\n— Not run · Remaining steps. Close and refresh before reviewing again; nothing is retried automatically."

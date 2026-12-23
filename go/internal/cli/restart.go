@@ -649,7 +649,7 @@ func (w restartWorker) watch(ctx context.Context) *output.Failure {
 			if running && view.operation.State != core.OperationNeedsYou && time.Since(launchedAt) > restartReadyWithin {
 				_ = w.advance(ctx, func(o *core.MemberOperation) {
 					o.State = core.OperationNeedsYou
-					o.Reason = fmt.Sprintf("%s runs, but has not started its conversation. It may wait for a login or trust answer in its pane.", o.Driver)
+					o.Reason = fmt.Sprintf("%s waits. Its pane may ask for a login or trust.", o.Driver)
 				})
 			}
 		}

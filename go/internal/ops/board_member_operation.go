@@ -103,18 +103,20 @@ func (a *boardApp) paintOperationNote(buffer *tui.Buffer, line tui.Rect) bool {
 	if o == nil {
 		return false
 	}
-	mark, role, action, next := "", clistyle.RoleWaiting, "", ""
+	mark, role, key, next := "", clistyle.RoleWaiting, "", ""
 	switch o.state {
 	case "failed":
-		mark, role, action, next = clistyle.MarkFailed.Symbol(), clistyle.RoleBlocked, "Rename", "open and try again"
+		mark, role, next = clistyle.MarkFailed.Symbol(), clistyle.RoleBlocked, "open and try again"
+		key = a.shortcut(func(action *Action) bool { return uiIs(action, "Rename") })
 	case "needs_you":
-		mark = cardGlyph{a.asciiGlyphs}.pick("◆", "*")
+		mark, next = cardGlyph{a.asciiGlyphs}.pick("◆", "*"), "go to its pane"
+		key = a.shortcut(func(action *Action) bool { return action.Verb == "jump" })
 	default:
 		return false
 	}
 	var tail []tui.Span
 	width := 0
-	if key := a.shortcut(action); key != "" {
+	if key != "" {
 		tail = []tui.Span{tui.StyledSpan("  "+key, a.role(clistyle.RoleAccent)), tui.StyledSpan(" "+next+" ", a.role(clistyle.RoleMuted))}
 		width = tail[0].Width() + tail[1].Width()
 	}
@@ -130,10 +132,10 @@ func (a *boardApp) paintOperationNote(buffer *tui.Buffer, line tui.Rect) bool {
 }
 
 // shortcut is the key an action has here, if any.
-func (a *boardApp) shortcut(name string) string {
+func (a *boardApp) shortcut(is func(*Action) bool) string {
 	found := ""
 	for key, action := range a.bindings() {
-		if uiIs(action, name) && (found == "" || len(key) < len(found) || len(key) == len(found) && key < found) {
+		if is(action) && (found == "" || len(key) < len(found) || len(key) == len(found) && key < found) {
 			found = key
 		}
 	}

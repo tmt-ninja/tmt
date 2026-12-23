@@ -317,6 +317,14 @@ func (e *memberEdit) contexts(tool string) []string {
 	return []string{fresh}
 }
 
+// unset is what a tool runs with when neither model nor effort is chosen.
+func (e *memberEdit) unset(tool string) string {
+	if len(e.contexts(tool)) > 1 && !e.fresh {
+		return "as in that conversation"
+	}
+	return tool + " default"
+}
+
 func (e *memberEdit) context(tool string) string {
 	contexts := e.contexts(tool)
 	if e.fresh {
@@ -453,7 +461,7 @@ func (e *memberEdit) choices(c *newMemberForm, slot memberSlot) []memberChoice {
 			if same {
 				choices[index] = choiceNamed("keep current", e.initial[slot])
 			} else {
-				choices[index].label = "remembered / default"
+				choices[index].label = e.unset(c.draft.text(slotTool))
 			}
 		}
 		seen := map[string]bool{}
@@ -945,7 +953,7 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 			case field.slot == slotName:
 				text = "agent name"
 			case (field.slot == slotModel || field.slot == slotEffort) && c.draft.text(slotTool) != e.initial[slotTool]:
-				text = "remembered / default"
+				text = e.unset(c.draft.text(slotTool))
 			default:
 				text = "keep current / unknown"
 			}

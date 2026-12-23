@@ -104,9 +104,12 @@ form keys: ↑↓ fields/footer, ←→ choices/buttons or the text caret, Enter
 choice list or activates the selected button, and Tab does nothing. Esc closes a
 choice list first; Esc/Cancel on the form keeps it. Reopening offers Discard. A
 changed or missing original target never retargets the kept draft: it remains
-accessible through Cancel and Discard, with no Save offered. Closing a running Save only hides it;
-reopening shows that same operation/result, never another launch. Explicit
-authored switch-tool bindings retain their review.
+accessible through Cancel and Discard, with no Save offered. Saving a changed AI tool,
+model, effort or context restarts the member in its own place and closes the form: its
+row shows the progress, on every board. A working member waits for its turn to end;
+Actions then offers Restart now and Cancel restart. A failed row says why when it is
+selected; Edit or Retry restart tries again. Restart agents… on a squad's Actions does
+this for several members, one after another.
 Results retain per-item success/failure and explicit repair guidance, with no
 automatic retry; Enter or Esc closes a result. Leave squad removes membership, not an identity, process, draft or history.
 Source timers pause before leave; re-add/reassign never resumes them. Explicit

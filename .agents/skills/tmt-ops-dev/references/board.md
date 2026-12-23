@@ -78,8 +78,8 @@ are owned by the verification reference.
 `board_new_member.go` and `board_member_edit.go` handle New member and Edit.
 `board_host_launch.go` loads public templates and Config, prepares host argv
 and reads `drivers.models` for suggestions. `launch.go` validates and fills
-templates. `board_new_member_jobs.go` and `board_switch_jobs.go` each reload
-the inputs and recheck the executable and frozen argv before launch.
+templates. `board_new_member_jobs.go` reloads
+the inputs and rechecks the executable and frozen argv before launch.
 Host selection starts on `templates`'
 `callerHost` when eligible (only `null` means the built-in host), else the first eligible host;
 without the key (an older Core, or ambiguous locators) it keeps the first eligible host. Input/paint never reads
@@ -103,26 +103,22 @@ public runtime/session/container observation, recorded launch settings and host
 argv before effects. Each existing writer keeps its own final CAS. Confirmed
 steps advance only their own expected name/revision; failure or uncertainty
 stops later steps with separate Applied, Not applied, Unknown and Not run
-results. Member rename precedes the selected membership move, then one runtime
-resume; squad rename precedes the existing idle-alert writer, with visibility
+results. Member rename precedes the selected membership move, then one
+restart; squad rename precedes the existing idle-alert writer, with visibility
 last through the existing preference publisher. Other memberships remain;
 Common pool is a leave choice only for one membership. Source timers retain
 the membership service's pause/recovery rules.
 
-`board/switch_tool` remains the one host-mediated runtime launch/observation
-owner. A coalesced public `resume --driver=… [--model=…] [--effort=…] -- UUID`
-uses the frozen destination, never an unrelated host default. Edit reads the
-public recorded preset through `Core::resume_show`, retaining only launch
-settings, not its environment. The model field follows Core's recorded resume
-setting; the last observed model is separate. Same-tool empty means keep the
-recorded value, and a tool change uses its remembered/default value. There is
-no individual clear-to-default operation. Requested model/effort is never
-reported as observed. A runtime result requires the same UUID, destination and
-requested running driver; a same-driver result also requires a different known
-public container identity. An old container's model event, host exit or container
-ID alone proves no launch. Missing observations stay Unknown, with no replay or
-pane closure. Explicit authored switch-tool bindings retain their existing
-review; default member S is folded into Edit and squad S remains Show squad.
+A changed AI tool, model, effort or context is one public `tmt restart` for the member,
+after the name and squad steps; Save closes the form on admission. `board_member_operation.go`
+owns the row text, detail line and next key of a [member operation](../../../../contracts/identity-status-v1.md#member-operation),
+drawn from the inventory alone, so every board shows the same. Edit reads the recorded
+settings and remembered drivers through the public `resume --show`; the last observed model
+is separate. Same-tool unchanged values are not sent, and a tool change starts from that
+tool's own defaults. `board_restart_batch.go` restarts several members of a squad in the
+Resume offline dialog's layout, and closes on confirm. A working member waits for its turn
+to end; Actions offers Restart now and Cancel restart. The `switch-tool` action (`S` on a
+member) opens the same form on AI tool; squad `S` remains Show squad.
 
 Measure's Observed values control and named action reuse the existing full
 monitor projection and scroll reader; they add no metric acquisition. The `rename` action opens the Edit form with Name focused and its caret at the end. Enter on Name submits through the same writer only for a name-only plan; with other kept changes it focuses Save for explicit review. The hint says Enter rename or Enter next, and Esc keeps the draft. Member session has no default key; it remains in Actions and Help, with authored bindings supported.
