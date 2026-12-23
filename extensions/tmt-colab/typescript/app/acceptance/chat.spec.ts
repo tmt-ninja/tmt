@@ -207,9 +207,10 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     await expect(panel.locator('script')).toHaveCount(0);
     await expect(first.frameLocator('iframe').locator('[data-colab-thread]')).toHaveCount(0);
     await expect(panel.locator('.annotation-compose > details')).toHaveCount(0);
-    // The first send made the person's own identity in Core. The list offers the agent and nobody
-    // else, now and when it is read again (#7122).
-    expect(world.coreCalls().some((call) => call.operation === 'user.identity')).toBe(true);
+    // The first send made the person's own identity, which Core marks. The list offers the agent
+    // and nobody else, now and when it is read again (#7122).
+    const people = (await world.tmt(['ls', '--json'])).json?.identities as { person?: true }[];
+    expect(people.filter((row) => row.person)).toHaveLength(1);
     const onlyAgentOption = async () => {
       const options = first.getByRole('option');
       const option = first.getByRole('option', {

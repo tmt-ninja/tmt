@@ -33,7 +33,7 @@ import {
   type ComposerRecovery,
 } from './components/message-composer-edit.js';
 import type { CreatorTarget } from './creator-default.js';
-import { messageRecipient, recipientEdit, recipientMatches } from './message-recipient.js';
+import { askable, messageRecipient, recipientEdit, recipientMatches } from './message-recipient.js';
 import {
   messageSendRefusal,
   messageSendCopy,
@@ -386,7 +386,7 @@ export function AnnotationInput({
     ) : (
       `${text.messageUnknown(decision.unknown[0])} ${text.messageUnknownComment}`
     )
-  ) : agents?.length === 0 ? (
+  ) : agents && !askable(agents).length ? (
     chat ? (
       text.messageComment
     ) : (

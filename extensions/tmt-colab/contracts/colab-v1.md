@@ -2912,6 +2912,15 @@ cached observation and pending read. Restoring the same admission requires a new
 successful directory is separate from an unavailable read. The view does not change
 conversation drafts or admit a message recipient.
 
+### The person in Ask lists (#7122)
+
+Three lists offer agents to ask: the composer's `@` list, a message's recipient control and a
+question's recipients. They leave out a row that Remote marks
+[`person: true`](../../../contracts/remote-channel-v1.md#operations), by that mark alone, never by
+name or presence, so an agent with the person's name is still offered. Every other reader of the
+directory, including the Owner picker, the New page fields and the Creator dialog, keeps the row. A
+directory without the mark reads as before.
+
 ### Agent working-state line (#3331)
 
 A sent Chat or annotation message uses only the current Remote agent row's optional

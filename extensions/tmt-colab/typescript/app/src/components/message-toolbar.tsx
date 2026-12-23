@@ -5,6 +5,7 @@ import { AtSign, Check, ChevronDown } from 'lucide-react';
 import { useState, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import type { AgentDestination } from '../live-ask.js';
+import { askable } from '../message-recipient.js';
 import { text } from '../strings.js';
 import { AgentChip } from './agent-chip.js';
 import { Listbox } from './listbox.js';
@@ -55,7 +56,7 @@ export function MessageToolbar({
     ? text.recipientAsks(asked.map((agent) => agent.agentName))
     : text.recipientCommentOnly;
   const options = [
-    ...(candidates ?? []).map((agent) => ({
+    ...askable(candidates ?? []).map((agent) => ({
       value: key(agent),
       label: `@${agent.agentName}`,
       // An agent that cannot be asked can still be taken off.

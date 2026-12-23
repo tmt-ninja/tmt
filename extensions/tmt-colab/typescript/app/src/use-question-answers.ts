@@ -11,6 +11,7 @@ import { useAgentDirectory } from './agent-directory.js';
 import type { MessageSendFailure } from './comment-send.js';
 import type { AgentDestination } from './live-ask.js';
 import {
+  askable,
   messageRecipient,
   recipientEdit,
   recipientId,
@@ -203,7 +204,7 @@ export function useQuestionAnswers({
   const [sending, setSending] = useState<readonly string[]>([]);
   const busy = useRef(false);
   const { directory, retry } = useAgentDirectory(ask);
-  const agents = directory.state === 'ready' ? directory.agents : undefined;
+  const agents = directory.state === 'ready' ? askable(directory.agents) : undefined;
   // Commit the defaults in the same render as the resolved directory: an effect
   // would briefly expose an enabled comment-only Send before its chips appear.
   const defaultKey = JSON.stringify(

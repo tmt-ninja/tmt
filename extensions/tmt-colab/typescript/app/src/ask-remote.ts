@@ -12,6 +12,8 @@ export interface RemoteAgent {
   runningDriver?: RunningDriver;
   activity?: AgentActivity;
   observedAtMs?: number;
+  /** The person's own identity, by Core's mark alone; absent from an older Core or Remote. */
+  person?: true;
 }
 export interface SendInput {
   operationId: string;
@@ -234,6 +236,7 @@ export interface OperationsSdk {
         runningDriver?: unknown;
         activity?: unknown;
         observedAtMs?: unknown;
+        person?: unknown;
       }[]
     >;
   };
@@ -407,7 +410,7 @@ export async function createRemoteClient(
           typeof row.name === 'string' && ['active', 'offline', 'unknown'].includes(row.presence),
         );
       }
-      return rows.map(({ id, name, presence, runningDriver, activity, observedAtMs }) => ({
+      return rows.map(({ id, name, presence, runningDriver, activity, observedAtMs, person }) => ({
         id,
         name,
         presence,
@@ -416,6 +419,7 @@ export async function createRemoteClient(
         ...(Number.isSafeInteger(observedAtMs) && Number(observedAtMs) >= 0
           ? { observedAtMs: observedAtMs as number }
           : {}),
+        ...(person === true ? { person } : {}),
       }));
     },
     send: async (input) => {

@@ -292,6 +292,22 @@ it('replaces a verified mounted session once for concurrent reconnects and creat
   expect(await setup.owner!.reconnect(setup.first as never)).toBe(replacement);
 });
 
+it('the Owner picker and the New page fields read every identity, the person included (#7122)', async () => {
+  setup.register.mockReset().mockResolvedValue(setup.first);
+  setup.remote.mockReset().mockResolvedValue({
+    listAgents: async () => [
+      { id: 'agent', name: 'pat', presence: 'active' },
+      { id: 'person', name: 'pat', presence: 'offline', person: true },
+    ],
+  });
+  const mounted = await mountedTransport();
+  expect(await mounted.transport.management!.agents!()).toEqual([
+    { id: 'agent', name: 'pat' },
+    { id: 'person', name: 'pat' },
+  ]);
+  mounted.close();
+});
+
 it('closing a tab aborts page signals and fences Remote methods, certification and reconnect', async () => {
   setup.sdk.reopenSession.mockClear();
   setup.sdk.certifyKey.mockClear();

@@ -4,6 +4,7 @@
  * identity code that reads here as `RecipientRefused`. */
 import type { MetadataInput, MetadataOutcome } from './link-metadata.js';
 import type { RegisteredQuestion } from './question-registry.js';
+import { askable } from './message-recipient.js';
 import { text } from './strings.js';
 
 const t = text.metadata;
@@ -13,12 +14,12 @@ export interface RecipientAgent {
   id: string;
   name: string;
 }
-/** The directory's agents, each identity once, in the directory's order. */
+/** The directory's agents to ask, each identity once, in the directory's order. */
 export function recipientAgents(
-  directory: readonly { agent: string; agentName: string }[],
+  directory: readonly { agent: string; agentName: string; person?: true }[],
 ): RecipientAgent[] {
   const seen = new Map<string, RecipientAgent>();
-  for (const { agent, agentName } of directory)
+  for (const { agent, agentName } of askable(directory))
     if (!seen.has(agent)) seen.set(agent, { id: agent, name: agentName });
   return [...seen.values()];
 }

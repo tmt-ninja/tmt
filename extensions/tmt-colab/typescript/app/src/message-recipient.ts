@@ -14,6 +14,11 @@ export const MESSAGE_RECIPIENT_LIMIT = 8;
 export function recipientId(key: RecipientKey) {
   return `${key.machine}:${key.agent}`;
 }
+/** The agents an Ask list offers: Chat's @ list, a comment's and a question's recipients leave out
+ * the person's own identity, by Core's mark alone (#7122). Nothing else applies this rule. */
+export function askable<T extends { person?: true }>(agents: readonly T[]): T[] {
+  return agents.filter((agent) => !agent.person);
+}
 export type MentionResolution = {
   mentions: NonNullable<ComposerEdit['mentions']>;
   unknown: string[];

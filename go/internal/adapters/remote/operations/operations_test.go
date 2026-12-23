@@ -630,49 +630,59 @@ func TestAgentsListForwardsOnlyBoundedRuntimeEvidenceWithOneScopedCoreRead(t *te
 	assertOneList(t, door, core, before)
 }
 
-// The first send creates the person's identity in Core. The next list leaves
-// it out by Core's person mark, never by name or presence.
-func TestAgentsListLeavesOutThePersonAfterAFirstSend(t *testing.T) {
+// The first send creates the person's identity in Core. The next list keeps
+// its row and passes on Core's mark, never one from a name or presence.
+func TestAgentsListMarksThePersonAfterAFirstSend(t *testing.T) {
 	agent, namesake := remoteprotocol.NewID(), remoteprotocol.NewID()
-	agents := `{"id":"` + agent + `","name":"Agent","presence":"active"},{"id":"` + namesake +
-		`","name":"owner","presence":"offline","person":false}`
 	door := newOwnerDoor(t, doorOptions{kind: "browser"})
 	core := newCoreFixture(t)
-	core.write("agents", `{"identities":[`+agents+`]}`)
+	agents := `{"id":"` + agent + `","name":"Agent","presence":"active"},{"id":"` + namesake + `","name":"owner","presence":"offline"`
+	core.write("agents", `{"identities":[`+agents+`}]}`)
 	operations := core.operations()
 	session := door.open()
 	sequence := 0
-	list := func() []string {
+	expect := func(label string, want ...any) {
 		t.Helper()
 		sequence++
-		var ids []string
-		for _, row := range door.append(operations, door.wire(session, sequence, "agents.list", []byte("{}")))["identities"].([]any) {
-			if has(row.(map[string]any), "person") {
-				t.Fatalf("the mark is Core's, not the client's: %v", row)
-			}
-			ids = append(ids, path(row, "id").(string))
+		reply := door.append(operations, door.wire(session, sequence, "agents.list", []byte("{}")))
+		rows, _ := reply["identities"].([]any)
+		for _, row := range rows {
+			delete(row.(map[string]any), "observedAtMs")
 		}
-		return ids
+		if !equalJSON(t, rows, want) {
+			t.Fatalf("%s = %v, want %v", label, reply, want)
+		}
 	}
-	want := []string{agent, namesake}
-	if got := list(); !slices.Equal(got, want) {
-		t.Fatalf("before the send = %v", got)
-	}
+	first := object_("id", agent, "name", "Agent", "presence", "active")
+	second := object_("id", namesake, "name", "owner", "presence", "offline")
+	expect("before the send", first, second)
 	sequence++
 	if sent := door.append(operations, door.sendWire(session, sequence, remoteprotocol.NewID(), agent, "first")); sent["state"] != "accepted" || core.asked("user.identity") != 1 {
 		t.Fatalf("send = %v", sent)
 	}
-	row := `,{"id":"` + person + `","name":"owner-user","presence":"offline"`
+	row := `},{"id":"` + person + `","name":"owner-user","presence":"offline"`
 	core.write("agents", `{"identities":[`+agents+row+`,"person":true}]}`)
-	for range 2 {
-		if got := list(); !slices.Equal(got, want) {
-			t.Fatalf("after the send = %v, want %v", got, want)
-		}
+	marked := object_("id", person, "name", "owner-user", "presence", "offline", "person", true)
+	expect("after the send", first, second, marked)
+	expect("read again", first, second, marked)
+	// An older Core sends no mark, and only true is one: the row stays, unmarked.
+	delete(marked, "person")
+	for _, mark := range []string{"", `,"person":false`, `,"person":"true"`, `,"person":null`} {
+		core.write("agents", `{"identities":[`+agents+row+mark+`}]}`)
+		expect("mark "+mark, first, second, marked)
 	}
-	// A Core older than the mark lists as before.
-	core.write("agents", `{"identities":[`+agents+row+`}]}`)
-	if got := list(); !slices.Equal(got, append(want, person)) {
-		t.Fatalf("unmarked list = %v", got)
+}
+
+// The mark changes no permission: a grant that does not reach the person
+// lists no row for them.
+func TestAgentsListMarkGrantsNothing(t *testing.T) {
+	agent := remoteprotocol.NewID()
+	door := newOwnerDoor(t, doorOptions{scopes: []string{"agents.read"}, agents: sortedIDs(agent)})
+	core := newCoreFixture(t)
+	core.write("agents", `{"identities":[{"id":"`+agent+`","name":"Agent","presence":"active"},{"id":"`+person+`","name":"owner","presence":"offline","person":true}]}`)
+	rows := door.append(core.operations(), door.wire(door.open(), 1, "agents.list", []byte("{}")))["identities"].([]any)
+	if len(rows) != 1 || path(rows[0], "id") != agent {
+		t.Fatalf("rows = %v", rows)
 	}
 }
 

@@ -710,6 +710,21 @@ it('a local retry sends no effect when the original comment changes while its de
   f.ask.close();
 });
 
+it('keeps the person row with its mark, and marks no other row', async () => {
+  const f = await fixture();
+  vi.spyOn(f.remote, 'listAgents').mockResolvedValue([
+    { id: id(6), name: 'Pat', presence: 'offline', person: true },
+    { id: id(7), name: 'Pat', presence: 'offline' },
+  ]);
+  const rows = await f.ask.destinations();
+  expect(rows.map(({ agent, person }) => ({ agent, person }))).toEqual([
+    { agent: id(6), person: true },
+    { agent: id(7), person: undefined },
+  ]);
+  expect(rows[1]).not.toHaveProperty('person');
+  f.ask.close();
+});
+
 it.each(['claude', 'codex', undefined] as const)(
   'projects admitted runningDriver %s without admitting or publishing an Ask',
   async (runningDriver) => {
