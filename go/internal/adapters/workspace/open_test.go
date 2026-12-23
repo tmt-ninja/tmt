@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
@@ -82,7 +83,7 @@ func TestSnapshotOpensInAHostWithoutLayoutsAndOnlyOnce(t *testing.T) {
 		t.Fatalf("first open:\n%s\nwant\n%s", got, want)
 	}
 	want := []string{"core|" + folder + "|true", "core|" + folder + "|true",
-		"web ops|" + folder + "|/usr/bin/env 'TMT_HOME=" + root.Dir + `' '/opt/tmt' ops 'it'\''s'`}
+		"web ops|" + folder + "|/usr/bin/env '" + home.EnvHome + "=" + root.Dir + `' '/opt/tmt' ops 'it'\''s'`}
 	if strings.Join(host.calls, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("the host was asked\n%s\nwant\n%s", strings.Join(host.calls, "\n"), strings.Join(want, "\n"))
 	}
