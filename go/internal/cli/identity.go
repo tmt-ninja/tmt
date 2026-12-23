@@ -54,7 +54,7 @@ func commandStorageNotWritable(root home.Root, command, effect string, managed f
 		return failure
 	}
 	return bindingFailure("STORAGE_NOT_WRITABLE", fmt.Sprintf(
-		"TMT cannot write its data directory %s. An agent sandbox may be blocking it: allow that directory or use the provider's escalation for the next authorized command. %s", root.Dir, effect), 1)
+		"TMT cannot write its data directory %s. An agent sandbox may be blocking it: use the provider's escalation for the next authorized command. %s", root.Dir, effect), 1)
 }
 
 func storageAccessFailure(root home.Root, err error, effect string, fallback *output.Failure) *output.Failure {

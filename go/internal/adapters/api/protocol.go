@@ -826,7 +826,7 @@ func storageNotWritable(dir string) *Fault {
 			Message: refusal.Why + " " + effect}
 	}
 	return &Fault{Code: "STORAGE_NOT_WRITABLE", Message: fmt.Sprintf(
-		"TMT cannot write its data directory %s. An agent sandbox may be blocking it: allow that directory or use the provider's escalation for the next authorized command. %s", dir, effect)}
+		"TMT cannot write its data directory %s. An agent sandbox may be blocking it: use the provider's escalation for the next authorized command. %s", dir, effect)}
 }
 
 func (s *requestSession) checkSchema(ctx context.Context) *Fault {
