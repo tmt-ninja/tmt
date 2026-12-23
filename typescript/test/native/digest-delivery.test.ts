@@ -704,9 +704,12 @@ describe('native Digest held delivery and checklist seam', () => {
       expect(result.status).toBe(0);
       return JSON.parse(result.stdout);
     };
-    // Every kind as an ordinary request: an explicit fyi alone asks for no reply.
-    const talk = async (message: string, kind: string) =>
-      (await send(message, '--kind', kind, '--priority', 'normal', '--reply')).requestId as string;
+    // An explicit fyi alone is low and asks for no reply. Name both only there: a
+    // named priority also batches the result notice.
+    const talk = async (message: string, kind: string) => {
+      const ordinary = kind === 'fyi' ? ['--priority', 'normal', '--reply'] : [];
+      return (await send(message, '--kind', kind, ...ordinary)).requestId as string;
+    };
     const claim = async (identityId: string) =>
       (await api(sandbox, 'digest.checklist.claim', { identityId, opportunity: 'turn_boundary' }))
         .body;
