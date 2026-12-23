@@ -10,6 +10,14 @@ import { sortedJson } from './sorted-json.js';
 export const isRaster = (d: attachment.AttachmentDescriptor) =>
   (RASTER_TYPES as readonly string[]).includes(d.mediaType);
 
+interface PendingRead<Lifetime> {
+  work: Promise<void>;
+  visible?: () => boolean;
+  /** The lifetime the read was taken under, once it is, and who waits to hear it. */
+  lifetime?: Lifetime;
+  taken?: (lifetime: Lifetime) => void;
+}
+
 /** One serial admitted read owner. Message thumbnails may enter when visible; Files and
  * downloads enter only on click. Display copies belong to this binding, disclosure scope
  * and exact reference lifetime, and disappear on replacement or unmount. */
@@ -65,7 +73,7 @@ export function useAttachmentOpener(
   const cache = useRef({
     owner,
     urls: new Map<string, string>(),
-    pending: new Map<string, { work: Promise<void>; visible?: () => boolean }>(),
+    pending: new Map<string, PendingRead<typeof owner>>(),
   });
   if (cache.current.owner !== owner) {
     cache.current.urls.clear();
@@ -124,6 +132,7 @@ export function useAttachmentOpener(
     automatic?: () => boolean | undefined,
     /** A message thumbnail may be read once more on its own; a click is never replayed. */
     quietRetry = false,
+    taken?: (lifetime: typeof owner) => void,
   ): Promise<void> => {
     // The quiet read belongs to this request: it settles only after that read does.
     let quiet: Promise<void> | undefined;
@@ -146,6 +155,7 @@ export function useAttachmentOpener(
         }
       }
       const active = explicit ? resolveOwner() : owner;
+      taken?.(active);
       const latest = inputs.current;
       const selected = explicit
         ? latest.descriptors.find((item) => item.attachmentId === d.attachmentId)
@@ -192,10 +202,17 @@ export function useAttachmentOpener(
     tail.current = work;
     return work.then(() => quiet);
   };
-  const preview = (d: attachment.AttachmentDescriptor, visible?: () => boolean) => {
+  /** `taken` hears the lifetime the picture is read under. It can be later than the click's: a
+   * document file's read settles the connection first (#8156). */
+  const preview = (
+    d: attachment.AttachmentDescriptor,
+    visible?: () => boolean,
+    taken?: (lifetime: typeof owner) => void,
+  ) => {
     const held = cache.current;
     if (current() && held.urls.has(d.attachmentId)) {
       const url = held.urls.get(d.attachmentId)!;
+      taken?.(context.current);
       if (current())
         setState((previous) => ({
           ...previous,
@@ -207,9 +224,11 @@ export function useAttachmentOpener(
     if (pending) {
       // Explicit viewer selection upgrades an automatic read that is still queued.
       if (!visible) pending.visible = undefined;
+      if (pending.lifetime) taken?.(pending.lifetime);
+      else if (taken) pending.taken = taken;
       return pending.work;
     }
-    const request = { work: Promise.resolve(), visible };
+    const request: PendingRead<typeof owner> = { work: Promise.resolve(), visible, taken };
     const work = run(
       d,
       async (bytes, selected, active) => {
@@ -221,7 +240,7 @@ export function useAttachmentOpener(
               : {
                   owner: active,
                   urls: new Map<string, string>(),
-                  pending: new Map<string, { work: Promise<void>; visible?: () => boolean }>(),
+                  pending: new Map<string, PendingRead<typeof owner>>(),
                 };
           cache.current = target;
           target.urls.set(selected.attachmentId, url);
@@ -233,6 +252,10 @@ export function useAttachmentOpener(
       },
       () => request.visible?.(),
       visible !== undefined,
+      (lifetime) => {
+        request.lifetime = lifetime;
+        request.taken?.(lifetime);
+      },
     ).finally(() => held.pending.delete(d.attachmentId));
     request.work = work;
     held.pending.set(d.attachmentId, request);
@@ -240,8 +263,6 @@ export function useAttachmentOpener(
   };
   return {
     lifetime: owner,
-    /** A trusted selection captures the current read lifetime, even before a pending render. */
-    currentLifetime: resolveOwner,
     busy: state.owner === owner ? state.busy : undefined,
     failed: state.owner === owner ? state.failed : new Map<string, ReadFailure>(),
     shown: state.owner === owner ? state.shown : {},
