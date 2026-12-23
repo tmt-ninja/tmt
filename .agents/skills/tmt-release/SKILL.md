@@ -55,6 +55,11 @@ upgrade proof do not publish. Never commit injected versions to main, create tag
 early, replace public assets or replay publication to recover a smoke failure.
 Published releases are immutable; a repair requires a new reviewed version.
 
+## Story PRs
+
+[Front of the merge queue for a story](../../../site/README.md#front-of-the-merge-queue-for-a-story)
+owns when a site-only story may jump the queue.
+
 ## Incident rule
 
 Every failed or held release answers one question in its tracking issue: which pre-merge check
