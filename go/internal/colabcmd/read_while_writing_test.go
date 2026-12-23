@@ -41,8 +41,8 @@ func writingProcess(t *testing.T, root string, pages ...string) (wrote <-chan er
 			default:
 			}
 			command := exec.Command(program, "block", "insert", pages[i%len(pages)], "--type", "paragraph", "--text", "x", "--json")
-			command.Env = []string{"HOME=" + dir, "TMT_HOME=" + dir, "PATH=/usr/bin:/bin", "TMT_EXECUTABLE=" + core}
-			out, err := command.CombinedOutput()
+			command.Env = []string{"HOME=" + filepath.Join(dir, "home"), "TMT_HOME=" + filepath.Join(dir, "tmt-home"), "PATH=/usr/bin:/bin", "TMT_EXECUTABLE=" + core}
+			out, err := clitest.CombinedOutput(command)
 			if err != nil {
 				writes <- fmt.Errorf("%w: %s", err, out)
 				return
