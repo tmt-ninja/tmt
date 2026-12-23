@@ -248,6 +248,7 @@ func (a *boardApp) sendTerminalBytes(data []byte) {
 		case framedPaused:
 			// The dialog comes back to answer the key.
 			t.dismissed = false
+			t.setNotice(id, ptr(noticeNotSent))
 			return
 		case framedEnded, framedStarting:
 			t.setNotice(id, ptr(noticeNotSent))

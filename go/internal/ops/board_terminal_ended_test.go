@@ -126,6 +126,35 @@ func TestARestartNeverReplacesAnAgentAnotherViewerStarted(t *testing.T) {
 	}
 }
 
+// An answer that did not come is no proof that nothing runs there.
+func TestARestartIsRefusedWhenCoreDoesNotAnswer(t *testing.T) {
+	refuses := `printf '%s\n' '{"error":{"code":"STORE_BUSY","message":"The store is busy."}}'; exit 1`
+	for name, answers := range map[string]string{
+		"terminal": refuses,
+		"list":     `printf '%s\n' '{"error":{"code":"TERMINAL_STREAM_UNAVAILABLE","message":"none"}}'; exit 1`,
+	} {
+		h := newHostedTerminal(t, "old")
+		h.end(0)
+		calls := filepath.Join(t.TempDir(), "calls")
+		core := fakeTMT(t, `printf '%s\n' "$*" >> '`+calls+`'
+case "$1" in
+restart) `+restartAccepted+` ;;
+ls) `+refuses+` ;;
+*) case "$(cat)" in
+*capabilities*) printf '%s\n' '{"operations":["terminal.stream"]}' ;;
+*) `+answers+` ;;
+esac ;;
+esac`)
+		h.rested()
+		h.input("\r")
+		runJobs(t, h.b.app, core)
+		if raw, err := os.ReadFile(calls); err != nil || strings.Contains(string(raw), "restart") {
+			t.Fatalf("%s: %v, calls %s", name, err, raw)
+		}
+		h.shows("✕ Not started: TMT could not check whether an agent runs there: The store is", "busy.", "⏎ Resume")
+	}
+}
+
 // An older supervisor ends with its program: the last screen and the way
 // back stay, and the restarted member's new terminal replaces them.
 func TestAMemberWhoseTerminalClosedCanStillBeStarted(t *testing.T) {
@@ -154,10 +183,12 @@ func TestAKeyBringsThePausedDialogBack(t *testing.T) {
 	h := newHostedTerminal(t, "old")
 	h.answered(located{kind: locatedStream, term: memberTerm{paused: true}})
 	h.shows("Member paused")
+	h.rested()
 	h.input("\x1b")
 	h.b.Input(tui.KeyInputEvent(tui.CharKey('x'), 0))
-	h.shows("Member paused")
+	h.shows("Member paused", "◆ Not sent: worker is paused.")
 	core, calls := coreCalls(t, "", "")
+	h.rested()
 	h.input("\r")
 	runJobs(t, h.b.app, core)
 	if got := calls(); !strings.Contains(got, `"operation":"terminal.resume"`) || h.sent() != "" {
@@ -197,6 +228,45 @@ func TestTextTypedAcrossTheEndActsOnNothing(t *testing.T) {
 	h.input("n")
 	if len(a.jobs) != 1 {
 		t.Fatal("a key after a pause does nothing")
+	}
+}
+
+// Nothing on the screen moves after Ctrl-Z, and Core still is asked.
+func TestAStillScreenLearnsThatItsProgramPaused(t *testing.T) {
+	h := newHostedTerminal(t, "still")
+	h.answered(located{kind: locatedStream})
+	if h.b.Tick(time.Now()) {
+		t.Fatal("a fresh answer asks for a frame")
+	}
+	seen := h.b.app.terminal.seen[sceneMember]
+	if !h.b.Tick(time.UnixMilli(int64(seen.atMS + framedForMS))) {
+		t.Fatal("no frame, so Core is not asked, when its answer is a second old")
+	}
+}
+
+// The same for Ctrl-Z: a line typed into the dialog is not lost without a
+// word, and its Enter does not continue the program.
+func TestTextTypedIntoThePausedDialogIsAnswered(t *testing.T) {
+	h := newHostedTerminal(t, "old")
+	a := h.b.app
+	h.answered(located{kind: locatedStream, term: memberTerm{paused: true}})
+	for _, key := range []string{"o", "n", "\r", "\x1b", "\x1b[200~more\x1b[201~"} {
+		a.terminal.typedAt = time.Now().Add(-typingGap / 2)
+		a.terminal.setNotice(sceneMember, nil)
+		h.input(key)
+		h.shows("Member paused", "◆ Not sent: worker is paused. Resume lets it run again.", "› Resume")
+	}
+	if len(a.jobs) != 0 || h.sent() != "" {
+		t.Fatalf("%d jobs", len(a.jobs))
+	}
+	h.rested()
+	h.input("\r")
+	if len(a.jobs) != 1 {
+		t.Fatal("Enter after a pause does not resume")
+	}
+	h.answered(located{kind: locatedStream})
+	if text := strings.Join(frameText(h.draw()), "\n"); strings.Contains(text, "ot sent") || strings.Contains(text, "Member paused") {
+		t.Fatalf("the answer stays:\n%s", text)
 	}
 }
 

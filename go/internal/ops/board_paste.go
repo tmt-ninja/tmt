@@ -45,7 +45,7 @@ func (a *boardApp) paste(text string) {
 	case a.typingLost():
 		a.say(a.terminals.lost)
 	case a.typingHere():
-		if !a.pausedDialog() && a.terminal.menu == nil {
+		if a.terminal.menu == nil {
 			a.typeInTerminal(tui.Event{Kind: tui.EventPaste, Paste: text})
 		}
 	case a.confirm == nil && a.standalone.shown && a.standalone.page != nil:

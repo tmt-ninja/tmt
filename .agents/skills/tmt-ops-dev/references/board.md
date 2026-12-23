@@ -709,15 +709,18 @@ Every key, a paste and the wheel go to the program through `tmt-tui`'s encoders 
 Ctrl-C and board letters included), except the `member-back` action (default `ctrl-g` in every
 scope), which closes the frame and is never sent; `workspace_keys` warns when that key is bare.
 A paused member shows a dialog over the dimmed screen (Resume, back) that takes the keys until
-Esc closes it; the next typed key brings it back. While no program runs, two lines above the
+Esc closes it; the next typed key brings it back. Text typed there is answered `Not sent`, and `⏎`
+and Esc act only after the pause described below. While no program runs, two lines above the
 dimmed screen say that it ended and how, with the keys: `⏎` resumes the conversation, `n` starts
 a new one, `s` opens a shell and Esc returns to the board. Any other typing changes the line to
 `Not sent`. One of these keys acts only after 700 ms without a key, counted from when the end was
 drawn, so text that the end interrupts starts nothing and none of it reaches the board. The two
-lines cover the first two rows; scrolling up moves them to the end, so every row can be read. Resume and New are `tmt restart`, the same request as Edit
-and Actions; Core is asked just before it whether the program still is ended, so an agent that
-another viewer started is never replaced. The Session menu's Restart sends it `--when-idle` for a
-running agent. A refusal shows in these lines. A shell is `terminal.relaunch`, and Continue
+lines cover the first two rows; scrolling up moves them to the end, so every row can be read. Resume
+and New are `tmt restart`, the same request as Edit and Actions; Core is asked just before it
+whether the program still is ended, so an agent that another viewer started is never replaced, and
+without an answer nothing starts and the reason shows. The Session menu's Restart sends it
+`--when-idle` for a running agent. A refusal shows in these lines. A shell is `terminal.relaunch`,
+and Continue
 `terminal.resume`. `frameAct` has an action for every `frameHitKind`; a test asks it for each. The
 stream stays open after `Exited`, and Core's answer that a program runs again makes the same view
 live, or opens a new stream when the supervisor closed the old one. An extra terminal that ended keeps its last screen, in the panel and in the

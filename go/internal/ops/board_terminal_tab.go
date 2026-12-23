@@ -200,7 +200,7 @@ type terminalTab struct {
 	gather  *[]byte
 	restart *frameRestart
 	// typedAt is the last key or paste for the terminal, or the drawing of its
-	// program's end (endShown).
+	// program's end or pause (endShown).
 	typedAt  time.Time
 	endShown bool
 	// lifted: the lines about the end moved off the first rows.
@@ -267,7 +267,7 @@ func (t *terminalTab) located(identity string, answer located, nowMS uint64) {
 		if !answer.term.paused {
 			t.dismissed = false
 		}
-		if before, _ := t.memberTerm(identity); before.ended != nil && answer.term.ended == nil {
+		if before, _ := t.memberTerm(identity); before.ended != nil && answer.term.ended == nil || before.paused && !answer.term.paused {
 			t.setNotice(identity, nil)
 		}
 		if open := t.open; open != nil && open.identity == identity && open.view.condition.kind == conditionExited && answer.term.ended == nil {

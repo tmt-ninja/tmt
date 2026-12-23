@@ -116,15 +116,17 @@ func (a *boardApp) frameKey(key tui.KeyEvent) bool {
 	}
 	if a.pausedDialog() {
 		choices := pausedChoices()
-		switch key.Code.Kind {
-		case tui.KeyEsc:
-			a.terminal.dismiss()
-		case tui.KeyUp:
+		switch kind := key.Code.Kind; {
+		case kind == tui.KeyUp:
 			a.terminal.cursor = (a.terminal.cursor + len(choices) - 1) % len(choices)
-		case tui.KeyDown, tui.KeyTab:
+		case kind == tui.KeyDown || kind == tui.KeyTab:
 			a.terminal.cursor = (a.terminal.cursor + 1) % len(choices)
-		case tui.KeyEnter:
+		case kind == tui.KeyEsc && a.choosesNow(key):
+			a.terminal.dismiss()
+		case kind == tui.KeyEnter && a.choosesNow(key):
 			a.frameAct(choices[min(a.terminal.cursor, len(choices)-1)].hit)
+		default:
+			a.typeInTerminal(tui.Event{Kind: tui.EventKey, Key: key})
 		}
 		return true
 	}

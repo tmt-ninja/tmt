@@ -125,11 +125,24 @@ func (a *boardApp) noProgram() bool {
 	return a.isFramed() && (kind == framedEnded || kind == framedStarting)
 }
 
+// choosesNow: the key answers what the frame offers. It does not belong to
+// text that the end or the pause of the program interrupted.
+func (a *boardApp) choosesNow(key tui.KeyEvent) bool {
+	t := &a.terminal
+	return key.Modifiers == tui.KeyModNone && t.endShown && time.Since(t.typedAt) >= typingGap
+}
+
+// showEnd notes when the end or the pause of the program was first drawn.
+func (t *terminalTab) showEnd() {
+	if !t.endShown {
+		t.endShown, t.typedAt = true, time.Now()
+	}
+}
+
 // endedKey is a key while no program takes it: a choice, or typing that the
 // lines over the screen answer.
 func (a *boardApp) endedKey(key tui.KeyEvent) bool {
-	t := &a.terminal
-	if !a.noProgram() || key.Modifiers != tui.KeyModNone || !t.endShown || time.Since(t.typedAt) < typingGap {
+	if !a.noProgram() || !a.choosesNow(key) {
 		return false
 	}
 	for _, choice := range a.framedState().choices() {
@@ -163,10 +176,14 @@ func (a *boardApp) relaunchFramed(kind ptyprotocol.RelaunchKind) {
 	request := restartRequest{identity: identity, fresh: kind == ptyprotocol.RelaunchNew, whenIdle: !ended}
 	a.submit("", func(core *Core) func(*boardApp) {
 		// Another viewer may have started it since the last answer, and a
-		// restart would stop that agent.
+		// restart would stop that agent. Without an answer nothing starts.
 		var id string
 		var err *SquadError
-		if !ended || stillEnded(core, identity) {
+		start := !ended
+		if ended {
+			start, err = stillEnded(core, identity)
+		}
+		if start {
 			id, err = request.send(core)
 		}
 		return func(a *boardApp) {
@@ -180,24 +197,31 @@ func (a *boardApp) relaunchFramed(kind ptyprotocol.RelaunchKind) {
 	})
 }
 
-// stillEnded: Core still reports no agent in the member's terminal.
-func stillEnded(core *Core, identity string) bool {
+// stillEnded: Core still reports no agent in the member's terminal. An error
+// says that Core did not tell.
+func stillEnded(core *Core, identity string) (bool, *SquadError) {
+	unknown := func(reason string) (bool, *SquadError) {
+		return false, newError("SQUAD_CORE_INVALID", "TMT could not check whether an agent runs there: "+reason)
+	}
 	now := locateMember(core, identity)
-	if now.kind != locatedNoStream {
-		return now.kind != locatedStream || now.term.ended != nil
+	switch now.kind {
+	case locatedFailed:
+		return unknown(now.failed)
+	case locatedStream:
+		return now.term.ended != nil, nil
 	}
 	listed, err := core.JSON("ls")
 	if err != nil {
-		return true
+		return unknown(err.Message)
 	}
 	rows, _ := Arr(Path(listed, "identities"))
 	for _, row := range rows {
 		if Path(row, "id") == identity {
 			host, bound := Str(Path(row, "location", "host"))
-			return !bound || host == builtInHost
+			return !bound || host == builtInHost, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // paintEnded is what the terminal says while no program takes its keys: the
@@ -224,9 +248,7 @@ func (a *boardApp) paintEnded(buffer *tui.Buffer, area tui.Rect, state framedSta
 		text, role = clistyle.MarkFailed.Symbol()+" Not started: "+state.failed, clistyle.RoleBlocked
 	}
 	band := look.role(clistyle.RoleTrack)
-	if t := &a.terminal; !t.endShown {
-		t.endShown, t.typedAt = true, time.Now()
-	}
+	a.terminal.showEnd()
 	lines := []string{fit(text, int(satSub16(area.Width, 1)))}
 	if role == clistyle.RoleBlocked {
 		lines = reasonRows(text, int(satSub16(area.Width, 2)), int(area.Height)-1)
