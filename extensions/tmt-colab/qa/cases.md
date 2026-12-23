@@ -516,7 +516,7 @@ IDs are never reused. A removed case leaves a gap.
 
 ## Document tabs
 
-### QA-044 Switch between tabs while pages load slowly
+### QA-049 Switch between tabs while pages load slowly
 
 - **Kind:** functional
 - **Severity:** high
