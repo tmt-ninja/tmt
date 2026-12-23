@@ -2912,6 +2912,15 @@ cached observation and pending read. Restoring the same admission requires a new
 successful directory is separate from an unavailable read. The view does not change
 conversation drafts or admit a message recipient.
 
+### Ask recipients and the person (#7122)
+
+Chat's `@` list, the comment recipient control and the question recipients leave out
+the directory row Remote marks
+[`person: true`](../../../contracts/remote-channel-v1.md#operations), and a page the
+person created seeds no creator mention or creator row there. Only the mark decides
+it, never a name or presence, so a list without it (an older Core or Remote) is offered
+whole. The Owner and Creator fields and the Creator dialog keep the row.
+
 ### Agent working-state line (#3331)
 
 A sent Chat or annotation message uses only the current Remote agent row's optional
