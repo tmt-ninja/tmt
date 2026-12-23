@@ -152,6 +152,9 @@ The request is `{}`. The answer:
   for the new pane's shell. A driver without the field publishes no template, and
   [`tmt host templates`](#launch-templates) reports `null` for it. Core never runs
   a template; the caller that expands it does.
+- **`stateDir`:** optional boolean. `true` asks core for a private
+  [state directory](#state-directory). Any other value than a boolean is an invalid
+  declaration. A driver whose host can store a marker on the pane leaves it out.
 
 Installation refuses a driver when any of these hold:
 
@@ -160,6 +163,43 @@ Installation refuses a driver when any of these hold:
 - its name or prefix is already used by another installed driver;
 - its sample target (every `{n}` as `1`) is a target of tmux or of another
   driver, or the reverse.
+
+### State directory
+
+A host without a place for a marker on its panes, such as Rex, needs one file of its
+own. A driver that declares `stateDir: true` gets one directory for it:
+
+- **Request member:** `"stateDir": "/absolute/path"`, beside `deadlineMs`, in
+  `snapshot`, `probe`, `publish`, `clear` and `close`. Core never sends it in
+  another operation, or to a driver that did not declare it.
+- **The directory:** `<global>/driver-state/<name>`, one per driver name. Core creates
+  it (mode 0700) before the first `publish` and puts nothing in it. Before each call
+  core checks that it is a real directory, not a link, owned by the user and closed to
+  everyone else. If that check fails, core does not run the driver and the call is a
+  failure, so a binding reads as unknown, never as lost.
+- **Absent member:** before the first `publish` there is no directory, and core leaves
+  the member out. An older core never sends it. The driver then answers `snapshot`
+  with `marker: null`, `clear` with `{"cleared": false}`, and refuses `publish` and
+  `close` with `failed` and a message that names the reason. It never picks another
+  place.
+- **What the driver may do:** create, replace, lock and delete files inside this
+  directory, mode 0600, and nothing outside it. It stores markers and what it needs to
+  match them to a pane, never message text, screen text or environment values.
+- **Matching:** the driver returns a stored marker only for the exact pane process it
+  was published on: same host server incarnation, pane ID, pid and process start, each
+  read by the driver itself. Anything else is no marker. A host restart that brings
+  back pane IDs with new processes therefore brings back no marker.
+- **Damaged or unreadable:** a missing file, or one whose content is invalid or over
+  its bound, holds no markers, and the next `publish` replaces it. A file or lock that
+  could not be read or taken in time is `unavailable`, never "no marker": core would
+  read a missing marker as a pane that is no longer bound.
+- **Compare and set:** with `conditionalPublish`, the driver compares and replaces
+  under one lock, and replaces the file atomically.
+- **Weaker evidence:** the marker is not on the pane, so another `TMT_HOME` does not
+  see it. It proves nothing alone; core's own process checks still decide.
+- **Consent:** the approval view says that the driver keeps its own state and where.
+  A shipped driver's upgrade that starts to ask for it needs approval again.
+  `tmt driver rm` leaves the directory, as it leaves the bindings.
 
 ### `caller`
 
@@ -219,10 +259,13 @@ A `Pane`:
   absent, which reads `false`, for every other pane and for a host whose template
   sets no mark. The mark is a property the host keeps with the pane itself (tmux:
   the pane option `@tmt.opened`, which stays through a respawn of the pane's
-  process). It is evidence of intent, never authority: reading it allows
-  nothing. `tmt stop --close` reads it, after the whole verified stop, to decide
-  whether to ask for [`close`](#close); a template a user edited so that it
-  leaves no mark gives a pane `--close` leaves open, with a next step.
+  process). A driver with a [state directory](#state-directory) may instead record it
+  at `publish`, when the pane's first process is still the template's own wrapper; it
+  then belongs to that pane process and outlives a `clear`. It is evidence of
+  intent, never authority: reading it allows nothing. `tmt stop --close` reads it,
+  after the whole verified stop, to decide whether to ask for [`close`](#close); a
+  template a user edited so that it leaves no mark gives a pane `--close` leaves
+  open, with a next step.
 - **Text:** all text is free of control characters.
 
 ### `probe`
@@ -952,7 +995,8 @@ declared.
 
 **What a driver must not do:**
 
-- open or write TMT's database or files;
+- open or write TMT's database or files. The one exception is the driver's own
+  [state directory](#state-directory), which holds nothing of core's;
 - change consent;
 - run as another user.
 
