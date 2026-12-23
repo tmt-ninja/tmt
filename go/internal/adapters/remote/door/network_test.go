@@ -47,7 +47,7 @@ func TestNetworkProxyOriginVectors(t *testing.T) {
 		t.Fatal("missing network vectors")
 	}
 	b := NetworkBinding{Listen: "127.0.0.1:0", PublicOrigin: vectors.Network.Origin, TLS: "proxy", ProxyPeers: "127.0.0.1/32"}
-	d, err := b.Bind()
+	d, err := b.bind()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestNetworkProxyOriginVectors(t *testing.T) {
 		t.Fatal("forwarded host admitted")
 	}
 	b.ProxyPeers = "192.0.2.0/24"
-	denied, err := b.Bind()
+	denied, err := b.bind()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestNetworkDirectTLSAndReload(t *testing.T) {
 	if err := os.WriteFile(b.Key, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	d, err := b.Bind()
+	d, err := b.bind()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestNetworkDirectTLSAndReload(t *testing.T) {
 		c.Close()
 		t.Fatal("ignored key permission change")
 	}
-	if unsafe, err := b.Bind(); err == nil {
+	if unsafe, err := b.bind(); err == nil {
 		unsafe.Close()
 		t.Fatal("accepted readable key")
 	}

@@ -3476,8 +3476,9 @@ test('settings pagination retains later-page drafts across refresh and guards na
     'settings-capacity-refused',
     'Actual signed cumulative-capacity refusal; local CLI, no retry/reset/new-ID workaround',
   );
-  // Malformed file read stays observational and reports default source plus warning.
-  await writeFile(join(root, 'state/remote/settings.json'), '{');
+  // A file with an invalid value stays observational and reports default source plus warning.
+  // A file that is no JSON object at all turns Remote off, which ends this door.
+  await writeFile(join(root, 'state/remote/settings.json'), '{"open":1}');
   await page.click('#refresh');
   await expect(page.locator('#warning')).toHaveText(
     'settings.json could not be read; defaults apply',

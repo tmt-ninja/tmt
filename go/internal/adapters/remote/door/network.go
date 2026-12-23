@@ -19,7 +19,7 @@ type NetworkBinding struct {
 
 const PreAuthSlots = 8
 
-func (b NetworkBinding) Bind() (*Door, error) {
+func (b NetworkBinding) bind() (*Door, error) {
 	invalid := remoteprotocol.NewError("REMOTE_BINDING_INVALID", "Provide --listen, an exact --public-origin and either --tls direct with a certificate and private key or --tls proxy with --proxy-peers.")
 	addr, err := netip.ParseAddrPort(b.Listen)
 	if err != nil || addr.Addr().Zone() != "" || !remoteprotocol.NetworkOrigin(b.PublicOrigin) {

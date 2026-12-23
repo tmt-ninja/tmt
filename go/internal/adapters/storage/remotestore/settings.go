@@ -18,11 +18,13 @@ import (
 // Remote's user settings are one small JSON object in the Remote state
 // directory. "open" controls whether pair opens the browser (default on);
 // "sessionsPerDevice" limits sessions at open (absent or null: unlimited);
-// "remoteName" names this Remote. Unknown keys are ignored, so a newer file
+// "remoteName" names this Remote; "enabled" false turns every door off (see
+// CheckAccess). Unknown keys are ignored, so a newer file
 // never breaks an older executable.
 const (
 	settingsLeaf     = "settings.json"
 	settingsLockLeaf = "settings.lock"
+	enabledSetting   = "enabled"
 	// settingsLimit: a larger file is not ours and reads as malformed.
 	settingsLimit    = 4096
 	settingsLockWait = time.Second
@@ -32,7 +34,10 @@ const (
 
 // Settings is one read of the settings file.
 type Settings struct {
-	open              *bool
+	open    *bool
+	enabled *bool
+	// accessUnknown: the file does not say whether Remote is on.
+	accessUnknown     bool
 	remoteName        string
 	sessionsPerDevice *uint64
 	sessionsSet       bool
@@ -85,7 +90,7 @@ func (s Settings) SessionsSource() string {
 	return "default"
 }
 
-func malformedSettings() Settings { return Settings{Malformed: true} }
+func malformedSettings() Settings { return Settings{Malformed: true, accessUnknown: true} }
 
 func parseSettings(data []byte) Settings {
 	members, ok := objectMembers(data)
@@ -103,6 +108,14 @@ func parseSettings(data []byte) Settings {
 			case 'n':
 			default:
 				settings.Malformed = true
+			}
+		case enabledSetting:
+			switch member.value.Kind() {
+			case 't', 'f':
+				value := member.value.Kind() == 't'
+				settings.enabled = &value
+			default:
+				settings.Malformed, settings.accessUnknown = true, true
 			}
 		case "remoteName":
 			var name string
@@ -222,12 +235,19 @@ func settingsLock(dir *os.File) (*os.File, error) {
 	}
 }
 
+// errSettingsDamaged marks a settings.json whose type, owner or permission
+// refuses every read. Other errors can pass by themselves.
+var errSettingsDamaged = errors.New("settings.json cannot be read")
+
 func readSettingsFile(dir *os.File) ([]byte, bool, error) {
 	file, err := openPrivateFile(dir, settingsLeaf, os.O_RDONLY)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
 	if err != nil {
+		if errors.Is(err, errPrivateMode) || errors.Is(err, fs.ErrPermission) || sys.IsSymlinkRefusal(err) {
+			err = errors.Join(errSettingsDamaged, err)
+		}
 		return nil, false, err
 	}
 	defer file.Close()
@@ -261,7 +281,8 @@ func SetOpen(dataRoot string, open bool) (Settings, error) {
 
 // writeSetting replaces one member and keeps the others in order under the
 // settings lock. Concurrent setters serialize; a crash mid-write leaves a
-// malformed file, which reads as the defaults with a warning.
+// malformed file, which turns Remote off. Only SetAccess may replace such a
+// file: any other write would drop a person's off.
 func writeSetting(dataRoot, key string, value jsontext.Value) (Settings, error) {
 	return writeSettingObserved(dataRoot, key, value, nil)
 }
@@ -282,12 +303,15 @@ func writeSettingObserved(dataRoot, key string, value jsontext.Value, observe fu
 		return Settings{}, err
 	}
 	defer lock.Close()
-	data, _, err := readSettingsFile(dir)
+	data, exists, err := readSettingsFile(dir)
 	if err != nil {
 		return Settings{}, err
 	}
 	members, ok := objectMembers(data)
 	if !ok {
+		if exists && key != enabledSetting {
+			return Settings{}, damagedAccess()
+		}
 		members = nil
 	}
 	replaced := false

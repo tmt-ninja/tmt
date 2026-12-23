@@ -67,11 +67,15 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 	if stop.Load() {
 		return &handshake.Cancelled
 	}
+	admission, err := door.Admit(root)
+	if err != nil {
+		return err
+	}
 	var record func(*os.File) (func(error), error)
 	if h != nil {
 		record = diagnostic
 	}
-	return door.WithShutdown(stop, func(ctx context.Context) error {
+	return admission.WhileOn(stop, func(ctx context.Context) error {
 		return remotestore.WithDoor(ctx, root, record, func(store *remotestore.Store, key remotestore.MachineKey, lease *os.File) (result error) {
 			launch := invoke.LaunchOptions{Lifetime: lease}
 			core := core.Serving(launch)
@@ -98,9 +102,9 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 				}
 
 				binding = "network-https"
-				listener, err = opts.network.Bind()
+				listener, err = admission.Network(opts.network)
 			} else {
-				listener, err = door.Bind(int(port))
+				listener, err = admission.Loopback(int(port))
 			}
 			if err != nil {
 				var refusal *remoteprotocol.Error

@@ -2,7 +2,7 @@ package remotecmd
 
 import "github.com/tmt-ninja/tmt/go/internal/clistyle"
 
-var commandOrder = []string{"open", "members", "agents", "login", "rotate", "serve", "diagnostics", "backup", "stop", "restart", "status", "pair", "settings", "approve", "cancel"}
+var commandOrder = []string{"open", "members", "agents", "login", "rotate", "serve", "on", "off", "diagnostics", "backup", "stop", "restart", "status", "pair", "settings", "approve", "cancel"}
 
 var helpOption = clistyle.HelpOption{Short: 'h', Long: "help", Description: "Print help"}
 var jsonOption = clistyle.HelpOption{Long: "json", Description: "Print JSON"}
@@ -54,6 +54,13 @@ var commandHelp = map[string]clistyle.HelpSpec{
 		clistyle.HelpOption{Long: "proxy-peers", Value: "<cidrs>", Description: "Comma-separated trusted proxy networks"},
 		clistyle.HelpOption{Long: "change-origin", Description: "Revoke old network grants and change the origin"},
 		clistyle.HelpOption{Long: "port", Value: "<port>", Description: "Loopback port; omitted reuses the last port, 0 selects an unused port"}),
+	"on": {Program: program + " on", Summary: "Allow Remote doors again after tmt remote off",
+		Options:  []clistyle.HelpOption{helpOption},
+		Details:  "Needs a person's confirmation in a terminal. Starts nothing. Also replaces a settings.json that cannot be read; its other settings return to their defaults.",
+		Examples: []clistyle.Example{{Command: program + " on", Note: "Confirm, then start the door with tmt remote serve"}}},
+	"off": remoteHelp("off", "[OPTIONS]", "End the running door and refuse every new one",
+		"Ends the TMT GUI in the browser and the connections of paired devices. Pairings and grants are kept. No flag, environment variable, extension or upgrade starts a door until tmt remote on. An agent runs this only when the person asked for it.",
+		"off", "Keep Remote off until you turn it on again"),
 	"diagnostics": remoteHelp("diagnostics", "[OPTIONS]", "Export recent local connection diagnostics",
 		"Reads bounded diagnostic rings from the running local door. --since takes a positive number of seconds, minutes or hours up to 24h. Observations contain only event categories, close codes and timings.",
 		"diagnostics --since 30m --json", "Copy the door and last reported tab events from the past 30 minutes",

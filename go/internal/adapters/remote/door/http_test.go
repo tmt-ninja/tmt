@@ -164,7 +164,7 @@ func TestCompletedWorkersReleaseSlotsBeforeFurtherAdmission(t *testing.T) {
 }
 func TestBindBusyAndStopDuringAcquisition(t *testing.T) {
 	d, s := fixture(t)
-	if other, err := Bind(d.Addr().Port); err == nil {
+	if other, err := bindLoopback(d.Addr().Port); err == nil {
 		other.listener.Close()
 		t.Fatal("double bind")
 	} else if !strings.Contains(err.Error(), "REMOTE_PORT_BUSY") {

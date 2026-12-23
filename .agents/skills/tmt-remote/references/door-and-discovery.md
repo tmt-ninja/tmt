@@ -123,7 +123,10 @@ Readiness is the serve output event; no real account, model or core database is 
 [contract](../../../../contracts/remote-channel-v1.md) owns which conditions suppress
 an open. `settings` owns the private `settings.json` / `settings.lock` under Remote's
 existing layout, independent of the database/serve lease. Missing settings use the default;
-malformed settings use it with a human warning. Setters serialize through the bounded lock.
+malformed settings use it with a human warning, and a file that cannot be read turns Remote off.
+`remotestore/access.go` owns that decision and `door/admission.go` applies it: `Admit` is the only
+way to a listener (guarded in `go/internal/archtest`) and `WhileOn` rechecks it. The
+[contract](../../../../contracts/remote-channel-v1.md#remote-on-and-off) owns the rules. Setters serialize through the bounded lock.
 `settings remote-name <name>` sets the local Remote presentation name; settings JSON reports
 `remoteName` or null. An unchanged name does not write. After an unconfirmed write, read
 settings before deciding what to do next.

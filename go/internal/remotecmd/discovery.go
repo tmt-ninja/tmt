@@ -92,18 +92,27 @@ func discover(command string, projection control.Projection, asJSON bool, out *o
 		return remotestore.DoorError(err)
 	}
 	answer := map[string]any{"running": false}
-	detail := "Remote is not running"
+	detail, hint := "Remote is not running", ""
 	if command == "status" {
 		answer["lastPort"] = nil
 		if known {
 			answer["lastPort"] = port
 			detail += fmt.Sprintf("; last bound port %d", port)
 		}
+		// The contract fixes the JSON document at two keys; settings has the state.
+		switch accessState(root) {
+		case "off":
+			hint = "Remote is turned off; turn it on in a terminal with tmt remote on"
+		case "damaged":
+			hint = "settings.json cannot be read, so Remote stays off; run tmt remote on in a terminal"
+		case "unavailable":
+			hint = "the settings are busy or cannot be read now; run tmt remote status again"
+		}
 	}
 	if asJSON {
 		return writeJSON(out, answer)
 	}
-	return clistyle.WriteWarning(out, term, detail, "")
+	return clistyle.WriteWarning(out, term, detail, hint)
 }
 
 func discoveryRoot() (string, error) {

@@ -112,8 +112,8 @@ type Door struct {
 	budget *budget
 }
 
-// Bind listens on 127.0.0.1:port; port 0 picks a free port.
-func Bind(port int) (*Door, error) {
+// bindLoopback listens on 127.0.0.1:port; port 0 picks a free port.
+func bindLoopback(port int) (*Door, error) {
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 	if err != nil {
 		if sys.AddressInUse(err) {

@@ -112,7 +112,7 @@ func verifySettings(t *testing.T, dir string, run runCommand) {
 		t.Fatal("missing nested help")
 	}
 	defaults := checkDocument(t, run(true, "settings", "--json"))
-	if len(defaults) != 5 || defaults.text("source") != "default" || string(defaults["open"]) != "true" || defaults.text("sessionsPerDeviceSource") != "default" || string(defaults["sessionsPerDevice"]) != "null" || string(defaults["remoteName"]) != "null" {
+	if len(defaults) != 6 || defaults.text("access") != "on" || defaults.text("source") != "default" || string(defaults["open"]) != "true" || defaults.text("sessionsPerDeviceSource") != "default" || string(defaults["sessionsPerDevice"]) != "null" || string(defaults["remoteName"]) != "null" {
 		t.Fatal("wrong defaults")
 	}
 	for _, args := range [][]string{{"open", "yes"}, {"remote-name", " "}, {"remote-name", "bad\nname"}, {"remote-name", strings.Repeat("é", 33)}, {"sessions-per-device", "0"}, {"sessions-per-device", "01"}} {

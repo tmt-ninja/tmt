@@ -55,7 +55,7 @@ func machineAction(action string) bool {
 func (c command) option(k string) (allowed, value bool) {
 	switch k {
 	case "json":
-		return c.name != "launch", false
+		return c.name != "launch" && c.name != "on", false
 	case "open", "no-open":
 		return c.name == "open" || c.name == "launch" || c.name == "pair" || k == "no-open" && c.name == "restart", false
 	case "output":
@@ -274,6 +274,10 @@ func (c command) execute() error {
 		if !c.json && !interactive {
 			return remoteprotocol.NewError("REMOTE_CONFIRMATION_REQUIRED", "Pairing needs a terminal for the owner's confirmation, or --json.")
 		}
+	case "on":
+		if !interactive {
+			return remoteprotocol.NewError("REMOTE_CONFIRMATION_REQUIRED", "Turning Remote on needs a person's confirmation in a terminal.")
+		}
 	case "approve", "cancel":
 		if c.name == "approve" && !c.json && !interactive {
 			return remoteprotocol.NewError("REMOTE_CONFIRMATION_REQUIRED", "Approval needs a terminal, or --json confirmation.")
@@ -293,6 +297,16 @@ func (c command) execute() error {
 	c.client = control.Client{Directory: filepath.Join(root, "remote")}
 	ctx := context.Background()
 	switch c.name {
+	case "open", "launch", "pair":
+		if err := remotestore.CheckAccess(root); err != nil {
+			return err
+		}
+	}
+	switch c.name {
+	case "on":
+		return c.turnOn()
+	case "off":
+		return c.turnOff(ctx)
 	case "backup":
 		backup, err := remotestore.BackupObjects(ctx, root, c.flags["output"])
 		if err != nil {

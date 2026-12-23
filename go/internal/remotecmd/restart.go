@@ -36,6 +36,10 @@ func (c command) restartResult(outcome, reason string) error {
 }
 
 func (c command) candidate(ctx context.Context, s *control.Snapshot, stop *atomic.Bool) (uint16, error) {
+	// A replacement that would be refused must not end the running door.
+	if err := remotestore.CheckAccess(c.root); err != nil {
+		return 0, err
+	}
 	core, err := operations.DiscoverCore()
 	if err != nil {
 		return 0, err
