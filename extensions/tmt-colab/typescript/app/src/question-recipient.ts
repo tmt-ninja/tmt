@@ -4,6 +4,7 @@
  * identity code that reads here as `RecipientRefused`. */
 import type { MetadataInput, MetadataOutcome } from './link-metadata.js';
 import type { RegisteredQuestion } from './question-registry.js';
+import { changeMessage } from './save.js';
 import { text } from './strings.js';
 
 const t = text.metadata;
@@ -79,7 +80,7 @@ export async function chooseRecipient(
       await send.owner(recipientBody(entry, agent));
     } catch (failure) {
       throw new RecipientRefused(
-        failure instanceof Error ? failure.message : t.unavailable,
+        changeMessage(failure),
         (failure as { code?: unknown } | null)?.code as string | undefined,
       );
     }

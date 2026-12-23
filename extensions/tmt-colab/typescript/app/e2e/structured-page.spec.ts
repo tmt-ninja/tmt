@@ -6007,19 +6007,21 @@ test('a person inserts, edits, answers and deletes a question block (#6194)', as
   await page.evaluate(() => window.stopEdits(true));
   await expect(missing).toHaveCount(0);
   await page.evaluate(() => window.stopEdits(false));
-  // A copy would ask without a description: the page says so and makes none.
+  // A copy keeps the title, and undo takes it away again (#8835).
   const notice = host.locator('[data-slot="block-toast"]');
   const questions = await host.locator('.tmt-block-question').count();
   await block.hover();
   await block.getByRole('button', { name: 'Block actions' }).click();
   await page.getByRole('menuitem', { name: /Duplicate/ }).click();
-  await expect(notice).toHaveText(
-    'A question without a description cannot be duplicated. Add its description first.',
+  await expect(host.locator('.tmt-block-question')).toHaveCount(questions + 1);
+  await expect(host.locator('.tmt-block-question').filter({ hasText: '先做哪一種？' })).toHaveCount(
+    2,
   );
+  const inserts = (await sent()).filter((op) => op.op === 'insert' && op.type === 'question');
+  expect(inserts).toHaveLength(2);
+  expect(inserts[1]).not.toHaveProperty('text');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(host.locator('.tmt-block-question')).toHaveCount(questions);
-  expect((await sent()).filter((op) => op.op === 'insert' && op.type === 'question')).toHaveLength(
-    1,
-  );
   await missing.getByRole('button', { name: 'Add a description' }).click();
   await expect(edit.getByLabel('Description')).toBeFocused();
   await page.keyboard.type('兩種都有規格。');

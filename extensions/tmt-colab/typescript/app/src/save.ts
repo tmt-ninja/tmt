@@ -120,6 +120,16 @@ export async function resendStale<T>(send: () => Promise<T>): Promise<T> {
  * the batch (`COLAB_UNAVAILABLE`, which is also the code of a refusal that carries none). Any other
  * code names a batch that is refused the same way each time. */
 const REFUSED_FOR_NOW = new Set(['COLAB_STALE_BASE', 'COLAB_STREAM_GAP', 'COLAB_UNAVAILABLE']);
+/** The serve's texts that name no reason, and the ones that name an operation of a CLI batch. */
+const NOT_FOR_A_PERSON =
+  /^(?:Invalid page source or input\.|The local writer is revoked.*|(?:Operation \d+ \(.*\)|The batch) was refused: .*)?$/s;
+/** What a person reads for a refused save. */
+function refusalWords(code: string, message: string): string {
+  if (!NOT_FOR_A_PERSON.test(message)) return message;
+  return Object.hasOwn(text.saveRefusals, code)
+    ? text.saveRefusals[code as keyof typeof text.saveRefusals]
+    : text.saveRefusals.COLAB_INVALID;
+}
 /** Whether the page may offer to send a refused batch again (#6227). */
 export function canSendAgain(error: SaveRefused): boolean {
   return REFUSED_FOR_NOW.has(error.code);
@@ -164,6 +174,8 @@ export class SaveTooLarge extends Error {
 export class EditTooLarge extends SaveTooLarge {}
 /** Native preparation or commit refused the save; nothing changed. */
 export class SaveRefused extends Error {
+  /** `message` is for a person: the serve's own, or this app's where that one says no reason or is
+   * written for the CLI. */
   constructor(
     readonly code: string,
     message: string,
@@ -173,7 +185,8 @@ export class SaveRefused extends Error {
     readonly findings?: QuestionWriteFinding[],
     readonly reason?: SaveRefusalReason,
   ) {
-    super(findings?.length ? `${message} Fix: ${findings[0].fix}` : message);
+    const said = refusalWords(code, message);
+    super(findings?.length ? `${said} Fix: ${findings[0].fix}` : said);
   }
 }
 /** The page changed elsewhere where the edit is anchored, so nothing was saved and the draft is
@@ -503,6 +516,19 @@ export function saveMessage(error: unknown): string {
   if (error instanceof SaveRefused)
     return error.code === 'COLAB_STALE_BASE' ? text.saveStale : error.message || text.editFailed;
   return text.editFailed;
+}
+
+/** The sentence for a change made with one click (a state, an owner, a question), which has no
+ * draft to keep. A failure that is not the serve's answer carries no text for a person. */
+export function changeMessage(
+  error: unknown,
+  otherwise: string = text.metadata.unavailable,
+): string {
+  if (error instanceof SaveOutcomeUnknown) return text.metadata.unknown;
+  if (error instanceof SaveNotApplied) return text.metadata.notReached;
+  if (error instanceof SaveRefused)
+    return error.code === 'COLAB_STALE_BASE' ? text.metadata.stale : error.message;
+  return otherwise;
 }
 
 /** The most characters of the first changed line a conflict quotes. */

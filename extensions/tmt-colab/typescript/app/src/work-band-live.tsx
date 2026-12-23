@@ -5,7 +5,13 @@ import { BrowserMenu } from '@tmt/browser-ui/react';
 import { Popover, PopoverContent, PopoverTrigger, UiTheme } from '@tmt/browser-ui/ui';
 import { MoreHorizontal } from 'lucide-react';
 import { text } from './strings.js';
-import { SaveNotApplied, SaveRefused, saveMessage, type MetadataAction } from './save.js';
+import {
+  changeMessage,
+  SaveNotApplied,
+  SaveRefused,
+  saveMessage,
+  type MetadataAction,
+} from './save.js';
 import type { PageState } from './bootstrap.js';
 import {
   useCallback,
@@ -360,7 +366,7 @@ export function PageStateMenu({
       if (frozen === undefined) return;
       await binding.metadata!('page.state', { state: next }, frozen);
     } catch (failure) {
-      setError(failure instanceof SaveRefused ? failure.message : saveMessage(failure));
+      setError(changeMessage(failure));
     } finally {
       setBusy(false);
     }
@@ -377,7 +383,7 @@ export function PageStateMenu({
           setError(undefined);
           revision.current = binding.metadataRevision!({ pageState: state }, 'page-state').catch(
             (failure) => {
-              setError(failure instanceof Error ? failure.message : saveMessage(failure));
+              setError(changeMessage(failure));
               return undefined;
             },
           );
