@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -295,4 +296,68 @@ func TestRenameAndRetirePreserveIdentityHistory(t *testing.T) {
 			t.Errorf("%s = %q, %v, want %q", query, got, err, want)
 		}
 	}
+}
+
+// The exact agent process of a binding outlives it, for each session that the
+// member can still resume (#8964).
+func TestRemovedBindingKeepsItsAgentProcess(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	exec := func(statement string, args ...any) {
+		t.Helper()
+		if _, err := store.db.ExecContext(t.Context(), statement, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// detach binds the member, records its agent and removes the binding again.
+	detach := func(id core.BindingID, pid int, session any) {
+		t.Helper()
+		binding := publishBindingFixture(t, store, reservationFixture(id, bindingOwnerID, "%1"))
+		if pid != 0 {
+			exec("UPDATE bindings SET runtime_state='running',last_transition='resumed',runtime_pid=?,runtime_start_identity='start',observed_provider_session_id=? WHERE id=?",
+				pid, session, binding.ID)
+		}
+		writeBindingTest(t, store, func(tx ports.StoreTx) error {
+			current, err := tx.Bindings().FindByIdentity(bindingOwnerID)
+			if err != nil {
+				return err
+			}
+			ok, err := tx.Bindings().Detach(*current, 2500)
+			requireBindingChange(t, ok, err, true)
+			return nil
+		})
+	}
+	expect := func(session string, pid uint64) {
+		t.Helper()
+		var got *core.ProcessIncarnation
+		if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+			var err error
+			got, err = tx.Bindings().FindDetachedAgent(bindingOwnerID, session)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if pid == 0 && got != nil || pid != 0 && (got == nil || *got != core.ProcessIncarnation{PID: pid, StartIdentity: "start"}) {
+			t.Fatalf("%s ran in %+v, want process %d", session, got, pid)
+		}
+	}
+	exec(`INSERT INTO identity_resume_records(identity_id,harness,runtime_mode,provider_session_id) VALUES(?,'codex','embedded','kept')`, bindingOwnerID)
+	detach(bindingID1, 125, "kept")
+	expect("kept", 125)
+	detach(bindingID2, 126, "forgotten")
+	expect("kept", 125)
+	expect("forgotten", 126)
+	detach(bindingID1, 127, "kept")
+	expect("kept", 127)
+	expect("forgotten", 0)
+	// A binding without an agent says nothing about the earlier one.
+	detach(bindingID2, 0, nil)
+	expect("kept", 127)
+	// The user's own entries may fill the metadata; the pane can still be given up.
+	exec("DELETE FROM identity_metadata WHERE identity_id=?", bindingOwnerID)
+	for entry := range core.MaxMetadataEntries {
+		exec("INSERT INTO identity_metadata(identity_id,key,value) VALUES(?,?,'x')", bindingOwnerID, fmt.Sprintf("own.%d", entry))
+	}
+	detach(bindingID1, 128, "kept")
+	expect("kept", 0)
 }

@@ -948,7 +948,9 @@ agent. The launcher that ran that agent sees it end, claims the operation and ru
 ordinary `tmt resume` in its place, so the pane, folder and environment stay. The worker
 never types into a pane. When no launcher is left, the built-in host relaunches the
 member's own terminal, a host with a launch template opens a pane, and any other host
-fails with the command to run. Model or effort given to a restart is kept in the
+fails with the command to run. An agent that the TERM did not end within the stop's 10 seconds
+has 20 more: when it ends in them the restart goes on, else it fails and names the command
+that brings the member back later. Model or effort given to a restart is kept in the
 session's launch preset; `tmt resume --model` stays one-off. A restart skips
 the transcript check, because a conversation without a turn has no transcript yet.
 

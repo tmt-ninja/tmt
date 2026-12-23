@@ -50,6 +50,9 @@ const (
 	restartSettled = 2 * time.Second
 	// restartTakeOverWithin is how long the launcher may take to notice.
 	restartTakeOverWithin = 3 * time.Second
+	// restartLateStopWithin is how much longer than the stop's own limit an
+	// agent that was asked to stop may take, to save a long conversation.
+	restartLateStopWithin = 20 * time.Second
 	// restartRelayWithin is how long the launcher above an ended one may take.
 	restartRelayWithin = time.Second
 	// restartStoppedWithin is how long the launcher waits for the worker to
@@ -519,6 +522,9 @@ func (w restartWorker) stop(ctx context.Context, view *restartView, waits bool) 
 		if !failed {
 			return false, nil
 		}
+		if failure.Code == "PROCESS_ERROR" && fence != nil && fence.signalled {
+			return false, w.stopLate(ctx, binder, view)
+		}
 		if failure.Code != "IDENTITY_CONFLICT" || fence == nil || fence.signalled {
 			return false, restartStopFailure(view.identity.Name, failure)
 		}
@@ -550,6 +556,36 @@ func sameAgent(a, b *core.Binding) bool {
 	return a != nil && b != nil && a.ID == b.ID && a.Server == b.Server && a.PaneID == b.PaneID && a.PanePID == b.PanePID &&
 		reflect.DeepEqual(a.PaneIncarnation, b.PaneIncarnation) && a.Session.Runtime != nil &&
 		reflect.DeepEqual(a.Session.Runtime, b.Session.Runtime) && reflect.DeepEqual(a.Session.LaunchOwner, b.Session.LaunchOwner)
+}
+
+// stopLate waits for an agent that was asked to stop and did not end within the
+// stop's own limit. It can still end, and its launcher waits to start the next one.
+func (w restartWorker) stopLate(ctx context.Context, binder bindingCLI, view *restartView) *output.Failure {
+	until := time.Now().Add(restartLateStopWithin)
+	for !binder.processGone(ctx, *view.binding.Session.Runtime) {
+		if !time.Now().Before(until) || ctx.Err() != nil {
+			return restartStillRuns(view.identity.Name, *view.operation)
+		}
+		waitForTalkTimer(ctx, restartPoll)
+	}
+	if view.binding.Session.LaunchOwner != nil {
+		if err := settleForeground(ctx, w.app.store, *view.binding, ""); err != nil {
+			return bindingFailure("IDENTITY_ERROR", "Could not mark the recorded agent ended; it may have already stopped.", 1)
+		}
+	}
+	return nil
+}
+
+// restartStillRuns says that the stop was asked for, and how the member comes
+// back with the settings of this restart once its agent has ended.
+func restartStillRuns(name core.Name, operation core.MemberOperation) *output.Failure {
+	command := flavor.Binary
+	for _, word := range restartResume(operation, false) {
+		command += " " + core.CommandWord(word)
+	}
+	return bindingFailure("PROCESS_ERROR", fmt.Sprintf(
+		"%s was asked to stop, but still runs. Once it has ended, bring it back in its pane with: %s -- %s",
+		name, command, core.CommandWord(string(name))), 1)
 }
 
 func restartStopFailure(name core.Name, failure *output.Failure) *output.Failure {
@@ -679,10 +715,22 @@ func (w restartWorker) launchBuiltin(ctx context.Context, view restartView, bind
 // restartArguments is the ordinary resume that carries the restart out: in
 // the member's own pane, or moving it into the pane that runs the command.
 func restartArguments(operation core.MemberOperation, builtin, elsewhere bool) []string {
-	args := []string{"resume", "--operation", operation.ID}
+	args := []string{"--operation", operation.ID}
 	if builtin {
 		args = append(args, "--host", "pty")
 	}
+	// A conversation without a turn has no transcript yet. Its agent ran a
+	// moment ago, so its driver decides, not the transcript check.
+	if !operation.Fresh {
+		args = append(args, "--retry")
+	}
+	resume := restartResume(operation, elsewhere)
+	return append(resume[:1:1], append(args, resume[1:]...)...)
+}
+
+// restartResume is the resume with the settings that the restart asked for.
+func restartResume(operation core.MemberOperation, elsewhere bool) []string {
+	args := []string{"resume"}
 	switch {
 	case operation.Driver != operation.From || operation.Fresh:
 		args = append(args, "--driver", string(operation.Driver))
@@ -691,11 +739,6 @@ func restartArguments(operation core.MemberOperation, builtin, elsewhere bool) [
 		}
 	case elsewhere:
 		args = append(args, "--move")
-	}
-	// A conversation without a turn has no transcript yet. Its agent ran a
-	// moment ago, so its driver decides, not the transcript check.
-	if !operation.Fresh {
-		args = append(args, "--retry")
 	}
 	for _, option := range [][2]string{{"--model", operation.Model}, {"--effort", operation.Effort}} {
 		if option[1] != "" {

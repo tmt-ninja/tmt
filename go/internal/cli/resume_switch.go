@@ -44,23 +44,33 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 		return fail(failure)
 	}
 	var choice *core.ResumeSnapshot
-	err := store.Read(ctx, func(tx ports.StoreTx) error {
-		identity, err := resolveResumeIdentity(tx, selection)
-		if err != nil {
+	continues := false // the chosen driver's remembered session, not a new one
+	for waited := true; waited; {
+		err := store.Read(ctx, func(tx ports.StoreTx) error {
+			identity, err := resolveResumeIdentity(tx, selection)
+			if err != nil {
+				return err
+			}
+			choice, err = tx.Bindings().ReadResumeDriver(identity.ID, driver)
 			return err
+		})
+		if err != nil {
+			return fail(resumeDriverFailure(err))
 		}
-		choice, err = tx.Bindings().ReadResumeDriver(identity.ID, driver)
-		return err
-	})
-	if err != nil {
-		return fail(resumeDriverFailure(err))
-	}
-	if choice == nil {
-		return fail(resumeConflict())
+		if choice == nil {
+			return fail(resumeConflict())
+		}
+		request.name = string(choice.Identity.Name)
+		if continues = choice.Selected != nil && !inv.has("new"); !continues {
+			break
+		}
+		var failure *output.Failure
+		if waited, failure = bindings.awaitUnboundAgent(ctx, *choice, endingAgentLimit, switchRetry(request, name), stderr); failure != nil {
+			return fail(failure)
+		}
 	}
 	prior := choice.PriorBinding
 	elsewhere := prior != nil && (prior.Server.Socket != target.socket || prior.PaneID != target.pane)
-	request.name = string(choice.Identity.Name)
 	var plan runPlan
 	var failure *output.Failure
 	switch {
@@ -94,6 +104,12 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 			return app.requestHandoff(ctx, root, store, choice.Identity, old, nil)
 		}
 		if moving, failure = app.moveBinding(ctx, bindings, store, target, *remembered, &effect, handoff); failure != nil {
+			return fail(failure)
+		}
+	}
+	// The binding may have gone since the first look, and its agent run on.
+	if continues {
+		if failure := bindings.unboundSessionRunning(ctx, *choice, switchRetry(request, name)); failure != nil {
 			return fail(failure)
 		}
 	}

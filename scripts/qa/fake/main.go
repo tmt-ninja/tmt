@@ -157,7 +157,9 @@ func main() {
 	go func() { <-ended; leave(0) }()
 	go flood(filepath.Join(a.home, "flood"))
 	fmt.Print("\x1b[?2004h")
-	a.hook("SessionStart", map[string]any{"source": source})
+	if _, err := os.Stat(filepath.Join(a.home, "quietstart")); err != nil { // Codex reports its session only in a turn.
+		a.hook("SessionStart", map[string]any{"source": source})
+	}
 	say("READY %s pid=%s %s session=%s", a.name, pid, source, a.session)
 
 	// Like a real provider, it goes on reading while a turn runs and queues what arrives.
