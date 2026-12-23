@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
@@ -194,5 +195,17 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 	}
 	if err := remotestore.ConfirmStop(ctx, state); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOnlyAnEntryBehindAProxyCarriesColab(t *testing.T) {
+	for _, tc := range []struct {
+		built bool
+		tls   string
+		want  bool
+	}{{true, "proxy", true}, {true, "direct", false}, {false, "proxy", false}, {false, "direct", false}} {
+		if got := carriesColab(tc.built, door.NetworkBinding{TLS: tc.tls}); got != tc.want {
+			t.Errorf("built %t, --tls %s: carries Colab = %t", tc.built, tc.tls, got)
+		}
 	}
 }

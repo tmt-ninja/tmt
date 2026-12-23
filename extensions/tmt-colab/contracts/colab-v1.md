@@ -799,6 +799,9 @@ Three frames can carry more than their type says, so the serve checks what is in
 
 `object` lets this browser read and upload the files and images of a page.
 
+Remote refuses this browser every Core operation and the device list, so the page creates no Core client: Ask and Chat are
+absent and no Remote state shows. Sending such calls would end its session.
+
 Creating, sharing, archiving and deleting pages, sub-pages, storage, templates, projects, settings, and which agent a
 page or question belongs to stay with a browser of this machine.
 
