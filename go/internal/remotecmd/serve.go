@@ -103,7 +103,7 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 			defer listener.Close()
 			var network *networkEntry
 			if opts.network.Listen != "" {
-				if network, err = openNetworkEntry(admission, opts.network, root, store, machine, key, limit); err != nil {
+				if network, err = openNetworkEntry(admission, opts.network, opts.hub, root, store, machine, key, limit); err != nil {
 					return err
 				}
 				defer func() { result = errors.Join(result, network.close()) }()

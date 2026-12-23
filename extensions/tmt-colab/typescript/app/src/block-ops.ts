@@ -100,14 +100,23 @@ export function nudgeBlock(tree: BlockTree, id: string, direction: 'up' | 'down'
 }
 
 /** A block's props for its copy: a question's copy is a new question, asked from its first round
- * (#7452). */
-function copiedProps({ round: _round, rounds: _rounds, ...props }: Record<string, unknown>) {
+ * (#7452). Without the right to choose whom a question asks, the copy asks the page's creator. */
+function copiedProps(
+  { round: _round, rounds: _rounds, ...props }: Record<string, unknown>,
+  fixedAgents: boolean,
+) {
+  if (fixedAgents) delete props.agent;
   return props;
 }
 
 /** ⌘D: a copy of the block right after it; a card's copy holds copies of its blocks, and a table's
  * copy holds copies of its rows (new row IDs, the same columns). */
-export function duplicateBlock(tree: BlockTree, id: string, newId: () => string): BlockOp[] {
+export function duplicateBlock(
+  tree: BlockTree,
+  id: string,
+  newId: () => string,
+  fixedAgents = false,
+): BlockOp[] {
   const block = tree.get(id);
   if (!block || !tree.visible(id) || !isBlockType(block.type)) return [];
   const copy = newId();
@@ -117,7 +126,7 @@ export function duplicateBlock(tree: BlockTree, id: string, newId: () => string)
       id: copy,
       type: block.type,
       after: id,
-      props: copiedProps(block.props),
+      props: copiedProps(block.props, fixedAgents),
       ...inserted,
     }),
     ...titled,
@@ -135,7 +144,7 @@ export function duplicateBlock(tree: BlockTree, id: string, newId: () => string)
         type: child.type,
         parent: copy,
         after,
-        props: copiedProps(child.props),
+        props: copiedProps(child.props, fixedAgents),
         ...text.inserted,
       },
       ...text.titled,

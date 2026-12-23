@@ -24,8 +24,10 @@ type Invites struct {
 	Machine, Window, Origin, Prefix string
 	Key                             [32]byte
 	EndDevice                       func(context.Context, string)
-	mu                              sync.Mutex
-	pending                         map[string]*confirmation
+	// Hub marks an entry with Colab behind it, for people that the owner invites.
+	Hub     bool
+	mu      sync.Mutex
+	pending map[string]*confirmation
 }
 
 type confirmation struct {
@@ -57,6 +59,19 @@ func (n *Invites) Confirm(ctx context.Context, id, words string) error {
 		}
 	}
 	return remoteprotocol.NewError("REMOTE_INPUT_INVALID", "Nothing was confirmed: no waiting device of this invitation shows those four words. Compare them again. If they differ, do not confirm it. If the device stopped waiting, press Pair on it again.")
+}
+
+// Manage gives one confirmed device the right to manage the pages of a hub, or
+// takes it back and ends that device's sessions.
+func (n *Invites) Manage(ctx context.Context, client string, on bool) error {
+	if !n.Hub {
+		return remoteprotocol.NewError("REMOTE_INPUT_INVALID", "Only a hub has pages that a device can manage.")
+	}
+	if err := n.Store.SetManager(ctx, client, on); err != nil || on {
+		return err
+	}
+	n.EndDevice(ctx, client)
+	return nil
 }
 
 func (n *Invites) confirmed(ctx context.Context, id string, key [32]byte) bool {

@@ -1569,6 +1569,9 @@ export class Live implements PageBinding {
   canMetadata(): boolean {
     return this.canWork();
   }
+  get fixedAgents(): boolean {
+    return this.registration.manages !== undefined;
+  }
   async metadataRevision(
     shown: Pick<PageView, 'creator' | 'questions' | 'pageState'> &
       Partial<

@@ -249,6 +249,20 @@ func (s *Store) ManagementSigner(ctx context.Context, key *Keyring, c DeviceCont
 	if _, err := c.Key(); err != nil {
 		return [32]byte{}, err
 	}
+	return s.signer(ctx, key, c)
+}
+
+// HubManagerSigner is ManagementSigner for a browser on another machine that the
+// owner lets manage the pages of a hub. Only a hub's serve asks for it, for the few operations it
+// names.
+func (s *Store) HubManagerSigner(ctx context.Context, key *Keyring, c DeviceContext) ([32]byte, error) {
+	if !c.HubManager() {
+		return [32]byte{}, ErrDenied
+	}
+	return s.signer(ctx, key, c)
+}
+
+func (s *Store) signer(ctx context.Context, key *Keyring, c DeviceContext) ([32]byte, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return [32]byte{}, err

@@ -32,7 +32,7 @@ func loginInput(why string) error {
 }
 
 func networkCommand(args []string) bool {
-	return args[0] == "login" || args[0] == "rotate" || len(args) > 1 && (args[0] == "members" && (args[1] == "invite" || args[1] == "confirm") || args[0] == "agents" && args[1] == "create")
+	return args[0] == "login" || args[0] == "rotate" || len(args) > 1 && (args[0] == "members" && (args[1] == "invite" || slices.Contains([]string{"confirm", "manage", "guests"}, args[1])) || args[0] == "agents" && args[1] == "create")
 }
 
 func runNetwork(args []string, out, stderr *os.File) error {
@@ -82,6 +82,16 @@ func runNetwork(args []string, out, stderr *os.File) error {
 			return inputError("No device was confirmed. Run tmt remote members confirm <invite-id> <four words>: the ID that the invitation printed and the four words that the device shows.")
 		}
 		request = map[string]any{"op": "network.confirm", "inviteId": args[2], "words": strings.Join(args[3:], " ")}
+	} else if args[1] == "manage" {
+		if len(args) != 4 || !remoteprotocol.ValidRemoteID(args[2]) || args[3] != "on" && args[3] != "off" {
+			return invalidMember()
+		}
+		request = map[string]any{"op": "network.manage", "clientId": args[2], "manages": args[3] == "on"}
+	} else if args[1] == "guests" {
+		if len(args) != 2 {
+			return invalidMember()
+		}
+		request = map[string]any{"op": "network.guests"}
 	} else {
 		var in remotestore.InviteRequest
 		usage := inputError("Nobody was invited. Run tmt remote members invite <name> [--role owner|user] [--confirm].")
@@ -91,7 +101,7 @@ func runNetwork(args []string, out, stderr *os.File) error {
 		}
 		for i := 2; i < len(args); i++ {
 			switch args[i] {
-			case "--role", "--owner":
+			case "--role", "--owner", "--by":
 				flag := args[i]
 				i++
 				if i == len(args) {
@@ -101,6 +111,8 @@ func runNetwork(args []string, out, stderr *os.File) error {
 					in.Role = args[i]
 				} else if flag == "--owner" && args[0] == "agents" && remoteprotocol.ValidRemoteID(args[i]) {
 					in.Owner = args[i]
+				} else if flag == "--by" && args[0] == "members" && remoteprotocol.ValidRemoteID(args[i]) {
+					in.By = args[i]
 				} else {
 					return usage
 				}

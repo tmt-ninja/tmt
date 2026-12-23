@@ -77,6 +77,8 @@ export interface Registration {
   /** Tab-bound mounted WebSocket URL from Remote's SDK; never navigated to or logged. */
   syncUrl?: string;
   deviceName?: string;
+  /** What the owner's browser on another machine manages; absent for a browser of this machine. */
+  manages?: 'none' | 'pages';
   deviceId: string;
   keys: DeviceKeys;
   chain: certificate.Chain;
@@ -168,7 +170,16 @@ export async function register(
     await fetch(new URL('api/session', mount), { signal: AbortSignal.timeout(10_000) }),
     8192,
   );
-  exactKeys(session, ['deviceId', 'publicKey', 'grantRevision', 'name']);
+  const manages =
+    'manages' in Object(session) ? (session as { manages: unknown }).manages : undefined;
+  requireValue(manages === undefined || manages === 'none' || manages === 'pages');
+  exactKeys(session, [
+    'deviceId',
+    'publicKey',
+    'grantRevision',
+    'name',
+    ...(manages === undefined ? [] : ['manages']),
+  ]);
   requireValue(typeof session.deviceId === 'string');
   generatedId(session.deviceId);
   binary(session.publicKey, 32, 32);
@@ -210,7 +221,16 @@ export async function register(
       equal(c.signingKey, keys.signPublic) &&
       equal(c.encryptionKey, keys.enc.publicKey()),
   );
-  return { deviceId, keys, chain, issuer, remoteSession, syncUrl, deviceName: session.name };
+  return {
+    deviceId,
+    keys,
+    chain,
+    issuer,
+    remoteSession,
+    syncUrl,
+    deviceName: session.name,
+    ...(manages && { manages }),
+  };
 }
 /** Call only with the root bound to the selected space, before trusting registration. */
 export async function verifyRegistration(value: Registration, space: string, owner: Uint8Array) {

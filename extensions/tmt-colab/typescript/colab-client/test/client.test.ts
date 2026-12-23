@@ -442,6 +442,14 @@ it('signs display-only label requests with an empty revision and log operations 
   await expect(c.managementInput({ ...pin, page: c.SPACE_SCOPE_PAGE })).rejects.toThrow();
   expect(() => c.managementOperation('page.pin')).not.toThrow();
   expect(() => c.operation('page.pin')).toThrow();
+  // #8764: sharing with one person names the shared page and no head.
+  for (const operation of ['guest.read', 'guest.invite', 'guest.remove']) {
+    const guest = { ...projects, operation };
+    await expect(c.managementInput(guest)).resolves.toBeInstanceOf(Uint8Array);
+    await expect(c.managementInput({ ...guest, expectedRevision: '1' })).rejects.toThrow();
+    await expect(c.managementInput({ ...guest, page: c.SPACE_SCOPE_PAGE })).rejects.toThrow();
+    expect(() => c.operation(operation)).toThrow();
+  }
 });
 
 describe('binary envelope v2 (#5876)', () => {

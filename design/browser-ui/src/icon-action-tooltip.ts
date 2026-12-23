@@ -135,6 +135,9 @@ export function placeIconActionTooltip(
   observer.observe(anchor);
   observer.observe(tooltip);
   if (scope) observer.observe(scope);
+  // A centred dialog moves its controls when its content changes its height.
+  const dialog = anchor.closest('dialog');
+  if (dialog) observer.observe(dialog);
   view.addEventListener('resize', place);
   view.addEventListener('scroll', place, true);
   viewport?.addEventListener('resize', place);

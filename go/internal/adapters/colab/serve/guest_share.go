@@ -19,7 +19,7 @@ import (
 
 const guestRevokePoll = 30 * time.Second
 
-func (s *Server) applyGuest(ctx context.Context, operation, id, page string, payload []byte) (object, error) {
+func (s *Server) applyGuest(ctx context.Context, by colabstore.DeviceContext, operation, id, page string, payload []byte) (object, error) {
 	var in struct {
 		Name   string `json:"name"`
 		Member string `json:"memberId"`
@@ -37,7 +37,7 @@ func (s *Server) applyGuest(ctx context.Context, operation, id, page string, pay
 		if in.Member != "" {
 			return nil, colabstore.ErrInvalid
 		}
-		url, err := s.inviteGuest(ctx, page, strings.TrimSpace(in.Name))
+		url, err := s.inviteGuest(ctx, by, page, strings.TrimSpace(in.Name))
 		if err != nil {
 			return nil, err
 		}
@@ -101,7 +101,7 @@ func (s *Server) wasGuest(ctx context.Context, page, member string) bool {
 }
 
 // inviteGuest returns the link. It is in no other answer and is stored nowhere.
-func (s *Server) inviteGuest(ctx context.Context, page, name string) (string, error) {
+func (s *Server) inviteGuest(ctx context.Context, by colabstore.DeviceContext, page, name string) (string, error) {
 	view, err := s.guestView(ctx, page)
 	if err != nil {
 		return "", err
@@ -118,7 +118,13 @@ func (s *Server) inviteGuest(ctx context.Context, page, name string) (string, er
 		InviteID, MemberID, URL string
 		ExpiresAtMs             uint64
 	}
-	if err = s.remote(ctx).query(&invite, "members", "invite", name, "--role", "user", "--json"); err != nil {
+	args := []string{"members", "invite", name, "--role", "user", "--json"}
+	if by.HubManager() {
+		// The terminal lists whom a device invited, and the invitation ends
+		// with that device's right.
+		args = append(args, "--by", by.ID)
+	}
+	if err = s.remote(ctx).query(&invite, args...); err != nil {
 		return "", err
 	}
 	if !colabmodel.ValidGeneratedID(invite.MemberID) || !strings.HasPrefix(invite.URL, "https://") {

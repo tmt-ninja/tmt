@@ -6,12 +6,13 @@ import type { GuestDiscussion } from './guest-comments.js';
 import type { GuestPage, GuestState } from './guest-app.js';
 import { MessageParts, PageChannel, type PageLine } from './page-channel.js';
 import type { CommentView, ThreadAnchor, ThreadView } from './thread-records.js';
+import { remoteSdk } from './registration.js';
 import type { PageBinding } from './transport.js';
 
 /**
  * A guest's connection to the one page they share (#8764): "A guest" in colab-v1.md. It has no
- * key, no other page and no address of one. The serve says at every start whether there still is
- * access, and nothing else tells "removed" from "offline".
+ * key, no other page and no address of one. A hub that restarted has forgotten the browser's
+ * session, not the person: only a sign-in tells "removed" from that and from "offline".
  */
 
 const PROTOCOL = 'colab-guest-v1';
@@ -131,6 +132,15 @@ interface Pending {
   reject(error: Error): void;
 }
 
+/** Opens a new session with the pairing that this browser has. */
+type SignIn = (signal: AbortSignal) => Promise<void>;
+async function loadSignIn(): Promise<SignIn> {
+  const sdk = await remoteSdk();
+  return async (signal) => {
+    await sdk.reopenSession(undefined, { retry: 'bounded', signal });
+  };
+}
+
 export class GuestSession {
   readonly #texts = new PageChannel().hold();
   #shownPage: PageChannel['page'];
@@ -140,6 +150,8 @@ export class GuestSession {
   #live = false;
   #failures = 0;
   #closed = false;
+  #signIn?: SignIn;
+  readonly #life = new AbortController();
   #wake?: () => void;
   readonly #pending = new Map<string, Pending>();
   readonly #images: AttachmentBinding;
@@ -147,6 +159,7 @@ export class GuestSession {
   constructor(
     readonly mount: URL,
     readonly show: (state: GuestState) => void,
+    readonly load: () => Promise<SignIn> = loadSignIn,
   ) {
     const refused = async (): Promise<never> => {
       throw new Error('Not available to a guest');
@@ -168,6 +181,7 @@ export class GuestSession {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#life.abort();
     removeEventListener('online', this.#online);
     this.#wake?.();
     this.#line?.socket.close();
@@ -193,7 +207,8 @@ export class GuestSession {
       if (!this.#told && this.#failures >= TRIES) {
         await new Promise<void>((resolve) => {
           this.#wake = resolve;
-          this.show({ kind: 'failed', retry: resolve });
+          const retry = () => (this.#signIn ? resolve() : location.reload());
+          this.show({ kind: 'failed', retry });
         });
         this.#failures = 0;
         this.#show();
@@ -212,14 +227,28 @@ export class GuestSession {
   }
 
   async #standing(): Promise<'open' | 'ended' | 'away'> {
-    try {
+    const ask = async () => {
       const { status } = await fetch(new URL('api/guest', this.mount), {
         cache: 'no-store',
         signal: AbortSignal.timeout(10_000),
       });
-      return status === 204 ? 'open' : status === 401 || status === 403 ? 'ended' : 'away';
-    } catch {
-      return 'away';
+      return status;
+    };
+    try {
+      // Loaded before the first connection and kept: a browser remembers a script that it could not
+      // load while the hub was away, and would then never sign in again.
+      const signIn = (this.#signIn ??= await this.load());
+      let status = await ask();
+      if (status === 401 || status === 403 || status === 404) {
+        await signIn(this.#life.signal);
+        status = await ask();
+        // The sign-in went through, so this refusal is the page's own.
+        if (status === 403) return 'ended';
+      }
+      return status === 204 ? 'open' : 'away';
+    } catch (error) {
+      const { reason } = error as { reason?: unknown };
+      return reason === 'revoked' || reason === 'expired' ? 'ended' : 'away';
     }
   }
 

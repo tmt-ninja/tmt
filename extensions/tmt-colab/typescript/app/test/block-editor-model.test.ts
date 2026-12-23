@@ -954,6 +954,12 @@ describe('question authoring (#6194)', () => {
     expect(insert).toMatchObject({ op: 'insert', props: { kind: 'single', description: 'Why.' } });
     expect(insert && 'props' in insert && insert.props).not.toHaveProperty('round');
     expect(insert && 'props' in insert && insert.props).not.toHaveProperty('rounds');
+    // A browser that does not choose whom a question asks copies it without the agent.
+    const named = new BlockTree([question({ kind: 'single', description: 'Why.', agent: 'a' })]);
+    const agentOf = (fixed?: boolean) =>
+      duplicateBlock(named, 'q', () => 'copy', fixed).map((op) => 'props' in op && op.props?.agent);
+    expect(agentOf()).toEqual(['a']);
+    expect(agentOf(true)).toEqual([undefined]);
     expect(copy(question({ kind: 'single' }, ''))).toBeUndefined();
     // A title may not be made longer past its limit, in a copy or by a step taken back.
     const limit = '題'.repeat(QUESTION_TITLE_POINTS);

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
@@ -67,8 +66,7 @@ func (s *Store) ClearUnwritten(ctx context.Context, key *Keyring, page, content 
 
 // Unwritten lists the pages whose newest text is only in the page store.
 func (s *Store) Unwritten(ctx context.Context) ([]string, error) {
-	var version uint32
-	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != unwrittenVersion {
+	if version, _, err := formatNumber(ctx, s.db); err != nil || version != unwrittenVersion {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, "SELECT page FROM unwritten_pages ORDER BY page")
@@ -110,8 +108,7 @@ func contentRevision(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (
 }
 
 func isUnwritten(ctx context.Context, tx *sql.Tx, page string) (listed bool, err error) {
-	var version uint32
-	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != unwrittenVersion {
+	if version, _, err := formatNumber(ctx, tx); err != nil || version != unwrittenVersion {
 		return false, err
 	}
 	err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM unwritten_pages WHERE page=?)", page).Scan(&listed)
@@ -121,7 +118,11 @@ func isUnwritten(ctx context.Context, tx *sql.Tx, page string) (listed bool, err
 // setUnwritten changes a page's mark, and the format number with the first and
 // the last one.
 func setUnwritten(ctx context.Context, tx *sql.Tx, page string, unwritten bool) error {
-	change, version := "DELETE FROM unwritten_pages WHERE page=?", SchemaVersion
+	_, hub, err := formatNumber(ctx, tx)
+	if err != nil {
+		return err
+	}
+	change, version := "DELETE FROM unwritten_pages WHERE page=?", uint32(SchemaVersion)
 	if unwritten {
 		change = "INSERT OR IGNORE INTO unwritten_pages VALUES(?)"
 	}
@@ -135,6 +136,5 @@ func setUnwritten(ctx context.Context, tx *sql.Tx, page string, unwritten bool) 
 	if any {
 		version = unwrittenVersion
 	}
-	_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", version))
-	return err
+	return setFormat(ctx, tx, version, hub)
 }

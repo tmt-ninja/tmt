@@ -52,17 +52,41 @@ test.describe('share dialog', () => {
     await section.getByRole('button', { name: 'Create invite link' }).click();
     await expect(section.getByText('Not opened yet.')).toBeVisible();
     await expect(section.getByRole('textbox', { name: 'Share link' })).toHaveValue(/\/join#k{43}$/);
+    await expect(section.getByRole('textbox', { name: 'Share link' })).toBeFocused();
     await section.getByRole('button', { name: 'Cancel invite' }).click();
     await expect(section.getByLabel('Name')).toHaveValue('');
+    await expect(section.getByLabel('Name')).toBeFocused();
     await expect(section.getByRole('textbox', { name: 'Share link' })).toHaveCount(0);
     expect(await page.evaluate(() => window.guestCalls)).toEqual(['invite Sam', 'remove']);
+  });
+
+  test('the close button’s hint stays with it as the dialog fills', async ({ page }) => {
+    await share(page, 'empty');
+    await expect(people(page)).toBeVisible();
+    const close = page.getByRole('button', { name: /^Close / });
+    await close.focus();
+    await close.hover();
+    const hint = page.locator('.tmt-ui-icon-action-tooltip:popover-open');
+    await expect(hint).toBeVisible();
+    // The dialog is centred: more in it moves its header up.
+    await page
+      .locator('dialog[open]')
+      .evaluate((dialog) => ((dialog as HTMLElement).style.height = '300px'));
+    await expect
+      .poll(async () => {
+        const [button, label] = [await close.boundingBox(), await hint.boundingBox()];
+        return Math.abs(label!.y - (button!.y + button!.height));
+      })
+      .toBeLessThan(2);
   });
 
   test('asks before it removes someone who joined', async ({ page }) => {
     await share(page, 'joined');
     const section = people(page);
     await section.getByRole('button', { name: 'Remove…' }).click();
+    await expect(section.getByRole('button', { name: 'Keep' })).toBeFocused();
     await section.getByRole('button', { name: 'Keep' }).click();
+    await expect(section.getByRole('button', { name: 'Remove…' })).toBeFocused();
     expect(await page.evaluate(() => window.guestCalls)).toEqual([]);
     await section.getByRole('button', { name: 'Remove…' }).click();
     await section.getByRole('button', { name: 'Remove', exact: true }).click();
@@ -162,8 +186,10 @@ test.describe('guest page', () => {
       if (/\/api\//.test(request.url())) asked.push(request.url());
     });
     await guest(page, 'others');
-    await expect(block(page, VIEW)).toContainText('Open work');
-    await expect(block(page, VIEW)).toContainText('Only the page’s owner sees this list.');
+    await expect(block(page, VIEW).locator('.guest-list-closed')).toHaveText(
+      'Only the page’s owner sees this list.',
+    );
+    await expect(block(page, VIEW)).not.toContainText(/Group by|Columns/);
     await expect(block(page, BUNDLE)).toBeVisible();
     await expect(block(page, LINK)).toContainText('See the plan');
     await reviewScreenshot(page, 'guest-other-pages.png');
@@ -206,11 +232,45 @@ test.describe('guest page', () => {
     await expect(page.locator('#block-insert-question')).toHaveCount(0);
   });
 
+  test('the bar names the page alone, and keeps the name while it reconnects', async ({ page }) => {
+    await guest(page, '', { width: 390 });
+    const bar = page.getByRole('banner');
+    await expect(bar).not.toContainText('Work');
+    await page.evaluate(() => window.guestPage.held(true));
+    const note = bar.getByRole('status').getByText('Reconnecting…');
+    await expect(note).toBeVisible();
+    expect(await note.evaluate((node) => node.getBoundingClientRect().width)).toBeGreaterThan(40);
+    const title = bar.getByText('Product weekly');
+    expect(await title.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect(await fits(page)).toBe(true);
+  });
+
+  test('the comments button ends with its label', async ({ page }) => {
+    await guest(page, 'comments');
+    const button = page.getByRole('button', { name: 'Comments (1)' });
+    const space = await button.evaluate((node) => {
+      const [outer, label] = [node, node.lastElementChild!].map((part) =>
+        part.getBoundingClientRect(),
+      );
+      return [
+        node.firstElementChild!.getBoundingClientRect().left - outer!.left,
+        outer!.right - label!.right,
+      ];
+    });
+    expect(Math.abs(space[0]! - space[1]!)).toBeLessThan(1);
+  });
+
   test('comments on a block, and answers in a thread', async ({ page }) => {
     await guest(page, 'comments');
     await page.getByRole('button', { name: 'Comments (1)' }).click();
     await page.getByRole('button', { name: /a tenth of visitors/ }).click();
     await expect(page.getByText('I would write 10%.')).toBeVisible();
+    await expect(page.locator('.discussion-quote')).toContainText('live for a tenth of visitors');
+    const ends = await page
+      .locator('.guest-thread time')
+      .evaluateAll((all) => all.map((time) => Math.round(time.getBoundingClientRect().right)));
+    expect(ends.length).toBe(3);
+    expect(new Set(ends).size).toBe(1);
     await page.getByRole('combobox', { name: 'Message' }).fill('Or “one in ten”.');
     await page.getByRole('button', { name: 'Send comment' }).click();
     await expect(page.getByTestId('comment-entry')).toHaveCount(3);
@@ -220,6 +280,42 @@ test.describe('guest page', () => {
     await expect(page.getByTestId('comment-entry')).toHaveCount(1);
     await expect(page.getByRole('button', { name: 'Comments (2)' })).toBeVisible();
   });
+
+  for (const width of [1440, 390])
+    test(`comments on the words that are selected (${width})`, async ({ page }) => {
+      await guest(page, '', { width });
+      const intro = block(page, INTRO);
+      // From the keyboard: "The new", then Tab to the control beside it.
+      await intro.getByText('The new sign-up').click({ position: { x: 4, y: 8 } });
+      await page.keyboard.press('Home');
+      for (let n = 0; n < 7; n++) await page.keyboard.press('Shift+ArrowRight');
+      const annotate = page.getByTestId('selection-ask').getByRole('button');
+      await expect(annotate).toBeVisible();
+      expect(await fits(page)).toBe(true);
+      await reviewScreenshot(page, `guest-selecting-${width}.png`);
+      await page.keyboard.press('Tab');
+      await expect(annotate).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.annotation-quote')).toHaveText('The new');
+      await reviewScreenshot(page, `guest-selected-${width}.png`);
+      // The quote starts right below the way back, on the edge that the field starts on.
+      const edges = await page.locator('.guest-thread').evaluate((thread) => {
+        const box = (selector: string) => thread.querySelector(selector)!.getBoundingClientRect();
+        const quote = box('.annotation-quote');
+        return {
+          gap: quote.top - box('button').bottom,
+          left: Math.round(quote.left - box('.guest-composer .rich-input-surface').left),
+        };
+      });
+      expect(edges.gap).toBeGreaterThanOrEqual(0);
+      expect(edges.gap).toBeLessThanOrEqual(24);
+      expect(edges.left).toBe(0);
+      await expect(annotate).toHaveCount(0);
+      await page.getByRole('combobox', { name: 'Message' }).fill('Say which one.');
+      await page.getByRole('button', { name: 'Send comment' }).click();
+      await expect(page.getByTestId('comment-entry')).toHaveCount(1);
+      await expect(page.locator('.discussion-quote q')).toHaveText('The new');
+    });
 
   test('a comment that was not sent stays in its field', async ({ page }) => {
     await guest(page, 'comments');

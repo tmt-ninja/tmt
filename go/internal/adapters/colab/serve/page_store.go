@@ -128,6 +128,10 @@ func (s *Server) startPages(ctx context.Context, root string, copy ...opening) e
 // startCopy opens the page store of a copied space, where nothing may go wrong.
 // With the store closed again, every page is read from space.db.
 func (s *Server) startCopy(ctx context.Context, root string, c opening) error {
+	// Whoever restores the copy starts with nobody else on its pages.
+	if err := s.owner.Store.MarkHub(ctx, false); err != nil {
+		return err
+	}
 	unwritten, err := s.owner.Store.Unwritten(ctx)
 	if err != nil {
 		return err
@@ -142,7 +146,6 @@ func (s *Server) startCopy(ctx context.Context, root string, c opening) error {
 	if err != nil {
 		return err
 	}
-	// Whoever restores the copy starts with nobody else on its pages.
 	if err = store.ForgetGuests(ctx); err != nil {
 		return errors.Join(err, store.Close())
 	}

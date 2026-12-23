@@ -190,6 +190,8 @@ export interface PageBinding {
   blocks?(ops: readonly BlockOp[], attachments?: attachment.DocumentChange): Promise<BlocksOutcome>;
   /** Metadata writes belong only to the authenticated owner device, independently of Work. */
   canMetadata?(): boolean;
+  /** The owner's browser on another machine: it never chooses which agent a question asks. */
+  readonly fixedAgents?: boolean;
   /** Invalidate optional owner progress after an already-observed child state changes. */
   refreshProgress?(): void;
   changeTitleMatch?(url: string, ignore: boolean): Promise<void>;
@@ -288,6 +290,8 @@ export interface PageTransport {
   readonly drafts?: DraftStore;
   readonly blockDrafts?: import('./block-drafts.js').BlockDraftStore;
   readonly management?: ManagementPort;
+  /** Instead of `management` for the browser that manages a hub from another machine (`pagesOnly`). */
+  readonly hubPages?: ManagementPort;
   /** The space's page list. A `signal` that aborts ends the read: a reader that leaves cancels it. */
   spaceHome(signal?: AbortSignal): Promise<SpaceHome>;
   /** Owner-only (#6474): the last observed activity of the named page owners, one bounded batch. */

@@ -36,7 +36,7 @@ export function useQuestionRecipient(
     : link
       ? { link: (input) => reader!.send(input) }
       : {};
-  const enabled = canChooseRecipient(sender);
+  const enabled = canChooseRecipient(sender) && !binding?.fixedAgents;
   const { directory, retry } = useAgentDirectory(enabled ? binding?.ask : undefined);
   const [pending, setPending] = useState<string>();
   const [failure, setFailure] = useState<{ question: string; message: string }>();

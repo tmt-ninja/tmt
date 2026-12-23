@@ -89,10 +89,16 @@ class Socket {
   }
 }
 let status: number | undefined;
+let signIn: () => Promise<void>;
+let load: () => Promise<() => Promise<void>>;
 let state: GuestState;
 let session: GuestSession;
 const start = async () => {
-  session = new GuestSession(new URL('https://hub.example/r/x/x/colab/'), (next) => (state = next));
+  session = new GuestSession(
+    new URL('https://hub.example/r/x/x/colab/'),
+    (next) => (state = next),
+    () => load(),
+  );
   session.start();
   await vi.advanceTimersByTimeAsync(0);
 };
@@ -105,6 +111,8 @@ describe('a guest’s connection (#8764)', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     status = 204;
+    signIn = async () => {};
+    load = async () => () => signIn();
     Socket.all = [];
     vi.stubGlobal('WebSocket', Socket);
     vi.stubGlobal('addEventListener', () => {});
@@ -181,6 +189,75 @@ describe('a guest’s connection (#8764)', () => {
     await refused;
     await vi.advanceTimersByTimeAsync(60_000);
     expect(Socket.all).toHaveLength(1);
+  });
+
+  it('signs in again after a restart of the hub, and ends only for a real end', async () => {
+    for (const refusal of [401, 403, 404]) {
+      Socket.all = [];
+      status = 204;
+      await start();
+      Socket.all[0]!.open();
+      // The hub is back and knows no session, then takes this browser again.
+      status = refusal;
+      let tries = 0;
+      signIn = async () => {
+        if (!tries++) throw Object.assign(new Error('no answer'), { reason: 'unreachable' });
+        status = 204;
+      };
+      Socket.all[0]!.close();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ready().held).toBe(true);
+      await vi.advanceTimersByTimeAsync(5000);
+      Socket.all[1]!.open();
+      expect([tries, ready().held]).toEqual([2, false]);
+      session.close();
+    }
+    for (const reason of ['revoked', 'expired']) {
+      Socket.all = [];
+      status = 204;
+      await start();
+      Socket.all[0]!.open();
+      status = 404;
+      signIn = async () => {
+        throw Object.assign(new Error('refused'), { reason });
+      };
+      Socket.all[0]!.close();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state).toEqual({ kind: 'ended' });
+    }
+  });
+
+  it('has the sign-in at hand before the hub can go away', async () => {
+    let loads = 0;
+    load = async () => {
+      // The browser keeps a script that failed to load, so a later try would fail as well.
+      if (loads++ || status !== 204) throw new TypeError('Failed to fetch');
+      return () => signIn();
+    };
+    await start();
+    Socket.all[0]!.open();
+    status = 502;
+    Socket.all[0]!.close();
+    await vi.advanceTimersByTimeAsync(3000);
+    status = 404;
+    signIn = async () => void (status = 204);
+    await vi.advanceTimersByTimeAsync(10_000);
+    Socket.all[1]!.open();
+    expect([loads, ready().held]).toEqual([1, false]);
+  });
+
+  it('opens no page without the sign-in, and tries again with a new page load', async () => {
+    const reload = vi.fn();
+    vi.stubGlobal('location', { reload });
+    load = async () => {
+      throw new TypeError('Failed to fetch');
+    };
+    await start();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(Socket.all).toEqual([]);
+    if (state.kind !== 'failed') throw new Error(state.kind);
+    state.retry();
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it('sends a comment again under the same operation when its answer was lost', async () => {

@@ -1,3 +1,4 @@
+import { pageManagement } from './management.js';
 import { Link, Outlet, getRouteApi, useRouter, useRouterState } from '@tanstack/react-router';
 import { countText } from '@tmt/browser-ui/static';
 import { Button, UiTheme } from '@tmt/browser-ui/ui';
@@ -140,7 +141,7 @@ export function WorkSurface({ space }: { space?: SpaceHome }) {
             >
               <Search aria-hidden="true" />
             </Button>
-            {!space || (transport.management && pageCount) ? (
+            {!space || (pageManagement(transport) && pageCount) ? (
               <span className="page-list-create" inert={list && compact}>
                 <Button
                   type="button"
@@ -210,7 +211,7 @@ export function WorkSurface({ space }: { space?: SpaceHome }) {
             transport={transport}
             open={creating !== undefined}
             onClose={() => setCreating(undefined)}
-            management={transport.management}
+            management={pageManagement(transport)}
             project={creating?.project}
             projects={projects}
             onCreated={(pageId) =>

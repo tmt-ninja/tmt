@@ -297,6 +297,20 @@ export async function mountedTransport(
         return managed(client, () => client.storage.reclaim(id, scopedSignal(signal)));
       },
     },
+    guests: {
+      read(page, signal) {
+        const client = managementClient;
+        return managed(client, () => client.guests.read(page, scopedSignal(signal)));
+      },
+      invite(page, name) {
+        const client = managementClient;
+        return managed(client, () => client.guests.invite(page, name));
+      },
+      remove(page, person) {
+        const client = managementClient;
+        return managed(client, () => client.guests.remove(page, person));
+      },
+    },
     read(id, signal) {
       const client = managementClient;
       return managed(client, async () => {
@@ -363,6 +377,12 @@ export async function mountedTransport(
       return (await remote.listAgents()).map(({ id, name }) => ({ id, name }));
     },
   };
+  // The owner's browser on another machine is offered only what the serve admits.
+  const { manages } = registration;
+  const hubPages: ManagementPort | undefined =
+    manages === 'pages'
+      ? { ...management, storage: undefined, agents: undefined, pagesOnly: true }
+      : undefined;
   clearRecovery(mount);
   const owner = {
     async rememberTitle(page, title, registration) {
@@ -435,7 +455,8 @@ export async function mountedTransport(
       get orderAgents() {
         return current.remote ?? undefined;
       },
-      management,
+      ...(manages === undefined && { management }),
+      hubPages,
       lookupDesignLibrary(request) {
         return owned(async () => {
           const response = await fetch(new URL('api/design-libraries/lookup', mount), {

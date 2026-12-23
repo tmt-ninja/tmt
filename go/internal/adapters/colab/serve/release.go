@@ -284,5 +284,8 @@ func (s *Server) replace(ctx context.Context) error {
 	if r.json {
 		args = append(args, "--json")
 	}
+	if s.isHub() {
+		args = append(args, "--hub")
+	}
 	return sys.ExecWithInput(current.program, args, invoke.OverlayEnv(os.Environ(), []string{"TMT_EXECUTABLE=" + r.core(), "TMT_COLAB_REPLACEMENT=1"}), s.lock)
 }

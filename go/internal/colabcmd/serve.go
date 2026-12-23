@@ -13,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 var handshake = extserve.Handshake{
@@ -22,8 +23,8 @@ var handshake = extserve.Handshake{
 }
 
 type serveOptions struct {
-	launch, worker, upgrade, inherit bool
-	dir                              string
+	launch, worker, upgrade, inherit, hub bool
+	dir                                   string
 }
 
 func parseServe(args []string) (serveOptions, error) {
@@ -43,6 +44,8 @@ func parseServe(args []string) (serveOptions, error) {
 			o.inherit = true
 		case "--worker":
 			o.worker = true
+		case "--hub":
+			o.hub = true
 		case "--upgrade-check":
 			o.upgrade = true
 		case "--app-dir":
@@ -59,6 +62,13 @@ func parseServe(args []string) (serveOptions, error) {
 			return o, bad
 		}
 	}
+	switch v, _ := invoke.LookupEnv("TMT_COLAB_HUB"); v {
+	case "":
+	case "1":
+		o.hub = true
+	default:
+		return o, errors.New("TMT_COLAB_HUB must be 1 or empty")
+	}
 	fg, bg := seen["--foreground"], seen["--background"]
 	if o.inherit && (!o.upgrade && !fg || o.worker) || fg && bg || o.worker && !fg || o.upgrade && (fg || bg || !seen["--json"]) {
 		return o, bad
@@ -72,6 +82,9 @@ func (c *command) startServe(o serveOptions) (object, error) {
 	args := []string{"serve", "--foreground", "--worker"}
 	if o.dir != "" {
 		args = append(args, "--app-dir", o.dir)
+	}
+	if o.hub {
+		args = append(args, "--hub")
 	}
 	var value object
 	_, failure := extserve.Start(extserve.Launch{Program: c.exe, Args: args, Handshake: &handshake}, &c.stop, func(raw json.RawMessage) (json.RawMessage, *extserve.StartupError) {
@@ -169,9 +182,23 @@ func (c *command) serve(ctx context.Context, o serveOptions, h *extserve.Handoff
 	if c.exe, err = filepath.EvalSymlinks(c.exe); err != nil {
 		return fail(err, true)
 	}
+	if o.hub && !networkColab {
+		// Before the space is marked as a hub's: an earlier version cannot read it then.
+		return fail(errors.New("this version of tmt cannot serve a hub yet; start without --hub"), true)
+	}
+	if o.hub {
+		if err = serve.PrepareHub(ctx, c.root, c.exe, c.core, o.inherit); err != nil {
+			return fail(err, true)
+		}
+	}
 	server, err = serve.BindWithLock(ctx, c.root, c.exe, app, o.inherit)
 	if err != nil {
 		return fail(err, true)
+	}
+	if o.hub {
+		if err = server.StartHub(ctx); err != nil {
+			return fail(err, true)
+		}
 	}
 	server.TrackRelease(c.exe, Version, c.json || o.worker, c.stderr)
 	door, err := server.Connect(c.core, c.stop.Load)

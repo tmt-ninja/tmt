@@ -137,6 +137,18 @@ func TestNetworkLoginAndRecovery(t *testing.T) {
 				t.Fatalf("invitation %d = %s", i+1, reply.Payload)
 			}
 		}
+		// On a hub a member brings nobody and no other device. The rotation
+		// below still replaces this device's own key.
+		invites.Hub = true
+		for _, in := range []remotestore.InviteRequest{{Name: "Eve"}, {Name: "Eve", Role: "owner"}, {Name: "Eve", Owner: owner.Member}, {Self: true}, {Name: "Eve", By: before.Client}} {
+			// The client sends one operation in a session.
+			if id, err = before.open(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if reply, err := before.signed(ctx, id, "network.invite", in); err == nil {
+				t.Fatalf("a hub answered %+v from the network: %s", in, reply.Payload)
+			}
+		}
 		if err := run("", "", true); !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Fatal("rotation did not reach publication", err)
 		}

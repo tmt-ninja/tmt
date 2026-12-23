@@ -1,3 +1,4 @@
+import { pageManagement } from './management.js';
 import { useEffect, useRef, useState } from 'react';
 import { onPage } from './work-band-live.js';
 import { runPageOperations, type PageOperation } from './page-operations.js';
@@ -203,7 +204,8 @@ export function usePageWorkflow(
     }
   };
   const runLifecycle = async () => {
-    if (!pageOperation || !transport.management || operationLock.current) return;
+    const port = pageManagement(transport);
+    if (!pageOperation || !port || operationLock.current) return;
     operationLock.current = true;
     const kind = pageOperation;
     const page = {
@@ -213,7 +215,7 @@ export function usePageWorkflow(
     };
     setPageOperationBusy(true);
     try {
-      const result = await runPageOperations(transport.management, [page], kind);
+      const result = await runPageOperations(port, [page], kind);
       if (!isCurrent()) return;
       setPageOperation(undefined);
       setPageOperationNotice(operationStatus(result, kind, 1));

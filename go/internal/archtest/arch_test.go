@@ -1290,7 +1290,8 @@ func TestTestOnlyExecutablesAreNeverPackaged(t *testing.T) {
 			"go/scripts/build-colab.sh": -1,
 		},
 		"unpackaged-network-colab": {workflow: 3}, // build, copy, chmod
-		"networkcolab":             {workflow: 1}, // the build tag
+		// The build tag: Remote's in the workflow, Colab's with the page store.
+		"networkcolab": {workflow: 1, "go/scripts/build-colab.sh": 1},
 	} {
 		t.Run(name, func(t *testing.T) { namedOnlyIn(t, name, may) })
 	}

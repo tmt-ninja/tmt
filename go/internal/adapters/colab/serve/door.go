@@ -46,26 +46,35 @@ func (s *Server) Connect(core string, stop func() bool) (Door, error) {
 	s.core = core
 	d := Door{State: "unavailable"}
 	r := remote{core, stop, time.Now().Add(5 * time.Second)}
+	hub := s.isHub()
 	var status struct {
 		Running      *bool
+		Hub          bool
 		Origin, Path string
 	}
 	if err := r.query(&status, "status", "--json"); err != nil || status.Running == nil {
-		return d, nil
+		return d, hubDoor(hub, d)
+	}
+	if hub && *status.Running && !status.Hub {
+		return d, errors.New("Remote already runs without --hub. Stop it with tmt remote stop, then start the hub again")
 	}
 	if *status.Running {
 		if !addressPattern.MatchString(status.Origin+status.Path) || !strings.HasPrefix(status.Path, "/r/") {
-			return d, nil
+			return d, hubDoor(hub, d)
 		}
 		d.State, d.Origin = "attached", status.Origin
 	} else {
 		deadline := time.Now().Add(15 * time.Second)
-		ch, err := invoke.StartLineChannel(invoke.LineChannelOptions{CloseInput: true, Program: core, Args: []string{"remote", "serve", "--json"}, Deadline: deadline, MaxFrameBytes: 16384}, stop)
+		args := []string{"remote", "serve", "--json"}
+		if hub {
+			args = append(args, "--hub")
+		}
+		ch, err := invoke.StartLineChannel(invoke.LineChannelOptions{CloseInput: true, Program: core, Args: args, Deadline: deadline, MaxFrameBytes: 16384}, stop)
 		if err != nil {
 			if err.Cleanup == invoke.CleanupUnconfirmed {
 				return d, err
 			}
-			return d, nil
+			return d, hubDoor(hub, d)
 		}
 		cleanup := func() error {
 			if _, live := ch.Pid(); live {
@@ -80,15 +89,15 @@ func (s *Server) Connect(core string, stop func() bool) (Door, error) {
 			if failure.Cleanup == invoke.CleanupUnconfirmed {
 				return d, failure
 			}
-			return d, cleanup()
+			return d, errors.Join(hubDoor(hub, d), cleanup())
 		}
 		var ready struct{ State, Address string }
 		if json.Unmarshal(line, &ready) != nil || ready.State != "ready" {
-			return d, cleanup()
+			return d, errors.Join(hubDoor(hub, d), cleanup())
 		}
 		parts := addressPattern.FindStringSubmatch(ready.Address)
 		if parts == nil {
-			return d, cleanup()
+			return d, errors.Join(hubDoor(hub, d), cleanup())
 		}
 		s.doorCleanup = cleanup
 		d.State, d.Origin = "started", parts[1]
@@ -96,6 +105,15 @@ func (s *Server) Connect(core string, stop func() bool) (Door, error) {
 	r.deadline = time.Now().Add(5 * time.Second)
 	d.Devices = r.pairing()
 	return d, nil
+}
+
+// hubDoor is why a hub does not start without its door. Any other serve goes on
+// alone, as its pages are also there for this machine's agents.
+func hubDoor(hub bool, d Door) error {
+	if !hub || d.Origin != "" {
+		return nil
+	}
+	return errors.New("the hub's Remote did not start; run tmt remote serve --foreground --hub with the same options to see why")
 }
 
 // A missing page or malformed row makes pairing unknown. In particular it

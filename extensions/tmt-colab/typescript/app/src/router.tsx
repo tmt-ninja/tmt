@@ -1,3 +1,4 @@
+import { pageManagement } from './management.js';
 import { useNeedsYouVersions } from './use-needs-you-versions.js';
 import { createPortal } from 'react-dom';
 import { previewTransport } from './local-pages.js';
@@ -98,7 +99,6 @@ import {
   CopyPlus,
   ListChecks,
   MessageCircle,
-  MessageSquarePlus,
   MessagesSquare,
   MousePointer2,
   Library,
@@ -227,7 +227,7 @@ import { getTheme, subscribeTheme } from './theme.js';
 import './about-drawer.css';
 import { mountRenderer, MAX_RENDER_SOURCE_BYTES } from './renderer.js';
 import { framedLayout } from './page-layout.js';
-import type { RenderState, SelectionRect } from './renderer.js';
+import type { RenderState } from './renderer.js';
 import { localTime } from './expiry.js';
 import { FAILED_MARK, text } from './strings.js';
 import {
@@ -281,6 +281,12 @@ import { useOwnerActivity } from './owner-activity.js';
 import { PageAgentSend, TidyTodos } from './tidy-panel.js';
 import { usePagePanels, windowPanel } from './use-page-panels.js';
 import { usePanelPush } from './panel-push.js';
+import {
+  blockQuoteOf,
+  markQuote,
+  selectedWords,
+  SelectionAnnotation,
+} from './selection-annotation.js';
 import { StillBlocks } from './still-blocks.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
 import { TicketDrawer } from './ticket-drawer.js';
@@ -457,116 +463,6 @@ function PageFloatingActions({
   );
 }
 
-/** The Annotate control beside a selection (#7026): it hangs from the selection's lower right
- * corner, or beside or under it on a phone. Pressing it opens the new thread at the top of
- * Comments; nothing else is drawn over the page. */
-function SelectionAnnotation({
-  element,
-  host,
-  structured,
-  rectangle,
-  inset,
-  open,
-  control,
-}: {
-  element: React.RefObject<HTMLDivElement | null>;
-  host: HTMLDivElement | null;
-  /** Structured pages are rendered in the parent rather than an author iframe. */
-  structured?: boolean;
-  rectangle: SelectionRect | null;
-  inset: number;
-  open(): void;
-  control: boolean;
-}) {
-  const [position, setPosition] = useState<{ left: number; top?: number; bottom?: number } | null>(
-    null,
-  );
-  useEffect(() => {
-    const size = 34;
-    const place = () => {
-      const frame = (structured ? host : host?.querySelector('iframe'))?.getBoundingClientRect();
-      if (!frame || !rectangle) {
-        setPosition(null);
-        return;
-      }
-      // A phone's bar of page tools runs along the bottom: the control stays above it.
-      const bar = document.querySelector('.tmt-side-rail')?.getBoundingClientRect();
-      const edge = bar && bar.top > innerHeight / 2 ? bar.top - 8 : innerHeight - 8;
-      const selectionTop = frame.top + Math.max(0, Math.min(frame.height, rectangle.y)),
-        selectionBottom =
-          frame.top + Math.max(0, Math.min(frame.height, rectangle.y + rectangle.height)),
-        left = frame.left + Math.max(0, Math.min(frame.width, rectangle.x)),
-        right = frame.left + Math.max(0, Math.min(frame.width, rectangle.x + rectangle.width));
-      if (selectionBottom < inset || selectionTop > innerHeight) {
-        setPosition(null);
-        return;
-      }
-      if (innerWidth > 640) {
-        // No line to the text; with no room under the selection it sits just above it.
-        const below = selectionBottom + 2 + size <= edge;
-        setPosition({
-          left: Math.max(
-            8,
-            frame.left,
-            Math.min(innerWidth - size - 8, frame.right - size - 8, right - 6),
-          ),
-          ...(below ? { top: selectionBottom + 2 } : { bottom: innerHeight - selectionTop + 2 }),
-        });
-        return;
-      }
-      // On a phone the system's selection handles and menu hold the lower right corner, so the
-      // control keeps its place beside or under the selection.
-      const beside = right + size + 24 <= Math.min(frame.right, innerWidth - 8);
-      const below = selectionBottom + size + 8 <= edge;
-      setPosition({
-        left: Math.max(
-          8,
-          Math.min(innerWidth - size - 8, frame.right - size - 8, beside ? right + 24 : left),
-        ),
-        top: Math.max(
-          inset + 4,
-          Math.min(
-            edge - size,
-            beside ? selectionTop : below ? selectionBottom + 6 : selectionTop - size - 6,
-          ),
-        ),
-      });
-    };
-    place();
-    window.addEventListener('scroll', place, { passive: true });
-    window.addEventListener('resize', place);
-    return () => {
-      window.removeEventListener('scroll', place);
-      window.removeEventListener('resize', place);
-    };
-  }, [host, structured, rectangle, inset]);
-  return (
-    <div
-      ref={element}
-      className="selection-control"
-      data-testid={control ? 'selection-ask' : undefined}
-      // The control never takes the pointer from the selection it annotates.
-      onPointerDown={(event) => event.preventDefault()}
-      style={{
-        ...(position ? { left: position.left, top: position.top, bottom: position.bottom } : {}),
-        visibility: position && control ? 'visible' : 'hidden',
-      }}
-    >
-      {control && (
-        <BrowserIconAction
-          type="button"
-          variant="primary"
-          label={text.annotationTitle}
-          icon={<MessageSquarePlus aria-hidden />}
-          ariaKeyShortcuts={structured ? undefined : 'c Alt+Enter'}
-          onActivate={(event) => {
-            if (event.isTrusted) open();
-          }}
-        />
-      )}
-    </div>
-  );
-}
 const managementChanged = 'Management changed. Reopen the page to load its latest state.';
 
 /** A terminal refusal as a sentence; its raw code stays as a small reference. */
@@ -2634,11 +2530,11 @@ function OpenPage({
   const selectBlock = (value: string | undefined, block: HTMLElement, rect: DOMRect) => {
     const surface = host.current?.parentElement;
     const id = block.dataset.blockId;
-    const exact = [...(value ?? '').replace(/\s+/gu, ' ').trim()].slice(0, 512).join('');
+    const quote = blockQuoteOf(value);
     if (!surface || !id) return false;
     const bounds = surface.getBoundingClientRect();
     onSelection(
-      { block: id, ...(exact ? { quote: { exact, prefix: '', suffix: '' } } : {}) },
+      { block: id, ...(quote && { quote }) },
       {
         x: rect.left - bounds.left,
         y: rect.top - bounds.top,
@@ -2663,20 +2559,11 @@ function OpenPage({
     const change = () => {
       // An open window moves focus to its composer; that is not a new selection.
       if (annotationRef.current || document.activeElement?.closest('.selection-control')) return;
-      const selection = document.getSelection();
-      const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
-      const stage = structuredStage.current;
-      const start = range?.startContainer;
-      const element = start instanceof Element ? start : start?.parentElement;
-      const block = element?.closest<HTMLElement>('[data-block-id]');
-      // A selection across blocks anchors to its first block, its quote cut to that block.
-      const own = range && block ? range.cloneRange() : null;
-      if (own && block && !block.contains(own.endContainer))
-        own.setEnd(block, block.childNodes.length);
-      const value = own?.toString().trim();
-      if (own && !own.collapsed && value && block && stage?.contains(block)) {
-        reported = selectBlockRef.current(value, block, own.getBoundingClientRect());
-        if (reported) blockQuote.current = own;
+      const words = selectedWords(structuredStage.current);
+      if (words) {
+        const { block, range } = words;
+        reported = selectBlockRef.current(range.toString(), block, range.getBoundingClientRect());
+        if (reported) blockQuote.current = range;
       } else if (reported) {
         reported = false;
         onSelection(null, null);
@@ -2704,14 +2591,10 @@ function OpenPage({
   // The composer takes focus from the editor, which drops the selection; a decoration keeps the
   // quoted text marked while its window is open, as an HTML page's frame keeps its selection.
   const quoting = !!annotation && blockPage;
-  useEffect(() => {
-    const range = blockQuote.current;
-    if (!quoting || !range || range.collapsed || typeof Highlight === 'undefined') return;
-    CSS.highlights.set('colab-annotating', new Highlight(range));
-    return () => {
-      CSS.highlights.delete('colab-annotating');
-    };
-  }, [quoting, annotation?.key]);
+  useEffect(
+    () => (quoting ? markQuote(blockQuote.current) : undefined),
+    [quoting, annotation?.key],
+  );
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       const target = event.target;
@@ -4751,10 +4634,10 @@ function OpenPage({
               readOnly={archived}
               access={`${archived ? '○ ' : `${text[snapshot.sharing]} · `}${accessLabel}`}
               canExport={!!snapshot.binding && !liveError && !archived}
-              canManage={!!transport.management}
+              canManage={!!pageManagement(transport)}
               canFiles={!!snapshot.binding?.files}
               canProjects={!!transport.management}
-              canArchive={!!transport.management && !archived && !liveError}
+              canArchive={!!pageManagement(transport) && !archived && !liveError}
               canMove={
                 !!snapshot.binding?.work &&
                 !!snapshot.binding.canWork?.() &&

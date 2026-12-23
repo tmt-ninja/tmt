@@ -383,6 +383,7 @@ export function LiveStructuredPage({
     binding?.texts,
     !!earlier,
     guest,
+    binding?.fixedAgents,
   );
   settled.current = settle;
   useBlocker({

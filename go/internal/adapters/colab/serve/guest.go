@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -47,11 +49,43 @@ type guestPeer struct {
 	sending sync.Mutex
 }
 
+// PrepareHub turns the page store on, which holds the grants of a hub. A new
+// space gets it before its first page.
+func PrepareHub(ctx context.Context, root, exe, core string, inherit bool) error {
+	settings, err := readSwitch(root)
+	if err != nil || settings.PageStore > 0 {
+		return err
+	}
+	if inherit {
+		return errors.New("turn the page store on with tmt colab settings page-store on before this space becomes a hub")
+	}
+	if _, err = os.Lstat(filepath.Join(root, "colab", "owner.key")); errors.Is(err, os.ErrNotExist) {
+		s, err := openOwner(ctx, root, exe, false)
+		if err != nil {
+			return err
+		}
+		if err = s.release(); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	_, err = SwitchPages(ctx, root, exe, core, "on")
+	return err
+}
+
+// StartHub makes a bound serve a hub, before it connects to Remote.
+func (s *Server) StartHub(ctx context.Context) error { return s.allowGuests(ctx) }
+
 // allowGuests makes this serve a hub. Without it no member of a network gets
 // further than the door.
 func (s *Server) allowGuests(ctx context.Context) error {
 	if s.owner.Pages == nil {
 		return errors.New("a hub needs the page store on")
+	}
+	// The mark comes first: no release that knows no guests opens a store with grants.
+	if err := s.owner.Store.MarkHub(ctx, true); err != nil {
+		return err
 	}
 	if err := s.owner.Pages.Guests().AllowGuests(ctx); err != nil {
 		return err
@@ -108,6 +142,24 @@ func (s *Server) isGuest(raw string) bool {
 // is not, it gets the same answer, so that nobody learns what there is.
 func (s *Server) guestRequest(w http.ResponseWriter, r *http.Request, d colabstore.DeviceContext, key [32]byte) {
 	refuse := func() { deny(w, http.StatusForbidden) }
+	// Only a lasting refusal is a 403, as the app ends the page for good on it.
+	answer := func(err error) {
+		if err == nil || errors.Is(err, colabstore.ErrDenied) || errors.Is(err, pagestore.ErrDenied) {
+			refuse()
+		} else {
+			deny(w, http.StatusServiceUnavailable)
+		}
+	}
+	if !s.isHub() {
+		// A hub that is starting takes its guests in a moment.
+		hub, err := s.owner.Store.Hub(r.Context())
+		if hub {
+			deny(w, http.StatusServiceUnavailable)
+		} else {
+			answer(err)
+		}
+		return
+	}
 	file, isFile := strings.CutPrefix(r.URL.Path, guestPath+"/files/")
 	if r.Method != http.MethodGet || !s.isHub() || !(isFile && colabmodel.ValidGeneratedID(file)) && r.URL.Path != guestPath {
 		refuse()
@@ -121,7 +173,7 @@ func (s *Server) guestRequest(w http.ResponseWriter, r *http.Request, d colabsto
 		err = s.admitGuest(r.Context(), d, g.Page, colabstore.MemberRead)
 	}
 	if err != nil {
-		refuse()
+		answer(err)
 		return
 	}
 	if !isFile {
@@ -329,6 +381,10 @@ func (p *guestPeer) join(ctx context.Context, f guestFrame) error {
 			if p.send("page-changed", c) != nil {
 				break
 			}
+			// The comments go and come with their blocks.
+			if slices.ContainsFunc(c.Ops, func(op colabschema.AppliedOp) bool { return op.Gone || op.Put != nil }) {
+				p.threadsDue()
+			}
 		}
 		if owner.Ended(sub) {
 			p.end()
@@ -446,7 +502,8 @@ func (p *guestPeer) threadsDue() {
 	}
 }
 
-// tellThreads sends the page's comments, whole, whenever they changed.
+// tellThreads sends the page's comments, whole, whenever they or the blocks
+// that they are on changed.
 func (p *guestPeer) tellThreads() {
 	for {
 		select {
@@ -460,8 +517,8 @@ func (p *guestPeer) tellThreads() {
 			v, err = p.server.owner.Read(p.ctx, p.grant.Page)
 		}
 		if err == nil {
-			c := v.Conversations()
-			err = p.send("threads", object{"page": p.grant.Page, "writer": p.writer(), "threads": c.GuestThreads(), "replies": c.GuestReplies()})
+			c := v.ForGuest()
+			err = p.send("threads", object{"page": p.grant.Page, "writer": p.writer(), "threads": c.Threads, "replies": c.Replies})
 		}
 		if err != nil {
 			p.end() // it comes back and gets them

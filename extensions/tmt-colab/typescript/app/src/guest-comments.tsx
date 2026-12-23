@@ -147,7 +147,8 @@ export function GuestComments({
     const anchor = open && 'anchor' in open ? open.anchor : undefined;
     const key = thread ? threadKey(thread) : JSON.stringify(anchor);
     const about = thread ? thread.anchor : anchor;
-    const gone = !!about && 'block' in about && blockText(about.block) === undefined;
+    const subject = about && 'block' in about ? blockText(about.block) : undefined;
+    const gone = !!about && 'block' in about && subject === undefined;
     return (
       <div className="guest-thread">
         <BrowserIconAction
@@ -162,6 +163,7 @@ export function GuestComments({
           thread={thread}
           anchor={anchor}
           wholeBlock={!!anchor && 'block' in anchor && !anchor.quote}
+          subject={subject || undefined}
           number={thread && numbers.get(key)}
           attached={!gone}
           anchorsChecked

@@ -261,6 +261,11 @@ func (s *Server) prepareMove(ctx context.Context, root, exe, core, action string
 	if action != "off" && !move.On {
 		return nil, errors.New("unknown page-store action")
 	}
+	if hub, err := s.owner.Store.Hub(ctx); err != nil {
+		return nil, err
+	} else if hub && action == "off" {
+		return nil, errors.New("this space is a hub; the page store holds who may open its page, and stays on")
+	}
 	pending, err := s.owner.Store.Unwritten(ctx)
 	if err != nil {
 		return nil, err

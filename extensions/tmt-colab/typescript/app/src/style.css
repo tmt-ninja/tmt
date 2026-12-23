@@ -1964,7 +1964,7 @@ button.discussion-quote:focus-visible {
 
 /* A new thread's card at the top of Comments (#7026): the quoted selection under an accent rule,
    and the field on the field surface with the radius. */
-.discussion-annotation .annotation-quote {
+:is(.discussion-annotation, .guest-thread) .annotation-quote {
   display: -webkit-box;
   overflow: hidden;
   margin: var(--conversation-gap) var(--conversation-inset);
@@ -1978,7 +1978,7 @@ button.discussion-quote:focus-visible {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
-.discussion-annotation .annotation-quote q {
+:is(.discussion-annotation, .guest-thread) .annotation-quote q {
   quotes: none;
 }
 .comment-thread[data-layout='discussion'] .conversation-composer {
@@ -2743,6 +2743,13 @@ p.question-history,
 .guest-confirm {
   margin-top: 12px;
   font: 13px/1.5 var(--tmt-ui-font-body);
+}
+.management-dialog-body .guest-confirm button[data-variant='destructive'] {
+  color: var(--tmt-ui-color-blocked);
+  border-color: var(--tmt-ui-color-blocked);
+}
+.management-dialog-body .guest-confirm button[data-variant='destructive']:not(:disabled):hover {
+  background: var(--tmt-ui-surface-blocked-soft);
 }
 .guest-share .bearer {
   margin-top: 12px;

@@ -239,6 +239,68 @@ func TestAGuestsCommentReachesThePage(t *testing.T) {
 	}
 }
 
+func TestAGuestSeesTheCommentsOfTheCurrentBlocks(t *testing.T) {
+	f := hubFixture(t)
+	owner := f.openTab(t, f.dial(t, 4, pageStoreProtocol), id(4))
+	owner.next("page-ready")
+	owner.join(id(80), true)
+	g := f.guestTab(t)
+	g.join()
+	type comments struct {
+		Writer  string
+		Threads []struct {
+			Writer, Id string
+			Anchor     page.BlockAnchor
+			Comments   []page.Comment
+		}
+	}
+	// Each one is read into a new value: decoding over the last keeps its quote.
+	next := func(g *guestTab) (told comments) {
+		t.Helper()
+		g.next("threads", &told)
+		return told
+	}
+	next(g)
+	if answer := g.comment(90, page.GuestComment{Block: id(typedBlock), Quote: &page.Quote{Exact: "Start."}, Body: "Look"}); answer["code"] != nil {
+		t.Fatal(answer)
+	}
+	told := next(g)
+	if len(told.Threads) != 1 || told.Threads[0].Anchor.Quote == nil {
+		t.Fatalf("%+v", told)
+	}
+	thread := page.Reference{Writer: told.Writer, Id: told.Threads[0].Id}
+	step := func(op object) {
+		t.Helper()
+		owner.send(colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op}}}})
+		owner.changed()
+	}
+	step(object{"op": "delete", "id": id(typedBlock)})
+	told = next(g)
+	if len(told.Threads) != 0 {
+		t.Fatalf("%+v", told)
+	}
+	for n, c := range []page.GuestComment{
+		{Thread: &thread, Body: "x"}, {Block: id(typedBlock), Body: "x"},
+		{Message: id(90), Revision: "1", Body: "x"}, {Message: id(90), Revision: "1", Delete: true},
+	} {
+		if answer := g.comment(91+n, c); answer["code"] != "COLAB_INVALID" {
+			t.Errorf("%d: %v", n, answer)
+		}
+	}
+	step(object{"op": "restore", "id": id(typedBlock)})
+	told = next(g)
+	if len(told.Threads) != 1 || told.Threads[0].Anchor.Quote == nil {
+		t.Fatalf("%+v", told)
+	}
+	step(object{"op": "text", "id": id(typedBlock), "base": "Start.", "set": "Other words."})
+	late := f.guestTab(t)
+	late.join()
+	told = next(late)
+	if len(told.Threads) != 1 || told.Threads[0].Anchor.Quote != nil || told.Threads[0].Comments[0].Body != "Look" {
+		t.Fatalf("%+v", told)
+	}
+}
+
 func TestAGuestAsksForNothingElse(t *testing.T) {
 	f := hubFixture(t)
 	f.otherPage(t, 9)
@@ -318,6 +380,49 @@ func TestAGuestIsToldWhetherTheyStillHaveAccess(t *testing.T) {
 	}
 	if code := ask(typedFixture(t), d); code != 403 {
 		t.Error("a space without guests:", code)
+	}
+}
+
+// The app ends a guest's page for good on a 403, so a hub that is only
+// starting, or cannot read its grants now, must not send one.
+func TestAHubThatIsNotReadyDoesNotEndAGuestsPage(t *testing.T) {
+	f := hubFixture(t)
+	f.guestTab(t).join()
+	ask := func(f *fixture) int {
+		r := httptest.NewRequest("GET", guestPath, nil)
+		r.Header = contextHeader(t, memberContext(guestMember, guestPhone))
+		w := httptest.NewRecorder()
+		f.ServeHTTP(w, r)
+		return w.Code
+	}
+	f.Stop()
+	must(t, <-f.done)
+	next := serveAt(t, f.root, f.exe, "")
+	if code := ask(next); code != 503 {
+		t.Fatal("while it starts:", code)
+	}
+	must(t, next.StartHub(t.Context()))
+	if code := ask(next); code != 204 {
+		t.Fatal("after it started:", code)
+	}
+	r := httptest.NewRequest("GET", guestPath, nil)
+	r.Header = contextHeader(t, memberContext(guestMember, guestPhone))
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+	w := httptest.NewRecorder()
+	next.ServeHTTP(w, r.WithContext(over))
+	if w.Code != 503 {
+		t.Fatal("a read that failed:", w.Code)
+	}
+}
+
+func TestAHubKeepsItsPageStore(t *testing.T) {
+	f := hubFixture(t)
+	if _, err := f.prepareMove(t.Context(), f.root, f.exe, "", "off", nil); err == nil || !strings.Contains(err.Error(), "this space is a hub") {
+		t.Fatal(err)
+	}
+	if hub, err := f.owner.Store.Hub(t.Context()); err != nil || !hub {
+		t.Fatal(hub, err)
 	}
 }
 
@@ -477,6 +582,9 @@ func TestARestoredHubIsClosedToGuests(t *testing.T) {
 	must(t, os.Mkdir(empty+".keys", 0o700))
 	must(t, os.WriteFile(filepath.Join(empty+".keys", filepath.Base(report.KeyFile)), key, 0o600))
 	restored := serveAt(t, empty, f.exe, "")
+	if hub, err := restored.owner.Store.Hub(t.Context()); err != nil || hub {
+		t.Fatal("the copy is still a hub", err)
+	}
 	must(t, restored.allowGuests(t.Context()))
 	if _, code := restored.dialGuest(t, memberContext(guestMember, guestPhone)); code != 403 {
 		t.Fatal(code)

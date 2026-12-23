@@ -354,6 +354,8 @@ function placeIconActionTooltip(anchor, tooltip, side) {
 	observer.observe(anchor);
 	observer.observe(tooltip);
 	if (scope) observer.observe(scope);
+	const dialog = anchor.closest("dialog");
+	if (dialog) observer.observe(dialog);
 	view.addEventListener("resize", place);
 	view.addEventListener("scroll", place, true);
 	viewport?.addEventListener("resize", place);

@@ -110,6 +110,9 @@ export interface OrderResult {
 }
 
 export interface ManagementPort {
+  /** Set where only making, archiving and sharing with one guest is allowed: a browser on another
+   * machine that the owner lets manage a hub. */
+  readonly pagesOnly?: true;
   readonly storage?: StoragePort;
   /** One person on one page (#8764); absent on a space that takes no guests. */
   readonly guests?: GuestPort;
@@ -135,6 +138,11 @@ export interface ManagementPort {
   /** The agents this machine's Remote lists, for a new page's creator; absent without Remote. */
   agents?(): Promise<{ id: string; name: string }[]>;
 }
+/** Who makes, archives and shares a page here. */
+export const pageManagement = (transport: {
+  management?: ManagementPort;
+  hubPages?: ManagementPort;
+}) => transport.management ?? transport.hubPages;
 /** A browser's new page: the template and nothing it brings. `operationId` names the page. */
 export class ParentNotAttached extends Error {
   constructor(readonly pageId: string) {

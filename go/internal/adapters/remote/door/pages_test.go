@@ -140,3 +140,23 @@ func TestMountLookupAndPublicOfferLifetime(t *testing.T) {
 	service.Cancel(o.ID)
 	exchange(t, d, offer, 404)
 }
+
+// The words for someone who was sent a link replace every word about pairing,
+// and the script that the policy names stays as it is.
+func TestTheJoinPageOfAHubSpeaksToAGuest(t *testing.T) {
+	plain, hub := joinDocument(false), joinDocument(true)
+	for _, body := range []string{plain, hub} {
+		if !strings.Contains(body, bootstrap) || strings.Contains(body, "/sdk/shell.js") {
+			t.Fatal("the bootstrap changed, or the page loads an app")
+		}
+	}
+	if strings.Contains(plain, "data-tmt-hub") || !strings.Contains(hub, `data-tmt-hub="true"`) {
+		t.Fatal("only a hub's page goes on to Colab")
+	}
+	_, words, _ := strings.Cut(hub, "</script>")
+	for _, word := range []string{"Pair ", ">Pair<", "Pairing", "tmt remote"} {
+		if strings.Contains(words, word) {
+			t.Errorf("the join page still says %q", word)
+		}
+	}
+}

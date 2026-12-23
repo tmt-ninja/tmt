@@ -572,3 +572,55 @@ func TestGoingBackToTheReleasedBuildAndForward(t *testing.T) {
 	same(crashed, after)
 	stop()
 }
+
+// A hub's own folder is not for a Colab that knows no guests (#8764): it would
+// serve the pages without their grants. It refuses and changes nothing.
+func TestAReleaseWithoutGuestsLeavesAHubsFolderAlone(t *testing.T) {
+	program := releasedBinary(t)
+	command := func(root string, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(t.Context(), program, args...)
+		cmd.Env = releasedEnvironment(t, root)
+		return clitest.CombinedOutput(cmd)
+	}
+	if out, err := command(t.TempDir(), "serve", "--foreground", "--json", "--hub"); err == nil || strings.Contains(string(out), "cannot serve a hub yet") {
+		t.Skip("the released build knows guests")
+	}
+	f := hubFixture(t)
+	f.halt(t)
+	folder := func() map[string]string {
+		files := map[string]string{}
+		must(t, filepath.WalkDir(f.root, func(path string, entry os.DirEntry, err error) error {
+			if err != nil || !entry.Type().IsRegular() {
+				return err
+			}
+			body, err := os.ReadFile(path)
+			files[path] = string(body)
+			return err
+		}))
+		return files
+	}
+	before := folder()
+	for _, args := range [][]string{{"serve", "--foreground", "--json"}, {"ls", "--json"}, {"settings", "page-store", "off", "--json"}, {"backup", "create", filepath.Join(t.TempDir(), "copy"), "--json"}} {
+		out, err := command(f.root, args...)
+		if err == nil {
+			t.Errorf("%v succeeded: %s", args, out)
+		}
+		if args[0] == "serve" && !strings.Contains(string(out), "newer") {
+			t.Errorf("the refusal does not say why: %s", out)
+		}
+	}
+	after := folder()
+	for path := range maps.Keys(after) {
+		if before[path] != after[path] {
+			t.Errorf("%s changed", path)
+		}
+	}
+	for path := range maps.Keys(before) {
+		if _, kept := after[path]; !kept {
+			t.Errorf("%s is gone", path)
+		}
+	}
+	// This build still has everything.
+	next := serveAt(t, f.root, f.exe, "")
+	must(t, next.allowGuests(t.Context()))
+}

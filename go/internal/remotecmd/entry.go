@@ -18,7 +18,8 @@ import (
 // listener, origin, window, sessions and routes, so a grant or a cookie of one
 // entry means nothing on the other. It has no Core operations and no owner
 // reads. Colab is mounted only in a build with networkColab, behind a proxy,
-// and only for the owner's confirmed browser.
+// for the owner's confirmed browser and, on a hub, for the people that the
+// owner invited.
 type networkEntry struct {
 	door     *door.Door
 	routes   *door.Routes
@@ -29,7 +30,7 @@ type networkEntry struct {
 	wait     func() error
 }
 
-func openNetworkEntry(admission door.Admission, binding door.NetworkBinding, root string, store *remotestore.Store, machine remotestore.Machine, key remotestore.MachineKey, inputLimit int) (*networkEntry, error) {
+func openNetworkEntry(admission door.Admission, binding door.NetworkBinding, hub bool, root string, store *remotestore.Store, machine remotestore.Machine, key remotestore.MachineKey, inputLimit int) (*networkEntry, error) {
 	listener, err := admission.Network(binding)
 	if err != nil {
 		return nil, err
@@ -45,7 +46,7 @@ func openNetworkEntry(admission door.Admission, binding door.NetworkBinding, roo
 		Key: key, Store: store, Idle: session.Idle,
 		SessionLimit: func() *int { return remotestore.ReadSettingsOrDefault(root).SessionsPerDevice() },
 	})
-	invites := &pairing.Invites{Store: store, Machine: machine.ID, Window: window, Origin: origin, Prefix: prefix, Key: key.Public(), EndDevice: sessions.EndDevice}
+	invites := &pairing.Invites{Store: store, Machine: machine.ID, Window: window, Origin: origin, Prefix: prefix, Key: key.Public(), EndDevice: sessions.EndDevice, Hub: hub}
 	routes.WithSessions(sessions).WithInvites(invites)
 	if binding.TLS == "direct" {
 		routes.WithPeerLimit()

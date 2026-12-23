@@ -805,12 +805,34 @@ Chat message records without asking an agent, and no Remote state shows.
 Creating, sharing, archiving and deleting pages, sub-pages, storage, templates, projects, settings, and which agent a
 page or question belongs to stay with a browser of this machine.
 
+### A hub (#8764)
+
+A hub is a serve that a network reaches: its Remote has a [network entry](../../../contracts/remote-channel-v1.md#transport-binding-network-https), and people
+whom the owner invited get through it to Colab. `tmt colab serve --hub`, or `TMT_COLAB_HUB=1`, starts one, with the options of the
+network entry in Remote's own variables. **A released build refuses `--hub`** until the security review has passed; the
+`networkcolab` build tag is for tests and that review. The commands' help names none of it until then.
+
+- The serve turns the page store on and marks the space **before** it starts Remote with `--hub`. It ends if Remote does not run as a hub,
+  also when Remote is off. A Remote that already runs without `--hub` has to be stopped first.
+- **The mark** is in `space.db`: its schema number plus 1000. A version of Colab that knows no guests refuses such a space as saved by
+  a newer version and changes nothing in it. Backups and other copies that tmt makes carry neither the mark nor grants. The page store
+  of a hub cannot be turned off.
+- **The manage right.** The owner's browser on another machine reads, edits and comments, as above. A device that the owner also
+  gave the right, with `tmt remote members manage <device-id> on` at the machine's terminal, comes with `manages: true`. On a hub it may
+  then use `api/management` for this closed list, and `GET api/templates`:
+  `page.new` without an owner or a creator, `page.archive`, `page.unarchive`, `guest.read`, `guest.invite` and `guest.remove`.
+- Everything else is 403, also an operation that Colab does not know: deleting a page, links, retention, templates, projects,
+  storage, and everything about agents. The right makes no local owner of the device.
+- `GET api/session` tells a browser on another machine what it manages, as `manages`: `none` or `pages`. The app offers no more
+  than that: it has no picker for the agent that a question asks, and a copied question has no agent of its own. For a browser of
+  this machine the field is absent.
+
 ### Single-user container
 
 The [image](../Dockerfile) runs the foreground Colab serve as UID/GID 10001 with the embedded
 app, Core CLI and Remote. One serve owns the volume under the existing serve lock. Storage and
 recovery use the local SQLite store and signed history. The transport stays on the owner socket
-and Remote's container-local loopback. There is no published port, external network binding,
+and Remote's container-local loopback. Unless it runs as a hub, there is no published port, external network binding,
 TLS or new user authentication (#8232). Use `docker exec` for owner operations. Anyone with
 control of the Docker daemon has owner access. This deployment requires a trusted host.
 
@@ -838,6 +860,24 @@ backups. Mount the whole volume, including `data/colab/owner.key`, `space.db` wi
 [Those files belong together](#what-is-on-the-disk).
 To replace the container, run `docker stop -t 90 colab` and `docker rm colab`, then repeat
 the run command with the same named volume. A fresh volume creates a different space.
+
+**As a hub** the same image takes the key of its pages from outside the volume and publishes one port for an HTTPS proxy on the
+same host, such as `tailscale serve`. `PROXY` is the address from which the container sees that proxy, here the gateway of
+its Docker network. `page.key` holds 32 random bytes; make it once, and keep it apart from backups of the volume.
+
+```sh
+docker run -d --name hub --network hub --restart unless-stopped --publish 127.0.0.1:8443:8443 \
+  --mount type=volume,source=hub-state,target=/var/lib/tmt \
+  --mount type=volume,source=hub-key,target=/run/tmt-key,readonly \
+  --env TMT_COLAB_HUB=1 --env TMT_COLAB_KEY_FILE=/run/tmt-key/page.key \
+  --env TMT_REMOTE_LISTEN=0.0.0.0:8443 --env TMT_REMOTE_PUBLIC_ORIGIN=https://<name> \
+  --env TMT_REMOTE_TLS=proxy --env TMT_REMOTE_PROXY_PEERS=PROXY/32 tmt-colab:local
+docker exec hub tmt remote members invite <you> --role owner --confirm
+docker exec hub tmt remote members confirm <invite-id> <four words>
+docker exec hub tmt remote members manage <invite-id> on
+```
+
+The hosted `hub-container.spec.ts` runs it so, with two browsers behind the proxy.
 
 After a crash, startup reopens the store. On access, the page owner verifies signed history
 and can rebuild a missing decoded view with the isolated child. The [Linux CI check](../scripts/container-recovery.mjs)
@@ -2243,8 +2283,8 @@ deleted block, and where only they can tell a limit, an earlier topic code or th
 
 #### A guest (#8764)
 
-**Not reachable yet.** No command and no setting makes a serve a hub, so nobody can be invited and every
-request below is refused. This is what the serve does once it is one.
+**Not in a released build yet.** `tmt colab serve --hub` makes a serve [a hub](#a-hub-8764), and a released build refuses it until the
+security review. On any other serve nobody can be invited and every request below is refused.
 
 A hub shares **one page of blocks with one person**, who reads, comments on and edits it in their own
 browser. They hold no key of the page: the serve sends them its content, and signs for them.
@@ -2255,7 +2295,8 @@ space. A removed one never comes back; who is invited again is another member. A
 any other copy that tmt makes have no grants, so a restored hub is closed to guests. A plain copy of the data folder,
 such as a snapshot of its volume, keeps them.
 
-**What the owner does** are management requests with no revision, signed by the owner's device:
+**What the owner does** are management requests with no revision, signed by the owner's device: a browser of this
+machine, or on a hub one with [the manage right](#a-hub-8764). For the latter, Remote records which device invited the person.
 
 | Operation      | Payload      | What it does                                                                                         |
 | -------------- | ------------ | ---------------------------------------------------------------------------------------------------- |
@@ -2279,6 +2320,8 @@ Remote confirms it or does not know the member; until then `cleaning` is true.
 - `GET api/guest/files/<attachment ID>`: the bytes of a file that a block on the page shows. A file of a comment, of Chat,
   of another page, or one that is listed and not shown, is refused like one that does not exist.
 
+A 403 is final: the guest's view ends on it. A serve that is still starting, or cannot read its store at the moment, answers 503.
+
 The app itself is not in this list. Any person of the network gets its files, which are the same for everyone, and
 `index.html` with `<meta name="tmt-colab-guest">`, by which it opens as the guest's view and tells who was removed so.
 
@@ -2293,7 +2336,7 @@ revision. The grant is checked at the start, with each message, and in the trans
 | `page-change`  | Guest | One `change`                                                                                                                                                                                                   |
 | `page-changed` | Serve | One stored change                                                                                                                                                                                              |
 | `page-refused` | Serve | As for a tab                                                                                                                                                                                                   |
-| `threads`      | Serve | `{page, writer, threads, replies}`: the page's ID, all comments on the page's blocks, in the form of `conversations.json`, and what agents answered in them, each time they change. `writer` signs the guest's |
+| `threads`      | Serve | `{page, writer, threads, replies}`: the page's ID, the comments of the page's current blocks, in the form of `conversations.json`, and what agents answered in them, each time they change. `writer` signs the guest's |
 | `comment`      | Guest | `operation` and `comment`                                                                                                                                                                                      |
 | `commented`    | Serve | The `operation`, and `code` if it was refused                                                                                                                                                                  |
 
@@ -2307,15 +2350,19 @@ message, or a field that is not listed, ends the connection.
   set, change or remove `topic` or `assignee`, nor delete a block that has one. They add no reference to a file that the page does not show. They
   restore what they deleted, and nothing that others did. What is refused has the code `COLAB_GUEST`.
 - **A comment** is `{block[, quote], body}` for a new thread, `{thread:{writer,id}, body}` for a reply, `{message, revision, body}` for
-  an edit and `{message, revision, delete:true}` to delete, the last two only for the guest's own. The serve makes
+  an edit and `{message, revision, delete:true}` to delete, the last two only for the guest's own. All of them need the block on the page. The serve makes
   the record, so it has no file, question, status or request in it. The same `operation` again stores nothing more.
 - **Whose words:** each guest has a writer of their own, whose key comes from the owner's seed and the member's ID. The hub
   certifies it, and marks it: its `chains` entry has `guest:true`, and no part of Colab takes it for an owner device. So
   nothing in it answers a question or a review, resolves a thread or locks a block. The page, the export, `tmt colab threads
 --json` and what an agent is sent name the person as a guest. Their comments start no message to an agent.
+- **A quote** goes with its comment while its words are in the block. After that the comment goes without it.
 - **Not sent:** Chat and its files, what an agent was asked, what a deleted comment said, files of comments, who was told of a resolved thread, [what left the page](#the-trash), and
   the [frames of agents' locks](#frames-on-a-page-of-blocks-8722). So a guest does not see that an agent works on a block. As for
   any person, no lock holds back their edit.
+- **By design:** a guest has one device on a hub. The link that replaces it can be given to someone else, who then takes the guest's
+  place, and the earlier device is out. Removing the guest ends whichever device it is. And what a guest edits in the text of a
+  block carries no mark of the guest in the text that an agent reads.
 
 #### Sealing and the key
 

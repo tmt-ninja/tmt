@@ -283,6 +283,13 @@ func (r *Routes) networkRequest(ctx context.Context, origin *string, msg remotep
 		if json.Unmarshal(msg.Input, &in, json.RejectUnknownMembers(true)) != nil {
 			return nil, "", session.ErrClosed
 		}
+		if r.invites.Hub {
+			// On a hub nobody brings an agent or another device over the
+			// network. A device may only replace its own key.
+			if !in.Self || !in.Rotate {
+				return nil, "", session.ErrClosed
+			}
+		}
 		_, err = p.WithStore(ctx, func(_ *remotestore.Store) error {
 			var issueErr error
 			answer, issueErr = r.invites.Issue(ctx, &p.Grant, in)

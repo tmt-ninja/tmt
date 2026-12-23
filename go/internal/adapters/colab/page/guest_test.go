@@ -97,13 +97,62 @@ func TestAnAnswerInAGuestsStreamDoesNotCount(t *testing.T) {
 	}
 }
 
+func withBlocks(ids ...int) Object {
+	blocks := Object{}
+	for _, n := range ids {
+		blocks[id(n)] = Object{"type": "paragraph", "parent": "root"}
+	}
+	return blocks
+}
+
+func TestAGuestSeesTheCommentsOfTheCurrentBlocks(t *testing.T) {
+	on := func(n, block int, quote *Quote) Thread {
+		return Thread{Writer: id(4), Id: id(n), Anchor: BlockAnchor{id(block), quote}, Comments: []Comment{{Writer: id(4), Id: id(n + 100), Body: "Look"}}}
+	}
+	blocks := Object{
+		id(51): Object{"type": "paragraph", "parent": "root", "text": Object{"s": "One  two\nthree"}},
+		id(52): Object{"type": "paragraph", "parent": "root", "text": Object{"s": "Gone"}, "deleted": json.Number("5")},
+		id(53): Object{"type": "paragraph", "parent": id(52), "text": Object{"s": "Under it"}},
+		id(54): Object{"type": "table", "parent": "root"},
+		id(55): Object{"type": "row", "parent": id(54), "cells": Object{"c": Object{"s": "A cell"}}},
+		id(56): Object{"type": "row", "parent": id(54), "cells": Object{"c": Object{"s": "Old cell"}}, "deleted": json.Number("5")},
+	}
+	c := Conversations{Threads: []Thread{
+		on(1, 51, &Quote{Exact: "two three"}), on(2, 51, &Quote{Exact: "four"}), on(3, 51, &Quote{Exact: "two", Prefix: "Zero "}),
+		on(4, 52, &Quote{Exact: "Gone"}), on(5, 53, nil), on(6, 57, nil),
+		on(7, 54, &Quote{Exact: "A cell"}), on(8, 54, &Quote{Exact: "Old cell"}),
+	}}
+	for _, thread := range c.Threads {
+		c.Asks = append(c.Asks, Ask{Writer: id(4), OperationID: thread.Id, Thread: thread.Id, MessageIDs: []string{thread.Comments[0].Id}, Reply: &Reply{Body: "Done"}})
+	}
+	got := c.forGuest(blocks)
+	quotes := map[string]bool{id(1): true, id(2): false, id(3): false, id(7): true, id(8): false}
+	if len(got.Threads) != len(quotes) || len(got.Replies) != len(quotes) {
+		t.Fatalf("%+v", got)
+	}
+	for _, thread := range got.Threads {
+		want, there := quotes[thread.Id]
+		if has := thread.Anchor.(BlockAnchor).Quote != nil; !there || has != want || thread.Comments[0].Body != "Look" {
+			t.Errorf("%+v", thread)
+		}
+	}
+	for _, thread := range c.Threads {
+		if _, own := got.own(id(4), thread.Comments[0].Id); (own != nil) != (thread.Id != id(4) && thread.Id != id(5) && thread.Id != id(6)) {
+			t.Errorf("own comment in %s", thread.Id)
+		}
+	}
+	if c.Threads[1].Anchor.(BlockAnchor).Quote == nil {
+		t.Fatal("the owner's view changed")
+	}
+}
+
 func TestAGuestSeesThePagesCommentsAndNotChat(t *testing.T) {
 	onBlock := Thread{Writer: id(4), Id: id(6), Anchor: BlockAnchor{Block: id(51)}, Status: Object{"actor": "agent"}, Notifications: []Object{{}},
 		Comments: []Comment{{Writer: id(4), Id: id(7), Body: "Look", Attachments: []CommentAttachment{{Id: id(60), Name: "plan.pdf"}}}, {Writer: id(4), Id: id(8), Body: "Taken back", Deleted: true}}}
 	chat := Thread{Writer: id(4), Id: id(4), Comments: []Comment{{Body: "Private"}}}
 	deleted := onBlock
 	deleted.Id, deleted.Deleted = id(9), true
-	got := Conversations{Threads: []Thread{onBlock, chat, deleted}}.GuestThreads()
+	got := Conversations{Threads: []Thread{onBlock, chat, deleted}}.forGuest(withBlocks(51)).Threads
 	raw, err := json.Marshal(got)
 	check(t, err)
 	if len(got) != 1 || strings.Contains(string(raw), "Private") || strings.Contains(string(raw), "Taken back") || strings.Contains(string(raw), "plan.pdf") || strings.Contains(string(raw), "agent") {
@@ -128,7 +177,7 @@ func TestAGuestSeesWhatAgentsAnsweredInTheComments(t *testing.T) {
 		Asks: []Ask{ask(20, 6, &Reply{RequestID: "request-id", AgentID: "agent-id", Body: "Done"}), ask(21, 6, nil),
 			ask(22, 8, &Reply{Body: "In Chat"}), ask(23, 9, &Reply{Body: "Deleted"}), unsaid},
 	}
-	raw, err := json.Marshal(c.GuestReplies())
+	raw, err := json.Marshal(c.forGuest(withBlocks(51)).Replies)
 	check(t, err)
 	want := fmt.Sprintf(`[{"writer":%q,"id":%q,"thread":%q,"messageIds":[%q],"agentName":"helper","at":"5","body":"Done"}]`, id(4), id(20), id(6), id(7))
 	if string(raw) != want {

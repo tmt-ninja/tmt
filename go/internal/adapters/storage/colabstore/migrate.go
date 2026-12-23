@@ -29,6 +29,10 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 		// No writes: do not require an exclusive lock just to close this check.
 		return tx.Rollback()
 	}
+	_, hub, err := formatNumber(ctx, tx)
+	if err != nil {
+		return err
+	}
 	if start != 0 {
 		if err := snapshotBeforeMigration(ctx, path, start); err != nil {
 			return err
@@ -49,7 +53,7 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", version)); err != nil {
+		if err := setFormat(ctx, tx, uint32(version), hub); err != nil {
 			return err
 		}
 	}

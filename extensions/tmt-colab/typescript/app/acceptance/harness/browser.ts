@@ -41,6 +41,8 @@ export async function startDoor(
     'serve',
     '--json',
     '--no-open',
+    // One serve is a hub in both programs or in neither (#8764).
+    ...(network.includes('--hub') ? ['--hub'] : []),
   ]);
   const ready = await colab.event((value) => value.state === 'mounted');
   if (ready.socket !== path.join(world.dataRoot, 'colab', 'door.sock'))

@@ -65,6 +65,24 @@ func (s *Server) dispatch(ctx context.Context, d document) (any, error) {
 			return nil, err
 		}
 		return row{"confirmed": true}, nil
+	case "network.manage":
+		manages := string(d["manages"])
+		if cfg.Invites == nil || !d.only("op", "clientId", "manages") || !remoteprotocol.ValidRemoteID(d.text("clientId")) || manages != "true" && manages != "false" {
+			return nil, invalid()
+		}
+		if err := cfg.Invites.Manage(ctx, d.text("clientId"), manages == "true"); err != nil {
+			return nil, err
+		}
+		return row{"clientId": d.text("clientId"), "manages": manages == "true"}, nil
+	case "network.guests":
+		if cfg.Invites == nil || !d.only("op") {
+			return nil, invalid()
+		}
+		guests, err := cfg.Invites.Store.NetworkGuests(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return row{"guests": guests}, nil
 	case "stop":
 		if d.only("op") {
 			cfg.Stop.Store(true)
@@ -105,6 +123,9 @@ func (s *Server) dispatch(ctx context.Context, d document) (any, error) {
 			// loopback entry only.
 			if cfg.Invites != nil {
 				v["origins"] = []string{cfg.Origin, cfg.Invites.Origin}
+				if cfg.Invites.Hub {
+					v["hub"] = true
+				}
 			}
 			return v, nil
 		case d.only("op", "machine") && string(d["machine"]) == "true":

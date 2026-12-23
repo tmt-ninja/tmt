@@ -62,6 +62,21 @@ func (s *shell) refresh(name string, e *cached, id os.FileInfo) {
 	e.running = nil
 }
 func (s *shell) snapshot(parent context.Context) []module {
+	valid := s.valid(parent)
+	if valid == nil {
+		return []module{}
+	}
+	return compose(s.origin, s.base, valid)
+}
+
+// hub reports whether the extension that is there now takes other people.
+func (s *shell) hub(ctx context.Context, name string) bool {
+	d := s.valid(ctx)[name]
+	return d != nil && d.Hub
+}
+
+// valid is what each extension last said of itself, or nil after the end.
+func (s *shell) valid(parent context.Context) map[string]*declaration {
 	ctx, cancel := context.WithTimeout(parent, 300*time.Millisecond)
 	defer cancel()
 	s.mu.Lock()
@@ -97,7 +112,7 @@ func (s *shell) snapshot(parent context.Context) []module {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ctx.Err() != nil {
-		return []module{}
+		return nil
 	}
 	valid := map[string]*declaration{}
 	for name, e := range s.entries {
@@ -105,7 +120,7 @@ func (s *shell) snapshot(parent context.Context) []module {
 			valid[name] = e.good
 		}
 	}
-	return compose(s.origin, s.base, valid)
+	return valid
 }
 func compose(origin, base string, valid map[string]*declaration) []module {
 	remote := origin + "/remote/"

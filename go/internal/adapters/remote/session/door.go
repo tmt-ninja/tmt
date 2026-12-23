@@ -892,7 +892,7 @@ func (s *Sessions) mountedContext(ctx context.Context, cookie, requested *string
 		if err != nil {
 			return Admitted{}, false
 		}
-		d.MemberID, d.MemberRole, d.MemberKind, d.Confirmed = member.ID, member.Role, member.Kind, member.Confirmed
+		d.MemberID, d.MemberRole, d.MemberKind, d.Confirmed, d.Manages = member.ID, member.Role, member.Kind, member.Confirmed, member.Manages
 	}
 	return admitted, true
 }

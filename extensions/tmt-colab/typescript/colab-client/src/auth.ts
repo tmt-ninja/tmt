@@ -31,7 +31,7 @@ export function operation(value: string): void {
  * requests name them (`page.pin` pins or unpins the page it names, #4356). `page.new` (#5076) is
  * the owner device's new top-level page from a template, made at the owner's own head, and
  * `template.default` (#5077) sets the serving machine's default template; neither names a revision
- * nor is ever a statement. */
+ * nor is ever a statement. The `guest.*` requests (#8764) name the page that is shared. */
 const UNREVISIONED_OPERATIONS = [
   'page.projects',
   'project.manage',
@@ -39,6 +39,9 @@ const UNREVISIONED_OPERATIONS = [
   'page.kind',
   'page.new',
   'template.default',
+  'guest.read',
+  'guest.invite',
+  'guest.remove',
 ];
 /** The page a space-level request names: the frame binds one page and a project change, a new page
  * or the default template has none. Only those requests may name it. */

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -31,7 +32,8 @@ func (o *Owner) PrepareGuestComment(ctx context.Context, v *View, w Writer, name
 	if !v.snapshot.Guests[w.ID] {
 		return nil, colabstore.ErrDenied
 	}
-	all := v.Conversations()
+	all, blocks := v.Conversations(), object(v.Content["blocks"])
+	seen := all.forGuest(blocks)
 	record := func(kind, revision string, more Object) Object {
 		out := Object{"version": json.Number("1"), "kind": kind, "spaceId": all.SpaceID, "pageId": all.PageID, "epoch": all.Epoch,
 			"senderDevice": w.ID, "revision": revision, "deleted": false, "deviceName": name, "at": number(at)}
@@ -52,7 +54,7 @@ func (o *Owner) PrepareGuestComment(ctx context.Context, v *View, w Writer, name
 		if c.Thread != nil || c.Block != "" || c.Quote != nil || c.Delete != (c.Body == "") {
 			return nil, ErrInvalid
 		}
-		thread, own := all.guestOwn(w.ID, c.Message)
+		thread, own := seen.own(w.ID, c.Message)
 		if own == nil {
 			return nil, ErrThreadNotFound
 		}
@@ -68,18 +70,17 @@ func (o *Owner) PrepareGuestComment(ctx context.Context, v *View, w Writer, name
 		if c.Block != "" || c.Quote != nil {
 			return nil, ErrInvalid
 		}
-		i := slices.IndexFunc(all.Threads, func(t Thread) bool { return t.Writer == c.Thread.Writer && t.Id == c.Thread.Id })
-		if i < 0 || !all.Threads[i].forGuests() {
+		i := slices.IndexFunc(seen.Threads, func(t Thread) bool { return t.Writer == c.Thread.Writer && t.Id == c.Thread.Id })
+		if i < 0 {
 			return nil, ErrThreadNotFound
 		}
 		last := uint64(0)
-		for _, m := range all.Threads[i].Comments {
+		for _, m := range seen.Threads[i].Comments {
 			last = max(last, integer(m.Sequence))
 		}
 		add("messages", ids[1], comment(ids[1], "1", *c.Thread, number(last+1)))
 	default:
-		block := object(object(v.Content["blocks"])[c.Block])
-		if block == nil || block["deleted"] != nil {
+		if !currentBlocks(blocks)(c.Block) {
 			return nil, ErrThreadNotFound
 		}
 		at := Object{"block": c.Block}
@@ -97,34 +98,31 @@ func (o *Owner) PrepareGuestComment(ctx context.Context, v *View, w Writer, name
 	return o.PrepareOwn(ctx, v, w, op, records)
 }
 
-// forGuests reports whether a guest sees a thread: those on the page's blocks,
-// never Chat.
-func (t Thread) forGuests() bool {
-	_, onBlock := t.Anchor.(BlockAnchor)
-	return onBlock && !t.Deleted
+// GuestConversations are the page's comments as a guest gets them. What a guest
+// reads, answers and changes is all looked up here.
+type GuestConversations struct {
+	Threads []Thread
+	Replies []GuestReply
 }
 
-func (c Conversations) guestOwn(writer, message string) (Thread, *Comment) {
-	for _, t := range c.Threads {
-		if !t.forGuests() {
-			continue
-		}
-		for i, m := range t.Comments {
-			if m.Writer == writer && m.Id == message && !m.Deleted {
-				return t, &t.Comments[i]
-			}
-		}
-	}
-	return Thread{}, nil
+func (v *View) ForGuest() GuestConversations {
+	return v.Conversations().forGuest(object(v.Content["blocks"]))
 }
 
-// GuestThreads are the page's comments as a guest gets them: no Chat, no
-// attachments, nothing that a deleted one said, and not who was told.
-func (c Conversations) GuestThreads() []Thread {
-	out := []Thread{}
+// forGuest keeps the threads on the page's current blocks: no Chat, no
+// attachments, nothing that a deleted one said, not who was told, and a quote
+// only while its words are in the block.
+func (c Conversations) forGuest(blocks Object) GuestConversations {
+	current := currentBlocks(blocks)
+	threads := []Thread{}
 	for _, t := range c.Threads {
-		if !t.forGuests() {
+		at, onBlock := t.Anchor.(BlockAnchor)
+		if !onBlock || t.Deleted || !current(at.Block) {
 			continue
+		}
+		if at.Quote != nil && !quoted(blocks, at.Block, current, *at.Quote) {
+			at.Quote = nil
+			t.Anchor = at
 		}
 		t.Status, t.Notifications = nil, nil
 		comments := []Comment{}
@@ -136,9 +134,67 @@ func (c Conversations) GuestThreads() []Thread {
 			comments = append(comments, m)
 		}
 		t.Comments = comments
-		out = append(out, t)
+		threads = append(threads, t)
 	}
-	return out
+	return GuestConversations{threads, c.guestReplies(threads)}
+}
+
+// currentBlocks reports whether a block is on the page now: neither it nor one
+// that it is in is deleted.
+func currentBlocks(blocks Object) func(string) bool {
+	hidden := colabschema.HiddenBlocks(blocks)
+	return func(id string) bool {
+		_, off := hidden[id]
+		return object(blocks[id]) != nil && !off
+	}
+}
+
+// quoted reports whether a block, or a row of a table, has the quoted words
+// now, in anything that a guest gets of it. Spaces count as one, as the browser
+// quotes them.
+func quoted(blocks Object, id string, current func(string) bool, q Quote) bool {
+	words := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	want := words(q.Prefix + q.Exact + q.Suffix)
+	var in func(any) bool
+	in = func(value any) bool {
+		switch v := value.(type) {
+		case string:
+			return strings.Contains(words(v), want)
+		case []any:
+			return slices.ContainsFunc(v, in)
+		case map[string]any:
+			for _, each := range v {
+				if in(each) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	has := func(id string) bool {
+		b := object(blocks[id])
+		return in(b["text"]) || in(b["cells"]) || in(b["props"])
+	}
+	if want == "" || has(id) {
+		return want != ""
+	}
+	for row, b := range blocks {
+		if m := object(b); m["type"] == "row" && m["parent"] == id && current(row) && has(row) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g GuestConversations) own(writer, message string) (Thread, *Comment) {
+	for _, t := range g.Threads {
+		for i, m := range t.Comments {
+			if m.Writer == writer && m.Id == message && !m.Deleted {
+				return t, &t.Comments[i]
+			}
+		}
+	}
+	return Thread{}, nil
 }
 
 // GuestReply is what an agent answered in a thread. What it was asked and where
@@ -153,13 +209,13 @@ type GuestReply struct {
 	Body       string   `json:"body"`
 }
 
-// GuestReplies are the agents' answers in the threads that a guest gets, to
+// guestReplies are the agents' answers in the threads that a guest gets, to
 // comments that are still there.
-func (c Conversations) GuestReplies() []GuestReply {
+func (c Conversations) guestReplies(threads []Thread) []GuestReply {
 	live := map[[2]string]bool{}
-	for _, t := range c.Threads {
+	for _, t := range threads {
 		for _, m := range t.Comments {
-			live[[2]string{t.Id, m.Id}] = t.forGuests() && !m.Deleted
+			live[[2]string{t.Id, m.Id}] = !m.Deleted
 		}
 	}
 	out := []GuestReply{}
@@ -183,6 +239,6 @@ func (v *View) GuestWrote(writer, operation string, c GuestComment) bool {
 	if c.Message != "" {
 		return false
 	}
-	_, own := v.Conversations().guestOwn(writer, operation)
+	_, own := v.ForGuest().own(writer, operation)
 	return own != nil && own.Body == c.Body
 }

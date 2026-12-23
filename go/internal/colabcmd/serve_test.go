@@ -18,6 +18,39 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 )
 
+func TestTheHubSwitch(t *testing.T) {
+	for _, row := range []struct {
+		env, args string
+		hub, ok   bool
+	}{{"", "", false, true}, {"", "--hub", true, true}, {"1", "--foreground", true, true}, {"0", "", false, false}, {"true", "", false, false}, {"", "--hub --hub", false, false}} {
+		t.Setenv("TMT_COLAB_HUB", row.env)
+		o, err := parseServe(strings.Fields(row.args))
+		if (err == nil) != row.ok || err == nil && o.hub != row.hub {
+			t.Errorf("%+v: hub %v, %v", row, o.hub, err)
+		}
+	}
+}
+
+// A released build says no before it changes anything: a space with the mark
+// of a hub could not be opened by an earlier version.
+func TestAReleasedServeRefusesToBecomeAHub(t *testing.T) {
+	if networkColab {
+		t.Skip("this build may serve a hub")
+	}
+	root := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &command{root: root, exe: exe}
+	if err := c.serve(t.Context(), serveOptions{hub: true}, nil); err == nil || !strings.Contains(err.Error(), "cannot serve a hub yet") {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+		t.Fatal(entries, err)
+	}
+}
+
 func holdServeLock(t *testing.T, root string) *os.File {
 	t.Helper()
 	lock, err := colabstore.AcquireServeLock(root)

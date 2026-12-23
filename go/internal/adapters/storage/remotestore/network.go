@@ -81,6 +81,9 @@ type InviteRequest struct {
 	Confirm bool   `json:"confirm"`
 	Self    bool   `json:"self"`
 	Rotate  bool   `json:"rotate"`
+	// By is the managing device that asked Colab for the invitation. Only this
+	// machine names it. The invitation ends with that device's right.
+	By string `json:"by,omitzero"`
 }
 
 func networkActor(ctx context.Context, tx *sql.Tx, actor remoteprotocol.Grant, now uint64) (Member, error) {
@@ -146,6 +149,15 @@ func (s *Store) Invite(ctx context.Context, origin string, actor *remoteprotocol
 		}
 		if in.Role != "user" && in.Role != "owner" || in.Role == "owner" && (actor != nil || in.Owner != "") {
 			return out, denied()
+		}
+		if in.By != "" {
+			if actor != nil || in.Role != "user" || in.Owner != "" || in.Self {
+				return out, denied()
+			}
+			if ok, err := managesIn(tx, in.By, origin, now); err != nil || !ok {
+				return out, denied()
+			}
+			creator = in.By
 		}
 		if actor != nil {
 			m, err := networkActor(ctx, tx, *actor, now)
@@ -287,6 +299,15 @@ func (s *Store) ClaimInvite(ctx context.Context, e remoteprotocol.Enrollment, co
 			if err != nil || !ok || !g.LiveAt(now) || g.Origin != e.Origin {
 				return out, denied()
 			}
+			invitedByManager, err := personInvitedIn(tx, e.OfferID)
+			if err != nil {
+				return out, err
+			}
+			if invitedByManager {
+				if ok, err := managesIn(tx, creator, e.Origin, now); err != nil || !ok {
+					return out, denied()
+				}
+			}
 		}
 		var count int
 		if err := tx.QueryRow(`SELECT count(*) FROM member_machines JOIN grants USING(client_id)
@@ -331,13 +352,18 @@ type Principal struct {
 	// Confirmed is true if the local owner compared this device's key with
 	// "tmt remote members confirm" on this machine.
 	Confirmed bool
+	// Manages is the right that the owner gave to this one device here, on top
+	// of Confirmed. It is asked for on every request and stored in no session.
+	Manages bool
 }
 
 func (s *Store) Principal(ctx context.Context, g remoteprotocol.Grant) (p Principal, err error) {
 	err = s.db.QueryRowContext(ctx, `SELECT m.member_id,m.role,n.kind,
- EXISTS(SELECT 1 FROM invites i WHERE i.claimed_id=g.client_id AND i.confirm=1 AND i.approved_key=g.public_key)
+ EXISTS(SELECT 1 FROM invites i WHERE i.claimed_id=g.client_id AND i.confirm=1 AND i.approved_key=g.public_key),
+ EXISTS(SELECT 1 FROM network_managers x WHERE x.client_id=g.client_id AND x.public_key=g.public_key)
  FROM members m JOIN network_members n USING(remote_id,member_id)
  JOIN member_machines mm USING(remote_id,member_id) JOIN grants g USING(client_id)
- WHERE g.client_id=? AND g.revision=? AND g.origin=? AND g.disabled=0 AND m.revoked_at_ms IS NULL`, g.ClientID, g.Revision, g.Origin).Scan(&p.ID, &p.Role, &p.Kind, &p.Confirmed)
+ WHERE g.client_id=? AND g.revision=? AND g.origin=? AND g.disabled=0 AND m.revoked_at_ms IS NULL`, g.ClientID, g.Revision, g.Origin).Scan(&p.ID, &p.Role, &p.Kind, &p.Confirmed, &p.Manages)
+	p.Manages = p.Manages && p.Confirmed && p.Role == "owner" && p.Kind == "person"
 	return
 }

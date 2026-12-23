@@ -52,7 +52,7 @@ func (s *Server) browserManage(ctx context.Context, w http.ResponseWriter, devic
 		if r.Space != s.Space() || r.SenderDevice != device.ID {
 			return nil, colabstore.ErrDenied
 		}
-		signer, err := s.owner.Store.ManagementSigner(ctx, s.owner.Key, device)
+		signer, err := s.managementSigner(ctx, device, r, payload)
 		if err != nil {
 			return nil, colabstore.ErrDenied
 		}
@@ -73,13 +73,13 @@ func (s *Server) browserManage(ctx context.Context, w http.ResponseWriter, devic
 			}
 		} else if r.ExpectedRevision == "" {
 			// New pages and display-only requests replay through their own state.
-			return s.applyManagement(ctx, r, payload)
+			return s.applyManagement(ctx, device, r, payload)
 		}
 		transport := sha256.Sum256(body)
 		if ack, found, err := s.managed.replay(r.OperationID, transport); found || err != nil {
 			return ack, err
 		}
-		ack, err := s.applyManagement(ctx, r, payload)
+		ack, err := s.applyManagement(ctx, device, r, payload)
 		if err == nil {
 			s.managed.record(r.OperationID, transport, ack)
 		}
@@ -92,7 +92,7 @@ func (s *Server) browserManage(ctx context.Context, w http.ResponseWriter, devic
 	s.manageFailed(w, err)
 }
 
-func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementRequest, payload []byte) (any, error) {
+func (s *Server) applyManagement(ctx context.Context, device colabstore.DeviceContext, r colabmodel.ManagementRequest, payload []byte) (any, error) {
 	{
 		// Display-only requests name no revision and change only the owner's list.
 		switch r.Operation {
@@ -105,7 +105,7 @@ func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementReq
 			if r.ExpectedRevision != "" {
 				return nil, colabstore.ErrInvalid
 			}
-			return s.applyGuest(ctx, r.OperationID, r.Operation, r.Page, payload)
+			return s.applyGuest(ctx, device, r.OperationID, r.Operation, r.Page, payload)
 		case "template.default":
 			if r.ExpectedRevision != "" || r.Page != colabmodel.SpaceScopePage {
 				return nil, colabstore.ErrInvalid

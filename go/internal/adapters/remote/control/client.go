@@ -179,6 +179,9 @@ func (c Client) Status(ctx context.Context, p Projection) (map[string]jsontext.V
 			return nil, socketError("invalid live status descriptor")
 		}
 		size--
+		if string(d["hub"]) == "true" {
+			size--
+		}
 	}
 	ok := size == 3
 	if p == Machine {

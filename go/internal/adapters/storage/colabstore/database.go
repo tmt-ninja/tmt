@@ -78,8 +78,8 @@ type rowReader interface {
 }
 
 func checkVersion(ctx context.Context, reader rowReader, path string) (uint32, error) {
-	var version uint32
-	if err := reader.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+	version, _, err := formatNumber(ctx, reader)
+	if err != nil {
 		return 0, err
 	}
 	if version <= SchemaVersion {
@@ -88,7 +88,7 @@ func checkVersion(ctx context.Context, reader rowReader, path string) (uint32, e
 	if version == unwrittenVersion {
 		// In one statement: a serve can write the last page back between two.
 		var pages int
-		err := reader.QueryRowContext(ctx, "SELECT user_version, (SELECT count(*) FROM unwritten_pages) FROM pragma_user_version").Scan(&version, &pages)
+		err := reader.QueryRowContext(ctx, fmt.Sprintf("SELECT user_version%%%d, (SELECT count(*) FROM unwritten_pages) FROM pragma_user_version", hubFormat)).Scan(&version, &pages)
 		if err == nil && version <= SchemaVersion {
 			return version, nil
 		}

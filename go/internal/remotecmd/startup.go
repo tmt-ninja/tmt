@@ -22,9 +22,9 @@ import (
 )
 
 type serveOptions struct {
-	foreground, background, worker, json bool
-	port                                 *uint16
-	network                              door.NetworkBinding
+	foreground, background, worker, json, hub bool
+	port                                      *uint16
+	network                                   door.NetworkBinding
 }
 
 func parseServe(args []string) (serveOptions, error) {
@@ -76,6 +76,8 @@ func parseServe(args []string) (serveOptions, error) {
 			o.background = true
 		case "--worker":
 			o.worker = true
+		case "--hub":
+			o.hub = true
 		case "--json":
 			o.json = true
 		case "--port":
@@ -105,6 +107,12 @@ func parseServe(args []string) (serveOptions, error) {
 	}
 	if *b != (door.NetworkBinding{}) && b.Listen == "" {
 		return o, inputError("Network options require --listen.")
+	}
+	if o.hub && b.TLS != "proxy" {
+		return o, inputError("--hub needs --listen and --tls proxy: an HTTPS proxy, such as tailscale serve, stands in front of a hub.")
+	}
+	if o.hub && !networkColab {
+		return o, remoteprotocol.NewError("REMOTE_HUB_UNAVAILABLE", "This version of tmt cannot serve a hub yet.")
 	}
 	if o.worker && !o.foreground {
 		return o, requiredOption("serve", "--foreground", "--foreground")
@@ -205,7 +213,7 @@ func serve(opts serveOptions, out, stderr *os.File) error {
 	if !launcher {
 		return foreground(opts, out, stderr, &stop, nil)
 	}
-	d, err := launchBinding(opts.port, &stop, opts.network)
+	d, err := launchBinding(opts.port, &stop, opts.network, opts.hub)
 	if err != nil {
 		return err
 	}
@@ -302,12 +310,12 @@ func refusalCode(err error) string {
 }
 
 func launchBackground(port *uint16, stop *atomic.Bool) (descriptor, error) {
-	return launchBinding(port, stop, door.NetworkBinding{})
+	return launchBinding(port, stop, door.NetworkBinding{}, false)
 }
 func bindingFlags(b *door.NetworkBinding) map[string]*string {
 	return map[string]*string{"--listen": &b.Listen, "--public-origin": &b.PublicOrigin, "--tls": &b.TLS, "--tls-cert": &b.Cert, "--tls-key": &b.Key, "--proxy-peers": &b.ProxyPeers}
 }
-func launchBinding(port *uint16, stop *atomic.Bool, b door.NetworkBinding) (descriptor, error) {
+func launchBinding(port *uint16, stop *atomic.Bool, b door.NetworkBinding, hub bool) (descriptor, error) {
 	program, err := os.Executable()
 	if err != nil {
 		return descriptor{}, &handshake.Unconfirmed
@@ -323,6 +331,9 @@ func launchBinding(port *uint16, stop *atomic.Bool, b door.NetworkBinding) (desc
 	}
 	if b.ChangeOrigin {
 		args = append(args, "--change-origin")
+	}
+	if hub {
+		args = append(args, "--hub")
 	}
 	raw, startErr := extserve.Start(extserve.Launch{Program: program, Args: args, Handshake: &handshake}, stop, validateReady)
 	if startErr != nil {

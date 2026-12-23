@@ -28,7 +28,7 @@ func guestRemote(t *testing.T) (core, dir string) {
 	must(t, clitest.LinkScript(core, fmt.Sprintf(`#!/bin/sh
 echo "$*" >> '%[1]s/asked'
 case "$*" in
-"remote members invite Sam --role user --json") echo '{"inviteId":"%[2]s","memberId":"%[3]s","expiresAtMs":%[4]d,"url":"https://hub.example/r/x/join#SECRET"}' ;;
+"remote members invite Sam --role user --json"|"remote members invite Sam --role user --json --by "*) echo '{"inviteId":"%[2]s","memberId":"%[3]s","expiresAtMs":%[4]d,"url":"https://hub.example/r/x/join#SECRET"}' ;;
 "remote members revoke %[3]s --json") [ -e '%[1]s/up' ] || exit 1; echo '{"state":"committed","member":{"memberId":"%[3]s","revokedAtMs":5}}' ;;
 "ls --json") echo '{"identities":[]}' ;;
 *) exit 1 ;;

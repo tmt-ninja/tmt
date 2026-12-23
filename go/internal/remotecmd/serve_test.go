@@ -1,10 +1,12 @@
 package remotecmd
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -17,6 +19,24 @@ func TestRejectServeOptionsBeforeDiscovery(t *testing.T) {
 				t.Fatal("accepted invalid mode")
 			}
 		})
+	}
+}
+
+// A hub is only ever behind an HTTPS proxy, and in no released build yet (#8764).
+func TestAHubNeedsAProxyAndIsNotReleased(t *testing.T) {
+	entry := "--hub --listen 127.0.0.1:8443 --public-origin https://hub.example "
+	for _, words := range []string{"--hub", "--hub --hub", entry + "--tls direct --cert a --key b"} {
+		if _, err := parseServe(strings.Fields(words)); err == nil {
+			t.Errorf("accepted %s", words)
+		}
+	}
+	o, err := parseServe(strings.Fields(entry + "--tls proxy --proxy-peers 127.0.0.1/32"))
+	if networkColab != (err == nil && o.hub) {
+		t.Fatalf("hub = %v, %v", o.hub, err)
+	}
+	var refused *remoteprotocol.Error
+	if !networkColab && (!errors.As(err, &refused) || refused.Code != "REMOTE_HUB_UNAVAILABLE") {
+		t.Fatal(err)
 	}
 }
 

@@ -279,7 +279,11 @@ func (m *Mounts) Describe(ctx context.Context, name string) ([]byte, error) {
 		return nil, os.ErrNotExist
 	}
 	var body jsontext.Value
-	err := m.callback(ctx, "GET", "/.tmt/remote/describe", "tmt-describe: 1\r\ntmt-describe-features: modules, home\r\n", nil, func(r response) error {
+	features := "modules, home"
+	if m.cfg.Guests != nil {
+		features += ", hub"
+	}
+	err := m.callback(ctx, "GET", "/.tmt/remote/describe", "tmt-describe: 1\r\ntmt-describe-features: "+features+"\r\n", nil, func(r response) error {
 		if r.status != 200 || r.header.Get("Content-Type") != "application/json" {
 			return invalid
 		}

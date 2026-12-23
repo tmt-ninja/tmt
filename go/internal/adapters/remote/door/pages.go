@@ -53,6 +53,25 @@ var (
 	}()
 )
 
+// joinDocument is the pairing page of a network entry, which has no app to go
+// to. On a hub it speaks to someone who was sent a link, and leads to Colab.
+func joinDocument(hub bool) string {
+	body := strings.Replace(pairDocument, `<script type="module" src="/sdk/shell.js"></script>`, "", 1)
+	if !hub {
+		return body
+	}
+	return strings.NewReplacer(
+		`data-tmt-page="pair"`, `data-tmt-page="pair" data-tmt-hub="true"`,
+		"Pair this browser · TMT", "Join · TMT",
+		"Remote · Pair a browser", "Join with this browser",
+		">Pair a browser<", ">tmt<",
+		"Browser pairing", "Invitation",
+		"Pair this browser with tmt remote", "Join with this browser",
+		`tmt-ui-action-label">Pair<`, `tmt-ui-action-label">Join<`,
+		"Pairing is unavailable until a pairing link is ready.", "Checking your invitation…",
+	).Replace(body)
+}
+
 const (
 	// PagePolicy runs only the same-origin SDK module and talks only to
 	// this door.

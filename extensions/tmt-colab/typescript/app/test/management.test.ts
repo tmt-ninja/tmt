@@ -737,6 +737,36 @@ it('projectPolicies reads no chain for a space with no page to project', () => {
   expect(projectPolicies([], []).size).toBe(0);
 });
 
+it('asks for a page’s guest in signed requests that name the page', async () => {
+  const { client } = await fixture();
+  const person = { id: crypto.randomUUID(), name: 'Sam', state: 'invited', expiresAt: 5 };
+  const url = 'https://hub.example/r/x/join#code';
+  const asked: [string, unknown][] = [];
+  vi.stubGlobal('fetch', async (_url: URL, init: RequestInit) => {
+    const sent = JSON.parse(String(init.body));
+    const request = c.binary(sent.request, 1024);
+    expect(await c.strictVerify(hex(v.public), c.binary(sent.signature, 64, 64), request)).toBe(
+      true,
+    );
+    const said = c.decodeText(c.binary(sent.payload, 16384));
+    const named = new TextDecoder().decode(request);
+    expect(named).toContain(v.page);
+    const operation = /guest\.[a-z]+/u.exec(named)![0];
+    asked.push([operation, JSON.parse(said)]);
+    const operationId = [...named.matchAll(/[0-9a-f-]{36}/gu)].map(([id]) => id)[1];
+    const guest = { person: operation === 'guest.invite' ? person : null, cleaning: false };
+    return Response.json({ operationId, guest, ...(operation === 'guest.invite' && { url }) });
+  });
+  expect((await client.guests.read(v.page)).person).toBeNull();
+  expect(await client.guests.invite(v.page, 'Sam')).toMatchObject({ url, view: { person } });
+  expect((await client.guests.remove(v.page, person.id)).person).toBeNull();
+  expect(asked).toEqual([
+    ['guest.read', {}],
+    ['guest.invite', { name: 'Sam' }],
+    ['guest.remove', { memberId: person.id }],
+  ]);
+});
+
 it('signs the initial binding and preserves the created ID when only the link fails', async () => {
   const { client } = await fixture();
   const operationId = crypto.randomUUID();

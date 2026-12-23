@@ -1714,6 +1714,10 @@ it('keeps the owner controls while the page catches up, and then takes the new a
     h.release({ source: 'verified', title: 'Page' });
     await h.live.snapshot();
     expect(h.live.canWork()).toBe(false);
+    // Only a browser of another machine is told what it manages, and it chooses no agents.
+    expect(h.live.fixedAgents).toBe(false);
+    h.live.registration = { ...h.live.registration, manages: 'pages' };
+    expect(h.live.fixedAgents).toBe(true);
   } finally {
     h.live.close();
     h.release({ source: 'verified', title: 'Page' });

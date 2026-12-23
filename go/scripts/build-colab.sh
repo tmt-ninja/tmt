@@ -2,7 +2,7 @@
 # Build the shipped Colab executable from the supplied browser output.
 # Separate staging directories keep simultaneous builds and source trees apart.
 # With --unpackaged-page-store-on it builds an executable for browser tests whose page
-# store is on (#8101). Its name and version say so, and no release step may name it.
+# store is on (#8101) and which may serve a hub (#8764). Its name and version say so, and no release step may name it.
 set -eu
 pages=
 if [ "${1:-}" = --unpackaged-page-store-on ]; then
@@ -56,7 +56,9 @@ var files embed.FS
 func init() { app = files }
 
 GO
+tags=nativecompat
 if [ -n "$pages" ]; then
+  tags="$tags,networkcolab"
   version="$version+unpackaged-page-store-on"
   cat > "$stage/pages.go" <<'GO'
 package main
@@ -66,7 +68,7 @@ import "github.com/tmt-ninja/tmt/go/test/colabpages"
 func init() { colabpages.On() }
 GO
 fi
-CGO_ENABLED=0 go build -trimpath -tags nativecompat \
+CGO_ENABLED=0 go build -trimpath -tags "$tags" \
   -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/colabcmd.Version=$version" -o "$out" "$stage"
 if [ -z "${GOOS:-}${GOARCH:-}" ]; then
   reported=$("$out" --version)

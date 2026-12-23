@@ -106,12 +106,19 @@ type DeviceContext struct {
 	GrantRevision                    uint64
 	// Confirmed is a network device whose key the owner compared on this machine.
 	Confirmed bool
+	// Manages is a confirmed device that the owner lets manage the pages of a hub.
+	Manages bool
 }
 
 // RemoteOwner is the owner's browser on another machine, whose key the owner
 // confirmed here. Colab decides the same from the header that it gets.
 func (c DeviceContext) RemoteOwner() bool {
 	return remoteprotocol.NetworkOrigin(c.Origin) && c.MemberID != "" && c.MemberRole == "owner" && c.MemberKind == "person" && c.Kind == "browser" && c.Confirmed
+}
+
+// OtherPerson is the browser of a person whom the owner invited to the network.
+func (c DeviceContext) OtherPerson() bool {
+	return remoteprotocol.NetworkOrigin(c.Origin) && c.MemberID != "" && c.MemberRole == "user" && c.MemberKind == "person" && c.Kind == "browser"
 }
 
 // HeaderValue is compact JSON with every non-ASCII or control character
@@ -129,7 +136,8 @@ func (c DeviceContext) HeaderValue() string {
 		MemberRole    string `json:"memberRole,omitzero"`
 		MemberKind    string `json:"memberKind,omitzero"`
 		Confirmed     bool   `json:"confirmed,omitzero"`
-	}{c.DeviceID, c.Kind, c.Origin, c.Name, remoteprotocol.EncodeBase64URL(c.PublicKey[:]), c.MemberID == "" || c.MemberRole == "owner", c.GrantRevision, c.MemberID, c.MemberRole, c.MemberKind, c.Confirmed})
+		Manages       bool   `json:"manages,omitzero"`
+	}{c.DeviceID, c.Kind, c.Origin, c.Name, remoteprotocol.EncodeBase64URL(c.PublicKey[:]), c.MemberID == "" || c.MemberRole == "owner", c.GrantRevision, c.MemberID, c.MemberRole, c.MemberKind, c.Confirmed, c.Manages})
 	var out strings.Builder
 	for _, char := range string(text) {
 		if char < 0x80 && char >= 0x20 && char != 0x7f {

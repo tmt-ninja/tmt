@@ -71,7 +71,8 @@ to the same endpoint using the existing code proof, device signature and receipt
 proof with the exact HTTPS origin. The invitation normally constitutes approval.
 With `--confirm`, compare the device words and run
 `tmt remote members confirm <invite-id> <four words>` while the request is pending.
-Approval pins that key. Claim, device association and grant issuance are atomic.
+Approval pins that key.
+The device ID is the invite ID. Claim, device association and grant issuance are atomic.
 The invite is single use. Neither a session nor an operation accepts the code
 as a credential.
 
@@ -111,6 +112,23 @@ browser proof and the security review of #8762:
 - The mount needs `--tls proxy`. With `--tls direct`, which has no WebSocket upgrade, Colab stays closed as in a released
   build.
 - No Core operation becomes available, so no request from the network adds, changes or runs a job.
+
+**A hub (#8764).** `serve --hub` needs `--tls proxy` and, like the owner's mount, a build with the `networkcolab` tag. Every
+other build and entry is as above. On a hub:
+
+- The one check in front of the mount also passes the browser of a person with role `user`, as long as the mounted Colab
+  describes itself with `hub: true`. Colab decides what that person reaches. The shell read lists the Colab module for them.
+  A page load of the mount without a session leads to `<prefix>/join`, which signs a known browser in again.
+- `network.invite` from the network only replaces the asking device's own key. This is the exception to agents and
+  devices that a member may invite elsewhere.
+- **The manage right** belongs to one device: a live `browser` of an owner whose key was approved here. The local owner gives it with
+  `tmt remote members manage <device-id> on`. It is asked for on every request and reaches Colab as `manages:true` in the
+  device context. It is no scope and no role, and it does not make the device the owner's designated browser. `off` ends the
+  device's sessions within one second.
+- **Inviting for such a device.** Inviting people stays the act of the local socket. Colab asks there for a device that
+  holds the right, with `members invite <name> --role user --by <device-id>`. Remote refuses any other device, role or an agent.
+  An invitation that is still open ends with the right of its device.
+- `tmt remote members guests` lists the people with role `user`, and the device that invited each, if one did.
 
 The network device context extends the loopback fields with `memberId`,
 `memberRole` and `memberKind` (person or agent). Only an owner has `owner:true`. `confirmed:true`

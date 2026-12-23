@@ -576,6 +576,8 @@ jobs:
         run: pnpm --filter @tmt/colab-app exec playwright install chromium
       - *download-colab-binaries
       - *place-colab-binaries
+      # hub-container.spec.ts builds the shipped Dockerfile around the test executables.
+      - uses: ./.github/actions/setup-docker-mirror
       - name: Record the tested source and exact build hashes
         shell: bash
         env:

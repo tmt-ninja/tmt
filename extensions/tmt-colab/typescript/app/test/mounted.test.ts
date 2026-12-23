@@ -924,3 +924,30 @@ it('a replacement Session reads once after the stale Remote snapshot settles', a
   expect(secondRead).toHaveBeenCalledTimes(1);
   mounted.close();
 });
+
+it('offers the owner’s browser on another machine only what the hub lets it manage', async () => {
+  setup.remote.mockReset().mockResolvedValue({});
+  const transport = async (manages?: 'none' | 'pages') => {
+    setup.register
+      .mockReset()
+      .mockResolvedValueOnce({ ...setup.first, ...(manages && { manages }) });
+    const mounted = await mountedTransport();
+    mounted.close();
+    return mounted.transport;
+  };
+  const here = await transport();
+  expect(here.management?.storage).toBeDefined();
+  expect(here.management?.guests).toBeDefined();
+  expect(here.hubPages).toBeUndefined();
+  const reader = await transport('none');
+  expect(reader.management).toBeUndefined();
+  expect(reader.hubPages).toBeUndefined();
+  const manager = await transport('pages');
+  expect(manager.management).toBeUndefined();
+  expect(manager.hubPages).toMatchObject({
+    pagesOnly: true,
+    guests: { read: expect.any(Function) },
+    storage: undefined,
+    agents: undefined,
+  });
+});

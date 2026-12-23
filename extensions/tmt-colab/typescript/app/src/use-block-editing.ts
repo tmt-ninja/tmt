@@ -556,6 +556,8 @@ export function useBlockEditing(
   hasEarlier = false,
   /** This page is someone else's, shared with this person (#8764). */
   guest = false,
+  /** This browser does not choose which agent a question asks (`PageBinding.fixedAgents`). */
+  fixedAgents = false,
 ) {
   /** This tab's batches on their way: the page draws them at once and drops each when the page's
    * view shows it (`shownAt`: the view order of its commit), or when it was refused (#6249). A
@@ -2620,11 +2622,11 @@ export function useBlockEditing(
         return;
       }
       // Duplicate: a copy right after it, a card with copies of its blocks.
-      const ops = duplicateBlock(tree, id, () => crypto.randomUUID());
+      const ops = duplicateBlock(tree, id, () => crypto.randomUUID(), fixedAgents);
       const copy = gesture(ops) && ops[0]?.op === 'insert' ? ops[0].id : undefined;
       if (copy) setSelection(selectBlock(copy));
     },
-    [canCopyBlockLink, copyBlockLink, deleteIds, gesture],
+    [canCopyBlockLink, copyBlockLink, deleteIds, gesture, fixedAgents],
   );
 
   /** A drop from the handle: `id` goes to `index` among `parent`'s children. */

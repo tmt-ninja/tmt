@@ -35,10 +35,17 @@ func NewSite(routes *Routes, cfg mount.Config, pages *Pages) *Site {
 		}
 		return s.Diagnostics.open(auth, upgrade)
 	}
+	if s.hub() {
+		cfg.SignIn = cfg.Prefix + "/join"
+		cfg.Guests = func(ctx context.Context) bool { return s.shell.hub(ctx, "colab") }
+	}
 	s.Mounts = mount.New(cfg)
 	s.shell = newShell(cfg.Origin, s.Mounts.Base(), s.Mounts)
 	return s
 }
+
+// hub reports whether this is a network entry with Colab behind it.
+func (s *Site) hub() bool { return s.Routes.invites != nil && s.Routes.invites.Hub }
 func (s *Site) Maintain(ctx context.Context) error {
 	if s.Routes.sessions != nil {
 		return s.Routes.sessions.Maintain(ctx)
@@ -95,11 +102,11 @@ func (s *Site) networkApp(path string) bool {
 	return path == "/sdk/shell.js" || short || AppExtension(bare) != ""
 }
 
-// networkModules is what the shell shows to a network owner: Colab, for a
+// networkModules is what the shell shows on a network entry: Colab, for a
 // browser that the mount admits, and nothing that manages this machine.
 func (s *Site) networkModules(ctx context.Context, d session.DeviceContext) []module {
 	list := []module{}
-	if !s.cfg.OwnerOnly || !d.RemoteOwner() {
+	if !s.cfg.OwnerOnly || !s.Mounts.Passes(ctx, d) {
 		return list
 	}
 	for _, m := range s.shell.snapshot(ctx) {
@@ -188,8 +195,7 @@ func respond(w http.ResponseWriter, reply *Reply) {
 func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p := r.RequestURI
 	if n := s.Routes.invites; n != nil && p == n.Prefix+"/join" {
-		body := strings.Replace(pairDocument, `<script type="module" src="/sdk/shell.js"></script>`, "", 1)
-		respond(w, page("text/html; charset=utf-8", body, pairPolicy))
+		respond(w, page("text/html; charset=utf-8", joinDocument(n.Hub), pairPolicy))
 		return
 	}
 	if key, ok := strings.CutPrefix(p, s.Mounts.Base()+"-/"); ok {

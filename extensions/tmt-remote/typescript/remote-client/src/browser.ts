@@ -752,7 +752,13 @@ export async function pairingPage(link: string): Promise<void> {
   button.disabled = true;
   form.hidden = true;
   try {
-    if (await existingPairing(lifetime.signal)) {
+    if (network && onHub()) {
+      if (
+        (await load()) &&
+        (await signedInAgain(new URL(link).hash !== '', status, lifetime.signal))
+      )
+        return;
+    } else if (await existingPairing(lifetime.signal)) {
       active(lifetime.signal);
       if (network) {
         showState(
@@ -781,6 +787,10 @@ export async function pairingPage(link: string): Promise<void> {
       );
       return;
     }
+  }
+  if (network && onHub() && !new URL(link).hash) {
+    showState(status, 'blocked', 'Open the link that the owner sent you.');
+    return;
   }
   // Enrollment may prepare a name while the manual offer loads.
   // The action stays disabled until the offer and its submit listener are ready.
@@ -832,11 +842,57 @@ export async function pairingPage(link: string): Promise<void> {
     status,
     'waiting',
     network
-      ? 'Name this browser and choose Pair to accept the invitation.'
+      ? `Name this browser and choose ${onHub() ? 'Join' : 'Pair'} to accept the invitation.`
       : 'Name this browser and choose Pair to request terminal confirmation.',
   );
-  element('state-label').textContent = 'Ready to pair';
+  element('state-label').textContent = network && onHub() ? 'Ready to join' : 'Ready to pair';
   button.disabled = false;
+}
+
+/** A network entry with Colab behind it says so in its join page. */
+const onHub = () => document.documentElement.dataset.tmtHub === 'true';
+/** Goes to what is shared with this browser, or says that nothing is. */
+async function openShared(status: HTMLElement, signal: AbortSignal): Promise<void> {
+  const shared = new URL('x/colab/', location.href).href;
+  const reply = await fetch(shared, { signal }).catch(() => undefined);
+  if (signal.aborted) return;
+  const page = reply?.ok ? await reply.text().catch(() => undefined) : undefined;
+  if (signal.aborted) return;
+  if (page !== undefined) {
+    showState(status, 'paired', 'Opening the page…');
+    // A guest has the one page at the mount; the owner's browser has the whole app.
+    location.replace(
+      page.includes('name="tmt-colab-guest"') ? shared : new URL('/colab/', location.href).href,
+    );
+  } else
+    showState(status, 'paired', 'This browser is signed in. Nothing is shared with it right now.');
+}
+/** Signs in with the pairing that this browser has. False when that ended and a new invitation
+ * may replace it; the invitation's own code then proves the machine. */
+async function signedInAgain(
+  invited: boolean,
+  status: HTMLElement,
+  signal: AbortSignal,
+): Promise<boolean> {
+  showState(status, 'waiting', 'Signing this browser in…');
+  try {
+    await reopenSession(undefined, { retry: 'bounded', signal });
+  } catch (error) {
+    if (signal.aborted) return true;
+    const reason = error instanceof ReopenSessionError ? error.reason : undefined;
+    const over = reason === 'revoked' || reason === 'expired' || reason === 'mismatch';
+    if (over && invited) return false;
+    showState(
+      status,
+      'blocked',
+      over
+        ? 'Your access has ended. Ask the owner for a new link.'
+        : 'The owner’s machine did not answer. Reload this page to try again.',
+    );
+    return true;
+  }
+  await openShared(status, signal);
+  return true;
 }
 
 async function automaticPairingPage(link: string, lifetime: AbortController): Promise<void> {
@@ -999,6 +1055,7 @@ async function ceremony(
     throw new ReopenSessionError('unconfirmed', 'admission-unconfirmed');
   }
   signal.throwIfAborted();
+  if (descriptor.binding === 'network-https' && onHub()) return openShared(status, signal);
   showState(status, 'paired', 'This browser is paired. You can close this page.');
   if (descriptor.binding === 'network-https') return;
   element('entry-link').hidden = false;

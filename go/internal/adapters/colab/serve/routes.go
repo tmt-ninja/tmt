@@ -143,7 +143,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			deny(w, 400)
 			return
 		}
-		respond(w, 200, navigation(r.Header.Get("Tmt-Describe-Features")))
+		respond(w, 200, navigation(r.Header.Get("Tmt-Describe-Features"), s.isHub()))
 		return
 	}
 	event := name == "/.tmt/remote/device-events"
@@ -203,7 +203,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.guestRequest(w, r, device, key)
 			return
 		}
-		if _, err := device.PageKey(); err != nil || device.RemoteOwner() && !remoteOwnerRoute(r.Method, name) {
+		if _, err := device.PageKey(); err != nil || device.RemoteOwner() && !remoteOwnerRoute(r.Method, name) && !(s.hubManager(device) && hubManagerRoute(r.Method, name)) {
 			deny(w, 403)
 			return
 		}
@@ -337,7 +337,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if name == "/api/session" && r.Method == "GET" {
-		respond(w, 200, object{"deviceId": device.ID, "publicKey": device.PublicKey, "grantRevision": number(device.Revision), "name": device.Name})
+		session := object{"deviceId": device.ID, "publicKey": device.PublicKey, "grantRevision": number(device.Revision), "name": device.Name}
+		if device.RemoteOwner() {
+			// The app offers only what this browser may do.
+			session["manages"] = "none"
+			if s.hubManager(device) {
+				session["manages"] = "pages"
+			}
+		}
+		respond(w, 200, session)
 		return
 	}
 	if name == "/api/work-numbers" && r.Method == "POST" {
@@ -528,10 +536,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func navigation(features string) object {
+func navigation(features string, hub bool) object {
 	out := object{"version": 1, "rail": object{"label": "Work", "icon": "file-text", "path": "/", "order": 100}, "menu": []object{{"id": "pages", "label": "All pages", "path": "/work/list"}}, "settings": []any{}, "entry": "/assets/colab-module.js"}
 	for _, f := range strings.Split(features, ",") {
 		switch strings.TrimSpace(f) {
+		case "hub":
+			if hub {
+				out["hub"] = true
+			}
 		case "home":
 			out["homePage"] = "/"
 		case "modules":

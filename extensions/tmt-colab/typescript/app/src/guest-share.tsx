@@ -25,6 +25,8 @@ export function GuestSection({ port, pageId }: { port: GuestPort; pageId: string
   const [error, setError] = useState('');
   const life = useRef<AbortController | undefined>(undefined);
   const heading = useId();
+  const section = useRef<HTMLElement>(null);
+  const acted = useRef(false);
 
   async function read(signal: AbortSignal) {
     try {
@@ -44,8 +46,25 @@ export function GuestSection({ port, pageId }: { port: GuestPort; pageId: string
     return () => controller.abort();
   }, [port, pageId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // What was pressed goes away with each step. Focus stays in the section, and Escape in the dialog.
+  useEffect(() => {
+    const at = document.activeElement;
+    if (busy || !acted.current || (at && at !== document.body)) return;
+    acted.current = false;
+    const next = ['.bearer input', '.guest-confirm button:last-child', 'input', 'button'];
+    for (const selector of next) {
+      const found = section.current?.querySelector<HTMLElement>(selector);
+      if (found) return found.focus({ preventScroll: true });
+    }
+  }, [busy, removing]);
+  const confirming = (next: boolean) => {
+    acted.current = true;
+    setRemoving(next);
+  };
+
   async function change(run: () => Promise<GuestView>) {
     const signal = life.current!.signal;
+    acted.current = true;
     setBusy(true);
     setError('');
     try {
@@ -76,7 +95,12 @@ export function GuestSection({ port, pageId }: { port: GuestPort; pageId: string
   if (view ? view.unavailable === 'not-a-hub' : !error) return null;
   const person = view?.person;
   return (
-    <section className="guest-share" aria-labelledby={heading} aria-busy={busy || undefined}>
+    <section
+      ref={section}
+      className="guest-share"
+      aria-labelledby={heading}
+      aria-busy={busy || undefined}
+    >
       <h3 id={heading}>{text.guest.heading}</h3>
       {error && <p role="alert">{error}</p>}
       {error === text.guest.unread && (
@@ -136,7 +160,7 @@ export function GuestSection({ port, pageId }: { port: GuestPort; pageId: string
               onClick={() => {
                 // Nobody has the page yet, so there is nothing to ask about.
                 if (person.state === 'invited') void change(() => port.remove(pageId, person.id));
-                else setRemoving(true);
+                else confirming(true);
               }}
             >
               {person.state === 'invited' ? text.guest.cancel : text.guest.remove}
@@ -152,10 +176,14 @@ export function GuestSection({ port, pageId }: { port: GuestPort; pageId: string
         >
           <strong>{text.guest.removeTitle(person.name)}</strong>
           <p>{text.guest.removeBody}</p>
-          <button disabled={busy} onClick={() => void change(() => port.remove(pageId, person.id))}>
+          <button
+            data-variant="destructive"
+            disabled={busy}
+            onClick={() => void change(() => port.remove(pageId, person.id))}
+          >
             {text.guest.removeConfirm}
           </button>
-          <button disabled={busy} onClick={() => setRemoving(false)}>
+          <button disabled={busy} onClick={() => confirming(false)}>
             {text.guest.keep}
           </button>
         </div>

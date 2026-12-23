@@ -1,3 +1,4 @@
+import { pageManagement } from './management.js';
 import { openPrStatus } from './open-pr-status.js';
 import { WorkRow as WorkRowPart, WorkDoneCellContent } from '@tmt/browser-ui/work-display';
 import '@tmt/browser-ui/work.css';
@@ -637,7 +638,7 @@ export function WorkHome() {
           ? dayLabel(chart.cells[index].from)
           : dateLabel(chart.cells[index].from);
   const busiest = Math.max(1, ...chart.cells.map((entry) => entry.count));
-  const newPageAction = transport.management && (
+  const newPageAction = pageManagement(transport) && (
     <Button
       type="button"
       onClick={(event) => {
@@ -785,7 +786,7 @@ export function WorkHome() {
           ) : !all.length ? (
             <div className="work-home-empty">
               <p>{t.empty}</p>
-              {transport.management && (
+              {pageManagement(transport) && (
                 <button type="button" className="tmt-ui-action" onClick={() => openNewPage()}>
                   {t.newPage}
                 </button>

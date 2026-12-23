@@ -22,9 +22,9 @@ corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-matc
 ```
 
 `tmt-colab-unpackaged-page-store-on` has the [page store](../../../../extensions/tmt-colab/contracts/colab-v1.md#the-page-store-8101)
-on and ends when anything goes wrong in it. Only `page-store.spec.ts` runs it, through `withWorld`'s
+on, ends when anything goes wrong in it, and may serve a hub (#8764). `page-store.spec.ts` and the hub specs run it, through `withWorld`'s
 `pageStore` option. `tmt-remote-unpackaged-network-colab` opens Colab to the owner's confirmed browser through the
-network entry (#8762). Only `remote-owner.spec.ts` runs it, through the `networkColab` option. No release step may name
+network entry (#8762). `remote-owner.spec.ts` and the hub specs run it, through the `networkColab` option. `hub-container.spec.ts` puts both into the shipped Dockerfile; it needs Docker, so it runs on hosted runners only. No release step may name
 either, which `archtest` checks.
 
 A recipient started as a `claude` or `codex` driver is that fixture copied under the provider

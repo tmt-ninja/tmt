@@ -200,7 +200,8 @@ const discussion = {
   create: async (body: string, anchor: ThreadView['anchor']) => {
     await answered();
     if (refuse) throw new Error('refused');
-    const next = thread(GUEST, 'Sam', (anchor as { block: string }).block, [[GUEST, 'Sam', body]]);
+    const about = anchor as Extract<ThreadView['anchor'], { block: string }>;
+    const next = { ...thread(GUEST, 'Sam', about.block, [[GUEST, 'Sam', body]]), anchor: about };
     threads = [...threads, next];
     draw();
     return next.ref;

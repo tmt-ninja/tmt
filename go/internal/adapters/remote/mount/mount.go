@@ -59,6 +59,11 @@ type Config struct {
 	// reads included, needs a live session of the owner's confirmed browser.
 	// Everyone else gets the same 404, before the extension hears of them.
 	OwnerOnly bool
+	// Guests is set on a hub, whose network entry also lets other people's
+	// browsers through while it answers true. What they get there is Colab's to say.
+	Guests func(context.Context) bool
+	// SignIn is where a hub sends a page load that has no live session.
+	SignIn string
 }
 
 type Mounts struct {
@@ -311,6 +316,11 @@ func (m *Mounts) owner(r *http.Request, id *string) (session.Admitted, bool) {
 	return m.cfg.Sessions.ContextFor(r.Context(), &cookies[0], id)
 }
 
+// Passes reports whether this device gets through the mount of a network entry.
+func (m *Mounts) Passes(ctx context.Context, d session.DeviceContext) bool {
+	return d.RemoteOwner() || m.cfg.Guests != nil && d.OtherPerson() && m.cfg.Guests(ctx)
+}
+
 type publicWriter struct {
 	http.ResponseWriter
 	render func(http.ResponseWriter, string, int)
@@ -356,7 +366,14 @@ func (m *Mounts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer m.workers.Done()
 	if m.cfg.OwnerOnly {
-		if a, ok := m.owner(r, target.requested); !ok || !a.Context.RemoteOwner() {
+		a, ok := m.owner(r, target.requested)
+		if !ok && m.cfg.SignIn != "" && target.rest == "/" && r.Header.Get("Sec-Fetch-Mode") == "navigate" {
+			defaults(w.Header())
+			w.Header().Set("Location", m.cfg.SignIn)
+			w.WriteHeader(http.StatusSeeOther)
+			return
+		}
+		if !ok || !m.Passes(r.Context(), a.Context) {
 			refuse(w, 404)
 			return
 		}

@@ -60,6 +60,8 @@ type declaration struct {
 	display
 	Version uint8         `json:"version"`
 	Modules []extraModule `json:"modules"`
+	// Hub says that the extension takes other people than the owner.
+	Hub bool `json:"hub,omitzero"`
 }
 type module struct {
 	display

@@ -172,4 +172,6 @@ CREATE TABLE IF NOT EXISTS invites(
  kind TEXT NOT NULL CHECK(kind IN ('browser','cli')), secret_hash BLOB UNIQUE NOT NULL CHECK(length(secret_hash)=32),
  expires_at_ms INTEGER NOT NULL, used_at_ms INTEGER, created_by TEXT NOT NULL,
  origin TEXT NOT NULL, confirm INTEGER NOT NULL, approved_key BLOB, replace_id TEXT, claimed_id TEXT REFERENCES grants(client_id));
+CREATE TABLE IF NOT EXISTS network_managers(
+ client_id TEXT PRIMARY KEY REFERENCES grants(client_id), public_key BLOB NOT NULL CHECK(length(public_key)=32), granted_at_ms INTEGER NOT NULL);
 `

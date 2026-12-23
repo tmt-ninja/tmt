@@ -1032,3 +1032,92 @@ test('authority recovery copies the current members command without another requ
     vi.unstubAllGlobals();
   }
 });
+
+/** The join page of a hub, in a browser that may have a pairing from before. */
+async function hubJoin(options: { hash?: string; known?: string; offline?: boolean }) {
+  const door = new Door();
+  const origin = 'https://hub.example';
+  const address = `${origin}/r/${'a'.repeat(16)}`;
+  const device = await paired(door);
+  const button = { disabled: true };
+  const status = { dataset: {} as Record<string, string>, textContent: '' };
+  const form = { hidden: false, querySelector: () => button, addEventListener: () => {} };
+  const nodes: Record<string, unknown> = {
+    ...pairingLabels(),
+    pair: form,
+    status,
+    mark: { textContent: '' },
+    notice: { dataset: {} },
+    'state-label': { textContent: '' },
+  };
+  vi.stubGlobal('document', {
+    readyState: 'complete',
+    documentElement: { dataset: { tmtHub: 'true' } },
+    getElementById: (id: string) => nodes[id],
+  });
+  vi.stubGlobal('location', {
+    origin,
+    pathname: `/r/${'a'.repeat(16)}/join`,
+    href: `${address}/join`,
+  });
+  const record = options.known && {
+    handle: device.key.handle(),
+    publicKey: device.key.publicKey(),
+    paired: { ...device.result, origin, address, machineId: options.known },
+  };
+  vi.stubGlobal('indexedDB', {
+    open: () =>
+      request({
+        close: () => {},
+        transaction: () => ({ objectStore: () => ({ get: () => request(record || undefined) }) }),
+      }),
+  });
+  const asked: string[] = [];
+  vi.stubGlobal('fetch', async (url: string) => {
+    asked.push(String(url));
+    if (options.offline) throw new Error('Fixture transport failure.');
+    if (url === '/sdk/mount')
+      return Response.json({
+        machineId: door.descriptor.machineId,
+        windowId: door.descriptor.windowId,
+        address,
+        extension: null,
+        mount: null,
+      });
+    return Response.json({
+      ...door.descriptor,
+      binding: 'network-https',
+      address,
+    });
+  });
+  try {
+    await pairingPage(`${address}/join${options.hash ?? ''}`);
+    return { form, status, asked };
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}
+
+test('A hub asks a browser without a code or a pairing for the link', async () => {
+  const { form, status, asked } = await hubJoin({});
+  assert.equal(form.hidden, true);
+  assert.equal(status.dataset.state, 'blocked');
+  assert.equal(status.textContent, 'Open the link that the owner sent you.');
+  assert.deepEqual(asked, []);
+});
+
+test('A hub tells a browser whose pairing is over that its access has ended', async () => {
+  const { form, status } = await hubJoin({ known: crypto.randomUUID() });
+  assert.equal(form.hidden, true);
+  assert.equal(status.dataset.state, 'blocked');
+  assert.equal(status.textContent, 'Your access has ended. Ask the owner for a new link.');
+});
+
+test('A hub that does not answer is not taken for the end of access', async () => {
+  const { form, status } = await hubJoin({ known: crypto.randomUUID(), offline: true });
+  assert.equal(form.hidden, true);
+  assert.equal(
+    status.textContent,
+    'The owner’s machine did not answer. Reload this page to try again.',
+  );
+}, 30_000);

@@ -34,6 +34,7 @@ export const FAILED_MARK = '✕';
 export const text = {
   /** One person on one shared page (#8764): the share dialog's section and the guest's own view. */
   guest: {
+    product: 'tmt',
     heading: 'People',
     name: 'Name',
     role: 'Can edit',
@@ -68,7 +69,6 @@ export const text = {
     listClosed: 'Only the page’s owner sees this list.',
     opening: 'Opening shared page…',
     openingBody: 'Checking your access and loading the page.',
-    caption: 'Shared with you',
     reconnecting: 'Reconnecting…',
     ended: 'Your access has ended',
     endedBody: 'The owner removed your access to this page, or it ran out.',

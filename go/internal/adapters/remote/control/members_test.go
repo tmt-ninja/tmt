@@ -107,3 +107,32 @@ func TestMemberReadsAndExactMachineMutationsUseServingStore(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+// Both operations belong to the terminal of a hub. They take exactly their own fields.
+func TestManagingAHubIsDecidedAtTheTerminal(t *testing.T) {
+	f := fresh(t)
+	f.cfg.Origin = "https://door.example"
+	check(t, f.store.BindOrigin(t.Context(), f.cfg.Origin, false))
+	invites := &pairing.Invites{Store: f.store, Origin: f.cfg.Origin, Prefix: f.cfg.Prefix}
+	f.cfg.Invites = invites
+	f.start()
+	device := remoteprotocol.NewID()
+	manage := func(rest string) string { return `{"op":"network.manage","clientId":"` + device + `"` + rest + `}` }
+	f.refuse(manage(`,"manages":true`), "REMOTE_INPUT_INVALID") // not a hub
+	invites.Hub = true
+	for _, rest := range []string{"", `,"manages":"true"`, `,"manages":null`, `,"manages":true,"role":"owner"`} {
+		f.refuse(manage(rest), "REMOTE_INPUT_INVALID")
+	}
+	if e, ok := f.call(manage(`,"manages":true`))["error"]; !ok {
+		t.Fatal("a device that does not exist got the right", e)
+	}
+	f.refuse(`{"op":"network.guests","limit":1}`, "REMOTE_INPUT_INVALID")
+	f.call(`{"op":"network.invite","input":{"name":"Sam"}}`)
+	guests, _ := f.call(`{"op":"network.guests"}`)["guests"].([]any)
+	if len(guests) != 1 {
+		t.Fatal(guests)
+	}
+	if g := guests[0].(map[string]any); g["name"] != "Sam" || g["joined"] != false {
+		t.Fatal(g)
+	}
+}

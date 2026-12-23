@@ -307,6 +307,8 @@ function placeIconActionTooltip(anchor, tooltip, side) {
 	observer.observe(anchor);
 	observer.observe(tooltip);
 	if (scope) observer.observe(scope);
+	const dialog = anchor.closest("dialog");
+	if (dialog) observer.observe(dialog);
 	view.addEventListener("resize", place);
 	view.addEventListener("scroll", place, true);
 	viewport?.addEventListener("resize", place);
@@ -12377,7 +12379,9 @@ async function pairingPage(link) {
 	button.disabled = true;
 	form.hidden = true;
 	try {
-		if (await existingPairing(lifetime.signal)) {
+		if (network && onHub()) {
+			if (await load() && await signedInAgain(new URL(link).hash !== "", status, lifetime.signal)) return;
+		} else if (await existingPairing(lifetime.signal)) {
 			active(lifetime.signal);
 			if (network) {
 				showState(status, "paired", "This browser is already paired and signed in, so the invitation was not used. To use it for another person, open it in another browser profile.");
@@ -12393,6 +12397,10 @@ async function pairingPage(link) {
 			showState(status, "blocked", error instanceof ReopenSessionError && error.reason === "mismatch" ? "Nothing was changed. This browser is paired with another machine that used this address. To pair with this one, open the invitation in another browser profile, or clear this site's data first." : pairingRecovery(error));
 			return;
 		}
+	}
+	if (network && onHub() && !new URL(link).hash) {
+		showState(status, "blocked", "Open the link that the owner sent you.");
+		return;
 	}
 	form.hidden = false;
 	let parsed;
@@ -12421,9 +12429,43 @@ async function pairingPage(link) {
 		});
 	}, { signal: lifetime.signal });
 	form.hidden = false;
-	showState(status, "waiting", network ? "Name this browser and choose Pair to accept the invitation." : "Name this browser and choose Pair to request terminal confirmation.");
-	element("state-label").textContent = "Ready to pair";
+	showState(status, "waiting", network ? `Name this browser and choose ${onHub() ? "Join" : "Pair"} to accept the invitation.` : "Name this browser and choose Pair to request terminal confirmation.");
+	element("state-label").textContent = network && onHub() ? "Ready to join" : "Ready to pair";
 	button.disabled = false;
+}
+/** A network entry with Colab behind it says so in its join page. */
+var onHub = () => document.documentElement.dataset.tmtHub === "true";
+/** Goes to what is shared with this browser, or says that nothing is. */
+async function openShared(status, signal) {
+	const shared = new URL("x/colab/", location.href).href;
+	const reply = await fetch(shared, { signal }).catch(() => void 0);
+	if (signal.aborted) return;
+	const page = reply?.ok ? await reply.text().catch(() => void 0) : void 0;
+	if (signal.aborted) return;
+	if (page !== void 0) {
+		showState(status, "paired", "Opening the page…");
+		location.replace(page.includes("name=\"tmt-colab-guest\"") ? shared : new URL("/colab/", location.href).href);
+	} else showState(status, "paired", "This browser is signed in. Nothing is shared with it right now.");
+}
+/** Signs in with the pairing that this browser has. False when that ended and a new invitation
+* may replace it; the invitation's own code then proves the machine. */
+async function signedInAgain(invited, status, signal) {
+	showState(status, "waiting", "Signing this browser in…");
+	try {
+		await reopenSession(void 0, {
+			retry: "bounded",
+			signal
+		});
+	} catch (error) {
+		if (signal.aborted) return true;
+		const reason = error instanceof ReopenSessionError ? error.reason : void 0;
+		const over = reason === "revoked" || reason === "expired" || reason === "mismatch";
+		if (over && invited) return false;
+		showState(status, "blocked", over ? "Your access has ended. Ask the owner for a new link." : "The owner’s machine did not answer. Reload this page to try again.");
+		return true;
+	}
+	await openShared(status, signal);
+	return true;
 }
 async function automaticPairingPage(link, lifetime) {
 	const status = element("status");
@@ -12564,6 +12606,7 @@ async function ceremony({ descriptor, code, secret }, name, status, signal) {
 		throw new ReopenSessionError("unconfirmed", "admission-unconfirmed");
 	}
 	signal.throwIfAborted();
+	if (descriptor.binding === "network-https" && onHub()) return openShared(status, signal);
 	showState(status, "paired", "This browser is paired. You can close this page.");
 	if (descriptor.binding === "network-https") return;
 	element("entry-link").hidden = false;

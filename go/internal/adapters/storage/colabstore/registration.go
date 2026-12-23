@@ -26,11 +26,13 @@ type DeviceContext struct {
 	MemberKind string `json:"memberKind,omitzero"`
 	// Confirmed is a network device whose key the owner compared on this machine.
 	Confirmed bool `json:"confirmed,omitzero"`
+	// Manages is a confirmed device that the owner lets manage the pages of a hub.
+	Manages bool `json:"manages,omitzero"`
 }
 
 func (c DeviceContext) Key() ([32]byte, error) {
 	raw, ok := colabmodel.Binary(c.PublicKey, 32)
-	if c.MemberID != "" || c.MemberRole != "" || c.MemberKind != "" || c.Confirmed || strings.HasPrefix(c.Origin, "https://") {
+	if c.MemberID != "" || c.MemberRole != "" || c.MemberKind != "" || c.Confirmed || c.Manages || strings.HasPrefix(c.Origin, "https://") {
 		// Registration and owner-device operations require the local owner.
 		return [32]byte{}, ErrDenied
 	}
@@ -44,7 +46,7 @@ func (c DeviceContext) Key() ([32]byte, error) {
 // calls it an owner. Remote authenticates the context on the private socket.
 func (c DeviceContext) validMember() bool {
 	if !colabmodel.ValidGeneratedID(c.MemberID) || !colabmodel.ValidGeneratedID(c.ID) ||
-		c.Revision == 0 || !remoteprotocol.NetworkOrigin(c.Origin) {
+		c.Revision == 0 || !remoteprotocol.NetworkOrigin(c.Origin) || c.Manages && !c.Confirmed {
 		return false
 	}
 	key, ok := colabmodel.Binary(c.PublicKey, 32)
@@ -67,6 +69,10 @@ func (c DeviceContext) validMember() bool {
 func (c DeviceContext) RemoteOwner() bool {
 	return c.validMember() && c.MemberKind == "person" && c.Owner && c.Confirmed
 }
+
+// HubManager is a RemoteOwner that also got the manage right on this machine.
+// The right is asked for by operation, and it makes no local owner of it.
+func (c DeviceContext) HubManager() bool { return c.RemoteOwner() && c.Manages }
 
 // PageKey is the key of a device that works on every page as the owner.
 func (c DeviceContext) PageKey() ([32]byte, error) {

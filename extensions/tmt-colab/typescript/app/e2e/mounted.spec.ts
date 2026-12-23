@@ -4,6 +4,7 @@ import {
   type Page,
   type BrowserContext,
   type Locator,
+  type Route,
 } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import {
@@ -538,6 +539,13 @@ test('empty owner space names the product page-create command', async ({ page })
   await expect(page.locator('iframe')).toHaveCount(0);
 });
 
+/** What a space that is no hub answers about a page's guest: nobody, and nothing to show. */
+async function notAHub(route: Route, fields: Uint8Array[]) {
+  expect(c.decodeText(fields[4]!)).toBe('');
+  const guest = { person: null, cleaning: false, unavailable: 'not-a-hub' };
+  await route.fulfill({ json: { operationId: c.decodeText(fields[5]!), guest } });
+}
+
 test('trusted sharing confirms narrowing, retries frozen bytes and exposes a new seed only after verification', async ({
   page,
 }, testInfo) => {
@@ -612,6 +620,11 @@ test('trusted sharing confirms narrowing, retries frozen bytes and exposes a new
     );
     expect(c.decodeText(fields[2])).toBe(f.space);
     expect(c.decodeText(fields[3])).toBe(pageId);
+    if (operation === 'guest.read') {
+      expect(selection).toEqual({});
+      await notAHub(route, fields);
+      return;
+    }
     if (!rejected) {
       rejected = true;
       await route.fulfill({ status: 503, json: { code: 'UNAVAILABLE' } });
@@ -906,7 +919,6 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
     }),
   );
   await page.route(`**${mount}api/management`, async (route) => {
-    requests++;
     const request = route.request().postDataJSON(),
       bytes = c.binary(request.request, 1024),
       fields = c.fields(bytes, 11),
@@ -915,6 +927,12 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
     expect(await c.strictVerify(f.deviceKey(), c.binary(request.signature, 64, 64), bytes)).toBe(
       true,
     );
+    if (operation === 'guest.read') {
+      expect(selected).toEqual({});
+      await notAHub(route, fields);
+      return;
+    }
+    requests++;
     expect(c.decodeText(fields[4])).toBe(String(head.revision));
     expect(c.decodeText(fields[3])).toBe(selected.pageId);
     management.push({ operation, pageId: selected.pageId });
