@@ -70,14 +70,17 @@ func TestClockStartTakesOnlyTheRecordedPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	requirePath("/prefix/bin:" + systemPath)
-	if guard, set := os.LookupEnv(invoke.TmuxGuardEnv); set {
-		if err := os.Unsetenv(invoke.TmuxGuardEnv); err != nil {
-			t.Fatal(err)
-		}
-		requirePath("/prefix/bin:" + systemPath + packagePath)
-		t.Setenv(invoke.TmuxGuardEnv, guard)
-	} else {
+	guard, set := os.LookupEnv(invoke.TmuxGuardEnv)
+	if !set {
 		t.Fatal("the test runs without its guard")
+	}
+	t.Setenv(invoke.TmuxGuardEnv, guard) // Puts the guard back also after a failure.
+	if err := os.Unsetenv(invoke.TmuxGuardEnv); err != nil {
+		t.Fatal(err)
+	}
+	requirePath("/prefix/bin:" + systemPath + packagePath)
+	if err := os.Setenv(invoke.TmuxGuardEnv, guard); err != nil {
+		t.Fatal(err)
 	}
 	if path, err := ReadClockPath(root); err != nil || path != "" {
 		t.Fatalf("the old path was copied: %q, %v", path, err)
