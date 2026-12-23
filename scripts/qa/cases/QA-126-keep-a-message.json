@@ -1,0 +1,27 @@
+{
+  "id": "QA-126",
+  "title": "Keep a message that was sent or received",
+  "area": "board",
+  "severity": "medium",
+  "origin": [
+    7885,
+    7058
+  ],
+  "start": [
+    "A chat with sent messages and answers, longer than one screen."
+  ],
+  "steps": [
+    "Keep one own message and one answer, after they were sent.",
+    "Close the board and open it again.",
+    "Go from a kept message to its place in the chat, then remove it from the list."
+  ],
+  "expect": [
+    "Both are in the list of kept messages, also after a restart.",
+    "The jump shows the message.",
+    "Removing it from the list does not delete the message."
+  ],
+  "symptom": [
+    "Only an answer that was marked before sending can be kept."
+  ],
+  "automated_by": "No script yet"
+}

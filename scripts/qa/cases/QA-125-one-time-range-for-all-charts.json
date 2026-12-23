@@ -1,0 +1,25 @@
+{
+  "id": "QA-125",
+  "title": "One time range for every chart on the board",
+  "area": "board",
+  "severity": "medium",
+  "origin": [
+    7738
+  ],
+  "start": [
+    "A board with activity of more than one day."
+  ],
+  "steps": [
+    "Change the time range once.",
+    "Look at Flow, the activity bars and Usage.",
+    "Close the board and open it again."
+  ],
+  "expect": [
+    "Every chart over time shows the chosen range, and says which one it is.",
+    "The choice is kept."
+  ],
+  "symptom": [
+    "One chart follows the range and another one does not."
+  ],
+  "automated_by": "No script yet"
+}

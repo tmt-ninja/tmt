@@ -1,0 +1,27 @@
+{
+  "id": "QA-128",
+  "title": "A person switches the limits and the approval of check jobs off",
+  "area": "jobs",
+  "severity": "medium",
+  "origin": [
+    8602,
+    8802
+  ],
+  "start": [
+    "A check job that waits for approval, and a daily limit that is reached."
+  ],
+  "steps": [
+    "A person sets the limits to unlimited and switches the approval off, in a terminal.",
+    "An agent tries the same.",
+    "Switch both on again."
+  ],
+  "expect": [
+    "The check runs without a question, and use is still counted and shown.",
+    "The agent is refused.",
+    "With both on again, a changed check waits for approval, and nobody has to guess why it does not run."
+  ],
+  "symptom": [
+    "A check does not run, and nothing says that a limit or an approval holds it."
+  ],
+  "automated_by": "No script yet"
+}
