@@ -2,7 +2,6 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { BearerArtifact } from './bearer-artifact.js';
 import { GuestRefused, type GuestPort, type GuestView } from './guest-port.js';
 import { text } from './strings.js';
-import './guest-share.css';
 
 const NAME_LENGTH = 64;
 const when = new Intl.DateTimeFormat('en', {
