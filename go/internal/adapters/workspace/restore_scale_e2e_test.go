@@ -662,13 +662,13 @@ func TestWorkspaceRestoreKeepsTheConversationsOfASessionClosedWhileItStarts(t *t
 // member that a person took out of its pane has no binding, and one that moved
 // to another pane after the save has another; both stay away and are named.
 func TestWorkspaceRestoreBringsBackMembersThatAnOlderReleaseSavedWithoutAName(t *testing.T) {
-	restoreOlderSnapshot(t, func(*restoreWorld) {})
+	restoreOlderSnapshot(t, func(*restoreWorld, string) {})
 }
 
 // A person looks first (#8927). The board and `ls` find the server gone, and `ls`
 // takes the lost records away; whom the next restore brings back stays the same.
 func TestWorkspaceRestoreBringsTheSameMembersBackAfterAList(t *testing.T) {
-	restoreOlderSnapshot(t, func(w *restoreWorld) {
+	restoreOlderSnapshot(t, func(w *restoreWorld, _ string) {
 		// The index as the older release wrote it, with one protected generation.
 		body := w.readFile(w.snapshotPath())
 		store, id := filepath.Dir(w.snapshotPath()), digestHex(body)
@@ -716,6 +716,45 @@ func TestWorkspaceRestoreBringsTheSameMembersBackAfterAList(t *testing.T) {
 	})
 }
 
+// After a reboot another tmux server that TMT knows can already use the socket. A
+// command for one member then takes that member's lost record away, and no other.
+func TestWorkspaceRestoreBringsTheSameMembersBackAfterACheck(t *testing.T) {
+	restoreOlderSnapshot(t, func(w *restoreWorld, unnamed string) {
+		w.tmux("new-session", "-d", "-s", "0", "-c", w.workspace, "-n", "own", "-e", "PATH="+w.paneEnv)
+		w.adoptServer()
+		w.tmux("set-option", "-s", w.option("server-id"), "55555555-5555-4555-8555-555555555555")
+		recorded := func() (member, all int) {
+			return len(w.tableRows("SELECT id FROM bindings WHERE identity_id = (SELECT id FROM identities WHERE name = ?)", unnamed)),
+				len(w.tableRows("SELECT id FROM bindings"))
+		}
+		check := func(label string) {
+			w.t.Helper()
+			res := w.run(restoreRun{outside: true}, "check", unnamed)
+			if res.ExitCode == 0 {
+				w.t.Fatalf("%s found the lost member: %s", label, res.Stdout)
+			}
+			w.t.Logf("%s: %s%s", label, res.Stdout, res.Stderr)
+		}
+		_, before := recorded()
+		store := filepath.Dir(w.snapshotPath())
+		if err := os.Chmod(store, 0500); err != nil {
+			w.t.Fatal(err)
+		}
+		check("a check while the names cannot be written")
+		if err := os.Chmod(store, 0700); err != nil {
+			w.t.Fatal(err)
+		}
+		if member, all := recorded(); member != 1 || all != before {
+			w.t.Fatalf("after a check that could not write the names: %d record of the member, %d of %d in all", member, all, before)
+		}
+		check("a check")
+		if member, all := recorded(); member != 0 || all != before-1 {
+			w.t.Fatalf("after a check: %d record of the member, %d of %d in all", member, all, before)
+		}
+		w.tmux("kill-session", "-t", "=0")
+	})
+}
+
 // apiBoard reads the members as the board does.
 func (w *restoreWorld) apiBoard() ports.Bounded {
 	w.t.Helper()
@@ -729,7 +768,7 @@ func (w *restoreWorld) apiBoard() ports.Bounded {
 
 // restoreOlderSnapshot restores a workspace whose panes lost five names, after
 // the person did something else first.
-func restoreOlderSnapshot(t *testing.T, first func(*restoreWorld)) {
+func restoreOlderSnapshot(t *testing.T, first func(w *restoreWorld, unnamed string)) {
 	t.Helper()
 	withScaleTeam(t, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
 		before := team.place()
@@ -751,7 +790,7 @@ func restoreOlderSnapshot(t *testing.T, first func(*restoreWorld)) {
 		w.recoveryInput(snapshot)
 		w.exec("DELETE FROM bindings WHERE identity_id = (SELECT id FROM identities WHERE name = ?)", away)
 		w.exec("UPDATE bindings SET pane_id = '%999' WHERE identity_id = (SELECT id FROM identities WHERE name = ?)", moved)
-		first(w)
+		first(w, unnamed[0])
 
 		var restored struct {
 			Revival []struct{ Name, Status string }

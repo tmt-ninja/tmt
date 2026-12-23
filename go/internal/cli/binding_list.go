@@ -614,12 +614,12 @@ func observeListedBindings(ctx context.Context, entries []bindingEntry, selected
 	return observed, ctx.Err()
 }
 
-func reconcileListedBinding(tx ports.StoreTx, previous bindingEntry, probe core.EndpointProbe, now uint64) (reconciledBinding, error) {
+func reconcileListedBinding(tx ports.StoreTx, previous bindingEntry, probe core.EndpointProbe, now uint64, mode listMode) (reconciledBinding, error) {
 	current, err := currentListEntry(tx, previous.identity.ID)
 	if err != nil {
 		return reconciledBinding{}, err
 	}
-	return listWithSupport.listedBinding(tx, previous, current, probe, now)
+	return mode.listedBinding(tx, previous, current, probe, now)
 }
 
 func currentListEntry(tx ports.StoreTx, id core.IdentityID) (bindingEntry, error) {
@@ -784,9 +784,21 @@ func (mode listMode) listedBinding(tx ports.StoreTx, prior, current bindingEntry
 	return row, nil
 }
 
-// keepSavedNames writes into the saved workspace whom a lost binding connects to
-// an unnamed saved pane, before the listing detaches that binding. It answers the
-// sockets where that failed: nothing is detached there in this round.
+// keepNamesOfLost writes into the saved workspace whom the bindings of a lost
+// tmux pane's server connect to unnamed saved panes, before that pane's binding
+// is detached. After an error the binding must stay (#8927).
+func keepNamesOfLost(ctx context.Context, root home.Root, entry bindingEntry, probe core.EndpointProbe) error {
+	if entry.binding == nil || entry.binding.Server.Host != "tmux" {
+		return nil
+	}
+	if state, _ := core.EvaluateBinding(*entry.identity, entry.binding, probe); state != core.BindingEndpointLost {
+		return nil
+	}
+	return workspace.KeepRecordedNames(ctx, root, entry.binding.Server.Socket)
+}
+
+// keepSavedNames does that once per socket for a listing. It answers the sockets
+// where it failed: nothing is detached there in this round.
 func (b bindingCLI) keepSavedNames(ctx context.Context, entries []bindingEntry, observations map[core.ServerEvidence]core.EndpointProbe) map[string]bool {
 	unkept := make(map[string]bool)
 	seen := make(map[string]bool)
@@ -799,7 +811,7 @@ func (b bindingCLI) keepSavedNames(ctx context.Context, entries []bindingEntry, 
 			continue
 		}
 		seen[binding.Server.Socket] = true
-		if workspace.KeepRecordedNames(ctx, b.root, binding.Server.Socket) != nil {
+		if keepNamesOfLost(ctx, b.root, entry, observations[binding.Server]) != nil {
 			unkept[binding.Server.Socket] = true
 		}
 	}

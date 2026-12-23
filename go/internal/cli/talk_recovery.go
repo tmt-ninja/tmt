@@ -179,7 +179,7 @@ func (app application) resolveTalkRecipient(ctx context.Context, root home.Root,
 	if probe.State != core.EndpointProbeLive {
 		return binding, nil
 	}
-	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: binding}, probe)
+	reconciled, err := reconcileTargetEntry(ctx, root, app.store, bindingEntry{identity: &identity, binding: binding}, probe)
 	if err != nil {
 		return nil, bindingFailure("RECONCILIATION_FAILED", "Could not update identity state.", 1)
 	}

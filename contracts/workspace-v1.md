@@ -113,9 +113,10 @@ holds a recorded command, gets the one member whose binding names the same serve
 smaller snapshot do not change. `unbind` deletes the binding, so a member that a person took out of its pane is not brought
 back this way.
 
-`ls` detaches the bindings of a lost pane. Before that it writes the names that only those bindings still give into one new
-generation, directly behind the generation that a plain restore opens, and that one passes its protection on. The older
-generation stays. When the names cannot be written, `ls` answers the same and detaches nothing of that socket in that round.
+`ls`, and a command that names one member, such as `check`, `focus`, `channel` or `talk`, detach the binding of a lost pane. Before that they write the
+names that only bindings still give into one new generation, directly behind the generation that a plain restore opens, and
+that one passes its protection on. The older generation stays. When the names cannot be written, the command answers the
+same and the binding stays for that time. Starting or binding a member again replaces its lost binding without this step.
 
 ## Retention and shrink protection
 

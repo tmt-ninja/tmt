@@ -181,7 +181,7 @@ func (app application) checkTmuxMember(ctx context.Context, root home.Root, targ
 	if probe.State != core.EndpointProbeLive {
 		return checkEndpointFailure()
 	}
-	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
+	reconciled, err := reconcileTargetEntry(ctx, root, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
 	if err != nil {
 		// Not the read of the name: native sends a failed reconciliation to
 		// binding_failure (target.rs :150-155, binding_error.rs :42-68),
@@ -458,7 +458,7 @@ func (app application) checkDirect(ctx context.Context, root home.Root, target s
 	if failure := paneLookupFailure(ctx, socket, target, err); failure != nil {
 		return failure
 	}
-	observed, failure := app.readDirectCheckBinding(ctx, client, pane)
+	observed, failure := app.readDirectCheckBinding(ctx, root, client, pane)
 	if failure != nil {
 		return failure
 	}
@@ -512,7 +512,7 @@ func paneSnapshotFailure(err error) *output.Failure {
 // readDirectCheckBinding freezes the pane's candidates before host observation.
 // The selected server ID from the scoped probe, never the pane ID alone,
 // chooses which record reconciliation may touch.
-func (app application) readDirectCheckBinding(ctx context.Context, client tmux.Client, pane ports.PaneRef) (bindingEntry, *output.Failure) {
+func (app application) readDirectCheckBinding(ctx context.Context, root home.Root, client tmux.Client, pane ports.PaneRef) (bindingEntry, *output.Failure) {
 	var candidates []bindingEntry
 	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
 		bindings, err := tx.Bindings().ListByPane("tmux", pane.PaneID)
@@ -547,7 +547,7 @@ func (app application) readDirectCheckBinding(ctx context.Context, client tmux.C
 		if candidate.binding.Server.ID != probe.Server.ID {
 			continue
 		}
-		current, err := reconcileTargetEntry(ctx, app.store, candidate, probe)
+		current, err := reconcileTargetEntry(ctx, root, app.store, candidate, probe)
 		if err != nil {
 			return bindingEntry{}, checkIdentityFailure(err)
 		}
@@ -633,7 +633,7 @@ func (app application) checkExternalMember(ctx context.Context, root home.Root, 
 	if probe.State == core.EndpointProbeUnknown {
 		return checkEndpointFailure()
 	}
-	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
+	reconciled, err := reconcileTargetEntry(ctx, root, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
 	if err != nil {
 		return checkIdentityFailure(err)
 	}
@@ -719,7 +719,7 @@ func (app application) checkPTYMember(ctx context.Context, root home.Root, targe
 	if err != nil {
 		return builtInEndpointFailure(err, &binding.Server, directPTYEvidenceFailure())
 	}
-	reconciled, err := reconcileTargetEntry(ctx, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
+	reconciled, err := reconcileTargetEntry(ctx, root, app.store, bindingEntry{identity: &identity, binding: &binding}, probe)
 	if err != nil {
 		return checkIdentityFailure(err)
 	}

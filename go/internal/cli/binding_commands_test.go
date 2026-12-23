@@ -939,7 +939,7 @@ func TestListingReconcilesOnlyExactBindingEvidence(t *testing.T) {
 				(snapshot.state == core.BindingActive) != (tc.action == "touch") {
 				t.Fatalf("board snapshot %+v, writes %v, error %v", snapshot, actions, err)
 			}
-			row, err := reconcileListedBinding(tx, prior, probe, now)
+			row, err := reconcileListedBinding(tx, prior, probe, now, listWithSupport)
 			var expected []string
 			if tc.action != "" {
 				expected = []string{tc.action}
