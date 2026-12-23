@@ -4372,6 +4372,45 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
   await expect(tidy).toHaveCount(0);
 });
 
+test('a long unbroken to-do wraps in the To-dos tab and leaves the others whole (#8682)', async ({
+  page,
+}) => {
+  const texts = [
+    'Short to-do',
+    'Check that this sentence wraps inside the panel. '.repeat(5).trim(),
+    `https://example.com/${'a'.repeat(160)}`,
+  ];
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(fixturePage);
+    await run(page, 'mount', { structuredOutline: true, todoTexts: texts });
+    await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
+    await page
+      .locator('.tmt-side-rail')
+      .getByRole('button', { name: 'Tidy to-dos', exact: true })
+      .click();
+    const tab = page.getByRole('tabpanel', { name: 'To-dos', exact: true });
+    for (const text of texts) {
+      const item = tab.getByRole('listitem').filter({ hasText: text });
+      await expect(item).toHaveCount(1);
+      const past = await item.evaluate((node) => {
+        const words = document.createRange();
+        words.selectNodeContents(node);
+        const panel = node.closest('[role="tabpanel"]')!.getBoundingClientRect();
+        return words.getBoundingClientRect().right - panel.right;
+      });
+      expect(past, `${width}: ${text.slice(0, 30)}`).toBeLessThanOrEqual(0);
+    }
+    const sideways = await tab.evaluate((node) => {
+      let most = 0;
+      for (let at = node; !at.matches('.tmt-side-panel'); at = at.parentElement!)
+        most = Math.max(most, at.scrollWidth - at.clientWidth);
+      return most;
+    });
+    expect(sideways, `${width}: sideways scroll`).toBeLessThanOrEqual(0);
+  }
+});
+
 test('the To-dos tab of a page without to-dos shows its empty state and still sends (#7157)', async ({
   page,
 }) => {
