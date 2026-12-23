@@ -239,6 +239,12 @@ export function createSandbox(executableEnv: NodeJS.ProcessEnv = process.env): S
   }
 }
 
+/** The same sandbox as the user's own terminal: a sandbox is otherwise marked as an agent. */
+export function asUser(sandbox: Sandbox): Sandbox {
+  const { TMT_AGENT: _agent, ...env } = sandbox.env;
+  return { ...sandbox, env };
+}
+
 export function runCli(
   sandbox: Sandbox,
   args: readonly string[],
