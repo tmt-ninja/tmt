@@ -2,12 +2,12 @@
   "schemaVersion": 1,
   "product": "digest",
   "channel": "alpha",
-  "version": "0.1.0-alpha.128",
-  "tag": "tmt-digest-v0.1.0-alpha.128",
-  "sequence": 34,
+  "version": "0.1.0-alpha.129",
+  "tag": "tmt-digest-v0.1.0-alpha.129",
+  "sequence": 35,
   "record": {
-    "url": "https://github.com/tmt-ninja/tmt/releases/download/tmt-digest-v0.1.0-alpha.128/tmt-release-record.json",
+    "url": "https://github.com/tmt-ninja/tmt/releases/download/tmt-digest-v0.1.0-alpha.129/tmt-release-record.json",
     "size": 1331,
-    "sha256": "8bdc9021621de50d36c25af5fd22d714948f5c376bdd3fa9ece21d43341a74fd"
+    "sha256": "aaa9425a6dd3dee93519fc169a37ed664106bb5fd166817c359485e84cdbd0e5"
   }
 }
