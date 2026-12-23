@@ -126,6 +126,35 @@ func TestARestartNeverReplacesAnAgentAnotherViewerStarted(t *testing.T) {
 	}
 }
 
+// An answer that did not come is no proof that nothing runs there.
+func TestARestartIsRefusedWhenCoreDoesNotAnswer(t *testing.T) {
+	refuses := `printf '%s\n' '{"error":{"code":"STORE_BUSY","message":"The store is busy."}}'; exit 1`
+	for name, answers := range map[string]string{
+		"terminal": refuses,
+		"list":     `printf '%s\n' '{"error":{"code":"TERMINAL_STREAM_UNAVAILABLE","message":"none"}}'; exit 1`,
+	} {
+		h := newHostedTerminal(t, "old")
+		h.end(0)
+		calls := filepath.Join(t.TempDir(), "calls")
+		core := fakeTMT(t, `printf '%s\n' "$*" >> '`+calls+`'
+case "$1" in
+restart) `+restartAccepted+` ;;
+ls) `+refuses+` ;;
+*) case "$(cat)" in
+*capabilities*) printf '%s\n' '{"operations":["terminal.stream"]}' ;;
+*) `+answers+` ;;
+esac ;;
+esac`)
+		h.rested()
+		h.input("\r")
+		runJobs(t, h.b.app, core)
+		if raw, err := os.ReadFile(calls); err != nil || strings.Contains(string(raw), "restart") {
+			t.Fatalf("%s: %v, calls %s", name, err, raw)
+		}
+		h.shows("✕ Not started: TMT could not check whether an agent runs there: The store is", "busy.", "⏎ Resume")
+	}
+}
+
 // An older supervisor ends with its program: the last screen and the way
 // back stay, and the restarted member's new terminal replaces them.
 func TestAMemberWhoseTerminalClosedCanStillBeStarted(t *testing.T) {

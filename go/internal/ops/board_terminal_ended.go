@@ -163,10 +163,14 @@ func (a *boardApp) relaunchFramed(kind ptyprotocol.RelaunchKind) {
 	request := restartRequest{identity: identity, fresh: kind == ptyprotocol.RelaunchNew, whenIdle: !ended}
 	a.submit("", func(core *Core) func(*boardApp) {
 		// Another viewer may have started it since the last answer, and a
-		// restart would stop that agent.
+		// restart would stop that agent. Without an answer nothing starts.
 		var id string
 		var err *SquadError
-		if !ended || stillEnded(core, identity) {
+		start := !ended
+		if ended {
+			start, err = stillEnded(core, identity)
+		}
+		if start {
 			id, err = request.send(core)
 		}
 		return func(a *boardApp) {
@@ -180,24 +184,31 @@ func (a *boardApp) relaunchFramed(kind ptyprotocol.RelaunchKind) {
 	})
 }
 
-// stillEnded: Core still reports no agent in the member's terminal.
-func stillEnded(core *Core, identity string) bool {
+// stillEnded: Core still reports no agent in the member's terminal. An error
+// says that Core did not tell.
+func stillEnded(core *Core, identity string) (bool, *SquadError) {
+	unknown := func(reason string) (bool, *SquadError) {
+		return false, newError("SQUAD_CORE_INVALID", "TMT could not check whether an agent runs there: "+reason)
+	}
 	now := locateMember(core, identity)
-	if now.kind != locatedNoStream {
-		return now.kind != locatedStream || now.term.ended != nil
+	switch now.kind {
+	case locatedFailed:
+		return unknown(now.failed)
+	case locatedStream:
+		return now.term.ended != nil, nil
 	}
 	listed, err := core.JSON("ls")
 	if err != nil {
-		return true
+		return unknown(err.Message)
 	}
 	rows, _ := Arr(Path(listed, "identities"))
 	for _, row := range rows {
 		if Path(row, "id") == identity {
 			host, bound := Str(Path(row, "location", "host"))
-			return !bound || host == builtInHost
+			return !bound || host == builtInHost, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // paintEnded is what the terminal says while no program takes its keys: the
