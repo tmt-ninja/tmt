@@ -139,7 +139,7 @@ concurrent recovery choice.
 in reverse publication order, then manual names. Legacy stores without an
 index list latest first. Each JSON entry includes `name`, `generation`, `digest`,
 `capturedAtMs`, `panes`, `agents`, `protected` and `shrink`; manual entries have no
-generation selector. `ls` and `save` also compare the members of all hosts that TMT records as running with the
+generation selector. `ls` and `save` also compare the members of all hosts that TMT records in a pane, and not as ended, with the
 snapshot a plain restore opens on their host. `unsaved` names each one it does not hold: `name`, `host`, `resumable`
 and `reason` (`not_in_snapshot`, `no_snapshot`, `snapshot_unreadable`, `host_not_saved`). It is absent when nobody is
 missing; `unsavedUnknown` says why the comparison failed. Invalid recognized documents fail rather than appearing

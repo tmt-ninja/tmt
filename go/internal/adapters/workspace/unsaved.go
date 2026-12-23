@@ -11,8 +11,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
-// UnsavedMember is a member whose agent TMT records as running and that the
-// snapshot a plain restore opens on its host does not hold.
+// UnsavedMember is a member that TMT records in a pane, and not as ended, and
+// that the snapshot a plain restore opens on its host does not hold.
 type UnsavedMember struct {
 	Name string `json:"name"`
 	Host string `json:"host"`
@@ -68,7 +68,9 @@ func Unsaved(ctx context.Context, root home.Root) ([]UnsavedMember, error) {
 	missing := []UnsavedMember{}
 	for _, record := range records {
 		binding := record.Binding
-		if binding == nil || binding.Session.RuntimeState != "running" {
+		// "unknown" is a live member too: a resumed agent before its first hook,
+		// or a Codex client whose session is not its own.
+		if binding == nil || binding.Session.RuntimeState == "ended" {
 			continue
 		}
 		host, socket := binding.Server.Host, binding.Server.Socket

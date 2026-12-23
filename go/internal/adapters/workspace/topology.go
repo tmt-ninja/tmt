@@ -112,13 +112,12 @@ func observeTopologySnapshot(ctx context.Context, root home.Root, topology tmux.
 		return Snapshot{}, err
 	}
 	bindings := make(map[core.BindingID]storage.WorkspaceIdentity, len(rows))
-	byPane := make(map[string]storage.WorkspaceIdentity, len(rows))
 	for _, row := range rows {
 		if row.Binding != nil {
 			bindings[row.Binding.ID] = row
-			byPane[row.Binding.PaneID] = row
 		}
 	}
+	byPane := recordedPanes(topology.Server, rows)
 	for i := range snapshot.Panes {
 		pane := &snapshot.Panes[i]
 		row := panes[pane.ID]
@@ -153,6 +152,19 @@ func snapshotIdentity(server core.ServerEvidence, evidence core.PaneObservation,
 	}
 	identity := snapshotRecordedIdentity(record)
 	return &identity
+}
+
+// recordedPanes finds the member recorded in each pane of this very server. A
+// restarted server gives the same pane IDs out again on the same socket, and
+// the rows of the old one stay until something reads those members.
+func recordedPanes(server core.ServerEvidence, rows []storage.WorkspaceIdentity) map[string]storage.WorkspaceIdentity {
+	panes := make(map[string]storage.WorkspaceIdentity, len(rows))
+	for _, row := range rows {
+		if row.Binding != nil && row.Binding.Server == server {
+			panes[row.Binding.PaneID] = row
+		}
+	}
+	return panes
 }
 
 // unverifiedIdentity keeps the member that TMT recorded in this pane when the

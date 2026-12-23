@@ -12,7 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
-// unsavedMembers names, on all hosts together, the running members that no
+// unsavedMembers names, on all hosts together, the members in a pane that no
 // restore would bring back. A report without any stays as it was.
 type unsavedMembers struct {
 	Unsaved []workspace.UnsavedMember `json:"unsaved,omitempty"`
@@ -36,7 +36,7 @@ func (u unsavedMembers) text() string {
 		return ""
 	}
 	var lines strings.Builder
-	lines.WriteString("Running members that a restore does not bring back:\n")
+	lines.WriteString("Members in a pane that a restore does not bring back:\n")
 	for _, member := range u.Unsaved {
 		reason := map[string]string{
 			"host_not_saved":      "TMT does not save members of this host",

@@ -125,6 +125,31 @@ func TestWorkspaceCaptureNeverSavesARecordedMemberAsAnEmptyPane(t *testing.T) {
 	}
 }
 
+// The old server's member and the new server's member can both be recorded in
+// pane %5 of one socket; whichever row comes last must not hide the live one.
+func TestWorkspaceCaptureLooksOnlyAtTheMembersOfThisServer(t *testing.T) {
+	server := core.ServerEvidence{Host: "tmux", ID: "new", Socket: "/private/socket", PID: 20, StartTime: "300"}
+	old := server
+	old.ID, old.PID, old.StartTime = "old", 10, "200"
+	row := func(id core.IdentityID, server core.ServerEvidence, pid uint64) storage.WorkspaceIdentity {
+		return storage.WorkspaceIdentity{Identity: core.Identity{ID: id, Name: core.Name(id), Lifetime: core.LifetimeSaved},
+			Binding: &core.Binding{ID: core.BindingID("binding-" + id), IdentityID: id, Server: server, PaneID: "%5", PanePID: pid}}
+	}
+	live, stale := row("live", server, 21), row("stale", old, 11)
+	for name, rows := range map[string][]storage.WorkspaceIdentity{"stale last": {live, stale}, "stale first": {stale, live}} {
+		t.Run(name, func(t *testing.T) {
+			got := unverifiedIdentity(server, core.PaneObservation{ID: "%5", PID: 21}, runtime.Incarnation{PID: 21, Start: "s"},
+				recordedPanes(server, rows)["%5"], nil)
+			if got == nil || got.ID != "live" || got.Unverified == nil {
+				t.Fatalf("saved %+v, want the live member", got)
+			}
+		})
+	}
+	if panes := recordedPanes(server, []storage.WorkspaceIdentity{stale}); len(panes) != 0 {
+		t.Fatalf("a member of the old server was found in the new one: %+v", panes)
+	}
+}
+
 // Native tmux workspace_capture admits saved argv only while its recorded
 // process is the exact live foreground in the pane carrying the marker.
 func TestWorkspaceCaptureRequiresExactForegroundCommandMarker(t *testing.T) {

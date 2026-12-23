@@ -56,7 +56,6 @@ func TestWorkspaceCaptureKeepsARenamedOrUnmarkedMemberAndNamesAnUnsavedOne(t *te
 			t.Fatalf("saved %v", identity)
 		}
 
-		w.exec("UPDATE bindings SET runtime_state='running' WHERE identity_id=?", bound.ID)
 		list := func(args ...string) string {
 			t.Helper()
 			res := w.run(restoreRun{outside: true}, append([]string{"workspace", "ls", "--socket", w.socket}, args...)...)
