@@ -660,11 +660,16 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
   await expect(bar.getByRole('link', { name: 'Work', exact: true })).toHaveCount(0);
   await expect(crumb).toHaveCount(0);
   await expect(current).toBeHidden();
+  // The state's place is as wide before its chip comes as after, so the chip moves nothing.
+  const place = () => bar.locator('.tmt-ui-topbar-controls').boundingBox();
+  const kept = await place();
   await page.evaluate(() => window.scrollTo(0, 600));
   const own = bar.getByRole('tab', { name: /Release plan/ });
   await expect(own.locator('.tmt-ui-document-tab-icon')).toHaveText('🧭');
   await expect(bar.locator('.page-state-chip')).toContainText('Blocked');
   await expect(crumb).toHaveCount(0);
+  expect(await place()).toEqual(kept);
+  expect((await bar.locator('.tmt-ui-topbar-status').boundingBox())!.width).toBe(kept!.width);
   await expect(bar.locator('.page-icon-bar:visible')).toHaveCount(0);
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(bar.locator('.page-state-chip')).toHaveCount(0);

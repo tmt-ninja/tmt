@@ -1107,7 +1107,7 @@ test('an HTML page in a project has a bare bar, no project crumb and More on the
         // Scrolled, the page's tab names it, or a phone's title on a fill of its own (#8814), as on a
         // block page: nothing unbacked sits over the page (lead, 12-02).
         if (width === 390) {
-          await expect(phoneTitle).toHaveText('Bare bar page');
+          await expect(phoneTitle).toHaveText('LAUNCH-1 Bare bar page');
           await expect(phoneTitle).toBeVisible();
           await expect(phoneTitle).toHaveCSS('background-color', /^rgb\(/u);
         } else {

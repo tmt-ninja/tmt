@@ -319,6 +319,14 @@ test('the phone keeps one button in one place (#8815)', async ({ page }) => {
     .click();
   await shown(page, 3);
   steady(await frames(page), 'on a phone');
+  // With no name in the bar, the room kept for it leaves the page under it in reach.
+  const count = (await page.getByRole('button', { name: '8 tabs' }).boundingBox())!;
+  expect(
+    await page.evaluate(
+      ([x, y]) => !!document.elementFromPoint(x!, y!)?.closest('.tmt-ui-shell-bar'),
+      [count.x + count.width + 40, count.y + count.height / 2],
+    ),
+  ).toBe(false);
 });
 
 test('pages with 131 threads move nothing either (#8815)', async ({ page }) => {
