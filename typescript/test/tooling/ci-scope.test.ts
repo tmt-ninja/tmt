@@ -5228,29 +5228,41 @@ describe('required CI gate', () => {
   it('shares the Go test cache but permits only the main push race job to save it', () => {
     const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
     const go = readFileSync(new URL('../../../.github/workflows/go.yml', import.meta.url), 'utf8');
-    for (const workflow of [ci, go]) {
-      const restore = workflow.split(' - &go-cache-restore\n')[1]!.split('\n      - ')[0]!;
+    const hosted = readFileSync(
+      new URL('../../../.github/workflows/hosted-test.yml', import.meta.url),
+      'utf8'
+    );
+    const prefix =
+      "go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}";
+    for (const [workflow, anchor] of [
+      [ci, 'go-cache-restore'],
+      [go, 'go-cache-restore'],
+      [hosted, 'go-cache'],
+    ]) {
+      const restore = workflow!.split(` - &${anchor}\n`)[1]!.split('\n      - ')[0]!;
       expect(restore).toContain('uses: actions/cache/restore@v4');
-      expect(restore).toContain(
-        "key: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}"
-      );
-      expect(restore).not.toContain('restore-keys');
-      expect(workflow).toContain('      - *go-cache-restore');
+      // A saved exact key would pin every job to that day's sources; the prefix takes the newest.
+      expect(restore).toContain(`key: ${prefix}-newest\n`);
+      expect(restore).toContain(`restore-keys: ${prefix}`);
+      expect(workflow).toContain(`      - *${anchor}`);
     }
     const writer = ci.split('\n  go-race:\n')[1]!.split('\n  unit-tests:')[0]!;
-    expect(writer).toContain(
-      "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-primary-key != '' && steps.go-cache.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4"
-    );
+    expect(writer).toContain(`PREFIX: ${prefix}\n`);
+    expect(writer).toContain('run: echo "key=$PREFIX-$(date -u +%F)" >> "$GITHUB_OUTPUT"');
+    expect(writer).toContain('lookup-only: true');
+    const unsaved =
+      "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-today.outcome == 'success' && steps.go-today.outputs.cache-hit != 'true'\n";
+    expect(writer).toContain(`${unsaved}        uses: actions/cache/save@v4`);
     // The shards compile without cgo, so the saved cache must hold their packages too.
-    const saves = writer.split("steps.go-cache.outputs.cache-hit != 'true'\n");
+    const saves = writer.split(unsaved);
     expect(saves).toHaveLength(3);
     expect(saves[1]).toContain(
       "env:\n          CGO_ENABLED: '0'\n        run: go list -export -deps -test -tags nativecompat ./... > /dev/null\n"
     );
     expect(saves[1]).toContain('name: Save Go modules and build cache');
-    const key = 'key: ${{ steps.go-cache.outputs.cache-primary-key }}';
-    expect(writer).toContain(key);
-    expect(ci.split(key)).toHaveLength(2);
+    const key = 'key: ${{ steps.go-day.outputs.key }}';
+    expect(writer.split(key)).toHaveLength(3);
+    expect(ci.split(key)).toHaveLength(3);
     expect(go).not.toContain(key);
   });
 
