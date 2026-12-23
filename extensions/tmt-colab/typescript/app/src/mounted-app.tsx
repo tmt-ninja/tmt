@@ -1,8 +1,9 @@
-import { BrowserAction } from '@tmt/browser-ui/react';
+import { BrowserAction, BrowserCommand } from '@tmt/browser-ui/react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { RouterProvider } from '@tanstack/react-router';
 import { AppHeader } from './app-header.js';
 import { inShell } from './entry.js';
+import type { DeviceKeyError } from './keyring.js';
 import { startMounted, type MountedRuntime } from './mounted-runtime.js';
 import { text } from './strings.js';
 import { NoticeCard } from './notice-card.js';
@@ -37,6 +38,7 @@ export function MountedView({ runtime }: { runtime: MountedRuntime }) {
           <MountedNotice
             state={snapshot.state}
             limit={snapshot.state === 'failed' ? snapshot.limit : undefined}
+            keys={snapshot.state === 'failed' ? snapshot.keys : undefined}
           />
           <UpdateNotice />
         </>
@@ -49,10 +51,13 @@ export function MountedView({ runtime }: { runtime: MountedRuntime }) {
 export function MountedNotice({
   state,
   limit,
+  keys,
 }: {
   state: 'loading' | 'failed' | 'ready';
   /** Why a failed open was refused, when the device is at its Remote session limit. */
   limit?: SessionLimitError;
+  /** This browser does not have the device's keys; a reload cannot help. */
+  keys?: DeviceKeyError;
 }) {
   const title = state !== 'failed' ? text.registering : limit ? text.sessionLimitTitle : text.error;
   // Inside the TMT web app the shell's bar already names Colab while it opens, and a quick open
@@ -77,7 +82,7 @@ export function MountedNotice({
           eyebrow="Paired space"
           title={title}
           actions={
-            state === 'failed' ? (
+            state === 'failed' && !keys ? (
               <BrowserAction
                 type="button"
                 variant="text"
@@ -90,11 +95,26 @@ export function MountedNotice({
           {state === 'failed' &&
             (limit ? (
               <SessionLimitBody refused limit={limit.limit} settingsUrl={limit.settingsUrl} />
+            ) : keys ? (
+              <DeviceKeyBody error={keys} />
             ) : (
               <p>{text.registrationFailed}</p>
             ))}
         </NoticeCard>
       </main>
+    </>
+  );
+}
+
+function DeviceKeyBody({ error }: { error: DeviceKeyError }) {
+  if (error.reason === 'unkept') return <p>{text.deviceKeysUnkept}</p>;
+  return (
+    <>
+      <p>{text.deviceKeysLost}</p>
+      <p>{text.deviceKeysRemove}</p>
+      <BrowserCommand text={`tmt remote members remove-machine ${error.deviceId}`} />
+      <p>{text.deviceKeysPairAgain}</p>
+      <BrowserCommand text="tmt remote pair" />
     </>
   );
 }

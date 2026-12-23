@@ -1381,6 +1381,12 @@ export const text = {
   mountedNote: 'Connected through your paired Remote session.',
   registering: 'Opening your paired space…',
   registrationFailed: 'Could not open this paired space. Reload to retry.',
+  deviceKeysLost:
+    'This browser did not keep the key of this device, so it can no longer open your pages. Your pages are safe.',
+  deviceKeysRemove: 'On the machine that runs Remote, first remove this device:',
+  deviceKeysPairAgain: 'Then pair this browser again:',
+  deviceKeysUnkept:
+    'This browser cannot keep the key that opens your pages. Pair a current version of Chrome, Edge or Firefox instead.',
   pinMismatch:
     'This address does not match the pinned space. Return to the original space address.',
   noWraps: 'This device has no verified page key yet. The page remains blocked.',
