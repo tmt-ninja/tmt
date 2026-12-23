@@ -1,5 +1,5 @@
 """QA-109: a scheduled job goes on after the board closes, the computer restarts and an upgrade."""
-import os, sys, time
+import json, os, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import Failed, NotTested, Terminal, main, until
 
@@ -76,7 +76,11 @@ def restarted(w):
     steady(w, since)
 
 
-def upgraded(w):
+def upgraded(settled):
+    return lambda w: over_an_upgrade(w, settled)
+
+
+def over_an_upgrade(w, settled):
     if not w.old:
         raise NotTested('needs --old: a folder with an older release')
     w.install(w.old)  # Nothing of the new version may touch the store before the upgrade.
@@ -84,14 +88,20 @@ def upgraded(w):
     clock(w)
     if not more(w, 1, 130):
         raise NotTested('control: the job does not run with the old clock')
+    if settled:
+        time.sleep(5)  # Otherwise the upgrade meets the hook that reports the end of the member's turn.
     w.install(w.binaries)
     w.must('ls')
     if w.tmt('service', 'status')[0] == 0:
-        w.tmt('service', 'start')
-    before = len(ran(w))
-    w.check(more(w, before + 2, 160), 'the job goes on after the upgrade', w.tmt('tick', 'status')[1])
+        # The old clock ends when it sees the new store. An installed TMT then starts its own by
+        # itself; a build in a folder does not, so this does what a person does.
+        until('the old clock to end', lambda: json.loads(w.must('tick', 'status', '--json')).get('state') == 'stopped', 90)
+        w.must('service', 'start')
+    before, since = len(ran(w)), time.time()
+    w.check(more(w, before + 2, 160), 'the job goes on after the upgrade',
+            f'runs at {[round(t - since) for t in ran(w)]} s; {w.tmt("ops", "squad", "cron", "ls")[1]}\n{w.tmt("service", "status")[1]}\n{w.tmt("inbox", "--identity", "worker")[1]}')
     steady(w)
 
 
 if __name__ == '__main__':
-    main({'board-closed': board_closed, 'restarted': restarted, 'upgraded': upgraded}, __doc__)
+    main({'board-closed': board_closed, 'restarted': restarted, 'upgraded': upgraded(True), 'upgraded-mid-turn': upgraded(False)}, __doc__)

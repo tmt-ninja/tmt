@@ -20,15 +20,19 @@
     "Runs are a minute apart: never twice, and missed ones do not come in a burst."
   ],
   "symptom": [
-    "Jobs stop without a word when the board closes."
+    "Jobs stop without a word when the board closes.",
+    "After an upgrade a member gets nothing for 5 minutes, then everything at once."
   ],
   "control": "The job ran at least once before the change.",
   "proof": {
     "fails_on": [
-      "6b4e544c32 for board-closed"
+      "6b4e544c32 for board-closed",
+      "e9bee62eb6 for upgraded-mid-turn, in some runs only"
     ],
-    "passes_on": [],
-    "by": "qa-claude; the pass side waits for #8801"
+    "passes_on": [
+      "e9bee62eb6 (#8801) for board-closed and restarted, one run each, and upgraded"
+    ],
+    "by": "qa-claude"
   },
   "needs": {
     "platform": [
@@ -61,6 +65,11 @@
       "name": "upgraded",
       "runs": 3,
       "what": "a new version while the clock runs"
+    },
+    {
+      "name": "upgraded-mid-turn",
+      "runs": 6,
+      "what": "the new version comes at the moment when the member ends a turn"
     }
   ],
   "automated_by": "Tests of #8801 cover the background clock"
