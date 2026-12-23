@@ -9,11 +9,13 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/verifiedstop"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -94,7 +96,10 @@ var errDestinationUnavailable = errors.New("the destination pane is unavailable"
 // the Claude and Codex drivers.
 func (t moveTarget) builtinDriverRefusal(driver core.DriverName) *output.Failure {
 	if t.builtin && driver != core.DriverClaude && driver != core.DriverCodex {
-		return resumeConflict()
+		failure := bindingFailure("RUNTIME_CONFLICT",
+			fmt.Sprintf("The built-in terminal can start only Claude and Codex, and this member uses %s. Nothing was changed.", driver), 5)
+		failure.Suggestion = "Open a tmux, Herdr or Rex pane and run the same command there."
+		return failure
 	}
 	return nil
 }
@@ -222,7 +227,7 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 		return nil, moveRefusal("RUNTIME_CONFLICT", "The identity is already bound to this pane; use ordinary resume here.")
 	}
 	if pane.Marker != nil {
-		return nil, moveRefusal("RUNTIME_CONFLICT", "The destination pane has an ownership marker.")
+		return nil, moveRefusal("RUNTIME_CONFLICT", "This pane already belongs to another member. Nothing was changed. Run the command in another pane.")
 	}
 	if pane.Incarnation == nil {
 		return nil, moveRefusal("RUNTIME_CONFLICT", "The destination process could not be verified.")
@@ -265,6 +270,15 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 	return &stopped, nil
 }
 
+// moveByHand refuses a stop that TMT cannot prove, and names the steps that a
+// person can take instead: without a binding, a resume starts the session here.
+func moveByHand(code string, snapshot core.ResumeSnapshot, old core.Binding, reason string) *output.Failure {
+	failure := moveRefusal(code, fmt.Sprintf(reason, snapshot.Identity.Name, old.PaneID))
+	failure.Suggestion = fmt.Sprintf("Exit the agent in that pane and run there: %s unbind; then run here: %s resume -- %s",
+		flavor.Binary, flavor.Binary, core.CommandWord(string(snapshot.Identity.Name)))
+	return failure
+}
+
 // moveSource is native verified_stop::Source: the exact recorded agent and
 // what a fresh observation of it and its binding showed.
 type moveSource struct {
@@ -278,7 +292,7 @@ type moveSource struct {
 // answers nothing leaves the ownership unverified, which refuses the move.
 func (b bindingCLI) probeMoveSource(ctx context.Context, old core.Binding) (core.EndpointProbe, error) {
 	if old.Server.Host != "tmux" {
-		return b.probePriorBinding(ctx, b.root, old), nil
+		return b.probePriorBindingReason(ctx, b.root, old)
 	}
 	if b.host == nil {
 		return core.EndpointProbe{}, errors.New("tmux is unavailable")
@@ -291,16 +305,26 @@ func (b bindingCLI) probeMoveSource(ctx context.Context, old core.Binding) (core
 func proveMoveSource(ctx context.Context, bindings bindingCLI, snapshot core.ResumeSnapshot, old core.Binding) (moveSource, *output.Failure) {
 	probe, err := bindings.probeMoveSource(ctx, old)
 	if err != nil {
-		return moveSource{}, bindingFailure("RECONCILIATION_FAILED", "Could not observe the old binding's host.", 1)
+		return moveSource{}, bindingFailure("RECONCILIATION_FAILED", fmt.Sprintf(
+			"The %s host could not answer for %s's old pane, so its agent was not stopped. It said: %s.",
+			old.Server.Host, snapshot.Identity.Name, strings.TrimSuffix(err.Error(), ".")), 1)
 	}
 	evidence, _ := core.EvaluateBinding(snapshot.Identity, &old, probe)
+	if evidence == core.BindingUnknown {
+		return moveSource{}, moveRefusal("RUNTIME_CONFLICT", fmt.Sprintf(
+			"The %s host did not give a usable answer for %s's old pane, so its agent was not stopped. Make sure that %s is running and responds.",
+			old.Server.Host, snapshot.Identity.Name, old.Server.Host))
+	}
 	if evidence != core.BindingActive && evidence != core.BindingEndpointLost {
-		return moveSource{}, moveRefusal("RUNTIME_CONFLICT", "The old binding's ownership could not be verified.")
+		return moveSource{}, moveRefusal("RUNTIME_CONFLICT", fmt.Sprintf(
+			"The %s host could not confirm that pane %s is still %s's, so its agent was not stopped. Exit the agent there.",
+			old.Server.Host, old.PaneID, snapshot.Identity.Name))
 	}
 	session := snapshot.Selected
 	if old.Session.Runtime == nil || session != nil && (old.Session.ProviderSessionID == nil || *old.Session.ProviderSessionID != session.ProviderSession) ||
 		old.Session.Runtime.PID == 0 || old.Session.Runtime.PID > math.MaxInt32 {
-		return moveSource{}, moveRefusal("RESUME_UNAVAILABLE", "The old binding has no exact recorded agent session.")
+		return moveSource{}, moveByHand("RESUME_UNAVAILABLE", snapshot, old,
+			"TMT did not record which process runs %s's remembered session in pane %s, so nothing was stopped.")
 	}
 	expected := runtime.Incarnation{PID: int(old.Session.Runtime.PID), Start: old.Session.Runtime.StartIdentity}
 	observer := runtime.Observer{Process: process.Runner{}}
@@ -315,20 +339,25 @@ func proveMoveSource(ctx context.Context, bindings bindingCLI, snapshot core.Res
 			return moveSource{}, moveRefusal("RESUME_UNAVAILABLE", "There is no remembered session to move.")
 		}
 		if old.Session.Runtime.PID == old.PanePID {
-			return moveSource{}, moveRefusal("RUNTIME_CONFLICT", "The agent is the pane process; stopping it would close the pane.")
+			return moveSource{}, moveRefusal("RUNTIME_CONFLICT", fmt.Sprintf(
+				"%s's agent is the only process of pane %s, and stopping it would close that pane. It was not stopped. Exit it there.",
+				snapshot.Identity.Name, old.PaneID))
 		}
 		if evidence != core.BindingActive {
-			return moveSource{}, moveRefusal("RUNTIME_CONFLICT", "The old agent is alive but its pane ownership is no longer verified.")
+			return moveSource{}, moveRefusal("RUNTIME_CONFLICT", fmt.Sprintf(
+				"%s's agent still runs in process %d, but no longer in the pane that TMT recorded, so it was not stopped. Exit it there.",
+				snapshot.Identity.Name, expected.PID))
 		}
 		if main, err := movableProcess(ctx, observer, *session, old, expected); err != nil || !main.Same(expected) {
-			return moveSource{}, moveRefusal("RESUME_UNSUPPORTED", fmt.Sprintf(
-				"The %s driver cannot prove a private main foreground for this %s runtime; shared/channel servers are not stopped.",
-				session.Driver, session.Mode))
+			return moveSource{}, moveByHand("RESUME_UNSUPPORTED", snapshot, old,
+				"TMT cannot prove that it would stop only %s's agent in pane %s, because its process may serve other sessions. Nothing was stopped.")
 		}
 		source.alive = true
 	case runtime.Gone:
 	default:
-		return moveSource{}, moveRefusal("RUNTIME_CONFLICT", "The old agent is suspended or its process could not be verified.")
+		return moveSource{}, moveRefusal("RUNTIME_CONFLICT", fmt.Sprintf(
+			"%s's agent in pane %s is suspended or could not be checked, so it was not stopped. Continue it there with fg.",
+			snapshot.Identity.Name, old.PaneID))
 	}
 	return source, nil
 }

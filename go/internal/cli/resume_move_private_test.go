@@ -97,12 +97,13 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 			"pane=A", "markerA=owned", "replied=true", "codex=none"},
 		// Another identity's marker in the old pane: its ownership cannot be
 		// verified, and the marker is never cleared.
-		"foreign": {"move=5 ", "The old binding's ownership could not be verified. No new agent was launched", "pane=A", "markerA=foreign"},
-		"same":    {"move=5 ", "The identity is already bound to this pane; use ordinary resume here. No new agent was launched", "pane=A"},
-		"marker":  {"move=5 ", "The destination pane has an ownership marker. No new agent was launched", "pane=A"},
-		"pane-process": {"move=5 ", "The agent is the pane process; stopping it would close the pane. No new agent was launched",
+		"foreign": {"move=5 ", "The tmux host could not confirm that pane ", "is still Worker's, so its agent was not stopped. Exit the agent there. No new agent was launched", "pane=A", "markerA=foreign"},
+		// The member is here already, so there is nothing to move: it resumes.
+		"same":   {"move=0 ", "pane=A resumed=true", "markerA=owned"},
+		"marker": {"move=5 ", "This pane already belongs to another member. Nothing was changed. Run the command in another pane. No new agent was launched", "pane=A"},
+		"pane-process": {"move=5 ", "Worker's agent is the only process of pane ", "It was not stopped. Exit it there. No new agent was launched",
 			"pane=A", "paneA=alive"},
-		"stale": {"move=1 ", "The old binding has no exact recorded agent session. No new agent was launched", "pane=A", "markerA=owned"},
+		"stale": {"move=1 ", "TMT did not record which process runs Worker's remembered session in pane ", "so nothing was stopped. No new agent was launched", "unbind; then run here: ", "pane=A", "markerA=owned"},
 	}
 	for mode, parts := range want {
 		got := results["go"][mode]
@@ -113,7 +114,7 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 		}
 		// move-unbound falls through to the ordinary bind, which resumes here
 		// (native move_session.rs:114-115 then bind_existing_identity).
-		if mode != "move" && mode != "move-unbound" && strings.Contains(got, "resumed=true") {
+		if mode != "move" && mode != "move-unbound" && mode != "same" && strings.Contains(got, "resumed=true") {
 			t.Fatalf("Go resume --move %s launched: %s", mode, got)
 		}
 	}
@@ -413,7 +414,9 @@ IFS= read -r keep
 	if exists(launched)() {
 		// The old agent got its TERM: pane A's launcher has exited.
 		poll("pane A launcher exit after the stop", exists(steps+".a"))
-		if mode == "move-driver-same" {
+		if mode == "same" {
+			send(paneA.PaneID, "exit")
+		} else if mode == "move-driver-same" {
 			send(paneA.PaneID, "quit")
 		} else if switching {
 			send(paneB.PaneID, "quit")

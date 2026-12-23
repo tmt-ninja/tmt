@@ -92,6 +92,9 @@ func moveLaunchFailure(failure *output.Failure, name string, effect launchEffect
 	switch effect {
 	case effectNotLaunched:
 		failure.Message += " No new agent was launched."
+		if failure.Suggestion != "" {
+			return failure // The refusal names its own next step.
+		}
 		command = flavor.Binary + " resume --move -- " + word
 	case effectOldStopped:
 		failure.Message += " The old agent was stopped. No new agent was launched."
