@@ -23,6 +23,8 @@ type PageSnapshot struct {
 	Cuts                 []colabmodel.StreamCut
 	Streams              map[string]*PageStream
 	Frozen               bool
+	// Forms are the answer forms recorded when this snapshot was read.
+	Forms map[AnswerKey]*string
 }
 type PageStream struct {
 	Last        uint64
@@ -285,6 +287,9 @@ func loadSnapshot(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (*Pa
 		if err = p.Streams[id].load(ctx, tx, scope); err != nil {
 			return nil, err
 		}
+	}
+	if p.Forms, err = answerForms(ctx, tx, page); err != nil {
+		return nil, err
 	}
 	p.Cuts = p.streamCuts()
 	p.Revision, err = a.Revision(p.Cuts)

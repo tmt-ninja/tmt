@@ -193,34 +193,14 @@ func (c *command) showTemplate(ctx context.Context, selector string) error {
 	if err != nil {
 		return err
 	}
-	var source, short string
-	var updated *int64
-	if row.ID == "" {
+	var source string
+	switch {
+	case row.ID == "":
 		source, err = c.builtInSource(row.Name)
-	} else {
-		err = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-			catalog, e := o.Store.Catalog(ctx, o.Key)
-			if e != nil {
-				return e
-			}
-			short = catalog.ShortID(row.ID)
-			for _, p := range catalog.Pages {
-				if p.ID == row.ID {
-					updated = p.Updated
-					break
-				}
-			}
-			v, e := o.Read(ctx, row.ID)
-			if e != nil {
-				return e
-			}
-			mark, e := v.Template()
-			if e != nil || mark.Name != row.Name {
-				return errors.New("COLAB_TEMPLATE_UNKNOWN")
-			}
-			source = mark.Source
-			return nil
-		})
+	case row.Text == nil:
+		err = errors.New("COLAB_TEMPLATE_UNKNOWN")
+	default:
+		source = *row.Text
 	}
 	if err != nil {
 		return err
@@ -232,19 +212,19 @@ func (c *command) showTemplate(ctx context.Context, selector string) error {
 			Revision string   `json:"revision"`
 			Rules    []string `json:"rules"`
 			Updated  *int64   `json:"lastUpdateAtMs,omitempty"`
-		}{row, page.TemplateRevision(source), rules, updated})
+		}{row, page.TemplateRevision(source), rules, row.Updated})
 	}
 	var b strings.Builder
 	fmt.Fprintln(&b, clistyle.Escape(row.Name))
 	origin := "built in (TMT)"
 	if row.ID != "" {
-		fmt.Fprintln(&b, "id", short)
+		fmt.Fprintln(&b, "id", row.Short)
 		origin = "this space"
 		if row.Author != "" {
 			origin += " · by " + clistyle.Escape(row.Author)
 		}
-		if updated != nil {
-			origin += " · " + lastEditText(*updated, time.Now().UnixMilli())
+		if row.Updated != nil {
+			origin += " · " + lastEditText(*row.Updated, time.Now().UnixMilli())
 		}
 	}
 	noun := "pages"
@@ -266,7 +246,7 @@ func (c *command) showTemplate(ctx context.Context, selector string) error {
 		fmt.Fprintf(&b, "%d %s\n", i+1, clistyle.Escape(text))
 	}
 	if row.ID != "" {
-		fmt.Fprintf(&b, "tmt colab page read %s shows the full source\n", short)
+		fmt.Fprintf(&b, "tmt colab page read %s shows the full source\n", row.Short)
 	} else {
 		fmt.Fprintf(&b, "tmt colab page create --html --reason \"<why HTML>\" --title \"…\" --template %s\n", row.Name)
 	}

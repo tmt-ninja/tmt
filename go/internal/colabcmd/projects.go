@@ -24,20 +24,16 @@ func (c *command) project(ctx context.Context, args []string) error {
 		return errInputInvalid
 	}
 	var catalog *colabstore.Catalog
-	var settings map[string]colabstore.ProjectSettings
 	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
 		var err error
 		catalog, err = o.Store.Catalog(ctx, o.Key)
-		if err == nil && list {
-			settings, err = o.Store.ProjectSettings(ctx)
-		}
 		return err
 	})
 	if err != nil {
 		return err
 	}
 	if list {
-		return c.listProjects(catalog, settings)
+		return c.listProjects(catalog)
 	}
 	name := args[1]
 	switch args[0] {
@@ -151,7 +147,7 @@ func (c *command) projectOutput(out object, rows []clistyle.DetailField) error {
 	return clistyle.WriteDetail(c.out, term, "PROJECTS", rows)
 }
 
-func (c *command) listProjects(catalog *colabstore.Catalog, settings map[string]colabstore.ProjectSettings) error {
+func (c *command) listProjects(catalog *colabstore.Catalog) error {
 	counts := map[string]int{}
 	for _, p := range catalog.Pages {
 		for _, name := range p.Projects {
@@ -168,7 +164,7 @@ func (c *command) listProjects(catalog *colabstore.Catalog, settings map[string]
 	var rows []clistyle.DetailField
 	for _, name := range catalog.Projects {
 		n := counts[name]
-		e := entry{Name: name, Pages: n, ProjectSettings: settings[name]}
+		e := entry{Name: name, Pages: n, ProjectSettings: catalog.Settings[name]}
 		text := fmt.Sprintf("%s · %d page", name, n)
 		if n != 1 {
 			text += "s"

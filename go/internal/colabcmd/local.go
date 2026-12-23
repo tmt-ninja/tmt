@@ -201,11 +201,8 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if subpages || dashboard {
 		args = args[1:]
 	}
-	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-		catalog, err := o.Store.Catalog(ctx, o.Key)
-		if err != nil {
-			return err
-		}
+	return serve.ReadSpace(ctx, c.root, c.exe, func(o *serve.Reading) error {
+		catalog := o.Catalog
 		if len(args) != 2 || !subpages && args[0] != "read" && args[0] != "show" && args[0] != "threads" {
 			return errors.New("invalid Colab command")
 		}
@@ -226,7 +223,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 			return c.print(object{"spaceId": catalog.Space, "pageId": id, "pageType": "shell", "title": meta["title"], "shell": meta["shell"], "epoch": epoch, "membershipHead": head, "revision": v.Revision})
 		}
 		if subpages || args[0] == "show" {
-			return c.inspectPage(ctx, o, catalog, id, v, subpages)
+			return c.inspectPage(ctx, o, id, v, subpages)
 		}
 		source, _ := v.Content["html"].(string)
 		if meta, _ := v.Content["meta"].(object); selection.legacy && (meta["pageType"] != "blocks" || meta["convertedAt"] == nil) {
@@ -681,11 +678,8 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 	}
 	days := expiryDays(settings)
 	cutoff := time.Now().UnixMilli() + 7*dayMS
-	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-		catalog, err := o.Store.Catalog(ctx, o.Key)
-		if err != nil {
-			return err
-		}
+	return serve.ReadSpace(ctx, c.root, c.exe, func(o *serve.Reading) error {
+		catalog := o.Catalog
 		if project != "" && !slices.Contains(catalog.Projects, project) {
 			return errors.New("COLAB_PROJECT_NOT_FOUND")
 		}
@@ -720,13 +714,13 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 			if state != "" || work || p.Title == "" {
 				v, err := o.Read(ctx, p.ID)
 				if err != nil {
-					if ctx.Err() != nil || state == "" {
+					if ctx.Err() != nil || o.Moved() || state == "" {
 						return err
 					}
 					unavailable = append(unavailable, p.ID)
 					continue
 				}
-				if v.Revision != p.Revision {
+				if v.Revision != p.Revision { // a frozen page
 					return colabstore.ErrConflict
 				}
 				meta, _ := v.Content["meta"].(object)

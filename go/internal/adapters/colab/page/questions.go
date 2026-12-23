@@ -89,13 +89,15 @@ func (o *Owner) QuestionStates(ctx context.Context, v *View, bind bool) ([]any, 
 	if err != nil {
 		return nil, err
 	}
-	recorded, err := o.Store.AnswerForms(ctx, o.Key, c.PageID, v.Revision, nil)
-	if err != nil {
-		return nil, err
-	}
+	recorded := v.snapshot.Forms
 	// An answer is bound to the form it answered, on a page of blocks and
 	// on an HTML page alike, so a later change of the question reopens it.
 	if bind {
+		// Another reader of the same page may have bound some since.
+		recorded, err = o.Store.AnswerForms(ctx, o.Key, c.PageID, v.Revision, nil)
+		if err != nil {
+			return nil, err
+		}
 		missing := map[colabstore.AnswerKey]*string{}
 		c.eachAnswer(owners, func(comment Comment) {
 			key := colabstore.AnswerKey{Writer: comment.Writer, Message: comment.Id}

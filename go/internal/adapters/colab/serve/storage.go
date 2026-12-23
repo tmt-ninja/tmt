@@ -44,7 +44,7 @@ func (s *Server) storageLocked(ctx context.Context, w http.ResponseWriter, body 
 		deny(w, 400)
 		return nil
 	}
-	usage, v, err := storagePage(ctx, s.owner, req.Page)
+	usage, v, err := storagePage(ctx, storageOwner{s.owner}, req.Page)
 	if err != nil {
 		result(w, nil, err)
 		return nil
@@ -160,20 +160,16 @@ type StorageReport struct {
 
 func ReadStorage(ctx context.Context, root, exe string) (StorageReport, error) {
 	report := StorageReport{Version: 1, Pages: []*colabstore.Usage{}}
-	err := ReadLocal(ctx, root, exe, func(o *page.Owner) error {
-		catalog, err := o.Store.Catalog(ctx, o.Key)
-		if err != nil {
-			return err
-		}
-		report.Space = catalog.Space
-		for _, p := range catalog.Pages {
-			u, _, err := storagePage(ctx, o, p.ID)
+	err := ReadSpace(ctx, root, exe, func(r *Reading) (err error) {
+		report.Space, report.Pages = r.Catalog.Space, []*colabstore.Usage{}
+		for _, p := range r.Catalog.Pages {
+			u, _, err := storagePage(ctx, r, p.ID)
 			if err != nil {
 				return err
 			}
 			report.Pages = append(report.Pages, u)
 		}
-		report.Bytes, report.Free, err = o.Store.DatabaseBytes(ctx)
+		report.Bytes, report.Free, err = r.Store.DatabaseBytes(ctx)
 		return err
 	})
 	if err != nil {
@@ -214,8 +210,20 @@ func measureTotal(u *colabstore.Usage) {
 	u.Total = &total
 }
 
-func storagePage(ctx context.Context, o *page.Owner, id string) (*colabstore.Usage, *page.View, error) {
-	u, err := o.Store.Usage(ctx, o.Key, id)
+// storageReader is a Reading, or a writer that keeps the page still.
+type storageReader interface {
+	Read(context.Context, string) (*page.View, error)
+	Usage(context.Context, string) (*colabstore.Usage, error)
+}
+
+type storageOwner struct{ *page.Owner }
+
+func (o storageOwner) Usage(ctx context.Context, id string) (*colabstore.Usage, error) {
+	return o.Store.Usage(ctx, o.Key, id)
+}
+
+func storagePage(ctx context.Context, o storageReader, id string) (*colabstore.Usage, *page.View, error) {
+	u, err := o.Usage(ctx, id)
 	if err != nil || u.Skipped != nil && *u.Skipped == "archived" {
 		return u, nil, err
 	}
@@ -239,7 +247,7 @@ func Cleanup(ctx context.Context, root, exe string, ids []string, dry bool) ([]C
 		if err == nil {
 			defer s.release()
 			for _, id := range ids {
-				u, v, err := storagePage(ctx, s.owner, id)
+				u, v, err := storagePage(ctx, storageOwner{s.owner}, id)
 				if err != nil {
 					return pages, err
 				}
@@ -264,9 +272,10 @@ func Cleanup(ctx context.Context, root, exe string, ids []string, dry bool) ([]C
 		}
 		code, raw, err := Post(ctx, root, local+"reclaim", body)
 		if dry && len(pages) == 0 && errors.Is(err, ErrNotServing) {
-			err = ReadLocal(ctx, root, exe, func(o *page.Owner) error {
+			err = ReadSpace(ctx, root, exe, func(r *Reading) error {
+				pages = pages[:0]
 				for _, id := range ids {
-					u, _, err := storagePage(ctx, o, id)
+					u, _, err := storagePage(ctx, r, id)
 					if err != nil {
 						return err
 					}
@@ -306,42 +315,41 @@ func (p CleanupPage) valid(code int, id string, dry bool) bool {
 	return code == 200 && p.Freed.History != nil && (!dry || *p.Freed.History == 0)
 }
 
-// PreviewCleanup keeps both estimates on a single read-only connection.
-// Discard the entire result if the space changed between the two reads.
+// PreviewCleanup keeps both estimates on a single read-only connection, and
+// starts again if the space changed between the two reads.
 func PreviewCleanup(ctx context.Context, root, exe, id string, source *string) (CleanupPage, *page.HistoryPreview, error) {
-	var r CleanupPage
+	var out CleanupPage
 	var preview *page.HistoryPreview
-	err := ReadLocal(ctx, root, exe, func(o *page.Owner) error {
-		start, err := o.Store.ReadGeneration(ctx)
+	err := ReadSpace(ctx, root, exe, func(r *Reading) error {
+		start, err := r.Store.ReadGeneration(ctx)
 		if err != nil {
 			return err
 		}
-		u, v, err := storagePage(ctx, o, id)
-		if err != nil {
-			return err
-		}
-		r = cleanupEstimate(u, true)
-		if v == nil {
-			v, err = o.Read(ctx, id)
+		failed := func() error {
+			u, v, err := storagePage(ctx, r, id)
 			if err != nil {
 				return err
 			}
-		}
-		preview, err = o.PreviewHistory(ctx, v, source)
-		if err != nil {
+			out = cleanupEstimate(u, true)
+			if v == nil {
+				if v, err = r.Read(ctx, id); err != nil {
+					return err
+				}
+			}
+			preview, err = r.PreviewHistory(ctx, v, source)
 			return err
+		}()
+		if r.Moved() {
+			return failed
 		}
-		end, err := o.Store.ReadGeneration(ctx)
-		if err != nil {
-			return err
+		end, err := r.Store.ReadGeneration(ctx)
+		if err == nil && end != start {
+			return r.Again(ctx, id)
 		}
-		if end != start {
-			return ErrStaleBase
-		}
-		return nil
+		return errors.Join(failed, err)
 	})
 	if err != nil {
 		return CleanupPage{}, nil, err
 	}
-	return r, preview, nil
+	return out, preview, nil
 }

@@ -60,6 +60,8 @@ type Catalog struct {
 	Pages         []CatalogPage `json:"pages"`
 	Projects      []string      `json:"projects"`
 	Pins          ProjectPins   `json:"projectPins"`
+	// Settings are the CLI's own; the app reads them on the project.
+	Settings map[string]ProjectSettings `json:"-"`
 }
 
 func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
@@ -95,6 +97,9 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 		return nil, err
 	}
 	if c.Projects, err = catalogNames(ctx, tx, "SELECT name FROM projects ORDER BY name"); err != nil {
+		return nil, err
+	}
+	if c.Settings, err = projectSettings(ctx, tx); err != nil {
 		return nil, err
 	}
 	if !c.Pins.Automatic {
@@ -265,6 +270,8 @@ func (s *Store) Pages(ctx context.Context, key *Keyring) ([]string, error) {
 }
 
 type Usage struct {
+	// Revision is the page's when it was measured.
+	Revision    string           `json:"-"`
 	Page        string           `json:"pageId"`
 	Title       *string          `json:"title"`
 	Content     int64            `json:"contentBytes"`
@@ -291,7 +298,7 @@ func (s *Store) Usage(ctx context.Context, key *Keyring, page string) (*Usage, e
 	if err != nil {
 		return nil, err
 	}
-	u := &Usage{Page: page, Freeable: map[string]int64{"history": 0, "files": 0}}
+	u := &Usage{Page: page, Revision: p.Revision, Freeable: map[string]int64{"history": 0, "files": 0}}
 	var total int64
 	err = tx.QueryRowContext(ctx, `SELECT coalesce(sum(CASE WHEN namespace='content' THEN size END),0),coalesce(sum(CASE WHEN namespace='own' THEN size END),0) FROM (
  SELECT namespace,length(payload) AS size FROM receipts WHERE page=?1

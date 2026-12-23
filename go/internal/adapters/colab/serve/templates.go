@@ -29,6 +29,11 @@ type TemplateRow struct {
 	Default bool   `json:"default"`
 	UsedBy  int    `json:"usedBy"`
 	Author  string `json:"author,omitempty"`
+	// What template show adds, from the same read. Text is nil for a page
+	// that no longer offers its template.
+	Text    *string `json:"-"`
+	Short   string  `json:"-"`
+	Updated *int64  `json:"-"`
 }
 type TemplateListing struct {
 	pages     []string
@@ -59,7 +64,9 @@ func defaultTemplate(root string) string {
 // ListTemplates opens an independent read-only fold so a long catalog scan
 // never holds the service writer lock. Only display metadata leaves the fold.
 func ListTemplates(ctx context.Context, root, exe string) (TemplateListing, error) {
-	return templateCatalog(ctx, root, exe, defaultTemplate(root), true)
+	return listTemplates(ctx, defaultTemplate(root), true, func(list func(*colabstore.Catalog, pageReader) error) error {
+		return ReadSpace(ctx, root, exe, func(r *Reading) error { return list(r.Catalog, r.Read) })
+	})
 }
 
 var (
@@ -95,7 +102,23 @@ func templateCatalog(ctx context.Context, root, exe, selector string, fallback b
 	})
 }
 
+// readTemplateCatalog takes each page as it is when its turn comes: a write
+// that starts from a template checks that template again.
 func readTemplateCatalog(ctx context.Context, selector string, fallback bool, read templateReader) (TemplateListing, error) {
+	return listTemplates(ctx, selector, fallback, func(list func(*colabstore.Catalog, pageReader) error) error {
+		return read(func(o *page.Owner) error {
+			catalog, err := o.Store.Catalog(ctx, o.Key)
+			if err != nil {
+				return err
+			}
+			return list(catalog, o.Read)
+		})
+	})
+}
+
+type pageReader func(context.Context, string) (*page.View, error)
+
+func listTemplates(ctx context.Context, selector string, fallback bool, read func(func(*colabstore.Catalog, pageReader) error) error) (TemplateListing, error) {
 	var out TemplateListing
 	for _, b := range colabschema.BuiltInTemplates() {
 		out.Templates = append(out.Templates, TemplateRow{Name: b.Name, Layout: b.Layout, Summary: b.Summary, Source: "builtIn"})
@@ -103,14 +126,12 @@ func readTemplateCatalog(ctx context.Context, selector string, fallback bool, re
 	builtin := len(out.Templates)
 	used := map[string]int{}
 	var pages []string
-	err := read(func(o *page.Owner) error {
-		catalog, err := o.Store.Catalog(ctx, o.Key)
-		if err != nil {
-			return err
-		}
+	err := read(func(catalog *colabstore.Catalog, read pageReader) error {
+		out.Templates, pages = out.Templates[:builtin], nil
+		clear(used)
 		for _, p := range catalog.Pages {
 			pages = append(pages, p.ID)
-			v, err := o.Read(ctx, p.ID)
+			v, err := read(ctx, p.ID)
 			if err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -134,7 +155,11 @@ func readTemplateCatalog(ctx context.Context, selector string, fallback bool, re
 			summary, _ := mark["description"].(string)
 			layout, _ := meta["layout"].(string)
 			author, _ := meta["originalAuthor"].(string)
-			out.Templates = append(out.Templates, TemplateRow{Name: name, ID: p.ID, Source: "space", Layout: cmp.Or(layout, "freeform"), Summary: summary, Author: author})
+			row := TemplateRow{Name: name, ID: p.ID, Source: "space", Layout: cmp.Or(layout, "freeform"), Summary: summary, Author: author, Short: catalog.ShortID(p.ID), Updated: p.Updated}
+			if offered, err := v.Template(); err == nil {
+				row.Text = &offered.Source
+			}
+			out.Templates = append(out.Templates, row)
 		}
 		return nil
 	})

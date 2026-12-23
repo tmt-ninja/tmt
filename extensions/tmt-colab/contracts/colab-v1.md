@@ -7026,6 +7026,16 @@ fall back to an offline writer after an IPC send. The owner runner alone signs,
 mutates and records replay outcomes. Read commands MUST NOT initialize missing
 state, change journal mode or migrate schemas.
 
+A command that only reads the space MUST NOT fail because something else changed it meanwhile
+(#8753). Its answer is one state of the space: one catalog, and each page at the revision that
+catalog names. If a page moved before it was read, the command takes a newer catalog and reads
+again only what changed. It starts again for at most ten seconds; then it fails with
+`The space kept changing while this command read it. Nothing was changed. Run the same command again.`
+A page that did not change and cannot be read is reported at once with its own error, and a page
+deleted meanwhile is `COLAB_PAGE_DELETED`. A page with a frozen writer stream has no listed revision,
+so `show`, `subpage ls` and a list that has to read it still answer
+`conflicting Colab stream receipt`. Commands that write keep their conflict answers.
+
 Command names precede operands, following the shared CLI style audit (the lead's
 #1307 decision replaces the positional-first #1111 sketch):
 

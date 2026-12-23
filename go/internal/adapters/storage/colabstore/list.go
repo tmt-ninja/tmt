@@ -40,6 +40,14 @@ func (s *Store) AnswerForms(ctx context.Context, key *Keyring, page, revision st
 			}
 		}
 	}
+	out, err := answerForms(ctx, tx, page)
+	if err != nil {
+		return nil, err
+	}
+	return out, tx.Commit()
+}
+
+func answerForms(ctx context.Context, tx *sql.Tx, page string) (map[AnswerKey]*string, error) {
 	rows, err := tx.QueryContext(ctx, "SELECT writer,message,form FROM answer_forms WHERE page=?", page)
 	if err != nil {
 		return nil, err
@@ -54,10 +62,7 @@ func (s *Store) AnswerForms(ctx context.Context, key *Keyring, page, revision st
 		}
 		out[id] = form
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, tx.Commit()
+	return out, rows.Err()
 }
 
 func pageProgress(ctx context.Context, tx *sql.Tx, head string) (map[string]progress, string, error) {

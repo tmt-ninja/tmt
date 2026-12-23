@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -65,7 +64,7 @@ func serving(root string) (bool, error) {
 	return false, lock.Close()
 }
 
-func checkBlock(ctx context.Context, o *page.Owner, id, block string) error {
+func checkBlock(ctx context.Context, o *serve.Reading, id, block string) error {
 	v, err := o.Read(ctx, id)
 	if err != nil {
 		return err
@@ -111,11 +110,8 @@ func (c *command) open(ctx context.Context, args []string) error {
 	}
 	path := "/colab/"
 	facts := object{"pageId": nil, "opened": false, "link": nil, "paired": nil}
-	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-		catalog, err := o.Store.Catalog(ctx, o.Key)
-		if err != nil {
-			return err
-		}
+	err := serve.ReadSpace(ctx, c.root, c.exe, func(o *serve.Reading) error {
+		catalog := o.Catalog
 		facts["spaceId"] = catalog.Space
 		if operand == "" {
 			return nil

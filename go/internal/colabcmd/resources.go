@@ -66,11 +66,8 @@ func (c *command) resource(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	err = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-		catalog, err := o.Store.Catalog(ctx, o.Key)
-		if err != nil {
-			return err
-		}
+	err = serve.ReadSpace(ctx, c.root, c.exe, func(o *serve.Reading) error {
+		catalog := o.Catalog
 		id, err = resolvePage(catalog, args[1])
 		if err != nil || verb != "ls" {
 			return err

@@ -29,7 +29,8 @@ func manualState(meta object) any {
 
 // Read only direct children. Archived links stay in order but do not
 // contribute to progress. An unavailable state cannot count as done.
-func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colabstore.Catalog, id string, v *page.View, list bool) error {
+func (c *command) inspectPage(ctx context.Context, o *serve.Reading, id string, v *page.View, list bool) error {
+	catalog := o.Catalog
 	meta, _ := v.Content["meta"].(object)
 	state := manualState(meta)
 	if list && state == nil {
@@ -40,7 +41,10 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 	for _, row := range catalog.Pages {
 		rows[row.ID] = row
 	}
-	if head.Revision != catalog.Revision || rows[id].Revision != v.Revision {
+	if head.Revision != catalog.Revision {
+		return o.Again(ctx, id)
+	}
+	if rows[id].Revision != v.Revision { // a frozen page
 		return colabstore.ErrConflict
 	}
 	work, _ := meta["work"].(object)
@@ -64,7 +68,7 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 		if known {
 			cv, err := o.Read(ctx, child)
 			if err == nil {
-				if cv.Revision != row.Revision {
+				if cv.Revision != row.Revision { // a frozen page
 					return colabstore.ErrConflict
 				}
 				cm, _ := cv.Content["meta"].(object)
@@ -72,8 +76,8 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 				if !row.Archived {
 					item["title"] = cm["title"]
 				}
-			} else if ctx.Err() != nil {
-				return ctx.Err()
+			} else if ctx.Err() != nil || o.Moved() {
+				return err
 			}
 		}
 		subpages = append(subpages, item)
@@ -91,13 +95,6 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 		default:
 			counts["unknown"]++
 		}
-	}
-	token, err := o.Store.ListToken(ctx)
-	if err != nil {
-		return err
-	}
-	if token != catalog.Token {
-		return colabstore.ErrConflict
 	}
 	var out object
 	if list {

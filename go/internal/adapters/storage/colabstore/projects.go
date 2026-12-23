@@ -231,8 +231,8 @@ type ProjectSettings struct {
 	Release *string `json:"releaseTagPrefix"`
 }
 
-func (s *Store) ProjectSettings(ctx context.Context) (map[string]ProjectSettings, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT name,repository,release_tag_prefix FROM project_meta WHERE name<>'' AND (repository IS NOT NULL OR release_tag_prefix IS NOT NULL)")
+func projectSettings(ctx context.Context, tx *sql.Tx) (map[string]ProjectSettings, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT name,repository,release_tag_prefix FROM project_meta WHERE name<>'' AND (repository IS NOT NULL OR release_tag_prefix IS NOT NULL)")
 	if err != nil {
 		return nil, err
 	}

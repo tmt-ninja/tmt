@@ -276,11 +276,8 @@ func (c *command) shareLink(ctx context.Context, args []string, flags map[string
 		if len(args) != 0 || yes || len(flags) != 0 {
 			return colabstore.ErrInvalid
 		}
-		return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-			catalog, err := o.Store.Catalog(ctx, o.Key)
-			if err != nil {
-				return err
-			}
+		return serve.ReadSpace(ctx, c.root, c.exe, func(o *serve.Reading) error {
+			catalog := o.Catalog
 			id, err := resolvePage(catalog, selector)
 			if err != nil {
 				return err

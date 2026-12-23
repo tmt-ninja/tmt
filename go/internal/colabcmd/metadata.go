@@ -216,11 +216,8 @@ func (c *command) question(ctx context.Context, verb, selector string, args []st
 		return c.reask(ctx, selector, args)
 	}
 	if (verb == "ls" || verb == "list") && len(args) == 0 {
-		return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-			catalog, err := o.Store.Catalog(ctx, o.Key)
-			if err != nil {
-				return err
-			}
+		return serve.ReadSpace(ctx, c.root, c.exe, func(o *serve.Reading) error {
+			catalog := o.Catalog
 			id, err := resolvePage(catalog, selector)
 			if err != nil {
 				return err

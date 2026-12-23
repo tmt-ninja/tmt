@@ -116,6 +116,15 @@ row per page, and ordinary writes do not touch it. Triggers delete it in the tra
 update or checkpoint, changes the epoch or deletes the page, so it never outlives text its page
 dropped. A fold inside a store transaction (`foldSnapshot`) uses no copy, because the store has one connection.
 
+A CLI command that reads pages beside the catalog uses `serve.ReadSpace` (`serve/reading.go`), not
+`ReadLocal` with its own catalog. Each `Reading.Read` returns the page at the revision the catalog names,
+or ends the round, and the callback runs again on a newer catalog with the pages that still fit it. So the
+callback starts its result anew and prints after its last read. No transaction stays open between the
+reads: without a serve the store has a rollback journal, and a slow reader would hold up every writer.
+What belongs to one page or to the catalog is loaded in that transaction (`PageSnapshot.Forms`,
+`Catalog.Settings`). The contract is in
+[colab-v1](../../../../extensions/tmt-colab/contracts/colab-v1.md#local-management-cli-1307).
+
 Every update a page ever had keeps its row, so an exact retry, a conflicting one and an old position are
 still recognized. Everyday work passes the covered ones by (`colabstore/page_usage.go`): a load starts at
 the row before the last cut that has a checkpoint in both namespaces, a prune visits only rows that still
