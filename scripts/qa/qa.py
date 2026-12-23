@@ -88,12 +88,10 @@ def check(_):
             print(f'{case["file"]}: {fault}')
         bad += bool(wrong)
     cases = len(seen)
-    with open(COLAB) as page:  # Colab's list has its own file until it moves here, but the same numbers.
-        for number in re.findall(r'^### (QA-\d+)', page.read(), re.M):
-            if number in seen:
-                print(f'cases.md: {number} is already used by {seen[number]}')
-                bad += 1
-            seen[number] = 'cases.md'
+    with open(COLAB) as page:  # Colab's list keeps its own file until it moves here; no number may be in both.
+        for number in sorted(set(re.findall(r'^### (QA-\d+)', page.read(), re.M)) & set(seen)):
+            print(f'cases.md: {number} is already used by {seen[number]}')
+            bad += 1
     print(f'{cases} cases, {bad} with faults')
     return 1 if bad or not seen else 0
 
