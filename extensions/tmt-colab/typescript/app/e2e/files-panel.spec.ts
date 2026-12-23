@@ -238,7 +238,7 @@ test('an epoch or admission change disposes shown previews and failures, and a l
     .getByRole('button', { name: 'Close', exact: true })
     .click();
   await rows.nth(1).getByRole('button', { name: text.attachmentDownload }).click();
-  await expect(rows.nth(1).getByRole('alert')).toHaveText(text.attachmentUnavailable);
+  await expect(rows.nth(1).getByRole('alert')).toHaveText(text.attachmentReason.unavailable);
 
   await page.evaluate(async (path) => (await import(path)).advanceDisclosure(), fixture);
   await expect(page.locator('.tmt-block-image-viewer')).toHaveCount(0);
@@ -422,7 +422,7 @@ test('a reader link lists files read-only and only when the page has files', asy
   await rows.nth(0).getByRole('button', { name: text.attachmentDownload }).click();
   expect((await download).suggestedFilename()).toBe('report.txt');
   await rows.nth(2).getByRole('button', { name: text.attachmentDownload }).click();
-  await expect(rows.nth(2).getByRole('alert')).toHaveText(text.attachmentUnavailable);
+  await expect(rows.nth(2).getByRole('alert')).toHaveText(text.attachmentReason.unavailable);
   expect(await page.evaluate(async (reader) => (await import(reader)).opens(), reader)).toEqual([
     'document:shot.png',
     'document:report.txt',

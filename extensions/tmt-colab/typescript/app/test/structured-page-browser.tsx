@@ -801,9 +801,9 @@ export function mount(
       await new Promise((resolve) => setTimeout(resolve, SERVE_MS));
       if (refuseRecipient) {
         refuseRecipient = false;
-        throw Object.assign(
-          new Error('That identity was not found. Check the name or ID and try again.'),
-          { code: 'COLAB_IDENTITY_UNKNOWN' },
+        throw new SaveRefused(
+          'COLAB_IDENTITY_UNKNOWN',
+          'That identity was not found. Check the name or ID and try again.',
         );
       }
       const found = RECIPIENT_AGENTS.find((agent) => agent.agent === selector);

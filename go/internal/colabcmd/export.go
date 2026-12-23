@@ -78,7 +78,8 @@ func (c *command) export(ctx context.Context, selector string, args []string) er
 			row.Reason = "too-large"
 		} else if time.Since(started) < exportBudget {
 			var read serve.AttachmentRead
-			err := c.post(ctx, serve.AttachReadPath, serve.AttachReadRequest{Version: 1, Page: id, Reference: reference}, &read)
+			// An export works without a serve and lists its files as unavailable, so it starts none.
+			err := c.exchange(ctx, func(do func() error) error { return do() }, serve.AttachReadPath, serve.AttachReadRequest{Version: 1, Page: id, Reference: reference}, &read)
 			data, ok := colabmodel.Binary(read.Bytes, colabmodel.AttachmentPlaintextBytes)
 			switch {
 			case err == nil && ok && len(data) == declared:

@@ -26,14 +26,14 @@ const moved = "The page or the space changed after it was read, so the command w
 // refusals says, for each code that is returned without a text of its own, what
 // did not happen, why, and the next step. PAGE becomes the page the command named.
 var refusals = map[string]string{
-	"COLAB_AGENT_TAKEN":                  "Another page is already the Work page of this agent. Find it with tmt colab ls --work --json, and take the agent off it with tmt colab page set THAT-PAGE --clear-agent.",
+	"COLAB_AGENT_TAKEN":                  "Another page is already the Work page of this agent. Find it with tmt colab ls --work --json, and take the agent off it with tmt colab page set ID --clear-agent.",
 	"COLAB_ATTACHMENT_NOT_FOUND":         "The page has no such file now. tmt colab show PAGE --json lists its attachments.",
 	"COLAB_ATTACHMENT_SLOTS_FULL":        "Too many file uploads are unfinished, so this file was not added. See them with tmt colab attachment pending, and give one up with tmt colab attachment cancel SLOT.",
 	"COLAB_BLOCK_NOT_FOUND":              "The page has no such block, or it is deleted. tmt colab block ls PAGE --json lists the blocks.",
 	"COLAB_CAPACITY":                     "This would go over a size or number limit, so it was not done. tmt colab show PAGE --json shows how full the page is.",
 	"COLAB_CONFIRMATION_REQUIRED":        "This needs your confirmation, so it was not done. Run the same command again with --yes.",
 	"COLAB_CONFLICT":                     moved,
-	"COLAB_DENIED":                       "This machine may not change the page, so nothing was changed. Ask the owner of the page to make the change.",
+	"COLAB_DENIED":                       "Colab on this machine did not allow this, so nothing was changed. This happens while Colab stops, or when the page takes no changes now. See the page with tmt colab show PAGE --json, restart Colab with tmt colab stop and tmt colab serve, then run the command again.",
 	"COLAB_DESIGN_RELEASE_INVALID":       "This release of the design system is damaged and was not used. tmt colab design ls lists the releases; choose another one.",
 	"COLAB_DESIGN_RELEASE_NOT_FOUND":     "The design system has no such release. tmt colab design ls lists the released versions.",
 	"COLAB_DESIGN_SYSTEM_NOT_FOUND":      "There is no design system with this name. tmt colab design ls lists them.",
@@ -65,7 +65,7 @@ var refusals = map[string]string{
 	"COLAB_STATE_MISSING":                "The page has no such conversation or file now. tmt colab threads PAGE lists the conversations, and tmt colab show PAGE --json the files.",
 	"COLAB_STREAM_GAP":                   moved,
 	"COLAB_STRUCTURED_PAGE":              "This is a page of blocks; only an HTML page has a layout to choose. Nothing was changed.",
-	"COLAB_TEAM_TAKEN":                   "Another page is already the Work page of this team. Find it with tmt colab ls --work --json, and take the team off it with tmt colab page set THAT-PAGE --clear-team.",
+	"COLAB_TEAM_TAKEN":                   "Another page is already the Work page of this team. Find it with tmt colab ls --work --json, and take the team off it with tmt colab page set ID --clear-team.",
 	"COLAB_TEMPLATE_AMBIGUOUS":           "More than one template has this name. Use the page ID from tmt colab template ls --json.",
 	"COLAB_TEMPLATE_BUILT_IN":            "This template comes with Colab and cannot be removed. To start pages from another one, run tmt colab template default NAME.",
 	"COLAB_TEMPLATE_CHANGED":             "The template changed while the page was being made, so no page was created. Run the command again.",
@@ -109,6 +109,8 @@ func (c *command) refusalText(args []string, code string, err error, text string
 		return moved
 	case colabstore.ErrCapacity.Error():
 		return strings.ReplaceAll(refusals["COLAB_CAPACITY"], "PAGE", pageOperand(args))
+	case colabstore.ErrDenied.Error():
+		return strings.ReplaceAll(refusals["COLAB_DENIED"], "PAGE", pageOperand(args))
 	case serve.ErrUnavailable.Error():
 		return refusals["COLAB_UNAVAILABLE"]
 	}

@@ -178,3 +178,27 @@ func TestRefusalTextKeepsItsOwnSentence(t *testing.T) {
 		t.Error(code, text)
 	}
 }
+
+// A sentence names the page of the command, and never as a part of another word.
+func TestRefusalNamesThePageAsOneWord(t *testing.T) {
+	c := &command{root: t.TempDir()}
+	args := []string{"page", "set", "W-12", "--agent", "builder"}
+	part := regexp.MustCompile(`[\w-]W-12|W-12[\w-]`)
+	named := 0
+	for code := range refusals {
+		text := c.refusalText(args, code, errors.New(code), code)
+		if part.MatchString(text) || strings.Contains(text, "PAGE") {
+			t.Errorf("%s: %s", code, text)
+		}
+		if strings.Contains(text, "W-12") {
+			named++
+		}
+	}
+	if named < 10 {
+		t.Fatal("the page was not named", named)
+	}
+	code, text := c.refusal(args, colabstore.ErrDenied)
+	if code != "COLAB_DENIED" || !strings.Contains(text, "tmt colab show W-12 --json") {
+		t.Fatal(code, text)
+	}
+}

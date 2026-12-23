@@ -297,7 +297,9 @@ test('a file that cannot be opened is reported on its own row without touching o
   await send(page).click();
   const entries = panel.getByTestId('message-attachment');
   await entries.nth(0).getByRole('button', { name: text.attachmentDownload }).click();
-  await expect(entries.nth(0).getByRole('alert')).toHaveText(`✕ ${text.attachmentUnavailable}`);
+  await expect(entries.nth(0).getByRole('alert')).toHaveText(
+    `✕ ${text.attachmentReason.unavailable}`,
+  );
   await expect(entries.nth(1).getByRole('alert')).toHaveCount(0);
 });
 

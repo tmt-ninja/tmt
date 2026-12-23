@@ -801,7 +801,6 @@ export const text = {
   attachmentPreview: 'Preview',
   attachmentHidePreview: 'Hide preview',
   attachmentOpening: 'Opening…',
-  attachmentUnavailable: 'This file is unavailable.',
   attachmentReason: {
     denied: 'You can no longer open this file.',
     'not-found': 'This file is no longer on this page.',
@@ -1122,7 +1121,7 @@ export const text = {
   askAccepted: 'Accepted; awaiting the agent’s reply.',
   askUncertain: 'Delivery is uncertain. The work may have been delivered. Do not resend.',
   askRefused:
-    'Your machine did not accept this message, so it was not delivered. Check the agent, then ask again.',
+    'Your machine refused this message and gave no reason. Look at the agent’s work before you send it again.',
   askCancelled: 'The send was cancelled.',
   export: 'Export page',
   download: 'Download',

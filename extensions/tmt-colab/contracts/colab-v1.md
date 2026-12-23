@@ -9313,7 +9313,8 @@ bytes and spends at most 120 s reading: later rows are `too-large` and `unavaila
 respectively, and are not requested.
 
 Native export asks the running serve for each file over the `attachment-read` route; the CLI
-never opens storage or a backend, so with no serve every row is `unavailable`. The mounted
+never opens storage or a backend and an export starts no serve, so with none every row is
+`unavailable`. The mounted
 browser reads through its existing admitted read, then offers each included file as a download
 under its own filename beside the page files, and lists the other rows with their outcome.
 Both build the same rows and `manifest.json` bytes (`vectors/export-v1.json`); the file list
@@ -9349,7 +9350,8 @@ reference, file:{name,mediaType,sizeBytes,sha256}}`; the result lists the direct
 (the written file), size and digest and never the bytes. Authority is the owner-only socket of this data root, not a
 caller-named agent or device: the serve checks the reference against the current page, access
 and epoch, reads the bytes through its established object channel and verifies them before
-answering. With no serve, or no established channel, it refuses as unavailable. With no established
+answering. With no serve, the command starts one; with no established channel, it refuses as
+unavailable. With no established
 channel the serve's message says so: "Colab attachments are unavailable until a Colab page is opened
 in the browser or Remote restarts." Remote retries a failed startup activation and a lost channel with
 backoff (1 s up to 30 s, [#6308](https://github.com/tmt-ninja/tmt/issues/6308),
@@ -9371,8 +9373,8 @@ page's document attachments, authored by this data root's local writer; `attach 
 <slot>` finishes an earlier attempt. Document attachments only: a message attachment needs a native
 message author, which does not exist yet. The attachment commands start a serve in the background
 when none runs, and only then: a request that was sent is never sent again. The serve waits up to
-five seconds for the object channel that Remote opens. The command needs that channel and a page the local writer may edit now; an archived or deleted page refuses `COLAB_PAGE_INACTIVE`
-and a revoked writer `COLAB_DENIED`, before anything is staged. The file is a regular file of the
+five seconds for the object channel that Remote opens. The command needs that channel and a page
+the local writer may edit now; an archived or deleted page refuses `COLAB_PAGE_INACTIVE` and a revoked writer `COLAB_DENIED`, before anything is staged. The file is a regular file of the
 caller opened without following a link, at most 8 MiB, checked before and while it streams. Its name
 is a display label only. The serve derives the sealed descriptor's type from the staged plaintext
 using the same raster/PDF/UTF-8 rules as the browser; no declared type or filename selects it.

@@ -203,6 +203,9 @@ func (c *command) refusal(args []string, err error) (string, string) {
 	if errors.Is(err, serve.ErrNotServing) {
 		code = "COLAB_UNAVAILABLE"
 	}
+	if errors.Is(err, colabstore.ErrDenied) {
+		code = "COLAB_DENIED"
+	}
 	if errors.Is(err, colabstore.ErrUnsigned) {
 		code = "COLAB_LINK_STOPPED"
 	}

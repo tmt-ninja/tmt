@@ -153,13 +153,19 @@ var errPageInactive = errors.New("COLAB_PAGE_INACTIVE")
 
 // post sends one private local request to the running serve.
 func (c *command) post(ctx context.Context, path string, request, reply any) error {
+	return c.exchange(ctx, c.withServe, path, request, reply)
+}
+
+// exchange sends one request to the serve. through decides what happens when
+// none runs; an answer, also a refusal, is never asked for twice.
+func (c *command) exchange(ctx context.Context, through func(func() error) error, path string, request, reply any) error {
 	body, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}
 	var code int
 	var raw []byte
-	if err = c.withServe(func() (err error) {
+	if err = through(func() (err error) {
 		code, raw, err = serve.Post(ctx, c.root, path, body)
 		return err
 	}); err != nil {
