@@ -1,0 +1,95 @@
+{
+  "id": "QA-130",
+  "title": "A member that lives in Rex restarts, moves and closes like any other",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "Members in panes of a private Rex server, with an installed release.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Quit Rex, or let it crash, start it again and resume two members, each in the old pane of the other.",
+    "Move a member between Rex, tmux and the built-in host, and back.",
+    "Stop a member with `--close`.",
+    "Lose or damage the driver's own file while a member runs."
+  ],
+  "expect": [
+    "Each member runs once, with its conversation, and gets only its own messages.",
+    "`tmt stop --close` closes the pane that TMT opened.",
+    "`tmt ls` says that something is wrong, does not offer to resume a member that runs, and names commands that repair it."
+  ],
+  "symptom": [
+    "A member runs, and `tmt ls` offers to resume it."
+  ],
+  "control": "A pane proves that it is private before a member starts.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.930 (759fc7ef2e) for close-claude, marks-lost and marks-damaged"
+    ],
+    "passes_on": [
+      "5.0.0-alpha.930 (759fc7ef2e) for the other five"
+    ],
+    "by": "qa-claude-2, 3 runs of each"
+  },
+  "needs": {
+    "platform": [
+      "macos"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake",
+    "also": "Rex, and QA_CLI: the folder of an unpacked tmt-cli archive"
+  },
+  "limit_seconds": 180,
+  "run": "rex.py",
+  "variants": [
+    {
+      "name": "restart",
+      "runs": 3,
+      "what": "Rex quits and starts again"
+    },
+    {
+      "name": "crash",
+      "runs": 3,
+      "what": "Rex crashes and starts again"
+    },
+    {
+      "name": "tmux-and-back",
+      "runs": 3,
+      "what": "tmux, Rex, tmux"
+    },
+    {
+      "name": "built-in-and-back",
+      "runs": 3,
+      "what": "Rex, built-in, Rex"
+    },
+    {
+      "name": "close-claude",
+      "runs": 3,
+      "what": "stop --close, Claude"
+    },
+    {
+      "name": "close-codex",
+      "runs": 3,
+      "what": "stop --close, Codex"
+    },
+    {
+      "name": "marks-lost",
+      "runs": 3,
+      "what": "the driver's file is gone"
+    },
+    {
+      "name": "marks-damaged",
+      "runs": 3,
+      "what": "the driver's file is damaged"
+    }
+  ],
+  "automated_by": "Go tests of the Rex driver cover single calls, not a restart"
+}
