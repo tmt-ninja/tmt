@@ -327,6 +327,7 @@ if [ -f "$d/rebind" ]; then
     exit ;;
   esac
 fi
+if [ "$op" = caller ] && [ -f "$d/caller-delay" ]; then sleep "$(cat "$d/caller-delay")"; fi
 cat "$d/$op"
 `
 	for _, driver := range []struct{ name, target, env string }{{"fake", "f{n}", "FIXTURE_AGY_EXTERNAL"}, {"other", "o{n}", "FIXTURE_AGY_OTHER"}} {
@@ -383,18 +384,24 @@ cat "$d/$op"
 		return ""
 	}
 	for _, scenario := range []struct {
-		name, stage, caller, calls                     string
+		name, stage, caller, calls, delay              string
 		winner                                         core.IdentityID
 		unregistered, changed, unmarked, foreignMarker bool
 	}{
 		{name: "standalone external", stage: "external-hook-alone", caller: hostCaller, calls: "caller\nserver\nsnapshot", winner: ext.ID},
 		{name: "nearest external", stage: "external-hook-nearer", caller: hostCaller, calls: "caller\nserver\nsnapshot", winner: ext.ID},
-		{name: "null external", stage: "external-hook-nested", caller: `{"ok":{"pane":null}}`, calls: "caller", winner: builtIn.ID},
-		{name: "off-chain external", stage: "external-hook-nested", caller: offChain, calls: "caller", winner: builtIn.ID},
-		{name: "ambiguous locators", stage: "external-hook-ambiguous", caller: hostCaller},
-		{name: "empty second locator", stage: "external-hook-empty", caller: offChain, calls: "caller", winner: builtIn.ID},
-		{name: "same pane", stage: "external-hook-nested", caller: hostCaller, calls: "caller"},
-		{name: "driver failure", stage: "external-hook-nested", caller: `{"error":{"code":"failed","message":"fixture failure"}}`, calls: "caller"},
+		{name: "null external", stage: "external-hook-nested", caller: `{"ok":{"pane":null}}`, winner: builtIn.ID},
+		{name: "off-chain external", stage: "external-hook-nested", caller: offChain, winner: builtIn.ID},
+		// The tmux pane owns the caller by its own terminal, so no driver is
+		// asked: what the driver would answer, and when, changes nothing.
+		{name: "ambiguous locators", stage: "external-hook-ambiguous", caller: hostCaller, winner: builtIn.ID},
+		{name: "empty second locator", stage: "external-hook-empty", caller: offChain, winner: builtIn.ID},
+		{name: "same pane", stage: "external-hook-nested", caller: hostCaller, winner: builtIn.ID},
+		{name: "driver fails", stage: "external-hook-nested", caller: `{"error":{"code":"failed","message":"fixture failure"}}`, winner: builtIn.ID},
+		{name: "driver answers late", stage: "external-hook-nested", caller: offChain, delay: "2", winner: builtIn.ID},
+		{name: "driver hangs", stage: "external-hook-nested", caller: hostCaller, delay: "60", winner: builtIn.ID},
+		// The tmux locator names another pane, so only the driver can decide.
+		{name: "driver fails and tmux is unproved", stage: "external-hook-nearer", caller: `{"error":{"code":"failed","message":"fixture failure"}}`, calls: "caller"},
 		{name: "unregistered", stage: "external-hook-alone", caller: hostCaller, calls: "caller\nserver", unregistered: true},
 		{name: "changed pane", stage: "external-hook-alone", caller: hostCaller, calls: "caller\nserver\nsnapshot", changed: true},
 		{name: "missing marker", stage: "external-hook-alone", caller: hostCaller, calls: "caller\nserver\nsnapshot", unmarked: true},
@@ -407,6 +414,15 @@ cat "$d/$op"
 				write("DELETE FROM host_servers WHERE server_id=?", serverID)
 			}
 			writeFile("caller", scenario.caller)
+			if scenario.delay != "" {
+				delay := filepath.Join(world, "caller-delay")
+				writeFile("caller-delay", scenario.delay)
+				defer func() {
+					if err := os.Remove(delay); err != nil {
+						t.Error(err)
+					}
+				}()
+			}
 			panePID, expectedMarker := tmuxPane.PID, marker
 			if scenario.changed {
 				panePID, expectedMarker = uint64(os.Getpid()), "null"
@@ -547,23 +563,27 @@ func checkAgyExternalActivity(t *testing.T, ctx context.Context, root home.Root,
 					t.Fatalf("refused external %s output=%q, rows %s -> %s", event, out, before, state())
 				}
 			}
-			write("UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,runtime_start_identity=NULL,observed_provider_session_id=NULL WHERE id=?", binding.ID)
-			refuse("adopt-first")
-			write("UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=?,runtime_start_identity=?,observed_provider_session_id=? WHERE id=?",
-				pid, active.Incarnation.Start, session, binding.ID)
-			for _, drift := range []struct{ column, bad, good string }{
-				{"runtime_start_identity", "stale-runtime", active.Incarnation.Start},
-				{"pane_incarnation", "stale-pane", *binding.PaneIncarnation},
-				{"observed_provider_session_id", "stale-session", session},
-			} {
-				write("UPDATE bindings SET "+drift.column+"=? WHERE id=?", drift.bad, binding.ID)
+			// Only an external pane's activity needs its exact recorded session.
+			// The tmux pane keeps the ordinary tmux rules.
+			if route != "tmux" {
+				write("UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,runtime_start_identity=NULL,observed_provider_session_id=NULL WHERE id=?", binding.ID)
+				refuse("adopt-first")
+				write("UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=?,runtime_start_identity=?,observed_provider_session_id=? WHERE id=?",
+					pid, active.Incarnation.Start, session, binding.ID)
+				for _, drift := range []struct{ column, bad, good string }{
+					{"runtime_start_identity", "stale-runtime", active.Incarnation.Start},
+					{"pane_incarnation", "stale-pane", *binding.PaneIncarnation},
+					{"observed_provider_session_id", "stale-session", session},
+				} {
+					write("UPDATE bindings SET "+drift.column+"=? WHERE id=?", drift.bad, binding.ID)
+					refuse("adopt-later")
+					write("UPDATE bindings SET "+drift.column+"=? WHERE id=?", drift.good, binding.ID)
+				}
+				write("UPDATE identity_session_preferences SET provider_session_id='other-session'")
 				refuse("adopt-later")
-				write("UPDATE bindings SET "+drift.column+"=? WHERE id=?", drift.good, binding.ID)
+				write("UPDATE identity_session_preferences SET provider_session_id=?", session)
+				refuse("foreign")
 			}
-			write("UPDATE identity_session_preferences SET provider_session_id='other-session'")
-			refuse("adopt-later")
-			write("UPDATE identity_session_preferences SET provider_session_id=?", session)
-			refuse("foreign")
 			if route != "tmux" {
 				writeFile("snapshot", snapshot(external.PanePID, "null"))
 				refuse("adopt-later")
@@ -576,9 +596,12 @@ func checkAgyExternalActivity(t *testing.T, ctx context.Context, root home.Root,
 				write("INSERT INTO host_servers(server_id,host,socket_path,server_pid,server_start_time,first_seen_at_ms) VALUES (?,'fake',?,?,?,?)",
 					external.Server.ID, external.Server.Socket, external.Server.PID, external.Server.StartTime, now)
 			}
+			// A failing driver refuses the external pane and never the tmux one.
 			writeFile("caller", `{"error":{"code":"failed","message":"fixture cannot prove caller"}}`)
-			refuse("adopt-later")
-			writeFile("caller", callerAnswer)
+			if route != "tmux" {
+				refuse("adopt-later")
+				writeFile("caller", callerAnswer)
+			}
 			facts := func() string {
 				return row(`SELECT json_array(json_extract(driver_state,'$.activity.state'),json_extract(driver_state,'$.observed.model'),
 					(SELECT count(*) FROM capture_batches),(SELECT count(*) FROM capture_entries WHERE kind='input'))
@@ -595,7 +618,15 @@ func checkAgyExternalActivity(t *testing.T, ctx context.Context, root home.Root,
 				}
 				all.WriteString(out + "\n" + facts() + "\n")
 			}
-			all.WriteString(agyToolEvidence(t, ctx, db, false, run, write))
+			if route == "tmux" {
+				for _, tool := range []struct{ event, phase string }{{"tool-pre", "waiting"}, {"tool-post", "working"}} {
+					if out := run(tool.event); out != "{}" || !strings.HasPrefix(facts(), `["`+tool.phase+`"`) {
+						t.Fatalf("tmux %s = %q %s, want %s", tool.event, out, facts(), tool.phase)
+					}
+				}
+			} else {
+				all.WriteString(agyToolEvidence(t, ctx, db, false, run, write))
+			}
 			// CLI-29g: an unscoped callback from the exact runtime and session
 			// while the binding retains a launch owner. Native's
 			// observe_bound_main_event_with never compares launch_owner; both
@@ -920,18 +951,18 @@ func checkExternalAgyStop(t *testing.T, ctx context.Context, root home.Root, bin
 		}
 	}
 	begin()
-	for _, drift := range []struct{ column, bad, good string }{
-		{"runtime_start_identity", "stale-runtime", runtimeStart},
-		{"observed_provider_session_id", "other-session", session},
-	} {
-		write("UPDATE bindings SET "+drift.column+"=? WHERE id=?", drift.bad, binding.ID)
-		refuse()
-		write("UPDATE bindings SET "+drift.column+"=? WHERE id=?", drift.good, binding.ID)
-	}
-	write("UPDATE identity_session_preferences SET provider_session_id='other-session' WHERE identity_id=?", binding.IdentityID)
-	refuse()
-	write("UPDATE identity_session_preferences SET provider_session_id=? WHERE identity_id=?", session, binding.IdentityID)
 	if external {
+		for _, drift := range []struct{ column, bad, good string }{
+			{"runtime_start_identity", "stale-runtime", runtimeStart},
+			{"observed_provider_session_id", "other-session", session},
+		} {
+			write("UPDATE bindings SET "+drift.column+"=? WHERE id=?", drift.bad, binding.ID)
+			refuse()
+			write("UPDATE bindings SET "+drift.column+"=? WHERE id=?", drift.good, binding.ID)
+		}
+		write("UPDATE identity_session_preferences SET provider_session_id='other-session' WHERE identity_id=?", binding.IdentityID)
+		refuse()
+		write("UPDATE identity_session_preferences SET provider_session_id=? WHERE identity_id=?", session, binding.IdentityID)
 		writeFile("snapshot", unmarked)
 		refuse()
 		writeFile("snapshot", marked)

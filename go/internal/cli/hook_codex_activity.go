@@ -24,7 +24,7 @@ func independentCodexLocatorsAbsent(lookup func(string) (string, bool)) bool {
 }
 
 func (app application) withIndependentCodex(ctx context.Context, root home.Root, selection *string, use independentHookUse) (output.Report, bool) {
-	if !app.independentCallerHasHost(root) || !independentCodexLocatorsAbsent(app.caller.lookup) {
+	if !app.independentCallerHasHost(ctx, root) || !independentCodexLocatorsAbsent(app.caller.lookup) {
 		return hookReport{}, false
 	}
 	observed, err := (runtime.Observer{Process: process.Runner{}}).ObserveCodexDigestHost(ctx, os.Getpid())

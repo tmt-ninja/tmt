@@ -167,10 +167,10 @@ func (b bindingCLI) presence(ctx context.Context, entry bindingEntry) bindingPre
 		return listedBindingPresence(entry, core.BindingUnknown, nil)
 	}
 	binding := *entry.binding
-	probe := b.recordedProbe(ctx, binding)
+	probe := b.probePriorBinding(ctx, b.root, binding)
 	state, _ := core.EvaluateBinding(*entry.identity, &binding, probe)
 	var pane *ports.PaneEvidence
-	if state == core.BindingActive {
+	if state == core.BindingActive && binding.Server.Host == "tmux" {
 		pane = b.paneDetails(ctx, ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID})
 	}
 	return listedBindingPresence(entry, state, pane)

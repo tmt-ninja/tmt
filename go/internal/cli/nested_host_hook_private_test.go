@@ -26,17 +26,18 @@ echo "$3" >> "$d/calls"
 cat > /dev/null
 case "$3" in
   capabilities) cat "$d/capabilities" ;;
-  caller) cat "$d/caller" ;;
+  caller)
+    if [ -f "$d/caller-delay" ]; then sleep "$(cat "$d/caller-delay")"; fi
+    cat "$d/caller" ;;
   *) printf '{"error":{"code":"unsupported","message":"no %s"}}' "$3" ;;
 esac
 `
 
 // TestNestedExternalHookMatchesNative pairs nested-host-hooks.e2e.test.ts
 // (#3583): a hand-started Claude in a private tmux pane that also carries an
-// approved external host's locator. Native host/nested.rs for_nested_caller
-// lets the tmux pane own the caller when the driver's pane is off the
-// caller's ancestry, and refuses (the lifecycle-unavailable line, no tmux
-// fallback) when the driver cannot answer.
+// approved external host's locator. The tmux pane owns the caller by its own
+// terminal, so its hooks never ask the driver: a driver that fails, hangs or
+// answers late takes nothing from them.
 func TestNestedExternalHookMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
@@ -47,32 +48,27 @@ func TestNestedExternalHookMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
 	type engine struct{ name, binary, rootKey string }
 	engines := []engine{{"go", launcher, flavor.EnvHome}}
-	rows := map[string]string{
-		"off-chain": `{"ok":{"pane":{"id":"fake-1","socket":"/tmp/fake.sock","shellPid":999999}}}`,
-		"failing":   `{"error":{"code":"failed","message":"host is wedged"}}`,
+	const offChain = `{"ok":{"pane":{"id":"fake-1","socket":"/tmp/fake.sock","shellPid":999999}}}`
+	rows := []struct{ name, caller, delay string }{
+		{name: "off-chain", caller: offChain},
+		{name: "failing", caller: `{"error":{"code":"failed","message":"host is wedged"}}`},
+		{name: "late", caller: offChain, delay: "2"},
+		{name: "hanging", caller: offChain, delay: "60"},
 	}
-	results := map[string]string{}
 	for _, rt := range engines {
-		for _, row := range []string{"off-chain", "failing"} {
-			t.Run(rt.name+"/"+row, func(t *testing.T) {
-				results[rt.name+" "+row] = nestedHookRow(t, ctx, fake, rt.binary, rt.rootKey, rows[row])
-				t.Logf("%s %s: %s", rt.name, row, results[rt.name+" "+row])
+		for _, row := range rows {
+			t.Run(rt.name+"/"+row.name, func(t *testing.T) {
+				got := nestedHookRow(t, ctx, fake, rt.binary, rt.rootKey, row.caller, row.delay)
+				const want = `event=SessionStart stdout=<json> stderr="" session=33333333-3333-4333-8333-333333333333 asked-caller=false`
+				if got != want {
+					t.Errorf("Go nested hook = %s, want %s", got, want)
+				}
 			})
 		}
 	}
-	unavailable := flavor.Binary + ": lifecycle context unavailable; continuing without context.\n"
-	if got := results["go off-chain"]; !strings.Contains(got, "event=SessionStart stdout=<json>") ||
-		!strings.Contains(got, "stderr=\"\"") || !strings.Contains(got, "session=33333333-3333-4333-8333-333333333333") ||
-		!strings.Contains(got, "asked-caller=true") {
-		t.Errorf("Go nested hook with an off-chain external pane: %s", got)
-	}
-	if got := results["go failing"]; !strings.Contains(got, fmt.Sprintf("stdout=\"\" stderr=%q", unavailable)) ||
-		!strings.Contains(got, "session=none") {
-		t.Errorf("Go nested hook with a failing driver: %s", got)
-	}
 }
 
-func nestedHookRow(t *testing.T, ctx context.Context, fake, launcher, rootKey, caller string) string {
+func nestedHookRow(t *testing.T, ctx context.Context, fake, launcher, rootKey, caller, delay string) string {
 	t.Helper()
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -144,6 +140,14 @@ IFS= read -r keep
 	paneEnv := invoke.OverlayEnv(paneEnvBase, []string{"TMUX=" + server.Socket + "," + serverPID + ",0", "TMUX_PANE=" + pane.PaneID})
 	if code, out, errText := run(paneEnv, "name", "Nested Reader", "-s", "--json"); code != 0 {
 		t.Fatalf("name = %d %s %s", code, out, errText)
+	}
+	// The name command ran outside the pane, where only the driver can tell.
+	// What it asked is not the hook's.
+	if err := os.Remove(filepath.Join(drivers, "calls")); err != nil {
+		t.Fatal(err)
+	}
+	if delay != "" {
+		publishFixtureFile(t, filepath.Join(drivers, "caller-delay"), []byte(delay))
 	}
 	const session = "33333333-3333-4333-8333-333333333333"
 	publishFixtureFile(t, filepath.Join(world, "event-1"),

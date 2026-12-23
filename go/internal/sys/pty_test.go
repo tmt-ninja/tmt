@@ -5,7 +5,9 @@ package sys
 import (
 	"bufio"
 	"os/exec"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -44,5 +46,56 @@ func TestPTYChildUsesControllingTerminalAndNewSize(t *testing.T) {
 	}
 	if err := command.Wait(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestProcessStartNamesTheControllingTerminal(t *testing.T) {
+	master, slave, err := OpenPTY(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer master.Close()
+	defer slave.Close()
+	terminal := func(pid int) uint64 {
+		t.Helper()
+		starts, ok := ReadProcessStarts(t.Context(), []int{pid})
+		if !ok || len(starts) != 1 {
+			t.Fatalf("process start = %+v, %t", starts, ok)
+		}
+		return starts[0].Terminal
+	}
+	run := func(command *exec.Cmd) int {
+		t.Helper()
+		if err := command.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = command.Process.Kill()
+			_ = command.Wait()
+		})
+		return command.Process.Pid
+	}
+	shell := exec.CommandContext(t.Context(), "/bin/sh", "-c", "/bin/sleep 30 & echo $!; wait")
+	CommandOnPTY(shell, slave)
+	parent := run(shell)
+	if err := master.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(master).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	if own, inherited := terminal(parent), terminal(child); own == 0 || own != inherited {
+		t.Fatalf("terminal of a shell and its child = %d, %d", own, inherited)
+	}
+	detached := exec.CommandContext(t.Context(), "/bin/sleep", "30")
+	detached.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if got := terminal(run(detached)); got != 0 {
+		t.Fatalf("terminal of a detached child = %d", got)
 	}
 }

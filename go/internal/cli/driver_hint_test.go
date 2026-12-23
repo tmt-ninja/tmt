@@ -56,7 +56,7 @@ func TestDriverHintEligibilityMatchesNative(t *testing.T) {
 
 // Native skill_reminder.rs driver_hint (:146-160).
 func TestDriverHintNeedsAnUnapprovedHerdrPane(t *testing.T) {
-	hint, place, ok := driverHint("w1:p1", "/run/herdr.sock", false)
+	hint, place, ok := driverHint("herdr", "Herdr", "w1:p1", "/run/herdr.sock", false)
 	if want := "Herdr panes need the Herdr driver: " + flavor.Binary + " driver install herdr"; !ok || hint != want || place != "/run/herdr.sock w1:p1" {
 		t.Fatalf("hint = %q at %q (%v)", hint, place, ok)
 	}
@@ -64,7 +64,7 @@ func TestDriverHintNeedsAnUnapprovedHerdrPane(t *testing.T) {
 		pane, socket string
 		approved     bool
 	}{{"", "/s", false}, {"w1:p1", "", false}, {"w1:p1", "/s", true}} {
-		if _, _, ok := driverHint(tc.pane, tc.socket, tc.approved); ok {
+		if _, _, ok := driverHint("herdr", "Herdr", tc.pane, tc.socket, tc.approved); ok {
 			t.Errorf("%+v: hinted", tc)
 		}
 	}

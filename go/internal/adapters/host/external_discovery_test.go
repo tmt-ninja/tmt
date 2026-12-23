@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
@@ -399,10 +400,85 @@ func TestHookCallerNameNamesOnlyAnApprovedHostWhoseLocatorIsSet(t *testing.T) {
 		{"no approval, locator set", home.Root{Dir: t.TempDir()}, map[string]string{"FIXTURE_PANE": "fixture_1"}, ""},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			name, unambiguous := ReadExternalApprovals(row.root).HookCallerName(set(row.env))
+			name, unambiguous := ReadExternalApprovals(row.root).HookCallerName(t.Context(), nil, os.Getpid(), set(row.env))
 			if name != row.want || !unambiguous {
 				t.Fatalf("HookCallerName = %q, %t; want %q, true", name, unambiguous, row.want)
 			}
 		})
+	}
+}
+
+// A host that runs inside another leaves both locators set. The hook belongs
+// to the pane nearest on the caller's own process ancestry, whichever host was
+// approved first; two hosts that claim one process, or a driver that fails,
+// leave the caller in doubt.
+func TestHookCallerNameElectsTheNearestOfTwoHosts(t *testing.T) {
+	root, inner := fixtureDriverApproval(t)
+	outer := inner
+	outer.Name = "outer"
+	outer.Path = filepath.Join(root.Dir, "outer-driver")
+	if err := os.WriteFile(outer.Path, []byte("#!/bin/sh\nexit 97\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint, err := sys.FingerprintPath(outer.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outer.Fingerprint = fingerprint
+	outer.Capabilities, err = json.Marshal(driverprotocol.Capabilities{
+		Protocols: []uint32{1}, Kind: "host", Name: "outer", Version: "1",
+		Ops: []string{"server", "snapshot", "caller"}, CallerEnv: []string{"OUTER_PANE"}, PaneID: driverprotocol.PaneIDSyntax{Prefix: "outer_"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	locators := map[string]string{"FIXTURE_PANE": "fixture_1", "OUTER_PANE": "outer_1"}
+	lookup := func(key string) (string, bool) { value, ok := locators[key]; return value, ok }
+	self, parent := os.Getpid(), os.Getppid()
+	pane := func(id string, pid int) any {
+		return driverprotocol.CallerResponse{Pane: &driverprotocol.CallerPane{ID: id, Socket: discoverySocket, ShellPID: uint64(pid)}}
+	}
+	for _, row := range []struct {
+		name           string
+		fixture, outer any
+		want           string
+		ok             bool
+	}{
+		{"the inner pane is nearer", pane("fixture_1", self), pane("outer_1", parent), "fixture", true},
+		{"the other pane is nearer", pane("fixture_1", parent), pane("outer_1", self), "outer", true},
+		{"one host has no pane", driverprotocol.CallerResponse{}, pane("outer_1", self), "outer", true},
+		{"both claim one process", pane("fixture_1", self), pane("outer_1", self), "", false},
+		{"one driver fails", nil, pane("outer_1", self), "", false},
+	} {
+		for _, order := range [][]driverRecord{{inner, outer}, {outer, inner}} {
+			t.Run(row.name+"/"+order[0].Name+" first", func(t *testing.T) {
+				version := uint8(1)
+				data, err := json.Marshal(driverRegistry{Version: &version, Drivers: order})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root.Dir, "drivers.json"), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				runner := externalRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+					answer := row.fixture
+					switch {
+					case slices.Contains(spec.Args, inner.Path):
+					case slices.Contains(spec.Args, outer.Path):
+						answer = row.outer
+					default: // the ancestry reads its real processes
+						return process.Runner{}.Run(ctx, spec)
+					}
+					if answer == nil {
+						return ports.Bounded{}, errors.New("driver failed")
+					}
+					return fixtureHostAnswer(t, answer), nil
+				})
+				name, ok := ReadExternalApprovals(root).HookCallerName(t.Context(), runner, self, lookup)
+				if ok != row.ok || ok && name != row.want {
+					t.Fatalf("HookCallerName = %q, %t; want %q, %t", name, ok, row.want, row.ok)
+				}
+			})
+		}
 	}
 }

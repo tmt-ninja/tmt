@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -250,9 +251,41 @@ func (app application) finishAPIStop(ctx context.Context, closePane bool, stoppe
 			}
 		}
 	} else if binding.Server.Host != "pty" {
-		reason = "its host cannot close a pane"
+		return app.closeExternalPane(ctx, fence.root, stopped, identity, binding)
 	}
 	return stopped.withKeptPane(reason)
+}
+
+// closeExternalPane closes a stopped member's own pane through its host driver.
+func (app application) closeExternalPane(ctx context.Context, root home.Root, stopped stopReport,
+	identity core.Identity, binding core.Binding,
+) output.Report {
+	expected := endedCloseBinding(binding)
+	var allowed bool
+	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		allowed, err = tx.Bindings().CanClosePane(expected, uint64(wallClock{}.NowMs()))
+		return err
+	})
+	if err != nil || !allowed {
+		return stopped.withKeptPane("the stopped binding could not be confirmed or has a pending launch")
+	}
+	outcome, err := host.CloseExternalPane(ctx, root, process.Runner{}, identity, expected)
+	switch {
+	case outcome == host.ExternalPaneClosed:
+		stopped.Pane = "closed"
+	case outcome == host.ExternalPaneGone:
+		stopped.Pane = "gone"
+	case outcome == host.ExternalPaneUnsupported:
+		return stopped.withKeptPane("its host cannot close a pane")
+	case outcome == host.ExternalPaneForeign:
+		return stopped.withKeptPane(flavor.Binary + " did not open that pane")
+	case err != nil:
+		return stopped.withKeptPane("the " + binding.Server.Host + " host could not close it safely")
+	default:
+		return stopped.withKeptPane("its pane could not be verified")
+	}
+	return stopped
 }
 
 func (app application) finishStop(ctx context.Context, closePane bool, stopped stopReport, identity core.Identity, binding *core.Binding) output.Report {

@@ -202,3 +202,53 @@ func TestPinnedCallerAncestryOrdersStartsAsNative(t *testing.T) {
 		})
 	}
 }
+
+func TestCallerOnPaneTerminalExcludesANearerTerminalHost(t *testing.T) {
+	const paneTTY, innerTTY = 7, 9
+	for _, row := range []struct {
+		name                    string
+		hook, agent, pane, root uint64
+		main                    int
+		want                    bool
+	}{
+		{"hook on the pane's terminal", paneTTY, paneTTY, paneTTY, 0, 900, true},
+		{"detached hook below its agent", 0, paneTTY, paneTTY, 0, 900, true},
+		{"pane is the caller itself", paneTTY, 0, 0, 0, 1100, true},
+		{"terminal host inside the pane", innerTTY, innerTTY, paneTTY, 0, 900, false},
+		{"detached hook below an inner host", 0, innerTTY, paneTTY, 0, 900, false},
+		{"detached host between", paneTTY, 0, paneTTY, 0, 900, false},
+		{"pane without a terminal", 0, 0, 0, 0, 900, false},
+		{"pane off the ancestry", paneTTY, paneTTY, paneTTY, 0, 800, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			tree := map[int]sys.ProcessStart{}
+			for _, link := range []struct {
+				pid, parent int
+				seconds     uint64
+				terminal    uint64
+			}{{1100, 1000, 5_000, row.hook}, {1000, 900, 4_000, row.agent}, {900, 700, 3_000, row.pane}, {700, 1, 2_000, row.root}} {
+				start := liveLink(link.parent, link.seconds, 0)
+				start.Terminal = link.terminal
+				tree[link.pid] = start
+			}
+			chain, err := Observer{Process: newNativeLinkRunner(t, tree)}.PinnedCallerAncestry(soonContext(t), 1100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pane := Incarnation{PID: row.main, Start: chain[0].Start}
+			for _, link := range chain {
+				if link.PID == row.main {
+					pane = link
+				}
+			}
+			observer := Observer{Process: newNativeLinkRunner(t, tree)}
+			if got := observer.CallerOnPaneTerminal(soonContext(t), 1100, pane); got != row.want {
+				t.Fatalf("on the pane's terminal = %t, want %t", got, row.want)
+			}
+			pane.Start = "another start"
+			if (Observer{Process: newNativeLinkRunner(t, tree)}).CallerOnPaneTerminal(soonContext(t), 1100, pane) {
+				t.Fatal("a reused pid owns the caller")
+			}
+		})
+	}
+}

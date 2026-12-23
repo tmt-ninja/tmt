@@ -189,7 +189,14 @@ func TestDriverCallRefusalProcess(t *testing.T) {
 				t.Fatalf("%q: %q", args, got.Stderr)
 			}
 		}
+		// The one driver tmt serves answers without opening any TMT state.
+		if got := w.run(driverprotocol.Subcommand, "1", "capabilities"); got.ExitCode != 0 || !strings.Contains(string(got.Stdout), `"name":"rex"`) {
+			t.Fatalf("driver call: %d %q %q", got.ExitCode, got.Stdout, got.Stderr)
+		}
+		unchanged()
 		delete(w.env, driverprotocol.CallEnv)
+		w.preflightError(1, "DRIVER_CALL_REFUSED", driverprotocol.Subcommand, "1", "capabilities")
+		unchanged()
 		if got := w.run("ls", "--json"); got.ExitCode != 0 {
 			t.Fatalf("after marker: %q %q", got.Stdout, got.Stderr)
 		}

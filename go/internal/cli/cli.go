@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/rex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -52,6 +53,15 @@ func Main(args []string, stdout, stderr io.Writer) int {
 }
 
 func runMain(args []string, stdout, stderr io.Writer, processEntry bool) int {
+	// The Rex driver is this executable. It answers before anything of TMT's
+	// is set up, so a driver call opens no store, configuration or notes.
+	if len(args) > 0 && args[0] == driverprotocol.Subcommand {
+		if _, driverCall := invoke.LookupEnv(driverprotocol.CallEnv); !driverCall {
+			return publish(stdout, stderr, bindingFailure("DRIVER_CALL_REFUSED",
+				flavor.Binary+" answers "+driverprotocol.Subcommand+" only when "+flavor.Binary+" itself calls a host driver.", 1), slices.Contains(args, "--json"))
+		}
+		return rex.Serve(args, os.Stdin, stdout, Version)
+	}
 	app := systemApplication()
 	app.processEntry = processEntry
 	if executable, err := os.Executable(); err == nil {

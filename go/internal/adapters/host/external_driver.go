@@ -161,7 +161,7 @@ func RemoveDriverApproval(ctx context.Context, root home.Root, name string) (str
 		registry.Drivers = slices.DeleteFunc(registry.Drivers, func(record driverRecord) bool {
 			return record.Name == name
 		})
-		if name == "herdr" && !slices.Contains(registry.Declined, name) {
+		if shippedDriver(name) && !slices.Contains(registry.Declined, name) {
 			registry.Declined = append(registry.Declined, name)
 		}
 		return true, nil
@@ -328,7 +328,7 @@ func readDriverInventory(ctx context.Context, root home.Root, runner ports.Proce
 		}
 		var state string
 		var reason *string
-		if runner != nil && record.Name == shippedHerdr && record.Source == "firstParty" &&
+		if runner != nil && shippedDriver(record.Name) && record.Source == "firstParty" &&
 			!slices.Contains(registry.Declined, record.Name) {
 			previous := record
 			record, state, reason = inventoryAfterFirstPartyRenewal(ctx, root, runner, executable, record, env)
@@ -448,6 +448,7 @@ type externalDriver struct {
 	grammar *driverprotocol.Grammar
 	runner  ports.Process
 	env     []string
+	root    home.Root
 }
 
 // ExternalApprovals is one read-only snapshot of the registry for a host operation.
@@ -562,7 +563,7 @@ func (a ExternalApprovals) driverFor(ctx context.Context, runner ports.Process, 
 			return nil, approval.reason, nil
 		}
 		driver := &externalDriver{record: record, caps: approval.caps, runner: runner,
-			env: driverChildEnv(os.Environ(), a.root)}
+			env: driverChildEnv(os.Environ(), a.root), root: a.root}
 		if runner == nil || record.Protocol != driverprotocol.Protocol ||
 			driver.caps.Name != name || !slices.Contains(driver.caps.Protocols, driverprotocol.Protocol) {
 			return nil, "", ErrDriverUnavailable
@@ -818,7 +819,15 @@ func (d *externalDriver) run(ctx context.Context, op driverprotocol.Op, body any
 	if remaining <= 0 {
 		return nil, errors.Join(errDriverCallNotStarted, context.DeadlineExceeded)
 	}
-	request, err := output.Marshal(driverprotocol.Request[any]{DeadlineMs: uint64(remaining.Milliseconds()), Body: body})
+	stateDir := ""
+	if d.caps.StateDir && op.UsesStateDir() {
+		var err error
+		if stateDir, err = admitDriverState(d.root, d.record.Name, op == driverprotocol.OpPublish); err != nil {
+			return nil, &DriverFailure{Driver: d.record.Name, Kind: DriverEvidence,
+				Reason: err.Error(), cause: errors.Join(errDriverCallNotStarted, err)}
+		}
+	}
+	request, err := output.Marshal(driverprotocol.Request[any]{DeadlineMs: uint64(remaining.Milliseconds()), StateDir: stateDir, Body: body})
 	if err != nil || len(request) > driverprotocol.MaxRequestBytes {
 		return nil, fmt.Errorf("%w: invalid external host request", errDriverCallNotStarted)
 	}

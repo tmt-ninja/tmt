@@ -100,6 +100,17 @@ func (op Op) IsRuntime() bool {
 	}
 }
 
+// UsesStateDir reports whether a driver that asked for a state directory gets
+// it with op: the operations that read or change a pane's marker.
+func (op Op) UsesStateDir() bool {
+	switch op {
+	case OpSnapshot, OpProbe, OpPublish, OpClear, OpClose:
+		return true
+	default:
+		return false
+	}
+}
+
 // Bounds returns the deadline and maximum output size for op.
 func (op Op) Bounds() OpLimits {
 	switch op {

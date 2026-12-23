@@ -9,7 +9,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
-// dropHostTmux reads only the socket field of TMUX (before the first comma)
+// dropHostPane reads only the socket field of TMUX (before the first comma)
 // and drops TMUX and TMUX_PANE for any alias of a host directory, whether or
 // not TMUX_TMPDIR is set, while a private test pane keeps both.
 func TestDropHostTmuxHandlesAliasesAndCommaFields(t *testing.T) {
@@ -37,7 +37,7 @@ func TestDropHostTmuxHandlesAliasesAndCommaFields(t *testing.T) {
 			t.Setenv("TMUX", tc.tmux)
 			t.Setenv("TMUX_PANE", "%3")
 			t.Setenv("TMUX_TMPDIR", tc.tmpdir)
-			if err := dropHostTmux(marker); err != nil {
+			if err := dropHostPane(marker); err != nil {
 				t.Fatal(err)
 			}
 			_, keptTmux := os.LookupEnv("TMUX")
@@ -46,5 +46,22 @@ func TestDropHostTmuxHandlesAliasesAndCommaFields(t *testing.T) {
 				t.Fatalf("TMUX kept=%v TMUX_PANE kept=%v; want dropped=%v", keptTmux, keptPane, tc.dropped)
 			}
 		})
+	}
+}
+
+func TestDropHostPaneLeavesNoRexPane(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "marker")
+	if err := invoke.InitTmuxGuard(marker, []string{"/tmp/tmux-" + strconv.Itoa(os.Getuid())}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("REX_SERVER", "unix:///unused")
+	t.Setenv("REX_BLOCK", "block:unused")
+	if err := dropHostPane(marker); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"REX_SERVER", "REX_BLOCK"} {
+		if _, kept := os.LookupEnv(name); kept {
+			t.Errorf("%s reached the tests", name)
+		}
 	}
 }

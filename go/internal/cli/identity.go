@@ -115,7 +115,7 @@ func (app application) runIdentity(ctx context.Context, root home.Root, inv invo
 			return createIdentity(ctx, store, inv.operands[0], targets)
 		case "show":
 			if inv.has("expect-name") {
-				return app.showPinnedIdentity(ctx, inv.operands[0], inv.options["expect-name"])
+				return app.showPinnedIdentity(ctx, root, inv.operands[0], inv.options["expect-name"])
 			}
 			return app.showIdentity(ctx, selection, targets)
 		case "ls":
@@ -248,7 +248,7 @@ func readPinnedIdentity(records ports.IdentityRepo, id core.IdentityID, expected
 	return identity, nil
 }
 
-func (app application) showPinnedIdentity(ctx context.Context, selector, expected string) output.Report {
+func (app application) showPinnedIdentity(ctx context.Context, root home.Root, selector, expected string) output.Report {
 	var entry bindingEntry
 	var display *core.RuntimeDisplay
 	var learning *core.SessionLearningDisplay
@@ -277,6 +277,7 @@ func (app application) showPinnedIdentity(ctx context.Context, selector, expecte
 		return identityOperationFailure()
 	}
 	cli := newBindingCLI(app.store, app.caller.lookup)
+	cli.root = root
 	return identityDetailReport{identity: *entry.identity, presence: cli.presence(ctx, entry).presence, resume: bindingResumeJSON(display), learning: projectBindingLearning(learning, *entry.identity, display)}
 }
 

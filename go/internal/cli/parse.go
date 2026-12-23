@@ -419,7 +419,7 @@ type clapGroup struct {
 var (
 	clapEnrollment = &clapGroup{args: []string{"target", "binding"}, display: "<target|--binding <binding>>"}
 	clapRanges     = map[string][]string{"range": {"1d", "7d", "30d"}}
-	clapLaunchHost = []string{"tmux", "herdr", "pty"}
+	clapLaunchHost = []string{"tmux", "herdr", "rex", "pty"}
 	clapWorkspace  = clapRules{conflicts: map[string][]string{"host": {"socket"}}}
 	// Native grammar/workspace.rs restore: --layout-only conflicts_with host,
 	// --fresh requires host.

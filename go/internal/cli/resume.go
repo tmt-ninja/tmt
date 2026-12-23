@@ -73,17 +73,16 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 			return app.startPTYLaunch(ctx, root, inv, true, inv.operands[0], stdout, stderr)
 		}
 	}
-	// Native run_observed: Host::for_caller elects the caller's herdr pane
-	// for an explicit --host herdr or no host; any other explicit host the
-	// caller is not in is refused before any state is read.
-	var herdr *host.ExternalFocusCaller
-	if selected := inv.options["host"]; !builtin && selected != "tmux" {
-		herdr = app.herdrCaller(ctx, root)
-		if selected != "" && herdr == nil {
+	// Native run_observed: Host::for_caller elects the caller's external pane
+	// for its own --host or no host; any other explicit host is refused
+	// before any state is read.
+	var external *host.ExternalFocusCaller
+	if selected := inv.options["host"]; !builtin {
+		external = app.launchCaller(ctx, root)
+		if selected == "tmux" && external != nil ||
+			selected != "" && selected != "tmux" && (external == nil || external.Server.Host != selected) {
 			return fail(externalHostRefused(selected))
 		}
-	} else if selected == "tmux" && app.callerInHerdr(ctx, root) {
-		return fail(externalHostRefused("tmux"))
 	}
 	for _, option := range []string{"model", "effort"} {
 		if inv.has(option) && !validResumeSetting(inv.options[option]) {
@@ -94,17 +93,18 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	// run_observed, which starts the built-in host for a caller in no host
 	// with no --host (run_command.rs:270-279). Only the executable itself
 	// may start the built-in host (processEntry).
-	if !builtin && herdr == nil && inv.options["host"] == "" && len(inv.operands) > 0 &&
+	if !builtin && external == nil && inv.options["host"] == "" && len(inv.operands) > 0 &&
 		app.processEntry && app.callerOutsideAnyHost(root) {
 		return app.startPTYLaunch(ctx, root, inv, true, inv.operands[0], stdout, stderr)
 	}
 
 	bindings := newBindingCLI(app.store, app.caller.lookup)
+	bindings.root = root
 	var selection identitySelection
-	if herdr != nil {
+	if external != nil {
 		// Native resume_command.rs prepare: no name selects the identity
 		// bound to the caller's pane, then resumes it by name.
-		selection.explicit, failure = app.resumeOperandOrExternalCaller(ctx, root, inv, herdr)
+		selection.explicit, failure = app.resumeOperandOrExternalCaller(ctx, root, inv, external)
 	} else {
 		selection, failure = app.selectResumeIdentity(ctx, inv)
 	}
@@ -112,7 +112,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return fail(failure)
 	}
 	var claim callerClaim
-	if member == nil && herdr == nil && (selection.explicit != nil || selection.claim != (callerClaim{})) {
+	if member == nil && external == nil && (selection.explicit != nil || selection.claim != (callerClaim{})) {
 		claim, failure = bindings.callerClaim(ctx)
 		if failure != nil {
 			return fail(launchCallerUnverified())
@@ -132,7 +132,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		closeStore = sync.OnceValue(opened.Close)
 		store = opened
 	}
-	defer app.finishObservedRun(ctx, root, member == nil && herdr == nil, closeStore, stderr, "could not close remembered session state")
+	defer app.finishObservedRun(ctx, root, member == nil && external == nil, closeStore, stderr, "could not close remembered session state")
 	bindings.store = store
 	// The caller's pane a resume binds: its tmux pane, read through the
 	// bindings as they are when the bind runs, or its external pane.
@@ -142,9 +142,8 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 			return bindings.bind(ctx, claim.pane, claim, selected)
 		},
 	}
-	if herdr != nil {
-		bindings.root = root
-		destination = app.externalResumeDestination(root, bindings, herdr)
+	if external != nil {
+		destination = app.externalResumeDestination(root, bindings, external)
 	}
 	// Native parser.rs: --driver always moves (move_running), so --move
 	// with --driver is the switch; in a built-in member the member is the
@@ -153,8 +152,8 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	switch {
 	case member != nil:
 		target = bindings.memberMoveTarget(root, *member)
-	case herdr != nil:
-		target = bindings.externalMoveTarget(root, herdr)
+	case external != nil:
+		target = bindings.externalMoveTarget(root, external)
 	}
 	if inv.has("driver") {
 		return app.runResumeSwitch(ctx, root, inv, bindings, store, selection, target, closeStore, stdout, stderr)
@@ -205,7 +204,6 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return fail(failure)
 	}
 	plan.closeStore = closeStore
-	bindings.root = root
 	var entry bindingEntry
 	if member == nil {
 		entry, failure = bindings.bindExactResume(ctx, destination, plan)
