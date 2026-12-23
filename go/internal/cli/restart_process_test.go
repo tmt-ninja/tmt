@@ -77,6 +77,10 @@ func newRestartWorldIn(t *testing.T, world, tmt, bin string) *restartWorld {
 // leave quits every agent and its shell, then waits for the last hook writes,
 // so nothing writes into the world while it is removed.
 func (w *restartWorld) leave(state string) {
+	// No turn stays held, so every agent reads what is typed.
+	if err := os.RemoveAll(filepath.Join(w.dir, "mode")); err != nil {
+		w.t.Error(err)
+	}
 	// The agent takes one of them, its shell the other.
 	words := [2]string{"/quit", "exit"}
 	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(500 * time.Millisecond) {
@@ -92,7 +96,7 @@ func (w *restartWorld) leave(state string) {
 			return
 		}
 	}
-	w.t.Errorf("the agents did not end\n%s", w.screens())
+	w.t.Errorf("the agents did not end\nlog %+v\n%s", w.records(), w.screens())
 }
 
 func (w *restartWorld) run(status int, args ...string) string {
@@ -270,7 +274,8 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 	})
 	run("a working member restarts when its turn ends", func(t *testing.T, w *restartWorld) {
 		pane := w.start("worker", "claude")
-		w.say(pane, "work 5")
+		w.mode("claude-work", true)
+		w.say(pane, "work")
 		w.until("working", func() bool { return w.member("worker").Session.Activity.State == "working" })
 		w.run(0, "restart", "--when-idle", "--", "worker")
 		if member := w.member("worker"); member.Operation == nil || member.Operation.State != "waiting" {
@@ -281,6 +286,7 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			t.Fatalf("cancelled: %+v, %d starts", member.Operation, len(w.starts()))
 		}
 		w.run(0, "restart", "--when-idle", "--effort", "low", "--", "worker")
+		w.mode("claude-work", false)
 		check(t, w, w.settled("worker", "done", "failed"), pane,
 			fakeAgentRecord{Name: "claude", Session: w.starts()[0].Session, Resumed: true, Model: "claude-opus-5-6", Effort: "low"})
 		w.run(1, "restart", "--cancel", "--", "worker")
@@ -293,7 +299,10 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 		w.settled("one", "handoff")
 		w.run(0, "restart", "--when-idle", "--effort", "high", "--", "two")
 		w.settled("two", "queued")
-		w.say(pane, "work 25")
+		w.mode("claude-work", true)
+		w.say(pane, "work")
+		w.until("two working", func() bool { return w.member("two").Session.Activity.State == "working" })
+		w.mode("claude-slow", false)
 		w.settled("one", "done")
 		// The turn on the machine is two's now, and it gives it back.
 		if member := w.settled("two", "waiting", "starting", "done", "failed"); member.Operation.State != "waiting" || len(w.starts()) != 3 {
@@ -303,6 +312,7 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 		if member := w.settled("one", "done", "failed"); member.Operation.State != "done" || w.member("two").Operation.State != "waiting" {
 			t.Fatalf("the next member did not go on: %+v", member.Operation)
 		}
+		w.mode("claude-work", false)
 		if member := w.settled("two", "done", "failed"); member.Operation.State != "done" || member.Pane != pane {
 			t.Fatalf("member %+v operation %+v", member, member.Operation)
 		}
