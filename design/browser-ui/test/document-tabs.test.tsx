@@ -276,6 +276,13 @@ it('closing a row of the list moves the focus to the row in its place, then to t
       />,
     );
   act(draw);
+  // A tab closed on the strip leaves the focus to the chosen one, not to the list's button (#8815).
+  const strip = host.querySelector<HTMLButtonElement>('[role="tab"] [aria-label="Close Page 2"]')!;
+  act(() => strip.focus());
+  act(() => strip.click());
+  expect(document.activeElement!.getAttribute('data-document-tab')).toBe('p1');
+  open = [...tabs];
+  act(draw);
   act(() => host!.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click());
   const close = (name: string) => {
     const button = host!.querySelector<HTMLButtonElement>(`li button[aria-label="Close ${name}"]`)!;

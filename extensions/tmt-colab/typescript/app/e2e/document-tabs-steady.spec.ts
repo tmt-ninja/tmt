@@ -320,3 +320,38 @@ test('a page chosen from "+N" by keyboard gives its tab the focus (#8815)', asyn
   await shown(page, 20);
   await expect(tab(page, 20)).toBeFocused();
 });
+
+test('the pointer leaves the focus on the strip: a close, "+N" and the phone list (#8815)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(20), { wait: 400 });
+  await shown(page, 1);
+  // The page on screen, closed by its button: its neighbour is chosen.
+  await tab(page, 1).hover();
+  await tab(page, 1)
+    .getByRole('button', { name: /^Close/ })
+    .click();
+  await shown(page, 2);
+  await expect(tab(page, 2)).toBeFocused();
+  // One behind it: the chosen tab stays chosen.
+  await tab(page, 3).hover();
+  await tab(page, 3)
+    .getByRole('button', { name: /^Close/ })
+    .click();
+  await expect(tab(page, 3)).toHaveCount(0);
+  await expect(tab(page, 2)).toBeFocused();
+  await page.getByRole('button', { name: /^\d+ more tabs/ }).click();
+  await page
+    .getByRole('list', { name: /more tabs/ })
+    .getByRole('button', { name: 'Topic 20', exact: true })
+    .click();
+  await shown(page, 20);
+  await expect(tab(page, 20)).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const count = page.locator('#tabs-fixture').getByRole('button', { name: /^\d+ tabs$/ });
+  await count.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Topic 19', exact: true }).click();
+  await shown(page, 19);
+  await expect(count).toBeFocused();
+});

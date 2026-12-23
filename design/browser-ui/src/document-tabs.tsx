@@ -187,14 +187,16 @@ export function BrowserDocumentTabs({
       ?.focus();
   };
   // Closing a row takes its focused button away: the row that takes its place gets the focus, or
-  // what is left of the strip when the list went with it (#8746).
-  const closed = useRef<{ id: string; at: number } | undefined>(undefined);
+  // what is left of the strip when the list went with it (#8746). A tab closed on the strip, which
+  // has no place in the list, leaves it to the chosen one.
+  const closed = useRef<{ id: string; at?: number } | undefined>(undefined);
   useLayoutEffect(() => {
     const gone = closed.current;
     if (!gone || tabs.some((tab) => tab.id === gone.id)) return;
     closed.current = undefined;
     const owner = strip.current!.ownerDocument;
     if (owner.activeElement && owner.activeElement !== owner.body) return;
+    if (gone.at === undefined) return compact ? trigger.current?.focus() : focus(tabbable);
     const rows = panel.current?.querySelectorAll<HTMLElement>('[data-document-row]');
     const row = rows?.[Math.min(gone.at, rows.length - 1)];
     if (row) row.querySelector<HTMLElement>(':scope > button:last-of-type')!.focus();
@@ -212,7 +214,7 @@ export function BrowserDocumentTabs({
     if (compact) trigger.current?.focus();
     else focus(current);
   });
-  const closeRow = (id: string, at: number) => {
+  const close = (id: string, at?: number) => {
     closed.current = { id, at };
     onClose(id);
   };
@@ -260,7 +262,7 @@ export function BrowserDocumentTabs({
           type="button"
           className={c.tabClose}
           aria-label={words.close(tab.title)}
-          onClick={() => closeRow(tab.id, at)}
+          onClick={() => close(tab.id, at)}
         >
           <X aria-hidden="true" />
         </button>
@@ -328,7 +330,7 @@ export function BrowserDocumentTabs({
               }}
               onClick={() => tab.id !== current && onSelect(tab.id)}
               onMouseDown={(event) => event.button === 1 && event.preventDefault()}
-              onAuxClick={(event) => event.button === 1 && onClose(tab.id)}
+              onAuxClick={(event) => event.button === 1 && close(tab.id)}
             >
               <span className={c.tabMark} data-syncing={tab.syncing || undefined}>
                 <TabIcon tab={tab} />
@@ -348,7 +350,7 @@ export function BrowserDocumentTabs({
                 aria-label={words.close(tab.title)}
                 onClick={(event) => {
                   event.stopPropagation();
-                  onClose(tab.id);
+                  close(tab.id);
                 }}
               >
                 <X aria-hidden="true" />
