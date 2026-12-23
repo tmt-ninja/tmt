@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -132,7 +133,7 @@ func TestCallerAncestryNativeChainThatCannotBeVerifiedFailsClosedWithoutPS(t *te
 
 // The launcher above the supervisor 900 exits while the chain is read: gone
 // before it is read, or 900 has another parent at the second read. A chain that
-// ends at the supervisor holds; one that needs the launcher does not.
+// ends at the supervisor holds; the complete one goes on from its new parent.
 func TestCallerAncestryToLeavesTheLauncherUnread(t *testing.T) {
 	adopted, other := liveLink(1, 3_000, 0), liveLink(700, 3_500, 0)
 	gone := func() *nativeLinkRunner {
@@ -143,8 +144,8 @@ func TestCallerAncestryToLeavesTheLauncherUnread(t *testing.T) {
 	if err != nil || !slices.Equal(got, []int{1000, 900}) || runner.reads[700] != 0 {
 		t.Fatalf("chain = %v, %v, reads %v", got, err, runner.reads)
 	}
-	if got, err := (Observer{Process: gone()}).CallerAncestry(soonContext(t), 1000); err == nil {
-		t.Fatalf("complete chain without its launcher = %v", got)
+	if got, err := (Observer{Process: gone()}).CallerAncestry(soonContext(t), 1000); err != nil || !slices.Equal(got, []int{1000, 900, 1}) {
+		t.Fatalf("complete chain without its launcher = %v, %v", got, err)
 	}
 	// The end is still read twice: another process under its ID refuses.
 	reused := newNativeLinkRunner(t, nativeLinkTree()).then(900, &other)
@@ -179,6 +180,90 @@ func (r namedLinkRunner) NativeProcessName(_ context.Context, pid int) (string, 
 
 func (namedLinkRunner) NativeProcessArgv(context.Context, int) ([]string, sys.ArgsStatus) {
 	return nil, sys.ArgsGone
+}
+
+// exitedParentTree is a chain whose process 900 exits before read number
+// exits of any link: its child 1000 then belongs to adopter (#8694).
+type exitedParentTree struct {
+	*nativeLinkRunner
+	exits, seen int
+	adopter     int
+}
+
+func (r *exitedParentTree) NativeProcessStarts(ctx context.Context, pids []int) ([]sys.ProcessStart, bool) {
+	r.seen++
+	if r.seen == r.exits {
+		child := r.tree[1000]
+		child.Parent = r.adopter
+		r.tree[1000] = child
+		// The native read reports a gone process in state X.
+		r.tree[900] = sys.ProcessStart{State: 'X'}
+	}
+	return r.nativeLinkRunner.NativeProcessStarts(ctx, pids)
+}
+
+// An ancestor that exits at any point of the walk leaves the chain its child
+// has now: the launcher of a built-in member exits while the member's first
+// command reads its ancestry (#8694).
+func TestCallerAncestryFollowsAnAncestorThatExits(t *testing.T) {
+	for _, adopter := range []int{1, 700} {
+		full, left := []int{1100, 1000, 900, 700, 1}, []int{1100, 1000, 1}
+		if adopter == 700 {
+			left = []int{1100, 1000, 700, 1}
+		}
+		run := func(exits int, read func(Observer) ([]int, error)) (int, []int) {
+			tree := nativeLinkTree()
+			tree[1100] = liveLink(1000, 5_000, 0)
+			runner := &exitedParentTree{nativeLinkRunner: newNativeLinkRunner(t, tree), exits: exits, adopter: adopter}
+			got, err := read(Observer{Process: runner})
+			if err != nil {
+				t.Fatalf("adopter %d, exit at read %d: %v", adopter, exits, err)
+			}
+			return runner.seen, got
+		}
+		for name, read := range map[string]func(Observer) ([]int, error){
+			"verified": func(o Observer) ([]int, error) { return o.CallerAncestry(soonContext(t), 1100) },
+			"pinned": func(o Observer) ([]int, error) {
+				links, err := o.PinnedCallerAncestry(soonContext(t), 1100)
+				var pids []int
+				for _, link := range links {
+					pids = append(pids, link.PID)
+				}
+				return append(pids, 1), err
+			},
+		} {
+			reads, got := run(0, read)
+			if !slices.Equal(got, full) {
+				t.Fatalf("%s chain with no exit = %v", name, got)
+			}
+			followed := 0
+			for exits := 1; exits <= reads; exits++ {
+				_, got := run(exits, read)
+				if slices.Equal(got, left) {
+					followed++
+				} else if !slices.Equal(got, full) {
+					t.Fatalf("%s chain, adopter %d, exit at read %d = %v", name, adopter, exits, got)
+				}
+			}
+			if followed == 0 {
+				t.Fatalf("%s: no exit was seen in %d reads", name, reads)
+			}
+		}
+	}
+}
+
+// The refusal says which link failed and why, by PID only.
+func TestCallerAncestryRefusalNamesTheLink(t *testing.T) {
+	runner := newNativeLinkRunner(t, nativeLinkTree()).then(700, nil)
+	_, err := (Observer{Process: runner}).CallerAncestry(soonContext(t), 1000)
+	if !errors.Is(err, errCallerAncestry) || err.Error() != "Process 700 could not be read again." {
+		t.Fatalf("refusal = %v", err)
+	}
+	public := ancestryFailure(t.Context(), err)
+	if !errors.Is(public, ErrCallerAncestryUnavailable) ||
+		public.Error() != "The process ancestry was incomplete or invalid. Process 700 could not be read again." {
+		t.Fatalf("public refusal = %v", public)
+	}
 }
 
 // Native ancestry.rs pid_one_is_an_anchor_that_is_never_read (#7368): PID 1 has
