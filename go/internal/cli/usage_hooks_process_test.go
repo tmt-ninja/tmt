@@ -322,13 +322,10 @@ func TestUsageHooksProcessSamplesBeforeStop(t *testing.T) {
 						"source": "startup", "model": "model-a", "transcript_path": transcript}}
 				}
 				appendReady := filepath.Join(w.sandbox, "append-ready")
-				stopReady := filepath.Join(w.sandbox, "stop-ready")
-				held := hook("Stop")
-				held["checkpoint"] = stopReady
 				scenarioPath, report := scenario.writeScenario("sample", []map[string]any{
 					hook("SessionStart"), hook("UserPromptSubmit"),
 					{"checkpoint": appendReady, "args": []string{"whoami", "--json"}},
-					held, {"args": []string{"ls", "--json"}}, hook("Stop"), {"args": []string{"ls", "--json"}},
+					hook("Stop"), {"args": []string{"ls", "--json"}}, hook("Stop"), {"args": []string{"ls", "--json"}},
 				})
 				type source struct {
 					identity string
@@ -364,7 +361,6 @@ func TestUsageHooksProcessSamplesBeforeStop(t *testing.T) {
 				}
 				var observed *source
 				var live map[string]any
-				history := map[string]any{}
 				results := scenario.launch(home, report, map[string]func(){
 					appendReady: func() {
 						if _, err := os.Stat(report); err == nil {
@@ -406,26 +402,6 @@ func TestUsageHooksProcessSamplesBeforeStop(t *testing.T) {
 							t.Fatalf("live consumption %v, want %v", consumption, provider.updated)
 						}
 					},
-					stopReady: func() {
-						if provider.name != "claude" {
-							return
-						}
-						// One real closed-bucket history control; the arithmetic is
-						// also covered with explicit timestamps in unit tests.
-						poll("sample bucket closed with confirmed coverage", time.Now().Add(7*time.Second), func() bool {
-							through := time.Now().UnixMilli() / 5000 * 5000
-							rows := w.rows(fmt.Sprintf("SELECT coalesce(SUM(covered_ms), 0) AS covered FROM consumption_buckets WHERE identity_id = %s AND from_ms < %d",
-								sqlText(observed.identity), through))
-							return through > observed.sampled/5000*5000 && rows[0]["covered"].(int64) > 0
-						})
-						request, _ := json.Marshal(map[string]any{"version": 1, "operation": "consumption.history",
-							"input": map[string]any{"identityIds": []string{observed.identity}, "windowsMs": []int{60000}, "maxBuckets": 120}})
-						result, err := w.start(w.sandbox, map[string]string{"HOME": home, "CLAUDE_CONFIG_DIR": filepath.Join(home, ".claude")}, request, "api")
-						if err != nil || result.ExitCode != 0 {
-							t.Fatalf("history: %v %+v", err, result)
-						}
-						history = jsonObject(t, string(result.Stdout))
-					},
 				}, w.executable, "run", "--no-channel", "--save", "Sample Reader", scenario.runtime[provider.name], w.executable, scenarioPath, report)
 				scenario.waitRuntimeExit(provider.name)
 				// The original child exited and the launcher reaped it with status 0.
@@ -453,6 +429,23 @@ func TestUsageHooksProcessSamplesBeforeStop(t *testing.T) {
 					t.Fatalf("bucket totals %v", totals)
 				}
 				if provider.name == "claude" {
+					// One real closed-bucket history control; the arithmetic is also covered
+					// with explicit timestamps in unit tests. The foreground's first tick
+					// covers no time (the prompt's seed is not a complete reading), so the
+					// covering sample here is a Stop's own: no later tick has to be on time.
+					poll("sample bucket closed with confirmed coverage", time.Now().Add(7*time.Second), func() bool {
+						through := time.Now().UnixMilli() / 5000 * 5000
+						rows := w.rows(fmt.Sprintf("SELECT coalesce(SUM(covered_ms), 0) AS covered FROM consumption_buckets WHERE identity_id = %s AND from_ms < %d",
+							sqlText(observed.identity), through))
+						return through > latest().sampled/5000*5000 && rows[0]["covered"].(int64) > 0
+					})
+					request, _ := json.Marshal(map[string]any{"version": 1, "operation": "consumption.history",
+						"input": map[string]any{"identityIds": []string{observed.identity}, "windowsMs": []int{60000}, "maxBuckets": 120}})
+					result, err := w.start(w.sandbox, map[string]string{"HOME": home, "CLAUDE_CONFIG_DIR": filepath.Join(home, ".claude")}, request, "api")
+					if err != nil || result.ExitCode != 0 {
+						t.Fatalf("history: %v %+v", err, result)
+					}
+					history := jsonObject(t, string(result.Stdout))
 					seeded := history["identities"].([]any)[0].(map[string]any)
 					if !subsetOf(provider.updated, field(seeded, "latest.consumption").(map[string]any)) ||
 						seeded["lastSampleAtMs"].(float64) >= history["throughMs"].(float64) {
