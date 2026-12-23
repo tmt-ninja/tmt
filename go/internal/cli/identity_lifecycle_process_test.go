@@ -490,7 +490,9 @@ func TestIdentityLifecycleProcess(t *testing.T) {
 					t.Fatalf("%v = exit %d %v", args, refused.ExitCode, doc)
 				}
 			}
-			requireJSONEqual(t, "stored messages", w.rows("SELECT request_id FROM request_attempts"), []map[string]any{})
+			if stored := w.rows("SELECT request_id FROM request_attempts"); len(stored) != 0 {
+				t.Fatalf("a refused talk was stored: %v", stored)
+			}
 			for _, message := range []string{"unbound-wait-must-not-route", "affected-must-not-route"} {
 				for _, agent := range []*mockAgent{self, affected, peer} {
 					if agent.inputLines(message) != 0 {
