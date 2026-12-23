@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -248,6 +249,43 @@ func (r restoredTeam) statuses() map[string]int {
 	return counts
 }
 
+// closeSession closes one session and waits until every member in it has ended.
+// live is not enough for that: it loses a member with its pane, while the agent
+// may still run and its owner has still to write the end.
+func (s *scaleTeam) closeSession(name string) {
+	s.w.t.Helper()
+	db, err := sql.Open("sqlite", readOnlyOracleDSN(s.w.database()))
+	if err != nil {
+		s.w.t.Fatal(err)
+	}
+	defer db.Close()
+	var pids []string
+	for member, place := range s.live() {
+		if !strings.HasPrefix(place, name+"|") {
+			continue
+		}
+		var agent, owner int
+		if err := db.QueryRowContext(s.w.ctx, `SELECT b.runtime_pid, b.launch_owner_pid FROM bindings b
+			JOIN identities i ON i.id = b.identity_id WHERE i.name = ?`, member).Scan(&agent, &owner); err != nil {
+			s.w.t.Fatalf("processes of %s: %v", member, err)
+		}
+		pids = append(pids, strconv.Itoa(agent), strconv.Itoa(owner))
+	}
+	if len(pids) == 0 {
+		s.w.t.Fatalf("no member runs in %q", name)
+	}
+	s.w.tmux("kill-session", "-t", "="+name)
+	s.w.waitFor(10*time.Second, "every member of the closed session to end", func() bool {
+		// ps exits 1 when it finds none of them.
+		res, err := clitest.RunSpec(s.w.ctx, ports.ProcessSpec{Path: "/bin/ps", Args: []string{"-o", "pid=", "-p", strings.Join(pids, ",")},
+			Env: s.w.env(restoreRun{outside: true}), Timeout: 5 * time.Second, MaxOut: 1 << 20})
+		if err != nil || res.ExitCode > 1 || len(res.Stderr) != 0 {
+			s.w.t.Fatalf("list processes: exit %d, %v: %s", res.ExitCode, err, res.Stderr)
+		}
+		return len(strings.TrimSpace(string(res.Stdout))) == 0
+	})
+}
+
 func (s *scaleTeam) crash() {
 	s.w.crashServer()
 	s.w.waitFor(3*time.Second, "the server to be gone", func() bool { return !s.w.alive() })
@@ -408,8 +446,7 @@ func TestWorkspaceRestoreBringsAWholeTeamBackHoweverOftenItIsAsked(t *testing.T)
 		})
 		team.fullest()
 
-		w.tmux("kill-session", "-t", "=core")
-		w.waitFor(10*time.Second, "the closed session's members to end", func() bool { return len(team.live()) < scaleMembers })
+		team.closeSession("core")
 		lost := team.restore(0)
 		team.requirePlace("after one lost session", before)
 		for _, session := range lost.Sessions {
@@ -421,8 +458,7 @@ func TestWorkspaceRestoreBringsAWholeTeamBackHoweverOftenItIsAsked(t *testing.T)
 		// A member that a person started somewhere else meanwhile stays there.
 		// Its start saves a workspace without the closed session, so the
 		// fullest one is chosen from the list.
-		w.tmux("kill-session", "-t", "=core")
-		w.waitFor(10*time.Second, "the closed session's members to end", func() bool { return len(team.live()) < scaleMembers })
+		team.closeSession("core")
 		w.tmux("new-window", "-d", "-t", "=misc:", "-n", "elsewhere", "-e", "PATH="+w.paneEnv, shellWord(w.rt.executable)+" resume member-08")
 		w.waitFor(10*time.Second, "the member to run elsewhere", func() bool { return strings.Contains(team.live()["member-08"], "|elsewhere|") })
 		moved := team.restore(0, team.fullest())
