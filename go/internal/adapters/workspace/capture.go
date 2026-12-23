@@ -271,6 +271,46 @@ func CaptureRecorded(ctx context.Context, root home.Root, nowMs uint64, capture 
 	return report, nil
 }
 
+// upgradeCaptureBudget bounds the one save after an upgrade, over all hosts.
+const upgradeCaptureBudget = 3 * time.Second
+
+// CaptureAfterUpgrade saves every host that has a saved workspace once, with
+// the program and the store of the new release, so a restart right after the
+// upgrade does not restore what the older release saved. It names each host it
+// could not save. The earlier snapshots stay, as after any other capture.
+func CaptureAfterUpgrade(ctx context.Context, root home.Root, nowMs uint64, capture CaptureSocket) (unsaved []string) {
+	ctx, cancel := context.WithTimeout(ctx, upgradeCaptureBudget)
+	defer cancel()
+	for _, socket := range RecordedSockets(root) {
+		key := digestHex([]byte(socket))
+		// The older release may have saved a moment ago; that is no reason to wait.
+		if err := markCaptureMissed(root, key); err != nil {
+			unsaved = append(unsaved, "tmux "+socket)
+			continue
+		}
+		switch _, reason := captureRecordedStore(ctx, root, key, nowMs, capture); reason {
+		case "", "unchanged":
+		case "server_not_current", "server_changed": // The saved server is gone, so nothing of it runs.
+		default:
+			unsaved = append(unsaved, "tmux "+socket)
+		}
+	}
+	store, err := openStoreKey(root, builtinStoreKey)
+	if errors.Is(err, fs.ErrNotExist) {
+		return unsaved
+	}
+	if err == nil {
+		err = store.Close()
+	}
+	if err == nil {
+		_, err = CaptureBuiltinEvent(ctx, root)
+	}
+	if err != nil {
+		unsaved = append(unsaved, "built-in")
+	}
+	return unsaved
+}
+
 func (r *CaptureReport) count(reason string, attempted bool) {
 	if attempted {
 		r.Attempted++

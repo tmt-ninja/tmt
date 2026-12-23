@@ -449,3 +449,38 @@ func TestBackgroundClockRunsOnlyInstalledExtensions(t *testing.T) {
 		t.Fatalf("status does not say how to record a PATH: %s", result.Stdout)
 	}
 }
+
+func TestUpgradeSaysWhenItCouldNotSaveTheWorkspace(t *testing.T) {
+	world := t.TempDir()
+	t.Setenv("HOME", world)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
+	root := home.Root{Dir: filepath.Join(world, "state"), Database: filepath.Join(world, "state", "tmt.db")}
+	if row := (application{}).saveAfterUpgrade(t.Context(), root); row != nil {
+		t.Fatalf("without a saved workspace = %+v", row)
+	}
+	if _, err := os.Lstat(root.Dir); !os.IsNotExist(err) {
+		t.Fatalf("an upgrade without a saved workspace created state: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(root.Dir, "workspace"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if row := (application{}).saveAfterUpgrade(t.Context(), root); row != nil {
+		t.Fatalf("with an empty folder = %+v", row)
+	}
+	if err := os.WriteFile(filepath.Join(root.Dir, "workspace", "pty"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	row := (application{}).saveAfterUpgrade(t.Context(), root)
+	if row == nil || row.Status != "skipped" || !strings.Contains(row.Message, "(built-in)") {
+		t.Fatalf("a store that cannot be used = %+v", row)
+	}
+	// The older release that ran the upgrade must be able to print the row.
+	raw, err := json.Marshal(install.IntegrationRefreshReport{Integrations: []install.IntegrationRefreshRow{*row}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, ok := parseIntegrationRefresh(raw)
+	if hints := upgradeIntegrationHints(&report); !ok || len(hints) != 1 || !strings.Contains(hints[0], "was not saved again") {
+		t.Fatalf("report = %s, hints %v", raw, hints)
+	}
+}

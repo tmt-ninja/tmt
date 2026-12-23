@@ -153,6 +153,11 @@ command that opens the TMT store, they first bring an older store to
 the running version, so a restore may be the first command after an upgrade. If the
 store cannot be opened, nothing is restored and the answer says why.
 
+The last step of an upgrade runs in the new release. It brings the store to that release and then saves each host that has a
+saved workspace once, also when the older release saved a moment before. The whole step takes at most 10 seconds and never
+fails the upgrade. When a running host could not be saved, the upgrade report has a `workspace snapshot` row that says so.
+Retention and the protected snapshot work as for any other capture.
+
 A saved member is found by its identity ID. After a rename it is shown and started
 under its current name.
 
