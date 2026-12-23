@@ -57,8 +57,8 @@ func TestServiceRecordDamageNeverPermitsAStart(t *testing.T) {
 		"version":     `{"schemaVersion":2}`,
 		"zero stop":   `{"schemaVersion":1,"stoppedAtMs":0}`,
 		"token":       `{"schemaVersion":1,"endToken":"x"}`,
-		"control":     `{"schemaVersion":1,"path":"/bin\u0007"}`,
-		"oversized":   `{"schemaVersion":1,"path":"` + strings.Repeat("a", serviceLimit) + `"}`,
+		"control":     `{"schemaVersion":1,"duties":["idle\u0007"]}`,
+		"oversized":   `{"schemaVersion":1,"duties":["` + strings.Repeat("a", serviceLimit) + `"]}`,
 		"many duties": `{"schemaVersion":1,"duties":[` + strings.Repeat(`"a",`, 16) + `"a"]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -90,13 +90,13 @@ func TestServiceRecordDamageNeverPermitsAStart(t *testing.T) {
 
 func TestServiceRecordRefusesForeignFilesAndBadChanges(t *testing.T) {
 	root := home.Root{Dir: t.TempDir()}
-	if _, err := ChangeService(root, func(r *ServiceRecord) bool { r.Path = "/usr/bin"; return true }); err != nil {
+	if _, err := ChangeService(root, func(r *ServiceRecord) bool { r.Duties = []string{DutyIdleScan}; return true }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ChangeService(root, func(r *ServiceRecord) bool { r.EndToken = "x"; return true }); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("invalid change = %v", err)
 	}
-	if record, err := ReadService(root); err != nil || record.Path != "/usr/bin" || record.EndToken != "" {
+	if record, err := ReadService(root); err != nil || len(record.Duties) != 1 || record.EndToken != "" {
 		t.Fatalf("record after a refused change = %+v, %v", record, err)
 	}
 	path := filepath.Join(root.Dir, dirName, serviceName)

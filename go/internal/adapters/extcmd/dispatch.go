@@ -51,6 +51,13 @@ func Resolve(name, searchPath string) (string, error) {
 	return absolute(path)
 }
 
+// Installed names an extension's program in one folder and says whether it is
+// there. It never searches PATH.
+func Installed(folder, name string) (string, bool) {
+	program := filepath.Join(folder, prefix+name)
+	return program, filepath.IsAbs(program) && invoke.IsExecutable(program)
+}
+
 // Discover enumerates commands for help, completion and suggestions. It also
 // returns reserved spellings so the CLI can report collisions.
 func Discover(searchPath string) (map[string]string, error) {

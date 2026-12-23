@@ -44,6 +44,59 @@ func startWatch(t *testing.T, grace, idle time.Duration, needed bool) (home.Root
 }
 
 // fixtureProgram is a file in the place of an installed tmt.
+// installedExtensions is an installation's folder with these extensions.
+func installedExtensions(t *testing.T, names ...string) string {
+	t.Helper()
+	folder := t.TempDir()
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return folder
+}
+
+func TestClockSkipsADutyWhoseProgramIsNotInstalled(t *testing.T) {
+	// PATH has both programs, and the installation has neither.
+	t.Setenv("PATH", installedExtensions(t, "tmt-digest", "tmt-ops"))
+	at := func(n uint64) clockReading {
+		return clockReading{wallMs: n * 60_000, elapsed: time.Duration(n) * time.Minute}
+	}
+	clock := &scriptedClock{at: at(100)}
+	var done atomic.Bool
+	work := clockWork{
+		time: clock, lease: &recordedClockLease{}, extensions: t.TempDir(), ending: done.Load,
+		idleScan: func() bool { return true }, cleanupUnconfirmed: func(error) bool { return false },
+		runner: clockProcessFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+			t.Errorf("ran %+v", spec)
+			return ports.Bounded{}, nil
+		}),
+		jobPass: func(context.Context, *Window, ports.Process, uint64, func() bool) (JobPassReport, error) {
+			if clock.at.wallMs/60_000 == 101 {
+				done.Store(true)
+			} else {
+				clock.steps = append(clock.steps, at(101))
+			}
+			return JobPassReport{Complete: true}, nil
+		},
+	}
+	var reports []MinuteReport
+	if _, err := work.run(t.Context(), true, func(report MinuteReport) error { reports = append(reports, report); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(reports) != 2 || reports[1].IdleScan == nil {
+		t.Fatalf("reports = %+v", reports)
+	}
+	for name, report := range map[string]componentReport{"tmt-digest": reports[0].Digest, "tmt-ops": *reports[1].IdleScan} {
+		if report.State != "not_installed" || report.Text() != "skipped: "+name+" is not installed in "+work.extensions {
+			t.Errorf("%s = %+v", name, report)
+		}
+	}
+	if !reports[1].Complete {
+		t.Error("a skipped duty failed the minute")
+	}
+}
+
 func fixtureProgram(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tmt")
@@ -141,11 +194,11 @@ func TestIdleScanSkipsTheFirstMinuteAndALongGap(t *testing.T) {
 	next := []clockReading{at(101), at(106), at(112), at(113)}
 	var done atomic.Bool
 	work := clockWork{
-		time: clock, lease: &recordedClockLease{}, executable: "/fixture/tmt", ending: done.Load,
+		time: clock, lease: &recordedClockLease{}, executable: "/fixture/tmt", extensions: installedExtensions(t, "tmt-ops"), ending: done.Load,
 		idleScan:           func() bool { scans = append(scans, clock.at.wallMs/minute); return true },
 		cleanupUnconfirmed: func(error) bool { return false },
 		runner: clockProcessFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
-			if !slices.Equal(spec.Args, []string{"ops", "squad", "cron", "idle-scan", "--json"}) || spec.Timeout >= 20*time.Second {
+			if !slices.Equal(spec.Args, []string{"squad", "cron", "idle-scan", "--json"}) || filepath.Base(spec.Path) != "tmt-ops" || spec.Timeout >= 20*time.Second {
 				t.Errorf("unexpected child %+v", spec)
 			}
 			return ports.Bounded{Stdout: []byte("{}")}, nil

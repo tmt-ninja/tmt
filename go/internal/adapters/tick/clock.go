@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
+	"path/filepath"
 	"strconv"
 	"sync/atomic"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -54,13 +56,15 @@ type clockLease interface {
 }
 
 type clockWork struct {
-	time               clockTime
-	lease              clockLease
-	leaseToken         string
-	executable         string
-	env                []string
-	runner             ports.Process
-	digestInstalled    bool
+	time       clockTime
+	lease      clockLease
+	leaseToken string
+	executable string
+	env        []string
+	runner     ports.Process
+	// extensions is the installation's folder of extension programs.
+	extensions         string
+	extensionEnv       []string
 	workspaceCapture   bool
 	cleanupUnconfirmed func(error) bool
 	// ending is set for a background clock: no new work starts once it is true.
@@ -86,8 +90,17 @@ type MinuteReport struct {
 	Stopped  bool             `json:"stopped"`
 }
 
+// Text is the state for a person, with the reason of a skipped duty.
+func (r componentReport) Text() string {
+	if r.Reason != "" {
+		return "skipped: " + r.Reason
+	}
+	return r.State
+}
+
 type componentReport struct {
 	State            string         `json:"state"`
+	Reason           string         `json:"reason,omitzero"`
 	Result           jsontext.Value `json:"result,omitzero"`
 	Code             string         `json:"code,omitzero"`
 	CleanupConfirmed *bool          `json:"cleanupConfirmed,omitzero"`
@@ -160,18 +173,16 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 		Jobs:             JobPassReport{Complete: true, Failures: []jobFailure{}},
 		Checks:           CheckPassReport{Complete: true},
 		WorkspaceCapture: componentReport{State: "not_started"},
-		Digest:           componentReport{State: "not_installed"},
 	}
 	var digest <-chan componentReport
-	if c.digestInstalled {
-		report.Digest.State = "not_started"
-	}
-	if c.digestInstalled && ctx.Err() == nil && within() {
+	program, missing := c.extension("digest")
+	report.Digest = missing
+	if program != "" && ctx.Err() == nil && within() {
 		result := make(chan componentReport, 1)
 		digest = result
-		spec := c.componentSpec(
-			[]string{"digest", "tick", "--component-lease", c.leaseToken, "--component-until-ms", strconv.FormatUint(wallEnd, 10)},
-			nil, end-c.time.now().elapsed+15*time.Second,
+		spec := c.extensionSpec(program,
+			[]string{"tick", "--component-lease", c.leaseToken, "--component-until-ms", strconv.FormatUint(wallEnd, 10)},
+			end-c.time.now().elapsed+15*time.Second,
 		)
 		go func() { result <- runComponent(ctx, runner, spec) }()
 	}
@@ -179,8 +190,12 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 	if steady && c.idleScan != nil && ctx.Err() == nil && within() && c.idleScan() {
 		result := make(chan componentReport, 1)
 		idle = result
-		spec := c.componentSpec([]string{"ops", "squad", "cron", DutyIdleScan, "--json"}, nil, idleScanLimit)
-		go func() { result <- runComponent(ctx, runner, spec) }()
+		if program, missing := c.extension("ops"); program == "" {
+			result <- missing
+		} else {
+			spec := c.extensionSpec(program, []string{"squad", "cron", DutyIdleScan, "--json"}, idleScanLimit)
+			go func() { result <- runComponent(ctx, runner, spec) }()
+		}
 	}
 	// Keep the heartbeat and scheduled jobs independent of timer delivery.
 	var timers chan error
@@ -284,6 +299,22 @@ func (c clockWork) componentSpec(args []string, input []byte, timeout time.Durat
 		Path: c.executable, Env: c.env, Args: args, Stdin: input, Timeout: timeout,
 		MaxOut: 1024 * 1024, MaxStderr: 8192,
 	}
+}
+
+// extension names a program of the installation that runs this clock. PATH is
+// never asked. Without the program its duty is skipped, and the report says why.
+func (c clockWork) extension(name string) (string, componentReport) {
+	program, installed := extcmd.Installed(c.extensions, name)
+	if !installed {
+		return "", componentReport{State: "not_installed", Reason: filepath.Base(program) + " is not installed in " + filepath.Dir(program)}
+	}
+	return program, componentReport{State: "not_started"}
+}
+
+func (c clockWork) extensionSpec(program string, args []string, timeout time.Duration) ports.ProcessSpec {
+	spec := c.componentSpec(args, nil, timeout)
+	spec.Path, spec.Env = program, c.extensionEnv
+	return spec
 }
 
 type minuteProcess struct {
