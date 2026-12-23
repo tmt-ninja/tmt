@@ -192,7 +192,7 @@ exec /opt/tmt-tests/claude "$@"
       });
       expect(readFileSync(refusedStatus, 'utf8')).toBe('5');
       const refusal = fixture.capture(100, target);
-      expect(refusal).toContain('recorded agent');
+      expect(refusal).toContain('Mover is already running in tmux pane');
       expect(refusal).toContain(source);
       expect(refusal).toContain('tmt resume --move -- Mover');
       expect(refusal).toContain('No new agent was launched');
