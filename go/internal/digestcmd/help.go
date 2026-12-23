@@ -35,8 +35,9 @@ func commandHelp() map[route]clistyle.HelpSpec {
 				{Short: 'h', Long: "help", Description: "Print help"},
 				{Long: "max-wait", Value: "<DURATION>", Description: "With auto: end a hold after this long (30s to 1h, default 5m)"},
 				{Long: "max-count", Value: "<COUNT>", Description: "With auto: end a hold at this many messages (1 to 100, default 5)"},
+				{Long: "json", Value: "", Description: "Output one JSON document"},
 			},
-			Details: "Use a duration, auto or off to save a member override (off delivers messages normally). With auto, --max-wait (30s to 1h, default 5m) and --max-count (1 to 100, default 5) set when a hold must end; a value left out keeps the stored one, then the global one, then the default. Use default to remove it and inherit the global default. Set the global default with tmt digest global; the flush count (flushCount) is configured in digest.toml. Run tmt digest tick once a minute to apply settings and deliver due digests; Core still checks that each member is ready to receive them.",
+			Details: "The member itself, its squad's lead, every agent with a lead's rights (tmt orch leads) and the user can change it. Use a duration, auto or off to save a member override (off delivers messages normally). With auto, --max-wait (30s to 1h, default 5m) and --max-count (1 to 100, default 5) set when a hold must end; a value left out keeps the stored one, then the global one, then the default. Use default to remove it and inherit the global default. Set the global default with tmt digest global; the flush count (flushCount) is configured in digest.toml. Run tmt digest tick once a minute to apply settings and deliver due digests; Core still checks that each member is ready to receive them.",
 			Examples: []clistyle.Example{
 				{Command: "tmt digest worker 5m", Note: "Save an interval for a member"},
 				{Command: "tmt digest worker auto --max-wait 90s --max-count 3", Note: "Auto for this member, sent after 90 seconds or 3 held messages"},
@@ -54,6 +55,7 @@ func commandHelp() map[route]clistyle.HelpSpec {
 				{Short: 'h', Long: "help", Description: "Print help"},
 				{Long: "max-wait", Value: "<DURATION>", Description: "With auto: end a hold after this long (30s to 1h, default 5m)"},
 				{Long: "max-count", Value: "<COUNT>", Description: "With auto: end a hold at this many messages (1 to 100, default 5)"},
+				{Long: "json", Value: "", Description: "Output one JSON document"},
 			},
 			Details: "A mode (auto or a duration such as 10m) saves what every member without its own setting inherits, turns Digest on, and records who set it; that person's messages pass the hold of every member that inherits it. A person marked with tmt identity meta set user true already passes every hold and does not need this. Without a caller identity nothing is recorded. off turns Digest off for everyone: nothing is held or merged, held messages are sent now, and no stored member or default setting changes. on turns it back on with the settings you had. A tick starts now to apply the change without waiting for the next minute. The switch is the enabled key in digest.toml (absent means on). With auto, --max-wait (30s to 1h, default 5m) and --max-count (1 to 100, default 5) set the caps of every auto member that has none of its own; they stay stored when the default later changes.",
 			Examples: []clistyle.Example{
@@ -88,7 +90,7 @@ func commandHelp() map[route]clistyle.HelpSpec {
 		},
 		statusRoute: {
 			Program: "tmt digest status",
-			Usage:   "[OPTIONS] --json",
+			Usage:   "[OPTIONS]",
 			Summary: "Read digest settings, held messages and labels for all members",
 			Options: []clistyle.HelpOption{
 				{Short: 'h', Long: "help", Description: "Print help"},
@@ -98,12 +100,13 @@ func commandHelp() map[route]clistyle.HelpSpec {
 			},
 			Details: "Reads Core identities and held-message stats in batches. Unavailable stats stay unknown. Savings estimate context inputs avoided since Digest collection began, never billed tokens. This command does not tick or deliver messages.",
 			Examples: []clistyle.Example{
+				{Command: "tmt digest status", Note: "See every member's mode and held messages"},
 				{Command: "tmt digest status --json", Note: "Read one status document without changing settings or delivering messages"},
 			},
 		},
 		decisionsRoute: {
 			Program: "tmt digest decisions",
-			Usage:   "[OPTIONS] --json",
+			Usage:   "[OPTIONS]",
 			Summary: "List the delivery decisions each tick recorded, or report what the digests saved",
 			Options: []clistyle.HelpOption{
 				{Short: 'h', Long: "help", Description: "Print help"},
@@ -115,8 +118,8 @@ func commandHelp() map[route]clistyle.HelpSpec {
 			},
 			Details: "Each row names the rule that decided a member (interval_deadline, flush_count, auto_hold, auto_cap, auto_idle_point (rows recorded before auto held messages), off or not_due), the held count and oldest held age it saw, and Core's answer to the delivery opportunity. Rows hold counts and times only, never message text. A row is written when a member's rule, answer or oldest held message changes, and holds until that member's next row. With --report, every member and the total show the messages delivered, the deliveries that took them (the baseline is one delivery per message), the turns saved (an upper bound, because a busy agent may combine queued messages anyway), and the delay from arrival to delivery; --recompute INTERVAL adds the same figures for that interval, estimated from arrival times only, so its delay is a lower bound and it compares rules rather than predicting them. This command does not tick or deliver messages.",
 			Examples: []clistyle.Example{
-				{Command: "tmt digest decisions --json", Note: "List the last 24 hours of recorded decisions as one JSON document"},
-				{Command: "tmt digest decisions --report --json", Note: "Turns saved and delay against delivering every message on its own"},
+				{Command: "tmt digest decisions", Note: "List the last 24 hours of recorded decisions"},
+				{Command: "tmt digest decisions --report", Note: "Turns saved and delay against delivering every message on its own"},
 				{Command: "tmt digest decisions --report --recompute 20m --json", Note: "Also estimate what a 20m interval would have done"},
 			},
 		},

@@ -15,7 +15,7 @@ const orchJournalRetentionMs = 30 * core.RetentionDayMs
 
 func (s *Storage) ReadJournal(ctx context.Context, q core.OrchJournalQuery) (core.OrchJournalPage, error) {
 	if !q.Subject.Valid() || !safeTime(q.NowMs) || q.Limit == 0 || q.Limit > 100 || q.Before != nil && !safeTime(*q.Before) {
-		return core.OrchJournalPage{}, requestFailure("ORCH_INPUT_INVALID", "Invalid orchestration input or calendar selection.", 1)
+		return core.OrchJournalPage{}, requestFailure("ORCH_INPUT_INVALID", "Not done: one of the values is not valid, such as a time, a date or a page. Add --help to the same command to see what each value takes.", 1)
 	}
 	before := uint64(core.MaxJSSafeInteger)
 	if q.Before != nil {

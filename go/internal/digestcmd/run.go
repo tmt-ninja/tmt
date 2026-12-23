@@ -26,9 +26,13 @@ var skill string
 func Run(args []string, stdout, stderr *os.File) int {
 	selected, err := parse(args)
 	if err != nil {
-		if selected.route == rulesRoute && slices.Contains(args, "--json") {
+		if slices.Contains(args, "--json") {
 			selected.values["json"] = ""
-			return writeFailure(selected, stdout, stderr, operationError{"DIGEST_RULE_INVALID", err.Error()})
+			if selected.route == rulesRoute {
+				return writeFailure(selected, stdout, stderr, operationError{"DIGEST_RULE_INVALID", err.Error()})
+			}
+			writeFailure(selected, stdout, stderr, operationError{"DIGEST_INPUT_INVALID", err.Error()})
+			return 2
 		}
 		spec := commandHelp()[selected.route]
 		if _, err := fmt.Fprintf(stderr, "error: %s\n\nUsage: %s", err, spec.Program); err != nil {
@@ -78,8 +82,7 @@ func writeFailure(selected options, stdout, stderr *os.File, failure operationEr
 			_, _ = stdout.Write(append(data, '\n'))
 		}
 	} else {
-		text := fmt.Sprintf("%s (%s)", failure.Message, failure.Code)
-		_ = clistyle.WriteError(stderr, clistyle.DiagnosticTerminal(stderr, nil), text, "")
+		_ = clistyle.WriteError(stderr, clistyle.DiagnosticTerminal(stderr, nil), failure.Message, "")
 	}
 	return 1
 }

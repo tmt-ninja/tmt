@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"math"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -33,7 +34,7 @@ func (c jobCheck) MarshalJSON() ([]byte, error) {
 	return json.Marshal(wire, json.Deterministic(true))
 }
 
-func decodeJobCheck(data jsontext.Value, readProbe func(string) ([]byte, error)) (*jobCheck, bool) {
+func decodeJobCheck(data jsontext.Value, readProbe func(string) ([]byte, error)) (*jobCheck, error) {
 	var wire struct {
 		Probe *struct {
 			Lang      string   `json:"lang"`
@@ -46,13 +47,16 @@ func decodeJobCheck(data jsontext.Value, readProbe func(string) ([]byte, error))
 		Evaluator *jobCheckEvaluatorDocument `json:"evaluator"`
 		Fields    map[string]string          `json:"fields"`
 	}
-	if data.Kind() != '{' || !readStrict(data, &wire) {
-		return nil, false
+	if _, err := candidateObject(data, "check.", "probe", "evaluator", "fields"); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, &wire, json.RejectUnknownMembers(true)); err != nil {
+		return nil, core.OrchFieldInvalid(checkFieldAt(err), "is not a known field here or has the wrong type")
 	}
 	check := &jobCheck{}
 	if p := wire.Probe; p != nil {
 		if (p.Code == nil) == (p.File == nil) {
-			return nil, false
+			return nil, core.OrchFieldInvalid("check.probe", "needs either code or file")
 		}
 		check.Probe = &core.JobCheckProbe{Lang: p.Lang, TimeoutMs: p.TimeoutMs}
 		if p.Output != "text" { // the default is not stored
@@ -65,11 +69,11 @@ func decodeJobCheck(data jsontext.Value, readProbe func(string) ([]byte, error))
 			check.Probe.Code = *p.Code
 		} else {
 			if readProbe == nil {
-				return nil, false
+				return nil, core.OrchFieldInvalid("check.probe.file", "works only in a job file; send code instead")
 			}
 			code, err := readProbe(*p.File)
 			if err != nil {
-				return nil, false
+				return nil, core.OrchFieldInvalid("check.probe.file", "must name a readable plain file; "+*p.File+" is not one")
 			}
 			check.Probe.Code = string(code)
 		}
@@ -89,7 +93,16 @@ func decodeJobCheck(data jsontext.Value, readProbe func(string) ([]byte, error))
 	if len(wire.Fields) != 0 {
 		check.Fields = wire.Fields
 	}
-	return check, true
+	return check, nil
+}
+
+// checkFieldAt is the member a decoding error stopped at.
+func checkFieldAt(err error) string {
+	var semantic *json.SemanticError
+	if errors.As(err, &semantic) && semantic.JSONPointer != "" {
+		return "check." + candidatePath(semantic.JSONPointer)
+	}
+	return "check"
 }
 
 func checkKind(check *core.JobCheck) core.OrchJobKind {

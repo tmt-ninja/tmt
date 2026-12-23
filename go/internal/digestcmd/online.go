@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
 func discoverCore() (string, *operationError) {
@@ -61,15 +62,31 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 	if selected.route == globalRoute || selected.route == memberRoute {
 		client := newCoreClient(path)
 		var message string
+		var document any
 		if selected.route == globalRoute {
-			message, failure = client.globalSettings(context.Background(), selected, time.Now, func() bool {
+			var saved *globalSaved
+			saved, failure = client.globalSettings(context.Background(), selected, time.Now, func() bool {
 				return process.StartDetached(path, []string{"digest", "tick"}, os.Environ()) == nil
 			})
+			if saved != nil {
+				message, document = saved.Message, saved
+			}
 		} else {
-			message, failure = client.memberSettings(context.Background(), selected, time.Now)
+			var saved *memberSaved
+			saved, failure = client.memberSettings(context.Background(), selected, time.Now)
+			if saved != nil {
+				message, document = saved.Message, saved
+			}
 		}
 		if failure != nil {
 			return writeFailure(selected, stdout, stderr, *failure)
+		}
+		if selected.has("json") {
+			data, err := output.Marshal(document)
+			if err != nil {
+				return 1
+			}
+			return writeExit(stdout, string(data)+"\n", 0)
 		}
 		if err := clistyle.WriteSuccess(stdout, clistyle.OutputTerminal(stdout, false, nil), message); err != nil {
 			return 1
@@ -97,12 +114,14 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 		if failure != nil {
 			return writeFailure(selected, stdout, stderr, *failure)
 		}
-		return writeExit(stdout, string(result), 0)
+		return writeRead(selected, stdout, stderr, result, statusText)
 	}
 	if selected.route == decisionsRoute {
 		client := newCoreClient(path)
 		var result []byte
+		text := decisionsText
 		if selected.has("report") {
+			text = reportText
 			result, failure = client.decisionsReport(context.Background(), selected)
 		} else {
 			result, failure = client.listDecisions(context.Background(), selected.values["since"])
@@ -110,7 +129,7 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 		if failure != nil {
 			return writeFailure(selected, stdout, stderr, *failure)
 		}
-		return writeExit(stdout, string(result), 0)
+		return writeRead(selected, stdout, stderr, result, text)
 	}
 	if selected.route == reportRoute {
 		result, failure := newCoreClient(path).usageReport(context.Background(), span, selected, clistyle.OutputTerminal(stdout, false, nil))
@@ -120,6 +139,18 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 		return writeExit(stdout, string(result), 0)
 	}
 	return writeFailure(selected, stdout, stderr, operationError{"DIGEST_INPUT_INVALID", "Unknown Digest command"})
+}
+
+// writeRead prints a read's document, or its text without --json.
+func writeRead(selected options, stdout, stderr *os.File, data []byte, text func([]byte, clistyle.Terminal) (string, *operationError)) int {
+	if selected.has("json") {
+		return writeExit(stdout, string(data), 0)
+	}
+	shown, failure := text(data, clistyle.OutputTerminal(stdout, false, nil))
+	if failure != nil {
+		return writeFailure(selected, stdout, stderr, *failure)
+	}
+	return writeExit(stdout, shown, 0)
 }
 
 func (c coreClient) verifyClock(ctx context.Context, token string, parent int) *operationError {

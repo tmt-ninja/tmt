@@ -97,7 +97,7 @@ func (r evaluatorListReport) Human(w io.Writer) error {
 			mark = clistyle.MarkOffline
 		}
 		table.AddRow(clistyle.Cell{Text: mark.Glyph(clistyle.CurrentGlyphs()), Token: mark.Token()}, clistyle.Cell{Text: row.Name},
-			clistyle.Cell{Text: evaluatorStateText(row.State)}, clistyle.Cell{Text: evaluatorDetail(row)})
+			clistyle.Cell{Text: evaluatorStateText(row)}, clistyle.Cell{Text: evaluatorDetail(row)})
 	}
 	count, chosen := len(r.Evaluators), "no default: a new check must name its evaluator"
 	if d := r.Default; d != nil {
@@ -117,8 +117,11 @@ func (r evaluatorListReport) Human(w io.Writer) error {
 	return nil
 }
 
-func evaluatorStateText(state check.State) string {
-	return strings.ReplaceAll(string(state), "_", " ")
+func evaluatorStateText(row evaluatorRow) string {
+	if row.State == check.TooOld && row.Version == "" {
+		return "version unknown"
+	}
+	return strings.ReplaceAll(string(row.State), "_", " ")
 }
 
 func evaluatorDetail(row evaluatorRow) string {
@@ -271,6 +274,9 @@ func listEvaluators(ctx context.Context, store *storage.Storage) output.Report {
 }
 
 func (app application) addEvaluator(ctx context.Context, store *storage.Storage, inv invocation, stdout, stderr io.Writer) output.Report {
+	if refused := app.requireHumanTerminal(ctx, inv, stdout, stderr); refused != nil {
+		return refused
+	}
 	added := core.CustomEvaluator{Name: inv.operands[0], Argv: slices.Clone(inv.operands[1:])}
 	if names := drivers.NativeExecutables(); added.Name == noEvaluatorName || slices.Contains(names[:], added.Name) {
 		return bindingFailure("EVALUATOR_INVALID", "The name "+added.Name+" is reserved. Use another name.", 1)
@@ -289,9 +295,6 @@ func (app application) addEvaluator(ctx context.Context, store *storage.Storage,
 	added.Argv[0] = path
 	if reason := core.InvalidCustomEvaluator(added); reason != "" {
 		return bindingFailure("EVALUATOR_INVALID", reason, 1)
-	}
-	if refused := app.requireHumanTerminal(ctx, inv, stdout, stderr); refused != nil {
-		return refused
 	}
 	var text strings.Builder
 	fmt.Fprintf(&text, "New evaluator %s\n\nIt runs this program as you, without a sandbox:\n", added.Name)
@@ -335,6 +338,9 @@ func (app application) removeEvaluator(ctx context.Context, store *storage.Stora
 }
 
 func (app application) chooseEvaluator(ctx context.Context, store *storage.Storage, inv invocation, stdout, stderr io.Writer) output.Report {
+	if refused := app.requireHumanTerminal(ctx, inv, stdout, stderr); refused != nil {
+		return refused
+	}
 	choice := core.EvaluatorChoice{Name: inv.operands[0], Model: inv.options["model"], Effort: inv.options["effort"]}
 	evaluator := check.Evaluator{Name: choice.Name, BuiltIn: builtInEvaluators[choice.Name]}
 	if evaluator.BuiltIn == nil {
@@ -349,13 +355,13 @@ func (app application) chooseEvaluator(ctx context.Context, store *storage.Stora
 		evaluator.Argv = custom[i].Argv
 	}
 	if setting, reason := settleEvaluatorChoice(evaluator.BuiltIn, &choice); setting != "" {
+		if setting == "model" && choice.Model == "" {
+			return bindingFailure("EVALUATOR_INVALID", "Choose a model too: "+flavor.Binary+" evaluator default "+choice.Name+" --model <model>", 1)
+		}
 		if setting != "name" {
 			setting = "--" + setting
 		}
 		return bindingFailure("EVALUATOR_INVALID", "The evaluator's "+setting+" "+reason+".", 1)
-	}
-	if refused := app.requireHumanTerminal(ctx, inv, stdout, stderr); refused != nil {
-		return refused
 	}
 	row := readEvaluators(ctx, []check.Evaluator{evaluator}, invoke.Getenv("PATH"))[0]
 	var text strings.Builder

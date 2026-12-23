@@ -30,7 +30,7 @@ func TestOrchWhyUsesSharedReport(t *testing.T) {
 
 	stdout.Reset()
 	if status := Main([]string{"orch", "why", "job:example"}, &stdout, &stderr); status != 0 || stderr.Len() != 0 ||
-		stdout.String() != "hint: No recorded decision. Slice 1 provides the journal; live producers arrive in slices 2–4\n" {
+		stdout.String() != "hint: Nothing is recorded for this yet\n" {
 		t.Fatalf("exit %d, stdout %q, stderr %q", status, &stdout, &stderr)
 	}
 }

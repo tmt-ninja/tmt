@@ -154,7 +154,7 @@ func orchOverviewQuery(inv invocation) (orchestration.OverviewQuery, *output.Fai
 		query.MemberQuery = &value
 	}
 	if !orchestration.ValidOverview(query) {
-		return query, bindingFailure("ORCH_INPUT_INVALID", "Invalid orchestration input or calendar selection.", 1)
+		return query, bindingFailure("ORCH_INPUT_INVALID", "Not done: one of the values is not valid, such as a time, a date or a page. Add --help to the same command to see what each value takes.", 1)
 	}
 	return query, nil
 }

@@ -38,6 +38,7 @@ case "$1:$2" in
   api:*)
     input=$(cat)
     case "$input" in
+      *'"rooms.roster"'*) printf '{"room":{"id":"%s","name":"squad-product","revision":4,"retired":false},"members":[{"id":"%s","name":"worker","lifetime":"saved","metadata":{}}]}\n' "`+departRoom+`" "`+departWorker+`" ;;
       *'"view":"jobs"'*) printf '{"schemaVersion":1,"jobs":[%s],"nextCursor":null}\n' "$row" ;;
       *'"view":"job"'*) printf '{"schemaVersion":1,"job":%s}\n' "$row" ;;
       *'"phase":"preview"'*)

@@ -118,6 +118,19 @@ func TestBoardDigestRechecksBeforeChanging(t *testing.T) {
 	}
 }
 
+// The board and the command line refuse for the same reason in their own words.
+func TestBoardDigestSaysWhoStartedTheBoard(t *testing.T) {
+	f := newCronFixture(t)
+	t.Parallel()
+	f.change(func(m *Object) { m.Set("caller", nil).Set("callerKind", "agent") })
+	if _, problem := digestChoiceFixture().grant(f.core); !strings.HasPrefix(problem, "Digest is unchanged: an agent started this board") {
+		t.Errorf("the board says %q", problem)
+	}
+	if _, err := managementActor(f.core, nil, digestRules); err == nil || err.Code != "SQUAD_SENDER_UNKNOWN" || !strings.HasPrefix(err.Message, "Not done: TMT cannot tell who is asking") {
+		t.Errorf("the command says %v", err)
+	}
+}
+
 func TestBoardDigestKeyboard(t *testing.T) {
 	for _, width := range []uint16{160, 100, 80, 60} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {

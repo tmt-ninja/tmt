@@ -106,7 +106,7 @@ func orchTalkPage(inv invocation) (orchestration.TalkPageQuery, *output.Failure)
 		query.After = &after
 	}
 	if !query.Valid() {
-		return query, bindingFailure("ORCH_INPUT_INVALID", "Invalid orchestration input or calendar selection.", 1)
+		return query, bindingFailure("ORCH_INPUT_INVALID", "Not done: one of the values is not valid, such as a time, a date or a page. Add --help to the same command to see what each value takes.", 1)
 	}
 	return query, nil
 }

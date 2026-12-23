@@ -321,3 +321,59 @@ func TestRoomWriteRejectsInvalidNamesAndOversizedRosterBeforeDeduplication(t *te
 		t.Fatalf("normalization changed the name or valid duplicate roster: %+v", room)
 	}
 }
+
+func TestOneNameHasOneSquad(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	root := home.Root{Dir: filepath.Dir(store.path), Database: store.path}
+	other, err := Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { other.Close() })
+	put := func(store *Storage, id core.RoomID, revision uint64, name string) error {
+		_, err := writeRoomFixture(t, store, func(repo ports.RoomRepo) (core.MeetingRoom, error) {
+			return repo.Put(id, core.RoomWrite{ExpectedRevision: revision, Name: name})
+		})
+		return err
+	}
+	// Two processes create the same squad at once.
+	results := make([]error, 2)
+	var both sync.WaitGroup
+	for i, writer := range []*Storage{store, other} {
+		both.Go(func() { results[i] = put(writer, []core.RoomID{testRoomID, secondRoomID}[i], 0, "squad-team") })
+	}
+	both.Wait()
+	winner, loser := testRoomID, secondRoomID
+	if results[0] != nil {
+		winner, loser = secondRoomID, testRoomID
+		results[0], results[1] = results[1], results[0]
+	}
+	if results[0] != nil {
+		t.Fatalf("no writer created the squad: %v, %v", results[0], results[1])
+	}
+	requireRoomFailure(t, results[1], "ROOM_NAME_TAKEN")
+	if err := put(store, loser, 0, "squad-other"); err != nil {
+		t.Fatal(err)
+	}
+	requireRoomFailure(t, put(store, loser, 1, "squad-team"), "ROOM_NAME_TAKEN")
+	// A store from before the rule still changes, renames and retires both.
+	editResumeFixture(t, store, "UPDATE office_meeting_rooms SET name='squad-team' WHERE room_id=?", loser)
+	if _, err := writeRoomFixture(t, store, func(repo ports.RoomRepo) (core.MeetingRoom, error) {
+		return repo.ChangeMembership(loser, bindingOwnerID, core.RoomMembershipJoin)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := put(store, loser, 2, "squad-kept"); err != nil {
+		t.Fatal(err)
+	}
+	// A retired squad gives its name back.
+	if _, err := writeRoomFixture(t, store, func(repo ports.RoomRepo) (core.MeetingRoom, error) {
+		return repo.Retire(winner, 1)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := put(store, loser, 3, "squad-team"); err != nil {
+		t.Fatal(err)
+	}
+}

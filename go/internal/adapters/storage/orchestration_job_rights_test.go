@@ -46,7 +46,7 @@ func TestJobWriteAdmitsUserLeadAndOwner(t *testing.T) {
 	job := jobRunFixture(t, store, alone)
 	alone.Message = "edited"
 	requireJobWrite(t, store, peer, job.ID, &alone, "ORCH_JOB_NOT_PERMITTED", "its owner Alice")
-	requireJobWrite(t, store, nil, job.ID, &alone, "ORCH_SENDER_UNKNOWN", "--identity")
+	requireJobWrite(t, store, nil, job.ID, &alone, "ORCH_SENDER_UNKNOWN", "cannot tell which agent")
 	requireJobWrite(t, store, owner, job.ID, &alone, "", "")
 	moved := alone
 	moved.OwnerID = new(bindingOtherID)
@@ -71,6 +71,12 @@ func TestJobWriteAdmitsUserLeadAndOwner(t *testing.T) {
 	requireJobWrite(t, store, peer, job.ID, &squad, "", "")
 	putRoomFixture(t, store, testRoomID, core.RoomWrite{Name: room.Name, ExpectedRevision: room.Revision,
 		MemberIDs: []core.IdentityID{bindingOtherID}})
+	if leads, err := store.MemberLeads(t.Context(), bindingOtherID); err != nil || len(leads) != 1 || leads[bindingOtherID] != "Bob" {
+		t.Fatalf("leads = %v, %v", leads, err)
+	}
+	if leads, err := store.MemberLeads(t.Context(), bindingOwnerID); err != nil || len(leads) != 0 {
+		t.Fatalf("leads of an agent without a squad = %v, %v", leads, err)
+	}
 	squad.Message = "after leaving"
 	requireJobWrite(t, store, owner, job.ID, &squad, "ORCH_JOB_NOT_PERMITTED", "the lead Bob")
 
@@ -100,6 +106,16 @@ func TestJobWriteAdmitsUserLeadAndOwner(t *testing.T) {
 	held.Revision = result.Job.Revision
 	_, err = store.HoldJob(t.Context(), held)
 	requireRequestFailure(t, err, "ORCH_JOB_OWNER_PRESENT", 1)
+
+	// A new owner must be in the job's squad, whoever asks.
+	putRoomFixture(t, store, testRoomID, core.RoomWrite{Name: room.Name, ExpectedRevision: room.Revision + 2,
+		MemberIDs: []core.IdentityID{bindingOtherID}})
+	inside := squad
+	inside.OwnerID = new(bindingOtherID)
+	requireJobWrite(t, store, peer, job.ID, &inside, "", "")
+	outside := inside
+	outside.OwnerID = new(bindingOwnerID)
+	requireJobWrite(t, store, user, job.ID, &outside, "ORCH_JOB_OWNER_OUTSIDE", "Alice is not in it")
 }
 
 func TestJobHoldClearsOnlyARetiredOwner(t *testing.T) {

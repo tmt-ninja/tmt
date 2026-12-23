@@ -9,7 +9,7 @@ import (
 // Argument order determines the public help display order.
 
 func squadOption() *Arg {
-	return &Arg{ID: "squad", Long: "squad", ValueName: "NAME", Help: "Select a squad; optional when exactly one exists"}
+	return &Arg{ID: "squad", Long: "squad", ValueName: "NAME", Help: "Select a squad; needed only when TMT cannot tell which one"}
 }
 
 func operand(id, help string) *Arg { return &Arg{ID: id, Required: true, Help: help} }
@@ -66,11 +66,12 @@ func Grammar(version string) *Command {
 			operand("name", "Squad to delete"),
 			&Arg{ID: "print", Long: "print", Action: ActionSetTrue, Conflicts: []string{"yes"}, Help: "Print the deletion plan without applying it"},
 			flag("yes", "Approve moving the agents and deleting the squad"),
+			&Arg{ID: "room-id", Long: "room-id", Help: "Exact room UUID, when two squads have this name"},
 		),
 		command(specRename).args(
 			operand("old", "Current squad name"),
 			operand("new", "New squad name"),
-			&Arg{ID: "room-id", Long: "room-id", RequiredIfEq: [2]string{"repair", "true"}, Help: "Exact room UUID for the retained repair"},
+			&Arg{ID: "room-id", Long: "room-id", RequiredIfEq: [2]string{"repair", "true"}, Help: "Exact room UUID, for a repair or when two squads have this name"},
 			&Arg{ID: "repair", Long: "repair", Action: ActionSetTrue, Requires: []string{"room-id"}, Help: "Repair the retained Ops step without repeating a confirmed room rename"},
 		),
 		command(specSet).args(
@@ -265,7 +266,7 @@ func cronMessageOptions(cmd *Command) *Command {
 
 func cronGrammar() *Command {
 	return command(specCron).required().args(
-		&Arg{ID: "identity", Long: "identity", Global: true, Help: "Explicit actor; otherwise verified caller, then recorded user"},
+		&Arg{ID: "identity", Long: "identity", Global: true, Help: "Who asks; without it, the agent of this terminal, then the user"},
 	).sub(
 		command(specCronLs).alias("list").args(&Arg{ID: "squad", Long: "squad", Help: "List one squad instead of all squads"}),
 		cronSelected(command(specCronShow)),

@@ -112,8 +112,8 @@ tmt ops squad set <member> pending="approve the token rotation plan"
 tmt ops squad set <member> pending=               # clear it once answered
 tmt ops squad set <member> pr_link=https://github.com/acme/app/pull/412
 tmt ops squad rm <name>                           # leaves the squad; the agent keeps running
-tmt ops squad delete <squad> --print              # review who moves; makes no changes
-tmt ops squad delete <squad> --yes                # move agents to Common pool and retire the room; keep history
+tmt ops squad delete <squad> --print              # review who moves and which jobs lose their owner; makes no changes
+tmt ops squad delete <squad> --yes                # move agents to Common pool, pause their squad jobs and retire the room; keep history
 ```
 
 - `task` describes what the member is doing; `pending` describes what it waits
@@ -127,7 +127,12 @@ tmt ops squad delete <squad> --yes                # move agents to Common pool a
   and clear it when it's resolved: it holds back idle alerts only for four
   times the squad's idle threshold.
 - Field names are `[a-z][a-z0-9_-]*`. Values are one line of at most 1024
-  bytes. `field=` removes a field.
+  bytes. `field=` removes a field. Give each field once.
+- With several squads, `set`, `rm`, `jump`, `open`, `copy` and `digest` use the
+  only squad that has the member. Otherwise pass `--squad`.
+- `rm` of an agent that is not in the squad says so and exits 0. `add` looks
+  for a name that nobody has for at most 1 second, because an agent that is still
+  starting has no name in TMT yet.
 - `set` applies its pairs in order and reports what it applied. After a
   failure, re-run it with the same pairs.
 - `tmt ops squad lead <name>` selects the lead independently of free-text `role`

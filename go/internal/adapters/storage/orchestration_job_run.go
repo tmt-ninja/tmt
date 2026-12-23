@@ -101,7 +101,7 @@ func (s *RequestService) runJob(r records, in core.OrchJobRunInput, observed sch
 		return core.OrchJobRunResult{}, err
 	}
 	if job == nil {
-		return core.OrchJobRunResult{}, requestFailure("ORCH_JOB_NOT_FOUND", "Job was not found.", 3)
+		return core.OrchJobRunResult{}, requestFailure("ORCH_JOB_NOT_FOUND", "No job has this ID. List them: tmt orch job ls", 3)
 	}
 	if job.Revision != in.Revision {
 		return core.OrchJobRunResult{}, jobWriteConflict()
@@ -189,7 +189,7 @@ func jobRunSender(r records, originator core.Originator) (string, error) {
 		return "", err
 	}
 	if identity == nil {
-		return "", requestFailure("ORCH_JOB_NOT_PERMITTED", "This job operation is not permitted.", 1)
+		return "", requestFailure("ORCH_JOB_NOT_PERMITTED", "Not sent: the agent that asks was removed.", 1)
 	}
 	return string(identity.Name), nil
 }
@@ -200,7 +200,7 @@ func lowWaitUnavailable() *core.RequestFailure {
 }
 
 func jobRunNoOwner() *core.RequestFailure {
-	return requestFailure("ORCH_JOB_NO_OWNER", "Job has no current owner.", 1)
+	return requestFailure("ORCH_JOB_NO_OWNER", "Not done: this job has no owner. Give it one first: tmt orch job reassign <job> <member>", 1)
 }
 
 func runDispatchIntent(in core.OrchJobRunInput, job core.OrchJob, text string, operation core.DispatchOperationID) dispatchIntent {

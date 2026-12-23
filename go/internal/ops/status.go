@@ -480,6 +480,8 @@ func squadText(document any, term clistyle.Terminal, output io.Writer, now uint6
 			position = end
 		}
 	}
+	// The detail at the end of a row always shows it.
+	fields = slices.DeleteFunc(fields, func(field string) bool { return field == "pending" })
 	if len(fields) == 0 && !hasHidden {
 		fields = []string{"member", "state"}
 	}
@@ -565,23 +567,24 @@ func squadText(document any, term clistyle.Terminal, output io.Writer, now uint6
 				natural[index] = max(natural[index], clistyle.DisplayWidth(clistyle.Escape(value(row, index))))
 			}
 		}
-		tracks := make([]clistyle.Track, len(columns))
-		for index := range columns {
-			tracks[index] = columns[index].track(natural[index])
-		}
-		var available int
-		if term.Width != nil {
-			available = max(int(*term.Width)-listPrefix, 0)
-		} else {
-			for _, n := range natural {
-				available += n
+		if term.Width == nil {
+			// A pipe or a file has no edge, so nothing is cut.
+			for index := range columns {
+				if natural[index] > 0 {
+					shown = append(shown, shownColumn{index, &natural[index]})
+				}
 			}
-			available += 2 * max(len(columns)-1, 0)
-		}
-		for index, width := range clistyle.SolveGrid(tracks, &available, 2) {
-			if width.Visible {
-				cells := width.Cells
-				shown = append(shown, shownColumn{index, &cells})
+		} else {
+			tracks := make([]clistyle.Track, len(columns))
+			for index := range columns {
+				tracks[index] = columns[index].track(natural[index])
+			}
+			available := max(int(*term.Width)-listPrefix, 0)
+			for index, width := range clistyle.SolveGrid(tracks, &available, 2) {
+				if width.Visible {
+					cells := width.Cells
+					shown = append(shown, shownColumn{index, &cells})
+				}
 			}
 		}
 		layout = make([]clistyle.Column, len(shown)+1)

@@ -19,7 +19,7 @@ const (
 )
 
 var digestRules = managementRules{"SQUAD_DIGEST_PERMISSION_DENIED", "SQUAD_DIGEST_PERMISSION_DENIED",
-	"Only the recorded user or this squad's lead can manage digest.", "Core returned an incomplete digest reference."}
+	"change this digest", "Core returned an incomplete digest reference."}
 
 // stateRoot is paths::state_root: <dataRoot>/ops.
 func stateRoot(core *Core) (string, *SquadError) {
@@ -66,7 +66,7 @@ type DigestOwnerDocument struct {
 }
 
 func digestOwnerInvalid() *SquadError {
-	return newError("SQUAD_DIGEST_OWNER_INVALID", "The stored Digest owner document is not readable by this Ops; nothing was changed.")
+	return newError("SQUAD_DIGEST_OWNER_INVALID", "Nothing was changed: this version of TMT cannot read who looks after Digest. Update it: tmt upgrade")
 }
 
 func optionalU64(value *uint64) any {
@@ -323,9 +323,9 @@ func updateDigestOwner(root string, change func(*DigestOwnerDocument) *SquadErro
 func digestAdmit(owner *DigestOwner, actor string) *SquadError {
 	switch {
 	case owner == nil:
-		return newError("SQUAD_DIGEST_PERMISSION_DENIED", "No Digest owner is assigned; the person picks one in Ops Activity.")
+		return newError("SQUAD_DIGEST_PERMISSION_DENIED", "Not suggested: nobody looks after Digest yet. The user chooses one on the board, under Activity.")
 	case owner.ID != actor:
-		return newError("SQUAD_DIGEST_PERMISSION_DENIED", "Only the Digest owner ("+owner.Name+") can suggest plan changes.")
+		return newError("SQUAD_DIGEST_PERMISSION_DENIED", "Not suggested: only "+owner.Name+", who looks after Digest, can suggest changes to a plan. Send your idea to it.")
 	}
 	return nil
 }
@@ -518,7 +518,7 @@ func SuggestDigest(core *Core, request DigestSuggestRequest) (*DigestSuggestion,
 }
 
 func digestOwnerConflict() *SquadError {
-	return newError("SQUAD_DIGEST_OWNER_CONFLICT", "The Digest owner changed since it was read; refresh and try again.")
+	return newError("SQUAD_DIGEST_OWNER_CONFLICT", "Not saved: who looks after Digest changed at the same moment. Run the command again.")
 }
 
 // assignDigestOwner sets or clears the owner; a former owner's open cards
@@ -555,7 +555,7 @@ func settleDigestSuggestion(root, id, state, by string, appliedRevision *uint64,
 				return nil
 			}
 		}
-		return newError("SQUAD_DIGEST_SUGGESTION_SETTLED", "That suggestion is no longer open; refresh to see its outcome.")
+		return newError("SQUAD_DIGEST_SUGGESTION_SETTLED", "Not done: this suggestion was already answered. Look again to see the answer.")
 	})
 }
 
@@ -566,15 +566,16 @@ func digestPerson(core *Core) (string, *SquadError) {
 	if err != nil {
 		return "", err
 	}
-	if person == nil {
-		return "", newError("SQUAD_SENDER_UNKNOWN", "Record yourself with tmt ops squad me <name> before choosing a Digest owner.")
-	}
 	caller, err := CallerIdentity(core)
 	if err != nil {
 		return "", err
 	}
-	if caller != nil && caller.Me.ID != person.ID {
-		return "", newError("SQUAD_DIGEST_PERMISSION_DENIED", "Only the recorded user chooses the Digest owner and applies its suggestions.")
+	// An agent hears who may do it, not how a user records a name.
+	if caller != nil && (person == nil || caller.Me.ID != person.ID) {
+		return "", newError("SQUAD_DIGEST_PERMISSION_DENIED", "Not changed: only the user chooses who looks after Digest and accepts its suggestions, in their own terminal or on the board.")
+	}
+	if person == nil {
+		return "", newError("SQUAD_SENDER_UNKNOWN", "Not changed: TMT does not know your name yet. Set it once: tmt ops squad me <name>")
 	}
 	return person.ID, nil
 }

@@ -145,7 +145,7 @@ func decodeOrchestration(input jsontext.Value, now uint64) orchestrationAction {
 		return func(ctx context.Context, reader ports.OrchReader) (any, *core.RequestFailure) {
 			query, ok := orchestration.AdmitJobs(query, wire.Cursor)
 			if !ok {
-				return nil, &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Invalid orchestration input or calendar selection.", Status: 1}
+				return nil, &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Not done: one of the values is not valid, such as a time, a date or a page. Add --help to the same command to see what each value takes.", Status: 1}
 			}
 			return orchestration.ReadJobs(ctx, reader, query)
 		}

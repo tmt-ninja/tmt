@@ -43,16 +43,22 @@ func planDelete(core *Core, squad *Squad) (*leadPlan, *SquadError) {
 }
 
 // DeleteSquad prints the plan, asks, takes the lead's rights and deletes.
-func DeleteSquad(core *Core, name string, print bool, consent Consent, prompt asker) (Outcome, *SquadError) {
-	squad, err := ResolveSquad(core, &name)
+func DeleteSquad(core *Core, name string, room *string, print bool, consent Consent, prompt asker) (Outcome, *SquadError) {
+	var squad *Squad
+	var err *SquadError
+	if room != nil {
+		squad, err = squadByRoom(core, name, *room)
+	} else {
+		squad, err = ResolveSquad(core, &name)
+	}
 	if err != nil {
 		return Outcome{}, err
 	}
-	members, room, err := squad.RosterSnapshot(core, false)
+	members, shown, err := squad.RosterSnapshot(core, false)
 	if err != nil {
 		return Outcome{}, err
 	}
-	target, err := deletionTarget(squad, room)
+	target, err := deletionTarget(squad, shown)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -64,7 +70,15 @@ func DeleteSquad(core *Core, name string, print bool, consent Consent, prompt as
 		rows = append(rows, Obj("id", member.ID, "name", member.Name))
 		ids = append(ids, member.ID)
 	}
-	plan := Obj("squad", name, "roomId", target.id, "revision", Num(target.revision), "lead", lead, "members", rows)
+	jobs, err := squadJobs(core, target.id)
+	if err != nil {
+		return Outcome{}, err
+	}
+	jobRows := []any{}
+	for _, job := range jobs {
+		jobRows = append(jobRows, Obj("id", job.display, "jobId", job.id, "owner", job.ownerValue(), "paused", job.paused))
+	}
+	plan := Obj("squad", name, "roomId", target.id, "revision", Num(target.revision), "lead", lead, "members", rows, "jobs", jobRows)
 	if print {
 		return done(plan), nil
 	}
@@ -135,6 +149,11 @@ func deleteRoom(core *Core, room roomTarget, members []string, stepDown *leadPla
 		moved = append(moved, removed.Document.Get("removed"))
 		document.Set("moved", moved)
 	}
+	paused, err := pauseSquadJobs(core, squad)
+	if err != nil {
+		return removalFailed(document, "jobs", err), nil
+	}
+	document.Set("jobs", paused)
 	retire := func() *SquadError {
 		roster, shown, err := squad.RosterSnapshot(core, false)
 		if err != nil {
@@ -177,10 +196,11 @@ func deleteText(document any) string {
 	}
 	object, _ := document.(*Object)
 	if object.Has("members") {
+		text := "Delete squad " + squad + ". Its history is kept.\n"
 		if members := names(object.Get("members")); members != "" {
-			return "Delete squad " + squad + ". Move " + members + " to Common pool and keep them running. Room history is kept.\n"
+			text = "Delete squad " + squad + ". Move " + members + " to Common pool and keep them running. Room history is kept.\n"
 		}
-		return "Delete squad " + squad + ". Its history is kept.\n"
+		return text + jobsText("These jobs lose their owner and are paused: ", object.Get("jobs"))
 	}
 	var b strings.Builder
 	if moved := names(object.Get("moved")); moved != "" {
@@ -188,6 +208,7 @@ func deleteText(document any) string {
 	}
 	if object.Get("closed") == true {
 		b.WriteString("Deleted squad " + squad + ". Room history is kept.\n")
+		b.WriteString(jobsText("Its jobs are paused and have no owner: ", object.Get("jobs")))
 	} else if message, ok := Str(Path(object, "failed", "error", "message")); ok {
 		b.WriteString("Deletion of " + squad + " was not confirmed. " + clistyle.Escape(message) + "\n")
 	}
@@ -195,4 +216,21 @@ func deleteText(document any) string {
 		b.WriteString(message + "\n")
 	}
 	return b.String()
+}
+
+// jobsText lists a squad's jobs with the agent that owns each.
+func jobsText(lead string, rows any) string {
+	items, _ := Arr(rows)
+	var names []string
+	for _, row := range items {
+		name, _ := Str(Path(row, "id"))
+		if owner, ok := Str(Path(row, "owner")); ok {
+			name += " (" + clistyle.Escape(owner) + ")"
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return lead + strings.Join(names, ", ") + ".\n"
 }

@@ -112,7 +112,7 @@ func TestOrchConfigWriteMatchesNative(t *testing.T) {
 		delete(byStep, key)
 	}
 	for i, want := range map[int]string{
-		1: "ORCH_RECEIVING_UNAVAILABLE", 3: `"changed":true`, 4: `"changed":true`, 5: `"changed":true`,
+		1: `"changed":true`, 3: `"changed":true`, 4: `"changed":true`, 5: `"changed":true`,
 		6: `"changed":false`, 7: "status=1 ", 9: "status=3 ", 12: `"changed":true`, 15: `"identityIds":[]`,
 	} {
 		if !strings.Contains(results["go"][i], want) {

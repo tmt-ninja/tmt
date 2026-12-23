@@ -4,16 +4,20 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
+	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -40,47 +44,9 @@ func orchConfigWriteCommand(inv invocation) bool {
 		len(inv.path) == 3 && inv.path[1] == "plan" && slices.Contains([]string{"add", "set", "rm"}, inv.path[2])
 }
 
-// orchFocusDuration is native parser.rs focus_duration: off, or a positive
-// whole-millisecond ms/s/m/h/d duration of at most 30 days.
-func orchFocusDuration(text string) (ms uint64, off, ok bool) {
-	if text == "off" {
-		return 0, true, true
-	}
-	number, unit := text, uint64(1000)
-	for _, suffix := range []struct {
-		label string
-		ms    uint64
-	}{{"ms", 1}, {"s", 1000}, {"m", 60_000}, {"h", 3_600_000}, {"d", core.RetentionDayMs}} {
-		if raw, found := strings.CutSuffix(text, suffix.label); found {
-			number, unit = raw, suffix.ms
-			break
-		}
-	}
-	whole, fraction, point := strings.Cut(number, ".")
-	if !decimalText(whole) || point && (!decimalText(fraction) || len(fraction) > 9) {
-		return 0, false, false
-	}
-	count, err := strconv.ParseUint(whole, 10, 64)
-	if err != nil || count > core.OrchMaxFocusMs/unit {
-		return 0, false, false
-	}
-	ms = count * unit
-	if point {
-		digits, _ := strconv.ParseUint(fraction, 10, 64)
-		scale := uint64(1)
-		for range fraction {
-			scale *= 10
-		}
-		if digits*unit%scale != 0 {
-			return 0, false, false
-		}
-		ms += digits * unit / scale
-	}
-	return ms, false, ms > 0 && ms <= core.OrchMaxFocusMs
-}
-
 type configWriteReport struct {
 	preview orchestration.ConfigPreview
+	note    string // what is still missing for it to work
 	result  *orchestration.ConfigResult
 	leads   bool
 }
@@ -106,23 +72,16 @@ func (r configWriteReport) Human(w io.Writer) error {
 	if r.result == nil {
 		return nil
 	}
-	return clistyle.WriteDetail(w, outputTerminal(w), "Orchestration saved", []clistyle.DetailField{
-		{Label: "configuration revision", Value: strconv.FormatUint(r.result.ConfigurationRevision, 10)},
-	})
+	return writeSaved(w, r.result.Changed, r.note)
 }
 
 // runOrchConfigWrite is native orch_command/write.rs execute for focus and
 // leads set: the mutation, its preview, consent, then the approved apply.
 func (app application) runOrchConfigWrite(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
-	var focus struct {
-		ms  uint64
-		off bool
-	}
-	if inv.path[1] == "focus" {
-		var ok bool
-		focus.ms, focus.off, ok = orchFocusDuration(inv.operands[1])
-		if !ok {
-			return publish(stdout, stderr, talkUsage("Focus needs off or a positive ms/s/m/h/d duration of at most 30 days, in whole milliseconds."), inv.json)
+	var focusMs uint64 // 0 clears it
+	if inv.path[1] == "focus" && inv.operands[1] != "off" {
+		if focusMs = orchDuration(inv.operands[1], core.OrchMaxFocusMs); focusMs == 0 {
+			return publish(stdout, stderr, talkUsage(durationProblem(inv.operands[1], "Use for example 30m or 2h (at most 30d), or off.")), inv.json)
 		}
 	}
 	report := withOrchStore(ctx, root, func(store orchStore, now uint64) output.Report {
@@ -139,13 +98,21 @@ func (app application) runOrchConfigWrite(ctx context.Context, root home.Root, i
 			if failure != nil {
 				return failure
 			}
-			if focus.off {
+			app.store = store
+			actor, failure := app.orchActor(ctx, root, store)
+			if failure != nil {
+				return failure
+			}
+			if failure := admitFocus(ctx, store, actor, id, inv.operands[0], now); failure != nil {
+				return failure
+			}
+			if focusMs == 0 {
 				mutation = orchestration.FocusClear{Kind: "focus.clear", IdentityID: id}
 			} else {
-				if now+focus.ms > core.MaxJSSafeInteger {
-					return bindingFailure("ORCH_INPUT_INVALID", "Invalid orchestration input or calendar selection.", 1)
+				if now+focusMs > core.MaxJSSafeInteger {
+					return bindingFailure("ORCH_INPUT_INVALID", "Not done: one of the values is not valid, such as a time, a date or a page. Add --help to the same command to see what each value takes.", 1)
 				}
-				mutation = orchestration.FocusSet{Kind: "focus.set", IdentityID: id, StartMs: now, EndMs: now + focus.ms}
+				mutation = orchestration.FocusSet{Kind: "focus.set", IdentityID: id, StartMs: now, EndMs: now + focusMs}
 			}
 		} else {
 			app.store = store
@@ -179,10 +146,7 @@ func (app application) runOrchConfigWrite(ctx context.Context, root home.Root, i
 		}
 		approved := inv.has("yes")
 		if !inv.json {
-			// Native write_human: the preview detail, each change, then the
-			// overview after the change.
-			human := previewReport{view: orchestration.PreviewView{Changes: preview.Changes, After: preview.After}}
-			if err := human.Human(stdout); err != nil {
+			if err := writeOrchLine(stdout, configChangeLine(inv, mutation, preview)); err != nil {
 				return bindingFailure("OUTPUT_ERROR", "Could not print orchestration preview.", 1)
 			}
 			if !approved {
@@ -207,10 +171,91 @@ func (app application) runOrchConfigWrite(ctx context.Context, root home.Root, i
 				return orchInputFailure(problem)
 			}
 			result.result = &applied
+			if focusMs != 0 || inv.path[1] == "plan" && inv.path[2] != "rm" {
+				result.note = app.startReceiving(preview.After)
+			}
 		}
 		return result
 	})
 	return publish(stdout, stderr, report, inv.json)
+}
+
+// writeSaved ends a change with whether it changed anything.
+func writeSaved(w io.Writer, changed bool, note string) error {
+	text := "Saved."
+	if !changed {
+		text = "Nothing to save: it is already like this."
+	}
+	if note != "" {
+		text += " " + note
+	}
+	return clistyle.WriteSuccess(w, outputTerminal(w), text)
+}
+
+// configChangeLine is the one fact that a change is about.
+func configChangeLine(inv invocation, mutation orchestration.ConfigMutation, preview orchestration.ConfigPreview) string {
+	switch m := mutation.(type) {
+	case orchestration.FocusSet:
+		return inv.operands[0] + " gets only urgent messages until " + orchTime(preview.After, m.EndMs) + ". The others wait."
+	case orchestration.FocusClear:
+		return inv.operands[0] + " has no focus time any more and gets messages as usual."
+	case orchestration.LeadsSet:
+		if len(inv.operands) == 0 {
+			return "Nobody counts as a lead any more. " + changedMembers(preview.After, preview.Changes)
+		}
+		return "The leads are now " + strings.Join(inv.operands, ", ") + ". " + changedMembers(preview.After, preview.Changes)
+	}
+	verb := map[string]string{"add": "New plan", "set": "Changed plan", "rm": "Remove plan"}[inv.path[2]]
+	name := ""
+	if len(inv.operands) != 0 {
+		name = " " + inv.operands[0]
+	} else {
+		name = " from " + inv.options["file"]
+	}
+	return verb + name + ". " + changedMembers(preview.After, preview.Changes)
+}
+
+// admitFocus is the rule for a member's digest, the same as in tmt digest and
+// tmt ops squad digest: the member itself, a lead of a squad that has it, any
+// agent with a lead's rights, because a PM works across squads, and the user,
+// for whom actor is nil.
+func admitFocus(ctx context.Context, store orchStore, actor *core.IdentityID, target core.IdentityID, name string, now uint64) *output.Failure {
+	if actor == nil || *actor == target {
+		return nil
+	}
+	leads, err := store.MemberLeads(ctx, target)
+	if err != nil {
+		return bindingFailure("ORCH_STORAGE_UNAVAILABLE", "Could not read orchestration storage.", 1)
+	}
+	if _, ok := leads[*actor]; ok {
+		return nil
+	}
+	admitted, failure := currentLeads(ctx, store, now)
+	if failure != nil || slices.ContainsFunc(admitted.Leads, func(l leadView) bool { return l.IdentityID == *actor }) {
+		return failure
+	}
+	names := slices.Sorted(maps.Values(leads))
+	who := name + " itself"
+	if len(names) != 0 {
+		who += ", its lead " + strings.Join(names, " or ")
+	}
+	return bindingFailure("ORCH_NOT_PERMITTED", "Not changed: only "+who+", another agent with a lead's rights or the user can set this focus time, in their own terminal.", 1)
+}
+
+// startReceiving starts Digest when it never ran here, because Digest is what
+// makes messages wait. It returns what the person has to know about that.
+func (app application) startReceiving(after orchestration.OverviewView) string {
+	if slices.ContainsFunc(after.Members, func(m orchestration.OverviewMember) bool { return m.Effective.Receiving.Available }) {
+		return ""
+	}
+	if path, err := extcmd.Resolve("digest", invoke.Getenv("PATH")); err != nil || path == "" {
+		return "Messages wait only with Digest, which is not installed: " + flavor.Binary + " extension install digest"
+	}
+	// Only the executable itself may start itself: an in-process caller is not tmt.
+	if self, err := os.Executable(); err == nil && app.processEntry && process.StartDetached(self, []string{"tick"}, os.Environ()) == nil {
+		return "Digest starts now for the first time, so it takes up to a minute until messages wait."
+	}
+	return "Digest has not run here yet. It takes effect after: " + flavor.Binary + " digest tick"
 }
 
 // orchMember is native write.rs member: identity_context::resolve of an
@@ -257,7 +302,7 @@ func orchPlanMutation(inv invocation) (orchestration.ConfigMutation, *output.Fai
 		return nil, orchInputFailure(problem)
 	}
 	if err != nil {
-		return nil, bindingFailure("ORCH_INPUT_INVALID", "Invalid orchestration input or calendar selection.", 1)
+		return nil, bindingFailure("ORCH_INPUT_INVALID", "Not done: one of the values is not valid, such as a time, a date or a page. Add --help to the same command to see what each value takes.", 1)
 	}
 	return mutation, nil
 }

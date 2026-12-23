@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -96,7 +97,7 @@ func TestJobWriteCLIRequiresConsentAndPreservesJobLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	rejected := run(1, "orch", "job", "add", "--file", link)
-	if rejected["error"].(map[string]any)["message"] != "Could not read a bounded regular job definition file." {
+	if rejected["error"].(map[string]any)["message"] != "Could not read the job file. Check that it exists, is a plain file and is not too large." {
 		t.Fatalf("symlink admission = %+v", rejected)
 	}
 	preview := run(0, "orch", "job", "add", "--file", file)
@@ -206,8 +207,8 @@ func TestOrchTalkResumeCLIPreviewAndConsent(t *testing.T) {
 }
 
 func TestOrchRouteAllowCLIDurationAndConsent(t *testing.T) {
-	for text, want := range map[string]uint64{"30m": 1_800_000, "0.001s": 1, "1d": 86_400_000, "1.001ms": 0, "1.01d": 0, "+10": 0, "10.": 0} {
-		if got := routeGrantDuration(text); got != want {
+	for text, want := range map[string]uint64{"30m": 1_800_000, "0.001s": 1, "1d": 86_400_000, "1.001ms": 0, "1.01d": 0, "+10": 0, "10.": 0, "5": 0, "": 0} {
+		if got := orchDuration(text, core.OrchMaxGrantMs); got != want {
 			t.Errorf("duration %q = %d, want %d", text, got, want)
 		}
 	}

@@ -133,6 +133,7 @@ func (p CronPriority) fields(doc *Object) *Object {
 type CronJob struct {
 	CronPriority
 	number   uint64
+	display  string // the same job's id in tmt orch job
 	RoomID   string
 	OwnerID  *string
 	Message  string

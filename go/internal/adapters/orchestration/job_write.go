@@ -133,7 +133,7 @@ func prepareJobWrite(ctx context.Context, store ports.OrchJobWriter, resolve Eva
 	var pause *core.OrchJobPause
 	if query.JobID != nil {
 		if fence.Job == nil || fence.FullMessage == nil {
-			return JobWritePreview{}, fence, nil, missingJob()
+			return JobWritePreview{}, fence, nil, MissingJob(core.OrchJobQuery{JobID: query.JobID})
 		}
 		if mutation.Revision != fence.Job.Revision {
 			return JobWritePreview{}, fence, nil, jobWriteConflict()
@@ -169,7 +169,7 @@ func prepareJobWrite(ctx context.Context, store ports.OrchJobWriter, resolve Eva
 		}
 	case JobResume:
 		if candidate.OwnerID == nil {
-			return JobWritePreview{}, fence, nil, &core.RequestFailure{Code: "ORCH_JOB_NO_OWNER", Message: "Job has no current owner.", Status: 1}
+			return JobWritePreview{}, fence, nil, &core.RequestFailure{Code: "ORCH_JOB_NO_OWNER", Message: "Not done: this job has no owner. Give it one first: tmt orch job reassign <job> <member>", Status: 1}
 		}
 		pause = nil
 	}
@@ -204,5 +204,5 @@ func (schedule jobSchedule) coreSchedule() core.OrchJobSchedule {
 }
 
 func jobWriteConflict() *core.RequestFailure {
-	return &core.RequestFailure{Code: "ORCH_CONFLICT", Message: "Job or policy changed. Preview again before saving.", Status: 5}
+	return &core.RequestFailure{Code: "ORCH_CONFLICT", Message: "Not saved: the job or the settings changed at the same moment. Run the command again.", Status: 5}
 }

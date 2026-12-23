@@ -2,11 +2,11 @@ package cli
 
 import (
 	"context"
-	json "encoding/json/v2"
 	"errors"
 	"io"
+	"maps"
 	"os"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -71,7 +72,8 @@ func makeOrchJobMutation(ctx context.Context, store orchStore, inv invocation, n
 			return mutation, bindingFailure("ORCH_STORAGE_UNAVAILABLE", "Could not read or change job storage.", 1)
 		}
 		if len(page.Items) != 1 || page.FullMessage == nil {
-			return mutation, bindingFailure("ORCH_JOB_NOT_FOUND", "Job was not found.", 3)
+			missing := orchestration.MissingJob(query)
+			return mutation, bindingFailure(missing.Code, missing.Message, missing.Status)
 		}
 		job := page.Items[0]
 		mutation.JobID, mutation.Revision = job.ID, job.Revision
@@ -132,39 +134,52 @@ func (r orchJobWriteCLIReport) Human(w io.Writer) error {
 	if r.saved == nil {
 		return nil
 	}
-	fields := []clistyle.DetailField{
-		{Label: "configuration revision", Value: strconv.FormatUint(r.saved.ConfigurationRevision, 10)},
+	note := ""
+	if job := r.saved.Job; job != nil && r.saved.Changed {
+		note = "See it: " + flavor.Binary + " orch job show " + job.DisplayID
 	}
-	if r.saved.Job != nil {
-		fields = append(fields,
-			clistyle.DetailField{Label: "job", Value: r.saved.Job.DisplayID},
-			clistyle.DetailField{Label: "revision", Value: strconv.FormatUint(r.saved.Job.Revision, 10)},
-		)
-	}
-	return clistyle.WriteDetail(w, outputTerminal(w), "Orchestration saved", fields)
+	return writeSaved(w, r.saved.Changed, note)
 }
 
-func printOrchJobWritePreview(w io.Writer, preview orchestration.JobWritePreview) error {
-	job := "null"
+// printOrchJobChange says which job changes and only the parts that change.
+func printOrchJobChange(w io.Writer, command string, preview orchestration.JobWritePreview, names map[core.IdentityID]core.Name) error {
+	var before, after *orchestration.JobCandidate
+	line := "New job"
 	if preview.Before != nil {
-		job = preview.Before.DisplayID
+		before = &preview.Before.Definition
+		verb := map[string]string{"edit": "Change", "pause": "Pause", "resume": "Resume", "rm": "Remove", "reassign": "Give a new owner to"}[command]
+		line = verb + " " + preview.Before.DisplayID + " of " + jobOwnerName(before.OwnerID, names)
 	}
-	fields := []clistyle.DetailField{
-		{Label: "operation", Value: string(preview.Mutation.Kind)},
-		{Label: "job", Value: job},
+	if preview.After != nil {
+		after = &preview.After.JobCandidate
+	} else {
+		after = before // a removal is told in its line
 	}
-	for _, document := range []struct {
-		label string
-		value any
-	}{{"before", preview.Before}, {"after", preview.After}} {
-		raw, err := json.Marshal(document.value)
-		if err != nil {
-			return err
+	if err := writeOrchLine(w, line+"."); err != nil {
+		return err
+	}
+	old, err := jobFields(before, names)
+	if err != nil {
+		return err
+	}
+	fresh, err := jobFields(after, names)
+	if err != nil {
+		return err
+	}
+	table := clistyle.NewTable(clistyle.ColumnFixed, clistyle.ColumnDetail)
+	for _, name := range slices.Sorted(maps.Keys(fresh)) {
+		if value, had := old[name]; !had {
+			addOrchRow(table, name, fresh[name])
+		} else if value != fresh[name] {
+			addOrchRow(table, name, value+" → "+fresh[name])
 		}
-		fields = append(fields, clistyle.DetailField{Label: document.label, Value: string(raw)})
 	}
-	fields = append(fields, clistyle.DetailField{Label: "saved", Value: "false"})
-	return clistyle.WriteDetail(w, outputTerminal(w), "Job preview", fields)
+	for _, name := range slices.Sorted(maps.Keys(old)) {
+		if _, kept := fresh[name]; !kept {
+			addOrchRow(table, name, old[name]+" → none")
+		}
+	}
+	return table.Write(w, outputTerminal(w))
 }
 
 func (app application) runOrchJobWrite(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
@@ -186,7 +201,11 @@ func (app application) runOrchJobWrite(ctx context.Context, root home.Root, inv 
 			return jobWriteCLIFailure(problem)
 		}
 		if !inv.json {
-			if err := printOrchJobWritePreview(stdout, preview); err != nil {
+			names, err := jobOwnerNames(ctx, store, preview)
+			if err != nil {
+				return bindingFailure("IDENTITY_ERROR", "Could not read identity storage.", 1)
+			}
+			if err := printOrchJobChange(stdout, inv.path[2], preview, names); err != nil {
 				return bindingFailure("OUTPUT_ERROR", "Could not print orchestration preview.", 1)
 			}
 		}
@@ -221,11 +240,9 @@ func jobWriteCLIFailure(failure *core.RequestFailure) *output.Failure {
 
 func askOrchWriteConsent(stdin *os.File, stderr io.Writer, question, declined string) (bool, error) {
 	diagnostic, ok := stderr.(*os.File)
-	if stdin == nil || !ok {
-		return false, nil
-	}
-	if clistyle.DetectInteraction(false, stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
-		return false, nil
+	if stdin == nil || !ok || clistyle.DetectInteraction(false, stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
+		_, err := io.WriteString(stderr, declined+" To do it, run the same command again with --yes.\n")
+		return false, err
 	}
 	if _, err := io.WriteString(stderr, question+"? [y/N] "); err != nil {
 		return false, err

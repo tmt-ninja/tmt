@@ -20,7 +20,7 @@ var _ ports.OrchTalkResumer = (*Storage)(nil)
 
 func (s *Storage) ReadTalkFacts(ctx context.Context, q core.OrchTalkFactsQuery) (core.OrchTalkFactsPage, error) {
 	if !q.Mode.Valid() || !safeTime(q.ObservedAtMs) {
-		return core.OrchTalkFactsPage{}, requestFailure("ORCH_INPUT_INVALID", "Invalid orchestration input or calendar selection.", 1)
+		return core.OrchTalkFactsPage{}, requestFailure("ORCH_INPUT_INVALID", "Not done: one of the values is not valid, such as a time, a date or a page. Add --help to the same command to see what each value takes.", 1)
 	}
 	var page core.OrchTalkFactsPage
 	err := s.transact(ctx, true, func(r records) error {
@@ -151,7 +151,7 @@ func validTalkResumeIDs(a, b core.IdentityID, actor *core.IdentityID) bool {
 }
 
 func invalidTalkResume() *core.RequestFailure {
-	return requestFailure("ORCH_INPUT_INVALID", "Invalid orchestration input or calendar selection.", 1)
+	return requestFailure("ORCH_INPUT_INVALID", "Not done: one of the values is not valid, such as a time, a date or a page. Add --help to the same command to see what each value takes.", 1)
 }
 
 func (s *Storage) ReadTalkResumeFence(ctx context.Context, a, b core.IdentityID, actor *core.IdentityID) (core.OrchTalkResumeFence, error) {
@@ -173,7 +173,7 @@ func (s *Storage) ReadTalkResumeFence(ctx context.Context, a, b core.IdentityID,
 			return core.OrchNotPermitted()
 		}
 		if names[a] == "" || names[b] == "" {
-			return requestFailure("ORCH_MEMBER_NOT_FOUND", "Orchestration member was not found or is retired.", 3)
+			return requestFailure("ORCH_MEMBER_NOT_FOUND", "No agent has this name, or it was removed. List them: tmt ls", 3)
 		}
 		fence.ConfigurationRevision = policy.Revision
 		// A display cap would hide changes outside the preview from the CAS.

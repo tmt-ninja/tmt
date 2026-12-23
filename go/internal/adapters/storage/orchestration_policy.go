@@ -73,7 +73,7 @@ func readOrchFocus(r records, ids []core.IdentityID) ([]core.OrchFocus, error) {
 const orchPlanLimit = 128
 
 func orchReadLimit() *core.RequestFailure {
-	return requestFailure("ORCH_LIMIT", "Orchestration query exceeds its bounded expansion.", 1)
+	return requestFailure("ORCH_LIMIT", "This asks for too much at once. Choose a shorter time range or fewer agents.", 1)
 }
 
 func orchPlans(r records) ([]core.OrchPlan, error) {

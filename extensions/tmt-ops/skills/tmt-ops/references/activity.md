@@ -134,8 +134,9 @@ exact command to repair; do not roll the room name back or blindly retry.
 ## Digest time
 
 `tmt ops sq digest <member> [duration|off] [--squad <name>] [--json]` shows, sets or clears
-one active member or lead policy. Showing, setting and clearing all require the
-user or the current squad lead; the owner is the user (Core's `user.name`, set
+one active member or lead policy. The member itself, a lead of its squad, every
+agent with a lead's rights (`tmt orch leads`) and the user may show, set and clear it, the same rule as for `tmt digest <member>` and
+`tmt orch focus`; the owner is the user (Core's `user.name`, set
 with `tmt ops sq me <name>`). Human output names the member. JSON includes `member` (the
 resolved name) and `identityId` (the UUID), alongside the policy fields.
 Use whole `s`/`m`/`h` segments from **1s through 24h**, such as `30m` or `1h30m`.

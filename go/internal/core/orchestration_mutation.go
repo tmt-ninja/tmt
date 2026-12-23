@@ -85,7 +85,7 @@ var ErrOrchConflict = &RequestFailure{Code: "ORCH_CONFLICT",
 	Message: "Not saved: the settings changed at the same moment, or another plan has this name or priority. Run the command again.", Status: 5}
 
 // ErrOrchPlanNotFound is native OrchError::NotFound.
-var ErrOrchPlanNotFound = &RequestFailure{Code: "ORCH_PLAN_NOT_FOUND", Message: "Orchestration plan was not found.", Status: 3}
+var ErrOrchPlanNotFound = &RequestFailure{Code: "ORCH_PLAN_NOT_FOUND", Message: "No plan has this name or ID. List them: tmt orch plan ls", Status: 3}
 
 // OrchPlanCollision names the plan field whose value another plan already
 // holds. A write refuses with ErrOrchConflict, a read with ErrOrchInput.

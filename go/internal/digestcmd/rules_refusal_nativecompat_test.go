@@ -5,6 +5,7 @@ package digestcmd
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -29,7 +30,7 @@ func TestDigestRulesReportsCoreRefusal(t *testing.T) {
 			env := []string{"HOME=" + root, "TMT_HOME=" + filepath.Join(root, "native"), "NO_COLOR=1", "LC_ALL=C",
 				"PATH=/usr/bin:/bin", "TMT_EXECUTABLE=" + core}
 			args := []string{"rules", "list", "--team", "gamma"}
-			want := executableResult{code: 1, stderr: "error: " + refusal.message + " (" + refusal.code + ")\n"}
+			want := executableResult{code: 1, stderr: "error: " + strings.TrimSuffix(refusal.message, ".") + "\n"}
 			if got := runDigestExecutable(t, root, env, binary, args...); got != want {
 				t.Fatalf("text = %+v, want %+v", got, want)
 			}

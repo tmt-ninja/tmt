@@ -38,17 +38,17 @@ esac`)
 
 func TestDeleteMovesMembersThenRetiresTheRoom(t *testing.T) {
 	root, core := newDeleteFixture(t)
-	plan, err := DeleteSquad(core, "product", true, ConsentUnavailable, noAnswer())
-	if err != nil || Encode(plan.Document) != `{"squad":"product","roomId":"`+departRoom+`","revision":4,"lead":false,"members":[{"id":"`+departWorker+`","name":"worker"}]}` {
+	plan, err := DeleteSquad(core, "product", nil, true, ConsentUnavailable, noAnswer())
+	if err != nil || Encode(plan.Document) != `{"squad":"product","roomId":"`+departRoom+`","revision":4,"lead":false,"members":[{"id":"`+departWorker+`","name":"worker"}],"jobs":[]}` {
 		t.Fatal(err, Encode(plan.Document))
 	}
 	if text := deleteText(plan.Document); text != "Delete squad product. Move worker to Common pool and keep them running. Room history is kept.\n" {
 		t.Fatalf("%q", text)
 	}
-	if _, err := DeleteSquad(core, "product", false, ConsentUnavailable, noAnswer()); err == nil || err.Code != "SQUAD_CONSENT_REQUIRED" {
+	if _, err := DeleteSquad(core, "product", nil, false, ConsentUnavailable, noAnswer()); err == nil || err.Code != "SQUAD_CONSENT_REQUIRED" {
 		t.Fatal(err)
 	}
-	outcome, err := DeleteSquad(core, "product", false, ConsentGiven, noAnswer())
+	outcome, err := DeleteSquad(core, "product", nil, false, ConsentGiven, noAnswer())
 	if err != nil || !outcome.Complete || Encode(outcome.Document.Get("closed")) != "true" {
 		t.Fatal(err, Encode(outcome.Document))
 	}
@@ -64,7 +64,7 @@ func TestDeleteMovesMembersThenRetiresTheRoom(t *testing.T) {
 func TestDeleteReportsAnUnconfirmedRetirement(t *testing.T) {
 	root, core := newDeleteFixture(t)
 	os.WriteFile(filepath.Join(root, "refuse"), nil, 0o600)
-	outcome, err := DeleteSquad(core, "product", false, ConsentGiven, noAnswer())
+	outcome, err := DeleteSquad(core, "product", nil, false, ConsentGiven, noAnswer())
 	if err != nil || outcome.Complete || Encode(Path(outcome.Document, "failed", "stage")) != `"room"` {
 		t.Fatal(err, Encode(outcome.Document))
 	}

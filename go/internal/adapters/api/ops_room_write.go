@@ -90,6 +90,9 @@ func (s *requestSession) mutateOpsRoom(ctx context.Context, request Request, mes
 		var roomError *core.RoomFailure
 		if errors.As(err, &roomError) {
 			code = roomError.Code
+			if code == "ROOM_NAME_TAKEN" {
+				message = "Not saved: a squad with this name already exists. Choose another name."
+			}
 		}
 		return nil, &Fault{Code: code, Message: message}
 	}
