@@ -4,6 +4,7 @@ Start both through browser-slot.sh.
   browser-slot.sh --identity <self> --tests N --minutes M [--lead-ok <ref>] -- <command...>
   browser-slot.sh --heavy [--wait-min N] -- <command...>
   browser-slot.sh --quick [--wait-min N] -- <command...>
+  browser-slot.sh --two-places <reason> | --all-places
   browser-slot.sh --status | --pause <reason> | --resume
 
 Heavy jobs (Go or vitest suites, builds, installs, tree copies) share places 1 and 2,
@@ -18,6 +19,10 @@ Either kind gets GOMAXPROCS=3 unless one is set, and a call below a process that
 holds a place passes through. Exit 75: no place in time, the command did not run;
 otherwise the command's own code. Each job is logged to jobs.log beside the places.
 --pause stops browser runs only.
+
+--two-places leaves places 1 and 2 alone for every caller: no extra place, and
+--quick is an ordinary heavy job. Running jobs finish. --all-places undoes it, and
+so does whatever clears the directory, such as a restart of the host.
 
 The places are POSIX record locks on files of one directory (1, 2, ... and quick),
 which is what zsh's `zsystem flock` takes, so a script using it counts the same places.
@@ -558,12 +563,19 @@ def host_reading():
     return load, cores, level
 
 
+def two_places(root):
+    """The switch back to places 1 and 2 only."""
+    return (root / "two-places").exists()
+
+
 def take_heavy(root):
     """(place, lock handle) of a heavy place this caller may have now, or None."""
     for place in BASE_PLACES:
         taken = take_place(root / place)
         if taken:
             return place, taken
+    if two_places(root):
+        return None
     given = root / "extra-given"
     try:
         since = time.time() - float(given.read_text())
@@ -599,6 +611,9 @@ def acquire(root, command, deadline, quick):
             return None
         announced = None
         while True:
+            if quick and two_places(root):
+                say("the quick place was switched off while waiting; run it again")
+                return None
             held_back = browser_waits(root)
             got = None if held_back else (take_quick if quick else take_heavy)(root)
             if got:
@@ -652,6 +667,9 @@ def log_job(root, place, waited, ran, code, load):
 
 def run_job(command, wait_minutes, quick):
     root = heavy_dir()
+    if quick and two_places(root):
+        say("only places 1 and 2 are given now: --quick runs as a heavy job")
+        quick = False
     try:
         inside = nested(root)
     except Refused as unknown:
@@ -721,6 +739,8 @@ def heavy_status():
         else:
             extra = " (only while the host has room)" if place in EXTRA_PLACES else ""
             print(f"{name}: free{extra}")
+    if two_places(root):
+        print(f"heavy: only places 1 and 2 are given: {(root / 'two-places').read_text().strip()}")
     if browser_waits(root):
         print("heavy: no new place while a browser run waits for a calm host")
     for kind, line in (("heavy", "queue"), ("quick", "quick-queue")):
@@ -760,6 +780,8 @@ def arguments(argv):
     parser.add_argument("--heavy", action="store_true")
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--wait-min", type=int, help="heavy and quick jobs only")
+    parser.add_argument("--two-places", metavar="REASON", help="no extra place and no quick place")
+    parser.add_argument("--all-places", action="store_true")
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--pause", metavar="REASON")
     parser.add_argument("--resume", action="store_true")
@@ -773,7 +795,8 @@ def arguments(argv):
         return args
     if args.wait_min is not None:
         parser.error("--wait-min goes with --heavy or --quick")
-    if not (args.status or args.resume or args.pause is not None):
+    switch = args.status or args.resume or args.all_places
+    if not (switch or args.pause is not None or args.two_places is not None):
         if not (args.identity and args.command and (args.tests or 0) > 0 and (args.minutes or 0) > 0):
             parser.error("--identity, --tests, --minutes and -- <command> are required")
     return args
@@ -784,6 +807,12 @@ def main():
     if args.heavy or args.quick:
         wait = HEAVY_WAIT_MINUTES if args.wait_min is None else args.wait_min
         return run_job(args.command, wait, args.quick)
+    if args.two_places is not None:
+        (heavy_dir() / "two-places").write_text(args.two_places)
+        return 0
+    if args.all_places:
+        (heavy_dir() / "two-places").unlink(missing_ok=True)
+        return 0
     root = state_dir()
     if args.status:
         status(root)

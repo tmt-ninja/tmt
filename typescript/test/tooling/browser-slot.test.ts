@@ -488,6 +488,35 @@ describe('heavy slots', () => {
     expect(await finish(web)).toBe(0);
   });
 
+  it('goes back to places 1 and 2 alone on the switch, and forth again', async () => {
+    env.TMT_HEAVY_EXTRA_SETTLE = '0';
+    reading(1, 1);
+    const set = (args: string[]) => start('switch', script, args).exit;
+    const two = await twoHeld();
+    const quick = quickHeld('first');
+    await quick.saw('got the quick place');
+    const waiter = quickHeld('second');
+    await waiter.saw('no quick place free');
+    expect(await set(['--two-places', 'trial stopped'])).toBe(0);
+    // A waiter for the quick place is told at once; its command did not run.
+    expect(await waiter.exit, waiter.out()).toBe(75);
+    expect(waiter.out()).toContain('switched off while waiting');
+    // No extra place, and --quick queues for places 1 and 2 as a heavy job.
+    const extra = heavy('extra', ['true'], ['--wait-min', '0']);
+    expect(await extra.exit, extra.out()).toBe(75);
+    const asHeavy = start('asHeavy', script, ['--quick', '--wait-min', '0', '--', 'true']);
+    expect(await asHeavy.exit, asHeavy.out()).toBe(75);
+    expect(asHeavy.out()).toContain('--quick runs as a heavy job');
+    const status = start('status', script, ['--status']);
+    expect(await status.exit).toBe(0);
+    expect(status.out()).toContain('only places 1 and 2 are given: trial stopped');
+    expect(await set(['--all-places'])).toBe(0);
+    const third = heavy('third', ['true'], ['--wait-min', '0']);
+    expect(await third.exit, third.out()).toBe(0);
+    expect(third.out()).toContain('got heavy place 3');
+    for (const run of [...two, quick]) expect(await finish(run)).toBe(0);
+  });
+
   it('logs each job with its place, times, exit code and load at the start', async () => {
     reading(3.26, 1);
     expect(await heavy('a', ['sh', '-c', 'exit 9']).exit).toBe(9);

@@ -20,6 +20,10 @@ default. Exit 75 means no place came in time and the command did not run; it is
 not a test result. A call below a command that holds a place passes through. No
 new place is given while a browser run waits for the host to calm down.
 
+`scripts/browser-slot.sh --two-places <reason>` returns every seat to places 1 and
+2 alone, with `--quick` queueing as `--heavy`, until `--all-places` or a restart of
+the host. It is tmt-infra-lead's.
+
 ## Browser slot
 
 One Playwright or Chromium run per host, for every seat, including headless
