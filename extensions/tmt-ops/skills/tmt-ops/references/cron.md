@@ -102,7 +102,8 @@ Outside a board, `tmt ops sq cron run` forwards to `tmt tick run` in the current
 owner until shutdown. Stop a `run` with Ctrl-C to release it.
 A competing board in manual mode keeps its idle-alert worker and reoffers clock ownership on the
 next minute after a refusal or joined child exit. Repeated failures back off to at
-most one attempt per five minutes; unconfirmed cleanup stops the worker.
+most one attempt per five minutes; unconfirmed cleanup stops the worker. When an
+upgrade changed the store, the board starts the new clock at once.
 Startup and restart begin at now; a running clock admits slots since its previous
 observation, capped at five minutes. `tick` forwards to one finite `tmt tick` minute,
 observing sub-minute slots until the minute ends, with a 60-second initial window.

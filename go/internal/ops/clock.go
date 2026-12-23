@@ -43,6 +43,10 @@ type ClockLoop struct {
 	Allowed func() bool
 }
 
+// clockUpgraded is how Core's clock ends when a newer build changed the store:
+// not a failure, but a request for a clock of the current build.
+const clockUpgraded = "TICK_SCHEMA_CHANGED"
+
 // ClockFailed is SQUAD_CRON_CLOCK_FAILED.
 func ClockFailed(message string) *SquadError {
 	return newError("SQUAD_CRON_CLOCK_FAILED", message)
@@ -169,6 +173,10 @@ func ServeClock(core *Core, config *Config, loop ClockLoop) (*Object, *SquadErro
 					feed = nil
 					if cleaned == nil {
 						cleaned = endErr
+					}
+					if !loop.Foreground && cleaned != nil && cleaned.Code == clockUpgraded {
+						// The build that upgraded the store is the one that starts now.
+						continue
 					}
 					if cleaned != nil && loop.Continuous && !loop.Foreground {
 						// A crashed clock can leave a child behind. Core's lock

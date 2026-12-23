@@ -723,7 +723,8 @@ do not admit another component pass. Automatic failures remain inspectable by
 operation ID; they never authorize a second uncertain send. Ops forwards its
 cron clock to this owner and retains its idle-alert worker beside it. A continuous
 UI in manual mode reoffers clock ownership on the next minute after a competing owner or a joined
-child exit; consecutive failures back off to at most one attempt per five minutes.
+child exit; consecutive failures back off to at most one attempt per five minutes. After
+`TICK_SCHEMA_CHANGED` it starts a clock of the current build at once.
 Unconfirmed child cleanup ends a foreground clock. A continuous UI reports it and offers
 a clock again: the kernel lock refuses a second one.
 
