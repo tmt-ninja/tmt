@@ -1306,7 +1306,7 @@ func (b bindingCLI) reuseBinding(ctx context.Context, observed bindingEntry, sel
 			return bindingUnverified()
 		}
 		if rename {
-			identity, err = renameBindingIdentity(tx, *identity, selected.name, now)
+			identity, err = b.renameIdentity(ctx, tx, *identity, selected.name, now)
 			if err != nil {
 				return err
 			}
@@ -1329,7 +1329,18 @@ func bindingNameTaken(name core.Name) *output.Failure {
 	return bindingFailure("NAME_ALREADY_ACTIVE", fmt.Sprintf("Another identity is already named '%s'.", name), 5)
 }
 
-func renameBindingIdentity(tx ports.StoreTx, current core.Identity, name core.ValidatedName, now uint64) (*core.Identity, error) {
+// renameIdentity also decides whose name it is: user.name follows a rename of
+// the user's own identity.
+func (b bindingCLI) renameIdentity(ctx context.Context, tx ports.StoreTx, current core.Identity, name core.ValidatedName, now uint64) (*core.Identity, error) {
+	if name.DisplayName() != current.Name {
+		metadata, err := tx.Identities().ReadMetadata(current.ID)
+		if err != nil {
+			return nil, err
+		}
+		if metadata[core.UserMark] == "true" && (b.isPerson == nil || !b.isPerson(ctx)) {
+			return nil, userOnly(core.UserNameRefused, "mv "+string(current.Name)+" NAME")
+		}
+	}
 	renamed, err := storage.RenameIdentity(tx.Identities(), current, name, now)
 	if errors.Is(err, storage.ErrIdentityNameTaken) {
 		return nil, bindingNameTaken(name.DisplayName())
@@ -1356,7 +1367,7 @@ func (b bindingCLI) rename(ctx context.Context, selector, change string, enabled
 		if entry.identity == nil {
 			return identityMissing(selector)
 		}
-		renamed, err = renameBindingIdentity(tx, *entry.identity, name, b.now())
+		renamed, err = b.renameIdentity(ctx, tx, *entry.identity, name, b.now())
 		return err
 	})
 	if err != nil {

@@ -94,6 +94,10 @@ func (app application) runMetadata(ctx context.Context, root home.Root, inv invo
 		}
 	}
 
+	if core.ChangesUserMark(changes) && !app.caller.isPerson(ctx) {
+		return userOnly(core.UserMarkRefused, "identity meta set user true --identity NAME")
+	}
+
 	return withIdentityStore(ctx, root, app.store, identityOperationFailure(), func(store ports.Store) output.Report {
 		transact := reconciled(store, selected).Read
 		if len(changes) > 0 {

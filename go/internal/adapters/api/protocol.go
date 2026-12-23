@@ -119,10 +119,12 @@ func requiresOriginator(operation string) bool {
 
 // Server serves local API requests against the invocation's resolved data root.
 type Server struct {
-	Board      BoardReads
-	Service    ServiceActions
-	JobActor   JobActorResolver
-	RuleActor  func(context.Context, *storage.Storage, bool) storage.RuleActor
+	Board     BoardReads
+	Service   ServiceActions
+	JobActor  JobActorResolver
+	RuleActor func(context.Context, *storage.Storage, bool) storage.RuleActor
+	// IsPerson reports whether the user calls from their own terminal.
+	IsPerson   func(context.Context) bool
 	Root       home.Root
 	ExecuteJob JobExecution
 	// ResolveEvaluators decides who judges a check job that is saved.
@@ -146,6 +148,7 @@ type requestSession struct {
 	jobActor  JobActorResolver
 	flow      boardFlowSnapshot
 	ruleActor func(context.Context, *storage.Storage, bool) storage.RuleActor
+	isPerson  func(context.Context) bool
 	// discover is set while the session has no root yet (Server.Discover).
 	discover          func() (Server, bool)
 	root              home.Root
@@ -175,7 +178,7 @@ func (s Server) newRequestSession() requestSession {
 
 // bind gives the session the server's root and its root-bound executions.
 func (s *requestSession) bind(server Server) {
-	s.ruleActor = server.RuleActor
+	s.ruleActor, s.isPerson = server.RuleActor, server.IsPerson
 	s.board, s.service, s.jobActor = server.Board, server.Service, server.JobActor
 	s.discover, s.root, s.executeJob, s.captureWorkspace = nil, server.Root, server.ExecuteJob, server.CaptureWorkspace
 	s.resolveUserName, s.dispatchDelivery, s.sendNow, s.identityAction = server.ResolveUserName, server.DispatchDelivery,

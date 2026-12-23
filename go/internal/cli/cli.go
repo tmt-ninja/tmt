@@ -511,7 +511,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "init":
 		return publish(stdout, stderr, initializeWorkspace(root), invocation.json)
 	case "config":
-		return publish(stdout, stderr, runConfig(ctx, root, invocation), invocation.json)
+		return publish(stdout, stderr, app.runConfig(ctx, root, invocation), invocation.json)
 	case "identity":
 		return app.presentIdentity(ctx, root, stdout, stderr, invocation)
 	case "notes":

@@ -4,6 +4,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"maps"
 	"os"
 	"path/filepath"
@@ -177,7 +178,7 @@ func TestReplyBatchingProcess(t *testing.T) {
 			b := w.newBatchWorld()
 			w.mockAgent(b.base, b.receiver.server, map[string]string{"MOCK_MODE": "silent"}).caller(b.base).jsonCommand("name", "second")
 			// receiver is a person: the reserved entry marks every reply.
-			b.caller.jsonCommand("identity", "meta", "set", "user", "true", "--identity", "receiver")
+			storagetest.RecordUser(t, b.caller.root, "receiver")
 			person, agent := b.request("receiver"), b.request("second")
 			started := time.Now()
 			if answered := b.reply(person); answered["notification"] == "queued" {

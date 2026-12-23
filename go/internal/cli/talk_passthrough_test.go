@@ -51,7 +51,7 @@ func TestTalkPassthroughTypesOnlyThePersonsMessage(t *testing.T) {
 	for _, name := range []string{"Person", "Agent", "Offline"} {
 		run(0, "identity", "create", name, "--json")
 	}
-	run(0, "identity", "meta", "set", "user", "true", "--identity", "Person", "--json")
+	storagetest.RecordUser(t, root.Dir, "Person")
 
 	const prompt = "  café\t; $(literal) 🙂  "
 	const notPerson = "Passthrough types a person's own message into a pane, and the sender is not marked as a person. Nothing was sent."
