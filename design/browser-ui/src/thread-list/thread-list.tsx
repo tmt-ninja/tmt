@@ -1,5 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { flushSync } from 'react-dom';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useWindowedRows } from '../windowed-list/use-windowed-rows.js';
 import './thread-list.css';
 
@@ -59,6 +58,17 @@ function Cards({ label, items, unseenLabel, onOpen, initial }: BrowserThreadList
     list,
     kept: stop,
   });
+  const card = (index: number) =>
+    list.current?.querySelector<HTMLButtonElement>(
+      `[aria-posinset="${index + 1}"] > .tmt-thread-card`,
+    );
+  // A card that is not drawn becomes the tab stop first, and takes focus once drawn.
+  const pendingFocus = useRef<number>(undefined);
+  useLayoutEffect(() => {
+    if (pendingFocus.current === undefined) return;
+    card(pendingFocus.current)?.focus();
+    pendingFocus.current = undefined;
+  });
   const move = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const last = items.length - 1;
     const next =
@@ -73,9 +83,10 @@ function Cards({ label, items, unseenLabel, onOpen, initial }: BrowserThreadList
               : undefined;
     if (next === undefined || event.altKey || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
-    // The new tab stop is drawn before it takes focus, however far away it is.
-    flushSync(() => setCurrent(items[next]!.id));
-    list.current?.querySelector<HTMLButtonElement>('.tmt-thread-card[tabindex="0"]')?.focus();
+    const target = card(next);
+    if (target) return target.focus();
+    pendingFocus.current = next;
+    setCurrent(items[next]!.id);
   };
   return (
     <ul ref={list} className="tmt-thread-list" aria-label={label}>

@@ -69,8 +69,8 @@ const GRAPH_POLICIES: Record<string, { packages: string[]; graphs?: string[] }> 
     packages: ['react', 'lucide-react'],
     graphs: ['./react', './ui', './windowed-list'],
   },
-  // The thread cards are plain buttons with their own styles.
-  './thread-list': { packages: ['react'] },
+  // The thread cards are plain buttons with their own styles; a long list draws the ones in view.
+  './thread-list': { packages: ['react'], graphs: ['./windowed-list'] },
   // Row windowing for long lists: a hook and its range maths, no parts of its own.
   './windowed-list': { packages: ['react'] },
   './manage-list': { packages: ['react', 'lucide-react'], graphs: ['./ui'] },
