@@ -3705,7 +3705,7 @@ async function settingsPage(shell, registry, initial) {
 	function render() {
 		if (signal?.aborted) return;
 		if (people && page.access === "lost" && people.access !== "lost") people.invalidateAccess(true);
-		else if (people && page.access !== "live" && ["checking", "live"].includes(people.access)) people.invalidateAccess();
+		else if (people && page.access === "unconfirmed" && ["checking", "live"].includes(people.access)) people.invalidateAccess();
 		peopleView?.render();
 		registryState(page.access === "live" ? "Connected" : page.access === "lost" ? "Access ended" : page.access === "checking" ? "Checking" : "Unconfirmed", void 0, managementRole(page.access, page.settings?.capabilities.settingsWrite) ?? null);
 		if (confirmation) {

@@ -275,7 +275,11 @@ export async function settingsPage(
   function render(): void {
     if (signal?.aborted) return;
     if (people && page.access === 'lost' && people.access !== 'lost') people.invalidateAccess(true);
-    else if (people && page.access !== 'live' && ['checking', 'live'].includes(people.access))
+    else if (
+      people &&
+      page.access === 'unconfirmed' &&
+      ['checking', 'live'].includes(people.access)
+    )
       people.invalidateAccess();
     peopleView?.render();
     registryState(
