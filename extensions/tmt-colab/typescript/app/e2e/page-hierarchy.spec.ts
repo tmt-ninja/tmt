@@ -459,10 +459,11 @@ for (const width of [1440, 390])
       await expect(pageNumber).toHaveAccessibleDescription('Copy work number');
       await page.evaluate(() => navigator.clipboard.writeText('before menu'));
       await page.evaluate(() => window.scrollTo(0, 600));
-      // The tab names the page on a wide bar (#8814); a phone's bar repeats the title and number.
+      // The tab names the page on a wide bar (#8814); beside a phone's tabs button only the title fits.
       const capsule = bar.locator('.tmt-ui-shell-open');
       await expect(bar.locator('.page-state-chip')).toBeVisible();
-      await expect(topNumber).toHaveCount(width === 390 ? 1 : 0);
+      await expect(topNumber).toHaveCount(0);
+      if (width === 390) await expect(bar.locator('.tmt-ui-topbar-title-current')).toBeVisible();
       await capsule.click();
       await expect(capsule).toHaveAttribute('aria-expanded', 'true');
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('before menu');

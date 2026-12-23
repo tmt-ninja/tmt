@@ -129,6 +129,6 @@ for (const theme of ['light', 'dark'])
         await expect(sheet.getByText('Settings notes')).toHaveCount(0);
         await expect(sheet.locator('li[aria-current="page"]')).toHaveText('GUI discussion board');
         await sheet.getByRole('button', { name: 'Close others' }).click();
-        await expect(sheet.locator('li')).toHaveCount(1);
+        await expect(rows).toHaveCount(1);
       }
     });

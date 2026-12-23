@@ -329,6 +329,8 @@ export function BrowserDocumentTabs({
                     <button
                       type="button"
                       onClick={() => {
+                        // The sheet goes; its button has the focus when the search takes it.
+                        trigger.current!.focus();
                         setListOpen(false);
                         add.onAdd(trigger.current!);
                       }}
