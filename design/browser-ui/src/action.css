@@ -71,13 +71,11 @@
   text-decoration: underline;
   text-underline-offset: var(--tmt-ui-host-action-underline-offset);
 }
-.tmt-ui-action[data-variant='destructive'] .tmt-ui-action-label {
-  color: var(--tmt-ui-color-blocked);
-}
 /* A destructive control keeps one colour family: red text, a red-tinted hover and a red focus
-   edge. The destructive action keeps its blocked-state colour throughout. */
-.tmt-ui-action[data-variant='destructive'] .tmt-ui-action-mark {
-  color: var(--tmt-ui-color-blocked);
+   edge. The blocked colour alone is 4.15:1 on the dark button fill, so its label takes a tenth of
+   the text colour to stay readable (#8747). */
+.tmt-ui-action[data-variant='destructive'] :is(.tmt-ui-action-label, .tmt-ui-action-mark) {
+  color: color-mix(in srgb, var(--tmt-ui-color-blocked) 90%, var(--tmt-ui-color-text));
 }
 .tmt-ui-action[data-variant='destructive']:not(:disabled):where(:not([aria-busy='true'])):hover,
 .tmt-ui-action[data-variant='destructive']:not(:disabled):where(

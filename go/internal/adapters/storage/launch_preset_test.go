@@ -211,3 +211,72 @@ func TestLaunchPresetKeepsTheIsolatedProfile(t *testing.T) {
 		t.Fatalf("escaping name: %t %s", remembered, document)
 	}
 }
+
+// A restart changes only what it names, and only for a remembered session.
+func TestChangeLaunchPresetKeepsWhatIsNotNamed(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	seedResumeFixture(t, store)
+	change := func(model, effort *string) (changed bool, preset *core.ResumeLaunchPreset) {
+		t.Helper()
+		if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+			var err error
+			if changed, err = tx.Bindings().ChangeLaunchPreset(bindingOwnerID, model, effort); err != nil {
+				return err
+			}
+			snapshot, err := tx.Bindings().ReadResume(bindingOwnerID)
+			preset = snapshot.LaunchPreset
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return changed, preset
+	}
+	if changed, preset := change(new("opus"), nil); changed || preset != nil {
+		t.Fatalf("nothing remembered: %t %+v", changed, preset)
+	}
+	document, ok := (&resumePreset{Executable: "claude", Model: new("opus"), Effort: new("low"),
+		Env: map[string]string{}, Binding: string(bindingID1), OwnerPID: 41, OwnerStart: "ps-v1:start",
+		Harness: new(core.DriverClaude), Session: new(savedResumeSession)}).document()
+	if !ok {
+		t.Fatal("fixture preset")
+	}
+	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+		_, err := tx.Identities().ApplyMetadata(bindingOwnerID, []core.MetadataChange{{Key: "resume.launch", Value: &document}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if changed, preset := change(nil, new("high")); !changed || preset == nil || *preset.Model != "opus" || *preset.Effort != "high" {
+		t.Fatalf("effort: %t %+v", changed, preset)
+	}
+	if changed, preset := change(new("sonnet"), nil); !changed || *preset.Model != "sonnet" || *preset.Effort != "high" {
+		t.Fatalf("model: %t %+v", changed, preset)
+	}
+}
+
+func TestOnlyAWaitingOperationOpensTheStoreAtATurnEnd(t *testing.T) {
+	parallelStorageFixture(t)
+	root := testRoot(t)
+	store := testStorageAt(t, root)
+	writeBindingTest(t, store, func(tx ports.StoreTx) error {
+		return tx.Identities().Insert(core.Identity{ID: bindingOwnerID, Name: "Alice", CanonicalName: "alice", Lifetime: core.LifetimeSaved}, 1000)
+	})
+	for _, step := range []struct {
+		state   core.MemberOperationState
+		waiting bool
+	}{{"", false}, {core.OperationQueued, false}, {core.OperationWaiting, true}, {core.OperationDone, false}} {
+		if step.state != "" {
+			document, _ := core.MemberOperation{ID: "a", Kind: core.MemberRestart, State: step.state}.Document()
+			if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+				_, err := tx.Identities().ApplyMetadata(bindingOwnerID, []core.MetadataChange{{Key: core.MemberOperationKey, Value: &document}})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := HasWaitingMemberOperation(t.Context(), root); got != step.waiting {
+			t.Errorf("%q waiting = %t", step.state, got)
+		}
+	}
+}

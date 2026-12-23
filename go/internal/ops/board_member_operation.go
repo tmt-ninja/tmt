@@ -1,0 +1,216 @@
+package ops
+
+import (
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// What Core is doing to a member, as `tmt ls` reports it (its operation):
+// one State cell on the member's row for every kind of operation, the
+// selected row's reason line, and the requests a restart sends.
+
+// operationShownMS is how long a finished operation stays on its row.
+const operationShownMS = 30_000
+
+type memberOperation struct {
+	id, kind, state, driver, from, model, effort, reason string
+	fresh                                                bool
+	sinceMS                                              uint64
+}
+
+// verb is the operation's word: restart, restarting, restarted.
+func (o *memberOperation) verb(ending string) string {
+	if ending == "s" {
+		return o.kind + ending
+	}
+	return strings.TrimSuffix(o.kind, "e") + ending
+}
+
+func readMemberOperation(row any) *memberOperation {
+	text := func(key string) string { value, _ := Str(Path(row, "operation", key)); return value }
+	o := &memberOperation{id: text("id"), kind: text("kind"), state: text("state"), driver: text("driver"), from: text("from"),
+		model: text("model"), effort: text("effort"), reason: text("reason")}
+	if o.id == "" || o.kind == "" || o.state == "" {
+		return nil
+	}
+	o.fresh, _ = Path(row, "operation", "fresh").(bool)
+	o.sinceMS, _ = U64(Path(row, "operation", "sinceMs"))
+	return o
+}
+
+// operationOf is the member's operation while its row shows it.
+func (a *boardApp) operationOf(identity string) *memberOperation {
+	agent, ok := a.references.agents[identity]
+	if !ok {
+		return nil
+	}
+	o := readMemberOperation(agent.parameters)
+	if o != nil && o.state == "done" {
+		if a.nowMS >= o.sinceMS+operationShownMS {
+			return nil
+		}
+		a.clock.changesAt(o.sinceMS + operationShownMS)
+	}
+	return o
+}
+
+// operationState is the State cell: a mark, then the longest words that fit.
+func (a *boardApp) operationState(o *memberOperation, width int) (tui.Line, bool) {
+	mark, role := "", clistyle.RoleWaiting
+	var words []string
+	glyph := cardGlyph{a.asciiGlyphs}
+	switch o.state {
+	case "waiting":
+		mark, words = glyph.pick("◷", "~"), []string{o.verb("s") + " when done", o.verb("s") + " later", "later"}
+	case "queued":
+		mark, words = glyph.pick("◷", "~"), []string{o.kind + " queued", "queued"}
+	case "handoff":
+		mark, words = glyph.pick("⠋", "*"), []string{"writing handoff", "handoff"}
+	case "starting":
+		mark, words = glyph.pick("⠋", "*"), []string{o.verb("ing")}
+		if o.driver != "" && o.driver != o.from {
+			words = append([]string{o.verb("ing") + " as " + o.driver}, words...)
+		}
+	case "needs_you":
+		mark, words = glyph.pick("◆", "*"), []string{"needs you"}
+	case "done":
+		mark, words, role = clistyle.MarkDone.Symbol(), []string{o.verb("ed"), "done"}, clistyle.RoleWorking
+	case "failed":
+		mark, words, role = clistyle.MarkFailed.Symbol(), []string{o.kind + " failed", "failed"}, clistyle.RoleBlocked
+	default:
+		return tui.Line{}, false
+	}
+	text := words[len(words)-1]
+	for _, candidate := range words {
+		if clistyle.DisplayWidth(mark+" "+candidate) <= width {
+			text = candidate
+			break
+		}
+	}
+	return tui.StyledLine(mark+" "+text, a.role(role)), true
+}
+
+// paintOperationNote is the selected row's reason and next key, on the
+// list's last line, while its operation needs the user.
+func (a *boardApp) paintOperationNote(buffer *tui.Buffer, line tui.Rect) bool {
+	selected := a.workspace.Selected
+	if selected == nil || selected.Kind != TargetMember || !a.selectionVisible() || line.Width < 24 {
+		return false
+	}
+	o := a.operationOf(selected.Identity)
+	if o == nil {
+		return false
+	}
+	mark, role, key, next := "", clistyle.RoleWaiting, "", ""
+	switch o.state {
+	case "failed":
+		mark, role, next = clistyle.MarkFailed.Symbol(), clistyle.RoleBlocked, "open and try again"
+		key = a.shortcut(func(action *Action) bool { return uiIs(action, "Rename") })
+	case "needs_you":
+		mark, next = cardGlyph{a.asciiGlyphs}.pick("◆", "*"), "go to its pane"
+		key = a.shortcut(func(action *Action) bool { return action.Verb == "jump" })
+	default:
+		return false
+	}
+	var tail []tui.Span
+	width := 0
+	if key != "" {
+		tail = []tui.Span{tui.StyledSpan("  "+key, a.role(clistyle.RoleAccent)), tui.StyledSpan(" "+next+" ", a.role(clistyle.RoleMuted))}
+		width = tail[0].Width() + tail[1].Width()
+	}
+	room := int(line.Width) - width - 3
+	if room < 12 {
+		tail, room = nil, int(line.Width)-3
+	}
+	spans := append([]tui.Span{tui.StyledSpan(" "+mark+" ", a.role(role)),
+		tui.StyledSpan(strings.TrimRight(fit(singleLine(o.reason), room), " "), a.role(clistyle.RoleText))}, tail...)
+	buffer.Clear(line)
+	tui.PaintLeft(buffer, line, tui.LineFromSpans(spans...))
+	return true
+}
+
+// shortcut is the key an action has here, if any.
+func (a *boardApp) shortcut(is func(*Action) bool) string {
+	found := ""
+	for key, action := range a.bindings() {
+		if is(action) && (found == "" || len(key) < len(found) || len(key) == len(found) && key < found) {
+			found = key
+		}
+	}
+	return found
+}
+
+// restartRequest is one `tmt restart`; Core records and carries it out.
+type restartRequest struct {
+	identity, driver, model, effort string
+	fresh, whenIdle, cancel         bool
+}
+
+func (r restartRequest) args() []string {
+	args := []string{"restart"}
+	if r.cancel {
+		return append(args, "--cancel")
+	}
+	for _, option := range [][2]string{{"--driver=", r.driver}, {"--model=", r.model}, {"--effort=", r.effort}} {
+		if option[1] != "" {
+			args = append(args, option[0]+option[1])
+		}
+	}
+	if r.fresh {
+		args = append(args, "--new")
+	}
+	if r.whenIdle {
+		args = append(args, "--when-idle")
+	}
+	return args
+}
+
+func (r restartRequest) send(core *Core) *SquadError {
+	answer, err := core.JSONWithOperands(r.args(), []string{r.identity})
+	if err == nil && Path(answer, "identity", "id") != r.identity {
+		err = newError("SQUAD_CORE_INVALID", "Core's restart answer named another member.")
+	}
+	return err
+}
+
+// again repeats a recorded restart.
+func (o *memberOperation) again(identity string, whenIdle bool) restartRequest {
+	return restartRequest{identity: identity, driver: o.driver, model: o.model, effort: o.effort, fresh: o.fresh, whenIdle: whenIdle}
+}
+
+// operationChoices are the Actions a member's operation offers.
+func (a *boardApp) operationChoices(identity string) []boardMenuEntry {
+	o := a.operationOf(identity)
+	if o == nil || o.kind != "restart" {
+		return nil
+	}
+	entry := func(label string, request restartRequest) boardMenuEntry {
+		return boardMenuEntry{label: label, rowAction: &rowAction{target: *a.workspace.Selected, operation: o.id, restart: &request}}
+	}
+	switch o.state {
+	case "waiting":
+		return []boardMenuEntry{entry("Restart now", o.again(identity, false)), entry("Cancel restart", restartRequest{identity: identity, cancel: true})}
+	case "failed":
+		return []boardMenuEntry{entry("Retry restart", o.again(identity, true))}
+	}
+	return nil
+}
+
+func (a *boardApp) runOperationChoice(item *rowAction) {
+	request := *item.restart
+	if o := a.operationOf(request.identity); o == nil || o.id != item.operation {
+		a.say("The restart changed. Open Actions again.")
+		return
+	}
+	a.submit("", func(core *Core) func(a *boardApp) {
+		err := request.send(core)
+		return func(a *boardApp) {
+			if err != nil {
+				a.say(err.Message)
+			}
+			a.refreshWanted = true
+		}
+	})
+}

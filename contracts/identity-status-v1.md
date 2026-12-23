@@ -148,6 +148,58 @@ Digest keeps holding its items ([request/response](request-response-v1.md)).
 [`terminal.resume`](extension-api.md#resume-a-paused-member) continues it. `tmt ls`
 does not carry the key.
 
+## Member operation
+
+While something is being done to a member, or its last result still stands, its
+`identities.status` entry and its `tmt ls --json` row include `operation`; the key is
+absent otherwise. One member has at most one, and each new one replaces the last:
+
+```json
+{
+  "id": "…",
+  "kind": "restart",
+  "state": "starting",
+  "driver": "codex",
+  "from": "claude",
+  "effort": "high",
+  "requestedAtMs": 1789000000000,
+  "sinceMs": 1789000004000
+}
+```
+
+`kind` names what is done; `restart` is the first. Every kind uses the same states:
+
+| State       | Meaning                                                          |
+| ----------- | ---------------------------------------------------------------- |
+| `waiting`   | starts when the member's turn ends; can still be cancelled       |
+| `queued`    | waits for another member's operation on this machine             |
+| `handoff`   | the old agent is writing its notes                               |
+| `starting`  | the old agent is stopped and the new one started                 |
+| `needs_you` | the new agent runs but has not reported itself: a login or trust |
+| `done`      | the new agent reported itself ready                              |
+| `failed`    | it ended without its result; `reason` says why                   |
+
+`driver` is the agent afterwards and `from` the one before. `model` and `effort` are present
+only when they were asked to change; `fresh: true` marks a new conversation from the notes.
+`reason` is one plain line of untrusted display text, at most 320 bytes and an ellipsis.
+`sinceMs` is when the state began. A reader shows an unknown kind by its state, and an
+unknown state as if there were no operation.
+
+Core stores the record as identity metadata under `member.operation`, so it needs no schema
+of its own and ends with the identity. The stored document also names the processes that
+carry it out; those are private and never projected. Core settles a record whose worker is
+gone as it reads it: `starting` becomes `done` when the new agent reported itself, and
+anything else in progress becomes `failed`. The record is a description, never permission:
+every stop, handoff and launch makes its own checks.
+
+`tmt restart <identity> [--driver <driver>] [--model <model>] [--effort <effort>] [--new]
+[--when-idle] [--json]` records a restart and answers `{"identity": {"id", "name"},
+"operation"}` before anything is stopped. With `--when-idle` a member is never replaced
+inside a turn: one that starts a turn while it is `queued` goes back to `waiting`. `--cancel` removes one that is `waiting`; any other
+state refuses with `OPERATION_NOT_WAITING`. A second restart of a member that is already
+being replaced refuses with `OPERATION_CONFLICT`. `tmt resume --show <identity>` adds
+`remembered`, the drivers whose conversation a switch would continue, when there are any.
+
 ## Kept terminal
 
 A built-in-host member whose program ended keeps its terminal and binding. Its entry

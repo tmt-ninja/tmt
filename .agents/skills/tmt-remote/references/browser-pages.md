@@ -188,6 +188,9 @@ defines the unlimited default/source, capacity, durable last use and atomic remo
 Settings combines opening/session controls, Name in this browser (catalog-only CAS), and the honestly labelled current browser/device name. Remote-wide and person names have no new setter. My devices filters the same admitted page to this browser; a missing row is reported, never inferred. One state-aware pairing guidance owner replaces the repeated status/Connect blocks. Only the locally designated browser may remove devices; read-only pages show its exact designation
 command. Removed rows disappear without deleting revocation tombstones.
 
+People, Settings and My devices draw only their checking line until access is first read. The rest
+is laid out once, in place, so no role needs reserved room; a later Refresh hides nothing.
+
 The existing Chromium pairing fixture also exercises the actual settings page: designated/
 read-only values, exact custom cap/off/default source, role removal, retained drafts/caret,
 explicit sending-scope enable/disable, lost self-change acknowledgments, original-only recovery,

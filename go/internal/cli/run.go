@@ -62,6 +62,9 @@ type runPlan struct {
 	// rebound is native switch_driver::rebound_preset for a resume --driver of
 	// a remembered record (nil otherwise); it returns nil with no replayed preset.
 	rebound func(core.BindingID, core.ProcessIncarnation) *ports.LaunchPresetCapture
+	// settings are the model and effort a restart changes for the session it
+	// resumes; nil fields stay, and nil records nothing.
+	settings *launchSettings
 	// autoNameNotice is native run.rs's automatic-name line, printed by the
 	// launch just before it spawns.
 	autoNameNotice string

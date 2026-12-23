@@ -520,7 +520,7 @@ renameSync(output+'.tmp',output);
     expect(fs.existsSync(root)).toBe(false);
   });
 
-  it('switches the selected UUID through its host template and preserves its handoff', async () => {
+  it('switches the selected UUID in its own pane and preserves its handoff', async () => {
     await withE2EFixture(async (fixture) => {
       installSquad(fixture);
       expectJsonResult(await fixture.runJsonCli(['identity', 'create', 'Ben']));
@@ -620,7 +620,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       await fixture.waitForCapture((screen) => screen.includes('e rename'), board);
       fixture.tmux(['send-keys', '-t', board, 'e']);
       await fixture.waitForCapture(
-        (screen) => screen.includes('Edit agent · worker') && /More\s+current effort/.test(screen),
+        (screen) => screen.includes('Edit agent · worker') && /Context\s+continue/.test(screen),
         board
       );
       // Name is first; choose Tool and Model through the same lists as New agent.
@@ -633,13 +633,14 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       fixture.tmux(['send-keys', '-t', board, 'Enter']);
       await fixture.waitForCapture(
         (screen) =>
-          screen.includes('Runs') &&
-          screen.includes('--driver=claude') &&
-          screen.includes('--model=switch-model'),
+          screen.includes('codex writes a handoff into its notes') &&
+          screen.includes('claude starts in the same pane') &&
+          screen.includes('switch-model') &&
+          screen.includes('Save and restart'),
         board
       );
       // Down stops at the footer; Save is the primary action.
-      fixture.tmux(['send-keys', '-t', board, 'Down', 'Down', 'Down', 'Down', 'Enter']);
+      fixture.tmux(['send-keys', '-t', board, ...Array<string>(6).fill('Down'), 'Enter']);
       // The live Codex peer submits the actual delivered prompt and its Stop.
       const handoff = path.join(fixture.root, 'switch-codex.report.input.json');
       const lines = JSON.parse(
@@ -685,7 +686,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       }
       try {
         await fixture.waitFor(
-          () => fixture.capture(100, board).includes('worker is running claude'),
+          () => /worker\s.*✓ restarted/.test(fixture.capture(100, board)),
           90_000,
           'same-UUID driver switch'
         );
@@ -708,11 +709,8 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       await waitForFileContent(path.join(fixture.root, 'switch-claude.report.json'), {
         description: 'requested lifecycle',
       });
-      const resultScreen = fixture.capture(100, board);
-      // This peer reports no model in SessionStart: launch evidence is not a model receipt.
-      expect(resultScreen).toContain('Observed model: unavailable');
-      expect(resultScreen).toContain('Requested model: switch-model');
-      expect(resultScreen).toContain('last observed: unavailable');
+      // The form closed when it was saved; the member's row told the rest.
+      expect(fixture.capture(100, board)).not.toContain('Edit agent · worker');
       expect(durableIdentity(fixture, 'worker')).toEqual(identity);
       expect(fs.readFileSync(notes, 'utf8')).toBe('Current work: causal Ops switch 4584.');
       const calls = fs
@@ -727,12 +725,16 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       const listing = expectJsonResult<{
         identities: Array<{
           id: string;
+          pane?: string;
           runningDriver?: string;
           location?: { host: string; session?: string };
+          operation?: { state: string; driver: string; from: string; model: string };
         }>;
       }>(await fixture.runJsonCli(['ls']));
       expect(listing.identities.find((row) => row.id === identity.id)).toMatchObject({
+        pane: source,
         runningDriver: 'claude',
+        operation: { state: 'done', driver: 'claude', from: 'codex', model: 'switch-model' },
         location: { host: 'tmux', session: 'e2e' },
       });
       const db = new Database(path.join(fixture.globalDir, 'tmt.db'), { readonly: true });
@@ -756,8 +758,6 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       expect(fixture.tmux(['list-panes', '-a', '-F', '#{pane_id}']).trim().split('\n')).toContain(
         source
       );
-      fixture.tmux(['send-keys', '-t', board, 'Escape']);
-      await fixture.waitForCapture((screen) => !screen.includes('Edit agent'), board);
       fixture.tmux(['send-keys', '-t', board, 'q']);
       await fixture.waitForCapture((screen) => screen.includes('SWITCH_BOARD_EXIT=0'), board);
       // Reverse the switch from a different pane. Claude still needs the explicit receipt.

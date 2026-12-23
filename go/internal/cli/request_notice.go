@@ -31,7 +31,10 @@ func requestNoticeObserver(ctx context.Context, pid int) (runtime.Observation, e
 }
 
 func ownNoticeProcess(ctx context.Context) *core.ProcessIncarnation {
-	pid := os.Getpid()
+	return noticeProcess(ctx, os.Getpid())
+}
+
+func noticeProcess(ctx context.Context, pid int) *core.ProcessIncarnation {
 	observed, err := requestNoticeObserver(ctx, pid)
 	if err != nil || observed.State != runtime.Alive || observed.Incarnation.PID != pid || !observed.Incarnation.Valid() {
 		return nil

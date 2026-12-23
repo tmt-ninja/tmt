@@ -24,7 +24,7 @@ import (
 func (app application) runResumeFresh(ctx context.Context, root home.Root, inv invocation, bindings bindingCLI,
 	store ports.Store, selection identitySelection, destination resumeDestination, closeStore func() error, stdout, stderr io.Writer,
 ) int {
-	fail := func(report *output.Failure) int { return publish(stdout, stderr, report, false) }
+	fail := func(report *output.Failure) int { return app.refuseLaunch(stdout, stderr, report) }
 	snapshot, failure := bindings.reconcileResumeSnapshot(ctx, selection, destination, stderr)
 	if failure = freshSnapshotFailure(snapshot, failure); failure != nil {
 		return fail(failure)
@@ -48,7 +48,7 @@ func (app application) runResumeFresh(ctx context.Context, root home.Root, inv i
 func (app application) runFreshPTYResume(ctx context.Context, root home.Root, inv invocation, bindings bindingCLI,
 	selection identitySelection, member pty.MemberCallerEvidence, closeStore func() error, stdout, stderr io.Writer,
 ) int {
-	fail := func(failure *output.Failure) int { return publish(stdout, stderr, failure, false) }
+	fail := func(failure *output.Failure) int { return app.refuseLaunch(stdout, stderr, failure) }
 	snapshot, failure := bindings.reconcileResumeAfterDestinationCheck(ctx, selection, stderr, func() bool {
 		fresh, err := pty.ObserveMemberCaller(ctx, root, member.PaneID, member.Socket, os.Getpid())
 		return err == nil && fresh != nil && fresh.Supervisor == member.Supervisor && fresh.Program == member.Program

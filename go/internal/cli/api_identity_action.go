@@ -77,7 +77,7 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 		result.Outcome = "not-running"
 		return result, nil
 	}
-	report, fence := app.verifiedStop(ctx, root, binder, action.Close, identity, binding, resume, nil)
+	report, fence := app.verifiedStop(ctx, root, binder, action.Close, identity, binding, resume, nil, false)
 	signalled := fence != nil && fence.signalled
 	switch report := report.(type) {
 	case stopReport:
@@ -98,7 +98,7 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 // driver, the binding's proven ownership and exact recorded session, then the
 // verified stop. The fence it returns records whether a signal was sent.
 func (app application) verifiedStop(ctx context.Context, root home.Root, binder bindingCLI, closePane bool,
-	identity core.Identity, binding *core.Binding, resume *core.ResumeSnapshot, waiting func(),
+	identity core.Identity, binding *core.Binding, resume *core.ResumeSnapshot, waiting func(), once bool,
 ) (output.Report, *stopAPIFence) {
 	if binding == nil {
 		stopped := stopReport{Identity: stopIdentity{ID: identity.ID, Name: identity.Name}, Outcome: "not_running"}
@@ -126,7 +126,7 @@ func (app application) verifiedStop(ctx context.Context, root home.Root, binder 
 	if binding.Session.Runtime == nil || binding.Session.ProviderSessionID == nil || *binding.Session.ProviderSessionID != saved.ProviderSession {
 		return stopVerification("RESUME_UNAVAILABLE", "The old binding has no exact recorded agent session."), nil
 	}
-	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root, waiting: waiting}
+	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root, waiting: waiting, once: once}
 	return app.stopWithAuxiliaryCleanup(ctx, root, closePane, identity, binding, fence), fence
 }
 

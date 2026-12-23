@@ -5,6 +5,7 @@ package pty
 import (
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
@@ -143,7 +144,7 @@ func (s *attachScreen) frame(frame ptyprotocol.ServerMessage, output io.Writer, 
 // screenSwitches passes terminal output on byte for byte, also the member's
 // switches to its alternate screen and back, which it follows. It keeps back
 // only what would erase the outer terminal's history: erase-saved-lines
-// (CSI 3 J), and a full reset (ESC c), which a repaint replaces.
+// (CSI 3 J, however its number is written), and a full reset (ESC c), which a repaint replaces.
 type screenSwitches struct {
 	held      []byte
 	alternate bool
@@ -174,7 +175,7 @@ func (s *screenSwitches) filter(input []byte) []byte {
 			s.reset, s.alternate = true, false
 			result = append(result, resetInputModes+"\x1b[?1049l\x1b[?25h"...)
 			continue
-		case held == "\x1b[3" && ch == 'J':
+		case ch == 'J' && erasesSavedLines(held):
 			continue
 		case strings.HasPrefix(held, "\x1b[?") && (ch == 'h' || ch == 'l'):
 			for param := range strings.SplitSeq(held[3:], ";") {
@@ -192,4 +193,13 @@ func (s *screenSwitches) filter(input []byte) []byte {
 		}
 	}
 	return result
+}
+
+// erasesSavedLines reads the number of an erase in display (CSI n J, or its
+// selective form CSI ? n J) as a terminal does: leading zeros do not matter.
+func erasesSavedLines(held string) bool {
+	params, control := strings.CutPrefix(held, "\x1b[")
+	first, _, _ := strings.Cut(strings.TrimPrefix(params, "?"), ";")
+	number, err := strconv.Atoi(first)
+	return control && err == nil && number == 3
 }

@@ -1,0 +1,421 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/providerblock"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+// restartWorld is one private tmux server and TMT root whose members run the
+// self-driving fake agent through `tmt run`.
+type restartWorld struct {
+	t      *testing.T
+	ctx    context.Context
+	server *tmuxtest.Server
+	tmt    string
+	dir    string
+	path   string
+	env    []string
+}
+
+type fakeAgentRecord struct {
+	Kind, Name, Pane, Session, Model, Effort, Prompt string
+	Resumed                                          bool
+}
+
+type listedMember struct {
+	Name, Pane, RunningDriver string
+	Session                   struct{ Activity struct{ State string } }
+	Resume                    struct{ Driver, Session, Model string }
+	Operation                 *struct{ ID, Kind, State, Driver, From, Model, Effort, Reason string }
+}
+
+func newRestartWorld(t *testing.T, tmt, bin string) *restartWorld {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
+	t.Cleanup(cancel)
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	if err := os.MkdirAll(filepath.Join(world, "mode"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path, err := providerblock.Guard(bin + ":" + clitest.ToolPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &restartWorld{t: t, ctx: ctx, server: tmuxtest.Start(t), tmt: tmt, dir: world, path: path,
+		env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir,
+			"PATH="+path, "TMT_EXECUTABLE="+tmt, "CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"),
+			"CODEX_HOME="+filepath.Join(world, "codex"), "TMT_FAKE_AGENT="+world))}
+	// A window that a restart opens has only the server's environment.
+	for _, entry := range w.env {
+		name, value, _ := strings.Cut(entry, "=")
+		w.server.Run("set-environment", "-g", name, value)
+	}
+	t.Cleanup(func() { w.leave(root.Dir) })
+	return w
+}
+
+// leave quits every agent and its shell, then waits for the last hook writes,
+// so nothing writes into the world while it is removed.
+func (w *restartWorld) leave(state string) {
+	// The agent takes one of them, its shell the other.
+	words := [2]string{"/quit", "exit"}
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(500 * time.Millisecond) {
+		left := 0
+		for pane := range strings.FieldsSeq(w.server.Run("list-panes", "-a", "-F", "#{pane_id}")) {
+			if pane != "%0" {
+				left++
+				w.say(pane, words[0])
+			}
+		}
+		words[0], words[1] = words[1], words[0]
+		if logs, err := filepath.Glob(filepath.Join(state, "hook-flush-*.log")); left == 0 && err == nil && len(logs) == 0 {
+			return
+		}
+	}
+	w.t.Errorf("the agents did not end\n%s", w.screens())
+}
+
+func (w *restartWorld) run(status int, args ...string) string {
+	w.t.Helper()
+	res, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.tmt, Args: args, Env: w.env, Dir: w.dir, Timeout: 20 * time.Second, MaxOut: 1 << 20})
+	if err != nil || res.ExitCode != status {
+		w.t.Fatalf("%q exit %d (%v), want %d: %s%s", args, res.ExitCode, err, status, res.Stdout, res.Stderr)
+	}
+	return string(res.Stdout)
+}
+
+// member is the listed member, or nothing while it has not bound yet.
+func (w *restartWorld) member(name string) listedMember {
+	w.t.Helper()
+	var listed struct{ Identities []listedMember }
+	if err := json.Unmarshal([]byte(w.run(0, "ls", "--json")), &listed); err != nil {
+		w.t.Fatal(err)
+	}
+	at := slices.IndexFunc(listed.Identities, func(m listedMember) bool { return m.Name == name })
+	if at < 0 {
+		return listedMember{}
+	}
+	return listed.Identities[at]
+}
+
+func (w *restartWorld) records() (records []fakeAgentRecord) {
+	raw, _ := os.ReadFile(filepath.Join(w.dir, "log.jsonl"))
+	for line := range strings.Lines(string(raw)) {
+		var record fakeAgentRecord
+		if json.Unmarshal([]byte(line), &record) == nil {
+			records = append(records, record)
+		}
+	}
+	return records
+}
+
+// starts are the launches of the fake agents, in order.
+func (w *restartWorld) starts() (starts []fakeAgentRecord) {
+	for _, record := range w.records() {
+		if record.Kind == "start" {
+			starts = append(starts, record)
+		}
+	}
+	return starts
+}
+
+func (w *restartWorld) screens() string {
+	var screens strings.Builder
+	for line := range strings.Lines(w.server.Run("list-panes", "-a", "-F", "#{pane_id} #{pane_current_command}")) {
+		pane, _, _ := strings.Cut(line, " ")
+		screens.WriteString(line + strings.TrimSpace(w.server.Run("capture-pane", "-p", "-J", "-t", pane)) + "\n")
+	}
+	return screens.String()
+}
+
+// until waits for one step, and shows every pane when it does not come.
+func (w *restartWorld) until(what string, ready func() bool) {
+	w.t.Helper()
+	for end := time.Now().Add(40 * time.Second); !ready(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) || w.ctx.Err() != nil {
+			w.t.Fatalf("not %s in time\nlog %+v\n%s", what, w.records(), w.screens())
+		}
+	}
+}
+
+func (w *restartWorld) mode(name string, on bool) {
+	w.t.Helper()
+	path := filepath.Join(w.dir, "mode", name)
+	if on {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			w.t.Fatal(err)
+		}
+	} else if err := os.Remove(path); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// start runs a member in a shell of its own and answers its pane once the
+// agent has reported itself.
+func (w *restartWorld) start(name, tool string) string {
+	w.t.Helper()
+	pane := strings.TrimSpace(w.server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", name, "-c", w.dir, "-e", "PATH="+w.path, "/bin/sh"))
+	w.say(pane, w.tmt+" run --save --effort medium "+name+" "+tool)
+	if tool == "codex" {
+		// Codex reports its session in its first turn.
+		w.until(name+" ready", func() bool {
+			return slices.ContainsFunc(w.starts(), func(r fakeAgentRecord) bool { return r.Pane == pane })
+		})
+		w.say(pane, "hello")
+	}
+	w.until(name+" idle", func() bool {
+		member := w.member(name)
+		return member.RunningDriver == tool && member.Session.Activity.State == "idle"
+	})
+	return pane
+}
+
+func (w *restartWorld) say(pane, text string) {
+	w.server.Run("send-keys", "-t", pane, "-l", text)
+	w.server.Run("send-keys", "-t", pane, "Enter")
+}
+
+// settled waits for the member's operation to reach one of the states.
+func (w *restartWorld) settled(name string, states ...string) listedMember {
+	w.t.Helper()
+	var member listedMember
+	w.until(name+" "+strings.Join(states, " or "), func() bool {
+		member = w.member(name)
+		return member.Operation != nil && slices.Contains(states, member.Operation.State)
+	})
+	return member
+}
+
+func (w *restartWorld) restart(name string, options ...string) listedMember {
+	w.t.Helper()
+	w.run(0, append(append([]string{"restart"}, options...), "--", name)...)
+	return w.settled(name, "done", "failed")
+}
+
+func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
+	bin := t.TempDir()
+	tmt := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, t.Context(), tmt, "../../cmd/tmt")
+	for _, name := range []string{"claude", "codex"} {
+		buildPrivateFixture(t, t.Context(), filepath.Join(bin, name), "../../test/fixtures/fakeagent")
+	}
+	tmuxtest.TraceWrapper(t, bin)
+	run := func(name string, body func(*testing.T, *restartWorld)) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			body(t, newRestartWorld(t, tmt, bin))
+		})
+	}
+	// check reads back what runs, where, and what Core recorded.
+	check := func(t *testing.T, w *restartWorld, member listedMember, pane string, want fakeAgentRecord) {
+		t.Helper()
+		starts := w.starts()
+		last := starts[len(starts)-1]
+		want.Kind, want.Pane, last.Prompt = "start", pane, ""
+		if member.Operation.State != "done" || member.Pane != pane || last != want ||
+			member.RunningDriver != want.Name || member.Resume.Driver != want.Name || member.Resume.Session != want.Session {
+			t.Fatalf("member %+v operation %+v\nstarted %+v\nwant    %+v", member, member.Operation, last, want)
+		}
+		if panes := strings.Fields(w.server.Run("list-panes", "-a", "-F", "#{pane_id}")); len(panes) != 2 {
+			t.Fatalf("panes %q", panes)
+		}
+	}
+
+	run("the same conversation keeps changed settings", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		session := w.starts()[0].Session
+		want := fakeAgentRecord{Name: "claude", Session: session, Resumed: true, Model: "claude-opus-5-6", Effort: "medium"}
+		check(t, w, w.restart("worker"), pane, want)
+		want.Effort = "high"
+		check(t, w, w.restart("worker", "--effort", "high"), pane, want)
+		want.Model = "claude-sonnet-5-6"
+		check(t, w, w.restart("worker", "--model", "claude-sonnet-5-6"), pane, want)
+		check(t, w, w.restart("worker"), pane, want)
+		member := w.restart("worker", "--new")
+		want.Resumed, want.Session = false, member.Resume.Session
+		check(t, w, member, pane, want)
+		if starts := w.starts(); member.Resume.Session == session || !strings.Contains(starts[len(starts)-1].Prompt, "Continue identity worker") {
+			t.Fatalf("a new conversation starts from the notes: %+v", starts[len(starts)-1])
+		}
+	})
+	run("each tool gets its own conversation back", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		claude := fakeAgentRecord{Name: "claude", Session: w.starts()[0].Session, Resumed: true, Model: "claude-opus-5-6", Effort: "medium"}
+		member := w.restart("worker", "--driver", "codex", "--effort", "high")
+		codex := fakeAgentRecord{Name: "codex", Session: member.Resume.Session, Model: "gpt-6.3-astra", Effort: "high"}
+		check(t, w, member, pane, codex)
+		check(t, w, w.restart("worker", "--driver", "claude"), pane, claude)
+		codex.Resumed = true
+		check(t, w, w.restart("worker", "--driver", "codex"), pane, codex)
+	})
+	run("a working member restarts when its turn ends", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		w.say(pane, "work 5")
+		w.until("working", func() bool { return w.member("worker").Session.Activity.State == "working" })
+		w.run(0, "restart", "--when-idle", "--", "worker")
+		if member := w.member("worker"); member.Operation == nil || member.Operation.State != "waiting" {
+			t.Fatalf("operation %+v", member.Operation)
+		}
+		w.run(0, "restart", "--cancel", "--", "worker")
+		if member := w.member("worker"); member.Operation != nil || len(w.starts()) != 1 {
+			t.Fatalf("cancelled: %+v, %d starts", member.Operation, len(w.starts()))
+		}
+		w.run(0, "restart", "--when-idle", "--effort", "low", "--", "worker")
+		check(t, w, w.settled("worker", "done", "failed"), pane,
+			fakeAgentRecord{Name: "claude", Session: w.starts()[0].Session, Resumed: true, Model: "claude-opus-5-6", Effort: "low"})
+		w.run(1, "restart", "--cancel", "--", "worker")
+	})
+	run("a turn that starts in the queue ends first", func(t *testing.T, w *restartWorld) {
+		w.start("one", "claude")
+		pane := w.start("two", "claude")
+		w.mode("claude-slow", true)
+		w.run(0, "restart", "--driver", "codex", "--", "one")
+		w.settled("one", "handoff")
+		w.run(0, "restart", "--when-idle", "--effort", "high", "--", "two")
+		w.settled("two", "queued")
+		w.say(pane, "work 25")
+		w.settled("one", "done")
+		// The turn on the machine is two's now, and it gives it back.
+		if member := w.settled("two", "waiting", "starting", "done", "failed"); member.Operation.State != "waiting" || len(w.starts()) != 3 {
+			t.Fatalf("operation %+v, starts %+v", member.Operation, w.starts())
+		}
+		w.run(0, "restart", "--when-idle", "--", "one")
+		if member := w.settled("one", "done", "failed"); member.Operation.State != "done" || w.member("two").Operation.State != "waiting" {
+			t.Fatalf("the next member did not go on: %+v", member.Operation)
+		}
+		if member := w.settled("two", "done", "failed"); member.Operation.State != "done" || member.Pane != pane {
+			t.Fatalf("member %+v operation %+v", member, member.Operation)
+		}
+		var kinds []string
+		for _, record := range w.records() {
+			if record.Pane == pane && record.Name == "claude" {
+				kinds = append(kinds, record.Kind)
+			}
+		}
+		if got := strings.Join(kinds, " "); got != "start prompt stop end start" {
+			t.Fatalf("two went %q", got)
+		}
+	})
+	run("a refused stop changes nothing", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		w.mode("claude-stubborn", true)
+		member := w.restart("worker", "--effort", "high")
+		ignored := 0
+		for _, record := range w.records() {
+			if record.Kind == "ignored" {
+				ignored++
+			}
+		}
+		if member.Operation.State != "failed" || member.Operation.Reason != "worker did not stop, so nothing changed." ||
+			member.Pane != pane || member.RunningDriver != "claude" || len(w.starts()) != 1 || ignored != 1 {
+			t.Fatalf("member %+v operation %+v, %d TERM, starts %+v", member, member.Operation, ignored, w.starts())
+		}
+	})
+	run("a failed start loses no conversation", func(t *testing.T, w *restartWorld) {
+		w.start("worker", "claude")
+		claude := w.starts()[0].Session
+		w.mode("codex-die", true)
+		member := w.restart("worker", "--driver", "codex")
+		if member.Operation.State != "failed" || !strings.HasPrefix(member.Operation.Reason, "codex ended before it was ready (exit status 1).") {
+			t.Fatalf("operation %+v", member.Operation)
+		}
+		w.mode("codex-die", false)
+		if member = w.restart("worker"); member.Operation.State != "done" || member.RunningDriver != "codex" {
+			t.Fatalf("again: %+v operation %+v", member, member.Operation)
+		}
+		if member = w.restart("worker", "--driver", "claude"); member.Operation.State != "done" || member.Resume.Session != claude {
+			t.Fatalf("back: %+v operation %+v", member, member.Operation)
+		}
+	})
+	run("a login is not a failure", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		w.mode("codex-login", true)
+		w.run(0, "restart", "--driver", "codex", "--", "worker")
+		if member := w.settled("worker", "needs_you", "failed", "done"); member.Operation.State != "needs_you" || member.Pane != pane {
+			t.Fatalf("member %+v operation %+v", member, member.Operation)
+		}
+		w.say(pane, "")
+		if member := w.settled("worker", "done", "failed"); member.Operation.State != "done" || member.RunningDriver != "codex" {
+			t.Fatalf("answered: %+v operation %+v", member, member.Operation)
+		}
+	})
+	run("a start is ready before its first turn", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		w.mode("claude-still", true)
+		w.run(0, "restart", "--new", "--", "worker")
+		if member := w.settled("worker", "done", "failed", "needs_you"); member.Operation.State != "done" {
+			t.Fatalf("new conversation: %+v", member.Operation)
+		}
+		if member := w.restart("worker", "--driver", "codex"); member.Operation.State != "done" {
+			t.Fatalf("codex: %+v", member.Operation)
+		}
+		// The remembered conversation alone is no sign of a start.
+		w.mode("claude-login", true)
+		w.run(0, "restart", "--driver", "claude", "--", "worker")
+		if member := w.settled("worker", "needs_you", "failed", "done"); member.Operation.State != "needs_you" {
+			t.Fatalf("login: %+v", member.Operation)
+		}
+		w.say(pane, "")
+		if member := w.settled("worker", "done", "failed"); member.Operation.State != "done" || member.RunningDriver != "claude" {
+			t.Fatalf("answered: %+v operation %+v", member, member.Operation)
+		}
+	})
+	run("an unanswered handoff is asked once and does not hold it", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		w.mode("claude-silent", true)
+		member := w.restart("worker", "--driver", "codex")
+		asked := 0
+		for _, record := range w.records() {
+			if record.Name == "claude" && strings.Contains(record.Prompt, "switching the agent behind this identity") {
+				asked++
+			}
+		}
+		if member.Operation.State != "done" || member.Pane != pane || asked != 1 {
+			t.Fatalf("member %+v operation %+v, asked %d", member, member.Operation, asked)
+		}
+	})
+	run("members restart one after another past a failure", func(t *testing.T, w *restartWorld) {
+		for _, name := range []string{"one", "two"} {
+			w.start(name, "claude")
+		}
+		w.start("three", "codex")
+		w.mode("claude-die", true)
+		for _, name := range []string{"one", "two", "three"} {
+			w.run(0, "restart", "--effort", "high", "--", name)
+		}
+		starting := 0
+		for name := range slices.Values([]string{"one", "two", "three"}) {
+			if operation := w.member(name).Operation; operation != nil && operation.State == "starting" {
+				starting++
+			}
+		}
+		if starting > 1 {
+			t.Fatalf("%d members are replaced at once", starting)
+		}
+		for name, want := range map[string]string{"one": "failed", "two": "failed", "three": "done"} {
+			if member := w.settled(name, "done", "failed"); member.Operation.State != want {
+				t.Errorf("%s: %+v", name, member.Operation)
+			}
+		}
+		w.mode("claude-die", false)
+		if member := w.restart("one"); member.Operation.State != "done" || member.Resume.Model != "claude-opus-5-6" {
+			t.Fatalf("retried: %+v operation %+v", member, member.Operation)
+		}
+	})
+}

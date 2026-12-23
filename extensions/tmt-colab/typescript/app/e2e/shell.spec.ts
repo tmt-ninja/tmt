@@ -425,6 +425,31 @@ test('the focus ring on a row stays inside the list card, whose edge clips anyth
   expect(geometry.right).toBeGreaterThanOrEqual(0);
 });
 
+test('the head and the body share one start while the page list loads and after it (#8563)', async ({
+  page,
+}) => {
+  await openShell(page, 'pages-held');
+  const head = page.locator('[data-shell-head-row]');
+  const loading = page.locator('.shell-page > .shell-state');
+  const glance = page.locator('.shell-page > .shell-glance');
+  const start = async (part: typeof head) => (await part.boundingBox())!.x;
+  // The title shows before the list is read, over a body that the read replaces.
+  await expect(head.locator('h1')).toHaveText('Release shell');
+  await expect(loading).toHaveText(text.shellPage.loading);
+  await expect(glance).toHaveCount(0);
+  for (const width of [1440, 901, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await start(head), `loading ${width}`).toBe(await start(loading));
+  }
+  await page.evaluate(() => window.releasePages());
+  await expect(glance).toBeVisible();
+  await expect(loading).toHaveCount(0);
+  for (const width of [1440, 901, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await start(head), `loaded ${width}`).toBe(await start(glance));
+  }
+});
+
 test('an empty shell, one without a summary and a failed page list stay readable', async ({
   page,
 }) => {

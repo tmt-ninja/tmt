@@ -19,6 +19,8 @@ public shapes are in `contracts/`.
 - `binding::session` separates per-driver identity resume records from the one binding/runtime,
   with transactional CAS. [Switching](../../../../contracts/driver-protocol-v1.md#built-in-driver-switch)
   hands off once and uses the existing stop/move and caller-owned launch paths.
+  [Restart](../../../../contracts/driver-protocol-v1.md#restart-in-place) (`internal/cli/restart.go`, `member_operation.go`)
+  carries it out from anywhere; `core.MemberOperation` is the one record for every such operation, whatever starts it.
   Drivers verify processes, map events and own state; core never parses it. CLI learns direct sessions after output via this admission/CAS,
   with bounded silent refusal, storage-only prechecks and private TTL hints.
   Only proven process loss ends an incarnation, including behind a launcher.
