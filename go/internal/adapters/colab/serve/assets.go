@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -30,7 +31,7 @@ var (
 	publicLink  = regexp.MustCompile(`^/(p|read)/[a-zA-Z0-9_-]{4,64}$`)
 	versioned   = regexp.MustCompile(`^/assets/([a-f0-9]{64})/([^/]+)$`)
 	runtimeFile = regexp.MustCompile(`^/assets/colab-runtime-(base|tailwind|react|dates|ui|browser|blocks|rich-input|docs)-([a-f0-9]{16})\.js$`)
-	errAssets   = errors.New("invalid Colab app inventory")
+	errAssets   = errors.New("Colab did not start: its browser app is not complete. If you used --app-dir, build that app again; otherwise run tmt upgrade.")
 )
 
 var types = map[string]string{
@@ -83,7 +84,7 @@ func LoadApp(dir string) (*App, error) {
 	}
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() {
-		return nil, errAssets
+		return nil, fmt.Errorf("Colab did not start: %s is not a folder. Give --app-dir the folder of a built browser app, or leave it out.", dir)
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -175,7 +176,16 @@ func publicAsset(name string, body []byte) bool {
 	}
 	return false
 }
+
+// serveGuest gives a hub's guest the app, which opens as their view of the one
+// page. It is the same for everyone and holds nothing of the space.
+func (a *App) serveGuest(w http.ResponseWriter, r *http.Request) {
+	a.serveTo(w, r, true, `<meta name="tmt-colab-guest" content="">`)
+}
 func (a *App) serve(w http.ResponseWriter, r *http.Request, owner bool) {
+	a.serveTo(w, r, owner, "")
+}
+func (a *App) serveTo(w http.ResponseWriter, r *http.Request, owner bool, mark string) {
 	name := r.URL.Path
 	mount := r.Header.Get("Tmt-Mount")
 	meta := ""
@@ -253,7 +263,7 @@ func (a *App) serve(w http.ResponseWriter, r *http.Request, owner bool) {
 	}
 	if name == "/index.html" {
 		text := strings.ReplaceAll(string(body), "\"./assets/", "\"./assets/"+a.version+"/")
-		body = []byte(strings.ReplaceAll(text, "</head>", meta+"</head>"))
+		body = []byte(strings.ReplaceAll(text, "</head>", meta+mark+"</head>"))
 	}
 	reply(w, 200, types[path.Ext(name)], body)
 }

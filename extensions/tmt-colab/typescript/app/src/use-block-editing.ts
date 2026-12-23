@@ -10,6 +10,7 @@ import {
   type TableRowAction,
   type TextMark,
   tableColumns,
+  type EntryType,
 } from './block-model.js';
 import { filterInsert, insertType, opensInsert, type InsertEntry } from './block-insert.js';
 import { BlockHistory, RUN_PAUSE_MS } from './block-history.js';
@@ -192,6 +193,8 @@ export function blockMenuActions(
   canComment = false,
   canCopy = false,
   hasEarlier = false,
+  /** What a guest of the page may do with the block (`guestMay`). */
+  guest?: GuestMay,
 ): readonly BlockMenuAction[] {
   const retype = Boolean(block && (RETYPE_TYPES as readonly string[]).includes(block.type));
   if (list === 'turn-into' && block && retype)
@@ -199,23 +202,26 @@ export function blockMenuActions(
       'turn-back',
       // Code holds no question (#7452).
       ...TURN_INTO.filter(
-        (into) => into !== turnedAs(block) && (into !== 'question' || block.type !== 'code'),
+        (into) =>
+          into !== turnedAs(block) && (into !== 'question' || (block.type !== 'code' && !guest)),
       ).map((into) => `turn-${into}` as const),
     ];
   // Edit question and Turn into go before Delete, which stays last of the block's own actions.
   const own: readonly BlockMenuAction[] =
-    block?.type === 'question'
-      ? ['move-up', 'move-down', 'duplicate', 'edit-question', 'delete']
-      : retype
-        ? [
-            'move-up',
-            'move-down',
-            'duplicate',
-            'turn-into',
-            ...(hasEarlier ? (['earlier-text'] as const) : []),
-            'delete',
-          ]
-        : BLOCK_MENU_ACTIONS;
+    guest === 'move'
+      ? ['move-up', 'move-down']
+      : block?.type === 'question'
+        ? ['move-up', 'move-down', 'duplicate', 'edit-question', 'delete']
+        : retype
+          ? [
+              'move-up',
+              'move-down',
+              'duplicate',
+              'turn-into',
+              ...(hasEarlier ? (['earlier-text'] as const) : []),
+              'delete',
+            ]
+          : BLOCK_MENU_ACTIONS;
   const actions: readonly BlockMenuAction[] = [
     ...(canComment ? (['comment'] as const) : []),
     ...(canCopy ? (['copy-link'] as const) : []),
@@ -224,8 +230,45 @@ export function blockMenuActions(
   if (block?.type !== 'heading') return actions;
   const current = block.props.progress === 'off' ? 'progress-off' : 'progress-auto';
   const topic: readonly BlockMenuAction[] =
-    block.props.level === 3 ? [] : [isTopic(block) ? 'topic-off' : 'topic-on'];
+    guest || block.props.level === 3 ? [] : [isTopic(block) ? 'topic-off' : 'topic-on'];
   return [...actions, ...topic, ...HEADING_MENU_ACTIONS.filter((action) => action !== current)];
+}
+
+export type GuestMay = 'move' | 'edit';
+/** What a guest may do with each type of block (#8764), as the serve's `guestEdits` says: HTML runs in
+ * everyone's page, and a question or a work item is a decision. */
+const GUEST_MAY: Readonly<Record<EntryType, GuestMay>> = {
+  paragraph: 'edit',
+  quote: 'edit',
+  divider: 'edit',
+  heading: 'edit',
+  list: 'edit',
+  todo: 'edit',
+  table: 'edit',
+  row: 'edit',
+  card: 'edit',
+  callout: 'edit',
+  code: 'edit',
+  image: 'edit',
+  'page-view': 'edit',
+  chart: 'edit',
+  diagram: 'edit',
+  mockup: 'move',
+  question: 'move',
+  'work-bundle': 'move',
+};
+/** A topic is a ticket and an assigned to-do is someone's work: a guest edits their text, but does
+ * not set, copy or delete them. */
+const given = (props?: Readonly<Record<string, unknown>>) =>
+  props?.topic === true || !!props?.assignee;
+/** What a guest may do with a whole block: only move it when it is, or holds, one of those. */
+export function guestMay(tree: BlockTree, id: string): GuestMay {
+  const block = tree.get(id);
+  return (block && GUEST_MAY[block.type] === 'move') ||
+    given(block?.props) ||
+    tree.children(id).some((child) => guestMay(tree, child.id) === 'move')
+    ? 'move'
+    : 'edit';
 }
 
 /** How long the status line after a delete stays. */
@@ -370,9 +413,11 @@ function refusalOf(key: number, ops: BlockOp[], error: unknown): Refusal {
       message:
         error.code === 'COLAB_STALE_BASE'
           ? strings.blockEdit.stale
-          : error.message
-            ? strings.blockEdit.refused(error.message)
-            : strings.blockEdit.failed,
+          : error.code === 'COLAB_GUEST'
+            ? strings.guest.refused
+            : error.message
+              ? strings.blockEdit.refused(error.message)
+              : strings.blockEdit.failed,
     };
   if (error instanceof SaveNotApplied)
     return { key, ops, retryable: true, message: strings.blockEdit.notApplied };
@@ -509,6 +554,8 @@ export function useBlockEditing(
   texts?: OrderedTexts,
   /** The block menu offers what a text block said before (#8101). */
   hasEarlier = false,
+  /** This page is someone else's, shared with this person (#8764). */
+  guest = false,
 ) {
   /** This tab's batches on their way: the page draws them at once and drops each when the page's
    * view shows it (`shownAt`: the view order of its commit), or when it was refused (#6249). A
@@ -635,9 +682,12 @@ export function useBlockEditing(
   const insertEntries = useMemo(
     () =>
       INSERT_ENTRIES.filter(
-        ({ id }) => (files || id !== 'file') && (!nestedInsert || id !== 'toggle'),
+        ({ id }) =>
+          (files || id !== 'file') &&
+          (!nestedInsert || id !== 'toggle') &&
+          (!guest || id !== 'question'),
       ),
-    [files, nestedInsert],
+    [files, nestedInsert, guest],
   );
   const insertRef = useRef(insertEntries);
   insertRef.current = insertEntries;
@@ -1905,7 +1955,10 @@ export function useBlockEditing(
     void out(undefined, first.ops);
   }, [out]);
   /** Files dropped or pasted where this page cannot take them now (#6274). */
-  const refuseFiles = useCallback(() => notice(strings.blockFiles.unavailable), [notice]);
+  const refuseFiles = useCallback(
+    () => notice(guest ? strings.guest.noFiles : strings.blockFiles.unavailable),
+    [notice, guest],
+  );
   /** Files whose uploads are under way: they count against the page's cap until their batch. */
   const adding = useRef(0);
   /**
@@ -2353,15 +2406,31 @@ export function useBlockEditing(
   replayRef.current = replay;
   const undo = useCallback(() => replay('undo'), [replay]);
 
+  /** A key can still ask a guest's page for what the serve refuses; the menus do not offer it. */
+  const guestRefused = useCallback(
+    (ops: readonly BlockOp[]): boolean => {
+      const refused =
+        guest &&
+        ops.some(
+          (op) =>
+            ('type' in op && GUEST_MAY[op.type] === 'move') ||
+            (op.op === 'insert' && given(op.props)) ||
+            (op.op === 'delete' && guestMay(treeRef.current, op.id) === 'move'),
+        );
+      if (refused) noticeRef.current(strings.guest.moveOnly);
+      return refused;
+    },
+    [guest],
+  );
   /** One gesture of this tab: recorded for ⌘Z, then sent. `false` when nothing was sent. */
   const gesture = useCallback(
     (ops: BlockOp[]): boolean => {
-      if (!ops.length || questionRefused(ops)) return false;
+      if (!ops.length || questionRefused(ops) || guestRefused(ops)) return false;
       history.current.record(treeRef.current, ops);
       void out(undefined, ops);
       return true;
     },
-    [out, questionRefused],
+    [out, questionRefused, guestRefused],
   );
   /** Earlier texts close: with a text, that one comes back as one gesture. */
   const closeEarlier = useCallback(
@@ -2464,7 +2533,7 @@ export function useBlockEditing(
     (chosen: readonly string[], readingOrder?: readonly string[]) => {
       const before = treeRef.current;
       const ops = deleteBlocks(before, chosen);
-      if (!ops.length) return;
+      if (!ops.length || guestRefused(ops)) return;
       // The block after the deleted ones (else the one before) takes the selection, so the keys
       // and ⌘Z stay on the page.
       const ids = readingOrder ?? before.flat().map((block) => block.id);
@@ -2478,7 +2547,7 @@ export function useBlockEditing(
       toastTimer.current = setTimeout(() => setToast(undefined), TOAST_MS);
       gesture(ops);
     },
-    [gesture],
+    [gesture, guestRefused],
   );
 
   const canCopyBlockLink = useCallback(
@@ -2652,6 +2721,7 @@ export function useBlockEditing(
                 canComment,
                 canCopyBlockLink(menuOn.id),
                 hasEarlier,
+                guest ? guestMay(treeRef.current, menuOn.id) : undefined,
               ),
               menuOn.active,
               event.key,
@@ -2771,6 +2841,7 @@ export function useBlockEditing(
       canCopyBlockLink,
       hasEarlier,
       gesture,
+      guest,
     ],
   );
   const selected = useMemo(() => selectedIds(tree, selection), [tree, selection]);

@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/privatedir"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -58,10 +59,8 @@ func (e *BusyError) Error() string {
 	return fmt.Sprintf("Another clock holds the lease (process %d).", e.Status.Holder.PID)
 }
 
-type directory struct {
-	root *os.Root
-	file *os.File
-}
+// directory is the clock's private folder in a data folder.
+type directory struct{ *privatedir.Dir }
 
 func openDirectory(root home.Root, create bool) (*directory, error) {
 	if !filepath.IsAbs(root.Dir) {
@@ -72,60 +71,23 @@ func openDirectory(root home.Root, create bool) (*directory, error) {
 			return nil, err
 		}
 	}
-	base, err := os.OpenRoot(root.Dir)
+	dir, err := privatedir.Open(root.Dir, dirName, create)
 	if err != nil {
-		return nil, err
+		return nil, clockFileError(err)
 	}
-	defer base.Close()
-	if create {
-		if err := base.Mkdir(dirName, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
-			return nil, err
-		}
-	}
-	info, err := base.Lstat(dirName)
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() || !private(info) {
-		return nil, ErrInvalid
-	}
-	dir, err := base.OpenRoot(dirName)
-	if err != nil {
-		return nil, err
-	}
-	file, err := dir.Open(".")
-	if err != nil {
-		dir.Close()
-		return nil, err
-	}
-	opened, err := file.Stat()
-	if err != nil || !os.SameFile(info, opened) {
-		file.Close()
-		dir.Close()
-		return nil, errors.Join(ErrInvalid, err)
-	}
-	return &directory{root: dir, file: file}, nil
-}
-
-func private(info fs.FileInfo) bool {
-	return sys.FileOwnedByEffectiveUser(info) && info.Mode().Perm()&0077 == 0
-}
-
-func (d *directory) close() error {
-	return errors.Join(d.file.Close(), d.root.Close())
+	return &directory{dir}, nil
 }
 
 func (d *directory) open(name string, flags int) (*os.File, error) {
-	file, err := sys.OpenEntryNoFollow(d.file, name, flags, 0600)
-	if err != nil {
-		return nil, err
+	file, err := d.Open(name, flags)
+	return file, clockFileError(err)
+}
+
+func clockFileError(err error) error {
+	if errors.Is(err, privatedir.ErrNotPrivate) {
+		return errors.Join(ErrInvalid, err)
 	}
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || !private(info) {
-		file.Close()
-		return nil, errors.Join(ErrInvalid, err)
-	}
-	return file, nil
+	return err
 }
 
 func (d *directory) readHolder() (*Holder, error) {
@@ -176,7 +138,7 @@ func Status(root home.Root, now uint64) (ClockStatus, error) {
 	if err != nil {
 		return ClockStatus{}, err
 	}
-	defer dir.close()
+	defer dir.Close()
 	return dir.status(now)
 }
 
@@ -235,14 +197,14 @@ func Acquire(root home.Root, mode, build string, pane *string, now uint64) (*Lea
 	}
 	lease, err := dir.acquire(holder, now)
 	if err != nil {
-		return nil, errors.Join(err, dir.close())
+		return nil, errors.Join(err, dir.Close())
 	}
 	return lease, nil
 }
 
 func (d *directory) acquire(holder Holder, now uint64) (*Lease, error) {
-	if _, err := d.root.Lstat(recordName); err == nil {
-		if _, err := d.root.Lstat(lockName); errors.Is(err, fs.ErrNotExist) {
+	if _, err := d.Lstat(recordName); err == nil {
+		if _, err := d.Lstat(lockName); errors.Is(err, fs.ErrNotExist) {
 			return nil, ErrInvalid
 		} else if err != nil {
 			return nil, err
@@ -317,12 +279,9 @@ func (l *Lease) Close() error {
 	}
 	err := l.Verify()
 	if err == nil {
-		err = l.dir.root.Remove(recordName)
-		if err == nil {
-			err = l.dir.file.Sync()
-		}
+		err = l.dir.Remove(recordName)
 	}
-	err = errors.Join(err, l.lock.Close(), l.dir.close())
+	err = errors.Join(err, l.lock.Close(), l.dir.Close())
 	l.lock = nil
 	return err
 }
@@ -332,20 +291,7 @@ func (d *directory) writeHolder(holder Holder) error {
 	if err != nil {
 		return err
 	}
-	stage := ".clock-" + rand.Text()
-	file, err := d.open(stage, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
-	if err != nil {
-		return err
-	}
-	defer d.root.Remove(stage)
-	_, writeErr := file.Write(content)
-	if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
-		return err
-	}
-	if err := d.root.Rename(stage, recordName); err != nil {
-		return err
-	}
-	return d.file.Sync()
+	return d.Replace(recordName, content)
 }
 
 func leaseToken() string {

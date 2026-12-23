@@ -50,10 +50,6 @@ const ENGLISH: BrowserDocumentTabsWords = {
   needsYou: 'needs you',
 };
 
-/** What a tab's width depends on. */
-const measureKey = (tab: BrowserDocumentTab) =>
-  [tab.id, tab.title, tab.kind, tab.attention, tab.syncing].join('\n');
-
 /** A tab's mark: the agent's avatar, or a team or page icon. */
 function TabIcon({ tab }: { tab: BrowserDocumentTab }) {
   if (tab.kind === 'agent')
@@ -67,34 +63,38 @@ function TabIcon({ tab }: { tab: BrowserDocumentTab }) {
 export const DOCUMENT_TABS_MORE_WIDTH = 72;
 const TAB_GAP = 2;
 const ROW_EDGES = 6;
-/** A tab not drawn yet, or in a page that lays nothing out. */
-export const DOCUMENT_TAB_WIDTH = 168;
+/** The widest a tab gets, and the narrowest before the rest wait in the list. */
+export const DOCUMENT_TAB_MAX_WIDTH = 184;
+export const DOCUMENT_TAB_MIN_WIDTH = 144;
 
 /** A strip this narrow draws one count button instead (a phone). */
 export const documentTabsCompact = (width: number) => width < 392;
 
 /**
- * Which tabs a strip of `width` px draws, in order, and which go to the overflow list: as many as
- * fit beside the overflow button, never wrapping. The current tab is always drawn, in the last place
- * if it would otherwise be in the list (storyboard tabs v2, frame 3).
+ * Which tabs a strip of `width` px draws, in order, which go to the overflow list, and how wide each
+ * drawn tab is. All are equally wide, and only the number of tabs and the strip's width say how wide
+ * (#8815): never a title, a mark or which tab is chosen, so none of those moves a tab. `guest` is the
+ * tab called from the list, which has the last place on the row.
  */
 export function documentTabsLayout(
   tabs: readonly BrowserDocumentTab[],
-  current: string | undefined,
+  guest: string | undefined,
   width: number,
-  widthOf: (tab: BrowserDocumentTab) => number = () => DOCUMENT_TAB_WIDTH,
-): { shown: BrowserDocumentTab[]; hidden: BrowserDocumentTab[] } {
-  const taken = (list: readonly BrowserDocumentTab[]) =>
-    list.reduce((sum, tab) => sum + widthOf(tab) + TAB_GAP, ROW_EDGES);
-  if (taken(tabs) <= width) return { shown: [...tabs], hidden: [] };
-  const own = tabs.find((tab) => tab.id === current);
-  let shown: BrowserDocumentTab[] = [];
-  for (let count = tabs.length - 1; count > 0; count -= 1) {
-    const first = tabs.slice(0, count);
-    shown = own && !first.includes(own) ? [...first.slice(0, -1), own] : first;
-    if (taken(shown) + DOCUMENT_TABS_MORE_WIDTH <= width) break;
-  }
-  return { shown, hidden: tabs.filter((tab) => !shown.includes(tab)) };
+): { shown: BrowserDocumentTab[]; hidden: BrowserDocumentTab[]; tabWidth: number } {
+  const room = width - ROW_EDGES;
+  const fit = (space: number) =>
+    Math.max(1, Math.floor(space / (DOCUMENT_TAB_MIN_WIDTH + TAB_GAP)));
+  const all = fit(room) >= tabs.length;
+  const space = all ? room : room - DOCUMENT_TABS_MORE_WIDTH;
+  const count = all ? tabs.length : Math.min(fit(space), tabs.length - 1);
+  const tabWidth = Math.max(
+    DOCUMENT_TAB_MIN_WIDTH,
+    Math.min(DOCUMENT_TAB_MAX_WIDTH, Math.floor(space / Math.max(1, count)) - TAB_GAP),
+  );
+  const shown = tabs.slice(0, count);
+  const called = tabs.find((tab) => tab.id === guest);
+  if (called && !shown.includes(called)) shown.splice(-1, 1, called);
+  return { shown, hidden: tabs.filter((tab) => !shown.includes(tab)), tabWidth };
 }
 
 export interface BrowserDocumentTabsProps {
@@ -110,8 +110,8 @@ export interface BrowserDocumentTabsProps {
 }
 
 /**
- * Document tabs (#7522): the pages open in this window, one row that never wraps. Tabs that do not
- * fit wait in a "+N" list; the current one is always on the row. Left and Right move between tabs,
+ * Document tabs (#7522): the pages open in this window, one row that never wraps, every tab equally
+ * wide. Tabs that do not fit wait in a "+N" list; the current one is always on the row. Left and Right move between tabs,
  * Home and End go to the ends, Enter or Space opens one, Delete closes it. Drawing only: the host
  * owns which pages are open, which is current and what each one's attention is.
  */
@@ -136,36 +136,16 @@ export function BrowserDocumentTabs({
     measure();
     return () => observer.disconnect();
   }, []);
-  // Each tab is as wide as its title needs. One not measured yet is drawn once, before the browser
-  // paints, and then takes its place on the row or in the list.
-  const [widths, setWidths] = useState<ReadonlyMap<string, number>>(new Map());
   const compact = documentTabsCompact(width);
-  const unmeasured = !compact && tabs.some((tab) => !widths.has(measureKey(tab)));
-  const { shown, hidden } = unmeasured
-    ? { shown: [...tabs], hidden: [] }
-    : documentTabsLayout(tabs, current, width, (tab) => widths.get(measureKey(tab))!);
-  useLayoutEffect(() => {
-    if (!unmeasured) return;
-    const drawn = [...strip.current!.querySelectorAll<HTMLElement>('[data-document-tab]')];
-    setWidths(
-      new Map(
-        tabs.map((tab) => [
-          measureKey(tab),
-          drawn.find((node) => node.dataset.documentTab === tab.id)?.offsetWidth ||
-            DOCUMENT_TAB_WIDTH,
-        ]),
-      ),
-    );
-  }, [unmeasured, tabs]);
-  useLayoutEffect(() => {
-    // Titles drawn before the page's own font arrived are measured again.
-    let held = true;
-    const fonts = strip.current?.ownerDocument.fonts;
-    if (fonts?.status === 'loading') void fonts.ready.then(() => held && setWidths(new Map()));
-    return () => {
-      held = false;
-    };
-  }, []);
+  // The tab last called from the list keeps the row's last place when another one is chosen, so
+  // choosing a tab on the row changes nothing else there.
+  const [called, setCalled] = useState(current);
+  let layout = documentTabsLayout(tabs, called, width);
+  if (current !== undefined && layout.hidden.some((tab) => tab.id === current)) {
+    setCalled(current);
+    layout = documentTabsLayout(tabs, current, width);
+  }
+  const { shown, hidden, tabWidth } = layout;
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const canExpand = compact || hidden.length > 0;
@@ -217,6 +197,17 @@ export function BrowserDocumentTabs({
     else if (trigger.current) trigger.current.focus();
     else focus(tabbable);
   });
+  // A page chosen in the list takes the list, and the focus in it, away: its tab gets the focus once
+  // it is on screen, or a phone's button at once.
+  const chosen = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (chosen.current === undefined || (!compact && chosen.current !== current)) return;
+    chosen.current = undefined;
+    const owner = strip.current!.ownerDocument;
+    if (owner.activeElement && owner.activeElement !== owner.body) return;
+    if (compact) trigger.current?.focus();
+    else focus(current);
+  });
   const closeRow = (id: string, at: number) => {
     closed.current = { id, at };
     onClose(id);
@@ -250,6 +241,7 @@ export function BrowserDocumentTabs({
         type="button"
         onClick={() => {
           setListOpen(false);
+          chosen.current = tab.id;
           onSelect(tab.id);
         }}
       >
@@ -318,6 +310,7 @@ export function BrowserDocumentTabs({
             <div
               key={tab.id}
               className={c.tab}
+              style={{ width: tabWidth }}
               role="tab"
               data-document-tab={tab.id}
               aria-selected={tab.id === current}
@@ -331,9 +324,7 @@ export function BrowserDocumentTabs({
               ) : (
                 <TabIcon tab={tab} />
               )}
-              <span className={c.tabTitle} data-title={tab.title}>
-                {tab.title}
-              </span>
+              <span className={c.tabTitle}>{tab.title}</span>
               {tab.attention && (
                 <>
                   <span className="tmt-ui-attention-dot" aria-hidden="true" />

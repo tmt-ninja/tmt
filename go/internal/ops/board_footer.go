@@ -313,6 +313,13 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 	if a.notice != nil && a.err == nil {
 		area = a.notice.paint(buffer, area, a.look)
 	}
+	// A held reload keeps its place at the right; hints fit the rest.
+	if waiting := a.reloadWaiting(); waiting != "" {
+		note := fit(" "+waiting+" ", int(area.Width))
+		width := uint16(clistyle.DisplayWidth(note))
+		tui.PaintLeft(buffer, tui.NewRect(area.Right()-width, area.Y, width, area.Height), tui.StyledLine(note, a.role(clistyle.RoleDim)))
+		area.Width -= width
+	}
 	// An agent in several squads says where it is, before the row's keys (#7534).
 	if note := a.multiSquadNote(); note != "" && a.tab == TabAgents && a.notice == nil && a.err == nil && a.input == nil &&
 		!a.searching && !a.modal && a.moving == nil {
@@ -380,10 +387,6 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 		if a.tab == TabAgents && len(line.Spans) > 0 {
 			line.Spans = append([]tui.Span{tui.RawSpan(" ")}, line.Spans...)
 		}
-	}
-	// A prompt or overlay is holding a due reload back; say so beside it.
-	if a.reloadWaiting() {
-		line.Spans = append(line.Spans, tui.StyledSpan(reloadWaiting, a.role(clistyle.RoleDim)))
 	}
 	tui.PaintLeft(buffer, area, line)
 }

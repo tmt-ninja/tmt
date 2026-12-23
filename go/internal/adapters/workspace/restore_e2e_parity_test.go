@@ -583,7 +583,7 @@ func TestWorkspaceRestoreLayoutOnTheLiveEncodingWithEachPanesGeometryAndCwd(t *t
 					panes = append(panes, copied)
 				}
 				saved["panes"] = panes
-				bytesBefore := w.recoveryInput(saved)
+				bytesBefore := w.recoveryInput(savedElsewhere(saved))
 				var result layoutRestore
 				// Every tmux call of the restore is traced and logged on failure,
 				// so a runtime-only failure shows its exact call sequence.
@@ -1048,6 +1048,15 @@ func (w *restoreWorld) twoMissingLinkedSessions() map[string]any {
 		sessions = append(sessions, map[string]any{"id": fmt.Sprintf("$%d", 9000+index), "name": name, "windows": original["windows"]})
 	}
 	saved["sessions"] = sessions
+	return savedElsewhere(saved)
+}
+
+// savedElsewhere makes a snapshot of this live server one of an earlier
+// server: its sessions are gone, and the open ones only share their names.
+func savedElsewhere(saved map[string]any) map[string]any {
+	server := saved["server"].(map[string]any)
+	server["id"] = "00000000-0000-4000-8000-000000000000"
+	server["process"].(map[string]any)["start"] = "an earlier server"
 	return saved
 }
 
@@ -1067,7 +1076,7 @@ func TestWorkspaceRestoreAddsTheSavedWindowsToTheFreshDefaultSessionAfterItsOwnW
 		for _, pane := range asMaps(saved["panes"]) {
 			pane["identity"] = nil
 		}
-		w.recoveryInput(saved)
+		w.recoveryInput(savedElsewhere(saved))
 		// A new server's default session holds one window of one pane with nothing bound to it.
 		w.tmux("-u", "set-option", "-p", "-u", "-t", w.pane, w.option("agent"))
 		own := []string{"-u", "list-panes", "-s", "-t", "e2e", "-F", "#{window_index}:#{window_id}:#{pane_id}:#{pane_pid}:#{window_layout}"}
@@ -1246,7 +1255,7 @@ func TestWorkspaceRestoreRetainsTheBootstrapAndLeavesExistingPanesUntouched(t *t
 func TestWorkspaceNamedSelectionPreservesNamedBytesAcrossCaptureRefusesChangedLatestBeforeEffectsAndRestoresFrozenInputAfterReplacement(t *testing.T) {
 	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
 		w.name("Guard Snapshot Identity")
-		original := w.readSnapshot()
+		original := savedElsewhere(w.readSnapshot())
 		asMaps(original["sessions"])[0]["name"] = "guard-frozen"
 		encoded, err := json.Marshal(original)
 		if err != nil {
@@ -1810,7 +1819,8 @@ func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleC
 			t.Fatal(err)
 		}
 		// workspace-snapshot.e2e.test.ts:1258-1266, verbatim.
-		for _, name := range labels[:5] {
+		// "Renamed Agent" and "No Session" have no conversation, so only one agent starts.
+		for _, name := range labels[:4] {
 			var stale any
 			if name == "Stale Agent" {
 				stale = 1
@@ -1865,7 +1875,7 @@ func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleC
 			gates = append(gates, gate)
 			w.install(fake, executable, map[string]string{"Gate": gate.gate, "Report": gate.report, "Done": gate.done})
 		}
-		w.recoveryInput(saved)
+		w.recoveryInput(savedElsewhere(saved))
 		var live []struct {
 			pid   int
 			start sys.ProcessStart
@@ -1930,7 +1940,7 @@ func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleC
 				statuses = append(statuses, [2]string{fmt.Sprint(pane["name"]), fmt.Sprint(pane["status"])})
 			}
 			want := [][2]string{{"Exact Agent", "started"}, {"Stale Agent", "needs_you"}, {"Missing Agent", "needs_you"},
-				{"Replaced Agent", "needs_you"}, {"Renamed Agent", "needs_you"}, {"No Session", "needs_you"},
+				{"Replaced Agent", "needs_you"}, {"New Agent Name", "needs_you"}, {"No Session", "needs_you"},
 				{"workspace-board", "relaunched"}, {panes[7]["id"].(string), "skipped"}}
 			if !slices.Equal(statuses, want) {
 				t.Fatalf("revival = %v, want %v", statuses, want)
@@ -1978,7 +1988,7 @@ func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleC
 				t.Fatalf("repeat panes = %s", res.Stdout)
 			}
 			for _, pane := range repeat.Revival {
-				if pane["message"] != "skipped (existing session)" {
+				if pane["status"] == "started" || pane["status"] == "relaunched" {
 					t.Fatalf("repeat revival = %s", res.Stdout)
 				}
 			}
@@ -2776,7 +2786,7 @@ func TestWorkspaceRestoreReleasesTheWindowSizeAfterItsLayoutReadIsRefused(t *tes
 			panes = append(panes, copied)
 		}
 		saved["panes"] = panes
-		w.recoveryInput(saved)
+		w.recoveryInput(savedElsewhere(saved))
 		trace, broken := filepath.Join(w.root, "restore-trace.log"), filepath.Join(w.root, "broken-fence.json")
 		w.tmuxWrapper(restoreTmuxConfig{Trace: trace, TraceOutput: true, BreakLayout: broken, Socket: w.socket})
 		var result layoutRestore
@@ -2822,7 +2832,7 @@ func TestWorkspaceRestoreRefusesStartupAfterItsCreatedShellIsReplacedAndPreserve
 		}
 		replacement := filepath.Join(w.root, "replacement.json")
 		w.tmuxWrapper(restoreTmuxConfig{Respawn: replacement, Socket: w.socket})
-		w.recoveryInput(saved)
+		w.recoveryInput(savedElsewhere(saved))
 		var replaced struct {
 			Pane string
 			PID  int

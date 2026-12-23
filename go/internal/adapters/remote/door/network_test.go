@@ -142,6 +142,34 @@ func TestNetworkDirectTLSAndReload(t *testing.T) {
 	if err != nil || !strings.HasPrefix(string(body), "HTTP/1.1 200 ") {
 		t.Fatal("TLS request", err)
 	}
+	// One peer that says nothing keeps its own share, and gets it back.
+	c.Close()
+	served := func() *tls.Conn {
+		t.Helper()
+		for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			c, err := dial(tls.VersionTLS13)
+			if err == nil {
+				return c
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("closed connections still count", err)
+			}
+		}
+	}
+	var idle []*tls.Conn
+	for range SocketsPerPeer {
+		c := served()
+		defer c.Close()
+		idle = append(idle, c)
+	}
+	if c, err := dial(tls.VersionTLS13); err == nil {
+		c.Close()
+		t.Fatal("one peer took more than its share of the connections")
+	}
+	for _, c := range idle {
+		c.Close()
+	}
+	served().Close()
 	if err := os.Chmod(b.Key, 0644); err != nil {
 		t.Fatal(err)
 	}

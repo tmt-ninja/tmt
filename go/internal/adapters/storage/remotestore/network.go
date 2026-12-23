@@ -6,13 +6,18 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
 const (
-	DevicesPerMember     = 5
+	DevicesPerMember = 5
+	// AgentsPerMember and OpenInvitesPerMember bound what a member adds from
+	// a device. The local owner has no such limit.
+	AgentsPerMember      = 20
+	OpenInvitesPerMember = 5
 	InviteLifetime       = 24 * time.Hour
 	NetworkGrantLifetime = 30 * 24 * time.Hour
 )
@@ -41,7 +46,7 @@ func (s *Store) BindOrigin(ctx context.Context, origin string, change bool) erro
 			return false, err
 		}
 		if len(ids) > 0 && !change {
-			return false, remoteprotocol.NewError("REMOTE_ORIGIN_CHANGED", "Changing the public origin requires --change-origin and re-enrolment.")
+			return false, remoteprotocol.NewError("REMOTE_ORIGIN_CHANGED", "Remote did not start, because devices are paired for "+old+" and not for "+origin+". To keep them, start it with --public-origin "+old+". To move, add --change-origin: this ends the access of those devices, and each needs a new invitation.")
 		}
 		for _, id := range ids {
 			if err := revokeIn(ctx, tx, id, now); err != nil {
@@ -59,17 +64,16 @@ func (s *Store) BindOrigin(ctx context.Context, origin string, change bool) erro
 	return err
 }
 
-func ownerBrowser(tx *sql.Tx, m Member, g remoteprotocol.Grant) bool {
-	id, err := designated(tx)
-	return err == nil && id == g.ClientID && m.Role == "owner" && g.Kind == "browser"
-}
-
 type Invitation struct {
 	ID      string `json:"inviteId"`
 	Member  string `json:"memberId"`
 	Expires uint64 `json:"expiresAtMs"`
 	Secret  string `json:"-"`
 }
+
+// MemberLimit is the refusal of an invitation above a member's limit.
+const MemberLimit = "REMOTE_MEMBER_LIMIT"
+
 type InviteRequest struct {
 	Name    string `json:"name"`
 	Role    string `json:"role"`
@@ -89,6 +93,42 @@ func networkActor(ctx context.Context, tx *sql.Tx, actor remoteprotocol.Grant, n
 		return Member{}, denied()
 	}
 	return m, nil
+}
+
+// dropUnusedInvites removes what a member and its agents left unused: ended
+// invitations, and agents whose only invitations have ended.
+func dropUnusedInvites(tx *sql.Tx, member string, now uint64) error {
+	if _, err := tx.Exec(`DELETE FROM invites WHERE used_at_ms IS NULL AND expires_at_ms<=?1
+ AND member_id IN (SELECT member_id FROM network_members WHERE member_id=?2 OR owner_member_id=?2)`, now, member); err != nil {
+		return err
+	}
+	ids, err := idsIn(tx, `SELECT n.member_id FROM network_members n JOIN members m USING(remote_id,member_id)
+ WHERE n.owner_member_id=? AND m.revoked_at_ms IS NULL
+ AND NOT EXISTS(SELECT 1 FROM invites i WHERE i.member_id=n.member_id)
+ AND NOT EXISTS(SELECT 1 FROM member_machines d WHERE d.member_id=n.member_id)`, member)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := one(tx, "DELETE FROM network_members WHERE member_id=?", id); err != nil {
+			return err
+		}
+		if err := one(tx, "DELETE FROM members WHERE member_id=?", id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func memberRoom(tx *sql.Tx, limit int, count, member, refusal string) error {
+	var used int
+	if err := tx.QueryRow(count, member).Scan(&used); err != nil {
+		return err
+	}
+	if used >= limit {
+		return remoteprotocol.NewError(MemberLimit, refusal)
+	}
+	return nil
 }
 
 // A nil actor is reserved for private control socket calls.
@@ -113,10 +153,22 @@ func (s *Store) Invite(ctx context.Context, origin string, actor *remoteprotocol
 				return out, denied()
 			}
 			creator = actor.ClientID
+			if err := dropUnusedInvites(tx, m.MemberID, now); err != nil {
+				return out, err
+			}
 			switch {
 			case in.Self:
 				if in.Owner != "" || in.Name != "" {
 					return out, denied()
+				}
+				if in.Rotate {
+					// A new rotation takes the place of one that was never claimed.
+					if _, err := tx.Exec("DELETE FROM invites WHERE replace_id=? AND used_at_ms IS NULL", creator); err != nil {
+						return out, err
+					}
+				} else if err := memberRoom(tx, OpenInvitesPerMember, "SELECT count(*) FROM invites WHERE member_id=? AND replace_id IS NULL AND used_at_ms IS NULL", m.MemberID,
+					fmt.Sprintf("No invitation was made, because this member already has %d open ones. Use one of them, or try again later: an unused invitation ends after 24 hours.", OpenInvitesPerMember)); err != nil {
+					return out, err
 				}
 				out.Member = m.MemberID
 				device = actor.Kind
@@ -124,7 +176,12 @@ func (s *Store) Invite(ctx context.Context, origin string, actor *remoteprotocol
 					replace = creator
 				}
 			case in.Owner == m.MemberID:
-			case !ownerBrowser(tx, m, *actor):
+				if err := memberRoom(tx, AgentsPerMember, "SELECT count(*) FROM network_members JOIN members USING(remote_id,member_id) WHERE owner_member_id=? AND revoked_at_ms IS NULL", m.MemberID,
+					fmt.Sprintf("No agent was invited, because this member already has %d agents. The owner of the machine can remove one there with tmt remote members revoke <member-id>.", AgentsPerMember)); err != nil {
+					return out, err
+				}
+			default:
+				// Inviting people is the local owner's act, on this machine.
 				return out, denied()
 			}
 		} else if in.Self {
@@ -143,8 +200,15 @@ func (s *Store) Invite(ctx context.Context, origin string, actor *remoteprotocol
 			}
 			if in.Owner == "@owner" && actor == nil {
 				ids, err := idsIn(tx, "SELECT member_id FROM network_members JOIN members USING(remote_id,member_id) WHERE role='owner' AND revoked_at_ms IS NULL LIMIT 2")
-				if err != nil || len(ids) != 1 {
-					return out, remoteprotocol.NewError("REMOTE_MEMBER_AMBIGUOUS", "Choose one active person with --owner <member-id>.")
+				if err != nil {
+					return out, err
+				}
+				switch len(ids) {
+				case 0:
+					return out, remoteprotocol.NewError("REMOTE_MEMBER_AMBIGUOUS", "No agent was invited, because there is no owner to put it under. Invite one with tmt remote members invite <name> --role owner, or name a person with --owner <member-id>; tmt remote members lists them.")
+				case 1:
+				default:
+					return out, remoteprotocol.NewError("REMOTE_MEMBER_AMBIGUOUS", "No agent was invited, because there is more than one owner. Say whose agent it is with --owner <member-id>; tmt remote members lists them.")
 				}
 				in.Owner = ids[0]
 			}
@@ -241,17 +305,6 @@ func (s *Store) ClaimInvite(ctx context.Context, e remoteprotocol.Enrollment, co
 		if err := one(tx, "INSERT INTO member_machines VALUES(?,?,?,?)", e.MachineID, g.ClientID, member, now); err != nil {
 			return out, err
 		}
-		if creator == "local-owner" && e.Kind == "browser" {
-			m, err := personIn(tx, e.MachineID, member)
-			if err != nil {
-				return out, err
-			}
-			if m.Role == "owner" {
-				if err := designate(ctx, tx, g, e.Origin, now); err != nil {
-					return out, err
-				}
-			}
-		}
 		if err := one(tx, "UPDATE invites SET used_at_ms=?,claimed_id=? WHERE invite_id=? AND used_at_ms IS NULL", now, g.ClientID, e.OfferID); err != nil {
 			return out, err
 		}
@@ -272,27 +325,19 @@ func (s *Store) ClaimInvite(ctx context.Context, e remoteprotocol.Enrollment, co
 	})
 }
 
-func (s *Store) Principal(ctx context.Context, g remoteprotocol.Grant) (id, role, kind string, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT m.member_id,m.role,n.kind FROM members m JOIN network_members n USING(remote_id,member_id)
- JOIN member_machines mm USING(remote_id,member_id) JOIN grants g USING(client_id)
- WHERE g.client_id=? AND g.revision=? AND g.origin=? AND g.disabled=0 AND m.revoked_at_ms IS NULL`, g.ClientID, g.Revision, g.Origin).Scan(&id, &role, &kind)
-	return
+// Principal is the network member that a grant belongs to.
+type Principal struct {
+	ID, Role, Kind string
+	// Confirmed is true if the local owner compared this device's key with
+	// "tmt remote members confirm" on this machine.
+	Confirmed bool
 }
 
-func (s *Store) NetworkRevoke(ctx context.Context, actor remoteprotocol.Grant, client string, revision uint64) error {
-	_, err := writeLocal(ctx, s, func(tx *sql.Tx, now uint64) (bool, error) {
-		m, err := networkActor(ctx, tx, actor, now)
-		if err != nil || !ownerBrowser(tx, m, actor) {
-			return false, denied()
-		}
-		target, ok, err := grantIn(ctx, tx, client)
-		if err != nil || !ok || target.Origin != actor.Origin || target.Revision != revision || target.Disabled || client == actor.ClientID {
-			return false, conflict()
-		}
-		if err := revokeIn(ctx, tx, client, now); err != nil {
-			return false, err
-		}
-		return true, fence(tx, client, now)
-	})
-	return err
+func (s *Store) Principal(ctx context.Context, g remoteprotocol.Grant) (p Principal, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT m.member_id,m.role,n.kind,
+ EXISTS(SELECT 1 FROM invites i WHERE i.claimed_id=g.client_id AND i.confirm=1 AND i.approved_key=g.public_key)
+ FROM members m JOIN network_members n USING(remote_id,member_id)
+ JOIN member_machines mm USING(remote_id,member_id) JOIN grants g USING(client_id)
+ WHERE g.client_id=? AND g.revision=? AND g.origin=? AND g.disabled=0 AND m.revoked_at_ms IS NULL`, g.ClientID, g.Revision, g.Origin).Scan(&p.ID, &p.Role, &p.Kind, &p.Confirmed)
+	return
 }

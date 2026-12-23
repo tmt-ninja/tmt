@@ -130,6 +130,57 @@ func TestCallerAncestryNativeChainThatCannotBeVerifiedFailsClosedWithoutPS(t *te
 	}
 }
 
+// The launcher above the supervisor 900 exits while the chain is read: gone
+// before it is read, or 900 has another parent at the second read. A chain that
+// ends at the supervisor holds; one that needs the launcher does not.
+func TestCallerAncestryToLeavesTheLauncherUnread(t *testing.T) {
+	adopted, other := liveLink(1, 3_000, 0), liveLink(700, 3_500, 0)
+	gone := func() *nativeLinkRunner {
+		return newNativeLinkRunner(t, map[int]sys.ProcessStart{1000: liveLink(900, 4_000, 0), 900: liveLink(700, 3_000, 0)}).then(900, &adopted)
+	}
+	runner := gone()
+	got, err := Observer{Process: runner}.CallerAncestryTo(soonContext(t), 1000, 900)
+	if err != nil || !slices.Equal(got, []int{1000, 900}) || runner.reads[700] != 0 {
+		t.Fatalf("chain = %v, %v, reads %v", got, err, runner.reads)
+	}
+	if got, err := (Observer{Process: gone()}).CallerAncestry(soonContext(t), 1000); err == nil {
+		t.Fatalf("complete chain without its launcher = %v", got)
+	}
+	// The end is still read twice: another process under its ID refuses.
+	reused := newNativeLinkRunner(t, nativeLinkTree()).then(900, &other)
+	if got, err := (Observer{Process: reused}).CallerAncestryTo(soonContext(t), 1000, 900); err == nil {
+		t.Fatalf("chain with a replaced end = %v", got)
+	}
+	// The main process of a pane lies between the caller and the pane, so the
+	// launcher above the pane is not read either.
+	named := namedLinkRunner{gone(), map[int]string{1000: "tmt", 900: "claude"}}
+	main, err := Observer{Process: named, ReportCallerProbeFailure: true}.MainInPane(soonContext(t), 1000, 900, "claude")
+	if err != nil || main.PID != 900 || named.reads[700] != 0 {
+		t.Fatalf("main in pane = %+v, %v, reads %v", main, err, named.reads)
+	}
+	// A chain that does not hold the end is complete.
+	got, err = Observer{Process: newNativeLinkRunner(t, nativeLinkTree())}.CallerAncestryTo(soonContext(t), 1000, 55)
+	if err != nil || !slices.Equal(got, []int{1000, 900, 700, 1}) {
+		t.Fatalf("chain without the end = %v, %v", got, err)
+	}
+}
+
+type namedLinkRunner struct {
+	*nativeLinkRunner
+	names map[int]string
+}
+
+func (r namedLinkRunner) NativeProcessName(_ context.Context, pid int) (string, sys.ArgsStatus) {
+	if name := r.names[pid]; name != "" {
+		return name, sys.ArgsRead
+	}
+	return "", sys.ArgsGone
+}
+
+func (namedLinkRunner) NativeProcessArgv(context.Context, int) ([]string, sys.ArgsStatus) {
+	return nil, sys.ArgsGone
+}
+
 // Native ancestry.rs pid_one_is_an_anchor_that_is_never_read (#7368): PID 1 has
 // neither a native read nor a ps row, so any read of it would refuse; the pinned
 // chain still ends at the link whose parent is 1, with no PID 1 entry and no ps.

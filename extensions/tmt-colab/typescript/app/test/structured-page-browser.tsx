@@ -573,7 +573,10 @@ declare global {
     attempts: BlockOp[][];
     /** The serve refuses the next `times` attempts: as stale (nothing written), as a block that is
      * gone, or with its outcome in doubt. */
-    refuseBatch(kind: 'stale' | 'unavailable' | 'missing' | 'unknown', times?: number): void;
+    refuseBatch(
+      kind: 'stale' | 'unavailable' | 'missing' | 'invalid' | 'unknown',
+      times?: number,
+    ): void;
     /** The answer comments this page recorded, in order. */
     answers(): { body: string; questionId?: string }[];
     /** With `failAsks`: the answer comments an agent was asked about, in order. */
@@ -765,7 +768,9 @@ export function mount(
             ? new SaveRefused('COLAB_UNAVAILABLE', 'Colab could not take the change.')
             : kind === 'missing'
               ? new SaveRefused('COLAB_BLOCK_NOT_FOUND', 'That block no longer exists.')
-              : new SaveOutcomeUnknown(crypto.randomUUID()),
+              : kind === 'invalid'
+                ? new SaveRefused('COLAB_INVALID', 'Invalid page source or input.')
+                : new SaveOutcomeUnknown(crypto.randomUUID()),
       );
   };
   window.opened = [];
@@ -796,9 +801,9 @@ export function mount(
       await new Promise((resolve) => setTimeout(resolve, SERVE_MS));
       if (refuseRecipient) {
         refuseRecipient = false;
-        throw Object.assign(
-          new Error('That identity was not found. Check the name or ID and try again.'),
-          { code: 'COLAB_IDENTITY_UNKNOWN' },
+        throw new SaveRefused(
+          'COLAB_IDENTITY_UNKNOWN',
+          'That identity was not found. Check the name or ID and try again.',
         );
       }
       const found = RECIPIENT_AGENTS.find((agent) => agent.agent === selector);

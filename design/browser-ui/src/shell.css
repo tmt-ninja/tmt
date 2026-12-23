@@ -772,9 +772,25 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
 .tmt-ui-topbar-title-chips {
   flex: none;
 }
-.tmt-ui-topbar-title:empty,
-.tmt-ui-topbar-status:empty,
-.tmt-ui-topbar-actions:empty {
+/* A route's own element in a part of the bar (browser-shell.tsx); the bar lays out what it holds. */
+.tmt-ui-topbar-route {
+  display: contents;
+}
+/* What the window keeps at the start of the title's place, whatever route is on screen. */
+.tmt-ui-topbar-lead {
+  flex: 1;
+  min-width: 0;
+}
+/* The route's status words and actions come and go inside a place that is always kept, so they never
+   change the room of what the window keeps (#8815). */
+.tmt-ui-topbar:has(.tmt-ui-topbar-lead) .tmt-ui-topbar-controls {
+  justify-content: flex-end;
+  inline-size: 248px;
+}
+:is(.tmt-ui-topbar-title, .tmt-ui-topbar-status, .tmt-ui-topbar-actions):is(
+  :empty,
+  :has(> .tmt-ui-topbar-route:empty):not(:has(> :not(.tmt-ui-topbar-route:empty)))
+) {
   display: none;
 }
 /* Phone (the shell's own breakpoint): the pill names the module alone, and the open menu fills the
@@ -794,6 +810,9 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   }
   .tmt-ui-topbar {
     padding-inline: var(--tmt-ui-header-compact-padding-inline);
+  }
+  .tmt-ui-topbar:has(.tmt-ui-topbar-lead) .tmt-ui-topbar-controls {
+    inline-size: auto;
   }
   .tmt-ui-topbar-controls,
   .tmt-ui-topbar-actions {

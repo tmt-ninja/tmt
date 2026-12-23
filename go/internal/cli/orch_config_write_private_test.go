@@ -248,12 +248,7 @@ func runOrchParitySteps(t *testing.T, ctx context.Context, runtimes []orchParity
 			return len(step) > 2 && step[0] == "orch" && step[1] == "job" && step[2] != "ls" && step[2] != "show"
 		}
 		if slices.ContainsFunc(steps, jobWrite) {
-			for _, setup := range [][]string{{"identity", "meta", "set", "user", "true", "--identity", "Alice"},
-				{"config", "set", "user.name", "Alice", "--global"}} {
-				if status, out := run(setup...); status != 0 {
-					t.Fatalf("%s %v: %d %s", rt.name, setup, status, out)
-				}
-			}
+			storagetest.RecordUser(t, root.Dir, "Alice")
 		}
 		var jobs, requests []string
 		for _, step := range steps {

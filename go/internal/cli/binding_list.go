@@ -76,6 +76,8 @@ type bindingLearningDocument struct {
 	NextStep string  `json:"nextStep"`
 	Detail   *string `json:"detail,omitempty"`
 	unbound  bool
+	// sessionless is a running provider whose session no hook has recorded.
+	sessionless bool
 }
 
 func readBindingLearning(repo ports.BindingRepo, binding *core.Binding, now uint64) (*core.SessionLearningDisplay, error) {
@@ -134,8 +136,11 @@ func (doc *bindingLearningDocument) writeWarning(w io.Writer, term clistyle.Term
 	if doc.Detail != nil {
 		cause += ", " + *doc.Detail
 	}
-	var message string
+	message, hint := "", doc.NextStep
 	switch {
+	case doc.sessionless:
+		message = fmt.Sprintf("The session%s is not recorded yet. Until then, neither a restore nor tmt resume can continue it.", whose)
+		hint = "Its next turn records it. Send it a message."
 	case doc.Step == "input" && doc.Reason == "in_progress" && !doc.unbound:
 		message = fmt.Sprintf("Provider activity%s is unknown.", whose)
 	case doc.unbound:
@@ -145,7 +150,7 @@ func (doc *bindingLearningDocument) writeWarning(w io.Writer, term clistyle.Term
 	default:
 		message = fmt.Sprintf("The last Digest Stop%s ended without the Digest (%s).", whose, cause)
 	}
-	return clistyle.WriteWarning(w, term, message, doc.NextStep)
+	return clistyle.WriteWarning(w, term, message, hint)
 }
 
 type bindingPresence struct {
@@ -921,7 +926,8 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		row = b.withRuntimeDisplay(ctx, row, entry.display)
 		row.session.Learning = projectBindingLearning(entry.learning, *row.identity, entry.display)
 		if row.session.Learning == nil && waitingForProviderEvent(row) {
-			row.session.Learning = &bindingLearningDocument{Step: "input", Reason: "in_progress", NextStep: "Waiting for the first verified provider event."}
+			row.session.Learning = &bindingLearningDocument{Step: "input", Reason: "in_progress", NextStep: "Waiting for the first verified provider event.",
+				sessionless: row.binding.Session.ProviderSessionID == nil}
 		}
 		if row.session.Learning != nil && row.session.Learning.unbound {
 			row.session.Unbound = true

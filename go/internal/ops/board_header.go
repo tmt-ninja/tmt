@@ -40,6 +40,12 @@ func (a *boardApp) paintShell(buffer *tui.Buffer, area tui.Rect) {
 			online = "≥" + strconv.Itoa(counts.Online)
 		}
 		attention = &topBarAttention{online: online, ascii: a.asciiGlyphs}
+		if service := a.cron.service; service != nil && !a.cron.stale {
+			attention.clock = service.notice()
+			if service.settling(a.nowMS) {
+				a.clock.changesAt(a.nowMS + 1000)
+			}
+		}
 	}
 	observations := &topBarObservations{now: a.nowMS}
 	if a.limitsEnabled() {
@@ -73,7 +79,7 @@ func (a *boardApp) paintShell(buffer *tui.Buffer, area tui.Rect) {
 	}
 	caption.driver = a.driverChip()
 	painted := paintTopBar(buffer, area, caption, attention, observations, a.look, widths)
-	a.driverChipArea = painted.driver
+	a.driverChipArea, a.clockChipArea = painted.driver, painted.clock
 	if painted.driver != nil && a.terminalKeysOpen() {
 		buffer.SetStyle(*painted.driver, roleChip("", clistyle.RoleAccent, a.look).Style.WithModifier(tui.ModifierBold))
 	}

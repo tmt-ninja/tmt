@@ -117,10 +117,14 @@ func observeTopologySnapshot(ctx context.Context, root home.Root, topology tmux.
 			bindings[row.Binding.ID] = row
 		}
 	}
+	byPane := recordedPanes(topology.Server, rows)
 	for i := range snapshot.Panes {
 		pane := &snapshot.Panes[i]
 		row := panes[pane.ID]
 		pane.Identity = snapshotIdentity(topology.Server, row.Pane, starts[int(row.Pane.PID)], bindings)
+		if pane.Identity == nil {
+			pane.Identity = unverifiedIdentity(topology.Server, row.Pane, starts[int(row.Pane.PID)], byPane[pane.ID], bindings)
+		}
 		if command, exists := commands[pane.ID]; exists {
 			pid := int(command.Owner.PID)
 			owner := starts[pid]
@@ -143,10 +147,52 @@ func snapshotIdentity(server core.ServerEvidence, evidence core.PaneObservation,
 	binding := record.Binding
 	if binding == nil || binding.IdentityID != record.Identity.ID || binding.Server != server || binding.PaneID != evidence.ID ||
 		binding.PanePID != evidence.PID || binding.PaneIncarnation == nil || *binding.PaneIncarnation != start.Start ||
-		binding.Marker(record.Identity) != *marker {
+		!binding.OwnsMarker(record.Identity.ID, marker) {
 		return nil
 	}
 	identity := snapshotRecordedIdentity(record)
+	return &identity
+}
+
+// recordedPanes finds the member recorded in each pane of this very server. A
+// restarted server gives the same pane IDs out again on the same socket, and
+// the rows of the old one stay until something reads those members.
+func recordedPanes(server core.ServerEvidence, rows []storage.WorkspaceIdentity) map[string]storage.WorkspaceIdentity {
+	panes := make(map[string]storage.WorkspaceIdentity, len(rows))
+	for _, row := range rows {
+		if row.Binding != nil && row.Binding.Server == server {
+			panes[row.Binding.PaneID] = row
+		}
+	}
+	return panes
+}
+
+// unverifiedIdentity keeps the member that TMT recorded in this pane when the
+// pane cannot prove it: a missing proof must not save an empty shell. The same
+// server never gives a pane ID out twice, and the pane still runs its first
+// process, so the pane is the recorded one. A pane that another binding of this
+// store has marked, or that runs another process, is not. A marker that no
+// binding here knows came from another TMT store and proves nothing.
+func unverifiedIdentity(server core.ServerEvidence, evidence core.PaneObservation, start runtime.Incarnation, record storage.WorkspaceIdentity,
+	bindings map[core.BindingID]storage.WorkspaceIdentity,
+) *SnapshotIdentity {
+	binding, marker := record.Binding, evidence.Marker
+	if binding == nil || binding.IdentityID != record.Identity.ID || binding.Server != server || binding.PaneID != evidence.ID ||
+		binding.PanePID != evidence.PID ||
+		start.Start != "" && core.IncarnationsDiffer(binding.PaneIncarnation, &start.Start) {
+		return nil
+	}
+	if marker != nil && marker.BindingID != binding.ID {
+		if _, known := bindings[marker.BindingID]; known {
+			return nil
+		}
+	}
+	reason := "pane_marker"
+	if start.Start == "" || binding.PaneIncarnation == nil {
+		reason = "pane_start"
+	}
+	identity := snapshotRecordedIdentity(record)
+	identity.Unverified = &reason
 	return &identity
 }
 

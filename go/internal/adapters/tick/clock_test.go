@@ -116,7 +116,7 @@ func TestARunningCheckDelaysNothingElse(t *testing.T) {
 	var jobs sync.Once
 	run := clockWork{
 		time: &scriptedClock{at: clockReading{wallMs: 59_000}}, lease: &recordedClockLease{}, leaseToken: "lease", executable: "/fixture/tmt",
-		digestInstalled: true, cleanupUnconfirmed: func(error) bool { return false },
+		extensions: installedExtensions(t, "tmt-digest"), extensionEnv: []string{"TMT_EXECUTABLE=/fixture/tmt"}, cleanupUnconfirmed: func(error) bool { return false },
 		runner: clockProcessFunc(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
 			others.Done()
 			return ports.Bounded{}, nil
@@ -155,7 +155,7 @@ func TestFiniteClockAdmitsOneMinuteAndJoinsBothComponents(t *testing.T) {
 	timers := make(chan uint64, 1)
 	run := clockWork{
 		time: clock, lease: lease, leaseToken: "lease", executable: "/fixture/tmt", env: []string{"TMT_HOME=/private/tmt"},
-		digestInstalled: true, workspaceCapture: true, cleanupUnconfirmed: func(error) bool { return false },
+		extensions: installedExtensions(t, "tmt-digest"), extensionEnv: []string{"TMT_EXECUTABLE=/fixture/tmt"}, workspaceCapture: true, cleanupUnconfirmed: func(error) bool { return false },
 		timerPass: func(_ context.Context, now uint64, _ func() bool) error {
 			timers <- now
 			return nil
@@ -190,7 +190,11 @@ func TestFiniteClockAdmitsOneMinuteAndJoinsBothComponents(t *testing.T) {
 	}
 	for range 2 {
 		spec := <-calls
-		if spec.Path != run.executable || !slices.Equal(spec.Env, run.env) || spec.MaxOut != 1024*1024 || spec.MaxStderr != 8192 {
+		path, env := run.executable, run.env
+		if spec.Args[0] == "tick" {
+			path, env = filepath.Join(run.extensions, "tmt-digest"), run.extensionEnv
+		}
+		if spec.Path != path || !slices.Equal(spec.Env, env) || spec.MaxOut != 1024*1024 || spec.MaxStderr != 8192 {
 			t.Fatalf("component outside clock scope: %+v", spec)
 		}
 		switch spec.Args[0] {
@@ -198,9 +202,9 @@ func TestFiniteClockAdmitsOneMinuteAndJoinsBothComponents(t *testing.T) {
 			if spec.Timeout != 5*time.Second || string(spec.Stdin) != `{"version":1,"operation":"workspace.capture","input":{}}` {
 				t.Fatalf("capture invocation %+v", spec)
 			}
-		case "digest":
+		case "tick":
 			if spec.Timeout != 16*time.Second || !slices.Equal(spec.Args,
-				[]string{"digest", "tick", "--component-lease", "lease", "--component-until-ms", "60000"}) {
+				[]string{"tick", "--component-lease", "lease", "--component-until-ms", "60000"}) {
 				t.Fatalf("Digest invocation %+v", spec)
 			}
 		default:
@@ -256,10 +260,10 @@ func TestClockDoesNotStartAnotherChildAfterUnconfirmedCleanup(t *testing.T) {
 	unconfirmed := errors.New("test child cleanup unconfirmed")
 	started, joined := make(chan struct{}), make(chan struct{})
 	run := clockWork{
-		time: &scriptedClock{at: clockReading{wallMs: 59_000}}, lease: &recordedClockLease{}, digestInstalled: true, workspaceCapture: true,
+		time: &scriptedClock{at: clockReading{wallMs: 59_000}}, lease: &recordedClockLease{}, extensions: installedExtensions(t, "tmt-digest"), extensionEnv: []string{"TMT_EXECUTABLE=/fixture/tmt"}, workspaceCapture: true,
 		cleanupUnconfirmed: func(err error) bool { return errors.Is(err, unconfirmed) },
 		runner: clockProcessFunc(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
-			if spec.Args[0] == "digest" {
+			if spec.Args[0] == "tick" {
 				close(started)
 				<-ctx.Done()
 				close(joined)

@@ -182,14 +182,19 @@ export function FilesSurface({
                             disabled={!(files?.attachments ?? binding)}
                             onActivate={(event) => {
                               if (event.isTrusted) {
-                                setOverlay({
+                                const trigger = event.currentTarget;
+                                const chosen: FileOverlay = {
                                   kind: 'preview',
-                                  lifetime: opener.currentLifetime(),
                                   id: d.attachmentId,
                                   filename: d.filename,
-                                  trigger: event.currentTarget,
-                                });
-                                void opener.preview(d);
+                                  trigger,
+                                };
+                                setOverlay(chosen);
+                                void opener.preview(d, undefined, (lifetime) =>
+                                  setOverlay((shown) =>
+                                    shown === chosen ? { ...chosen, lifetime } : shown,
+                                  ),
+                                );
                               }
                             }}
                           />
@@ -259,7 +264,8 @@ export function FilesSurface({
               : undefined
           }
           error={
-            !selected || overlay.lifetime !== opener.lifetime
+            // No lifetime yet means the read has not been admitted: the picture is still coming.
+            !selected || (overlay.lifetime && overlay.lifetime !== opener.lifetime)
               ? text.attachmentReason.changed
               : opener.failed.has(selected.attachmentId)
                 ? text.attachmentReason[opener.failed.get(selected.attachmentId)!]

@@ -148,6 +148,8 @@ func (a *boardApp) topRowTarget(at tui.Position) (tui.Rect, func()) {
 		return *a.webArea, func() { a.workspaceAction("OpenWeb") }
 	case a.driverChipArea != nil && a.driverKeys != nil && a.driverChipArea.Contains(at):
 		return *a.driverChipArea, a.showDriverKeys
+	case a.stripEnabled() && a.clockChipArea != nil && a.clockChipArea.Contains(at):
+		return *a.clockChipArea, a.openClock
 	}
 	return tui.Rect{}, nil
 }

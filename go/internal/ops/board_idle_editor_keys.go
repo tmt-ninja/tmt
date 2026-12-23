@@ -159,7 +159,16 @@ func (a *boardApp) idleJob(save *idleSave) {
 	owner, room, name := e.owner, e.room, e.name
 	a.submit("", func(core *Core) func(a *boardApp) {
 		config, recovered, err := completeIdleAlert(core, room, name, save)
-		return func(a *boardApp) { a.finishedIdleAlert(owner, save != nil, config, recovered, err) }
+		notice := ""
+		if save != nil && err == nil {
+			notice = idleDutyNotice(core, config.idleDuty())
+		}
+		return func(a *boardApp) {
+			a.finishedIdleAlert(owner, save != nil, config, recovered, err)
+			if notice != "" {
+				a.say(notice)
+			}
+		}
 	})
 }
 

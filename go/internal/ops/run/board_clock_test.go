@@ -15,7 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
-// An open board runs the clock in the background, as the Rust board did,
+// In manual mode an open board runs the clock itself, as the Rust board did,
 // so a squad's idle member is announced to its lead with no `cron run`
 // open. With the Go board this duty had no owner: no idle alert went out
 // for 26 hours (#7850). Leaving the board stops the clock's tick child.
@@ -60,6 +60,7 @@ func TestAnOpenBoardRunsTheClockAndAlertsTheLeadOfAnIdleMember(t *testing.T) {
 		"  *capabilities*) printf '%s\\n' '{\"operations\":[\"board.config\",\"board.rooms\",\"board.inbox\",\"board.members\"]}' ;;\n" +
 		"  *board.members*) printf '%s\\n' '" + listed + "' ;;\n" +
 		"  *board.config*) printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
+		"  *service.duty*|*board.service*) printf '%s\\n' '{\"schemaVersion\":1,\"mode\":\"manual\",\"state\":\"stopped\",\"scheduled\":true,\"holder\":null,\"stoppedAtMs\":null,\"lastError\":null}' ;;\n" +
 		"  *board.rooms*) printf '%s\\n' '{\"rooms\":[" + roomDoc + "]}' ;;\n" +
 		"  *rooms.roster*) printf '%s\\n' '" + roster + "' ;;\n" +
 		"  *) printf '%s\\n' '{\"identityId\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"Owner\"}' ;;\n" +
@@ -131,6 +132,10 @@ func TestAnOpenBoardRunsTheClockAndAlertsTheLeadOfAnIdleMember(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("q did not leave the board")
+	}
+	// The board told Core that an idle alert is on.
+	if logged, _ := os.ReadFile(calls); !bytes.Contains(logged, []byte(`"operation":"service.duty","input":{"name":"idle-scan","active":true}`)) {
+		t.Fatalf("no idle duty call:\n%s", logged)
 	}
 	// Leaving the board ends every tick child the clock started: each
 	// records its end, whether its stdin closed or it was terminated.

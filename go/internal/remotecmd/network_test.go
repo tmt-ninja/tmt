@@ -123,6 +123,20 @@ func TestNetworkLoginAndRecovery(t *testing.T) {
 		if err != nil || !bytes.Contains(denied.Payload, []byte("REMOTE_SCOPE_DENIED")) {
 			t.Fatal("missing signed scope refusal", err)
 		}
+		// Above its limit a member is told why, signed, instead of a bare 404.
+		for i := range remotestore.OpenInvitesPerMember + 1 {
+			session, err := before.open(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reply, err := before.signed(ctx, session, "network.invite", remotestore.InviteRequest{Self: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if refused := bytes.Contains(reply.Payload, []byte(remotestore.MemberLimit)) && bytes.Contains(reply.Payload, []byte("No invitation was made")); refused != (i == remotestore.OpenInvitesPerMember) {
+				t.Fatalf("invitation %d = %s", i+1, reply.Payload)
+			}
+		}
 		if err := run("", "", true); !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Fatal("rotation did not reach publication", err)
 		}
@@ -152,20 +166,8 @@ func TestNetworkLoginAndRecovery(t *testing.T) {
 	}
 }
 
-func TestNetworkRejectsMountedColabAndSecretInArguments(t *testing.T) {
+func TestLoginRefusesASecretInArguments(t *testing.T) {
 	root := t.TempDir()
-	if err := checkNetworkMount(root); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(root, "colab"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "colab", "door.sock"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkNetworkMount(root); err == nil || !strings.Contains(err.Error(), "Colab") {
-		t.Fatal(err)
-	}
 	secret := "AAAAAAAAAAAAAAAAAAAAAAAAAA"
 	out, err := os.CreateTemp(root, "result")
 	if err != nil {

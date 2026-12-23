@@ -888,10 +888,11 @@ func (s *Sessions) mountedContext(ctx context.Context, cookie, requested *string
 		PublicKey: grant.PublicKey, GrantRevision: grant.Revision}, Session: state}
 	if remoteprotocol.NetworkOrigin(grant.Origin) {
 		d := &admitted.Context
-		d.MemberID, d.MemberRole, d.MemberKind, err = s.cfg.Store.Principal(ctx, grant)
+		member, err := s.cfg.Store.Principal(ctx, grant)
 		if err != nil {
 			return Admitted{}, false
 		}
+		d.MemberID, d.MemberRole, d.MemberKind, d.Confirmed = member.ID, member.Role, member.Kind, member.Confirmed
 	}
 	return admitted, true
 }

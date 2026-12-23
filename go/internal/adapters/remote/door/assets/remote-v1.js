@@ -12378,20 +12378,20 @@ async function pairingPage(link) {
 	button.disabled = true;
 	form.hidden = true;
 	try {
-		if (network && await load()) {
-			showState(status, "blocked", "This browser already has a device for this origin. Open the invitation in a separate browser profile.");
-			return;
-		}
-		if (!network && await existingPairing(lifetime.signal)) {
+		if (await existingPairing(lifetime.signal)) {
 			active(lifetime.signal);
+			if (network) {
+				showState(status, "paired", "This browser is already paired and signed in, so the invitation was not used. To use it for another person, open it in another browser profile.");
+				return;
+			}
 			showState(status, "paired", "This browser is already paired.");
 			location.replace("/remote/overview");
 			return;
 		}
 	} catch (error) {
 		if (lifetime.signal.aborted) return;
-		if (!(error instanceof ReopenSessionError && error.reason === "mismatch")) {
-			showState(status, "blocked", pairingRecovery(error));
+		if (network || !(error instanceof ReopenSessionError && error.reason === "mismatch")) {
+			showState(status, "blocked", error instanceof ReopenSessionError && error.reason === "mismatch" ? "Nothing was changed. This browser is paired with another machine that used this address. To pair with this one, open the invitation in another browser profile, or clear this site's data first." : pairingRecovery(error));
 			return;
 		}
 	}

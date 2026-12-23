@@ -2,10 +2,12 @@ package workspace
 
 import (
 	"math"
+	"slices"
 	"strconv"
 )
 
 type restoreLiveSession struct {
+	id          string
 	name        string
 	marker      string
 	freshWindow *uint64
@@ -27,19 +29,40 @@ type restoreSessionPlan struct {
 	links      []restoreLink
 }
 
-func restoredSessionMarker(snapshot Snapshot, session SnapshotSession) string {
-	return strconv.FormatUint(snapshot.CapturedAtMs, 10) + "/" + session.ID
+// restoreUnfinished marks a session whose restore has not completed.
+const restoreUnfinished = "unfinished"
+
+// restoredFrom names a session or pane by the server it was saved on. It stays
+// the same in every snapshot of that server, so a later restore recognises
+// what an earlier one opened although the newest snapshot has changed.
+func restoredFrom(server SnapshotServer, id string) string {
+	if server.ID != nil {
+		return *server.ID + "/" + id
+	}
+	incarnation := strconv.FormatUint(server.Process.PID, 10) + " " + server.Process.StartIdentity
+	return digestHex([]byte(incarnation))[:16] + "/" + id
+}
+
+// openSession finds the live session that already is the saved one: the same
+// session of the same server, one an earlier restore opened from it, or one a
+// restore opened under its name from another snapshot of the same workspace.
+func openSession(snapshot Snapshot, session SnapshotSession, live []restoreLiveSession, sameServer bool) bool {
+	marker := restoredFrom(snapshot.Server, session.ID)
+	return slices.ContainsFunc(live, func(row restoreLiveSession) bool {
+		return row.marker == marker || sameServer && row.id == session.ID ||
+			row.name == session.Name && row.marker != "" && row.marker != restoreUnfinished
+	})
 }
 
 // planRestoreSessions allocates names and links after geometry admission. Only
 // windows created by this invocation can become reusable shared windows.
-func planRestoreSessions(snapshot Snapshot, live []restoreLiveSession) ([]restoreSessionPlan, error) {
+func planRestoreSessions(snapshot Snapshot, live []restoreLiveSession, sameServer bool) ([]restoreSessionPlan, error) {
 	result := make([]restoreSessionPlan, 0, len(snapshot.Sessions))
 	created := make(map[string]bool, len(snapshot.Windows))
-	taken, markers := make(map[string]bool), make(map[string]bool)
+	taken := make(map[string]bool)
 	byName := make(map[string]restoreLiveSession, len(live))
 	for _, row := range live {
-		taken[row.name], markers[row.marker], byName[row.name] = true, true, row
+		taken[row.name], byName[row.name] = true, row
 	}
 	for _, session := range snapshot.Sessions {
 		taken[session.Name] = true
@@ -47,7 +70,7 @@ func planRestoreSessions(snapshot Snapshot, live []restoreLiveSession) ([]restor
 
 	for _, session := range snapshot.Sessions {
 		item := restoreSessionPlan{recorded: session, name: session.Name}
-		if markers[restoredSessionMarker(snapshot, session)] {
+		if openSession(snapshot, session, live, sameServer) {
 			item.action = "skip_existing"
 			result = append(result, item)
 			continue

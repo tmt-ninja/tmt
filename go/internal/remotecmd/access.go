@@ -49,7 +49,7 @@ func (c command) turnOn() error {
 	if err := remotestore.SetAccess(c.root, true); err != nil {
 		return err
 	}
-	return clistyle.WriteSuccess(c.out, c.terminal(), "Remote is on; nothing was started. Start it with tmt remote serve")
+	return clistyle.WriteSuccess(c.out, c.terminal(), "Remote is on; nothing was started. Start it with tmt remote serve --background")
 }
 
 // turnOff records the choice first, so a door that does not answer the stop
@@ -68,7 +68,7 @@ func (c command) turnOff(ctx context.Context) error {
 		err = remotestore.ConfirmStop(deadline, c.root)
 	}
 	if err != nil {
-		return remoteprotocol.NewError("REMOTE_STOP_UNCONFIRMED", "Remote is off, but the end of the running door is not confirmed. Inspect tmt remote status.")
+		return remoteprotocol.NewError("REMOTE_STOP_UNCONFIRMED", "Remote is off, but the running Remote did not confirm that it ended. It ends by itself within a few seconds; check with tmt remote status.")
 	}
 	if c.json {
 		return writeJSON(c.out, map[string]any{"access": "off", "stopped": stopped})

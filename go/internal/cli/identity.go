@@ -44,17 +44,17 @@ func withIdentityStoreError(ctx context.Context, root home.Root, store ports.Sto
 }
 
 func identityStorageNotWritable(root home.Root, effect string) *output.Failure {
-	return commandStorageNotWritable(root, "", effect)
+	return commandStorageNotWritable(root, "", effect, nil)
 }
 
-func commandStorageNotWritable(root home.Root, command, effect string) *output.Failure {
-	if refusal, refused := codex.StorageRefusal(invoke.LookupEnv, root.Dir, command); refused {
+func commandStorageNotWritable(root home.Root, command, effect string, managed func() bool) *output.Failure {
+	if refusal, refused := codex.StorageRefusal(invoke.LookupEnv, root.Dir, command, managed); refused {
 		failure := (&output.Failure{Code: "STORAGE_NOT_WRITABLE", Status: 1}).WithRuntimeRefusal(refusal)
 		failure.Message = refusal.Why
 		return failure
 	}
 	return bindingFailure("STORAGE_NOT_WRITABLE", fmt.Sprintf(
-		"TMT cannot write its data directory %s. An agent sandbox may be blocking it: allow that directory or use the provider's escalation for the next authorized command. %s", root.Dir, effect), 1)
+		"TMT cannot write its data directory %s. An agent sandbox may be blocking it: use the provider's escalation for the next authorized command. %s", root.Dir, effect), 1)
 }
 
 func storageAccessFailure(root home.Root, err error, effect string, fallback *output.Failure) *output.Failure {

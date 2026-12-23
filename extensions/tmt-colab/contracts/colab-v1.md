@@ -770,6 +770,38 @@ nor tunnel effects. Rename is validated and acknowledged without local
 presentation state. Other reserved paths reject; remote refuses the `/.tmt`
 subtree beneath browser mounts. There is no browser revocation route.
 
+### The owner's browser on another machine (#8762)
+
+The serve accepts this device class, but nothing can reach it yet: the network entry of Remote has no route to Colab.
+
+A device context is a **remote owner** if Remote reports a network origin, a member with role `owner` and kind
+`person`, a `browser`, and `confirmed: true`. Remote sets `confirmed` only for a device whose key the owner approved with
+`tmt remote members confirm` on this machine. A device that the owner's browser invites by itself starts without it. Such a device
+registers as above and gets a certificate. Its registration holds for that member and that origin only, and never for a
+local device. Every other owner device rule, such as `Key()` and the management signer, still refuses all network origins.
+
+A remote owner reads, edits and comments on every page. Both lists are closed, and everything else answers 403:
+
+- **Requests:** `sync`, `api/session`, `api/pages` with its wait and summary details, `api/devices/register`,
+  `api/work-numbers` and `api/serve-release`.
+- **Frames:** opening, awareness, `object`, `append`, `save`, `savestatus`, `blocks`, the page store's `page-*` frames, the
+  metadata actions `page.title`, `page.icon`, `page.state`, `page.resource`, `html.checkbox`, `question.handle` and
+  `question.reopen`, and the work actions `summary.set` and `summary.clear`.
+
+Three frames can carry more than their type says, so the serve checks what is in them:
+
+- **`append`** takes this browser's `own` updates and `own` checkpoints: comments, answers and its other statements. An
+  `append` of `content`, also as a checkpoint, answers `DENIED`; the serve signs every edit of the page itself.
+- **`page-change`** takes text, formats and block batches. Any other edit in it answers `DENIED`.
+- **`blocks`** and **`page-change`** refuse a batch that sets or clears `agent`, which decides whom a question block asks:
+  `COLAB_INVALID` in the result, or `page-refused` with the reason. The connection stays open. The `assignee` of a to-do is
+  only a note and may change.
+
+`object` lets this browser read and upload the files and images of a page.
+
+Creating, sharing, archiving and deleting pages, sub-pages, storage, templates, projects, settings, and which agent a
+page or question belongs to stay with a browser of this machine.
+
 ### Single-user container
 
 The [image](../Dockerfile) runs the foreground Colab serve as UID/GID 10001 with the embedded
@@ -2216,8 +2248,9 @@ browser. They hold no key of the page: the serve sends them its content, and sig
 
 **The grant** is a row in `pages.db`: Remote's member, the page, the invitation, its end, and when the person was
 invited, joined and was removed. The name is sealed with the page's key. There is one live grant in a
-space. A removed one never comes back; who is invited again is another member. A backup or any
-other copy of the store has no grants, so a restored hub is closed to guests.
+space. A removed one never comes back; who is invited again is another member. A backup and
+any other copy that tmt makes have no grants, so a restored hub is closed to guests. A plain copy of the data folder,
+such as a snapshot of its volume, keeps them.
 
 **What the owner does** are management requests with no revision, signed by the owner's device:
 
@@ -2239,23 +2272,27 @@ Remote confirms it or does not know the member; until then `cleaning` is true.
 **What a guest can ask for** is only this. Everything else gets one and the same 403, whether it exists or not:
 
 - `GET api/guest`, a WebSocket with the protocol `colab-guest-v1`. The guest names no page; the grant does.
+- `GET api/guest` without that protocol: 204 while they have access. A socket that does not open cannot say why.
 - `GET api/guest/files/<attachment ID>`: the bytes of a file that a block on the page shows. A file of a comment, of Chat,
   of another page, or one that is listed and not shown, is refused like one that does not exist.
+
+The app itself is not in this list. Any person of the network gets its files, which are the same for everyone, and
+`index.html` with `<meta name="tmt-colab-guest">`, by which it opens as the guest's view and tells who was removed so.
 
 The device has to be the browser of a person that Remote admitted to its network, who is not its owner. The
 first one joins with it while the invite lasts. A device keeps its key and never goes back to an earlier
 revision. The grant is checked at the start, with each message, and in the transaction that stores a change.
 
-| Message        | From  | Holds                                                                                                                                                                                     |
-| -------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `page-join`    | Guest | `writer` and `fresh`, as [a tab](#a-tab-on-its-page) sends them                                                                                                                           |
-| `page-joined`  | Serve | The whole page as it is now, always: changes that were missed could hold what was deleted since                                                                                           |
-| `page-change`  | Guest | One `change`                                                                                                                                                                              |
-| `page-changed` | Serve | One stored change                                                                                                                                                                         |
-| `page-refused` | Serve | As for a tab                                                                                                                                                                              |
-| `threads`      | Serve | `{writer, threads, replies}`: all comments on the page's blocks, in the form of `conversations.json`, and what agents answered in them, each time they change. `writer` signs the guest's |
-| `comment`      | Guest | `operation` and `comment`                                                                                                                                                                 |
-| `commented`    | Serve | The `operation`, and `code` if it was refused                                                                                                                                             |
+| Message        | From  | Holds                                                                                                                                                                                                          |
+| -------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `page-join`    | Guest | `writer` and `fresh`, as [a tab](#a-tab-on-its-page) sends them                                                                                                                                                |
+| `page-joined`  | Serve | The whole page as it is now, always: changes that were missed could hold what was deleted since                                                                                                                |
+| `page-change`  | Guest | One `change`                                                                                                                                                                                                   |
+| `page-changed` | Serve | One stored change                                                                                                                                                                                              |
+| `page-refused` | Serve | As for a tab                                                                                                                                                                                                   |
+| `threads`      | Serve | `{page, writer, threads, replies}`: the page's ID, all comments on the page's blocks, in the form of `conversations.json`, and what agents answered in them, each time they change. `writer` signs the guest's |
+| `comment`      | Guest | `operation` and `comment`                                                                                                                                                                                      |
+| `commented`    | Serve | The `operation`, and `code` if it was refused                                                                                                                                                                  |
 
 What the serve sends is JSON cut into frames with `type`, `index`, `count` and `bytes`, at most 32 KiB each. Any other
 message, or a field that is not listed, ends the connection.
@@ -3332,6 +3369,18 @@ and their scrims to that band, and their layer geometry reads it; it also bounds
 sizes of page-level parts in flow (the block sheet menu, the shell) by the band, since against the
 frame's own viewport they grow with the page. A nested design-system stage keeps its own box. The message is cosmetic and grants nothing. It does tell author script where the reader
 has scrolled, which is acceptable because the frame has no network.
+
+**Reading place (#8816).** A side panel that opens or closes beside a window-scrolled frame changes
+the frame's width, and the text above the reader wraps again. Before it changes the width, the parent
+sends exactly `{type:"colab.render.measure", renderId, width}` over the private channel. The renderer
+lays the page out at that width without painting it and answers with exactly
+`{type:"colab.render.reflow", renderId, by, width}`: how many whole pixels the line at the top of the
+visible band goes, from -1,000,000 to 1,000,000. The parent then changes the width and scrolls the
+window by it in one step, or changes the width after 100 milliseconds without an answer. The renderer
+sends the same message after a resize that moved the line further. The parent accepts one answer
+before the new width and one after it, only within one second of a panel change it made itself, for
+the current render ID and that width, and while the window stands where it left it. Any other message
+is ignored. The value is cosmetic and grants nothing.
 
 Author CSS must use the explicit root `data-theme` selectors to follow Colab's choice;
 the bundled skill's starter includes them and matching `color-scheme` declarations.
@@ -4493,8 +4542,8 @@ retaining owner overrides and the removal flag.
 
 An identified local agent with the existing CLI write access can use
 `tmt colab resource update PAGE KEY --title TITLE --status STATUS` with either or both flags.
-It requires a running Colab door and a key present in the visible resource index at the
-revision it checks. It uses the same revision fence and limits, and stores each changed field as `{value,agent}`
+It needs a running Colab door, which it starts itself when none runs, and a key present in the
+visible resource index at the revision it checks. It uses the same revision fence and limits, and stores each changed field as `{value,agent}`
 with the caller's Core ID and observed display name. The fixed statuses are `open`, `in-progress`,
 `ci-running`, `merged`, and `closed`. The native action derives provenance from the admitted
 write's display attribution. The action body cannot supply it, and the browser owner metadata
@@ -4505,8 +4554,8 @@ title, pin and removal intact. Only an admitted occurrence can add a destination
 The visible index derives from admitted Chat and Comments in the current epoch.
 `tmt colab resource ls PAGE --json` returns the page ID, the revision of that same snapshot,
 and resources with their keys, effective titles, groups, destinations, and first and latest
-provenance. It requires a running Colab door so native classification can use the same
-origin and mount path as the browser, and omits removed resources. The native and browser
+provenance. It needs a running Colab door, and starts one when none runs, so native
+classification can use the same origin and mount path as the browser, and omits removed resources. The native and browser
 readers use the same key vectors. A removal
 survives a rotation even when its older occurrence is no longer in the index. A new
 occurrence in the new epoch is still hidden until explicit restore.
@@ -6519,7 +6568,8 @@ list or a link takes the current tab's place; opening or closing another tab rep
 entry. Work and the page list show the same tabs (#8723): there `-<page UUID>` is the page the reader
 left, whose place the next page they open takes. A page link Colab copies or hands to page content
 never carries it. Only the page on screen is opened: an inactive tab is a title from the owner's list and holds no connection. A mounted address
-outside the app has no tabs.
+outside the app has no tabs. The window draws one tab bar beside its pages, never inside one: a page that
+opens, loads or leaves neither adds a bar nor moves a tab (#8815).
 
 ### Browser settings reference (#4710)
 
@@ -7023,7 +7073,7 @@ current row with its parents open, and a filter field from a row count. Its styl
 only, requests no host data and creates no navigation.
 
 The tmt GUI document tabs tag (`tmt-ui-document-tabs`, #7522) renders the pages open in a window as
-one row that never wraps, each tab as wide as its title up to a limit: authored entries with a
+one row that never wraps, every tab equally wide whatever its title: authored entries with a
 title, an optional kind (page, team or agent) and
 a needs-you mark, the current one always on the row and the rest behind "+N", or one count button
 and its sheet when the strip is narrower than two tabs. Its tabs switch and close inside the mockup
@@ -7180,6 +7230,8 @@ shortest unique IDs and authenticated titles; empty titles read
 unreadable titles read "title unavailable", and tombstones read "Deleted page".
 The catalog and owner head are rechecked after title projection. Link and operation IDs still require their full canonical UUIDs. Successful JSON and
 confirmations always name the resolved full `pageId`, never the input prefix.
+A delete without `--yes` asks a person at a terminal, naming the page's title; an agent, a script or
+`--json` gets `COLAB_CONFIRMATION_REQUIRED` with the exact command.
 Audience widening and link addition/Reset MUST require explicit `--yes`; absent
 confirmation sends and writes nothing. Each refusal is `COLAB_CONFIRMATION_REQUIRED`
 and names the resolved full `pageId`, the consequence of that command alone (a
@@ -9315,7 +9367,8 @@ bytes and spends at most 120 s reading: later rows are `too-large` and `unavaila
 respectively, and are not requested.
 
 Native export asks the running serve for each file over the `attachment-read` route; the CLI
-never opens storage or a backend, so with no serve every row is `unavailable`. The mounted
+never opens storage or a backend and an export starts no serve, so with none every row is
+`unavailable`. The mounted
 browser reads through its existing admitted read, then offers each included file as a download
 under its own filename beside the page files, and lists the other rows with their outcome.
 Both build the same rows and `manifest.json` bytes (`vectors/export-v1.json`); the file list
@@ -9351,7 +9404,8 @@ reference, file:{name,mediaType,sizeBytes,sha256}}`; the result lists the direct
 (the written file), size and digest and never the bytes. Authority is the owner-only socket of this data root, not a
 caller-named agent or device: the serve checks the reference against the current page, access
 and epoch, reads the bytes through its established object channel and verifies them before
-answering. With no serve, or no established channel, it refuses as unavailable. With no established
+answering. With no serve, the command starts one; with no established channel, it refuses as
+unavailable. With no established
 channel the serve's message says so: "Colab attachments are unavailable until a Colab page is opened
 in the browser or Remote restarts." Remote retries a failed startup activation and a lost channel with
 backoff (1 s up to 30 s, [#6308](https://github.com/tmt-ninja/tmt/issues/6308),
@@ -9371,9 +9425,10 @@ read has no effect, so it is never retried and any doubt is unavailable.
 `tmt colab attachment attach <page> <file> [--json]` adds one file to a
 page's document attachments, authored by this data root's local writer; `attach <page> --resume
 <slot>` finishes an earlier attempt. Document attachments only: a message attachment needs a native
-message author, which does not exist yet. It needs the running serve, an established object channel
-and a page the local writer may edit now; an archived or deleted page refuses `COLAB_PAGE_INACTIVE`
-and a revoked writer `COLAB_DENIED`, before anything is staged. The file is a regular file of the
+message author, which does not exist yet. The attachment commands start a serve in the background
+when none runs, and only then: a request that was sent is never sent again. The serve waits up to
+five seconds for the object channel that Remote opens. The command needs that channel and a page
+the local writer may edit now; an archived or deleted page refuses `COLAB_PAGE_INACTIVE` and a revoked writer `COLAB_DENIED`, before anything is staged. The file is a regular file of the
 caller opened without following a link, at most 8 MiB, checked before and while it streams. Its name
 is a display label only. The serve derives the sealed descriptor's type from the staged plaintext
 using the same raster/PDF/UTF-8 rules as the browser; no declared type or filename selects it.

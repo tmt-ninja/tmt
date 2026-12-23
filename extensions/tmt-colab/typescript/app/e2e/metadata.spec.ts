@@ -167,7 +167,9 @@ test('unavailable directory preserves creator, explicit Retry recovers, stale ch
   await dialog.getByRole('option', { name: 'Next creator', exact: true }).click();
   await command(page, 'setMode', 'stale');
   await dialog.getByRole('button', { name: 'Set creator', exact: true }).click();
-  await expect(dialog.getByRole('alert')).toContainText('Page changed');
+  await expect(dialog.getByRole('alert')).toContainText(
+    'The page changed first, so nothing was changed.',
+  );
   await dialog.getByRole('combobox').press('ArrowDown');
   await expect(dialog.getByRole('option', { name: 'Next creator', exact: true })).toHaveAttribute(
     'aria-selected',

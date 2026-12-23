@@ -277,7 +277,7 @@ func TestWorkspaceRevivalRefusesReplacedBootstrap(t *testing.T) {
 	if replaced == strconv.Itoa(pane.process.PID) {
 		t.Fatal("fixture did not replace the shell")
 	}
-	if err := restore.StartRevival(t.Context(), pane, dir, []string{"/bin/echo", "never launched"}); !errors.Is(err, ErrWorkspaceRestoreChanged) {
+	if _, err := restore.StartRevival(t.Context(), pane, "fixture/%1", dir, []string{"/bin/echo", "never launched"}); !errors.Is(err, ErrWorkspaceRestoreChanged) {
 		t.Fatalf("replaced shell accepted: %v", err)
 	}
 	if got := strings.TrimSpace(server.Run("display-message", "-p", "-t", pane.Pane, "#{pane_pid}")); got != replaced {
@@ -338,14 +338,14 @@ func TestWorkspaceRevivalStartsOnlyInThePaneCreatedAsARevivalTarget(t *testing.T
 	if otherPID != strconv.Itoa(other.process.PID) {
 		t.Fatalf("pane %s runs %s, created as %d", other.Pane, otherPID, other.process.PID)
 	}
-	if err := restore.StartRevival(t.Context(), other, root, []string{"/usr/bin/touch", refused}); !errors.Is(err, ErrWorkspaceRestoreChanged) {
+	if _, err := restore.StartRevival(t.Context(), other, "fixture/%1", root, []string{"/usr/bin/touch", refused}); !errors.Is(err, ErrWorkspaceRestoreChanged) {
 		t.Fatalf("revival in a pane that is not a revival target: %v", err)
 	}
 	asked := strings.Join(trace.traces[len(trace.traces)-1], " ")
 	if !strings.Contains(asked, formatEqual("pane_start_command", "/bin/sh -i")) || !strings.Contains(asked, restoreCommand([]string{"respawn-pane"})) {
 		t.Fatalf("the refusal was not the start-command fence: %s", asked)
 	}
-	if err := restore.StartRevival(t.Context(), selected, root, []string{"/usr/bin/touch", started}); err != nil {
+	if _, err := restore.StartRevival(t.Context(), selected, "fixture/%1", root, []string{"/usr/bin/touch", started}); err != nil {
 		t.Fatalf("revival in the pane created as a revival target: %v", err)
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; {
@@ -448,7 +448,7 @@ func TestWorkspaceRestoreSessionListThatCannotBeReadIsRefusedWithItsCause(t *tes
 		{"a session name with a line break", func(real string) string {
 			first, rest, _ := strings.Cut(real, "\n")
 			fields := strings.Split(first, "\t")
-			if len(fields) != 11 {
+			if len(fields) != 12 {
 				t.Fatalf("real session list row = %q", first)
 			}
 			// The escaped form tmux's own substitution in fields() produces.

@@ -106,6 +106,18 @@ when it would come within 16px of the strip. Hovering the strip opens the outlin
 its content-facing side. While the list is open, a tick jumps directly to its heading. The list
 closes when the pointer leaves the strip and list or on Escape.
 
+When a pushing panel opens or closes, `panel-push.ts` is the page's part of the
+[shared movement](../../../../design/browser-ui/README.md#motion): it changes the width once, reads
+again what the page decides from its width (`widthReaders` in `router.tsx`), scrolls so the line at
+the top of the window stays there, and returns how far the column, its title and the outline have to
+go. A new part of the page that decides something from the width joins `widthReaders`. An HTML page's
+frame keeps its old width until it has said where its line goes in the new one
+([contract](../../../../extensions/tmt-colab/contracts/colab-v1.md)).
+
+A panel's state draws the page view again, not the blocks: `still-blocks.tsx` draws them only when a
+prop that they show changes. A new prop for the blocks keeps its identity between renders; a handler
+written inline joins `HANDLERS`.
+
 On headers with a project group (`page-projects.tsx`), the group follows the title as one
 writer-only button: up to three 22px pills, a count of the rest, and Plus; an empty group
 shows Plus and Project.

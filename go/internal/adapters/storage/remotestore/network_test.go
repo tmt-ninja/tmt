@@ -2,6 +2,7 @@ package remotestore
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -59,7 +60,9 @@ func TestNetworkAuthority(t *testing.T) {
 	if _, err := f.ClaimInvite(ctx, wrong, secret, [32]byte{}); err == nil {
 		t.Fatal("approval accepted another device")
 	}
-	claim(candidate, secret)
+	if p, err := f.Principal(ctx, claim(candidate, secret).Grant); err != nil || !p.Confirmed {
+		t.Fatalf("confirmed device = %+v, %v", p, err)
+	}
 	person, e, code := issue(nil, InviteRequest{Name: "Pat", Role: "owner"})
 	results := make(chan Claim, 2)
 	for range 2 {
@@ -75,6 +78,17 @@ func TestNetworkAuthority(t *testing.T) {
 	}
 	if _, err := f.Invite(ctx, testOrigin, &g, InviteRequest{Name: "Other", Role: "owner"}); err == nil {
 		t.Fatal("browser bootstrapped owner")
+	}
+	if _, err := f.Invite(ctx, testOrigin, &g, InviteRequest{Name: "Other"}); err == nil {
+		t.Fatal("a network owner invited a person")
+	}
+	if p, err := f.Principal(ctx, g); err != nil || p.Role != "owner" || p.Confirmed {
+		t.Fatalf("a device that nobody confirmed = %+v, %v", p, err)
+	}
+	// The owner's own browser stays the one on this machine.
+	f.check("SELECT count(*) FROM settings_designation", 0)
+	if _, err := f.Designate(ctx, g.ClientID, testOrigin); err == nil {
+		t.Fatal("a network browser became the owner's own")
 	}
 	if _, err := f.SetTalk(ctx, g.ClientID, true); err == nil {
 		t.Fatal("network member gained talk")
@@ -93,7 +107,7 @@ func TestNetworkAuthority(t *testing.T) {
 	}
 	agent, a, c := issue(&g, InviteRequest{Name: "Robot", Owner: person.Member})
 	ag := claim(a, c).Grant
-	if id, role, kind, err := f.Principal(ctx, ag); err != nil || id != agent.Member || role != "user" || kind != "agent" || ag.Kind != "cli" {
+	if p, err := f.Principal(ctx, ag); err != nil || p != (Principal{ID: agent.Member, Role: "user", Kind: "agent"}) || ag.Kind != "cli" {
 		t.Fatal("incorrect agent principal", err)
 	}
 	_, rot, rc := issue(&ag, InviteRequest{Self: true, Rotate: true})
@@ -145,4 +159,71 @@ func TestNetworkAuthority(t *testing.T) {
 	if person.Expires < uint64(time.Now().Add(23*time.Hour).UnixMilli()) {
 		t.Fatal("wrong lifetime")
 	}
+}
+
+func TestAMemberAddsOnlyALimitedNumberOfAgentsAndInvitations(t *testing.T) {
+	ctx := t.Context()
+	f := household(t)
+	if err := f.BindOrigin(ctx, testOrigin, false); err != nil {
+		t.Fatal(err)
+	}
+	invite := func(actor *remoteprotocol.Grant, in InviteRequest) Invitation {
+		t.Helper()
+		out, err := f.Invite(ctx, testOrigin, actor, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	claim := func(in Invitation, kind string) remoteprotocol.Grant {
+		t.Helper()
+		code, err := remoteprotocol.ParsePairingCode(in.Secret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := remoteprotocol.Enrollment{MachineID: f.request.RemoteID, OfferID: in.ID, Origin: testOrigin, Kind: kind, Name: "device"}
+		copy(e.PublicKey[:], in.ID)
+		out, err := f.ClaimInvite(ctx, e, code, [32]byte{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.Grant
+	}
+	full := func(actor *remoteprotocol.Grant, in InviteRequest) {
+		t.Helper()
+		_, err := f.Invite(ctx, testOrigin, actor, in)
+		var refused *remoteprotocol.Error
+		if !errors.As(err, &refused) || refused.Code != MemberLimit {
+			t.Fatal("the limit did not hold", err)
+		}
+	}
+	person := invite(nil, InviteRequest{Name: "Pat"})
+	other := invite(nil, InviteRequest{Name: "Sam"})
+	g, sam := claim(person, "browser"), claim(other, "browser")
+	robot := InviteRequest{Name: "Robot", Owner: person.Member}
+
+	used := invite(&g, robot)
+	claim(used, "cli")
+	for range AgentsPerMember - 1 {
+		invite(&g, robot)
+	}
+	full(&g, robot)
+	invite(&sam, InviteRequest{Name: "Robot", Owner: other.Member})
+	invite(nil, robot) // the local owner is not limited
+	f.exec("UPDATE invites SET expires_at_ms=0 WHERE used_at_ms IS NULL AND created_by='" + g.ClientID + "'")
+	agents := "SELECT count(*) FROM network_members JOIN members USING(remote_id,member_id) WHERE owner_member_id='" + person.Member + "'"
+	invite(&g, robot)
+	f.check(agents, 3) // the used one, the local owner's and the new one
+
+	for range OpenInvitesPerMember {
+		invite(&g, InviteRequest{Self: true})
+	}
+	full(&g, InviteRequest{Self: true})
+	for range 2 * OpenInvitesPerMember {
+		invite(&g, InviteRequest{Self: true, Rotate: true})
+	}
+	f.check("SELECT count(*) FROM invites WHERE replace_id IS NOT NULL", 1)
+	f.exec("UPDATE invites SET expires_at_ms=0 WHERE used_at_ms IS NULL")
+	invite(&g, InviteRequest{Self: true})
+	f.check("SELECT count(*) FROM invites WHERE used_at_ms IS NULL AND created_by='"+g.ClientID+"'", 1)
 }

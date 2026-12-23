@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"maps"
+	"slices"
 	"unicode"
 	"unicode/utf8"
 )
@@ -20,6 +21,22 @@ var (
 	ErrMetadataValue      = errors.New("invalid metadata value")
 	ErrMetadataChanges    = errors.New("invalid or duplicate metadata changes")
 )
+
+// UserMark is the reserved entry that, with the value "true", marks an identity
+// as the person. Together with user.name it decides who counts as the user.
+const UserMark = "user"
+
+// Every refusal to change who the user is starts and ends with these.
+const (
+	HumanRequired   = "HUMAN_REQUIRED"
+	UserMarkRefused = "Only the user can change which identity is marked as the user, in their own terminal and outside an agent. Nothing changed."
+	UserNameRefused = "Only the user can change their own name, in their own terminal and outside an agent. Nothing changed."
+)
+
+// ChangesUserMark reports whether changes write or remove the user mark.
+func ChangesUserMark(changes []MetadataChange) bool {
+	return slices.ContainsFunc(changes, func(change MetadataChange) bool { return change.Key == UserMark })
+}
 
 type MetadataFilter struct {
 	Key   string

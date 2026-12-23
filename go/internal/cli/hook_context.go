@@ -1114,7 +1114,7 @@ func (app application) unboundStartContext(ctx context.Context, root home.Root, 
 	var current hookCallerObservation
 	if observed != nil {
 		current = *observed
-	} else if app.startingHookOffTmux(ctx, root) {
+	} else if app.hookOffTmux(ctx, root) {
 		// Native observed_hook_pane resolves a built-in member or an
 		// approved external pane through Host::for_verified_caller.
 		var failure *output.Failure
@@ -1169,7 +1169,7 @@ func (app application) discoverClaudeStartupWithoutStore(ctx context.Context, ro
 	}
 	socket, _ := caller.lookup("TMUX")
 	pane, _ := caller.lookup("TMUX_PANE")
-	if socket != "" || pane != "" || app.startingHookOffTmux(ctx, root) {
+	if socket != "" || pane != "" || app.hookOffTmux(ctx, root) {
 		return false
 	}
 	// DiscoverCaller already owns the cap and the probe's process group.

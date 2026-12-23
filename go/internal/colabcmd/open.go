@@ -72,7 +72,7 @@ func checkBlock(ctx context.Context, o *page.Owner, id, block string) error {
 	}
 	blocks, ok := v.Content["blocks"].(object)
 	if !ok {
-		return errors.New("COLAB_NOT_STRUCTURED")
+		return errNotStructured
 	}
 	return linkableBlock(blocks, block)
 }

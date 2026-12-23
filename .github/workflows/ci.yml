@@ -1015,7 +1015,10 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
+          # The exact key is never saved, so the newest entry of the prefix is restored:
+          # today's when Go race has saved one, else the last one.
+          key: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}-newest
+          restore-keys: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
       - name: Format, vet every flavour and build
         run: |
           test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
@@ -1206,22 +1209,42 @@ jobs:
         run: |
           export GOFLAGS="-trimpath -ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$(cat VERSION)"
           env -u TMUX -u TMUX_PANE ORDINARY_TAGS=nativecompat python3 scripts/race-shards.py concurrent "$RUNNER_TEMP/race-nativecompat.json"
+      # A build cache is only as useful as it is new: one saved entry a day keeps the sources
+      # that the shards recompile to the last day's changes.
+      - name: Name today's build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: go-day
+        working-directory: .
+        env:
+          PREFIX: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
+        run: echo "key=$PREFIX-$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - name: Look for today's build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: go-today
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          lookup-only: true
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go-day.outputs.key }}
       # This job compiles with cgo and -race; the test shards use neither. Compile what they need
       # without linking or running it, so the one saved cache serves them too (#7096).
       - name: Compile the test shards' packages into the cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-primary-key != '' && steps.go-cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-today.outcome == 'success' && steps.go-today.outputs.cache-hit != 'true'
         env:
           CGO_ENABLED: '0'
         run: go list -export -deps -test -tags nativecompat ./... > /dev/null
       - name: Save Go modules and build cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-primary-key != '' && steps.go-cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-today.outcome == 'success' && steps.go-today.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+          key: ${{ steps.go-day.outputs.key }}
 
   unit-tests:
     name: Unit tests

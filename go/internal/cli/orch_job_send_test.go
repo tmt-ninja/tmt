@@ -21,6 +21,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -175,8 +176,7 @@ exec "$1/$3" run --save Worker "$1/codex"`
 	worker := parseJobSendObject(t, invoke(0, nil, "identity", "show", "Worker", "--json"))["identity"].(map[string]any)["id"].(string)
 	invoke(0, nil, "identity", "create", "Scheduler", "--json")
 	// Scheduler sends another member's job, so it is the recorded user.
-	invoke(0, nil, "identity", "meta", "set", "user", "true", "--identity", "Scheduler", "--json")
-	invoke(0, nil, "config", "set", "user.name", "Scheduler", "--global", "--json")
+	storagetest.RecordUser(t, root, "Scheduler")
 
 	const message = "  job wake proof 雪  "
 	candidate, err := json.Marshal(map[string]any{

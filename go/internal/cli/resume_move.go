@@ -36,10 +36,19 @@ type moveTarget struct {
 }
 
 func (b bindingCLI) tmuxMoveTarget(claim callerClaim) moveTarget {
+	// A tmux server that TMT has not used yet has no ID, and no probe of it
+	// reads as live. The first probe, which runs before the stop, gives it one.
+	identified := false
 	return moveTarget{socket: claim.pane.Server, pane: claim.pane.PaneID,
 		probe: func(ctx context.Context) (core.ServerEvidence, *core.PaneObservation, error) {
 			if b.host == nil {
 				return core.ServerEvidence{}, nil, errDestinationUnavailable
+			}
+			if !identified {
+				if _, err := b.host.EnsureServerID(ctx, claim.pane.Server); err != nil {
+					return core.ServerEvidence{}, nil, err
+				}
+				identified = true
 			}
 			probe, err := b.host.ProbeBinding(ctx, claim.pane)
 			if err != nil {
@@ -265,10 +274,22 @@ type moveSource struct {
 	evidence core.BindingEvidence
 }
 
+// probeMoveSource observes the old binding on its own host. A probe that
+// answers nothing leaves the ownership unverified, which refuses the move.
+func (b bindingCLI) probeMoveSource(ctx context.Context, old core.Binding) (core.EndpointProbe, error) {
+	if old.Server.Host != "tmux" {
+		return b.probePriorBinding(ctx, b.root, old), nil
+	}
+	if b.host == nil {
+		return core.EndpointProbe{}, errors.New("tmux is unavailable")
+	}
+	return b.host.ProbeBinding(ctx, ports.PaneRef{Server: old.Server.Socket, PaneID: old.PaneID})
+}
+
 // proveMoveSource is native verified_stop::prove: everything a stop could not
 // safely act on is refused, and an agent that already ended is proven too.
 func proveMoveSource(ctx context.Context, bindings bindingCLI, snapshot core.ResumeSnapshot, old core.Binding) (moveSource, *output.Failure) {
-	probe, err := bindings.host.ProbeBinding(ctx, ports.PaneRef{Server: old.Server.Socket, PaneID: old.PaneID})
+	probe, err := bindings.probeMoveSource(ctx, old)
 	if err != nil {
 		return moveSource{}, bindingFailure("RECONCILIATION_FAILED", "Could not observe the old binding's host.", 1)
 	}
@@ -360,7 +381,7 @@ func requestMoveStop(ctx context.Context, bindings bindingCLI, store ports.Store
 			!reflect.DeepEqual(now.Incarnation, target.Incarnation) {
 			return moveRefusal("RUNTIME_CONFLICT", changed)
 		}
-		old, err := bindings.host.ProbeBinding(ctx, ports.PaneRef{Server: source.old.Server.Socket, PaneID: source.old.PaneID})
+		old, err := bindings.probeMoveSource(ctx, source.old)
 		if err != nil {
 			return moveRefusal("RUNTIME_CONFLICT", changed)
 		}

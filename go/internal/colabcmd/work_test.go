@@ -295,18 +295,41 @@ func TestDashboardSuggestsAReadingAtTheReadRevision(t *testing.T) {
 func TestDeleteNeedsConfirmationAndRemovesThePage(t *testing.T) {
 	c, run := testLocalCommand(t)
 	id := run("page", "create", "--title", "Gone", "--no-open")["pageId"].(string)
-	if err := c.local(t.Context(), []string{"delete", id}); err == nil || err.Error() != "COLAB_CONFIRMATION_REQUIRED" {
-		t.Fatal(err)
+	unconfirmed := []string{"delete", id}
+	if err := c.local(t.Context(), unconfirmed); err == nil {
+		t.Fatal("deleted without --yes")
+	} else if code, text := c.refusal(unconfirmed, err); code != "COLAB_CONFIRMATION_REQUIRED" || !strings.Contains(text, "tmt colab delete "+id+" --yes") {
+		t.Fatal(code, text)
+	}
+	// A person at a terminal gets the question instead, and no is an answer.
+	var asked string
+	answer := false
+	c.ask = func(question string) (bool, error) {
+		asked = question
+		return answer, nil
+	}
+	if err := c.local(t.Context(), unconfirmed); err != nil || !strings.Contains(asked, `Delete page "Gone" for good`) {
+		t.Fatal(asked, err)
 	}
 	if got := run("ls", "--deleted")["deleted"].([]any); len(got) != 0 {
 		t.Fatal(got)
 	}
+	second := run("page", "create", "--title", "Second", "--no-open")["pageId"].(string)
+	answer = true
+	if out := run("delete", second); out["pageId"] != second {
+		t.Fatal(out)
+	}
+	if got := run("ls", "--deleted")["deleted"].([]any); len(got) != 1 {
+		t.Fatal(got)
+	}
+	c.ask = nil
 	out := run("delete", id, "--yes")
 	if out["pageId"] != id || out["membershipHead"] == nil || out["storage"] != "pending" {
 		t.Fatal(out)
 	}
 	list := run("ls", "--deleted")
 	rows := list["deleted"].([]any)
+	rows = slices.DeleteFunc(slices.Clone(rows), func(row any) bool { return row.(object)["pageId"] == second })
 	if len(rows) != 1 || len(list["spaceId"].(string)) == 0 || fmt.Sprint(list["membershipHead"]) != fmt.Sprint(out["membershipHead"]) {
 		t.Fatal(list, out)
 	}

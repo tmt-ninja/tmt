@@ -42,7 +42,7 @@ func TestJobActorIsVerifiedNeverAssumed(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv(flavor.EnvHome, root.Dir)
 	var out bytes.Buffer
-	if status := systemApplication().run(t.Context(), []string{"config", "set", "user.name", "Ben", "--global"}, &out, &out); status != 0 {
+	if status := app.run(t.Context(), []string{"config", "set", "user.name", "Ben", "--global"}, &out, &out); status != 0 {
 		t.Fatal(out.String())
 	}
 	if actor, failure := app.jobActor(t.Context(), root, store, &named); failure != nil || !actor.RecordedUser {

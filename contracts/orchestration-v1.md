@@ -617,11 +617,46 @@ names. An unknown member, a wrong type or more than 16 KiB makes the run an erro
 interactive terminal; there is no API operation. It covers the exact job ID,
 message, probe, evaluator, fields and `PATH`, and the stored command of a custom evaluator. Any change to them needs a new approval;
 the title, owner and schedule do not. It does not cover the content of a
-program or file that these name or start. The caller test prevents accidents. It is not a
-boundary against code that already runs as the user. `revoke` removes an approval.
+program or file that these name or start. `revoke` removes an approval.
+
+**Where decisions are kept.** The approvals, the approval switch and the daily limits lie in
+`checks.json` in the user's [private state folder](#background-clock) for this data folder,
+never in the data folder itself. A check runs only when that record names exactly this job with the
+digest of its current definition, or while the record says that approval is off. No row or file in the data folder grants
+a run. Rows of an earlier version are not copied: such a check ends as `unapproved` and says that it needs
+approval again, and the limits start at 0. A record that is damaged or that others can
+write grants nothing, and the next decision replaces it. When the folder itself cannot be used, `approve`, `revoke`, `budget`
+and `approval` change nothing and return `ORCH_APPROVAL_NOT_SAVED`. Use is still counted from the runs in the store.
+
+**Who counts as the user.** `approve`, `revoke`, `budget` with a value and `approval on|off` use one
+test: input, output and errors are an interactive terminal, and neither the environment (`TMT_AGENT`
+or a provider's session variables) nor the processes above the command show an agent. Anything
+unclear is refused with `HUMAN_REQUIRED`. The test prevents accidents. It is not a boundary against
+code that already runs as the user: such code can open a terminal of its own and hide those signs.
+
+**Approval switch.** `tmt orch job approval off` lets every check job of this store run without an
+approval of its own, also a new or changed one, whoever wrote it. Approval is on by default. It is one
+setting for all checks, without an API operation, configuration key or environment variable. `off` first
+says what it means and wants one word typed. It approves nothing:
+
+- A check with a valid approval still runs with the `PATH` of that approval. Another check runs with
+  the `PATH` of the terminal that said `off`; saying it again replaces that `PATH`.
+- Such a run has `withoutApproval:true` in the history. A refused, skipped or missed one does not.
+- After `on`, a check without a valid approval of its own ends as the error `unapproved` until the
+  user approves it. Approvals given earlier or meanwhile stay valid while they match the definition.
+- `approval` without a value changes nothing and may be read by anyone. With `--json` it returns
+  `{schemaVersion, approvalRequired, offSinceMs, unapproved}`; `unapproved` lists the display IDs of
+  the checks without a valid approval. The answer of `on` and `off` and `job ls` name them too.
+
+The daily limits and who may write a job do not change. Adding, removing and choosing an
+evaluator still needs a person: see the [evaluator contract](evaluators-v1.md#commands).
 
 **Daily limits.** `tmt orch job budget --daily-runs N --daily-usd X` sets the limits
-for all checks together. Both are 0 at first, so no evaluator runs. Each run of an
+for all checks together. Both are 0 at first, so no evaluator runs. Each takes the word
+`unlimited` on its own: that limit then refuses nothing, while use is still counted and shown, and
+the budget of each run still holds. A number brings the limit back, and 0 stops evaluators. In JSON
+a lifted limit is the string `"unlimited"`, never a number or null. A check without an evaluator has
+no daily limit. Each run of an
 evaluator counts; a check whose probe settles it does not. A run with a
 `maxBudgetUsd` reserves it first and needs room in both limits. Without room the run
 is the error `daily_cap`. A run with an unknown cost keeps the whole reservation. The
@@ -642,14 +677,15 @@ streak is sent, and one recovery follows if that error was sent. If the message
 cannot be sent, the run is still recorded. Check runs are kept for 30 days, and
 the newest always stays.
 
-In the jobs view, a check row has `kind:"check"`, `approved`, the `evaluator` it names,
+The jobs views have `approvalRequired`, false while approval is off. A check row has
+`kind:"check"`, `approved` (it has a valid approval of its own), the `evaluator` it names,
 and `lateAtMs` while a passed slot has no record. A failed, refused, skipped or missed slot has one; a run by hand takes no slot. An entry of `recentRuns` has `check`
-with `outcome`, `summary`, `errorCode`, `finishedAtMs` and what the `evaluator` used;
+with `outcome`, `summary`, `errorCode`, `finishedAtMs`, `withoutApproval` when true, and what the `evaluator` used;
 reading one job adds `result`, its path, version and sign-in method. A null `costUsd`
 or token count is unknown.
 `lastRun` stays null until a run has sent a message.
 
-## Unified clock and optional user timer
+## Unified clock
 
 `tmt tick [--json]` observes jobs, checks, Digest and workspace capture until the current
 minute ends. `tmt tick run [--json]` keeps that clock in the foreground until
@@ -666,40 +702,103 @@ reconstructs an absent-clock backlog. One admission gate covers jobs, checks, Di
 and capture in each increasing wall minute; same-minute retry and a backwards clock
 do not admit another component pass. Automatic failures remain inspectable by
 operation ID; they never authorize a second uncertain send. Ops forwards its
-cron clock to this owner and retains its independent idle-alert worker. A continuous
-UI reoffers clock ownership on the next minute after a competing owner or a joined
+cron clock to this owner and retains its idle-alert worker beside it. A continuous
+UI in manual mode reoffers clock ownership on the next minute after a competing owner or a joined
 child exit; consecutive failures back off to at most one attempt per five minutes.
 Unconfirmed child cleanup remains fatal and cannot start a replacement.
 
-The optional commands are:
+### Background clock
+
+`tmt` starts one clock by itself when work needs it, and shows it. No launchd or
+systemd unit is involved, and the clock never opens Remote or listens on a port.
 
 ```text
-tmt tick timer preview [--json]
-tmt tick timer status [--json]
-tmt tick timer install [--yes] [--json]
-tmt tick timer remove [--yes] [--json]
+tmt service status [--json]
+tmt service start [--json]
+tmt service stop [--json]
+tmt config set service.mode auto|manual --global
 ```
 
-`timer` alone means preview. Preview creates no files and contacts no manager.
-Install and remove use the existing CLI whole-plan consent; noninteractive or
-JSON mutations require explicit `--yes`. Installation writes only derived user
-LaunchAgents files on macOS, or user systemd service/timer files on Linux. The
-unit invokes finite `tmt tick --json` once per minute with the selected data root,
-HOME, executable and PATH; it does not start a resident worker, enable linger,
-install a system timer or run Ops idle alerts. Managed installations use their
-stable launcher. The systemd timer has no absent-time replay, and stopping it
-also stops its currently active oneshot service.
+**Start.** A session hook, a job write and `service.ensure` (a board that opens) each
+try a start as their last step. It happens only when the mode is `auto`, no stop is in
+force, work is scheduled, the lock is free, the last attempt is over a minute old, the
+binary is a managed installation and the caller is outside a provider sandbox. The
+caller neither waits nor fails. Scheduled work is a job that is not paused, Digest
+delivery, a timer rule, an extension duty, or automatic workspace snapshots
+(`workspace.snapshotEnabled`) with at least one recorded workspace.
+`workspace.snapshotIntervalMs` limits only the refresh by commands. Turning Digest on
+runs one finite tick at once; the next session hook after it starts the clock.
 
-A typed manifest is embedded in each generated unit. Ownership requires bounded,
-regular, user-owned files whose complete bytes match regeneration from that
-manifest. Edited, mixed or unknown files are preserved. An older generated plan
-can be reviewed and removed after an executable or PATH change; changing a plan
-requires explicit removal before installation. Mutations serialize under the
-selected root's timer lock and revalidate before removing files. A manager error
-can follow a partial effect: files remain for inspection and no automatic retry
-or rollback is attempted. Status reports manager registration only after a
-positive manager response; failure to query remains unconfirmed. Removal does
-not claim completion if stopping the user manager cannot be confirmed.
+**Self-test.** A new clock holds the lock, then proves that it can write the store and
+reach the recorded hosts. A clock that fails releases the lock and records the error.
+Until it passes, the state is `starting`.
+
+**Stop.** `tmt service stop` records the stop first, then asks the background clock to
+end after its current call, at most 20 seconds. The stop stays in force across
+upgrades, until `tmt service start`. It leaves a foreground clock alone. Any program
+of the same user can run `tmt service start` or `tmt tick run`, so a stop is a
+convention that agents follow, not a protection against them.
+
+**End.** The clock also ends after ten minutes without scheduled work, when its record
+names another clock, when its program is gone, or when `tmt upgrade` or `tmt uninstall` asks it to. The latter
+two are not a stop: the next use starts the new build.
+
+**Environment.** The clock receives a fixed list of variables, not its caller's
+environment. Every clock takes `tmt-digest` and `tmt-ops` from the folder of its own
+installation's launcher, never from PATH. When one is missing there, its duty is
+skipped: the minute report has `state` `not_installed` with a `reason`.
+
+PATH for approved checks is the one of the terminal where a person last ran
+`tmt service start`; an agent's PATH is never recorded. It is kept in the user's own
+state, `$XDG_STATE_HOME/tmt/clock/`, else `~/.local/state/tmt/clock/`, with one private
+folder (0700, files 0600) for each data folder, and never in a data folder. A path in
+the clock's record of an earlier build is ignored. Without a usable record PATH is the
+installation's folder, the system folders, `/opt/homebrew/bin` and `/usr/local/bin`, and
+`tmt service status` says that `tmt service start` records it. `tmt uninstall --purge`
+deletes this state together with the data.
+
+`board.service`, `service.start`, `service.stop` and `service.ensure` take `{}`.
+`service.duty` takes `{"name":"idle-scan","active":true|false}`. Each answers with:
+
+| Field           | Meaning                                                                    |
+| --------------- | -------------------------------------------------------------------------- |
+| `schemaVersion` | 1                                                                          |
+| `observedAtMs`  | Time of this read                                                          |
+| `mode`          | `auto` or `manual`                                                         |
+| `state`         | One of the states below                                                    |
+| `scheduled`     | Whether work needs a clock                                                 |
+| `holder`        | Null, or `kind`, `pid`, `build`, `startedAtMs` and `heartbeatAtMs`         |
+| `stoppedAtMs`   | When a person stopped it, else null                                        |
+| `lastError`     | Null, or `code`, `message` and `atMs` of the last failed start or run      |
+| `pathRecorded`  | Whether a person's PATH is recorded for this data folder                   |
+| `pathError`     | Only when a record exists and is not used: why                             |
+| `hint`          | Only with `stopped_by_user`: an agent must not start the clock, and tells the person about `tmt service start` |
+
+The first match wins:
+
+| `state`           | When                                                                     |
+| ----------------- | ------------------------------------------------------------------------ |
+| `running`         | A clock holds the lock, passed its self-test and has a fresh heartbeat   |
+| `unconfirmed`     | The lock is held without a fresh, readable heartbeat; nothing is started |
+| `stopped_by_user` | A stop is in force                                                       |
+| `starting`        | A start began under 15 seconds ago and has not reported                  |
+| `failed`          | The last start or run ended with an error, and work is scheduled         |
+| `stopped`         | None of these; normal when nothing is scheduled                          |
+
+`holder.kind` is `background`, `foreground` (a program that a person keeps open) or
+`once` (one `tmt tick`). The stop, the last attempt and error, the clock's token and the
+duties live in one file beside the lock, not in SQLite. A damaged file
+means stopped with an error, never permission to start.
+
+**Idle alerts.** Ops sets the `idle-scan` duty when an idle alert is configured. The
+clock then runs `tmt ops squad cron idle-scan --json` once a minute, but not in its
+first minute or after a gap of more than five minutes.
+
+**Old timers.** Earlier releases could install a launchd or systemd unit that ran
+`tmt tick` each minute. `tmt upgrade` stops and removes an unchanged one and reports
+it. Ownership requires bounded, regular, user-owned files whose complete bytes match
+regeneration from the manifest inside them. An edited, mixed or unknown file, or one
+whose manager does not confirm the stop, is left in place and named.
 
 ## Calendar
 

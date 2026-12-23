@@ -24,7 +24,7 @@ const (
 	maxFailures       = 3
 )
 
-var ErrManualOpen = errors.New("A manual pairing is still open. Finish or cancel it first.")
+var ErrManualOpen = errors.New("No link was made, because tmt remote pair is waiting in a terminal. Finish it there, or press Ctrl-C in it.")
 var errClock = errors.New("System clock is before 1970.")
 var errReceipt = errors.New("Could not encode the receipt.")
 

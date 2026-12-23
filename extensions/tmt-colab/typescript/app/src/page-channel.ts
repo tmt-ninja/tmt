@@ -111,6 +111,29 @@ const ANSWER_MS = 30_000;
 /** A tab offers this to the serve if it can join a page of the page store. */
 export const PAGE_STORE_PROTOCOL = 'colab-page-store-v1';
 
+/** A message that comes in parts, one after the other. */
+export class MessageParts {
+  #parts: { kind: string; list: Uint8Array[]; count: number } | undefined;
+  /** The message, once its last part is here. */
+  add(frame: Record<string, unknown>): unknown {
+    const kind = frame.type as string;
+    const count = frame.count as number;
+    const parts = (this.#parts ??= { kind, list: [], count });
+    requireValue(
+      parts.kind === kind &&
+        Number.isSafeInteger(count) &&
+        count > 0 &&
+        count <= 1024 &&
+        parts.count === count &&
+        frame.index === parts.list.length,
+    );
+    parts.list.push(binary(frame.bytes, 32 * 1024));
+    if (parts.list.length < count) return undefined;
+    this.#parts = undefined;
+    return JSON.parse(decodeText(concat(...parts.list)));
+  }
+}
+
 export class PageChannel implements OrderedTexts {
   /** A writer is one tab. The serve ties the name to this device. */
   #writer = crypto.randomUUID();
@@ -125,7 +148,7 @@ export class PageChannel implements OrderedTexts {
   #queue: Waiting[] = [];
   #line?: PageLine;
   #joining?: PageLine;
-  #parts: { kind: string; list: Uint8Array[]; count: number } | undefined;
+  #parts = new MessageParts();
   #watched?: { id: string; watcher: TextWatcher };
   #holders = 0;
   #closed = false;
@@ -198,7 +221,8 @@ export class PageChannel implements OrderedTexts {
   }
   #offline() {
     clearTimeout(this.#answer);
-    this.#line = this.#joining = this.#parts = this.#earlier = undefined;
+    this.#line = this.#joining = this.#earlier = undefined;
+    this.#parts = new MessageParts();
     for (const { reject } of this.#asked.values()) reject(new Error('Page connection ended'));
     this.#asked.clear();
   }
@@ -253,13 +277,20 @@ export class PageChannel implements OrderedTexts {
     const envelope = ['version', 'type', 'space', 'page', 'epoch'];
     if (frame.type === 'page-refused') {
       exactKeys(frame, [...envelope, 'number', 'code', ...('message' in frame ? ['message'] : [])]);
-      this.#refused(frame);
+      this.deliver(frame.type, frame);
       return;
     }
     exactKeys(frame, [...envelope, 'index', 'count', 'bytes']);
-    const whole = this.#whole(frame);
-    if (!whole) return;
-    if (frame.type === 'page-earlier') {
+    const whole = this.#parts.add(frame);
+    if (whole) this.deliver(frame.type as string, whole);
+  }
+  /** One message, whole. */
+  deliver(type: string, whole: unknown): void {
+    if (type === 'page-refused') {
+      this.#refused(whole as Record<string, unknown>);
+      return;
+    }
+    if (type === 'page-earlier') {
       const answer = whole as Record<string, unknown>;
       const asked = this.#asked.get(answer.number as string);
       requireValue(asked !== undefined);
@@ -267,30 +298,12 @@ export class PageChannel implements OrderedTexts {
       asked.resolve(answer);
       return;
     }
-    if (frame.type === 'page-joined') this.#joined(whole as Record<string, unknown>);
+    if (type === 'page-joined') this.#joined(whole as Record<string, unknown>);
     else {
       this.#take(whole as AppliedChange);
       this.#line?.shown();
     }
     this.#next();
-  }
-
-  #whole(frame: Record<string, unknown>): unknown {
-    const kind = frame.type as string;
-    const count = frame.count as number;
-    const parts = (this.#parts ??= { kind, list: [], count });
-    requireValue(
-      parts.kind === kind &&
-        Number.isSafeInteger(count) &&
-        count > 0 &&
-        count <= 1024 &&
-        parts.count === count &&
-        frame.index === parts.list.length,
-    );
-    parts.list.push(binary(frame.bytes, 32 * 1024));
-    if (parts.list.length < count) return undefined;
-    this.#parts = undefined;
-    return JSON.parse(decodeText(concat(...parts.list)));
   }
 
   /** The page is not in the page store, or no longer: its signed updates show it. */

@@ -95,12 +95,23 @@ func PruneDetachedLogs(root *os.Root, directory string, isLogName func(string) b
 // StartDetached starts one absolute executable with null streams and its own
 // process group. The command owns its lifetime after successful startup.
 func StartDetached(path string, args, env []string) error {
+	return startDetached(path, "", args, env, sys.OwnProcessGroup)
+}
+
+// StartResident is StartDetached in a new session and in the root folder: the
+// command outlives its caller's terminal and holds no folder of the caller.
+func StartResident(path string, args, env []string) error {
+	return startDetached(path, "/", args, env, sys.StartInNewSession)
+}
+
+func startDetached(path, dir string, args, env []string, separate func(*exec.Cmd)) error {
 	if !filepath.IsAbs(path) {
 		return ErrChildNotStarted
 	}
 	cmd := exec.Command(path, args...)
+	cmd.Dir = dir
 	cmd.Env = append([]string{}, env...)
-	sys.OwnProcessGroup(cmd)
+	separate(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

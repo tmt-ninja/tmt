@@ -353,6 +353,9 @@ func (b *BoardSession) Quit() bool { return b.app.quit }
 // Fresh reports a loaded view: the board finished its first load.
 func (b *BoardSession) Fresh() bool { return b.app.view != nil && !b.app.loading }
 
+// RunsClock: this board may run Core's clock itself.
+func (b *BoardSession) RunsClock() bool { return b.app.cron.runsClock() }
+
 func (b *BoardSession) StartJobs() []LaneJob { return b.app.StartJobs() }
 func (b *BoardSession) TakeJobs() []LaneJob  { return b.app.TakeJobs() }
 
@@ -491,7 +494,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			if selected := a.workspace.Selected; selected != nil && !view.home.workspace.Roster.contains(*selected) {
 				a.workspace.Selected = nil
 			}
-			a.pruneMemberPlacement()
+			a.saveLanding()
 			if a.workspace.Selected == nil {
 				rows := a.rows()
 				// The editor can commit before the first roster arrives.
@@ -570,12 +573,24 @@ func (b *BoardSession) WantsReload() bool {
 }
 
 // ReloadDue polls for a replaced launcher or a reload request and, once
-// one is pending, nothing holds it back and no input came for a second,
+// one is pending, nothing holds it back and no input came for a second
+// (or the person asked for it now),
 // keeps the state to carry and reports that the session should end.
 func (b *BoardSession) ReloadDue(now, lastInput time.Time) bool {
 	a := b.app
 	a.reload.poll(now)
-	if !a.reload.pending() || a.reloadBlocked() || now.Sub(lastInput) < a.reload.idle {
+	if !a.reload.pending() {
+		return false
+	}
+	if a.reloadBlocked() {
+		// Something opened after the answer: a new draft asks again.
+		if held := a.held(); held.terminal || held.open {
+			a.reload.now = false
+		}
+		return false
+	}
+	// Another upgrade may be replacing the launcher after a long wait.
+	if !a.reload.now && now.Sub(lastInput) < a.reload.idle || !reloadRunnable(a.reload.launcher.program) {
 		return false
 	}
 	var ratios map[string]uint16

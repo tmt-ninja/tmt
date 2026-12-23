@@ -7,8 +7,13 @@ rechecks current native host and identity evidence before its own effects.
 ## Documents and publication
 
 `ConfigPaths` owns `<global_dir>/workspace/<sha256(socket-bytes)>/`. Each socket
-has one stable, nonblocking `publication.lock`. Capture skips a busy lock rather
-than queuing work. The directory and documents must be owned by the user and
+has one stable, nonblocking `publication.lock`. Capture never waits for a busy lock.
+An event that finds it held leaves the private mark `capture-missed` and tries once
+more; the holder answers the mark with another capture after it lets go, at most five
+in one process. An event's failed capture leaves the mark too. A mark makes the next
+capture due at once, one time: a hook or clock that answers it and fails does not put it
+back, so the ordinary period applies again. The 200 ms capture budget bounds observing the host, not reading
+the settings, the lock or the previous snapshot. The directory and documents must be owned by the user and
 private; symlinks, malformed documents and uncertain ownership are refused.
 
 The existing snapshot codec remains version 1, bounded to 1 MiB and the existing
@@ -95,6 +100,13 @@ operation. Discovery errors and timeouts stay silent and retry at the next
 admitted minute, never within the same minute. The existing command refresh
 setting and binding/launch event triggers retain their own policy.
 
+A pane belongs to a member by the IDs of its marker, never by the name in it: a rename loses no member. When the
+pane cannot prove the member that TMT recorded in it (no readable marker, no process start), the member is saved
+from the record and its identity carries `unverified`: `pane_marker` or `pane_start`. That needs the same server,
+pane ID and pane process, and a marker that no other member of this store owns. The field is optional in version 1:
+a release that does not know it ignores it. A restore offers such a member like any other, and `resume` still
+refuses one that runs.
+
 ## Retention and shrink protection
 
 Retain the union of the last 5 distinct publications, the fullest generation of each
@@ -127,8 +139,17 @@ concurrent recovery choice.
 in reverse publication order, then manual names. Legacy stores without an
 index list latest first. Each JSON entry includes `name`, `generation`, `digest`,
 `capturedAtMs`, `panes`, `agents`, `protected` and `shrink`; manual entries have no
-generation selector. Invalid recognized documents fail rather than appearing
-usable. No list or preview captures, initializes or repairs storage.
+generation selector. `ls` and `save` also compare the members of all hosts that TMT records in a pane, and not as ended, with the
+snapshot a plain restore opens on their host. `unsaved` names each one it does not hold: `name`, `host`, `resumable`
+and `reason` (`not_in_snapshot`, `no_snapshot`, `snapshot_unreadable`, `host_not_saved`). It is absent when nobody is
+missing; `unsavedUnknown` says why the comparison failed. Invalid recognized documents fail rather than appearing
+usable. No list or preview captures, initializes or repairs storage; like every
+command that opens the TMT store, `show` and `restore` first bring an older store to
+the running version, so a restore may be the first command after an upgrade. If the
+store cannot be opened, nothing is restored and the answer says why.
+
+A saved member is found by its identity ID. After a rename it is shown and started
+under its current name.
 
 `show [<name-or-generation>]` and `restore [<name-or-generation>]` acquire one
 bounded document and its digest once. An explicit generation must exist in the
@@ -266,10 +287,12 @@ checksum. This changes only application bytes, never the saved document. Native 
 still come only from this invocation. Existing documents are not migrated.
 
 Preview and restoration keep the existing native incarnation, socket, layout,
-UUID and current-session fences. Restore never overwrites or silently skips a live
-session that has a saved session's name. A session this snapshot's restore made earlier
-(it carries the session option `@tmt.restored`, under any name) is kept whole, so a
-repeat changes nothing. The server's fresh default session (one window, one pane, no
+UUID and current-session fences. Restore never overwrites a live session and never
+opens a second copy of one that is open. A saved session is already open when the live
+server is the one it was saved on and still has that session, when a live session
+carries its restore marker (the saved server and session, the same in every snapshot of
+that server), or when a session some restore finished has its name. It is reported as
+`skip_existing` and its windows are left as they are. The server's fresh default session (one window, one pane, no
 agent or command bound, no marker) takes the saved windows after its own window, which is
 never moved, renumbered, killed or deselected. Any other session in use leaves the saved
 one to be created as `<name>-restored` (then `-restored-2`, …). The report names each
@@ -282,7 +305,18 @@ panes preserve the user's shell; full restore uses ordinary resume or generic
 external dispatch only in invocation-created panes. Missing, renamed, stale or
 sessionless identities need the user. Snapshot names never resurrect another
 UUID or complete an exchange. Partial effects are retained and reported; a
-partial restore cannot accept a smaller protected baseline. A pane is revived when its
+partial restore cannot accept a smaller protected baseline. One failed session does not
+stop the others: only a lost server or the time limit leaves the rest `not_attempted`.
+
+A member whose recorded binding holds a live agent, on any host, is `skipped` and gets no
+new agent pane. In a session that is already open, a member that does not run is started
+in the pane an earlier restore started it in, only while that pane's shell waits at its
+prompt with no child process; otherwise it is `needs_you` with the exact command. After
+the starts, restore reads each member's own binding for at most 30 seconds together:
+`started` means it runs in its pane, `failed` that its command ended, and `unconfirmed`
+that neither was seen in time. A failed start makes the restore partial. When none of the
+saved members exist in this data directory, a full restore opens nothing and returns
+`WORKSPACE_MEMBERS_UNKNOWN`; `--layout-only` still opens the windows. A pane is revived when its
 window is in a session restored whole, even if another session failed; a pane whose
 sessions all failed or were not attempted is skipped naming the session. A placeholder
 shell tmt cannot prove its own is kept with `retainedBootstrap` and `retainedReason` in

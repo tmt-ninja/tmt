@@ -4,6 +4,7 @@ package process
 
 import (
 	"os"
+	"os/exec"
 	"os/signal"
 
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -55,4 +56,14 @@ func (h *ChildSignals) Release() {
 	if h.stopped != nil {
 		<-h.stopped
 	}
+}
+
+// StartAgent starts a launcher's agent. In a built-in terminal the launcher is
+// the only job control, so it gives the agent the foreground until release;
+// elsewhere the person's shell has that part.
+func StartAgent(child *exec.Cmd, terminal *os.File, builtin bool) (release func(), err error) {
+	if !builtin || terminal == nil {
+		return func() {}, child.Start()
+	}
+	return sys.StartInForeground(child, terminal)
 }

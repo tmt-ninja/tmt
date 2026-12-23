@@ -61,7 +61,7 @@ func TestStatusKeepsStaleEvidenceAndRejectsFutureHolder(t *testing.T) {
 	}
 	// Simulate a process exit that releases the kernel lock before the
 	// advisory metadata is cleaned up.
-	if err := errors.Join(lease.lock.Close(), lease.dir.close()); err != nil {
+	if err := errors.Join(lease.lock.Close(), lease.dir.Close()); err != nil {
 		t.Fatal(err)
 	}
 	reader, err := os.Open(filepath.Join(root.Dir, dirName, lockName))

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { ManagementError, type ManagementPort } from '../src/management.js';
 import { operationStatus } from '../src/page-operation-status.js';
 import { runPageOperation, runPageOperations } from '../src/page-operations.js';
+import { text } from '../src/strings.js';
 import type { PageSummary } from '../src/transport.js';
 
 const page = (n: number, title = `Page ${n}`) =>
@@ -176,7 +177,7 @@ describe('what the status line says', () => {
       1,
     );
     expect(refused).toEqual({
-      text: 'Your machine reached a capacity limit. Nothing was changed.',
+      text: text.pageList.operationFailures.CAPACITY,
       failed: true,
     });
   });

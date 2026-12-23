@@ -521,7 +521,7 @@ func (a *boardApp) paintFrameHeader(buffer *tui.Buffer, row tui.Rect, name strin
 			tui.PaintLeft(buffer, hit, tui.Line{Spans: []tui.Span{tui.StyledSpan(back, look.role(clistyle.RoleKeycap)),
 				tui.StyledSpan("  Board", look.role(clistyle.RoleText).Patch(bar))}})
 			a.terminal.addHit(hit, frameHit{kind: hitBack})
-			title := tui.NewRect(row.X, row.Y, satSub16(row.Width, width+1), row.Height)
+			title := a.paintFrameReload(buffer, tui.NewRect(row.X, row.Y, satSub16(row.Width, width+1), row.Height))
 			tui.PaintLeft(buffer, title, tui.StyledLine(fit("▌ "+name+" · Shell", int(title.Width)), look.role(clistyle.RoleText).Patch(bar)))
 		}
 		return
@@ -580,7 +580,7 @@ func (a *boardApp) paintFrameHeader(buffer *tui.Buffer, row tui.Rect, name strin
 	back := a.memberBackLabel()
 	right := back + "  Board "
 	rightWidth := uint16(clistyle.DisplayWidth(right))
-	limit := satSub16(satSub16(row.Right(), rightWidth), 1)
+	limit := satSub16(a.paintFrameReload(buffer, tui.NewRect(row.X, row.Y, satSub16(row.Width, rightWidth), 1)).Right(), 1)
 	x := row.X
 	for _, piece := range pieces {
 		width := uint16(clistyle.DisplayWidth(piece.text))
@@ -597,6 +597,19 @@ func (a *boardApp) paintFrameHeader(buffer *tui.Buffer, row tui.Rect, name strin
 	buffer.SetString(at, row.Y, right, plain)
 	buffer.SetString(at, row.Y, back, look.role(clistyle.RoleKeycap))
 	a.terminal.addHit(tui.NewRect(at, row.Y, rightWidth, 1), frameHit{kind: hitBack})
+}
+
+// paintFrameReload says before the back key that a reload waits until the
+// person leaves the terminal, and returns what is left of the header.
+func (a *boardApp) paintFrameReload(buffer *tui.Buffer, header tui.Rect) tui.Rect {
+	note := reloadWaiting + " · "
+	width := uint16(clistyle.DisplayWidth(note))
+	if a.reloadWaiting() == "" || header.Width < width {
+		return header
+	}
+	header.Width -= width
+	buffer.SetString(header.Right(), header.Y, note, a.look.role(clistyle.RoleMuted).Patch(a.look.role(clistyle.RoleTrack)))
+	return header
 }
 
 // overlayLines owns every cell of area: wide neighbours cut at its edges

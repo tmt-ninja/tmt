@@ -187,7 +187,8 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	if intent.Driver == core.DriverCodex {
 		npmLauncher, inspectionErr = codex.InspectNpmLauncher(command)
 	}
-	// Keep the child in the invoking shell's foreground process group. The
+	// Except in a built-in terminal (process.StartAgent), keep the child in
+	// the invoking shell's foreground process group. The
 	// terminal delivers Ctrl-C to the group, and the CLI waits for the child
 	// to provide the command's exit status. Ctrl-Z and fg keep shell control.
 	interrupts := make(chan os.Signal, 1)
@@ -206,10 +207,12 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	child := exec.Command(command.Path, command.Args...)
 	child.Dir, child.Env = command.Dir, command.Env
 	child.Stdin, child.Stdout, child.Stderr = app.stdin, stdout, stderr
-	if err := child.Start(); err != nil {
+	releaseTerminal, err := process.StartAgent(child, app.stdin, builtin)
+	if err != nil {
 		app.retireFailedAutoLaunch(ctx, plan, stderr)
 		return refuse(bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1))
 	}
+	defer releaseTerminal()
 	held.Forward(child.Process)
 	processSpawned = true
 	app.recordLaunchPreset(ctx, store, *entry.binding, intent.Owner, plan, stderr)
@@ -883,18 +886,20 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 	if err := ctx.Err(); err != nil {
 		return refuse(bindingFailure("INTERRUPTED", "Interrupted before launching the agent.", 1))
 	}
+	builtin := entry.binding.Server.Host == "pty"
 	held := process.HoldChildSignals()
 	defer held.Release()
 	child := exec.Command(plan.command.Path, plan.command.Args...)
 	child.Dir, child.Env = plan.command.Dir, plan.command.Env
 	child.Stdin, child.Stdout, child.Stderr = app.stdin, stdout, stderr
-	if err := child.Start(); err != nil {
+	releaseTerminal, err := process.StartAgent(child, app.stdin, builtin)
+	if err != nil {
 		app.retireFailedAutoLaunch(ctx, plan, stderr)
 		return refuse(bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1))
 	}
+	defer releaseTerminal()
 	held.Forward(child.Process)
 	app.recordLaunchPreset(ctx, store, *entry.binding, owner, plan, stderr)
-	builtin := entry.binding.Server.Host == "pty"
 	// Native run.rs startup_live: a built-in launch first gives the owned
 	// child one second (child.startup_exit) to exit during startup. An exit
 	// there is reaped (wait_timeout), so observe_runtime finds no owned

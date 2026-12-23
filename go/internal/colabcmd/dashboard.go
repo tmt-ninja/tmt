@@ -2,7 +2,6 @@ package colabcmd
 
 import (
 	"context"
-	"errors"
 )
 
 // Dashboard actions: each applies one closed JSON body to the exact
@@ -22,14 +21,14 @@ func (c *command) dashboardAction(ctx context.Context, verb, id string, args []s
 	flags := map[string]string{}
 	for len(args) >= 2 && (args[0] == "--expected-revision" || args[0] == "--file") {
 		if _, dup := flags[args[0]]; dup {
-			return errors.New("invalid Colab command")
+			return errUsage
 		}
 		flags[args[0]], args = args[1], args[2:]
 	}
 	revision := flags["--expected-revision"]
 	_, file := flags["--file"]
 	if len(args) != 0 || revision == "" || file == (action == "summary.clear") {
-		return errors.New("invalid Colab command")
+		return errUsage
 	}
 	body := object{}
 	if file {
@@ -39,7 +38,7 @@ func (c *command) dashboardAction(ctx context.Context, verb, id string, args []s
 		}
 		value, err := decodeInput(raw)
 		if body, _ = value.(object); err != nil || body == nil {
-			return errors.New("invalid Colab command")
+			return errUsage
 		}
 	}
 	return c.structured(ctx, id, revision, "shell", action, body, object{})

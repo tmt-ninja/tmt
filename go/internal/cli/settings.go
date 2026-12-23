@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/config"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
@@ -98,11 +99,12 @@ var settingFields = []settingField{
 	{"pollInterval", "defaults.pollInterval", float64(1), "a finite positive number", numberSetting(func(v float64) bool { return v > 0 && !math.IsInf(v, 0) }), false, false},
 	{"captureLines", "defaults.captureLines", uint64(100), "an integer from 0 through 2147483647", integerSetting(0, core.MaxCaptureLines), false, false},
 	{"exchange.retentionDays", "exchange.retentionDays", uint64(core.DefaultRetentionDays), "an integer from 1 through 3650", integerSetting(1, core.MaxRetentionDays), false, true},
+	{"service.mode", "service.mode", tick.ServiceAuto, "'auto' or 'manual'", oneOfSetting(tick.ServiceAuto, tick.ServiceManual), false, true},
 	{"ui.paneBadge", "ui.paneBadge", "on", "'on' or 'off'", oneOfSetting("on", "off"), false, true},
 	{"user.name", "user.name", "", "a name of 1 to 64 characters that is not a pane target", usernameSetting, false, true},
 }
 
-const editableSettings = "preambleMode, ui.paneBadge, user.name, preambleEvery, pasteEnterDelayMs, exchange.retentionDays, notifications.replyBatchWindowMs, notifications.typingQuietMs, experimental.channel, notes.compactionReminder, workspace.snapshotEnabled, workspace.snapshotIntervalMs"
+const editableSettings = "preambleMode, ui.paneBadge, user.name, preambleEvery, pasteEnterDelayMs, exchange.retentionDays, notifications.replyBatchWindowMs, notifications.typingQuietMs, experimental.channel, notes.compactionReminder, workspace.snapshotEnabled, workspace.snapshotIntervalMs, service.mode"
 
 func editableSetting(key string) (settingField, error) {
 	for _, field := range settingFields {
@@ -135,6 +137,8 @@ func (s settingField) fromArgument(text string) (any, error) {
 			expectation = "Valid values: always, disabled"
 		case "ui.paneBadge":
 			expectation = "Valid values: on, off"
+		case "service.mode":
+			expectation = "Valid values: auto, manual"
 		default:
 			expectation = "Must be 1 to 64 characters, without control characters, and not a pane target."
 		}

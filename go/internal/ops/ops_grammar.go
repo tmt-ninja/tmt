@@ -286,6 +286,8 @@ func cronGrammar() *Command {
 		command(specCronRun),
 		command(specCronTick),
 		command(specCronClock),
+		// Core's clock calls this one; people use the board or `cron run`.
+		&Command{Spec: specCronIdleScan, Hidden: true},
 	)
 }
 

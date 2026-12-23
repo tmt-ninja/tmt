@@ -145,14 +145,18 @@ func TestCheckLimitsCountEveryRunAndKnownMoney(t *testing.T) {
 		want   string
 	}{
 		"nothing set":                 {CheckLimits{}, nil, "runs"},
-		"money without runs":          {CheckLimits{DailyMicroUSD: 100}, budget(1), "runs"},
-		"runs without money":          {CheckLimits{DailyRuns: 5}, budget(1), "cost"},
-		"no reported cost":            {CheckLimits{DailyRuns: 5}, nil, ""},
-		"last run":                    {CheckLimits{DailyRuns: 5, Runs: 4, DailyMicroUSD: 100, SpentMicroUSD: 90}, budget(10), ""},
-		"runs used":                   {CheckLimits{DailyRuns: 5, Runs: 5, DailyMicroUSD: 100}, budget(10), "runs"},
-		"money used":                  {CheckLimits{DailyRuns: 5, DailyMicroUSD: 100, SpentMicroUSD: 91}, budget(10), "cost"},
-		"spent more than the limit":   {CheckLimits{DailyRuns: 5, DailyMicroUSD: 100, SpentMicroUSD: 101}, budget(1), "cost"},
-		"spent money and no cost now": {CheckLimits{DailyRuns: 5, DailyMicroUSD: 100, SpentMicroUSD: 101}, nil, ""},
+		"money without runs":          {CheckLimits{DailyMicroUSD: DailyLimit{Max: 100}}, budget(1), "runs"},
+		"runs without money":          {CheckLimits{DailyRuns: DailyLimit{Max: 5}}, budget(1), "cost"},
+		"no reported cost":            {CheckLimits{DailyRuns: DailyLimit{Max: 5}}, nil, ""},
+		"last run":                    {CheckLimits{DailyRuns: DailyLimit{Max: 5}, Runs: 4, DailyMicroUSD: DailyLimit{Max: 100}, SpentMicroUSD: 90}, budget(10), ""},
+		"runs used":                   {CheckLimits{DailyRuns: DailyLimit{Max: 5}, Runs: 5, DailyMicroUSD: DailyLimit{Max: 100}}, budget(10), "runs"},
+		"money used":                  {CheckLimits{DailyRuns: DailyLimit{Max: 5}, DailyMicroUSD: DailyLimit{Max: 100}, SpentMicroUSD: 91}, budget(10), "cost"},
+		"spent more than the limit":   {CheckLimits{DailyRuns: DailyLimit{Max: 5}, DailyMicroUSD: DailyLimit{Max: 100}, SpentMicroUSD: 101}, budget(1), "cost"},
+		"runs unlimited":              {CheckLimits{DailyRuns: DailyLimit{Unlimited: true}, Runs: 1 << 40, DailyMicroUSD: DailyLimit{Max: 1}}, budget(1), ""},
+		"unlimited runs, no money":    {CheckLimits{DailyRuns: DailyLimit{Unlimited: true}}, budget(1), "cost"},
+		"unlimited money, no runs":    {CheckLimits{DailyMicroUSD: DailyLimit{Unlimited: true}}, budget(1), "runs"},
+		"money unlimited":             {CheckLimits{DailyRuns: DailyLimit{Max: 5}, DailyMicroUSD: DailyLimit{Unlimited: true}, SpentMicroUSD: 1 << 40}, budget(1), ""},
+		"spent money and no cost now": {CheckLimits{DailyRuns: DailyLimit{Max: 5}, DailyMicroUSD: DailyLimit{Max: 100}, SpentMicroUSD: 101}, nil, ""},
 	} {
 		if got := tc.limits.Refuses(tc.budget); (got == "") != (tc.want == "") || !strings.Contains(got, tc.want) {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)

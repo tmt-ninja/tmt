@@ -286,8 +286,9 @@ The snapshot carries session state, never durable preferences.
   and nesting. Actions → Move to squad keeps the guarded membership operation.
   Ops stores placement by squad UUID (or Common pool) and member UUID in its
   versioned `member-placement.json` under the Ops state root. The base roster
-  supplies authority, deleting a confirmed missing parent promotes its children,
-  and a partial read leaves saved placement intact. The action lane writes the
+  supplies authority. No read deletes a saved place: a member whose parent is not
+  shown appears under its nearest visible ancestor until the parent is back, and only
+  an explicit leave or move removes that member's place. The action lane writes the
   document and the tree paints the saved order or the lift's draft.
   Footer fitting follows `view::footer::hints` below.
   Opaque modals hide the base hints;

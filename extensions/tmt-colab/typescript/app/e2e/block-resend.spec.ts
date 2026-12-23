@@ -81,6 +81,16 @@ test('a refusal the serve gives every time says why, is not sent again and offer
   await expect(host.locator('[data-block-id="p"]')).toHaveCount(1);
 });
 
+test('a refusal without a reason tells the person what to do (#8835)', async ({ page }) => {
+  await mountFixture(page);
+  await page.evaluate(() => window.refuseBatch('invalid', 1));
+  await deleteParagraph(page);
+  const notice = page.getByRole('status').filter({ hasText: 'not saved' });
+  await expect(notice).toContainText('Your last change was not saved: The page did not accept it.');
+  await expect(notice).toContainText('Reload the page and make the change again.');
+  await expect(notice).not.toContainText('Invalid page source');
+});
+
 test('a refusal the next send can get past offers Retry, and Retry sends the batch again', async ({
   page,
 }) => {

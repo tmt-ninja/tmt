@@ -242,27 +242,37 @@ func TestAReadThatNeverSettlesIsUnavailable(t *testing.T) {
 	s := scriptedTab(t)
 	m, _ := s.minted()
 	busy := func(int32) error { return errBusy }
+	free := func(int32) error { return nil }
+	// The read's time ends at the session check numbered end, after whole
+	// attempts that could not settle. It ends there and not on a clock, which on
+	// a slow host runs out between two steps of an exchange with the extension.
 	for name, tc := range map[string]struct {
 		check   func(int32) error
 		confirm func(int) int
+		end     int32
 	}{
-		"session":   {busy, yes},
-		"extension": {func(int32) error { return nil }, func(int) int { return 503 }},
-		"silence":   {func(int32) error { return nil }, func(int) int { return 0 }},
+		"session":   {busy, yes, 2},
+		"extension": {free, func(int) int { return 503 }, 2},
+		"silence":   {free, func(int) int { return 0 }, 2},
 		"lease": {func(n int32) error {
 			if n%3 == 0 {
 				return errBusy
 			}
 			return nil
-		}, yes},
+		}, yes, 6},
 	} {
-		s.script(tc.check)
-		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		t.Log(name)
+		ctx, cancel := context.WithCancel(t.Context())
+		s.script(func(n int32) error {
+			if n == tc.end {
+				cancel()
+			}
+			return tc.check(n)
+		})
 		r, err := s.get(ctx, m, m.Proof.String(), tc.confirm)
 		cancel()
-		if err != nil || s.checks.Load() < 2 {
-			t.Fatal(name, err, s.checks.Load())
-		}
+		check(t, err)
+		want(t, s.checks.Load(), tc.end)
 		unsent(t, r, 503)
 	}
 

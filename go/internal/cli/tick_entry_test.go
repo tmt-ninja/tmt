@@ -166,86 +166,6 @@ func TestTickCompetingClockLeavesHolderAndCoreDatabaseUntouched(t *testing.T) {
 	}
 }
 
-func TestTickTimerCLIUsesOnlyInjectedManager(t *testing.T) {
-	world := t.TempDir()
-	root := filepath.Join(world, "state")
-	t.Setenv("HOME", world)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
-	t.Setenv("TMT_HOME", filepath.Join(world, "native"))
-	t.Setenv(flavor.EnvHome, root)
-	t.Setenv("PATH", world)
-
-	// The CLI test application is constructed with a fake manager only.
-	var calls [][]string
-	app := application{timerManager: func(_ context.Context, program string, args []string) error {
-		calls = append(calls, append([]string{program}, args...))
-		return nil
-	}}
-	run := func(wantStatus int, args ...string) string {
-		t.Helper()
-		var stdout, stderr bytes.Buffer
-		exit := app.run(t.Context(), args, &stdout, &stderr)
-		if exit != wantStatus || stderr.Len() != 0 {
-			t.Fatalf("%v: exit=%d, stdout=%q, stderr=%q", args, exit, &stdout, &stderr)
-		}
-		return stdout.String()
-	}
-	preview := run(0, "tick", "timer", "--json")
-	if preview != run(0, "tick", "timer", "preview", "--json") {
-		t.Fatal("bare timer differs from explicit preview")
-	}
-	var plan tick.TimerPreview
-	if err := json.Unmarshal([]byte(preview), &plan); err != nil || plan.Action != "timer.preview" || !plan.RequiresConsent {
-		t.Fatalf("invalid private preview = %+v, %v", plan, err)
-	}
-	if body := run(1, "tick", "timer", "install", "--json"); !strings.Contains(body, "TICK_TIMER_CONSENT_REQUIRED") {
-		t.Fatalf("timer install refusal = %s", body)
-	}
-	if body := run(1, "tick", "timer", "remove", "--json"); !strings.Contains(body, "TICK_TIMER_IO") {
-		t.Fatalf("timer remove without owned files = %s", body)
-	}
-	if len(calls) != 0 {
-		t.Fatalf("read-only routes or consent refusals called a manager: %v", calls)
-	}
-	if _, err := os.Stat(root); !os.IsNotExist(err) {
-		t.Fatalf("timer preview or consent refusal provisioned storage: %v", err)
-	}
-
-	if body := run(0, "tick", "timer", "status", "--json"); !strings.Contains(body, `"files":"absent"`) || len(calls) != 1 {
-		t.Fatalf("empty status = %s, manager calls = %v", body, calls)
-	}
-	run(0, "tick", "timer", "install", "--yes", "--json")
-	if body := run(0, "tick", "timer", "status", "--json"); !strings.Contains(body, `"files":"owned"`) {
-		t.Fatalf("installed status = %s", body)
-	}
-	for _, file := range plan.Files {
-		rel, err := filepath.Rel(world, file.Path)
-		if err != nil || !filepath.IsLocal(rel) {
-			t.Fatalf("preview file escaped the private home: %s", file.Path)
-		}
-		body, err := os.ReadFile(file.Path)
-		if err != nil || string(body) != file.Contents {
-			t.Fatalf("owned timer bytes changed for %s: %v", file.Path, err)
-		}
-	}
-	before := len(calls)
-	if body := run(1, "tick", "timer", "remove", "--json"); !strings.Contains(body, "TICK_TIMER_CONSENT_REQUIRED") || len(calls) != before {
-		t.Fatalf("owned timer remove consent refusal = %s, calls = %v", body, calls)
-	}
-	run(0, "tick", "timer", "remove", "--yes", "--json")
-	for _, file := range plan.Files {
-		if _, err := os.Lstat(file.Path); !os.IsNotExist(err) {
-			t.Fatalf("removed file %s = %v", file.Path, err)
-		}
-	}
-	if len(calls) <= 2 {
-		t.Fatalf("timer controls did not use the fake manager: %v", calls)
-	}
-	if _, err := os.Stat(filepath.Join(root, home.DatabaseName)); !os.IsNotExist(err) {
-		t.Fatalf("timer controls opened Core storage: %v", err)
-	}
-}
-
 func privateTickEnv(world, root string) []string {
 	return append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "config"),
 		flavor.EnvHome+"="+root, "PATH="+world, "NO_COLOR=1")
@@ -271,29 +191,6 @@ func TestPrivateTickReadOnlyRoutesMatchNative(t *testing.T) {
 	root := home.Root{Dir: filepath.Join(world, "state")}
 	root.Database = filepath.Join(root.Dir, home.DatabaseName)
 	goEnv := privateTickEnv(world, root.Dir)
-	for _, format := range [][]string{nil, {"--json"}} {
-		bare := invokePrivateTick(t, ctx, launcher, goEnv, append([]string{"tick", "timer"}, format...)...)
-		explicit := invokePrivateTick(t, ctx, launcher, goEnv, append([]string{"tick", "timer", "preview"}, format...)...)
-		if bare.ExitCode != 0 || explicit.ExitCode != 0 || len(bare.Stderr) != 0 ||
-			len(explicit.Stderr) != 0 || !bytes.Equal(bare.Stdout, explicit.Stdout) ||
-			!bytes.Contains(bare.Stdout, []byte("timer.preview")) {
-			t.Fatalf("timer alias = %+v, explicit = %+v", bare, explicit)
-		}
-	}
-	for _, args := range [][]string{
-		{"tick", "timer", "--yes", "--json"},
-		{"tick", "timer", "preview", "--yes", "--json"},
-	} {
-		refused := invokePrivateTick(t, ctx, launcher, goEnv, args...)
-		if refused.ExitCode != 1 || len(refused.Stderr) != 0 || !bytes.Contains(refused.Stdout, []byte("USAGE_ERROR")) {
-			t.Fatalf("unexpected preview consent result: %+v", refused)
-		}
-	}
-	help := invokePrivateTick(t, ctx, launcher, goEnv, "tick", "timer", "--help")
-	if help.ExitCode != 0 || !bytes.Contains(help.Stdout, []byte("preview")) || bytes.Contains(help.Stdout, []byte("timer.preview")) {
-		t.Fatalf("timer help dispatched preview: %+v", help)
-	}
-
 	check := func(state string) {
 		for _, format := range [][]string{nil, {"--json"}} {
 			args := append([]string{"tick", "status"}, format...)

@@ -16,9 +16,20 @@ remain unknown after a failed read. Clicking a complete count freezes its room
 and owner UUIDs; the list filters to that exact scope. Its title names the scope
 even when empty; a removed room is not treated as all rooms. A selected member
 prefills its owner when creating a job. Common pool does not invent a room; choose a real squad for a new job. Read failures
-retain prior jobs and their reason. `no clock` means due slots are not sent;
-`clock: checking…` is the first read. A running clock shows its holder's
-`session:window` when available, otherwise its pane ID.
+retain prior jobs and their reason.
+
+The list's last line names the clock: `clock: pid 812 · 2h ago` for a running one, or its
+state. `c` opens the details: state, process, last beat, last error and mode, with one
+action. Start runs it at once. Stop asks once and names what ends: jobs, idle alerts,
+Digest, workspace snapshots and checks. A stop holds until somebody starts the clock
+again, and an agent does not start a clock that a person stopped. The header names the
+clock only when it needs attention; a click on it opens the same details:
+
+- `○ clock stopped`: a person stopped it.
+- `✕ clock failed`: the last start or run ended with an error; the details have it.
+- `◆ clock unconfirmed`: it holds its lock but did not report lately.
+- `⠹ clock starting`: a start began and has not reported.
+- `◆ no clock`: work is scheduled and nothing runs it.
 
 The focused list owns Enter (open the job's squad), `n` new, `e` expand/collapse, `E` edit, `p`
 pause/resume, `x` send now, `o` reassign and `d` delete after confirmation. The delete
@@ -78,11 +89,15 @@ change, the lead; reassignment notifies
 old/new owners, and the actor's own notice is suppressed. A committed change can
 report notification warnings. Owner retirement pauses the job as no owner and
 notifies the lead; each management invocation handles at most 16 pending hooks.
-An open board offers an owned foreground Core clock independently of refresh.
+Core's clock runs in the background (`tmt service status`). A board that opens asks Core
+to start it when work needs it, and closing the board does not stop it. With
+`service.mode manual` an open board runs the clock itself until it closes, unless a
+background clock runs or a person stopped it; so does a board with an older `tmt` that
+has no background clock.
 Outside a board, `tmt ops sq cron run` forwards to `tmt tick run` in the current pane;
 `clock` reads the shared holder's pane, PID and start age. Core's kernel lock keeps one
-owner until shutdown. Close the owning board or stop its `run` with Ctrl-C to release it.
-A competing board keeps its idle-alert worker and reoffers clock ownership on the
+owner until shutdown. Stop a `run` with Ctrl-C to release it.
+A competing board in manual mode keeps its idle-alert worker and reoffers clock ownership on the
 next minute after a refusal or joined child exit. Repeated failures back off to at
 most one attempt per five minutes; unconfirmed cleanup stops the worker.
 Startup and restart begin at now; a running clock admits slots since its previous
@@ -90,8 +105,8 @@ observation, capped at five minutes. `tick` forwards to one finite `tmt tick` mi
 observing sub-minute slots until the minute ends, with a 60-second initial window.
 Absent-clock history and clock rollback are never replayed. Scheduled messages are
 anonymous Automation requests; the same room/job/slot operation is accepted once.
-Core also composes Digest and workspace capture. Ops keeps the
-[idle-alert scan](idle-alerts.md) in its independent worker.
+Core also composes Digest, workspace capture and the
+[idle-alert scan](idle-alerts.md).
 
 `tmt ops sq cron send product c1` sends once now using the user or explicit
 user/lead actor. It can send a paused job with a current owner and changes no
@@ -118,7 +133,14 @@ tmt orch job show j30
 An agent can prepare the definition. Only the user can approve it, with `approve` in
 their own terminal; each change to the script, instruction, evaluator or limits needs a new
 approval. The user also sets the daily limits with
-`tmt orch job budget --daily-runs N --daily-usd X`. Both are 0 at first, so no evaluator runs.
+`tmt orch job budget --daily-runs N --daily-usd X`. Both are 0 at first, so no evaluator runs;
+`unlimited` lifts one of them. A script alone has no daily limit.
+
+The user can let every check run without an approval: `tmt orch job approval off`. A check
+that an agent adds or changes then runs on its schedule with the user's rights, and nobody is
+asked. `tmt orch job approval` and `tmt orch job ls` show the setting and the checks without an
+approval. After `approval on` these stop until the user approves them. Never ask the user to
+switch it off only to skip one approval.
 
 - Put the whole script in the job. A script that only calls another file defeats the approval.
 - Print one line that is `ok`, or starts with `ok `, and exit 0 when all is well. No output is an error, not ok.
@@ -132,3 +154,107 @@ The owner gets every alert, the first error and one message when the check works
 If a process could not be stopped, TMT pauses the job; make sure that the process is gone
 before `tmt orch job resume`. The [Core contract](https://github.com/tmt-ninja/tmt/blob/main/contracts/orchestration-v1.md#check-jobs)
 has the definition and all rules.
+
+### Example: finished CI of a squad's pull requests
+
+This script-only check tells a squad's lead once for each head commit that its CI failed or is
+all green. It needs GitHub Actions and a signed-in `gh`. Save it as `ci-watch.sh`:
+
+```sh
+#!/bin/sh
+# ci-watch.sh OWNER/REPO BRANCH-PREFIX STATE-FILE
+set -eu
+repo=$1 prefix=$2 state=$3
+most=12 # unreported pull requests in one run, to stay within the time and API limits
+tab=$(printf '\t')
+nl='
+'
+fail() {
+  echo "ci-watch: $*" >&2
+  exit 1
+}
+read_api() { gh api --paginate "repos/$repo/$1" --jq "$2" || fail "could not read $1"; }
+# Rows are: key, number, status, conclusion, name. Keeps the newest row of each key.
+newest() { sort -t "$tab" -k1,1 -k2,2nr | awk -F '\t' 'NF && !seen[$1]++'; }
+verdict() {
+  awk -F '\t' '
+    $3 != "completed" { waiting = 1 }
+    $4 == "success" { passed = 1 }
+    $4 !~ /^(success|neutral|skipped)$/ { if (failed++ < 3) names = names (names == "" ? "" : ", ") $5 }
+    END {
+      if (waiting || !(failed || passed)) print "waiting"
+      else if (failed) print "failed: " names (failed > 3 ? " and " failed - 3 " more" : "")
+      else print "all green"
+    }'
+}
+
+pulls=$(read_api 'pulls?state=open&per_page=100' \
+  '.[] | select(.draft | not) | [.number, .head.sha, .head.ref] | @tsv')
+reported=
+[ ! -e "$state" ] || reported=$(cat "$state")
+kept= found= unreported=0
+while IFS=$tab read -r pr head branch; do
+  case $branch in "$prefix"*) ;; *) continue ;; esac
+  if printf '%s\n' "$reported" | grep -Fxq "$pr $head"; then
+    kept=$kept$pr' '$head$nl
+    continue
+  fi
+  unreported=$((unreported + 1))
+  [ "$unreported" -le "$most" ] || fail "more than $most unreported pull requests; use a longer prefix"
+  rows=$(read_api "actions/runs?head_sha=$head&per_page=100" \
+    '.workflow_runs[] | ["run \(.workflow_id) \(.event)", .id, .status, (.conclusion // ""), .name[0:60]] | @tsv')
+  # Most heads still run: one call is enough to know it.
+  [ "$(printf '%s\n' "$rows" | newest | verdict)" != waiting ] || continue
+  checks=$(read_api "commits/$head/check-runs?per_page=100" \
+    '.check_runs[] | select(.app.slug != "github-actions")
+      | ["check \(.app.slug) \(.name)", .id, .status, (.conclusion // ""), .name[0:60]] | @tsv')
+  statuses=$(read_api "commits/$head/status?per_page=100" \
+    '.statuses[] | ["status \(.context)", .id, (if .state == "pending" then "pending" else "completed" end),
+      .state, .context[0:60]] | @tsv')
+  result=$(printf '%s\n' "$rows" "$checks" "$statuses" | newest | verdict)
+  [ "$result" != waiting ] || continue
+  kept=$kept$pr' '$head$nl
+  found=$found"#$pr $branch $(printf '%.12s' "$head"): $result"$nl
+done <<EOF
+$pulls
+EOF
+
+mkdir -p "$(dirname "$state")"
+{ printf '%s' "$kept" >"$state.new" && mv "$state.new" "$state"; } || fail "could not write $state"
+if [ -n "$found" ]; then
+  printf '%s' "$found"
+  exit 10
+fi
+echo 'ok nothing new'
+```
+
+The definition is `ci-watch.json`. Set the owner, the path of the script, the repository, the start of
+the squad's branch names and an absolute path for the state. Each job needs a state file of its own.
+
+```json
+{
+  "kind": "check",
+  "ownerIdentityId": "<UUID of the squad's lead>",
+  "title": "CI of the squad's pull requests",
+  "message": "Report each pull request head whose CI has finished.",
+  "priority": "low",
+  "schedule": { "kind": "every", "zone": "UTC", "seconds": 300, "anchorMs": 0 },
+  "check": {
+    "probe": {
+      "lang": "sh",
+      "file": "/Users/me/ci-watch.sh",
+      "args": ["OWNER/REPO", "squad-", "/Users/me/.local/state/tmt/ci-watch-squad.txt"],
+      "timeoutMs": 50000
+    }
+  }
+}
+```
+
+- One run makes one REST call for the list, one for each head that still runs and three for a head
+  that has finished. A reported head costs nothing more. At this interval 12 heads that still run
+  need about 160 calls an hour, of the 5,000 that GitHub allows for one user.
+- A head is reported when all of its CI has ended. The state is written before the report, so a rerun
+  on the same head is not reported again. To hear about a head again, remove its line from the state file.
+- Drafts are left out. When GitHub cannot be read, the run is an error, and nothing is marked as reported.
+- Do not use it to wait for one pull request: it wakes the lead, not the author, and up to one interval
+  late. That member keeps a one-time wait that ends by itself, as `scripts/ci-wake.sh` in the TMT repository.

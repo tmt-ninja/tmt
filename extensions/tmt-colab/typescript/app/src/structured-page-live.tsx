@@ -94,6 +94,7 @@ export function LiveStructuredPage({
   onDrawn,
   removedOpen = false,
   onCloseRemoved,
+  guest = false,
 }: {
   pageId?: string;
   blockDrafts?: BlockDraftStore;
@@ -144,6 +145,8 @@ export function LiveStructuredPage({
   /** The page menu opened its deleted blocks (#8101). */
   removedOpen?: boolean;
   onCloseRemoved?(): void;
+  /** This person edits the page as a guest (#8764). */
+  guest?: boolean;
 }) {
   const hash = useRouterState({ select: (state) => state.location.hash });
   // A link from another page names its block as the route's anchor (#6749); one on this page, as
@@ -379,6 +382,7 @@ export function LiveStructuredPage({
     onCopyBlockLink,
     binding?.texts,
     !!earlier,
+    guest,
   );
   settled.current = settle;
   useBlocker({
@@ -609,6 +613,7 @@ export function LiveStructuredPage({
       onPickMention={pickMention}
       onHoverMention={hoverMention}
       readonly={!editable}
+      guest={guest}
     />
   );
   return (

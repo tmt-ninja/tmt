@@ -131,13 +131,17 @@ func TestArchiveAndRetryAcrossServe(t *testing.T) {
 		t.Fatal(got)
 	}
 	for _, bad := range [][]string{
-		{"archive", id}, {"page", "title", id, "Forbidden"}, {"share", "mode", id, "link", "--yes"}, {"share", "history", id, "current"},
+		{"page", "title", id, "Forbidden"}, {"share", "mode", id, "link", "--yes"}, {"share", "history", id, "current"},
 		{"unarchive", id, "--operation-id", op, "--expected-revision", rev},
 		{"unarchive", id, "--operation-id", newID(), "--expected-revision", rev},
 	} {
 		if err := c.local(t.Context(), bad); err == nil {
 			t.Fatalf("accepted %v", bad)
 		}
+	}
+	// Archiving once more has nothing to do, as restoring has (#8835).
+	if again := run("archive", id); again["changed"] != false {
+		t.Fatal(again)
 	}
 	verify(true, first)
 	restored := run("unarchive", id)

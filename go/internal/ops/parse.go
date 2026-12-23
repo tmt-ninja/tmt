@@ -630,6 +630,9 @@ func (p *parser) usageError(message string, _ []string, usage string) *ClapError
 func (c *Command) allSubcommandNames() []string {
 	var names []string
 	for _, s := range c.Subs {
+		if s.Hidden {
+			continue
+		}
 		names = append(names, s.Spec.Name)
 		names = append(names, s.Aliases...)
 	}

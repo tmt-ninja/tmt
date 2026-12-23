@@ -72,7 +72,8 @@ async function startDoor(): Promise<void> {
     ],
     { env },
   );
-  expect(await ready(door)).toMatchObject({ binding: 'network-https' });
+  const { networkAddress } = await ready(door);
+  expect(networkAddress).toMatch(new RegExp(`^${ORIGIN}/r/`));
 }
 
 async function owner(...args: string[]): Promise<Record<string, unknown>> {
@@ -85,6 +86,19 @@ const shell = (page: Page) =>
   page.evaluate(async () => {
     const reply = await fetch(location.pathname.replace(/join$/, 'x/-/shell'));
     return { status: reply.status, text: await reply.text() };
+  });
+
+/** A paired browser signs in again: 'signed in', or the reason that the SDK gives. */
+const signIn = (page: Page) =>
+  page.evaluate(async () => {
+    const path = '/sdk/remote-v1.js';
+    const sdk = (await import(path)) as {
+      reopenSession(previous: undefined, options: { signal: AbortSignal }): Promise<unknown>;
+    };
+    return sdk.reopenSession(undefined, { signal: AbortSignal.timeout(10_000) }).then(
+      () => 'signed in',
+      (error: { reason?: string }) => error.reason ?? String(error),
+    );
   });
 
 /** The owner invites, the browser enrolls, and the owner confirms the four words. */
@@ -193,19 +207,24 @@ for (const { label, viewport, phone } of [
     expect(JSON.parse(first.text)).toMatchObject({ origins: [ORIGIN] });
 
     await page.reload();
-    await expect(page.locator('#status')).toContainText('already has a device for this origin');
+    await expect(page.locator('#status')).toContainText('already paired and signed in');
     expect((await shell(page)).status).toBe(200);
     await expect(page.locator('html')).toHaveJSProperty('scrollWidth', viewport.width);
 
     // The proxy keeps running while the door is away.
+    expect(await signIn(page)).toBe('signed in');
     await ended(door, 'SIGTERM');
+    // An entry that is away or starting never looks like a removed device.
+    expect(await signIn(page)).toBe('unconfirmed');
     expect((await page.reload())?.status()).toBe(502);
     await startDoor();
-    expect((await page.reload())?.status()).toBe(200);
-    // Sessions end with the door. The browser SDK cannot open a new one on a network door yet:
-    // it asks /sdk/mount first, which only a loopback door answers. The Go proof covers a
-    // device that signs in again after a restart.
+    // Sessions end with the door; the page signs the same device in without a new invitation.
     expect((await shell(page)).status).not.toBe(200);
+    expect((await page.reload())?.status()).toBe(200);
+    await expect(page.locator('#status')).toContainText('already paired and signed in');
+    expect((await shell(page)).status).toBe(200);
+    expect(await signIn(page)).toBe('signed in');
+    expect((await shell(page)).status).toBe(200);
 
     const second = await browser!.newContext({ viewport, isMobile: phone, hasTouch: phone });
     const other = await second.newPage();
@@ -221,4 +240,8 @@ for (const { label, viewport, phone } of [
     expect(machines).toHaveLength(1);
     await owner('members', 'remove-machine', machines[0]!.clientId, '--json');
     expect((await shell(other)).status).not.toBe(200);
+    expect(await signIn(other)).toBe('revoked');
+    // A removed browser takes a new invitation; nobody has to clear its storage first.
+    await pairBrowser(other, `${label} three`, phone);
+    expect((await shell(other)).status).toBe(200);
   });

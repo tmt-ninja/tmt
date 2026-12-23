@@ -27,7 +27,7 @@ const (
 type saveNotice int
 
 const (
-	savePrune saveNotice = iota
+	saveLeft saveNotice = iota
 	saveReordered
 	saveLanded
 	saveLinked
@@ -206,7 +206,6 @@ func (a *boardApp) savePlacement(next Placements, reveal *OpsTarget, notice save
 func (a *boardApp) finishedPlacement(saved Placements, failure string, reveal *OpsTarget, notice saveNotice, name string) {
 	a.savingPlacement = false
 	if failure != "" {
-		a.placementPruneFailed = a.placementPruneFailed || notice == savePrune
 		switch notice {
 		case saveLinked:
 			a.say("Added a squad link for " + name + ". Placement not saved: " + failure)
@@ -217,7 +216,7 @@ func (a *boardApp) finishedPlacement(saved Placements, failure string, reveal *O
 		}
 		return
 	}
-	a.workspace.Placements, a.placementPruneFailed = saved, false
+	a.workspace.Placements = saved
 	if reveal != nil {
 		delete(a.workspace.FoldedMembers, *reveal)
 	}
@@ -320,11 +319,7 @@ func (a *boardApp) movingKey(key tui.KeyEvent) bool {
 			a.say("The member list changed. Lift the agent again.")
 			return true
 		}
-		next := Placements{}
-		for room, group := range a.workspace.Placements {
-			next[room] = group
-		}
-		next[placementKey(m.source)] = m.order.draft
+		next := a.workspace.Placements.placing(m.source, m.order.draft)
 		var reveal *OpsTarget
 		if parent := m.order.draft.parent(m.member); parent != nil {
 			target := memberTarget(m.source, *parent)
@@ -478,6 +473,9 @@ func (a *boardApp) finishedMembershipMove(outcome Outcome, err *SquadError) {
 		return
 	}
 	a.moving = nil
+	if err == nil && outcome.Complete && !m.alsoJoin {
+		a.forgetPlace(m.source, m.member)
+	}
 	name := "Common pool"
 	if m.target != nil {
 		name = *m.target

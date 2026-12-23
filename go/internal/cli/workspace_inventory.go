@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -48,6 +49,7 @@ type workspaceInventory struct {
 	Socket       string                    `json:"socket,omitempty"`
 	Snapshots    []workspace.SnapshotEntry `json:"snapshots"`
 	SocketStores []string                  `json:"socketStores,omitempty"`
+	unsavedMembers
 }
 
 func (r workspaceInventory) JSON() any                  { return r }
@@ -56,8 +58,8 @@ func (r workspaceInventory) ExitStatus() int            { return 0 }
 func (r workspaceInventory) Human(w io.Writer) error {
 	var lines strings.Builder
 	if len(r.SocketStores) != 0 {
-		_, err := fmt.Fprintf(w, "No built-in member snapshots. tmux workspace snapshots exist; select one with %s workspace ls --socket %s.\n",
-			flavor.Binary, core.CommandWord(r.SocketStores[0]))
+		_, err := fmt.Fprintf(w, "No built-in member snapshots. tmux workspace snapshots exist; select one with %s workspace ls --socket %s.\n%s",
+			flavor.Binary, core.CommandWord(r.SocketStores[0]), r.unsavedMembers.text())
 		return err
 	}
 	label, nouns := "Built-in member snapshots:", "members"
@@ -82,18 +84,18 @@ func (r workspaceInventory) Human(w io.Writer) error {
 		fmt.Fprintf(&lines, "  %s (captured %s; %d %s, %d agents%s)\n", label,
 			clistyle.RelativeTime(age), entry.Panes, nouns, entry.Agents, note)
 	}
-	_, err := io.WriteString(w, lines.String())
+	_, err := io.WriteString(w, lines.String()+r.unsavedMembers.text())
 	return err
 }
 
-func runWorkspaceInventory(root home.Root, inv invocation, builtin, implicit bool) output.Report {
+func runWorkspaceInventory(ctx context.Context, root home.Root, inv invocation, builtin, implicit bool) output.Report {
 	socket := inv.options["socket"]
 	if builtin {
 		entries, err := workspace.InventoryBuiltin(root)
 		if err != nil {
 			return workspaceSnapshotFailure(err, "WORKSPACE_LIST_UNAVAILABLE", false)
 		}
-		report := workspaceInventory{Version: 1, Host: "pty", Snapshots: entries}
+		report := workspaceInventory{Version: 1, Host: "pty", Snapshots: entries, unsavedMembers: readUnsaved(ctx, root)}
 		if implicit && len(entries) == 0 {
 			report.SocketStores = workspace.RecordedSockets(root)
 		}
@@ -106,5 +108,5 @@ func runWorkspaceInventory(root home.Root, inv invocation, builtin, implicit boo
 	if err != nil {
 		return workspaceSnapshotFailure(err, "WORKSPACE_LIST_UNAVAILABLE", false)
 	}
-	return workspaceInventory{Version: 1, Host: "tmux", Socket: socket, Snapshots: entries}
+	return workspaceInventory{Version: 1, Host: "tmux", Socket: socket, Snapshots: entries, unsavedMembers: readUnsaved(ctx, root)}
 }

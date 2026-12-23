@@ -230,12 +230,9 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 		return publish(stdout, stderr, wrap(bindingFailure("PTY_LAUNCH_FAILED", "No member was launched: built-in host startup failed.", 1)), false)
 	}
 	args := ptyLaunchArguments(inv, resume, name)
-	started, kept, err := app.startKeptPTYLaunch(ctx, root, executable, args, name, resume && !inv.has("new"))
-	if !kept && err == nil {
-		started, err = pty.StartMember(ctx, root, executable, args, dir)
-	}
+	started, err := app.launchBuiltIn(ctx, root, executable, args, name, name, dir, resume && !inv.has("new"), stderr)
 	if err != nil {
-		return reportPTYLaunchError(stdout, stderr, err, wrap)
+		return reportPTYLaunchError(stdout, stderr, err, name, wrap)
 	}
 	if started.CleanupWarning != "" {
 		_ = warn(stderr, flavor.Binary+": "+started.CleanupWarning)
@@ -244,7 +241,7 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 	_ = warn(stderr, fmt.Sprintf("%s: started %s on host pty (%s)", flavor.Binary, started.Name, started.Pane))
 	out, _ := stdout.(*os.File)
 	diagnostics, _ := stderr.(*os.File)
-	if !resume && clistyle.DetectInteraction(false, app.stdin, out, diagnostics).View() == clistyle.Interactive {
+	if clistyle.DetectInteraction(false, app.stdin, out, diagnostics).View() == clistyle.Interactive {
 		entry, failure := app.attachTarget(ctx, root, string(started.IdentityID), &started)
 		if failure != nil {
 			return publish(stdout, stderr, failure, false)
@@ -254,10 +251,23 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 	return 0
 }
 
-func (app application) startKeptPTYLaunch(ctx context.Context, root home.Root, executable string,
-	args []string, name string, resume bool,
-) (pty.StartedMember, bool, error) {
-	var empty pty.StartedMember
+// launchBuiltIn starts the member in the terminal it keeps, or in a new one
+// when it has none. label names it in the message about a long start.
+func (app application) launchBuiltIn(ctx context.Context, root home.Root, executable string, args []string,
+	target, label, dir string, resume bool, stderr io.Writer,
+) (pty.StartedMember, error) {
+	quiet := announceWait(stderr, "Waiting for "+label+" to start in its built-in terminal (at most 1 minute)")
+	defer quiet()
+	started, kept, err := app.startKeptPTYLaunch(ctx, root, executable, args, target, resume)
+	if !kept && err == nil {
+		started, err = pty.StartMember(ctx, root, executable, args, dir)
+	}
+	return started, err
+}
+
+// builtInBinding reads the member's identity and its binding on the built-in
+// host. The binding is nil for a member without one.
+func (app application) builtInBinding(ctx context.Context, root home.Root, name string) (*core.Identity, *core.Binding, error) {
 	var identity *core.Identity
 	var previous *core.Binding
 	store := app.store
@@ -265,7 +275,7 @@ func (app application) startKeptPTYLaunch(ctx context.Context, root home.Root, e
 		var err error
 		store, err = storage.Open(ctx, root)
 		if err != nil {
-			return empty, false, &pty.LaunchNotStarted{Cause: err}
+			return nil, nil, err
 		}
 	}
 	err := store.Read(ctx, func(tx ports.StoreTx) error {
@@ -284,14 +294,52 @@ func (app application) startKeptPTYLaunch(ctx context.Context, root home.Root, e
 	if app.store == nil {
 		err = errors.Join(err, store.Close())
 	}
+	if err != nil || previous == nil || previous.Server.Host != "pty" {
+		return nil, nil, err
+	}
+	return identity, previous, nil
+}
+
+// endedInBuiltIn reports a member whose program ended and whose built-in
+// terminal is kept, also when a shell runs there now.
+func (app application) endedInBuiltIn(ctx context.Context, root home.Root, name string) bool {
+	identity, binding, err := app.builtInBinding(ctx, root, name)
+	if err != nil || binding == nil {
+		return false
+	}
+	state, err := pty.ReadTerminalState(ctx, root, *identity, *binding)
+	return err == nil && (state.Ended != nil || state.Shell)
+}
+
+func (app application) startKeptPTYLaunch(ctx context.Context, root home.Root, executable string,
+	args []string, name string, resume bool,
+) (pty.StartedMember, bool, error) {
+	var empty pty.StartedMember
+	identity, previous, err := app.builtInBinding(ctx, root, name)
 	if err != nil {
 		return empty, false, &pty.LaunchNotStarted{Cause: err}
 	}
-	if previous == nil || previous.Server.Host != "pty" {
+	if previous == nil {
 		return empty, false, nil
 	}
 	state, stateErr := pty.ReadTerminalState(ctx, root, *identity, *previous)
-	if stateErr == nil && state.Ended == nil && !state.Shell {
+	switch {
+	case pty.TerminalSilent(stateErr):
+		return empty, true, &keptTerminalBusy{Message: silentText(string(identity.Name), *previous),
+			Next: "Try again with"}
+	case pty.TerminalStarting(stateErr):
+		return empty, true, &keptTerminalBusy{Message: "Another command is starting " + string(identity.Name) + " in its terminal.",
+			Next: "Go to it with", Attach: true}
+	case stateErr == nil && state.Shell:
+		busy := &keptTerminalBusy{Message: "A shell runs in the terminal of " + string(identity.Name) + ".",
+			Next: "Exit that shell first, then choose resume. Go to it with", Attach: true}
+		if pane, _ := app.caller.lookup("TMT_PTY_PANE"); pane == previous.PaneID {
+			busy.Message = "This shell runs in the terminal of " + string(identity.Name) + "."
+			busy.Next = "Leave this shell and choose resume, with"
+			busy.Leave = true
+		}
+		return empty, true, busy
+	case stateErr == nil && state.Ended == nil:
 		return empty, false, nil
 	}
 	kind := ptyprotocol.RelaunchNew
@@ -305,6 +353,10 @@ func (app application) startKeptPTYLaunch(ctx context.Context, root home.Root, e
 	var refused *pty.RelaunchRefused
 	if errors.As(err, &refused) {
 		return empty, true, refused
+	}
+	var notStarted *pty.LaunchNotStarted
+	if errors.As(err, &notStarted) {
+		return empty, true, notStarted
 	}
 	if err != nil {
 		return empty, true, &pty.LaunchUnconfirmed{Pane: previous.PaneID, Cause: err}
@@ -322,7 +374,31 @@ func (app application) startKeptPTYLaunch(ctx context.Context, root home.Root, e
 		Pane: previous.PaneID, Name: core.Name(marker.Name), Socket: previous.Server.Socket}, true, nil
 }
 
-func reportPTYLaunchError(stdout, stderr io.Writer, err error, wrap func(*output.Failure) *output.Failure) int {
+// keptTerminalBusy is a kept terminal that cannot take a launch now. Nothing
+// was sent to it.
+type keptTerminalBusy struct {
+	Message, Next string
+	Attach, Leave bool
+}
+
+func (e *keptTerminalBusy) Error() string { return e.Message }
+
+func keepLaunchFailure(failure *output.Failure) *output.Failure { return failure }
+
+func reportPTYLaunchError(stdout, stderr io.Writer, err error, name string, wrap func(*output.Failure) *output.Failure) int {
+	var busy *keptTerminalBusy
+	if errors.As(err, &busy) {
+		failure := bindingFailure("PTY_LAUNCH_FAILED", "No member was launched. "+busy.Message, 1)
+		command := flavor.Binary + " resume -- " + core.CommandWord(name)
+		switch {
+		case busy.Leave:
+			command = "exit"
+		case busy.Attach:
+			command = flavor.Binary + " attach -- " + core.CommandWord(name)
+		}
+		failure.Suggestion = busy.Next + ": " + command
+		return publish(stdout, stderr, wrap(failure), false)
+	}
 	var exited *pty.LaunchExited
 	if errors.As(err, &exited) {
 		value := int(exited.Status.Value)
@@ -348,6 +424,9 @@ func reportPTYLaunchError(stdout, stderr io.Writer, err error, wrap func(*output
 	var unconfirmed *pty.LaunchUnconfirmed
 	if errors.As(err, &unconfirmed) {
 		failure := bindingFailure("PTY_LAUNCH_FAILED", "The built-in host launch was not confirmed; a member may have started. Do not blindly rerun.", 1)
+		if pty.TerminalSilent(err) {
+			failure.Message = name + " did not confirm its start within 1 minute; it may still be starting. Do not start it again before you look."
+		}
 		failure.Suggestion = "Inspect the pane first: " + flavor.Binary + " check -- " + core.CommandWord(unconfirmed.Pane)
 		return publish(stdout, stderr, wrap(failure), false)
 	}
@@ -465,13 +544,7 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 	if state, _ := core.EvaluateBinding(*identity, &reservation.Target, probe); err != nil || state != core.BindingActive {
 		return bindingEntry{}, bindingUnverified()
 	}
-	result, failure := b.activatePublishedBinding(ctx, *identity, reservation, existing.binding, selected)
-	if old := existing.binding; failure == nil && selected.moving != nil && old != nil && old.Server.Host == "tmux" && b.host != nil {
-		// Native publish_reserved: after activation the moved binding's
-		// unchanged marker is orphaned; its own host clears it, best effort.
-		_, _ = b.clearMarker(ctx, *old, *identity)
-	}
-	return result, failure
+	return b.activatePublishedBinding(ctx, *identity, reservation, existing.binding, selected)
 }
 
 // occupiedPTYRunRefusal diagnoses a different exact owner without claiming

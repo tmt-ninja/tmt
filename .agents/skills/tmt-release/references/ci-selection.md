@@ -154,10 +154,11 @@ verifies the exact shard union and nativecompat complement. A failed nightly
 run opens or updates one issue.
 
 Linux Go CI workers restore the module and build caches by OS, architecture
-and the hash of `go/go.mod` and `go/go.sum`. On pushes to main, Go race seeds
-the test and check cache. Native process build seeds a separate Linux x64 cache
-for its `-trimpath` builds and the x64 runtime build. Both save only after
-successful steps on a miss. PRs, merge groups and dispatches are read-only.
+and the hash of `go/go.mod` and `go/go.sum`. On pushes to main, Go race saves
+the test and check cache once a UTC day, and workers restore the newest entry,
+so they recompile only what changed since. Native process build seeds a separate
+Linux x64 cache for its `-trimpath` builds and the x64 runtime build, on a miss.
+Both save only after successful steps. PRs, merge groups and dispatches are read-only.
 All builds still run and tests retain `-count=1` on a hit.
 
 ## Worker gates
@@ -394,7 +395,10 @@ Browser keys bind OS/architecture/pinned Playwright, and only
 successful main-ref runs save. Reports prove primitives, not product acceptance.
 
 `colab-app` uses `colab_app` for app/colab-client/browser-ui inputs, its workflow
-and the shared Chromium dependency action, plus weekly/manual events. The
+and the shared Chromium dependency action, plus daily scheduled and manual events. An alpha release
+cut does not run it: a cut proves the real executables, interop, served and acceptance suites, and
+the component specs run on PRs and once a day on main (a cut with a non-alpha version still asks for
+them with `component_specs`). The
 selector skips an otherwise unrelated lockfile change only when the merge base,
 PR base and head prove the same app importer and resolved package closure.
 Unknown references, parser failures and resolution configuration changes keep
@@ -409,7 +413,7 @@ left out when only TypeScript outside its graph changed and none of its guarded 
 (`COLAB_GUARDED_INPUTS`) did. A file that no graph explains, an
 unreadable graph and every other input run the whole suite. `colab_component_specs` names a
 subset (empty means all), and the shard script's `plan` sizes the matrix so its longest shard is
-never longer than the full suite's. Cuts and schedules always run every spec.
+never longer than the full suite's. Daily runs and manual dispatches run every spec.
 `@tmt/colab-app test:browser` runs Chromium with one
 worker/no retries/no Rust; native-executable specs skip with a named reason, so
 the run proves the browser components only. Bounded logs/failure traces last seven days. Whole-file weights in
@@ -448,8 +452,16 @@ select every Colab browser job. Inside `.github/`, `contracts/`, `scripts/`, `ty
 `typescript/test/`, only `colabSharedInputs` paths do that (#8028): the workflow, the local
 actions and workflows it uses, the scripts they run with their relative imports, and files Colab
 sources read outside the extension. The selector's own `changes` job is not counted.
-If the diff selects acceptance, adding the label does not duplicate it. Otherwise
-adding `colab-acceptance` starts the wave, including for a PR opened with the label.
+A Core-only PR runs one smoke job instead of the eight shards (`colab_smoke`): existing cases for
+pair and open, edit and save, comment, Ask with its answer, and the page again after Colab restarts
+(`SMOKE_CASES`, no retry). Core-only means it has a Go file under `COLAB_CORE_ONLY_GO` in
+`ci-scope.mjs`, every other path could not select acceptance on its own, and nothing under
+`design/`, the Colab, Remote or Digest extensions, the local actions or the Colab workflow changed;
+no other Colab job is selected. Anything else runs all eight, as do release cuts, schedules and
+dispatches. If a release cut fails because of a Core-only PR, its author fixes it and the package
+leaves the list.
+If the diff selects all eight, adding the label does not duplicate them. Otherwise
+adding `colab-acceptance` starts the eight, including for a smoke head or a PR opened with the label.
 New PR heads can cancel superseded work. Label edits never interrupt acceptance.
 Release dispatches isolate evidence by run ID and pin the captured cut. Served and acceptance
 restore the same versioned Chromium cache as component specs. Eight shards
@@ -464,9 +476,22 @@ print the bounded private-JSON summary.
 
 On main, `test:stress` runs large page compaction, idle tab and connection soak
 with one Chromium worker. Monday shares the 05:23 UTC weekly build. The other
-six days run stress at 02:37 UTC without the weekly matrix. The job checks the
+six days run stress and the component specs at 02:37 UTC without the rest of the weekly matrix. The stress job checks the
 same binary digests as acceptance and keeps traces private. Only the scheduled
-failure reporter can write the tracking issue.
+failure reporter can write the tracking issue; a failed or skipped daily component run reaches it
+too.
+
+### Batch runs on main
+
+[Colab batch run](../../../../.github/workflows/colab-batch.yml) starts one `release_cut` dispatch
+of the newest main per batch of merges that select a Colab browser suite. Main's CI is the quiet
+signal: the next push cancels it, so a finished one (passed or failed) means no merge came for as
+long as CI takes. A cancelled one waits, up to 60 minutes after the first untested such merge. It
+decides again when a main CI run or a full run ends, and daily. It stores nothing: the tested
+commits are read from the release-pinned runs, so a lost event loses no merge, and no run starts
+while one is in progress. While the newest finished full run is red, one issue names the pull
+requests since the last green one and the `colab` gate holds releases.
+[`colab-batch.mjs`](../../../../typescript/scripts/colab-batch.mjs) owns the decision.
 
 ## Gate-time budgets
 

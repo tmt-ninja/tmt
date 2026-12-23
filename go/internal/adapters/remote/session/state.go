@@ -104,6 +104,8 @@ type DeviceContext struct {
 	Name                             string
 	PublicKey                        [32]byte
 	GrantRevision                    uint64
+	// Confirmed is a network device whose key the owner compared on this machine.
+	Confirmed bool
 }
 
 // HeaderValue is compact JSON with every non-ASCII or control character
@@ -120,7 +122,8 @@ func (c DeviceContext) HeaderValue() string {
 		MemberID      string `json:"memberId,omitzero"`
 		MemberRole    string `json:"memberRole,omitzero"`
 		MemberKind    string `json:"memberKind,omitzero"`
-	}{c.DeviceID, c.Kind, c.Origin, c.Name, remoteprotocol.EncodeBase64URL(c.PublicKey[:]), c.MemberID == "" || c.MemberRole == "owner", c.GrantRevision, c.MemberID, c.MemberRole, c.MemberKind})
+		Confirmed     bool   `json:"confirmed,omitzero"`
+	}{c.DeviceID, c.Kind, c.Origin, c.Name, remoteprotocol.EncodeBase64URL(c.PublicKey[:]), c.MemberID == "" || c.MemberRole == "owner", c.GrantRevision, c.MemberID, c.MemberRole, c.MemberKind, c.Confirmed})
 	var out strings.Builder
 	for _, char := range string(text) {
 		if char < 0x80 && char >= 0x20 && char != 0x7f {

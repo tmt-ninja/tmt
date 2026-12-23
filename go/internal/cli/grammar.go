@@ -340,7 +340,6 @@ func registerPublicGrammar() {
 		optionSpec{name: "complete"})
 	registerOrchGrammar()
 	registerEvaluatorGrammar()
-	registerTickTimerGrammar()
 	registerWorkspaceGrammar()
 	for _, name := range []string{
 		"team",
@@ -355,6 +354,7 @@ func registerPublicGrammar() {
 		commandSpec{name: "__allowance", summary: "Internal bounded intake of provider allowance observations", hidden: true, operands: []operandSpec{required("provider")}},
 		commandSpec{name: "__rule-hook", summary: "Internal observe-only shell rule callback", hidden: true, humanOnly: true, operands: []operandSpec{required("provider")}},
 		commandSpec{name: "__member-operation", summary: "Internal finite worker of one member operation", hidden: true, operands: []operandSpec{required("identity-id"), required("operation-id")}},
+		commandSpec{name: "__clock", summary: "Internal background clock", hidden: true, humanOnly: true},
 		commandSpec{name: "__flush", summary: "Internal finite hook queue flusher", hidden: true, operands: []operandSpec{required("log-id")}},
 		commandSpec{name: "__pty-serve", summary: "Internal built-in host member supervisor", hidden: true, trailing: true,
 			options:  []string{"terminal-owner", "member-pid", "member-start", "created-ms", "terminal-directory"},

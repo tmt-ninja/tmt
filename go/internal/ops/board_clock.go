@@ -92,7 +92,8 @@ func (c *frameClock) due(now uint64) bool {
 // Tick reports whether anything shown depends on time and changed since the
 // last frame, so an idle second paints nothing.
 func (b *BoardSession) Tick(now time.Time) bool {
-	return b.app.clock.due(uint64(now.UnixMilli()))
+	noted := b.app.reload.takeNoted()
+	return b.app.clock.due(uint64(now.UnixMilli())) || noted
 }
 
 // ageUnit is the step requestAge counts an elapsed d in: seconds, then

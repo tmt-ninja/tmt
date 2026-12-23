@@ -93,6 +93,10 @@ func (c *command) share(ctx context.Context, args []string) error {
 			if p.ID != id {
 				continue
 			}
+			// A retry under its operation still gets the receipt of the first try.
+			if p.Archived && flags["--operation-id"] == "" {
+				return page.ErrArchived
+			}
 			current := p.Sharing
 			if kind == "history" {
 				current = p.History
@@ -212,7 +216,7 @@ func (c *command) pagePolicy(ctx context.Context, verb string, args []string) er
 			if days != "forever" {
 				n, ok := colabmodel.Decimal(days, false)
 				if !ok || n > colabmodel.MaxTimestamp {
-					return errInputInvalid
+					return says(errInputInvalid, "The retention was not changed: give a whole number of days, 1 day or more, or forever.")
 				}
 				fields["days"] = n
 			}
@@ -220,7 +224,7 @@ func (c *command) pagePolicy(ctx context.Context, verb string, args []string) er
 		if revision == "" {
 			revision = catalog.Revision
 		}
-		if verb == "unarchive" && operation == "" && revision == catalog.Revision {
+		if (verb == "archive" || verb == "unarchive") && operation == "" && revision == catalog.Revision {
 			snap, err := o.Store.Snapshot(ctx, o.Key, id)
 			if err != nil {
 				return err
@@ -229,7 +233,7 @@ func (c *command) pagePolicy(ctx context.Context, verb string, args []string) er
 			if a.PublicationHead().Revision != revision {
 				return colabstore.ErrConflict
 			}
-			if !a.Policy.Archived {
+			if a.Policy.Archived == (verb == "archive") {
 				unchanged = object{"pageId": id, "changed": false, "membershipHead": colabmodel.PublicationHead{Revision: revision, StatementHash: base64.RawURLEncoding.EncodeToString(a.Head.Hash[:])}}
 				return nil
 			}

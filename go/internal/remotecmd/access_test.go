@@ -100,7 +100,7 @@ func TestExecutableRemoteOff(t *testing.T) {
 		t.Fatalf("stopped status = %v", got)
 	}
 
-	if got := w.run(false, "on"); !strings.Contains(got, "confirmation in a terminal") {
+	if got := w.run(false, "on"); !strings.Contains(got, "was not turned on") || !strings.Contains(got, "Run tmt remote on in a terminal") {
 		t.Fatalf("on without a terminal = %s", got)
 	}
 	w.refused(remotestore.AccessOff, "serve", "--json")

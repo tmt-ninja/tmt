@@ -40,7 +40,9 @@ type OrchCheckStore interface {
 	ApproveJobCheck(ctx context.Context, jobID string, approval core.JobCheckApproval) error
 	RevokeJobCheck(ctx context.Context, jobID string) (changed bool, err error)
 	ReadCheckLimits(ctx context.Context, now uint64) (core.CheckLimits, error)
-	SetCheckLimits(ctx context.Context, runs, microUSD *uint64) error
+	SetCheckLimits(ctx context.Context, runs, microUSD *core.DailyLimit) error
+	ReadCheckApproval(ctx context.Context) (core.CheckApprovalState, error)
+	SetCheckApproval(ctx context.Context, off *core.CheckApprovalOff) (core.CheckApprovalState, error)
 	CheckJobsUsing(ctx context.Context, evaluator string) ([]core.OrchJob, error)
 }
 

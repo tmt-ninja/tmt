@@ -17,7 +17,7 @@ func CallerRefusal(quotedName string) output.RuntimeRefusal {
 
 // StorageRefusal never includes operands, message bodies or receipts.
 // command is a parsed command path, or empty for shared storage operations.
-func StorageRefusal(lookup func(string) (string, bool), root, command string) (output.RuntimeRefusal, bool) {
+func StorageRefusal(lookup func(string) (string, bool), root, command string, managed func() bool) (output.RuntimeRefusal, bool) {
 	if _, sandboxed := lookup("CODEX_SANDBOX"); !sandboxed {
 		return output.RuntimeRefusal{}, false
 	}
@@ -26,7 +26,10 @@ func StorageRefusal(lookup func(string) (string, bool), root, command string) (o
 		label = flavor.Binary + " " + command
 	}
 	if command == "reply" || command == "x ack" {
-		const fix = "You do not need it: TMT records your final message in this turn as your reply."
+		fix := "Exit Codex and restart it with " + flavor.Binary + " run <name> codex."
+		if managed != nil && managed() {
+			fix = "You do not need it: TMT records your final message in this turn as your reply."
+		}
 		return output.RuntimeRefusal{
 			Reason: "codex-sandbox",
 			Why:    "This Codex sandbox does not let commands write TMT data, so " + label + " cannot save.",

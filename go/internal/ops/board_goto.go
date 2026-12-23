@@ -90,6 +90,9 @@ func (a *boardApp) openGoTo() {
 			}
 		})
 	}
+	if a.reload.pending() {
+		add("r", clistyle.RoleWaiting, "Board    /  Reload now", "new version upgrade restart", (*boardApp).reloadNow)
+	}
 	add("?", clistyle.RoleMuted, "Board    /  Help", "keyboard shortcuts settings", func(app *boardApp) {
 		if !app.activityViewOpen() {
 			jump(app.tab, app)

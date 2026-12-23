@@ -20,7 +20,7 @@ import { componentMap } from '../../scripts/ci-scope.mjs';
 import { publishDraft } from '../../scripts/release-publish.mjs';
 import { planReleaseBuilds } from '../../scripts/plan-release-builds.mjs';
 import type { DraftRelease } from '../../scripts/release-draft-assets.mjs';
-import { REQUIRED_CONTEXTS } from '../../scripts/publication-gates.mjs';
+import { COLAB_CUT_JOBS, REQUIRED_CONTEXTS } from '../../scripts/publication-gates.mjs';
 
 import { writeReleaseWorkspace } from '../support/release-workspace-fixture.js';
 
@@ -138,6 +138,8 @@ if (method === 'POST') {
   const ancestor = read.stdout.trim();
   out({ status: base === head ? 'identical' : ancestor === base ? 'ahead' : ancestor === head ? 'behind' : 'diverged',
     base_commit: { sha: base }, merge_base_commit: { sha: ancestor } });
+} else if (/\\/actions\\/runs\\/\\d+\\/attempts\\/\\d+\\/jobs\\?/.test(args[1])) {
+  out({ total_count: state.colabJobs.length, jobs: state.colabJobs });
 } else if (joined.includes('/actions/workflows/colab-browser.yml/runs?')) {
   const query = new URL('https://api.github.com/' + args[1]).searchParams;
   out({ workflow_runs: state.colabRuns.filter((run) => run.head_branch === query.get('branch') && !query.has('head_sha') && run.event === query.get('event')) });
@@ -184,6 +186,8 @@ interface Scenario {
   published?: boolean;
   draftTag?: string;
   colab?: { status?: string; conclusion?: string | null; attempt?: number }[];
+  /** The one cut job that did not succeed in those runs. */
+  colabSkippedJob?: string;
 }
 
 function scenario(options: Scenario = {}) {
@@ -351,6 +355,10 @@ function scenario(options: Scenario = {}) {
       },
     ],
     checkRuns: options.checkRuns ?? green,
+    colabJobs: COLAB_CUT_JOBS.map((name) => ({
+      name,
+      conclusion: name === options.colabSkippedJob ? 'skipped' : 'success',
+    })),
     // The candidate's release-dispatched Colab browser runs, oldest first.
     colabRuns: (options.colab ?? [{}]).map((run, index) => ({
       id: 9000 + index,
@@ -999,6 +1007,16 @@ describe('publication-gates.mjs early --release-hold', () => {
 describe('publication-gates.mjs colab', () => {
   const colab = ['colab', '--product', 'cli', '--tag', 'v5.0.0-alpha.9'];
 
+  it('holds a successful run in which a cut job was skipped', () => {
+    const { run, candidate } = scenario({
+      hold: null,
+      colabSkippedJob: 'Colab native served specs (Chromium)',
+    });
+    const outcome = run([...colab, '--sha', candidate, '--started', String(Date.now())]);
+    expect(outcome.output).toContain('colab_result=failure');
+    expect(outcome.output).toContain('concluded skipped');
+  });
+
   it.each(['', 'invalid', '0', '9999999999999'])(
     'rejects a missing, malformed or future early timestamp %s without reading GitHub',
     (started) => {
@@ -1029,7 +1047,8 @@ describe('publication-gates.mjs colab', () => {
       '--started',
       String(Date.now() - 40 * 60_000),
     ]);
-    expect(calls()).toHaveLength(1);
+    // One run listing; only a run that would pass has its jobs read, once.
+    expect(calls()).toHaveLength(result === 'success' ? 2 : 1);
     expect(outcome.status, outcome.stderr).toBe(0);
     expect(outcome.output).toMatch(new RegExp(`^colab_result=${result}\ncolab_reason=.*\n$`));
     expect(outcome.output).toContain(reason);

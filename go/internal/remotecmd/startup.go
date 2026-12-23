@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -32,6 +33,11 @@ func parseServe(args []string) (serveOptions, error) {
 	b := &o.network
 	values := bindingFlags(b)
 	for flag, p := range values {
+		// A worker gets the whole binding from its launcher. Its environment is that
+		// of any command that starts Remote, and only serve may open the network entry.
+		if slices.Contains(args, "--worker") {
+			break
+		}
 		*p, _ = invoke.LookupEnv("TMT_REMOTE_" + strings.ToUpper(strings.ReplaceAll(flag[2:], "-", "_")))
 	}
 	for i := 0; i < len(args); i++ {
@@ -97,8 +103,8 @@ func parseServe(args []string) (serveOptions, error) {
 			return o, unexpectedOption("serve", k)
 		}
 	}
-	if *b != (door.NetworkBinding{}) && (o.port != nil || b.Listen == "") {
-		return o, inputError("Network options require --listen and cannot be combined with --port.")
+	if *b != (door.NetworkBinding{}) && b.Listen == "" {
+		return o, inputError("Network options require --listen.")
 	}
 	if o.worker && !o.foreground {
 		return o, requiredOption("serve", "--foreground", "--foreground")
@@ -122,15 +128,18 @@ type descriptor struct {
 	Calls   int    `json:"startupCoreCalls"`
 	State   string `json:"state"`
 	Window  string `json:"windowId"`
+	// NetworkAddress is the second entry's address, when one is open.
+	NetworkAddress string `json:"networkAddress,omitzero"`
 }
 
 func validateReady(raw legacy.RawMessage) (legacy.RawMessage, *extserve.StartupError) {
 	var d descriptor
-	if json.Unmarshal(raw, &d, json.RejectUnknownMembers(true)) != nil || d.Profile != "local-v1" || d.State != "ready" || d.Binding != "loopback-http" && d.Binding != "network-https" || d.Calls != 2 || !remoteprotocol.CoreID(d.Machine) || !remoteprotocol.CoreID(d.Window) {
+	if json.Unmarshal(raw, &d, json.RejectUnknownMembers(true)) != nil || d.Profile != "local-v1" || d.State != "ready" || d.Binding != "loopback-http" || d.Calls != 2 || !remoteprotocol.CoreID(d.Machine) || !remoteprotocol.CoreID(d.Window) {
 		return nil, &handshake.Unconfirmed
 	}
 	origin, path, ok := strings.Cut(d.Address, "/r/")
-	if !ok || (d.Binding == "network-https") != remoteprotocol.NetworkOrigin(origin) || !remoteprotocol.ValidDoorOrigin(origin) || !remotestore.ValidRoutePrefix("/r/"+path) {
+	if !ok || remoteprotocol.NetworkOrigin(origin) || !remoteprotocol.ValidDoorOrigin(origin) || !remotestore.ValidRoutePrefix("/r/"+path) ||
+		d.NetworkAddress != "" && !validNetworkAddress(d.NetworkAddress) {
 		return nil, &handshake.Unconfirmed
 	}
 	return raw, nil
@@ -210,16 +219,17 @@ func publish(out *os.File, d descriptor, asJSON, detached bool) error {
 	if asJSON {
 		return writeJSON(out, d)
 	}
-	if d.Binding == "network-https" {
-		_, err := fmt.Fprintln(out, "Network door ready at", d.Address)
-		return err
-	}
 	if err := clistyle.WriteWarning(out, clistyle.OutputTerminal(out, false, nil), "Door ready; pair a device with tmt remote pair", ""); err != nil {
 		return err
 	}
 	origin, _, _ := strings.Cut(d.Address, "/r/")
 	if _, err := fmt.Fprintln(out, origin+"/"); err != nil {
 		return err
+	}
+	if d.NetworkAddress != "" {
+		if _, err := fmt.Fprintln(out, "Network entry ready at", d.NetworkAddress); err != nil {
+			return err
+		}
 	}
 	if detached {
 		_, err := fmt.Fprintln(out, "Manage this door: tmt remote status; tmt remote stop")
@@ -254,6 +264,41 @@ func result(err error, asJSON bool, out, stderr *os.File) int {
 		_ = clistyle.WriteError(stderr, clistyle.OutputTerminal(stderr, false, nil), e.Message, hint)
 	}
 	return 1
+}
+
+// ensureServing starts Remote in the background for a command that needs it.
+// Remote that is turned off never gets here, and only the loopback entry opens.
+func (c command) ensureServing(ctx context.Context) error {
+	conn, err := c.client.Connect(ctx)
+	if err == nil {
+		return conn.Close()
+	}
+	if code := refusalCode(err); code != "REMOTE_NOT_RUNNING" {
+		return err
+	}
+	var stop atomic.Bool
+	signals := extserve.RegisterSignals(&stop, true)
+	defer signals.Close()
+	if _, err := launchBackground(nil, &stop); err != nil {
+		// Another command may have started it meanwhile.
+		if conn, again := c.client.Connect(ctx); again == nil {
+			return conn.Close()
+		}
+		return err
+	}
+	if c.json {
+		return nil
+	}
+	_, err = fmt.Fprintln(c.stderr, "Started Remote in the background. To stop it, run tmt remote stop.")
+	return err
+}
+
+func refusalCode(err error) string {
+	var refusal *remoteprotocol.Error
+	if errors.As(err, &refusal) {
+		return refusal.Code
+	}
+	return ""
 }
 
 func launchBackground(port *uint16, stop *atomic.Bool) (descriptor, error) {

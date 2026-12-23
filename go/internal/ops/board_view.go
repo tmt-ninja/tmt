@@ -178,7 +178,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		a.pulse.numbers = [3]pulseNumber{}
 	}
 	a.counters.tick(a.nowMS)
-	a.webArea, a.driverChipArea, a.snapshotHit = nil, nil, tui.Rect{}
+	a.webArea, a.driverChipArea, a.clockChipArea, a.snapshotHit = nil, nil, nil, tui.Rect{}
 	a.clock.begin()
 	a.inputCaret = nil
 	a.composerActions = composerActionHits{}

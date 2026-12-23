@@ -134,6 +134,7 @@ test('files attached in Chat reach a second paired device, preview and download 
     const author = await pairBrowser(world, 'attach-author');
     const viewer = await pairBrowser(world, 'attach-viewer');
     const messageMints = new Map<string, MessageMint>();
+    const mintSent = new Map<string, number>();
     const reads = new Map<Request, ObjectRead>();
     const report = () => attachmentReadReport([...messageMints.values()], [...reads.values()]);
     let reloading = false;
@@ -159,6 +160,7 @@ test('files attached in Chat reach a second paired device, preview and download 
           if (frame.request.method === 'httpread') {
             expect(frame.request.selector.kind).toBe('message');
             messageMints.set(frame.requestId, { reloaded });
+            mintSent.set(frame.requestId, performance.now());
             mintBytes += frameBytes(payload, true);
           }
         });
@@ -169,6 +171,8 @@ test('files attached in Chat reach a second paired device, preview and download 
           if (!mint) return;
           const ok = frame.result?.ok;
           mint.id = ok?.result === 'minted-read' && typeof ok.id === 'string' ? ok.id : null;
+          mint.code = frame.result?.error?.code;
+          mint.waitMs = Math.round(performance.now() - mintSent.get(frame.requestId)!);
           mintReplies++;
           mintBytes += frameBytes(payload, false);
         });
@@ -882,7 +886,7 @@ test('export and attachment read return the same bytes as the browser, and say w
         ]),
       ).toThrow();
 
-      // With no serve, nothing can be read: every row is listed and none is disclosed.
+      // With no serve, an export starts none: every row is listed and none is disclosed.
       run(world, world.binaries.colab, ['stop']);
       const offline = colab(['export', created.pageId, '--dir', out]);
       const offlineManifest = JSON.parse(
@@ -892,7 +896,10 @@ test('export and attachment read return the same bytes as the browser, and say w
         (offlineManifest.attachments as Row[]).map((row) => [row.state, row.file, row.sha256]),
       ).toEqual(Array(3).fill(['unavailable', undefined, undefined]));
       expect(fs.existsSync(path.join(offline.directory as string, 'attachments'))).toBe(false);
-      expect(() => read('chat.bin')).toThrow(/COLAB_UNAVAILABLE/);
+      // A read needs the serve, so the command starts it and returns the same bytes (#8835).
+      const started = read('chat.bin');
+      expect(sha(fs.readFileSync(started.path as string))).toBe(sha(chat.buffer));
+      run(world, world.binaries.colab, ['stop']);
     } finally {
       fs.rmSync(out, { recursive: true, force: true });
     }

@@ -140,10 +140,12 @@ func (s *Storage) ReadJobs(ctx context.Context, q core.OrchJobQuery) (core.OrchJ
 		page.RecentRuns = make(map[string][]core.OrchJobRun)
 		page.Approved, page.LastCheckSlots = make(map[string]bool), make(map[string]int64)
 		page.Failures = make(map[string]core.OrchJobFailure)
+		grants := s.checkGrants()
+		page.ApprovalOff = grants.Off != nil
 		delivery := deliveryProjector{r: r, now: q.NowMs, calendar: calendar}
 		for _, job := range page.Items {
 			if job.Check != nil {
-				state, err := readJobCheck(r, job.ID)
+				state, err := readJobCheck(r, grants, job.ID)
 				if err != nil {
 					return err
 				}
@@ -281,7 +283,7 @@ func orchJobRuns(delivery *deliveryProjector, id string) ([]core.OrchJobRun, err
 	runs, err := scanRows(r, `SELECT j.id,j.revision,j.slot_ms,j.recorded_ms,j.operation_id,d.receipt,
 		j.outcome,j.finished_ms,j.missed_through_ms,j.result,COALESCE(j.evaluator,''),COALESCE(j.model,''),COALESCE(j.effort,''),
 		COALESCE(j.evaluator_started,0),COALESCE(j.evaluator_path,''),COALESCE(j.evaluator_version,''),COALESCE(j.auth_method,''),
-		j.input_tokens,j.output_tokens,j.reserved_micro_usd,j.cost_micro_usd
+		j.input_tokens,j.output_tokens,j.reserved_micro_usd,j.cost_micro_usd,j.without_approval
 		FROM orchestration_job_runs j LEFT JOIN office_dispatch_operations d ON d.operation_id=j.operation_id
 		WHERE j.job_id=? ORDER BY j.id DESC LIMIT 5`, decodeOrchJobRun, id)
 	if err != nil {
@@ -306,7 +308,7 @@ func decodeOrchJobRun(row scanner) (core.OrchJobRun, error) {
 	if err := row.Scan(&run.ID, &run.Revision, &run.SlotMs, &run.RecordedMs, &operation, &receipt,
 		&outcome, &check.FinishedMs, &check.MissedThroughMs, &result, &evaluator.Name, &evaluator.Model, &evaluator.Effort,
 		&check.Started, &check.Path, &check.Version, &check.AuthMethod,
-		&check.InputTokens, &check.OutputTokens, &check.ReservedMicroUSD, &check.CostMicroUSD); err != nil {
+		&check.InputTokens, &check.OutputTokens, &check.ReservedMicroUSD, &check.CostMicroUSD, &check.WithoutApproval); err != nil {
 		return run, err
 	}
 	if !safeTime(run.ID) || !safeTime(run.Revision) || !safeTime(run.RecordedMs) ||

@@ -3,7 +3,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vite-plus/test';
-import { runCli, withSandbox, type Sandbox } from '../support/cli-process.js';
+import { asUser, runCli, withSandbox, type Sandbox } from '../support/cli-process.js';
 import { calibrateTmuxTripwire } from './tmux-tripwire.js';
 
 async function api(sandbox: Sandbox, operation: string, input: unknown) {
@@ -969,8 +969,17 @@ describe('native Digest held delivery and checklist seam', () => {
       };
       const mark = async (value: string) =>
         expect(
-          (await runCli(sandbox, ['identity', 'meta', 'set', 'user', value, '--identity', 'Ben']))
-            .status
+          (
+            await runCli(asUser(sandbox), [
+              'identity',
+              'meta',
+              'set',
+              'user',
+              value,
+              '--identity',
+              'Ben',
+            ])
+          ).status
         ).toBe(0);
       const held = async () =>
         (await api(sandbox, 'digest.policy.show', { identities: [target] })).body.policies[0]

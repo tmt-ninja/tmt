@@ -1,6 +1,9 @@
 package ops
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func orderOf(pairs ...string) MemberOrder {
 	var order MemberOrder
@@ -45,20 +48,61 @@ func TestRemovingAParentPromotesItsChildrenInItsPlace(t *testing.T) {
 	}
 }
 
-func TestPruningDropsMembersThatLeftAnObservedSquadOnly(t *testing.T) {
+// #8732: a restored workspace shows its members one at a time, so a complete
+// read that misses some of them must not change the saved nesting.
+func TestAReadThatMissesMembersKeepsTheSavedNesting(t *testing.T) {
+	app := nestingCase(t, "agents-nesting-lifted", Look{})
+	app.moving = nil
+	const lead, gone = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	saved := orderOf(lead, "", gone, lead, sceneMember, gone)
+	app.workspace.Placements = Placements{sceneRoom: saved}
+	app.TakeJobs()
+	squad := app.rosterSquad(sceneRoom)
+	squad.Members = []string{lead, sceneMember}
+	app.saveLanding()
+	if jobs := app.TakeJobs(); len(jobs) != 0 {
+		t.Fatalf("a landed read queued %d saves", len(jobs))
+	}
+	if got := membersOf(app.workspace.Placements[sceneRoom]); !slices.Equal(got, membersOf(saved)) {
+		t.Fatalf("saved nesting = %v", got)
+	}
+	// While the middle one is away its child shows under the lead.
+	if got := saved.walk(squad.Members); len(got) != 2 || got[1] != (placedMember{sceneMember, 1}) {
+		t.Fatalf("shown = %v", got)
+	}
+}
+
+func TestReorderingKeepsThePlacesItCouldNotShow(t *testing.T) {
+	saved := orderOf("lead", "", "away", "lead", "child", "away", "last", "")
+	draft := saved.admitted([]string{"lead", "child", "last"})
+	if got := membersOf(draft); !slices.Equal(got, []string{"lead<", "child<lead", "last<"}) {
+		t.Fatalf("draft = %v", got)
+	}
+	draft.shift("last", shiftEarlier)
+	if got := membersOf(saved.keeping(draft)); !slices.Equal(got, []string{"last<", "child<away", "lead<", "away<lead"}) {
+		t.Fatalf("reordered = %v", got)
+	}
+	// A child the person moved out stays out.
+	draft = saved.admitted([]string{"lead", "child", "last"})
+	draft.shift("child", shiftOutdent)
+	if got := saved.keeping(draft); got.parent("child") != nil || *got.parent("away") != "lead" {
+		t.Fatalf("outdented = %v", membersOf(got))
+	}
+	// The lead nested below the unseen member's child: the unseen one follows it.
+	draft = orderOf("child", "", "lead", "child", "last", "")
+	if got := saved.keeping(draft); got.parent("child") != nil || *got.parent("lead") != "child" || *got.parent("away") != "lead" {
+		t.Fatalf("nested = %v", membersOf(got))
+	}
+}
+
+func TestLeavingDeletesOnlyThatSavedPlace(t *testing.T) {
 	room := sceneRoom
-	roster := &OpsRoster{Observation: ObservationComplete, MembershipComplete: true, Members: map[string]*OpsMember{},
-		Squads: []OpsSquad{{RoomID: room, Members: []string{"a"}, Observation: ObservationComplete}}}
-	placements := Placements{room: orderOf("a", "", "gone", "a")}
-	next, ok := placements.pruned(roster)
-	if !ok || len(next[room]) != 1 || next[room][0].member != "a" || len(placements[room]) != 2 {
-		t.Fatalf("%v %v (held %v)", ok, next, placements)
+	placements := Placements{room: orderOf("a", "", "b", "a", "c", "b"), "": orderOf("d", "")}
+	next := placements.leaving(&room, "b")
+	if got := membersOf(next[room]); !slices.Equal(got, []string{"a<", "c<a"}) || len(placements[room]) != 3 || len(next[""]) != 1 {
+		t.Fatalf("%v (held %v)", next, placements)
 	}
-	if _, ok := next.pruned(roster); ok {
-		t.Fatal("nothing left to prune")
-	}
-	roster.Squads[0].Observation = ObservationPartial
-	if _, ok := placements.pruned(roster); ok {
-		t.Fatal("a partly observed squad keeps its order")
+	if next := placements.leaving(nil, "d"); len(next) != 1 {
+		t.Fatalf("an empty group stays: %v", next)
 	}
 }

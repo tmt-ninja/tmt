@@ -55,9 +55,10 @@ type Permit struct {
 func (p *Permit) Release() { p.busy.Store(false) }
 
 // OwnerBrowser reports whether the grant is the owner's own paired browser
-// on this door, whose pairing was confirmed at this machine's terminal.
+// on the loopback door, whose pairing was confirmed at this machine's terminal.
+// A device of the network entry never counts, whatever its member's role is.
 func (p *Permit) OwnerBrowser() bool {
-	return p.Grant.Kind == "browser" && p.Grant.Origin == p.sessions.cfg.DoorOrigin
+	return p.Grant.Kind == "browser" && p.Grant.Origin == p.sessions.cfg.DoorOrigin && !remoteprotocol.NetworkOrigin(p.Grant.Origin)
 }
 
 // Response signs a reply to the permitted message.
@@ -317,7 +318,7 @@ func messagePolicy(action BindingAction, grant remoteprotocol.Grant, envelope re
 		return "REMOTE_INPUT_INVALID", "Route and signed operation disagree."
 	}
 	if remoteprotocol.NetworkOrigin(grant.Origin) {
-		if action == Append && (envelope.Operation == "network.invite" || envelope.Operation == "network.status" || envelope.Operation == "network.revoke") {
+		if action == Append && (envelope.Operation == "network.invite" || envelope.Operation == "network.status") {
 			return "", ""
 		}
 		return "REMOTE_SCOPE_DENIED", "Network members have no Core scopes."

@@ -320,19 +320,66 @@ button.colab-work-number:focus-visible {
     display: none;
   }
 }
-/* Open document tabs (#7522) take the title's place on a wide bar, where the current tab names the
-   page. A phone draws one count button and keeps the title after it, so the button never moves. */
-.colab-document-tabs {
-  flex: 1;
-  min-width: 0;
-}
+/* The window's document tabs (#7522, #8815) stand in front of the page's title on every width. On a
+   wide bar the current tab names the page instead of it; a phone draws one count button of a fixed
+   size and keeps the title. */
 @media (min-width: 901px) {
   .colab-topbar-identity[data-tabs] > :is(h1, .colab-topbar-label) {
     display: none;
   }
+  /* The page's own, hidden name leaves no gap beside the tabs either. */
+  .tmt-ui-topbar-title:has(.colab-document-tabs) {
+    gap: 0;
+  }
+  .tmt-ui-topbar:has(.colab-document-tabs) :is(.tmt-ui-topbar-controls, .tmt-ui-topbar-status) {
+    gap: var(--tmt-ui-space-s);
+  }
+  /* A page's rail takes its column from the bar too. A list has none: there the bar's right side is
+     wider by that much, so the tabs keep their room. */
+  .tmt-ui-shell:not([data-side-rail])
+    .tmt-ui-topbar:has(.colab-document-tabs)
+    .tmt-ui-topbar-controls {
+    inline-size: calc(248px + var(--tmt-ui-side-rail-width));
+  }
+  .tmt-ui-topbar-status:has(> .tmt-ui-topbar-route > .colab-topbar-chips) {
+    min-width: 0;
+  }
+  /* One line high: a chip with no room left goes to a second line, which does not show, so none is
+     ever cut in half. The page's status details name the projects too. */
+  .colab-topbar-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    align-content: flex-start;
+    justify-content: flex-end;
+    gap: var(--tmt-ui-space-m) var(--tmt-ui-space-xs);
+    height: 24px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  /* A reader's sub-pages list hangs from its chip, below the line. */
+  .colab-topbar-chips:has(.work-body-transition[data-open='true']) {
+    overflow: visible;
+  }
+  /* The first line is never empty, so the first chip leaves it too when it is too wide. */
+  .colab-topbar-chips::before {
+    height: 100%;
+    content: '';
+  }
+  /* Beside a chip the shared mark stands without its word, which is still read. */
+  .tmt-ui-topbar:has(.colab-topbar-chips > *)
+    .page-attention[data-attention='shared']
+    .page-attention-word {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 @media (max-width: 900px) {
-  .colab-document-tabs {
+  .tmt-ui-topbar-lead:has(> .colab-document-tabs) {
     flex: none;
     width: 64px;
   }

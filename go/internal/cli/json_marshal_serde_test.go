@@ -28,7 +28,7 @@ func TestConfigFileKeepsSerdeEscapesInUserName(t *testing.T) {
 	t.Chdir(workspace)
 	var stdout, stderr bytes.Buffer
 	args := []string{"config", "set", "user.name", "R&D <x>", "--global", "--json"}
-	if status := (application{}).run(context.Background(), args, &stdout, &stderr); status != 0 {
+	if status := personApplication().run(context.Background(), args, &stdout, &stderr); status != 0 {
 		t.Fatalf("exit %d, stdout %q, stderr %q", status, &stdout, &stderr)
 	}
 	found := false

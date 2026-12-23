@@ -360,6 +360,20 @@ unavailable host refuses without a fallback. A built-in launch returns once the
 ordinary managed launcher inside its PTY confirms admission; it reports the host
 and actual bound name. Closing the launching terminal leaves that member running.
 Unconfirmed startup reports possible effects and a pane to inspect, never a resend.
+From an interactive terminal the launch then attaches.
+
+A built-in member's supervisor alone says whether its program runs, is suspended or has
+ended, or a person's shell runs in its terminal. `attach`, `resume`, the
+[kept terminal](identity-status-v1.md#kept-terminal) fields and the board read that answer:
+
+- **Ended:** `attach` says how it ended and offers to resume, start a new conversation
+  or leave. A view that is open when the program ends does the same, and follows when
+  the member is started from another view. Plain `resume` from any host starts it again
+  in the terminal it kept, not in the caller's pane.
+- **Suspended:** `attach` continues it.
+- **Shell:** `attach` shows it. `resume` starts nothing until that shell ends.
+- **Waits:** the supervisor has 3 seconds to answer and a start has 1 minute. A refusal
+  names what did not answer, and says that no launch was sent when none was.
 The existing provider and exchange admission contracts apply unchanged.
 
 `check` reads the supervisor's current `vt100` screen, with zero scrollback, bounded
@@ -755,7 +769,11 @@ A shared Codex caller keeps `CALLER_IDENTITY_AMBIGUOUS` and reason
 `codex-shared-server` with the restart command `tmt run <name> codex`.
 A confirmed storage write denial with `CODEX_SANDBOX` set keeps
 `STORAGE_NOT_WRITABLE` and reason `codex-sandbox`. The human and JSON fixes
-for `reply` and `x ack` explain final-message capture. For other writes TMT
+for `reply` and `x ack` explain final-message capture only when read-only
+discovery verifies the managed launch for the current thread and the caller
+matches its live process ancestry or verified shared server lease. Environment
+markers alone never prove capture. Missing, stale or unreadable evidence directs
+the user to restart with `tmt run <name> codex`. For other writes TMT
 names the data directory and directs the user to Codex approval if policy
 allows it. Never retry anonymously or change provider configuration.
 
@@ -820,6 +838,29 @@ Core uses each one:
 shell. Any error answer, a timeout or an invalid `argv` means the resume
 failed: core reports it and starts nothing. A failed resume never starts a
 fresh session.
+
+#### One member in another host
+
+`tmt resume <identity> --move` continues a member in the caller's pane, whichever
+hosts the two panes belong to. `resume` and `resume --move` are the only owners of
+a start; a workspace restore runs `resume` and holds no launch code.
+
+- **Restart record:** the identity's remembered session and launch preset, read
+  live from Core's storage at the start. No host, snapshot or driver holds a copy.
+- **Source:** each host answers for its own pane. An answer that is missing or
+  uncertain refuses the move, and the member stays where it is.
+- **Order:** the old agent is confirmed ended before the binding moves, and the
+  new agent starts after that. A refusal before the stop changes nothing. A
+  failure after it keeps the identity and its session, so `resume` can try again.
+- **The pane left behind:** its host clears the member's marker, best effort. The
+  pane stays open, except that a built-in terminal ends with the agent it ran. It
+  stays when a person's shell runs in it or its state cannot be read.
+- **Plain `resume` never moves a running member.** It answers `ALREADY_RUNNING`
+  (exit 5) with the host and pane, here or in another host. An agent that is
+  suspended or cannot be confirmed is `RUNTIME_CONFLICT` (exit 5). An agent whose
+  pane is proven gone is ending, not running: `resume` waits up to 10 s for that
+  exact process and its launcher to end, then starts. If they do not end, it
+  refuses with `RUNTIME_CONFLICT` and names the process.
 
 #### Built-in driver switch
 

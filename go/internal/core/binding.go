@@ -161,7 +161,7 @@ func EvaluateBinding(identity Identity, binding *Binding, probe EndpointProbe) (
 		if pane.PID != binding.PanePID || IncarnationsDiffer(binding.PaneIncarnation, pane.Incarnation) {
 			return BindingEndpointLost, nil
 		}
-		if !validBindingMarker(identity.ID, binding, pane.Marker) {
+		if !binding.OwnsMarker(identity.ID, pane.Marker) {
 			return BindingMarkerMismatch, nil
 		}
 		return BindingActive, &pane
@@ -174,7 +174,9 @@ func IncarnationsDiffer(recorded, observed *string) bool {
 	return recorded != nil && observed != nil && *recorded != *observed
 }
 
-func validBindingMarker(identity IdentityID, binding *Binding, marker *BindingMarker) bool {
+// OwnsMarker reports whether a pane's marker was written for this binding.
+// Every reader decides ownership here, so a rename loses no member anywhere.
+func (binding *Binding) OwnsMarker(identity IdentityID, marker *BindingMarker) bool {
 	if marker == nil || binding.IdentityID != identity || marker.IdentityID != identity ||
 		marker.BindingID != binding.ID || marker.ServerID != binding.Server.ID || marker.PanePID != binding.PanePID {
 		return false

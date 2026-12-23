@@ -93,7 +93,7 @@ func TestHaltingAContinuousClockReapsItsCoreChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := startWorker(core, config, true, true, wallClock, spawnFeed, nil)
+	w := startWorker(core, config, true, true, wallClock, spawnFeed, nil, nil)
 	pidFile := filepath.Join(root, "pid")
 	deadline := time.Now().Add(10 * time.Second)
 	var pid int
@@ -123,11 +123,11 @@ func TestTheBoardClockGateWaitsForAFreshBoardAndQuietKeys(t *testing.T) {
 	if gate.ready() {
 		t.Fatal("open before any frame")
 	}
-	gate.drawn(false)
+	gate.drawn(false, true)
 	if gate.ready() {
 		t.Fatal("open after a loading frame")
 	}
-	gate.drawn(true)
+	gate.drawn(true, true)
 	if !gate.ready() {
 		t.Fatal("shut after a fresh frame with no keys")
 	}
@@ -139,7 +139,7 @@ func TestTheBoardClockGateWaitsForAFreshBoardAndQuietKeys(t *testing.T) {
 	if !gate.ready() {
 		t.Fatal("shut after inputQuiet without keys")
 	}
-	gate.drawn(false)
+	gate.drawn(false, true)
 	if !gate.ready() {
 		t.Fatal("a later loading frame shut it again")
 	}

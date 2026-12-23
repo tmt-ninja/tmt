@@ -12,6 +12,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -158,7 +159,7 @@ func (r workspaceRestoreReport) Human(w io.Writer) error {
 	if n := counts["merged-beside"]; n != 0 {
 		fmt.Fprintf(&text, ", %d added to the fresh default session", n)
 	}
-	fmt.Fprintf(&text, ", %d already restored", counts["skip_existing"])
+	fmt.Fprintf(&text, ", %d already open", counts["skip_existing"])
 	if r.Status == "partial" {
 		text.WriteString(", partial restore")
 	}
@@ -220,10 +221,17 @@ func (app application) runWorkspaceRestore(ctx context.Context, root home.Root, 
 		}
 	}
 	document := prepared.Document()
-	result, err := prepared.Restore(ctx, client, root, len(inv.operands) > 0, executable)
+	result, err := prepared.Restore(ctx, client, root, len(inv.operands) > 0, executable,
+		func(ctx context.Context, identity core.Identity, binding core.Binding) (bool, error) {
+			return app.observeWorkspaceRestoreBinding(ctx, root, identity, binding)
+		})
+	if errors.Is(err, workspace.ErrRestoreMembersUnknown) {
+		return bindingFailure("WORKSPACE_MEMBERS_UNKNOWN", "None of the saved members exist here, so nothing was restored. "+
+			"The snapshot may come from another computer or data directory. To open only its windows, add --layout-only.", 1)
+	}
 	if errors.Is(err, workspace.ErrRestoreIdentities) {
 		// Native reports this read before reaching the host, without a report.
-		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", workspace.ErrRestoreIdentities.Error(), 1)
+		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error()+". Nothing was restored.", 1)
 	}
 	if err != nil {
 		failure := bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", "Could not restore workspace layout: "+err.Error(), 1)

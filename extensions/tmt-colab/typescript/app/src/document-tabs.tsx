@@ -1,18 +1,20 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ComponentPropsWithRef,
   type KeyboardEvent,
   type MouseEvent,
-  type RefObject,
 } from 'react';
 import { useRouter } from '@tanstack/react-router';
 import { BrowserDocumentTabs, type BrowserDocumentTab } from '@tmt/browser-ui/document-tabs';
 import '@tmt/browser-ui/document-tabs.css';
+import { BrowserTopBarLead } from '@tmt/browser-ui/react';
 import {
   documentIds,
   listDocuments,
@@ -23,6 +25,7 @@ import {
 import { pageTitle } from './page-index.js';
 import { pageLinkKey } from './page-link.js';
 import { openSearch, pageSearch } from './reading-link.js';
+import { SharedTopBar } from './shared-top-bar.js';
 import { text } from './strings.js';
 import type { PageSummary } from './transport.js';
 
@@ -36,8 +39,8 @@ export interface DocumentTabs {
   current?: string;
   /** `number` sets a page apart from another open one with the same title. */
   tabs: readonly (BrowserDocumentTab & { number?: string })[];
-  /** Set when the keyboard changed the page, so the new page's strip takes focus back. */
-  refocus: RefObject<boolean>;
+  /** An open page tells its own title, newer than the list's. */
+  name(id: string, title: string): void;
   /** Adds a page behind what is on screen. `place` is where in it a link points. */
   openInTab(id: string, place?: PageHint): void;
   /** Shows a page: its own tab when it has one, else the current tab, else a new one. */
@@ -52,13 +55,19 @@ export function useDocumentTabs(
   current: string | null | undefined,
   pathname: string,
   search: Record<string, unknown>,
-  pages: readonly PageSummary[],
+  /** The page list; undefined until it is read. */
+  pages: readonly PageSummary[] | undefined,
 ): DocumentTabs | undefined {
   const router = useRouter();
   // A link to a passage opens its tab there, the first time the reader looks at it. The address
   // holds pages only, so a reload before that opens the page at its top.
   const places = useRef(new Map<string, PageHint>());
-  const refocus = useRef(false);
+  const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
+  const name = useCallback(
+    (id: string, title: string) =>
+      setNames((all) => (all.get(id) === title ? all : new Map(all).set(id, title))),
+    [],
+  );
   // A list's address keeps the page the reader left (#8723): arriving there it still says only "the
   // open page", so it is named once, and arriving on the next page says "the open page" again.
   const [left, setLeft] = useState(current);
@@ -116,21 +125,21 @@ export function useDocumentTabs(
     };
     return {
       current: current ?? undefined,
-      refocus,
+      name,
       tabs: ids.map((id) => {
-        const page = pages.find((item) => item.id === id);
+        const page = pages?.find((item) => item.id === id);
         const fields = page?.summary?.fields;
         // A page the list does not hold may be deleted, or only past its end; one it holds may have
         // no title read yet. Neither is an untitled page.
-        const title = !page
-          ? text.teamWork.menu.unlistedPage
-          : page.titleMissing
-            ? (page.workNumber ?? text.teamWork.menu.unlistedPage)
-            : pageTitle(page);
+        const own = names.get(id);
+        const listed = !page ? undefined : page.titleMissing ? page.workNumber : pageTitle(page);
+        const title =
+          (id === current ? (own ?? listed) : (listed ?? own)) ??
+          (pages ? text.teamWork.menu.unlistedPage : text.loading);
         const same =
           page?.workNumber !== undefined &&
           ids.some((other) => {
-            const beside = other !== id && pages.find((item) => item.id === other);
+            const beside = other !== id && pages?.find((item) => item.id === other);
             return beside && pageTitle(beside) === title;
           });
         return {
@@ -162,7 +171,7 @@ export function useDocumentTabs(
       },
       closeOthers: () => current && keep([current]),
     };
-  }, [current, left, pathname, search, pages, router]);
+  }, [current, left, pathname, search, pages, router, names, name]);
 }
 export const DocumentTabsContext = createContext<DocumentTabs | undefined>(undefined);
 
@@ -172,44 +181,36 @@ export const useDocumentStrip = () => {
   return documents && documents.tabs.length > (documents.current ? 1 : 0) ? documents : undefined;
 };
 
-/** `title` is the open page's own title, newer than the list's. */
-export function DocumentStrip({ title }: { title: string }) {
+/** Tells the window's tabs the open page's own title, before the page is painted. */
+export function useOpenPageTitle(id: string, title: string | undefined) {
+  const name = useContext(DocumentTabsContext)?.name;
+  useLayoutEffect(() => {
+    if (title !== undefined) name?.(id, title);
+  }, [name, id, title]);
+}
+
+/** The window's one tab bar (#8815). The shell draws it beside its pages, never inside one, so a
+ * page that comes, waits or goes neither adds a bar nor redraws this one. */
+export function DocumentStrip() {
   const documents = useDocumentStrip();
-  const root = useRef<HTMLDivElement>(null);
-  const current = documents?.current;
-  const refocus = documents?.refocus;
-  useEffect(() => {
-    const tab = root.current?.querySelector<HTMLElement>(`[data-document-tab="${current}"]`);
-    if (!tab || !refocus?.current) return;
-    if (document.activeElement === document.body) tab.focus({ preventScroll: true });
-    const done = () => (refocus.current = false);
-    // The page may still draw its bar once more; the reader's next key or press ends it.
-    addEventListener('keydown', done, { capture: true, once: true });
-    addEventListener('pointerdown', done, { capture: true, once: true });
-    return () => {
-      removeEventListener('keydown', done, { capture: true });
-      removeEventListener('pointerdown', done, { capture: true });
-    };
-  }, [current, refocus]);
-  if (!documents) return null;
-  const byKey = (act: (id: string) => void) => (id: string) => {
-    documents.refocus.current = root.current?.querySelector('[role="tab"]:focus-visible') != null;
-    act(id);
-  };
+  const shared = useContext(SharedTopBar);
+  if (!documents || !shared) return null;
   return (
-    <div className="colab-document-tabs" ref={root}>
-      <BrowserDocumentTabs
-        label={text.teamWork.menu.openPages}
-        current={documents.current}
-        tabs={documents.tabs.map(({ number, ...tab }) => {
-          const own = tab.id === documents.current ? title : tab.title;
-          return { ...tab, title: number ? `${number} · ${own}` : own };
-        })}
-        onSelect={byKey(documents.open)}
-        onClose={byKey(documents.close)}
-        onCloseOthers={documents.closeOthers}
-      />
-    </div>
+    <BrowserTopBarLead>
+      <div className="colab-document-tabs">
+        <BrowserDocumentTabs
+          label={text.teamWork.menu.openPages}
+          current={documents.current}
+          tabs={documents.tabs.map(({ number, ...tab }) => ({
+            ...tab,
+            title: number ? `${number} · ${tab.title}` : tab.title,
+          }))}
+          onSelect={documents.open}
+          onClose={documents.close}
+          onCloseOthers={documents.closeOthers}
+        />
+      </div>
+    </BrowserTopBarLead>
   );
 }
 

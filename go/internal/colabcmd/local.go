@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -81,7 +82,10 @@ func (c *command) local(ctx context.Context, args []string) error {
 	// Deleting is permanent, so it needs --yes.
 	if len(args) > 0 && args[0] == "delete" {
 		if !slices.Contains(args, "--yes") {
-			return errors.New("COLAB_CONFIRMATION_REQUIRED")
+			if done, err := c.confirmDelete(ctx, args[1:]); done || err != nil {
+				return err
+			}
+			args = append(args, "--yes")
 		}
 		return c.pagePolicy(ctx, args[0], args[1:])
 	}
@@ -122,7 +126,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 		return c.create(ctx, args[2:], "shell")
 	}
 	if len(args) == 0 {
-		return errors.New("missing Colab command")
+		return errUsage
 	}
 	if args[0] == "block" {
 		return c.block(ctx, args[1:])
@@ -165,7 +169,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 		return c.pageCheck(ctx, args[1:])
 	}
 	if len(args) == 0 {
-		return errors.New("missing page command")
+		return errUsage
 	}
 	if args[0] == "ls" || args[0] == "list" {
 		return c.listPages(ctx, args[1:])
@@ -211,7 +215,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 			return err
 		}
 		if len(args) != 2 || !subpages && args[0] != "read" && args[0] != "show" && args[0] != "threads" {
-			return errors.New("invalid Colab command")
+			return errUsage
 		}
 		id, err := resolvePage(catalog, args[1])
 		if err != nil {
@@ -364,7 +368,7 @@ func (c *command) pageEdit(ctx context.Context, verb, selector string, args []st
 	switch kind {
 	case "canvas":
 		if reason == "" {
-			return fmt.Errorf("%w: A canvas page draws its own frame, so say why: --layout canvas --reason \"<one line>\".", errInputInvalid)
+			return fmt.Errorf("%w: A canvas page draws its own frame, so say why: --reason \"<one line>\".", errInputInvalid)
 		}
 		if !colabschema.ValidMetaValue("layoutReason", reason) {
 			return fmt.Errorf("%w: The reason is one line of text, at most 1024 bytes, without control characters.", errInputInvalid)
@@ -437,7 +441,7 @@ func (c *command) setLayout(ctx context.Context, id, kind, reason, revision stri
 
 func (c *command) create(ctx context.Context, args []string, pageType string) error {
 	fields := map[string]string{}
-	invalid := errors.New("invalid page creation options")
+	invalid := errUsage
 	for len(args) > 0 {
 		name := args[0]
 		args = args[1:]
@@ -460,9 +464,12 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 	req := serve.Create{Page: newID(), Title: strings.TrimSpace(fields["--title"]), PageType: pageType, Project: fields["--project"]}
 	var checks pagecheck.Report
 	if _, named := fields["--project"]; named && !colabstore.ValidProject(req.Project) {
-		return errors.New("Invalid project name.")
+		return says(errInputInvalid, "The page was not created: a project name has 1 to 32 characters, with single spaces inside.")
 	}
-	if req.Title == "" || len(req.Title) > 256<<10 || !utf8.ValidString(req.Title) {
+	if req.Title == "" {
+		return says(errInputInvalid, "The page was not created: it needs a title. Add --title TITLE.")
+	}
+	if len(req.Title) > 256<<10 || !utf8.ValidString(req.Title) {
 		return invalid
 	}
 	reason, kind, file := strings.TrimSpace(fields["--reason"]), fields["--layout"], fields["--file"]
@@ -498,6 +505,9 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 				return err
 			}
 		} else {
+			if kind == "" {
+				kind = "column"
+			}
 			if !colabschema.ValidMetaValue("layout", kind) {
 				return invalid
 			}
@@ -527,8 +537,12 @@ func (c *command) create(ctx context.Context, args []string, pageType string) er
 			return checkRefused(report, reportJSON(report, len(raw)), "The page")
 		}
 		checks = report
-	} else if named || fields["--creator"] != "" || reason != "" || kind != "" || file != "" || fields["--strict"] != "" {
-		return invalid
+	} else {
+		for _, name := range []string{"--template", "--file", "--layout", "--creator", "--reason", "--strict"} {
+			if _, given := fields[name]; given {
+				return says(errInputInvalid, "The page was not created: %s goes with an HTML page. For one, add --html --reason TEXT. For a page of blocks, leave %s out and add content with tmt colab block batch.", name, name)
+			}
+		}
 	}
 	if fields["--open"] != "" && fields["--no-open"] != "" {
 		return invalid
@@ -682,7 +696,7 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 	}
 	days := expiryDays(settings)
 	cutoff := time.Now().UnixMilli() + 7*dayMS
-	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
 		type pending struct {
 			page colabstore.CatalogPage
 			row  listedPage
@@ -775,7 +789,61 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 		}
 		return c.print(out)
 	})
+	if c.newSpace(err) {
+		return c.print(colabstore.Catalog{Revision: "0", All: []colabstore.PageID{}, Pages: []colabstore.CatalogPage{}, Projects: []string{}, Pins: colabstore.ProjectPins{Names: []string{}}})
+	}
+	return err
 }
+
+// confirmDelete asks a person at a terminal, and refuses an agent or a script,
+// about a delete without --yes. It looks the page up first, so a wrong name is
+// told before anybody confirms it. done reports that the person said no.
+func (c *command) confirmDelete(ctx context.Context, args []string) (done bool, err error) {
+	var selector string
+	for i := 0; i < len(args) && selector == ""; i++ {
+		switch {
+		case args[i] == "--operation-id" || args[i] == "--expected-revision":
+			i++
+		case !strings.HasPrefix(args[i], "-"):
+			selector = args[i]
+		}
+	}
+	if selector == "" {
+		return false, errInputInvalid
+	}
+	id, err := c.pageID(ctx, selector)
+	if err != nil {
+		return false, err
+	}
+	if c.ask != nil {
+		yes, err := c.ask(fmt.Sprintf("Delete page %s for good, with its comments and attachments? [y/N] ", c.pageName(ctx, id)))
+		if err != nil || yes {
+			return false, err
+		}
+		_, err = fmt.Fprintln(c.out, "The page was not deleted.")
+		return true, err
+	}
+	return false, says(errConfirm, "The page was not deleted. A delete also removes its comments and attachments, and cannot be undone. To do it, run tmt colab delete %s --yes.", selector)
+}
+
+// pageName is a page's title in quotes, or its ID while it cannot be read.
+func (c *command) pageName(ctx context.Context, id string) string {
+	name := id
+	_ = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		v, err := o.Read(ctx, id)
+		if err != nil {
+			return err
+		}
+		meta, _ := v.Content["meta"].(object)
+		if title, _ := meta["title"].(string); title != "" {
+			name = strconv.Quote(title)
+		}
+		return nil
+	})
+	return name
+}
+
+var errConfirm = errors.New("COLAB_CONFIRMATION_REQUIRED")
 
 func (c *command) pin(ctx context.Context, selector string, pin bool) error {
 	var space, id string
@@ -797,7 +865,7 @@ func (c *command) pin(ctx context.Context, selector string, pin bool) error {
 			}
 			if row.ID == id {
 				if pin && row.Archived {
-					return errors.New("COLAB_PAGE_ARCHIVED")
+					return page.ErrArchived
 				}
 				changed = row.Pinned != pin
 			}

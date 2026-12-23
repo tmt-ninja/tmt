@@ -129,8 +129,8 @@ tty and foreground-group agreement when the direct terminal query is unavailable
 ## Restore preview
 
 `tmt workspace show [<name>] [--socket PATH] [--json]` reads the exact selected socket's
-snapshot without capture, publication, database initialization, reconciliation or
-provider observation. Outside the original tmux environment, select its absolute
+snapshot without capture, publication, reconciliation or provider observation; like
+a restore, it first brings an older store to the running version. Outside the original tmux environment, select its absolute
 socket path explicitly; no default server or snapshot-directory search occurs.
 Malformed, unsupported, oversized or symlinked snapshots are refused unchanged.
 
@@ -174,9 +174,9 @@ the tiled tree only and reports each float skipped.
 
 The built-in tmux adapter owns a finite creation budget (20 s plus 0.5 s per pane, at
 most two minutes, set by the CLI) and native server-incarnation fencing. `inspect_live`
-classifies each live session once (`LiveSession`: restored by this snapshot, fresh
+classifies each live session once (already open, fresh
 default, or in use) and the planner turns that into skip, merge into the fresh session, or
-create beside it; a session this snapshot restored is skipped whole, including its windows
+create beside it; `openSession` says which saved sessions are open, and those keep their windows
 and panes. Every refusal names its cause and next step; none is a bare "evidence" error.
 New sessions use only returned native IDs;
 shared saved windows link only among invocation-created sessions. User panes
@@ -199,7 +199,7 @@ remain refused unchanged.
 The command prints one created/skipped/partial summary, or one version 1 JSON
 result with session actions, recorded/native window and pane mappings, failures
 and retained bootstrap IDs. Partial failure returns exit 1, retains created
-resources and stops further effects; reruns skip the surviving sessions.
+resources and goes on with the next session unless the server is lost; reruns skip open sessions.
 
 A session containing only windows already created by this invocation needs a
 bootstrap `/bin/sh -i` shell. Its exact startup command is rechecked, and it may
@@ -223,12 +223,12 @@ or generic external dispatch with the recorded literal TMT argv. Core adds no
 provider launch path or board grammar. A pane is revived when its window belongs to at
 least one session restored whole (`created` or `merged`); a pane whose sessions are all
 `partial` or `not_attempted` waits as `skipped (session "<name>" incomplete)`, so one
-refused session never holds back the others. A session this snapshot already restored is
-skipped whole. Shared panes and repeated identities start at most once.
+refused session never holds back the others. A member of an already open session that does
+not run is started only in its own pane from an earlier restore (`@tmt.workspace-pane`),
+proven idle by `IdlePane`. Shared panes and repeated identities start at most once.
 
-Restore checks the snapshot name still names its original unretired UUID before
-starting resume. Renamed, replaced, missing, stale and sessionless identities need
-the user; no fresh conversation or automatic retry is substituted. Resume retains
+Restore finds a saved member by its unretired UUID and starts it under its current
+name. Replaced, missing, stale and sessionless identities need the user; no fresh conversation or automatic retry is substituted. Resume retains
 its own binding, live-agent, session, preset and channel admission rules. Current
 durable coordinates take precedence over snapshot conversation annotations.
 
@@ -242,7 +242,8 @@ and returns to that shell when the agent or board exits, preserving the pane.
 Startup errors retain resources and never authorize replay.
 
 Human output has one short line per pane; JSON adds `revival` rows with recorded
-and native pane IDs, name, status and message. Started means process startup was
-requested, not that the provider confirmed its conversation. Missing or stale
+and native pane IDs, name, status and message, in session and window order.
+`confirmStarts` reads each member's own binding, so started means it runs in its pane,
+not that the provider confirmed its conversation. Missing or stale
 sessions are reported without launching; a startup failure yields partial/exit 1.
 `--layout-only` preserves its output and storage-free behavior.

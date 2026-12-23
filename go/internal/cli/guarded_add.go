@@ -334,7 +334,7 @@ func observeGuardedTmux(ctx context.Context, host markedHost, socket, pane strin
 			return nil, bindingFailure("CLEANUP_ERROR", err.Error(), 1)
 		}
 		if errors.Is(err, os.ErrPermission) {
-			return nil, bindingFailure("TMUX_PERMISSION_DENIED", "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred.", 1)
+			return nil, bindingFailure("TMUX_PERMISSION_DENIED", "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation. No pane input occurred.", 1)
 		}
 		return nil, bindingFailure("RECONCILIATION_FAILED", err.Error(), 1)
 	}

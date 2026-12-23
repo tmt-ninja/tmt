@@ -60,12 +60,7 @@ func (choice BuiltinRestoreChoice) AcceptBuiltinRestoreChoice(root home.Root, ro
 	if doc.baseline != nil {
 		baseline = &doc.baseline.ID
 	}
-	store, err := openPublicationKey(root, builtinStoreKey)
-	if err != nil {
-		return false, err
-	}
-	defer store.close()
-	return store.acceptRestoredGeneration(*doc.entry.Generation, baseline)
+	return acceptRestored(root, builtinStoreKey, *doc.entry.Generation, baseline)
 }
 
 func WriteBuiltinRestoreReport(root home.Root, value any) (string, error) {

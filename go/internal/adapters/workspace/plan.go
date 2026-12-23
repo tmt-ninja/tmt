@@ -56,6 +56,7 @@ type PreviewRecord struct {
 	Identity   core.Identity
 	Remembered *core.ResumeSession
 	Channel    *bool
+	Binding    *core.Binding
 }
 
 // ReadPreviewRecords reads the current identities named by the frozen document.
@@ -72,7 +73,7 @@ func ReadPreviewRecords(ctx context.Context, root home.Root, snapshot Snapshot) 
 	}
 	records := make([]PreviewRecord, 0, len(rows))
 	for _, row := range rows {
-		records = append(records, PreviewRecord{Identity: row.Identity, Remembered: row.Remembered, Channel: row.Channel})
+		records = append(records, PreviewRecord{Identity: row.Identity, Remembered: row.Remembered, Channel: row.Channel, Binding: row.Binding})
 	}
 	return records, nil
 }

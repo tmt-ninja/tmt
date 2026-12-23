@@ -14,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 func TestReminderLocalAuthority(t *testing.T) {
@@ -173,7 +174,7 @@ func TestReminderCompactProcess(t *testing.T) {
 // with controlled ancestry, independent of the test runner's own provider.
 func TestReminderRecordedPerson(t *testing.T) {
 	runCLIWorlds(t, false, func(t *testing.T, w *cliProcessWorld) {
-		w.jsonCommand("config", "set", "user.name", "Board Ada", "--global")
+		storagetest.ConfigureUserName(t, w.root, "Board Ada")
 		person := w.api("user.identity", map[string]any{}, "")
 		id, ok := person.body["identityId"].(string)
 		if person.status != 0 || !ok {

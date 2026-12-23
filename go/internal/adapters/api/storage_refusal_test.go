@@ -15,7 +15,7 @@ func TestStorageNotWritableFaultCarriesTheCodexSandboxRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"error":{"code":"STORAGE_NOT_WRITABLE","message":"TMT cannot write its data directory /private/root. An agent sandbox may be blocking it: allow that directory or use the provider's escalation for the next authorized command. No API operation was performed."}}`; string(plain.Body) != want {
+	if want := `{"error":{"code":"STORAGE_NOT_WRITABLE","message":"TMT cannot write its data directory /private/root. An agent sandbox may be blocking it: use the provider's escalation for the next authorized command. No API operation was performed."}}`; string(plain.Body) != want {
 		t.Fatalf("plain = %s", plain.Body)
 	}
 	t.Setenv("CODEX_SANDBOX", "seatbelt")

@@ -58,3 +58,8 @@ export function acceptanceShardFiles(
   count: number,
   files?: readonly string[]
 ): string[];
+export const SMOKE_CASES: readonly (readonly [string, string])[];
+export function smokeSelection(
+  cases?: readonly (readonly [string, string])[],
+  read?: (file: string) => string
+): { files: string[]; grep: string };

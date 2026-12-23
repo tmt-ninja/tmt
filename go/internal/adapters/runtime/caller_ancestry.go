@@ -67,6 +67,14 @@ func (o Observer) readCallerPSTable(ctx context.Context) (CallerProcessTable, er
 // CallerAncestry reads one bounded process table and returns the exact chain
 // from the supplied process through the last positive ancestor.
 func (o Observer) CallerAncestry(ctx context.Context, processID int) ([]int, error) {
+	return o.CallerAncestryTo(ctx, processID, 0)
+}
+
+// CallerAncestryTo is CallerAncestry that ends at the process last when the
+// chain holds it, and leaves its ancestors unread. The supervisor of a built-in
+// member outlives the launcher above it, which exits while the member's first
+// hook asks for its caller (#8844); that exit says nothing about the member.
+func (o Observer) CallerAncestryTo(ctx context.Context, processID, last int) ([]int, error) {
 	if !validPID(processID) {
 		return nil, errCallerAncestry
 	}
@@ -75,24 +83,38 @@ func (o Observer) CallerAncestry(ctx context.Context, processID int) ([]int, err
 	// read uses ps.
 	if processID > 1 {
 		if link, ok := o.nativeLink(ctx, processID); ok {
-			return o.nativeLinkChain(ctx, processID, link)
+			return o.nativeLinkChain(ctx, processID, link, last)
 		}
 	}
 	table, err := o.ReadCallerProcessTable(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return table.Ancestry(processID)
+	return table.chain(processID, false, last)
+}
+
+// HasChildren reports whether any process has pid as its parent.
+func (o Observer) HasChildren(ctx context.Context, pid int) (bool, error) {
+	table, err := o.readCallerPSTable(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, row := range table.rows {
+		if row.parent == pid {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (table CallerProcessTable) Ancestry(processID int) ([]int, error) {
-	return table.chain(processID, false)
+	return table.chain(processID, false, 0)
 }
 
 // Commands returns the basename at each hop of the complete native command
 // chain. PID 1 is the boundary, not runtime evidence.
 func (table CallerProcessTable) Commands(processID int) ([]string, error) {
-	chain, err := table.chain(processID, true)
+	chain, err := table.chain(processID, true, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -103,12 +125,13 @@ func (table CallerProcessTable) Commands(processID int) ([]string, error) {
 	return commands, nil
 }
 
-func (table CallerProcessTable) chain(processID int, beforeInit bool) ([]int, error) {
+// chain ends at the process last when it holds it (see CallerAncestryTo).
+func (table CallerProcessTable) chain(processID int, beforeInit bool, last int) ([]int, error) {
 	if !validPID(processID) {
 		return nil, errCallerAncestry
 	}
 	if table.native != nil {
-		if err := table.native.walk(table.rows, processID); err != nil {
+		if err := table.native.walk(table.rows, processID, last); err != nil {
 			return nil, err
 		}
 	}
@@ -125,7 +148,7 @@ func (table CallerProcessTable) chain(processID int, beforeInit bool) ([]int, er
 			return nil, errCallerAncestry
 		}
 		chain = append(chain, pid)
-		if !beforeInit && row.parent == 0 {
+		if pid == last || !beforeInit && row.parent == 0 {
 			return chain, nil
 		}
 		pid = row.parent
@@ -258,9 +281,9 @@ func (o Observer) nativeLink(ctx context.Context, pid int) (sys.ProcessStart, bo
 }
 
 // nativeLinkChain is native ancestry.rs native_link_chain: the unnamed walk.
-// PID 1 ends the chain unread.
-func (o Observer) nativeLinkChain(ctx context.Context, first int, firstLink sys.ProcessStart) ([]int, error) {
-	walked, init, err := o.nativeWalk(ctx, first, firstLink, nil)
+// PID 1 ends the chain unread, and so does the parent of last.
+func (o Observer) nativeLinkChain(ctx context.Context, first int, firstLink sys.ProcessStart, last int) ([]int, error) {
+	walked, init, err := o.nativeWalk(ctx, first, firstLink, nil, last)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +312,8 @@ type walkedLink struct {
 // read of every link agreeing on all of them. A read that fails, disagrees or
 // sees a process that is not live fails closed; it is never completed with
 // ps. It returns the links nearest first, and whether PID 1 (unread) ends it.
-func (o Observer) nativeWalk(ctx context.Context, first int, firstLink sys.ProcessStart, firstName *walkedLink) ([]walkedLink, bool, error) {
+// The walk ends at last, whose own parent is no part of it and may change.
+func (o Observer) nativeWalk(ctx context.Context, first int, firstLink sys.ProcessStart, firstName *walkedLink, last int) ([]walkedLink, bool, error) {
 	named := firstName != nil
 	read := func(pid int) (walkedLink, bool) {
 		link, ok := o.nativeLink(ctx, pid)
@@ -322,7 +346,7 @@ func (o Observer) nativeWalk(ctx context.Context, first int, firstLink sys.Proce
 			return nil, false, errCallerAncestry
 		}
 		walked = append(walked, current)
-		if current.link.Parent == 0 {
+		if current.link.Parent == 0 || pid == last {
 			break
 		}
 		if current.link.Parent == 1 {
@@ -334,12 +358,12 @@ func (o Observer) nativeWalk(ctx context.Context, first int, firstLink sys.Proce
 			return nil, false, errCallerAncestry
 		}
 	}
-	if !init && walked[len(walked)-1].link.Parent != 0 {
+	if end := walked[len(walked)-1]; !init && end.link.Parent != 0 && end.pid != last {
 		return nil, false, errCallerAncestry
 	}
 	for _, seen := range walked {
 		again, ok := read(seen.pid)
-		if !ok || again.link.Parent != seen.link.Parent || !sameRun(seen.link, again.link) ||
+		if !ok || again.link.Parent != seen.link.Parent && seen.pid != last || !sameRun(seen.link, again.link) ||
 			again.name != seen.name || again.opaque != seen.opaque {
 			return nil, false, errCallerAncestry
 		}
@@ -368,7 +392,7 @@ func (o Observer) nativeName(ctx context.Context, pid int) (string, bool, bool) 
 // walk fills rows with the verified native named chain from first (native
 // command_chain). A first process with no native link keeps the ps table, as
 // native's does; any later failure fails closed.
-func (n *nativeChains) walk(rows map[int]processRow, first int) error {
+func (n *nativeChains) walk(rows map[int]processRow, first, last int) error {
 	if _, walked := rows[first]; walked {
 		return nil
 	}
@@ -386,7 +410,7 @@ func (n *nativeChains) walk(rows map[int]processRow, first int) error {
 	if !ok {
 		return errCallerAncestry
 	}
-	walked, init, err := o.nativeWalk(ctx, first, link, &walkedLink{name: name, opaque: opaque})
+	walked, init, err := o.nativeWalk(ctx, first, link, &walkedLink{name: name, opaque: opaque}, last)
 	if err != nil {
 		return err
 	}

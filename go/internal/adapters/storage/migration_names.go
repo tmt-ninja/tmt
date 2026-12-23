@@ -115,6 +115,7 @@ var migrationNames = [...]string{
 	"store the user's evaluator commands and default evaluator",
 	"add check jobs, their approval and budget, and one run history",
 	"keep the latest failed start of a scheduled job",
+	"let the user lift the daily limits and the approval of check jobs",
 }
 
 const SchemaVersion = len(migrationNames)

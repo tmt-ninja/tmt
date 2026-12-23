@@ -56,7 +56,7 @@ func (n *Invites) Confirm(ctx context.Context, id, words string) error {
 			return nil
 		}
 	}
-	return remoteprotocol.NewError("REMOTE_INPUT_INVALID", "No pending invitation matches those four words.")
+	return remoteprotocol.NewError("REMOTE_INPUT_INVALID", "Nothing was confirmed: no waiting device of this invitation shows those four words. Compare them again. If they differ, do not confirm it. If the device stopped waiting, press Pair on it again.")
 }
 
 func (n *Invites) confirmed(ctx context.Context, id string, key [32]byte) bool {

@@ -26,17 +26,18 @@ func (s *Storage) ReadJobCheck(ctx context.Context, jobID string, now uint64) (c
 	}
 	err = s.transact(ctx, true, func(r records) error {
 		var err error
-		state, err = readJobCheck(r, jobID)
+		grants := s.checkGrants()
+		state, err = readJobCheck(r, grants, jobID)
 		if err != nil {
 			return err
 		}
-		state.Limits, err = checkLimits(r, calendar, now)
+		state.Limits, err = checkLimits(r, grants, calendar, now)
 		return err
 	})
 	return state, err
 }
 
-func readJobCheck(r records, jobID string) (core.JobCheckState, error) {
+func readJobCheck(r records, grants checkGrants, jobID string) (core.JobCheckState, error) {
 	var state core.JobCheckState
 	if !validJobWriteID(&jobID) {
 		return state, invalidJobWrite()
@@ -62,24 +63,63 @@ func readJobCheck(r records, jobID string) (core.JobCheckState, error) {
 			return state, err
 		}
 	}
-	var approval core.JobCheckApproval
-	err = r.one("SELECT definition_sha256,probe_path,approved_ms FROM orchestration_job_approvals WHERE job_id=?", jobID).
-		Scan(&approval.Digest, &approval.ProbePath, &approval.AtMs)
-	if isNoRows(err) {
-		return state, nil
+	state.Off = grants.approvalOff()
+	if approval, ok := grants.Approvals[jobID]; ok {
+		state.Approval = new(core.JobCheckApproval(approval))
+		state.Approved = approval.Digest == state.Digest(approval.ProbePath)
 	}
+	return state, nil
+}
+
+// ReadCheckApproval returns the approval setting of all checks and the checks
+// that depend on it.
+func (s *Storage) ReadCheckApproval(ctx context.Context) (state core.CheckApprovalState, err error) {
+	err = s.transact(ctx, true, func(r records) (err error) {
+		state, err = checkApproval(r, s.checkGrants())
+		return err
+	})
+	return state, err
+}
+
+// SetCheckApproval switches the approval of all checks off, or on again with
+// nil. It changes no approval, and returns the state it left.
+func (s *Storage) SetCheckApproval(ctx context.Context, off *core.CheckApprovalOff) (state core.CheckApprovalState, err error) {
+	if off != nil && (!safeTime(off.AtMs) || !validProbePath(off.ProbePath)) {
+		return state, invalidJobWrite()
+	}
+	err = s.changeCheckGrants(ctx, func(r records, grants *checkGrants) error {
+		grants.Off = (*storedApprovalOff)(off)
+		state, err = checkApproval(r, *grants)
+		return err
+	})
+	return state, err
+}
+
+func validProbePath(path string) bool { return path != "" && len(path) <= 16384 }
+
+func checkApproval(r records, grants checkGrants) (state core.CheckApprovalState, err error) {
+	state.Off = grants.approvalOff()
+	ids, err := scanRows(r, "SELECT id FROM orchestration_jobs WHERE removed=0 AND kind='check' ORDER BY number",
+		func(row scanner) (id string, err error) { return id, row.Scan(&id) })
 	if err != nil {
 		return state, err
 	}
-	state.Approval = &approval
-	state.Approved = approval.Digest == state.Digest(approval.ProbePath)
+	for _, id := range ids {
+		check, err := readJobCheck(r, grants, id)
+		if err != nil {
+			return state, err
+		}
+		if !check.Approved {
+			state.Unapproved = append(state.Unapproved, core.JobLabel(check.Job.Number, nil))
+		}
+	}
 	return state, nil
 }
 
 // checkLimits returns the daily limits and what today used of them. A run whose
 // evaluator never started costs nothing; one that still works or has an unknown
 // cost keeps its whole reservation.
-func checkLimits(r records, calendar digestCalendar, now uint64) (limits core.CheckLimits, err error) {
+func checkLimits(r records, grants checkGrants, calendar digestCalendar, now uint64) (limits core.CheckLimits, err error) {
 	if calendar.loadErr != nil {
 		return limits, invalidJobWrite()
 	}
@@ -91,10 +131,7 @@ func checkLimits(r records, calendar digestCalendar, now uint64) (limits core.Ch
 	if err != nil {
 		return limits, err
 	}
-	err = r.one("SELECT daily_runs,daily_micro_usd FROM orchestration_check_budget WHERE id=1").Scan(&limits.DailyRuns, &limits.DailyMicroUSD)
-	if err != nil && !isNoRows(err) {
-		return limits, err
-	}
+	limits.DailyRuns, limits.DailyMicroUSD = core.DailyLimit(grants.DailyRuns), core.DailyLimit(grants.DailyMicroUSD)
 	err = r.one(`SELECT COUNT(*),COALESCE(SUM(COALESCE(cost_micro_usd,reserved_micro_usd)),0)
 		FROM orchestration_job_runs WHERE evaluator_started=1 AND recorded_ms>=?`, start).Scan(&limits.Runs, &limits.SpentMicroUSD)
 	return limits, err
@@ -103,31 +140,33 @@ func checkLimits(r records, calendar digestCalendar, now uint64) (limits core.Ch
 // ApproveJobCheck records the user's approval of the definition they saw. An
 // edit made since then is refused.
 func (s *Storage) ApproveJobCheck(ctx context.Context, jobID string, approval core.JobCheckApproval) error {
-	if !safeTime(approval.AtMs) || approval.ProbePath == "" || len(approval.ProbePath) > 16384 {
+	if !safeTime(approval.AtMs) || !validProbePath(approval.ProbePath) {
 		return invalidJobWrite()
 	}
-	return s.transact(ctx, false, func(r records) error {
-		state, err := readJobCheck(r, jobID)
+	return s.changeCheckGrants(ctx, func(r records, grants *checkGrants) error {
+		state, err := readJobCheck(r, *grants, jobID)
 		if err != nil {
 			return err
 		}
 		if state.EvaluatorGone() || approval.Digest != state.Digest(approval.ProbePath) {
 			return jobWriteConflict()
 		}
-		_, err = r.exec(`INSERT INTO orchestration_job_approvals(job_id,definition_sha256,probe_path,approved_ms) VALUES(?,?,?,?)
-			ON CONFLICT(job_id) DO UPDATE SET definition_sha256=excluded.definition_sha256,probe_path=excluded.probe_path,approved_ms=excluded.approved_ms`,
-			jobID, approval.Digest, approval.ProbePath, approval.AtMs)
-		return err
+		if grants.Approvals == nil {
+			grants.Approvals = make(map[string]storedApproval)
+		}
+		grants.Approvals[jobID] = storedApproval(approval)
+		return nil
 	})
 }
 
 func (s *Storage) RevokeJobCheck(ctx context.Context, jobID string) (changed bool, err error) {
-	err = s.transact(ctx, false, func(r records) error {
-		if _, err := readJobCheck(r, jobID); err != nil {
+	err = s.changeCheckGrants(ctx, func(r records, grants *checkGrants) error {
+		if _, err := readJobCheck(r, *grants, jobID); err != nil {
 			return err
 		}
-		changed, err = affectedOne(r.exec("DELETE FROM orchestration_job_approvals WHERE job_id=?", jobID))
-		return err
+		_, changed = grants.Approvals[jobID]
+		delete(grants.Approvals, jobID)
+		return nil
 	})
 	return changed, err
 }
@@ -139,23 +178,27 @@ func (s *Storage) ReadCheckLimits(ctx context.Context, now uint64) (limits core.
 		return limits, err
 	}
 	err = s.transact(ctx, true, func(r records) (err error) {
-		limits, err = checkLimits(r, calendar, now)
+		limits, err = checkLimits(r, s.checkGrants(), calendar, now)
 		return err
 	})
 	return limits, err
 }
 
 // SetCheckLimits changes the limits that are given and keeps the other one.
-func (s *Storage) SetCheckLimits(ctx context.Context, runs, microUSD *uint64) error {
-	for _, value := range []*uint64{runs, microUSD} {
-		if value != nil && !core.ValidJSSafeInteger(*value) {
+func (s *Storage) SetCheckLimits(ctx context.Context, runs, microUSD *core.DailyLimit) error {
+	for _, limit := range []*core.DailyLimit{runs, microUSD} {
+		if limit != nil && !core.ValidJSSafeInteger(limit.Max) {
 			return invalidJobWrite()
 		}
 	}
-	return s.transact(ctx, false, func(r records) error {
-		_, err := r.exec(`INSERT INTO orchestration_check_budget(id,daily_runs,daily_micro_usd) VALUES(1,COALESCE(?1,0),COALESCE(?2,0))
-			ON CONFLICT(id) DO UPDATE SET daily_runs=COALESCE(?1,daily_runs),daily_micro_usd=COALESCE(?2,daily_micro_usd)`, runs, microUSD)
-		return err
+	return s.changeCheckGrants(ctx, func(_ records, grants *checkGrants) error {
+		if runs != nil {
+			grants.DailyRuns = storedLimit(*runs)
+		}
+		if microUSD != nil {
+			grants.DailyMicroUSD = storedLimit(*microUSD)
+		}
+		return nil
 	})
 }
 
@@ -193,7 +236,7 @@ func (s *RequestService) ClaimCheck(ctx context.Context, in core.CheckClaimInput
 	}
 	var claim core.CheckClaim
 	err = s.settleTransaction(ctx, func(r records, settle checkSettler) error {
-		claim, err = claimCheck(r, in, now, settle)
+		claim, err = claimCheck(r, s.store.checkGrants(), in, now, settle)
 		return err
 	})
 	if err != nil {
@@ -202,9 +245,9 @@ func (s *RequestService) ClaimCheck(ctx context.Context, in core.CheckClaimInput
 	return claim, nil
 }
 
-func claimCheck(r records, in core.CheckClaimInput, now uint64, settle checkSettler) (core.CheckClaim, error) {
+func claimCheck(r records, grants checkGrants, in core.CheckClaimInput, now uint64, settle checkSettler) (core.CheckClaim, error) {
 	var claim core.CheckClaim
-	state, err := readJobCheck(r, in.JobID)
+	state, err := readJobCheck(r, grants, in.JobID)
 	if err != nil {
 		return claim, err
 	}
@@ -251,20 +294,30 @@ func claimCheck(r records, in core.CheckClaimInput, now uint64, settle checkSett
 		settled, err := settle.run(r, core.CheckSettleInput{RunID: id, Result: core.CheckFailed(code, message), RetentionDays: in.RetentionDays})
 		return core.CheckClaim{Outcome: core.CheckRefused, RunID: id, Settled: &settled}, err
 	}
-	command := core.JobLabel(job.Number, nil)
+	approve := " In your own terminal, run: tmt orch job approve " + core.JobLabel(job.Number, nil)
+	path, allowed := state.RunPath()
 	switch {
 	case state.EvaluatorGone():
 		return refuse(core.CheckEvaluatorMissing, "The evaluator "+job.Check.Evaluator.Name+" was removed. TMT does not use another one.")
-	case state.Approval == nil:
-		return refuse(core.CheckUnapproved, "The user has not approved this check. In your own terminal, run: tmt orch job approve "+command)
-	case !state.Approved:
-		return refuse(core.CheckUnapproved, "The check changed after the user approved it. In your own terminal, run: tmt orch job approve "+command)
+	case !allowed && grants.problem != nil:
+		return refuse(core.CheckUnapproved, "The check did not run, because TMT cannot read the user's approvals: "+grants.problem.Error()+"."+approve)
+	case !allowed && state.Approval == nil:
+		former, err := formerCheckGrant(r, job.ID)
+		if err != nil {
+			return claim, err
+		}
+		if former {
+			return refuse(core.CheckUnapproved, "This check needs approval again. TMT now keeps approvals outside its data folder and does not copy the old ones."+approve)
+		}
+		return refuse(core.CheckUnapproved, "The user has not approved this check."+approve)
+	case !allowed:
+		return refuse(core.CheckUnapproved, "The check changed after the user approved it."+approve)
 	}
-	if _, err := r.exec("UPDATE orchestration_job_runs SET definition_sha256=? WHERE id=?", state.Approval.Digest, id); err != nil {
+	if _, err := r.exec("UPDATE orchestration_job_runs SET definition_sha256=? WHERE id=?", state.Digest(path), id); err != nil {
 		return claim, err
 	}
 	if e := job.Check.Evaluator; e != nil {
-		limits, err := checkLimits(r, settle.calendar, now)
+		limits, err := checkLimits(r, grants, settle.calendar, now)
 		if err != nil {
 			return claim, err
 		}
@@ -276,8 +329,14 @@ func claimCheck(r records, in core.CheckClaimInput, now uint64, settle checkSett
 			return claim, err
 		}
 	}
+	// Only now: a run that a daily limit refused above ran nothing.
+	if !state.Approved {
+		if _, err := r.exec("UPDATE orchestration_job_runs SET without_approval=1 WHERE id=?", id); err != nil {
+			return claim, err
+		}
+	}
 	return core.CheckClaim{Outcome: core.CheckClaimed, RunID: id, Title: core.JobLabel(job.Number, job.Title),
-		Message: state.Message, Check: *job.Check, Argv: state.Argv, ProbePath: state.Approval.ProbePath}, nil
+		Message: state.Message, Check: *job.Check, Argv: state.Argv, ProbePath: path}, nil
 }
 
 func insertCheckRun(r records, job core.OrchJob, slot int64, manual bool, now uint64, outcome core.OrchCheckOutcome) (id uint64, err error) {
@@ -315,7 +374,7 @@ func (s *RequestService) MissChecks(ctx context.Context, jobID string, revision 
 		return invalidJobWrite()
 	}
 	return s.store.transact(ctx, false, func(r records) error {
-		state, err := readJobCheck(r, jobID)
+		state, err := readJobCheck(r, checkGrants{}, jobID)
 		if err != nil {
 			return err
 		}

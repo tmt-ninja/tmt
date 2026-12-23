@@ -2,6 +2,8 @@ package storage
 
 import (
 	"errors"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -151,14 +153,14 @@ func TestCheckKindIsFixedAndNeverSendsItsInstruction(t *testing.T) {
 func TestCheckBudgetReservesBeforeTheRun(t *testing.T) {
 	f := newCheckFixture(t, true)
 	f.wantError(f.claim(core.CheckRefused), core.CheckDailyCap) // no cap means zero
-	if err := f.store.SetCheckLimits(t.Context(), new(uint64(5)), new(uint64(25_000))); err != nil {
+	if err := f.store.SetCheckLimits(t.Context(), &core.DailyLimit{Max: 5}, &core.DailyLimit{Max: 25_000}); err != nil {
 		t.Fatal(err)
 	}
 	spent := func(want uint64) {
 		t.Helper()
 		state, err := f.store.ReadJobCheck(t.Context(), f.job.ID, uint64(f.clock.ms))
-		if err != nil || state.Limits.DailyMicroUSD != 25_000 || state.Limits.SpentMicroUSD != want {
-			t.Fatalf("budget = %d of %d, %v; want %d", state.Limits.SpentMicroUSD, state.Limits.DailyMicroUSD, err, want)
+		if err != nil || state.Limits.DailyMicroUSD.Max != 25_000 || state.Limits.SpentMicroUSD != want {
+			t.Fatalf("budget = %d of %d, %v; want %d", state.Limits.SpentMicroUSD, state.Limits.DailyMicroUSD.Max, err, want)
 		}
 	}
 	next := func(outcome core.CheckClaimOutcome) core.CheckClaim {
@@ -182,7 +184,7 @@ func TestCheckBudgetReservesBeforeTheRun(t *testing.T) {
 
 func TestCheckSlotRunsOnceEvenAfterACrash(t *testing.T) {
 	f := newCheckFixture(t, true)
-	if err := f.store.SetCheckLimits(t.Context(), new(uint64(5)), new(uint64(1_000_000))); err != nil {
+	if err := f.store.SetCheckLimits(t.Context(), &core.DailyLimit{Max: 5}, &core.DailyLimit{Max: 1_000_000}); err != nil {
 		t.Fatal(err)
 	}
 	crashed := f.claim(core.CheckClaimed)
@@ -371,7 +373,7 @@ func TestTheRunLimitCountsOnlyStartedEvaluators(t *testing.T) {
 	changed.Evaluator, d.Check = &evaluator, &changed
 	f.job = applyJobWriteFixture(t, f.store, readJobWriteFixture(t, f.store, core.OrchJobWriteQuery{JobID: &f.job.ID}), &d).Job
 	f.approve()
-	if err := f.store.SetCheckLimits(t.Context(), new(uint64(2)), nil); err != nil {
+	if err := f.store.SetCheckLimits(t.Context(), &core.DailyLimit{Max: 2}, nil); err != nil {
 		t.Fatal(err)
 	}
 	run := func(started bool) {
@@ -393,13 +395,13 @@ func TestTheRunLimitCountsOnlyStartedEvaluators(t *testing.T) {
 	f.clock.ms += 60_000
 	f.wantError(f.claim(core.CheckRefused), core.CheckDailyCap)
 	limits, err := f.store.ReadCheckLimits(t.Context(), uint64(f.clock.ms))
-	if err != nil || limits != (core.CheckLimits{DailyRuns: 2, Runs: 2}) {
+	if err != nil || limits != (core.CheckLimits{DailyRuns: core.DailyLimit{Max: 2}, Runs: 2}) {
 		t.Fatalf("limits = %+v, %v", limits, err)
 	}
-	if err := f.store.SetCheckLimits(t.Context(), nil, new(uint64(7))); err != nil {
+	if err := f.store.SetCheckLimits(t.Context(), nil, &core.DailyLimit{Max: 7}); err != nil {
 		t.Fatal(err)
 	}
-	if limits, err := f.store.ReadCheckLimits(t.Context(), uint64(f.clock.ms)); err != nil || limits.DailyRuns != 2 || limits.DailyMicroUSD != 7 {
+	if limits, err := f.store.ReadCheckLimits(t.Context(), uint64(f.clock.ms)); err != nil || limits.DailyRuns.Max != 2 || limits.DailyMicroUSD.Max != 7 {
 		t.Fatalf("one limit changed the other: %+v, %v", limits, err)
 	}
 	page, err := f.store.ReadJobs(t.Context(), core.OrchJobQuery{JobID: &f.job.ID, Limit: 1, NowMs: uint64(f.clock.ms)})
@@ -427,7 +429,7 @@ func TestACustomEvaluatorsCommandIsPartOfTheApproval(t *testing.T) {
 	d.Check = &changed
 	f.job = applyJobWriteFixture(t, f.store, readJobWriteFixture(t, f.store, core.OrchJobWriteQuery{JobID: &f.job.ID}), &d).Job
 	f.approve()
-	if err := f.store.SetCheckLimits(t.Context(), new(uint64(9)), nil); err != nil {
+	if err := f.store.SetCheckLimits(t.Context(), &core.DailyLimit{Max: 9}, nil); err != nil {
 		t.Fatal(err)
 	}
 	claim := f.claim(core.CheckClaimed)
@@ -449,4 +451,118 @@ func TestACustomEvaluatorsCommandIsPartOfTheApproval(t *testing.T) {
 	add("/bin/judge", "b")
 	f.clock.ms += 60_000
 	f.wantError(f.claim(core.CheckRefused), core.CheckUnapproved)
+}
+
+func TestAnUnlimitedLimitIsNotZeroAndANumberBringsItBack(t *testing.T) {
+	f := newCheckFixture(t, true)
+	unlimited, stop := &core.DailyLimit{Unlimited: true}, &core.DailyLimit{}
+	set := func(runs, money *core.DailyLimit) {
+		t.Helper()
+		if err := f.store.SetCheckLimits(t.Context(), runs, money); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused := func() {
+		t.Helper()
+		f.clock.ms += 60_000
+		f.wantError(f.claim(core.CheckRefused), core.CheckDailyCap)
+	}
+	set(unlimited, nil)
+	refused() // the other limit is still 0
+	set(nil, unlimited)
+	for range 3 {
+		f.clock.ms += 60_000
+		f.settle(f.claim(core.CheckClaimed).RunID, checkOK, new(uint64(400)))
+	}
+	limits, err := f.store.ReadCheckLimits(t.Context(), uint64(f.clock.ms))
+	if err != nil || limits != (core.CheckLimits{DailyRuns: *unlimited, Runs: 3, DailyMicroUSD: *unlimited, SpentMicroUSD: 1200}) {
+		t.Fatalf("limits = %+v, %v", limits, err)
+	}
+	set(stop, nil)
+	refused()
+	set(&core.DailyLimit{Max: 4}, nil)
+	f.slot(checkOK)
+	refused()
+}
+
+func TestApprovalOffRunsChecksButApprovesNothing(t *testing.T) {
+	f := newCheckFixture(t, false)
+	edit := func(code string) {
+		t.Helper()
+		d := jobWriteDefinition(f.job, "Report idle seats.")
+		changed := *d.Check
+		changed.Probe = &core.JobCheckProbe{Lang: "sh", Code: code, TimeoutMs: 1000}
+		d.Check = &changed
+		f.job = applyJobWriteFixture(t, f.store, readJobWriteFixture(t, f.store, core.OrchJobWriteQuery{JobID: &f.job.ID}), &d).Job
+	}
+	set := func(off *core.CheckApprovalOff, unapproved ...string) {
+		t.Helper()
+		state, err := f.store.SetCheckApproval(t.Context(), off)
+		read, readErr := f.store.ReadCheckApproval(t.Context())
+		if err != nil || readErr != nil || !slices.Equal(state.Unapproved, unapproved) || !reflect.DeepEqual(state, read) || (state.Off != nil) != (off != nil) {
+			t.Fatalf("state = %+v, read %+v, %v, %v; want %v", state, read, err, readErr, unapproved)
+		}
+	}
+	run := func(path string, without int64) {
+		t.Helper()
+		f.clock.ms += 60_000
+		claim := f.claim(core.CheckClaimed)
+		if claim.ProbePath != path || f.count("SELECT without_approval FROM orchestration_job_runs WHERE id=?", claim.RunID) != without {
+			t.Fatalf("claim = %+v, want PATH %s and mark %d", claim, path, without)
+		}
+		f.settle(claim.RunID, checkOK, nil)
+	}
+	refused := func() {
+		t.Helper()
+		f.clock.ms += 60_000
+		claim := f.claim(core.CheckRefused)
+		f.wantError(claim, core.CheckUnapproved)
+		if f.count("SELECT without_approval FROM orchestration_job_runs WHERE id=?", claim.RunID) != 0 {
+			t.Fatal("a refused run is marked as one that ran")
+		}
+	}
+	off := &core.CheckApprovalOff{ProbePath: "/off/bin", AtMs: 5}
+	name := core.JobLabel(f.job.Number, nil)
+
+	set(nil)
+	run(checkFixturePath, 0)
+	set(off)
+	run(checkFixturePath, 0) // its own approval is still what it runs with
+	edit("echo ok; true")
+	set(off, name)
+	run("/off/bin", 1)
+	page, err := f.store.ReadJobs(t.Context(), core.OrchJobQuery{JobID: &f.job.ID, Limit: 1, NowMs: uint64(f.clock.ms)})
+	if runs := page.RecentRuns[f.job.ID]; err != nil || !page.ApprovalOff || page.Approved[f.job.ID] || !runs[0].Check.WithoutApproval || runs[1].Check.WithoutApproval {
+		t.Fatalf("page = %+v, %v", page, err)
+	}
+	set(nil, name)
+	refused()
+	f.approve()
+	set(nil)
+	run(checkFixturePath, 0)
+	if _, err := f.store.RevokeJobCheck(t.Context(), f.job.ID); err != nil {
+		t.Fatal(err)
+	}
+	set(off, name)
+	run("/off/bin", 1)
+	set(nil, name)
+	refused()
+	if _, err := f.store.SetCheckApproval(t.Context(), &core.CheckApprovalOff{AtMs: 5}); err == nil {
+		t.Fatal("approval was switched off without a PATH")
+	}
+}
+
+// A run that a daily limit refuses ran nothing, so it is not marked.
+func TestApprovalOffKeepsTheDailyLimits(t *testing.T) {
+	f := newCheckFixture(t, true)
+	if _, err := f.store.RevokeJobCheck(t.Context(), f.job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.SetCheckApproval(t.Context(), &core.CheckApprovalOff{ProbePath: "/off/bin", AtMs: 5}); err != nil {
+		t.Fatal(err)
+	}
+	f.wantError(f.claim(core.CheckRefused), core.CheckDailyCap)
+	if f.count("SELECT COUNT(*) FROM orchestration_job_runs WHERE without_approval=1") != 0 {
+		t.Fatal("a refused run is marked as one that ran")
+	}
 }

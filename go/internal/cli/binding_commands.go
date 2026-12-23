@@ -78,7 +78,9 @@ type bindingCLI struct {
 	ptyCaller *pty.MemberCallerEvidence
 	// callerKind is whoami --json's caller verdict, empty otherwise.
 	callerKind string
-	now        func() uint64
+	// isPerson reports whether the user calls from their own terminal.
+	isPerson func(context.Context) bool
+	now      func() uint64
 }
 
 // runBinding is the invocation boundary for delegated binding commands.
@@ -112,6 +114,7 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 	cli := newBindingCLI(app.store, app.caller.lookup)
 	cli.root = root
 	cli.callerKind = callerKind
+	cli.isPerson = app.caller.isPerson
 	switch inv.path[0] {
 	case "add", "mv", "rm":
 		cli.targets = host.ReadExternalApprovals(root).Targets()
@@ -266,7 +269,7 @@ func bindingFailure(code, message string, status int) *output.Failure {
 }
 
 func tmuxSocketPermissionFailure() *output.Failure {
-	return bindingFailure("TMUX_PERMISSION_DENIED", "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred.", 1)
+	return bindingFailure("TMUX_PERMISSION_DENIED", "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation. No pane input occurred.", 1)
 }
 
 func bindingRejected(err error) *output.Failure {
@@ -598,36 +601,19 @@ func (b bindingCLI) paneDetails(ctx context.Context, ref ports.PaneRef) *ports.P
 	return nil
 }
 
-// recordedProbe may prove an endpoint lost from a complete list and a verified
-// snapshot of the same socket. An unreachable socket alone proves nothing.
+// recordedProbe reads the recorded pane against its recorded server. Another
+// server on the same socket, a complete list without the pane, or a gone
+// server process proves the endpoint lost, whatever runs in a pane that has
+// the same ID now. An unreachable socket alone proves nothing.
 func (b bindingCLI) recordedProbe(ctx context.Context, recorded core.Binding) core.EndpointProbe {
 	if b.host == nil || recorded.Server.Host != "tmux" {
 		return core.EndpointProbe{}
 	}
-	ref := ports.PaneRef{Server: recorded.Server.Socket, PaneID: recorded.PaneID}
-	probe, err := b.host.ProbeBinding(ctx, ref)
-	if err == nil && bindingPane(probe, ref) != nil {
-		return probe
+	probe, err := b.host.ProbeBindings(ctx, recorded.Server, []string{recorded.PaneID})
+	if err != nil {
+		return core.EndpointProbe{}
 	}
-	panes, err := b.host.Panes(ctx, ref.Server)
-	if err == nil && len(panes) > 0 {
-		for _, pane := range panes {
-			if pane.Pane == ref {
-				return core.EndpointProbe{}
-			}
-		}
-		other, err := b.host.ProbeBinding(ctx, panes[0].Pane)
-		if err == nil && bindingPane(other, panes[0].Pane) != nil {
-			return other
-		}
-	}
-	if b.process != nil {
-		server, err := b.process(ctx, int(recorded.Server.PID))
-		if err == nil && server.State == runtime.Gone {
-			return core.EndpointProbe{State: core.EndpointProbeDead}
-		}
-	}
-	return core.EndpointProbe{}
+	return probe
 }
 
 type bindingEntry struct {
@@ -688,6 +674,23 @@ func (b bindingCLI) clearMarker(ctx context.Context, binding core.Binding, ident
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	return b.host.ClearBinding(cleanup, binding, identity)
+}
+
+// clearHostMarker is native conditional_clear on the binding's own host: tmux,
+// a built-in member through its supervisor, any other through its driver.
+func (b bindingCLI) clearHostMarker(ctx context.Context, binding core.Binding, identity core.Identity) (bool, error) {
+	if binding.Server.Host == "tmux" {
+		if b.host == nil {
+			return false, nil
+		}
+		return b.clearMarker(ctx, binding, identity)
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if binding.Server.Host == "pty" {
+		return pty.ClearMemberBinding(cleanup, b.root, identity, binding)
+	}
+	return false, host.ClearExternalBinding(cleanup, b.root, process.Runner{}, binding)
 }
 
 // writeCreatedIdentityHint is native skill_reminder::present for a bind that
