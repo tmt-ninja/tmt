@@ -445,7 +445,8 @@ Unlimited sessions remain bounded by the 60 s unattached expiry, 12 h idle expir
 absent `sessionsPerDevice` key in Remote's `settings.json` means unlimited; explicit null (`off`) means
 unlimited. Both plain settings and JSON show the limit and its source (`default` or
 `settings.json`); JSON uses null for unlimited. Serve reads the setting on each open, with no
-restart. Damaged or unreadable settings use the unlimited default. The active limit ends the least
+restart. A settings file that cannot be read uses the unlimited default here, and it
+[turns Remote off](#remote-on-and-off). The active limit ends the least
 recently used sessions of that device until the new session fits; other devices are unaffected.
 The session table is keyed by sessionId with clientId indexed. Migration preserves grants and
 maps each former single-session row, including its counters, to one entry. Persisted rows never
@@ -1473,6 +1474,35 @@ an atomic identity-directory/grant proof: use-time routing still requires both s
 the authenticated current machine and a unique admitted agent under the current live grant.
 The first supporting release is recorded after delivery, not inferred from an installed receipt
 or a guessed minimum; a selected new CLI does not prove an old loaded door supports this projection.
+
+#### Remote on and off
+
+`tmt remote off` refuses every door of this data root until `tmt remote on`. The choice is the
+boolean `enabled` in Remote's `settings.json`. A missing file or key means on, for a new
+installation and after an upgrade: off exists only when a person chose it. On starts nothing.
+
+- **One decision.** Serve asks one admission function before it binds, for the loopback and the
+  `network-https` binding, in the foreground, in the background and as a child of Colab. A refusal is
+  `REMOTE_OFF`. No option, environment variable, hook, clock, extension or upgrade passes it.
+  `open` and `pair` give the same refusal.
+- **Fails closed.** A file that cannot be read, or an `enabled` that is not a boolean, means off:
+  `REMOTE_SETTINGS_DAMAGED`. Only `on` and `off` may replace such a file; every other settings write
+  refuses, because it would drop the choice. Another invalid value does not change on or off.
+- **Running door.** `off` records the choice and then stops the door like `tmt remote stop`. A door
+  also reads the setting every second. When Remote is no longer on, it stops listening and ends by
+  the ordinary shutdown within 5 seconds. Only a Core call whose cleanup is still running can take longer.
+  Pairings and grants are kept.
+- **On needs a person.** `on` asks for confirmation on an interactive terminal and has no `--json`.
+  `off` works from anywhere. `off --json` returns `{"access":"off","stopped":<bool>}`.
+- **State.** `settings --json` has `access`: `on`, `off` or `damaged`. Human `status` names it too;
+  the status documents do not change.
+- **Upgrade.** An upgrade never writes this setting. A file that was already damaged turns Remote off
+  with the new version, and the refusal says so. A restart that would be refused leaves the running
+  door alone (`unconfirmed`, `candidate`).
+
+Limits: this stops automatic and accidental starts. It is no boundary against a process of the same
+user, which can delete the file; a deleted file means on. After a downgrade, a build that does not know
+the key opens doors again. It keeps the key, so off holds after the next upgrade.
 
 `tmt remote stop --json` asks the running serve to shut down through its owner-only control
 socket, then waits up to 40 seconds after acknowledgment for the lifecycle lease to be released

@@ -20,7 +20,7 @@ const prefix = "/r/k7qxm4tz2pbwn6rh"
 
 func fixture(t *testing.T) (*Door, *Site) {
 	t.Helper()
-	d, err := Bind(0)
+	d, err := bindLoopback(0)
 	if err != nil {
 		t.Fatal(err)
 	}

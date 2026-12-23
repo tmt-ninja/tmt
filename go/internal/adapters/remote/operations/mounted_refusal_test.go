@@ -79,7 +79,11 @@ func loopbackWithCore(t *testing.T, kind string, limit int, core *coreFixture) *
 	d := newOwnerDoor(t, doorOptions{kind: kind, scopes: supportedScopes[:4], clock: clock.Now})
 	h := &mountedDoor{ownerDoor: d, clock: clock, holdEvent: make(chan struct{}, 1), eventClosed: make(chan struct{}, 1)}
 	h.limit.Store(int64(limit))
-	server, err := door.Bind(0)
+	admission, err := door.Admit(d.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := admission.Loopback(0)
 	if err != nil {
 		t.Fatal(err)
 	}

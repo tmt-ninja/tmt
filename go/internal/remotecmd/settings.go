@@ -55,7 +55,7 @@ func (c command) settings() error {
 		if ok {
 			remoteName = &name
 		}
-		return writeJSON(c.out, map[string]any{"open": s.Open(), "source": s.Source(), "remoteName": remoteName, "sessionsPerDevice": limit, "sessionsPerDeviceSource": s.SessionsSource()})
+		return writeJSON(c.out, map[string]any{"access": accessState(c.root), "open": s.Open(), "source": s.Source(), "remoteName": remoteName, "sessionsPerDevice": limit, "sessionsPerDeviceSource": s.SessionsSource()})
 	}
 	if !ok {
 		name = "not set"
@@ -68,7 +68,7 @@ func (c command) settings() error {
 	if s.Open() {
 		opening = "on"
 	}
-	if err := c.detail("REMOTE SETTINGS", clistyle.DetailField{Label: "remote-name", Value: name}, clistyle.DetailField{Label: "open", Value: opening + " (" + s.Source() + ")"}, clistyle.DetailField{Label: "sessions-per-device", Value: capText + " (" + s.SessionsSource() + ")"}); err != nil {
+	if err := c.detail("REMOTE SETTINGS", clistyle.DetailField{Label: "access", Value: accessState(c.root)}, clistyle.DetailField{Label: "remote-name", Value: name}, clistyle.DetailField{Label: "open", Value: opening + " (" + s.Source() + ")"}, clistyle.DetailField{Label: "sessions-per-device", Value: capText + " (" + s.SessionsSource() + ")"}); err != nil {
 		return err
 	}
 	return c.warnSettings(s)

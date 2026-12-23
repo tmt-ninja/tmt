@@ -1,0 +1,77 @@
+package remotecmd
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/control"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
+)
+
+// accessState is "on", or why no door may serve: "off" or "damaged".
+func accessState(root string) string {
+	var refusal *remoteprotocol.Error
+	switch err := remotestore.CheckAccess(root); {
+	case err == nil:
+		return "on"
+	case errors.As(err, &refusal) && refusal.Code == remotestore.AccessOff:
+		return "off"
+	default:
+		return "damaged"
+	}
+}
+
+func (c command) turnOn() error {
+	if accessState(c.root) == "on" {
+		return clistyle.WriteSuccess(c.out, c.terminal(), "Remote is already on")
+	}
+	if _, err := fmt.Fprint(c.stderr, "This lets the TMT GUI and devices you paired connect to this machine again. Turn Remote on? [y/N] "); err != nil {
+		return err
+	}
+	line, err := bufio.NewReader(io.LimitReader(os.Stdin, 64)).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if !yes(line) {
+		return clistyle.WriteWarning(c.out, c.terminal(), "Remote stays off", "")
+	}
+	if err := remotestore.SetAccess(c.root, true); err != nil {
+		return err
+	}
+	return clistyle.WriteSuccess(c.out, c.terminal(), "Remote is on; nothing was started. Start it with tmt remote serve")
+}
+
+// turnOff records the choice first, so a door that does not answer the stop
+// request still ends by itself.
+func (c command) turnOff(ctx context.Context) error {
+	if err := remotestore.SetAccess(c.root, false); err != nil && accessState(c.root) == "on" {
+		return err
+	}
+	stopped, err := c.client.Stop(ctx)
+	if err == nil && stopped {
+		deadline, cancel := context.WithTimeout(ctx, control.StopWait)
+		defer cancel()
+		err = remotestore.ConfirmStop(deadline, c.root)
+	}
+	if err != nil {
+		return remoteprotocol.NewError("REMOTE_STOP_UNCONFIRMED", "Remote is off, but the end of the running door is not confirmed. Inspect tmt remote status.")
+	}
+	if c.json {
+		return writeJSON(c.out, map[string]any{"access": "off", "stopped": stopped})
+	}
+	message := "Remote is off. The TMT GUI in the browser and paired devices cannot connect; pairings are kept"
+	if stopped {
+		message = "Remote is off. The TMT GUI in the browser and the connections of paired devices ended; pairings are kept"
+	}
+	if err := clistyle.WriteSuccess(c.out, c.terminal(), message); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(c.out, "Turn it on again in a terminal: tmt remote on")
+	return err
+}

@@ -62,6 +62,7 @@ Ops provides the terminal workspace ([tmt-ops](https://github.com/tmt-ninja/tmt/
 arrive with their consented installations; read their own guidance before use.
 Agents show `{{binary}} remote pair` and all sharing/sending grant commands to the user;
 **never run pairing or grant commands yourself**. The user performs those actions.
+Run `{{binary}} remote off` only when the user asked for it; only the user turns it on again.
 
 Claude/Codex expose activity, model and resume state; other drivers are basic.
 A blank field is not idle (`driverSupport` in `{{binary}} ls --json`). Herdr's shipped
