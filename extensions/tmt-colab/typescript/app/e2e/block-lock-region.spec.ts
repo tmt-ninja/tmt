@@ -101,6 +101,8 @@ interface Moment {
   phase: string;
   /** Each agent's names that can be read on screen. */
   names: Record<string, number>;
+  /** Blocks with a mark of their own. */
+  own: number;
   frames: { state: string; tone: string; top: number; height: number }[];
 }
 interface Shift {
@@ -152,7 +154,8 @@ async function watch(page: Page) {
           height: Math.round(node.getBoundingClientRect().height),
         }),
       );
-      const next = { phase: state.phase, names, frames };
+      const own = document.querySelectorAll('[data-recent-update]').length;
+      const next = { phase: state.phase, names, own, frames };
       const last = seen.at(-1);
       if (JSON.stringify(next) !== JSON.stringify(last)) seen.push(next);
       requestAnimationFrame(look);
@@ -222,6 +225,8 @@ for (const [width, theme] of [
       names: Math.max(...seen.map((row) => Math.max(0, ...Object.values(row.names)))),
     };
     expect(most).toEqual({ regions: 1, names: 1 });
+    // The blocks were new on the page just before the lock: no mark of theirs stands in the region.
+    expect(seen.filter((row) => row.frames.length && row.own)).toEqual([]);
     // It appears once, and stays until it has faded.
     const states = seen.map((row) => row.frames[0]?.state ?? '');
     expect(states.filter((state, at) => state !== states[at - 1])).toEqual([

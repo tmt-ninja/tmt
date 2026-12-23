@@ -433,15 +433,17 @@ class ReadingPosition extends Component<ReadingProps, object, ReadingAnchor | nu
 }
 
 const updateTimers = new WeakMap<HTMLElement, number>();
+function clearRecentUpdate(block: HTMLElement) {
+  window.clearTimeout(updateTimers.get(block));
+  delete block.dataset.recentUpdate;
+  updateTimers.delete(block);
+}
 function markRecentUpdate(block: HTMLElement) {
   window.clearTimeout(updateTimers.get(block));
   block.dataset.recentUpdate = strings.updatedJustNow;
   updateTimers.set(
     block,
-    window.setTimeout(() => {
-      delete block.dataset.recentUpdate;
-      updateTimers.delete(block);
-    }, 3000),
+    window.setTimeout(() => clearRecentUpdate(block), 3000),
   );
 }
 
@@ -511,6 +513,16 @@ export function StructuredPage(props: StructuredPageProps) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.admittedBlocks, props.tree, props.lockedBlocks]);
+  // From the lock on, the agent's region speaks for its blocks; a mark from just before goes (#8818).
+  useLayoutEffect(() => {
+    if (!props.lockedBlocks?.size) return;
+    for (const block of root.current?.querySelectorAll<HTMLElement>('[data-recent-update]') ?? []) {
+      let at: HTMLElement | null | undefined = block;
+      while (at && !props.lockedBlocks.has(at.dataset.blockId!))
+        at = at.parentElement?.closest<HTMLElement>('[data-block-id]');
+      if (at) clearRecentUpdate(block);
+    }
+  }, [props.lockedBlocks]);
   // The page's topics, by their H2s (#7243).
   const topics = props.tree
     .children(PAGE_PARENT)

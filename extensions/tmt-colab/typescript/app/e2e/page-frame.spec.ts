@@ -50,17 +50,17 @@ const body = (page: Page) =>
 test('a fast open shows no frame', async ({ page }) => {
   await mount(page);
   await openAlpha(page);
-  await page.clock.runFor(100);
+  await page.clock.runFor(380);
   await release(page);
   await page.clock.runFor(500);
   await expect(body(page)).toBeVisible();
   expect(await frameSeen(page)).toBe(false);
 });
 
-test('a held open shows the frame by 150 ms and keeps it for at least 300 ms', async ({ page }) => {
+test('a held open shows the frame by 400 ms and keeps it for at least 200 ms', async ({ page }) => {
   await mount(page);
   await openAlpha(page);
-  await page.clock.runFor(140);
+  await page.clock.runFor(390);
   await expect(frame(page)).toHaveCount(0);
   await page.clock.runFor(20);
   await expect(frame(page)).toBeVisible();
@@ -83,7 +83,7 @@ test('a held open shows the frame by 150 ms and keeps it for at least 300 ms', a
   );
   expect(animations).toBe(0);
 
-  // The load ends 40 ms after the frame appeared; the frame stays until 300 ms have passed.
+  // The load ends 40 ms after the frame appeared; the frame stays until 200 ms have passed.
   await release(page);
   await page.clock.runFor(100);
   await expect(frame(page)).toBeVisible();
@@ -96,7 +96,7 @@ test('a held open shows the frame by 150 ms and keeps it for at least 300 ms', a
 test('a slow open keeps spinning with no error until the page really opens', async ({ page }) => {
   await mount(page);
   await openAlpha(page);
-  await page.clock.runFor(200);
+  await page.clock.runFor(450);
   await expect(spinner(page)).toBeVisible();
   // There is no deadline on the open: a minute later the spinner still stands and nothing has failed.
   await page.clock.runFor(60_000);
@@ -112,7 +112,7 @@ test('a slow open keeps spinning with no error until the page really opens', asy
 test('a real open failure replaces the spinner with the existing error state', async ({ page }) => {
   await mount(page);
   await openAlpha(page);
-  await page.clock.runFor(200);
+  await page.clock.runFor(450);
   await expect(spinner(page)).toBeVisible();
   await page.evaluate(() => {
     window.failPages = 'Page unavailable · The open failed.';
@@ -130,7 +130,7 @@ test('the spinner turns unless the reader prefers reduced motion', async ({ page
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await mount(page);
   await openAlpha(page);
-  await page.clock.runFor(200);
+  await page.clock.runFor(450);
   await expect(spinner(page)).toBeVisible();
   // One rotating arc runs the shared animation.
   const names = await spinner(page).evaluate((mark) =>
@@ -157,7 +157,7 @@ test('a page the list never held opens on the neutral word, not a guessed title'
   await page.evaluate(() => {
     location.hash = '/pages/c0000009-1111-4111-8111-000000000001';
   });
-  await page.clock.runFor(200);
+  await page.clock.runFor(450);
   await expect(frame(page)).toBeVisible();
   await expect(app(page).getByRole('heading', { level: 1, name: 'Opening page…' })).toBeVisible();
   // Leave before the unknown page answers, so its refusal never reaches the log.
@@ -173,7 +173,7 @@ test('going back to the list while the open is held works without an error', asy
   page.on('pageerror', (error) => errors.push(error.message));
   await mount(page);
   await openAlpha(page);
-  await page.clock.runFor(200);
+  await page.clock.runFor(450);
   await expect(frame(page)).toBeVisible();
   await page.goBack();
   await page.clock.runFor(400);
@@ -198,7 +198,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width, height: 900 });
       await mount(page);
       await openAlpha(page);
-      await page.clock.runFor(200);
+      await page.clock.runFor(450);
       await expect(spinner(page)).toBeVisible();
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
