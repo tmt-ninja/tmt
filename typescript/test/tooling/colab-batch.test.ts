@@ -4,11 +4,11 @@ import { BATCH_LIMIT_MS, decideColabBatch, redColabReport } from '../../scripts/
 
 const MINUTE = 60_000;
 const sha = (n: number) => n.toString(16).padStart(40, '0');
-// Commit n merged at minute n; main's history is newest first.
+// Commit n landed on main at minute n; main's history is newest first.
 const history = (head: number) =>
   Array.from({ length: head + 1 }, (_, index) => {
     const n = head - index;
-    return { sha: sha(n), at: n * MINUTE, subject: `feat: change ${n} (#${100 + n})` };
+    return { sha: sha(n), subject: `feat: change ${n} (#${100 + n})` };
   });
 const run = (id: number, commit: number, fields: Record<string, unknown> = {}) => ({
   id,
@@ -23,20 +23,32 @@ const run = (id: number, commit: number, fields: Record<string, unknown> = {}) =
   html_url: `https://github.test/runs/${id}`,
   ...fields,
 });
-const ci = (conclusion: string | null, status = 'completed') => ({ id: 1, status, conclusion });
+// The push CI run of commit n, created when it landed.
+const push = (n: number, conclusion: string | null = 'cancelled', status = 'completed') => ({
+  id: n + 1,
+  head_sha: sha(n),
+  created_at: new Date(n * MINUTE).toISOString(),
+  status,
+  conclusion,
+});
 
 // Every commit but the ones in `docs` affects the browser suites.
 const decide = ({
   head = 3,
   runs = [run(1, 0)],
-  ciRuns = [ci('success')],
+  last = 'success' as string | null,
+  status = 'completed',
+  pushed = undefined as number[] | undefined,
   docs = [] as number[],
   minute = undefined as number | undefined,
 }) =>
   decideColabBatch({
     history: history(head),
     runs,
-    ciRuns,
+    // Every commit was its own push unless `pushed` names the pushes' heads.
+    pushes: (pushed ?? Array.from({ length: head + 1 }, (_, n) => n)).map((n) =>
+      n === head ? push(n, last, status) : push(n)
+    ),
     now: (minute ?? head) * MINUTE,
     affects: (base, to) => {
       for (let n = parseInt(base, 16) + 1; n <= parseInt(to, 16); n += 1)
@@ -44,17 +56,17 @@ const decide = ({
       return false;
     },
   });
-const moving = [ci(null, 'in_progress')];
+const moving = { last: null, status: 'in_progress' };
 
 describe('the Colab batch run decision (#8829)', () => {
   it('runs the newest head once main is quiet, and a failed CI is quiet too', () => {
     expect(decide({})).toMatchObject({ action: 'dispatch', sha: sha(3) });
-    expect(decide({ ciRuns: [ci('failure')] })).toMatchObject({ action: 'dispatch' });
+    expect(decide({ last: 'failure' })).toMatchObject({ action: 'dispatch' });
   });
 
   it('waits while main is still moving', () => {
-    for (const ciRuns of [moving, [ci('cancelled')], []])
-      expect(decide({ ciRuns, minute: 10 })).toEqual({
+    for (const state of [moving, { last: 'cancelled' }, { pushed: [] }])
+      expect(decide({ ...state, minute: 10 })).toEqual({
         action: 'wait',
         reason: 'main is still moving',
       });
@@ -62,14 +74,22 @@ describe('the Colab batch run decision (#8829)', () => {
 
   it('runs at the limit, counted from the first untested merge that affects the suites', () => {
     const due = 1 + BATCH_LIMIT_MS / MINUTE;
-    expect(decide({ ciRuns: moving, minute: due - 1 }).action).toBe('wait');
-    expect(decide({ ciRuns: moving, minute: due })).toMatchObject({
+    expect(decide({ ...moving, minute: due - 1 }).action).toBe('wait');
+    expect(decide({ ...moving, minute: due })).toMatchObject({
       action: 'dispatch',
       sha: sha(3),
     });
     // A docs-only first merge does not start the clock.
-    expect(decide({ ciRuns: moving, docs: [1], minute: due }).action).toBe('wait');
-    expect(decide({ ciRuns: moving, docs: [1], minute: due + 1 }).action).toBe('dispatch');
+    expect(decide({ ...moving, docs: [1], minute: due }).action).toBe('wait');
+    expect(decide({ ...moving, docs: [1], minute: due + 1 }).action).toBe('dispatch');
+  });
+
+  it('counts the limit from the push that landed the merge, not from the commit', () => {
+    // Commits 1 to 3 landed together with the push of commit 3.
+    const together = { ...moving, pushed: [0, 3] };
+    const due = 3 + BATCH_LIMIT_MS / MINUTE;
+    expect(decide({ ...together, minute: due - 1 }).action).toBe('wait');
+    expect(decide({ ...together, minute: due }).action).toBe('dispatch');
   });
 
   it('runs nothing when the head is tested or no untested merge affects the suites', () => {

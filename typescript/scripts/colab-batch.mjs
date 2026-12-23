@@ -21,11 +21,11 @@ export const BATCH_HISTORY = 100;
 const UNTESTING = new Set(['cancelled', 'skipped', 'startup_failure']);
 
 /**
- * `history` is main's first-parent commits, newest first, as `{ sha, at }`. `runs` are the
- * release-dispatched Colab runs, `ciRuns` the push CI runs of the head, and `affects(base, head)`
+ * `history` is main's first-parent commits, newest first, as `{ sha }`. `runs` are the
+ * release-dispatched Colab runs, `pushes` the newest push CI runs of main, and `affects(base, head)`
  * whether that range selects a Colab browser suite.
  */
-export function decideColabBatch({ history, runs, ciRuns, affects, now }) {
+export function decideColabBatch({ history, runs, pushes, affects, now }) {
   const wait = (reason) => ({ action: 'wait', reason });
   const pinned = runs.filter((run) => colabRunSha(run));
   if (pinned.some((run) => run.status !== 'completed'))
@@ -40,7 +40,9 @@ export function decideColabBatch({ history, runs, ciRuns, affects, now }) {
   const base = history[untested.length].sha;
   const head = history[0].sha;
   if (!affects(base, head)) return wait('no untested merge affects the Colab browser suites');
-  const [newest] = [...ciRuns].sort((left, right) => right.id - left.id);
+  const [newest] = pushes
+    .filter((run) => run.head_sha === head)
+    .sort((left, right) => right.id - left.id);
   const quiet = newest?.status === 'completed' && newest.conclusion !== 'cancelled';
   const dispatch = (reason) => ({ action: 'dispatch', sha: head, reason });
   if (quiet) return dispatch('main is quiet: the head has a finished CI run');
@@ -54,7 +56,15 @@ export function decideColabBatch({ history, runs, ciRuns, affects, now }) {
     }
     parent = commit.sha;
   }
-  return now - first.at >= BATCH_LIMIT_MS
+  // A commit's own time is when the merge queue built it, long before it landed when the queue is
+  // slow. It landed with the first push whose run has it or a later commit as head.
+  const carriers = new Set(
+    history.slice(0, history.indexOf(first) + 1).map((commit) => commit.sha)
+  );
+  const landed = Math.min(
+    ...pushes.filter((run) => carriers.has(run.head_sha)).map((run) => Date.parse(run.created_at))
+  );
+  return now - landed >= BATCH_LIMIT_MS
     ? dispatch(`${first.sha.slice(0, 8)} has waited ${BATCH_LIMIT_MS / 60_000} minutes`)
     : wait('main is still moving');
 }
@@ -101,13 +111,13 @@ function main(environment) {
       'log',
       '--first-parent',
       `--max-count=${BATCH_HISTORY + 1}`,
-      '--format=%H%x09%ct%x09%s',
+      '--format=%H%x09%s',
       sha,
     ])
       .split('\n')
       .map((line) => {
-        const [commit, seconds, ...subject] = line.split('\t');
-        return { sha: commit, at: Number(seconds) * 1000, subject: subject.join('\t') };
+        const [commit, ...subject] = line.split('\t');
+        return { sha: commit, subject: subject.join('\t') };
       });
   // The pull-request selection of ci-scope.mjs, over one range of main.
   const affects = (base, head) =>
@@ -122,7 +132,7 @@ function main(environment) {
   const decision = decideColabBatch({
     history,
     runs,
-    ciRuns: list(`ci.yml/runs?branch=main&event=push&head_sha=${history[0].sha}&per_page=20`),
+    pushes: list('ci.yml/runs?branch=main&event=push&per_page=30'),
     affects,
     now: Date.now(),
   });
