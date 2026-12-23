@@ -75,3 +75,21 @@ test('a change waits for its own lock to be let go', () => {
   expect(step(none, 2100).state).toBe('updated');
   expect([...changed.keys()]).toEqual(['x']);
 });
+
+test('a slow change among quick ones keeps the updated mark until its own result', () => {
+  const { changed, step } = visit();
+  step(lock('a'), 0);
+  changed.set('a', 'a');
+  expect(step(none, 400).state).toBe('updated');
+  step(lock('b'), 600);
+  // Longer than a lock needs to show, but the last result still has its time.
+  expect(step(lock('b'), 600 + SHOW_MS)).toMatchObject({
+    state: 'updated',
+    next: 400 + UPDATED_MS,
+  });
+  changed.set('b', 'b');
+  expect(step(none, 2500)).toMatchObject({ state: 'updated', shown: ['a', 'b'] });
+  // One that goes on after that shows as work, with nothing between.
+  step(lock('c'), 3000);
+  expect(step(lock('c'), 2500 + UPDATED_MS)).toMatchObject({ state: 'working', shown: ['c'] });
+});

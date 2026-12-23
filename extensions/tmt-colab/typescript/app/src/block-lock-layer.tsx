@@ -411,8 +411,11 @@ export function BlockLockLayer(props: BlockLockLayerProps) {
             }}
           >
             <span className="block-lock-dot" aria-hidden />
-            <span className="block-lock-name">{first.holder.name}</span>{' '}
-            <span>
+            {/* New words are new nodes: none counts as moved. */}
+            <span key={first.holder.id} className="block-lock-name">
+              {first.holder.name}
+            </span>{' '}
+            <span key={`${first.holder.id} says`}>
               {strings.changing(
                 away.length - 1,
                 away.reduce((sum, { locked }) => sum + locked.size, 0),

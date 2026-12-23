@@ -1,6 +1,7 @@
 import type { BlockLock } from './edit-lock-layer.js';
 
-/** A lock is shown once it lasts this long. A quicker change shows only its result. */
+/** A lock is shown once it lasts this long, and never before the last result had its time: a slow change
+ * among quick ones does not turn the mark back and forth. A quicker change shows only its result. */
 export const SHOW_MS = 1000;
 /** A visit without a change stays this long after its lock, and who waits is told then. */
 export const HOLD_MS = 1000;
@@ -86,7 +87,11 @@ export function advance(
     } else if (visit.state === 'working' && !locked.size && visit.locked.size)
       visit = { ...visit, until: now + HOLD_MS };
     visit = { ...visit, locked };
-    if (locked.size && now - visit.since >= SHOW_MS)
+    const show =
+      visit.state === 'updated'
+        ? Math.max(visit.since + SHOW_MS, visit.until!)
+        : visit.since + SHOW_MS;
+    if (locked.size && now >= show)
       visit = { ...visit, state: 'working', shown: locked, touched: NONE, until: undefined };
     else if (visit.until !== undefined && now >= visit.until)
       visit =
@@ -99,8 +104,8 @@ export function advance(
     }
     if (!locked.size && visit.state === 'hidden' && !visit.quiet) continue;
     result.set(id, visit);
-    const show = locked.size && visit.state !== 'working' ? visit.since + SHOW_MS : undefined;
-    for (const at of [visit.until, visit.quiet?.at, show])
+    const later = locked.size && visit.state !== 'working' && show > now ? show : undefined;
+    for (const at of [visit.until, visit.quiet?.at, later])
       if (at !== undefined) next = Math.min(next ?? Infinity, at);
   }
   return { visits: result, left, next };

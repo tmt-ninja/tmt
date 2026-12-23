@@ -409,7 +409,7 @@ test('the pointer leaves the focus on the strip: a close, "+N" and the phone lis
   await page.setViewportSize({ width: 390, height: 844 });
   const count = page.locator('#tabs-fixture').getByRole('button', { name: /^\d+ tabs$/ });
   await count.click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Topic 19', exact: true }).click();
-  await shown(page, 19);
+  await page.getByRole('dialog').getByRole('button', { name: 'Topic 15', exact: true }).click();
+  await shown(page, 15);
   await expect(count).toBeFocused();
 });

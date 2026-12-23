@@ -170,7 +170,6 @@
     position: fixed;
     inset: auto 12px calc(16px + var(--tmt-ui-side-rail-bottom, 0px) + env(safe-area-inset-bottom));
     display: flex;
-    justify-content: flex-end;
   }
   .block-lock-frame:not([data-updated]) .block-lock-doing {
     display: none;
