@@ -5430,73 +5430,125 @@ test('permanent pairing short-circuits manual offers and atomically removes the 
   await context.close();
 });
 
-test('member access, device details and People reserve their space on direct loads', async () => {
-  const page = await browser.newPage();
-  pair = spawn(BINARY, ['pair', '--json', '--talk'], { env });
-  const events = lines(pair);
-  const offer = await events.next();
-  await page.goto(offer.link as string);
-  await page.fill('#name', 'layout');
-  await page.click('button[type="submit"]');
-  const candidate = await events.next();
-  await expect(page.locator('#words')).toHaveText((candidate.words as string[]).join(' '));
-  pair.stdin.write('confirm\n');
-  expect((await events.next()).reason).toBe('paired');
-  await expect(page.locator('#status')).toContainText('This browser is paired.');
+// #8745: access decides which notice shows, so no room reserved for one role fits the other.
+for (const designated of [false, true]) {
+  test(`${designated ? 'a designated' : 'a read-only'} browser draws People, Settings and My devices in place on direct loads`, async () => {
+    test.setTimeout(90_000);
+    await withRegistryWorld(async ({ page, pairAt, identity }) => {
+      // Two paired devices: a designated browser reads both people, a read-only one only its own.
+      const other = await browser.newContext();
+      const second = spawn(BINARY, ['pair', '--json', '--talk'], { env });
+      try {
+        const events = lines(second);
+        const offer = await events.next();
+        const phone = await other.newPage();
+        await phone.goto(offer.link as string);
+        await phone.fill('#name', 'Other browser');
+        await phone.click('button[type="submit"]');
+        const candidate = await events.next();
+        await expect(phone.locator('#words')).toHaveText((candidate.words as string[]).join(' '));
+        second.stdin.write('confirm\n');
+        expect((await events.next()).reason).toBe('paired');
+        await exited(second);
+      } finally {
+        await other.close();
+        second.kill();
+      }
+      await pairAt(env, 'layout');
+      if (designated) {
+        const { clientId } = (await identity()).paired as { clientId: string };
+        execFileSync(BINARY, ['members', 'designate', clientId, '--json'], { env });
+      }
 
-  type DocumentWithLayout = typeof window & { readLayoutShift(): number };
-  await page.addInitScript(() => {
-    if (top !== window) return;
-    let peak = 0,
-      session = 0,
-      first = 0,
-      last = 0;
-    const record = (entries: PerformanceEntry[]) => {
-      for (const entry of entries) {
-        const shift = entry as PerformanceEntry & { hadRecentInput: boolean; value: number };
-        if (shift.hadRecentInput) continue;
-        if (!session || entry.startTime - last >= 1000 || entry.startTime - first >= 5000) {
-          session = 0;
-          first = entry.startTime;
-        }
-        last = entry.startTime;
-        session += shift.value;
-        peak = Math.max(peak, session);
-      }
-    };
-    const observer = new PerformanceObserver((list) => record(list.getEntries()));
-    observer.observe({ type: 'layout-shift', buffered: true });
-    (window as DocumentWithLayout).readLayoutShift = () => {
-      record(observer.takeRecords());
-      return peak;
-    };
-  });
-  for (const width of [390, 1440]) {
-    for (const view of ['settings', 'members', 'my-devices']) {
-      await page.setViewportSize({
-        width,
-        height: width === 390 && view !== 'settings' ? 844 : 900,
+      type Shift = { value: number; at: number; sources: string[] };
+      type DocumentWithLayout = typeof window & { readLayoutShifts(): Shift[] };
+      await page.addInitScript(() => {
+        if (top !== window) return;
+        const shifts: Shift[] = [];
+        const record = (entries: PerformanceEntry[]) => {
+          for (const entry of entries) {
+            const shift = entry as PerformanceEntry & {
+              hadRecentInput: boolean;
+              value: number;
+              sources: { node?: Node; previousRect: DOMRect; currentRect: DOMRect }[];
+            };
+            if (shift.hadRecentInput) continue;
+            shifts.push({
+              value: shift.value,
+              at: shift.startTime,
+              sources: shift.sources.map(({ node, previousRect, currentRect }) => {
+                const element = node instanceof Element ? node : node?.parentElement;
+                return `${element?.id || element?.className || element?.tagName}: ${previousRect.y} to ${currentRect.y}`;
+              }),
+            });
+          }
+        };
+        const observer = new PerformanceObserver((list) => record(list.getEntries()));
+        observer.observe({ type: 'layout-shift', buffered: true });
+        (window as DocumentWithLayout).readLayoutShifts = () => {
+          record(observer.takeRecords());
+          return shifts;
+        };
       });
-      await page.goto(`${origin}/remote/${view}`);
-      await expect(page.locator('#access')).toHaveText('Current browser access confirmed.');
-      await expect(page.locator('#read-only')).toBeVisible();
-      if (view === 'members') {
-        await expect(page.locator('#people .people-person')).toHaveCount(1);
-        await expect(page.locator('#people .people-person')).toContainText('Sending on');
-      } else {
-        await expect(page.getByText(/Last used/).first()).toBeVisible();
-      }
-      const shift = await page.evaluate(async () => {
-        await document.fonts.ready;
-        await new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      const captures = process.env.TMT_REMOTE_CAPTURE_DIR;
+      const measured: { load: string; total: number; shifts: Shift[] }[] = [];
+      for (const [width, height] of [
+        [390, 844],
+        [1440, 900],
+      ] as const)
+        for (const scheme of ['light', 'dark'] as const)
+          for (const view of ['members', 'settings', 'my-devices']) {
+            const load = `${designated ? 'designated' : 'read-only'}-${view}-${width}-${scheme}`;
+            await page.setViewportSize({ width, height });
+            await page.emulateMedia({ colorScheme: scheme });
+            await page.goto(`${origin}/remote/${view}`);
+            await expect(page.locator('#access')).toHaveText('Current browser access confirmed.');
+            await expect(page.locator('#access')).toBeVisible();
+            await expect(page.locator('#read-only')).toBeVisible({ visible: !designated });
+            if (view === 'members') {
+              await expect(page.locator('#people .people-person:visible')).toHaveCount(
+                designated ? 2 : 1,
+              );
+              // The owner's own summary is the last read to arrive.
+              if (designated)
+                await expect(
+                  page.locator('#remote-context .tmt-ui-subheader p:visible'),
+                ).toContainText('2 people · ');
+            } else {
+              await expect(page.locator('.device:visible')).toHaveCount(
+                designated && view === 'my-devices' ? 2 : 1,
+              );
+              if (view === 'settings') await expect(page.locator('#limit-form')).toBeVisible();
+            }
+            const shifts = await page.evaluate(async () => {
+              await document.fonts.ready;
+              await new Promise<void>((resolve) =>
+                requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+              );
+              return (window as DocumentWithLayout).readLayoutShifts();
+            });
+            measured.push({
+              load,
+              total: shifts.reduce((sum, shift) => sum + shift.value, 0),
+              shifts,
+            });
+            if (captures) {
+              await mkdir(captures, { recursive: true });
+              await page.screenshot({ path: join(captures, `${load}.png`), fullPage: true });
+            }
+          }
+      if (captures)
+        await writeFile(
+          join(captures, `${designated ? 'designated' : 'read-only'}-shifts.json`),
+          JSON.stringify(measured, null, 2),
         );
-        return (window as DocumentWithLayout).readLayoutShift();
-      });
-      expect(shift, view + ' at ' + width).toBeLessThanOrEqual(0.05);
-    }
-  }
-});
+      expect(
+        measured.filter(({ total }) => total > 0.05),
+        JSON.stringify(measured.map(({ load, total }) => [load, total])),
+      ).toEqual([]);
+    });
+  });
+}
 
 test('Remote tab frame keeps unknown, Member and designated Admin separate', async () => {
   await withRegistryWorld(async ({ page, pairAt, identity }) => {

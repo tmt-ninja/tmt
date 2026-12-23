@@ -3272,6 +3272,7 @@ function mountMembersPage(root, page, signal, otherBusy, changed = () => {}) {
 	}
 	function render() {
 		if (signal.aborted) return;
+		root.dataset.peopleAccess = page.access;
 		const view = page.roster;
 		footer.replaceChildren(node("span", view ? `${view.members.length} ${view.members.length === 1 ? "person" : "people"} in this page` : ""), node("span", "Remove person · Enable / Disable sending in the row menu"));
 		footer.hidden = !view;
@@ -3510,6 +3511,7 @@ async function settingsPage(shell, registry, initial) {
 		if (!found) throw new Error(`Settings page lacks #${id}.`);
 		return found;
 	}
+	const root = element("management");
 	const opening = element("opening");
 	const mode = element("limit-mode");
 	const custom = element("limit-custom");
@@ -3710,6 +3712,7 @@ async function settingsPage(shell, registry, initial) {
 			const target = page.devices?.devices.find((device) => device.clientId === confirmation.clientId);
 			if (!page.writable || !target || targetSignature(target) !== confirmation.signature) cancelConfirmation();
 		}
+		root.dataset.access = page.access;
 		const capacity = capacityCopy(page.accessRefusal);
 		const access = capacity ?? {
 			checking: "Checking current access…",
@@ -4200,6 +4203,7 @@ async function settingsPage(shell, registry, initial) {
 		const verifiedEnded = error instanceof RefusalError && ["REMOTE_DEVICE_REVOKED", "REMOTE_GRANT_EXPIRED"].includes(error.code);
 		if (report) registryState(verifiedEnded ? "Access ended" : "Unconfirmed");
 		refresh.disabled = true;
+		root.dataset.access = "unconfirmed";
 		element("access-notice").dataset.tone = "blocked";
 		element("controls-reason").textContent = capacity ?? "Current access is unavailable. Use the local CLI.";
 	}

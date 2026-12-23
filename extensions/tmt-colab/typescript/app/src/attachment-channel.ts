@@ -604,7 +604,8 @@ async function readCiphertext(
       headers: { 'tmt-object-proof': proof },
       signal: controller.signal,
     });
-    if (response.status === 404) throw new AttachmentReadError('changed');
+    // A refusal gives no reason: the opener says the page changed when it did (#8747).
+    if (response.status === 404) throw new AttachmentReadError('unavailable');
     requireValue(
       response.status === 200 &&
         response.headers.get('content-type') === 'application/octet-stream' &&
