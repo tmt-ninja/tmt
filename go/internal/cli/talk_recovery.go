@@ -172,10 +172,10 @@ func (app application) resolveTalkRecipient(ctx context.Context, root home.Root,
 	}
 	// Native reconciles every snapshot it got (binding/observation.rs
 	// current_presence: reconcile_observed, then only an Active row is a
-	// presence): a pane that is gone, or there without this binding's
-	// marker, detaches the binding (retires a temporary identity on a lost
-	// pane) and is refused below from the committed row. Only a read that
-	// did not answer reconciles nothing.
+	// presence): a pane that is gone detaches the binding, or retires a
+	// temporary identity, and is refused below from the committed row. A pane
+	// without this binding's marker is refused and keeps the binding (#8844).
+	// A read that did not answer reconciles nothing.
 	if probe.State != core.EndpointProbeLive {
 		return binding, nil
 	}

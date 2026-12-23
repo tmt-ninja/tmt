@@ -32,8 +32,8 @@ import (
 // pane ID alone is still a name (native host.rs is_target). A driver's error
 // answer reads as native endpoint_failure, with the restore-access suggestion
 // only for a named recipient. Reconciliation repairs only the observed rows:
-// a lost temporary member is retired, a mismatched marker detaches. Both runtimes run
-// against the same fixture driver; plain sleepers stand in for the host
+// a lost temporary member is retired, a mismatched marker changes nothing (#8844).
+// Both runtimes run against the same fixture driver; plain sleepers stand in for the host
 // server and pane, so no tmux server is involved.
 func TestChannelInspectExternalHostTargetMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
