@@ -472,6 +472,18 @@ same binary digests as acceptance and keeps traces private. Only the scheduled
 failure reporter can write the tracking issue; a failed or skipped daily component run reaches it
 too.
 
+### Batch runs on main
+
+[Colab batch run](../../../../.github/workflows/colab-batch.yml) starts one `release_cut` dispatch
+of the newest main per batch of merges that select a Colab browser suite. Main's CI is the quiet
+signal: the next push cancels it, so a finished one (passed or failed) means no merge came for as
+long as CI takes. A cancelled one waits, up to 60 minutes after the first untested such merge. It
+decides again when a main CI run or a full run ends, and daily. It stores nothing: the tested
+commits are read from the release-pinned runs, so a lost event loses no merge, and no run starts
+while one is in progress. While the newest finished full run is red, one issue names the pull
+requests since the last green one and the `colab` gate holds releases.
+[`colab-batch.mjs`](../../../../typescript/scripts/colab-batch.mjs) owns the decision.
+
 ## Gate-time budgets
 
 `node typescript/scripts/ci-gate-time.mjs` uses read-only REST (~85 requests) for the

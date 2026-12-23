@@ -556,7 +556,11 @@ it('reads the exact release-source ref through real Cargo metadata', async () =>
   // A real metadata read can encounter cold/contended I/O; lifecycle cases keep their 10 s budget.
 }, 30_000);
 
+const EARLIER_RUNS =
+  'actions/workflows/colab-browser.yml/runs?branch=main&event=workflow_dispatch&per_page=30';
+
 function colabResponse(path: string, args: string[], cut: string) {
+  if (path === EARLIER_RUNS) return JSON.stringify({ workflow_runs: [] });
   if (path === 'actions/workflows/colab-browser.yml/dispatches') {
     expect(args).toContain('ref=main');
     expect(args).toContain(`inputs[release_cut]=${cut}`);
@@ -839,7 +843,7 @@ describe('#4098 bounded cut and dispatch uncertainty', () => {
     expect(JSON.stringify(events)).not.toContain('GH_TOKEN');
   });
 
-  it('finishes six proposed rows at 67 + 2x5.6 + 6x28 seconds inside one deadline/request cap', async () => {
+  it('finishes six proposed rows at 67 + 3x5.6 + 6x28 seconds inside one deadline/request cap', async () => {
     const f = fixture(true, true, true);
     const actual = await vi.importActual<typeof import('../../scripts/cargo-workspace.mjs')>(
       '../../scripts/cargo-workspace.mjs'
@@ -868,8 +872,8 @@ describe('#4098 bounded cut and dispatch uncertainty', () => {
         result.actions.filter((row) => row.status === 'failed').map((row) => row.reason)
       ).toEqual([]);
       expect(result.actions.map((row) => row.status)).toEqual(Array(6).fill('created'));
-      expect(clock - started).toBe(246200);
-      expect(execute).toHaveBeenCalledTimes(1 + 3 + 2 + 6 * 5);
+      expect(clock - started).toBe(251800);
+      expect(execute).toHaveBeenCalledTimes(1 + 3 + 3 + 6 * 5);
       expect(execute.mock.calls.length).toBeLessThanOrEqual(180);
       expect(f.client.draft).toHaveBeenCalledTimes(6);
       expect(f.client.dispatch).toHaveBeenCalledTimes(6);
@@ -1056,7 +1060,7 @@ describe('live release cut lifecycle', () => {
       expect(execute.mock.calls.filter(([, args]) => args[1].includes('/releases?'))).toHaveLength(
         catalogueGets
       );
-      expect(execute).toHaveBeenCalledTimes(catalogueGets + 1 + 2 + 4 * 5);
+      expect(execute).toHaveBeenCalledTimes(catalogueGets + 1 + 3 + 4 * 5);
       expect(f.client.release).toHaveBeenCalledTimes(4);
       expect(f.client.dispatch).toHaveBeenCalledTimes(4);
     }
@@ -1198,7 +1202,7 @@ describe('live release cut lifecycle', () => {
     expect(execute.mock.calls.filter(([, args]) => args[1].includes('/releases?'))).toHaveLength(
       11
     );
-    expect(execute).toHaveBeenCalledTimes(39);
+    expect(execute).toHaveBeenCalledTimes(40);
     expect(execute.mock.calls.length).toBeLessThan(180);
     expect(f.git.mock.calls.filter(([args]) => args[0] === 'for-each-ref')).toHaveLength(5);
     expect(
@@ -1321,6 +1325,46 @@ describe('live release cut lifecycle', () => {
     await runReleaseCuts({ ...f, live: true, product: 'cli', version: '5.1.0' });
     expect(f.client.dispatchColab).toHaveBeenCalledExactlyOnceWith(f.cut, { componentSpecs: true });
   });
+  it.each([
+    ['in progress', { status: 'in_progress', conclusion: null }, true],
+    ['green', {}, true],
+    ['red', { conclusion: 'failure' }, false],
+    ['green after too many reruns', { run_attempt: 3 }, false],
+  ])(
+    'reuses an earlier full run of the commit only while it can prove it (%s)',
+    (_, fields, reused) => {
+      const cut = 'a'.repeat(40);
+      const calls: string[] = [];
+      const earlier = {
+        id: 500,
+        head_branch: 'main',
+        head_sha: cut,
+        display_title: `Colab pinned release cut ${cut}`,
+        event: 'workflow_dispatch',
+        path: '.github/workflows/colab-browser.yml',
+        status: 'completed',
+        conclusion: 'success',
+        run_attempt: 1,
+        ...fields,
+      };
+      const client = createCutClient(
+        { repository: 'tmt-ninja/tmt', token: 'fixture-token', ref: 'refs/heads/main' },
+        (_command: string, args: string[]) => {
+          const route = args[1].replace('repos/tmt-ninja/tmt/', '');
+          calls.push(route);
+          return route === EARLIER_RUNS
+            ? JSON.stringify({ workflow_runs: [earlier] })
+            : colabResponse(route, args, cut)!;
+        }
+      );
+      expect(client.dispatchColab(cut)).toBe(reused ? 500 : 902);
+      expect(calls.some((route) => route.endsWith('/dispatches'))).toBe(!reused);
+      // Component specs are not part of an earlier full run, so such a cut always runs its own.
+      calls.length = 0;
+      expect(client.dispatchColab(cut, { componentSpecs: true })).toBe(902);
+      expect(calls).not.toContain(EARLIER_RUNS);
+    }
+  );
   it.each([false, true])('sends component_specs only when asked (%s)', (componentSpecs) => {
     const cut = 'a'.repeat(40);
     let sent: string[] = [];
@@ -1384,6 +1428,7 @@ describe('live release cut lifecycle', () => {
       const calls: string[] = [];
       const execute = (_command: string, args: string[]) => {
         const route = args[1].replace('repos/tmt-ninja/tmt/', '');
+        if (route === EARLIER_RUNS) return colabResponse(route, args, cut)!;
         calls.push(route);
         const response = colabResponse(route, args, cut);
         if (!response) throw new Error(`unexpected request ${route}`);
@@ -1425,6 +1470,7 @@ describe('live release cut lifecycle', () => {
         { repository: 'tmt-ninja/tmt', token: 'fixture-token', ref: 'refs/heads/main' },
         (_command, args) => {
           const route = args[1].replace('repos/tmt-ninja/tmt/', '');
+          if (route === EARLIER_RUNS) return colabResponse(route, args, cut)!;
           calls.push(route);
           const response = colabResponse(route, args, cut);
           if (!response) throw new Error(`unexpected request ${route}`);
@@ -1472,7 +1518,7 @@ describe('live release cut lifecycle', () => {
           const route = args[1].replace('repos/tmt-ninja/tmt/', '');
           const response = colabResponse(route, args, cut);
           if (!response) throw new Error(`unexpected request ${route}`);
-          if (route.endsWith('/dispatches')) return response;
+          if (route === EARLIER_RUNS || route.endsWith('/dispatches')) return response;
           limits.push(options.timeoutMs);
           clock += options.timeoutMs;
           return limits.length === 1 ? '{}' : response;
@@ -1603,6 +1649,7 @@ describe('live release cut lifecycle', () => {
         const route = args[1].replace('repos/tmt-ninja/tmt/', '');
         const result = colabResponse(route, args, f.cut);
         if (!result) throw new Error(`unexpected request ${route}`);
+        if (route === EARLIER_RUNS) return result;
         if (route.endsWith('/dispatches')) return bad === 'no-id' ? '' : result;
         const run = JSON.parse(result);
         if (bad === 'wrong-sha') run.display_title = `Colab pinned release cut ${'b'.repeat(40)}`;
@@ -1622,9 +1669,9 @@ describe('live release cut lifecycle', () => {
         wait.mockRestore();
       }
       // A mismatch is re-read until the readback deadline (8 reads, #8062), then refused.
-      expect(execute.mock.calls.filter(([, args]) => args.includes('GET'))).toHaveLength(
-        bad === 'no-id' ? 0 : 8
-      );
+      expect(
+        execute.mock.calls.filter(([, args]) => args[1].endsWith('/actions/runs/902'))
+      ).toHaveLength(bad === 'no-id' ? 0 : 8);
       expect(execute.mock.calls.filter(([, args]) => args.includes('POST'))).toHaveLength(1);
       expect(f.client.draft).not.toHaveBeenCalled();
       expect(f.client.dispatch).not.toHaveBeenCalled();

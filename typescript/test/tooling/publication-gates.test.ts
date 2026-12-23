@@ -717,6 +717,29 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     });
   });
 
+  it('holds the release while a newer full run of any commit is red (#8829)', () => {
+    const other = (id: number, fields: Record<string, unknown> = {}) =>
+      run({
+        id,
+        display_title: `Colab pinned release cut ${'b'.repeat(40)}`,
+        html_url: `https://github.test/runs/${id}`,
+        ...fields,
+      });
+    const judge = (...runs: ReturnType<typeof run>[]) => checkColabRun({ readJobs, runs, sha });
+    expect(judge(run({ id: 2 }), other(3, { conclusion: 'failure' }))).toEqual({
+      ok: false,
+      reason:
+        'https://github.test/runs/1 (attempt 1) passed, but a later full run is red: https://github.test/runs/3',
+    });
+    // A later green run clears it; an older red one, a cancelled or an unfinished one hold nothing.
+    expect(judge(run({ id: 2 }), other(3, { conclusion: 'failure' }), other(4)).ok).toBe(true);
+    expect(judge(run({ id: 2 }), other(1, { conclusion: 'failure' })).ok).toBe(true);
+    expect(judge(run({ id: 2 }), other(3, { conclusion: 'cancelled' })).ok).toBe(true);
+    expect(judge(run({ id: 2 }), other(3, { status: 'in_progress', conclusion: null })).ok).toBe(
+      true
+    );
+  });
+
   it('waits for a run still going until its deadline, and treats lookup errors as still going', () => {
     let clock = 0;
     const sleeps: number[] = [];

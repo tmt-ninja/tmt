@@ -5188,7 +5188,7 @@ describe('required CI gate', () => {
       'utf8'
     );
     expect(reporter).toContain(
-      "if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'"
+      "if: (github.event_name == 'schedule' || github.event_name == 'workflow_run') && github.ref == 'refs/heads/main'"
     );
     expect(reporter).toContain('concurrency: scheduled-failure-${{ github.workflow }}');
     expect(reporter).toContain('<!-- nightly-go-race -->');

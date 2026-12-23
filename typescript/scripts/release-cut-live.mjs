@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readReleaseSourceAtRef } from './release-source-at-ref.mjs';
 import { componentOfProduct, releasePolicy } from './native-release-policy.mjs';
-import { isColabCutRun } from './publication-gates.mjs';
+import { COLAB_MAX_ATTEMPT, isColabCutRun } from './publication-gates.mjs';
 import { retryReleaseRead, unreadableAnswer } from './release-read-retry.mjs';
 import { isAlphaVersion } from './release-versions.mjs';
 import { planReleaseCuts } from './release-cut.mjs';
@@ -41,9 +41,9 @@ export function createCutClient(
   let requests = 0;
   let reconciliationReads = 0;
   // MEASURED incident: 67 s to first draft, then ~28 s/row. MODELED six-row
-  // provision with dispatch and readback: 67 + 2*5.6 + 6*28 = 246.2 s,
-  // 83.8 s margin, 30 s read-only reserve = 360 s.
-  // Normal six-row REST work <= 2 + 60 + 1 + 3 + 6*5 = 96; reserve three of 180 calls.
+  // provision with the earlier-run lookup, dispatch and readback: 67 + 3*5.6 + 6*28 = 251.8 s,
+  // 78.2 s margin, 30 s read-only reserve = 360 s.
+  // Normal six-row REST work <= 2 + 60 + 2 + 3 + 6*5 = 97; reserve three of 180 calls.
   const deadline = Date.now() + 360_000;
   const command = (executable, args, options, reconciliation = false) => {
     const stage = reconciliation ? 'reconciliation' : 'normal';
@@ -163,6 +163,21 @@ export function createCutClient(
       if (isPush) {
         const head = main();
         if (head !== cut) return supersedingPush(head);
+      }
+      // A batch run (colab-batch.mjs) or an earlier cut may already prove this commit. Component
+      // specs are not part of it, so a cut that needs them runs its own.
+      if (!componentSpecs) {
+        const [earlier] = api(
+          'actions/workflows/colab-browser.yml/runs?branch=main&event=workflow_dispatch&per_page=30'
+        )
+          .workflow_runs.filter((run) => isColabCutRun(run, cut))
+          .sort((left, right) => right.id - left.id);
+        if (
+          earlier &&
+          (earlier.status !== 'completed' ||
+            (earlier.conclusion === 'success' && earlier.run_attempt <= COLAB_MAX_ATTEMPT))
+        )
+          return earlier.id;
       }
       // Main supplies the workflow. The release_cut input pins every browser checkout.
       const id = api('actions/workflows/colab-browser.yml/dispatches', 'POST', [
