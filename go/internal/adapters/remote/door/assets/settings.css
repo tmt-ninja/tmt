@@ -42,22 +42,26 @@
   margin: 0;
 }
 /* Access decides which notice shows and which controls apply, so their places are unknown until
-   it is read: meanwhile only the line saying so draws, and the rest appears once, in place (#8745). */
+   it is read: meanwhile only the line saying so draws, and the rest is laid out once, in place
+   (#8745). Hiding it by visibility would still move it from its first place. */
 .settings-page[data-access='checking'] > :is([data-view='settings'], [data-view='my-devices']),
-.settings-page[data-access='checking'] #access-notice > :not(.tmt-ui-notice-mark) {
-  visibility: hidden;
+.settings-page[data-access='checking'] #access-notice > :not(.tmt-ui-notice-mark),
+[data-people-access='checking'] > :not([role='status']:first-child) {
+  display: none;
 }
-/* People's own read follows that one, and its list ends above the notice. */
-[data-people-access='checking'] > :not([role='status']:first-child),
-[data-remote-view='members'] .settings-page[data-access='checking'] #access-notice,
+/* People's own read follows that one, and its list ends above the notice. Until then the notice has
+   no box, only its live region, which speaks either way. */
 [data-remote-view='members']
-  .settings-page[data-access='live']:has([data-people-access='checking'])
+  #management:is([data-access='checking'], [data-access='live']:has([data-people-access='checking']))
   #access-notice {
-  visibility: hidden;
-}
-/* The live region speaks whether or not its notice draws. */
-#access-notice #access-announcement {
-  visibility: visible;
+  &,
+  > .tmt-ui-notice-mark {
+    display: contents;
+  }
+  > :not(.tmt-ui-notice-mark),
+  > .tmt-ui-notice-mark > :not(#access-announcement) {
+    display: none;
+  }
 }
 .settings-section-body:has(> .settings-fields) {
   display: grid;

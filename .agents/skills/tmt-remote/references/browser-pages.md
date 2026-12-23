@@ -189,7 +189,7 @@ Settings combines opening/session controls, Name in this browser (catalog-only C
 command. Removed rows disappear without deleting revocation tombstones.
 
 People, Settings and My devices draw only their checking line until access is first read. The rest
-then appears once, in place, so no role needs reserved room; a later Refresh hides nothing.
+is laid out once, in place, so no role needs reserved room; a later Refresh hides nothing.
 
 The existing Chromium pairing fixture also exercises the actual settings page: designated/
 read-only values, exact custom cap/off/default source, role removal, retained drafts/caret,
