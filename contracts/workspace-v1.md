@@ -100,6 +100,13 @@ operation. Discovery errors and timeouts stay silent and retry at the next
 admitted minute, never within the same minute. The existing command refresh
 setting and binding/launch event triggers retain their own policy.
 
+A pane belongs to a member by the IDs of its marker, never by the name in it: a rename loses no member. When the
+pane cannot prove the member that TMT recorded in it (no readable marker, no process start), the member is saved
+from the record and its identity carries `unverified`: `pane_marker` or `pane_start`. That needs the same server,
+pane ID and pane process, and a marker that no other member of this store owns. The field is optional in version 1:
+a release that does not know it ignores it. A restore offers such a member like any other, and `resume` still
+refuses one that runs.
+
 ## Retention and shrink protection
 
 Retain the union of the last 5 distinct publications, the fullest generation of each
@@ -132,7 +139,10 @@ concurrent recovery choice.
 in reverse publication order, then manual names. Legacy stores without an
 index list latest first. Each JSON entry includes `name`, `generation`, `digest`,
 `capturedAtMs`, `panes`, `agents`, `protected` and `shrink`; manual entries have no
-generation selector. Invalid recognized documents fail rather than appearing
+generation selector. `ls` and `save` also compare the members of all hosts that TMT records as running with the
+snapshot a plain restore opens on their host. `unsaved` names each one it does not hold: `name`, `host`, `resumable`
+and `reason` (`not_in_snapshot`, `no_snapshot`, `snapshot_unreadable`, `host_not_saved`). It is absent when nobody is
+missing; `unsavedUnknown` says why the comparison failed. Invalid recognized documents fail rather than appearing
 usable. No list or preview captures, initializes or repairs storage.
 
 `show [<name-or-generation>]` and `restore [<name-or-generation>]` acquire one
