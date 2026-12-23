@@ -25,7 +25,7 @@ const (
 
 var (
 	errClockHost = errors.New("The background clock may not connect to a terminal host that members use.")
-	errClockTmux = errors.New("The background clock did not find tmux. In your own terminal, run: " + flavor.Binary + " service start. It then uses the PATH of that terminal.")
+	errClockTmux = errors.New("The background clock did not start, because it did not find tmux. In your own terminal, run: " + flavor.Binary + " service start. It then uses the PATH of that terminal.")
 	// errClockDeclined ends a background clock that a person's stop overtook.
 	errClockDeclined = errors.New("The background clock was stopped before it started.")
 )

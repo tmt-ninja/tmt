@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
@@ -108,7 +109,7 @@ func (s Starter) Request(root home.Root, now uint64) error {
 }
 
 // ErrServiceSandboxed refuses a start from a provider's sandbox.
-var ErrServiceSandboxed = errors.New("This command runs in a provider's sandbox, so it does not start the background clock. Start it from your own terminal.")
+var ErrServiceSandboxed = errors.New("The background clock was not started, because this command runs in a provider's sandbox, where the clock could not work. Run `" + flavor.Binary + " service start` in your own terminal.")
 
 // DutyIdleScan is the one extension duty: Ops looks for idle members.
 const DutyIdleScan = "idle-scan"

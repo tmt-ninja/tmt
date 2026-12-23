@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -24,9 +25,9 @@ const (
 
 // ErrServiceRecord is a retained service record that cannot be trusted. It
 // never permits a start.
-var ErrServiceRecord = errors.New("The background clock's record is damaged; run service start to replace it.")
+var ErrServiceRecord = errors.New("The background clock does not start, because its record is damaged. Run `" + flavor.Binary + " service start` to replace the record and start the clock.")
 
-var errServiceBusy = errors.New("Another process is changing the background clock's record; try again.")
+var errServiceBusy = errors.New("Nothing was changed, because another process kept the background clock's record busy for two seconds. Run the command again.")
 
 // ServiceFault is the last start or run that failed.
 type ServiceFault struct {
