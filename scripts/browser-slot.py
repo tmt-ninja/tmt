@@ -9,8 +9,8 @@ Start both through browser-slot.sh.
 
 Heavy jobs (Go or vitest suites, builds, installs, tree copies) share places 1 and 2,
 first come, first served, waiting up to 30 minutes by default. Places 3 and up are
-given only while load1 is below the number of cores and memory pressure is normal,
-at most one per 60 s, because a new job takes that long to show in the load.
+given only while load1 is below the number of cores, memory pressure is normal and
+more than 100 GiB are free on /, at most one per 60 s, because a new job takes that long to show in the load.
 
 A quick job has one more place and its own line. After 60 s its process group is
 stopped and the exit code is 76: run it with --heavy instead.
@@ -48,7 +48,8 @@ before the command started; 70 the run left processes behind.
 The gate is this repository's host-health.sh; TMT_HOST_HEALTH names another for tests.
 TMT_HEAVY_SLOT_DIR, TMT_BROWSER_SLOT_DIR, TMT_BROWSER_SLOT_PS,
 TMT_BROWSER_SLOT_POLL, TMT_BROWSER_SLOT_GATE_WAIT, TMT_BROWSER_SLOT_TURN, TMT_HEAVY_EXTRA_SETTLE,
-TMT_QUICK_SECONDS, TMT_HOST_READING (a file holding "<load1> <cores> <pressure level>")
+TMT_QUICK_SECONDS, TMT_HOST_READING (a file holding
+"<load1> <cores> <pressure level> <GiB free on />")
 and TMT exist for isolated tests: another directory is another queue.
 """
 
@@ -58,6 +59,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -90,6 +92,7 @@ EXTRA_PLACES = tuple(str(number) for number in range(3, HIGHEST_PLACE + 1))
 QUICK = "quick"
 PLACES = (*BASE_PLACES, *EXTRA_PLACES, QUICK)
 EXTRA_SETTLE_SECONDS = 60
+EXTRA_FREE_GIB = 100
 QUICK_SECONDS = 60
 QUICK_STOP_GRACE_SECONDS = 5
 TOO_LONG = 76
@@ -586,20 +589,45 @@ def nested(root):
 
 
 def host_reading():
-    """(load1, cores, memory pressure level; 1 is normal). None for what cannot be read."""
+    """(load1, cores, memory pressure level; 1 is normal, GiB free on /). None for what cannot be read."""
     fake = os.environ.get("TMT_HOST_READING")
     try:
         if fake:
-            load, cores, level = Path(fake).read_text().split()
-            return float(load), int(cores), int(level)
+            load, cores, level, *disk = Path(fake).read_text().split()
+            try:
+                free = float(disk[0])
+            except (IndexError, ValueError):
+                free = None
+            return float(load), int(cores), int(level), free
         load, cores = os.getloadavg()[0], os.cpu_count()
     except (OSError, ValueError):
-        return None, None, None
+        return None, None, None, None
     try:
         level = int(output(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"]))
     except (OSError, ValueError):
         level = None
-    return load, cores, level
+    try:
+        free = shutil.disk_usage("/").free / 2**30
+    except OSError:
+        free = None
+    return load, cores, level, free
+
+
+def no_extra_place():
+    """Why the host has no room for an extra heavy place now, or None."""
+    load, cores, level, free = host_reading()
+    if load is None or not cores:
+        return "load1 cannot be read"
+    if load >= cores:
+        return f"load1 {load:.1f} is not below {cores} cores"
+    if level != 1:
+        return "memory pressure is not normal"
+    if free is None:
+        return "the free space on / cannot be read"
+    if free <= EXTRA_FREE_GIB:
+        # Four jobs fill the Go cache faster than it is trimmed, and evals stop below this.
+        return f"{free:.0f} GiB free on /, more than {EXTRA_FREE_GIB} needed"
+    return None
 
 
 def two_places(root):
@@ -622,8 +650,7 @@ def take_heavy(root):
         since = float("inf")
     if since < float(os.environ.get("TMT_HEAVY_EXTRA_SETTLE", EXTRA_SETTLE_SECONDS)):
         return None
-    load, cores, level = host_reading()
-    if load is None or not cores or load >= cores or level != 1:
+    if no_extra_place():
         return None
     for place in EXTRA_PLACES:
         taken = take_place(root / place)
@@ -776,7 +803,10 @@ def heavy_status():
             pid, where = holder_of(root, place)
             print(f"{name} holds: pid {pid or 'unknown'} {where}")
         else:
-            extra = " (only while the host has room)" if place in EXTRA_PLACES else ""
+            extra = ""
+            if place in EXTRA_PLACES:
+                why = no_extra_place()
+                extra = f" (not given now: {why})" if why else " (the host has room)"
             print(f"{name}: free{extra}")
     if two_places(root):
         print(f"heavy: only places 1 and 2 are given: {(root / 'two-places').read_text().strip()}")
