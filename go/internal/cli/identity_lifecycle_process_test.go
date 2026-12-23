@@ -473,25 +473,20 @@ func TestIdentityLifecycleProcess(t *testing.T) {
 				requireJSONEqual(t, "markers", markers(), beforeMarkers)
 			}
 			// Nothing of the member is changed, and no message reaches the pane:
-			// it may belong to somebody else.
+			// it may belong to somebody else. A request waits in the inbox.
 			after := w.durableIdentityState()
 			requireJSONEqual(t, "identities", after["identities"], before["identities"])
 			requireJSONEqual(t, "profiles", after["profiles"], before["profiles"])
 			requireJSONEqual(t, "bindings", withoutVerification(after["bindings"]), withoutVerification(before["bindings"]))
 			for _, args := range [][]string{
-				{"talk", "MalformedCurrent", "unbound-wait-must-not-route", "--timeout", "20ms", "--json"},
-				{"talk", "MalformedCurrent", "affected-must-not-route", "--detach", "--json"},
+				{"talk", "MalformedCurrent", "unbound-wait-must-not-route", "--timeout", "20ms"},
+				{"talk", "MalformedCurrent", "affected-must-not-route", "--detach"},
 			} {
-				refused := caller.run(args...)
-				doc := w.documentOf(refused, nil)
-				suggestion, _ := field(doc, "error.suggestion").(string)
-				if refused.ExitCode != 1 || field(doc, "error.code") != "RECONCILIATION_FAILED" ||
-					!strings.Contains(suggestion, w.binary+" name MalformedCurrent") || !strings.Contains(suggestion, w.binary+" unbind") {
-					t.Fatalf("%v = exit %d %v", args, refused.ExitCode, doc)
-				}
-			}
-			if stored := w.rows("SELECT request_id FROM request_attempts"); len(stored) != 0 {
-				t.Fatalf("a refused talk was stored: %v", stored)
+				queued := caller.jsonCommand(args...)
+				requireSubset(t, queued, map[string]any{"status": "queued", "offline": true, "recipientIdentityId": affectedID,
+					"notification": "not_attempted", "waitingFor": "recipient_inbox_pull"})
+				requireJSONEqual(t, "attempt", attemptOf(t, w.rows("SELECT request_id, recipient_identity_id, status, wait_active FROM request_attempts"), queued["requestId"].(string)),
+					map[string]any{"request_id": queued["requestId"], "recipient_identity_id": affectedID, "status": "queued", "wait_active": int64(0)})
 			}
 			for _, message := range []string{"unbound-wait-must-not-route", "affected-must-not-route"} {
 				for _, agent := range []*mockAgent{self, affected, peer} {
