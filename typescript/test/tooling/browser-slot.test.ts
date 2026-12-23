@@ -782,6 +782,25 @@ describe('browser slot', () => {
     expect(await slot('a', ['false'], ['--lead-ok', 'talk']).exit).toBe(1);
   });
 
+  it('asks the gate for a calm host only with --calm', async () => {
+    executable('gate', `echo "$*" >>"${root}/asked"`);
+    expect(await slot('a', ['true']).exit).toBe(0);
+    expect(await slot('a', ['true'], ['--calm']).exit).toBe(0);
+    expect(readFileSync(path.join(root, 'asked'), 'utf8')).toBe('--gate\n--gate --calm\n');
+  });
+
+  it('lets one repeat of a run that failed above load 8 through, and no second', async () => {
+    reading(8, 1);
+    expect(await slot('a', ['false']).exit).toBe(1);
+    expect(await slot('a', ['false']).exit).toBe(2);
+    reading(8.5, 1);
+    expect(await slot('b', ['sh', '-c', 'exit 1']).exit).toBe(1);
+    const again = slot('b', ['sh', '-c', 'exit 1']);
+    expect(await again.exit, again.out()).toBe(1);
+    expect(again.out()).toContain('start load 8.5');
+    expect(await slot('b', ['sh', '-c', 'exit 1']).exit).toBe(2);
+  });
+
   it('messages a Codex seat once with the result, and a Claude seat not at all', async () => {
     expect(await slot('a', ['true']).exit).toBe(0);
     expect(existsSync(path.join(root, 'talk.log'))).toBe(false);

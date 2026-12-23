@@ -1,7 +1,7 @@
 """The host's slots: one for Playwright/Chromium (#8136), places for heavy and quick jobs (#8666).
 Start both through browser-slot.sh.
 
-  browser-slot.sh --identity <self> --tests N --minutes M [--lead-ok <ref>] -- <command...>
+  browser-slot.sh --identity <self> --tests N --minutes M [--calm] [--lead-ok <ref>] -- <command...>
   browser-slot.sh --heavy [--wait-min N] -- <command...>
   browser-slot.sh --quick [--wait-min N] -- <command...>
   browser-slot.sh --two-places <reason> | --all-places
@@ -38,6 +38,10 @@ After 10 minutes without passing, the lines get a turn of up to 10 minutes, whic
 ends early when nothing waits; then the browser run holds them back again. It is
 refused after the third such 10 minutes. It asks the gate during the turns too.
 
+The gate wants load1 below the number of cores, and below 8 with --calm, which a
+run that measures time or smoothness passes. A run that failed after starting at
+a load above 8 may be repeated once without the GUI lead's OK.
+
 Exit codes: the command's own; 2 usage or needs the GUI lead's OK; 3 refused
 before the command started; 70 the run left processes behind.
 
@@ -64,6 +68,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 LEAD_MINUTES = 6
+CALM_LOAD = 8
 GATE_WAIT_SECONDS = 600
 HEAVY_TURN_SECONDS = 600
 GATE_ROUNDS = 3
@@ -374,7 +379,7 @@ def jobs_wait():
     return False
 
 
-def gate():
+def gate(calm):
     script = os.environ.get("TMT_HOST_HEALTH") or GATE
     if not os.access(script, os.X_OK):
         raise Refused(f"no executable host-health gate at {script}; check TMT_HOST_HEALTH")
@@ -384,7 +389,8 @@ def gate():
     waiting = None
     try:
         while True:
-            result = subprocess.run([script, "--gate"], capture_output=True, text=True, errors="replace")
+            options = ["--gate", "--calm"] if calm else ["--gate"]
+            result = subprocess.run([script, *options], capture_output=True, text=True, errors="replace")
             verdict = (result.stdout + result.stderr).strip()
             if result.returncode == 0:
                 break
@@ -431,17 +437,23 @@ def fingerprint(tree, command):
     return digest.hexdigest()[:16]
 
 
-def last_result(root, print_id):
-    result = None
+def repeat_needs_ok(root, print_id):
+    """Whether this run repeats a failed one on the same tree and the GUI lead must allow it."""
+    ran = []
     try:
         for line in (root / "runs.log").read_text().splitlines():
             entry = json.loads(line)
             # A refusal started nothing, so it does not replace a run's result.
             if entry.get("fingerprint") == print_id and entry.get("result") != "refused":
-                result = entry.get("result")
+                ran.append(entry)
     except (OSError, ValueError):
         pass
-    return result
+    failed = [str(entry.get("result")).startswith(("failed", "leftovers")) for entry in ran]
+    if not ran or not failed[-1]:
+        return False
+    # A failure on a loaded host proves little, so it is run once more.
+    loaded = str(ran[-1].get("result")).startswith("failed") and (ran[-1].get("load1") or 0) > CALM_LOAD
+    return not loaded or failed[-2:] == [True, True]
 
 
 def run_command(root, record):
@@ -804,6 +816,7 @@ def arguments(argv):
     parser.add_argument("--tests", type=int)
     parser.add_argument("--minutes", type=int)
     parser.add_argument("--lead-ok", help="where tmt-gui-lead allowed this long or repeated run")
+    parser.add_argument("--calm", action="store_true", help="the run measures time or smoothness")
     parser.add_argument("--heavy", action="store_true")
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--wait-min", type=int, help="heavy and quick jobs only")
@@ -816,7 +829,7 @@ def arguments(argv):
     args = parser.parse_args(argv[:cut])
     args.command = argv[cut + 1 :]
     if args.heavy or args.quick:
-        other = args.identity or args.tests or args.minutes or args.lead_ok
+        other = args.identity or args.tests or args.minutes or args.lead_ok or args.calm
         if not args.command or other or (args.heavy and args.quick):
             parser.error("--heavy or --quick takes only --wait-min and -- <command>")
         return args
@@ -857,7 +870,7 @@ def main():
         why = None
         if args.minutes > LEAD_MINUTES:
             why = f"a run over {LEAD_MINUTES} minutes"
-        elif (last_result(root, print_id) or "").startswith(("failed", "leftovers")):
+        elif repeat_needs_ok(root, print_id):
             why = "a repeat of a failed run on an unchanged tree"
         if why:
             say(f"{why} needs tmt-gui-lead's OK; pass --lead-ok '<where it was given>'. Nothing started.")
@@ -877,6 +890,7 @@ def main():
         "tests": args.tests,
         "minutes": args.minutes,
         "leadOk": args.lead_ok,
+        "calm": args.calm,
         "fingerprint": print_id,
     }
     asked = time.time()
@@ -891,7 +905,7 @@ def main():
             handle.flush()
         wait_while_paused(root)
         clear_previous(root)
-        gate()
+        gate(args.calm)
         rows = processes()
         mine = own_line(rows)
         others = {pid: cmd for pid, _, _, cmd in rows if pid not in mine and is_browser(cmd)}
@@ -923,7 +937,7 @@ def main():
     if started:
         let_display_sleep()
     outcome = f"browser-slot: {entry['result']} after {entry['ranSeconds']} s"
-    say(f"{entry['result']}; log {root / 'runs.log'}")
+    say(f"{entry['result']}; start load {entry.get('load1')}; log {root / 'runs.log'}")
     wake(args.identity, outcome)
     return code
 

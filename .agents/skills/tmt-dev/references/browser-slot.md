@@ -40,6 +40,11 @@ turn; it waits in line, applies the host-health gate (keeping the place while th
 host is busy, through up to three waits of 10 minutes with a heavy turn between
 them) and checks for leftovers. It
 wakes the seat the same way [CI wake](development.md#waiting-on-ci-and-the-merge-queue) does.
+The gate wants load1 below the number of cores. Add `--calm` to a run that
+measures time or smoothness, such as typing-busy, side-panel-motion and the
+tab-strip specs; the limit is then 8. A failure at a start load above
+8 is repeated once before anyone calls it a product bug or a flake, and is
+reported with that load; the slot lets that one repeat through.
 Ask tmt-gui-lead first for a run over 6 minutes or a repeat of a failed run on
 an unchanged tree, and name where the OK was given in `--lead-ok`. A refusal or
 leftover report names the processes: their owner stops them. Never bypass the

@@ -3,29 +3,38 @@
 #   host-health.sh --gate       two readings about 60 s apart; one final GO or WAIT
 #                               line; a first WAIT returns at once
 #   host-health.sh --gate-once  one reading
-# Exit 0 = GO, 1 = WAIT, 2 = usage. GO needs load1 < 8, memory free >= 20% with
-# normal pressure and swap < 4 GB; a reading that cannot be taken is a WAIT.
+# Exit 0 = GO, 1 = WAIT, 2 = usage. GO needs load1 below the number of cores,
+# memory free >= 20% with normal pressure and swap < 4 GB; a reading that cannot
+# be taken is a WAIT. With --calm after either option load1 must be below 8, for
+# a run that measures time or smoothness.
 # The Codex wait guard pins this file's content (scripts/hooks/codex-wait-guard.mjs).
 set -u
 export LC_ALL=C
 
+calm=
+if [ "$#" -eq 2 ] && [ "$2" = --calm ]; then
+  calm=--calm
+  set -- "$1"
+fi
 case "$#:${1:-}" in
   1:--gate)
-    first=$("$0" --gate-once) || { printf '%s (first reading)\n' "$first"; exit 1; }
+    first=$("$0" --gate-once $calm) || { printf '%s (first reading)\n' "$first"; exit 1; }
     sleep 60
-    second=$("$0" --gate-once) || { printf '%s (second reading, 60 s after GO)\n' "$second"; exit 1; }
+    second=$("$0" --gate-once $calm) || { printf '%s (second reading, 60 s after GO)\n' "$second"; exit 1; }
     printf '%s (two readings 60 s apart)\n' "$second"
     exit 0
     ;;
   1:--gate-once) ;;
   *)
-    printf '%s\n' 'usage: host-health.sh --gate | --gate-once' >&2
+    printf '%s\n' 'usage: host-health.sh --gate | --gate-once [--calm]' >&2
     exit 2
     ;;
 esac
 
 # Passed through the environment: BSD awk refuses a newline in a -v value.
-load=$(sysctl -n vm.loadavg 2>/dev/null) \
+calm=$calm \
+  load=$(sysctl -n vm.loadavg 2>/dev/null) \
+  cores=$(sysctl -n hw.ncpu 2>/dev/null) \
   swapusage=$(sysctl -n vm.swapusage 2>/dev/null) \
   level=$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null) \
   memory=$(memory_pressure -Q 2>/dev/null) \
@@ -48,12 +57,14 @@ BEGIN {
   gsub(/[{}]/, "", load)
   split(load, loads, " ")
   l1 = loads[1]
+  limit = ENVIRON["calm"] == "" ? ENVIRON["cores"] : "8"
   free = match(memory, /free percentage: [0-9]+%/) ? substr(memory, RSTART + 17, RLENGTH - 18) : ""
   swap = match(swapusage, /used = [0-9.]+[KMGT]/) ? gigabytes(substr(swapusage, RSTART + 7, RLENGTH - 7)) : -1
   unused = match(physmem, /[0-9.]+[KMGT] unused/) ? gigabytes(substr(physmem, RSTART, RLENGTH - 7)) : -1
 
   if (!number(l1)) deny("load1 unreadable")
-  else if (l1 + 0 >= 8) deny(sprintf("load1 %.1f >= 8", l1))
+  else if (!number(limit) || limit + 0 <= 0) deny("core count unreadable")
+  else if (l1 + 0 >= limit + 0) deny(sprintf("load1 %.1f >= %d", l1, limit))
   if (!number(free) || !number(level)) deny("memory pressure unreadable")
   else if (free + 0 < 20 || level + 0 > 1) deny(sprintf("memory pressure: free %d%%, level %d", free, level))
   if (swap < 0) deny("swap unreadable")
