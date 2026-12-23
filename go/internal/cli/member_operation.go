@@ -147,8 +147,10 @@ func settledOperation(ctx context.Context, view restartView) *memberOperationDoc
 	settle := func(state core.MemberOperationState, reason string) {
 		operation.State, operation.Reason = state, reason
 	}
+	// A worker that ended before it took the operation left no process here.
+	unclaimed := operation.Worker == nil && uint64(wallClock{}.NowMs()) < operation.SinceMs+uint64(restartLaunchWithin.Milliseconds())
 	switch {
-	case operation.Working() && operation.Worker != nil && !processAlive(ctx, operation.Worker):
+	case operation.Working() && !unclaimed && !processAlive(ctx, operation.Worker):
 		if operation.State == core.OperationStarting && view.replaced() && view.reported() {
 			settle(core.OperationDone, "")
 		} else {

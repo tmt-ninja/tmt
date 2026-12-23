@@ -164,6 +164,7 @@ func TestActionsOfferWhatARestartNeeds(t *testing.T) {
 func TestRestartAgentsSendsTheChosenMembersAndCloses(t *testing.T) {
 	app := restartCase(t, "restart-agents", boardLooks()[0].look)
 	screenOf(app, 100, 36)
+	app.workspace.Expanded[sceneRoom] = false
 	key := func(code tui.KeyCode) { app.key(plainKey(code)) }
 	down, up := tui.KeyCode{Kind: tui.KeyDown}, tui.KeyCode{Kind: tui.KeyUp}
 	// Space takes one member out, then Effort becomes one the tool offers.
@@ -185,6 +186,9 @@ func TestRestartAgentsSendsTheChosenMembersAndCloses(t *testing.T) {
 	key(tui.KeyCode{Kind: tui.KeyEnter})
 	if app.restartBatch != nil {
 		t.Fatal("the dialog stayed open")
+	}
+	if !app.workspace.Expanded[sceneRoom] {
+		t.Fatal("the progress would stay hidden in a collapsed squad")
 	}
 	core, sent := restartTMT(t)
 	runJobs(t, app, core)
@@ -286,5 +290,31 @@ func TestEditKeepsOnlyAChangedDraft(t *testing.T) {
 	app.key(escape)
 	if app.newMember != nil {
 		t.Fatal("an unchanged form would hold the next Edit")
+	}
+}
+
+func TestSwitchToolOpensEditOnTheTool(t *testing.T) {
+	app := restartCase(t, "restart-rows", boardLooks()[0].look)
+	target := memberTarget(ptr(sceneRoom), restartMemberID(1))
+	app.workspace.Selected = &target
+	screenOf(app, 160, 40)
+	app.key(plainKey(tui.CharKey('S')))
+	c := app.newMember
+	if c == nil || c.edit == nil {
+		t.Fatalf("Edit did not open: %v", app.notice)
+	}
+	if screen := screenOf(app, 160, 40); !strings.Contains(screen, "▌AI tool") {
+		t.Fatalf("Edit did not open on the tool:\n%s", screen)
+	}
+}
+
+func TestASquadsActionsOfferRestartAgents(t *testing.T) {
+	app := restartCase(t, "restart-rows", boardLooks()[0].look)
+	target := squadTarget(sceneRoom)
+	app.workspace.Selected = &target
+	screenOf(app, 80, 24)
+	app.openRowActions()
+	if app.menu == nil || app.menu.entries[1].label != "Restart agents…" {
+		t.Fatalf("actions %+v", app.menu)
 	}
 }
