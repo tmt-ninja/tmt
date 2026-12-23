@@ -221,6 +221,50 @@ test('late titles and a slow first page move nothing (#8815)', async ({ page }) 
   steady(all.slice(all.findIndex((frame) => frame.bars > 0)), 'opening the window');
 });
 
+// One open page keeps its own tab in the bar (#8814): there from the first frame that has a bar, and
+// as wide whatever the page is or is called.
+for (const [width, theme] of [
+  [1440, 'light'],
+  [980, 'dark'],
+] as const)
+  test(`one page has its tab from the first frame at ${width} (#8814)`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    const widths = new Set<number>();
+    for (const [n, what] of [
+      [5, 'long'],
+      [10, 'chinese'],
+      [13, 'untitled'],
+      [15, 'blocks-icon'],
+      [16, 'archived'],
+    ] as const)
+      await test.step(what, async () => {
+        await mount(page, `/colab/pages/${id(n)}`, { wait: 600, listWait: 900 });
+        const own = tab(page, n);
+        await expect(own).toHaveAttribute('aria-selected', 'true');
+        const body = page.locator('#tabs-fixture');
+        await expect(
+          (BLOCKS.includes(n) ? body : body.frameLocator('iframe')).getByText(/^Body of /).first(),
+        ).toBeVisible();
+        // The list's facts arrive last: the page's "needs you" dot is one of them.
+        if (n === 10) await expect(own).toHaveAccessibleName(/needs you/);
+        if (n === 15) await expect(own).toContainText('🧭');
+        await page.waitForTimeout(500);
+        const all = await frames(page);
+        const drawn = all.slice(all.findIndex((frame) => frame.bars > 0));
+        steady(drawn, what);
+        widths.add(Math.round(drawn[0]!.boxes[id(n)]![1]));
+        await expect(page.locator('#tabs-fixture [data-document-tab]')).toHaveCount(1);
+        await own.hover();
+        await expect(own.getByRole('button', { name: /^Close/ })).toHaveCount(0);
+        // The page's name stands once in the bar, in its tab.
+        await expect(page.locator('#tabs-fixture .tmt-ui-topbar-title-current')).toBeHidden();
+        await reviewScreenshot(page, `8814-one-tab-${what}-${width}-${theme}.png`);
+      });
+    expect([...widths]).toHaveLength(1);
+  });
+
 test('the phone keeps one button in one place (#8815)', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mount(page, at(8), { wait: 600 });

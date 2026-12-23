@@ -48,12 +48,6 @@ function keepEditing(event: Event) {
     event.preventDefault();
 }
 
-/**
- * The opened page's summary in the top bar, after its number and title (#6611): its computed status,
- * in the list's and Work home's words, and its projects as labels. It stays in view while the page
- * scrolls. Since #6652 it is also where they are opened: the status chip shows the page's details and
- * the labels open the project picker. A narrow bar drops the labels first, then keeps only the dot.
- */
 /** A state's dot and word, with the page's to-dos as a bar and a count. */
 function StateMark({
   label,
@@ -97,6 +91,12 @@ export function PageStateChip({ status, progress }: ShellPillSummary) {
   );
 }
 
+/**
+ * The opened page's summary in the top bar, after its number and title (#6611): its computed status,
+ * in the list's and Work home's words, and its projects as labels. It stays in view while the page
+ * scrolls. Since #6652 it is also where they are opened: the status chip shows the page's details and
+ * the labels open the project picker. A narrow bar drops the labels first, then keeps only the dot.
+ */
 export function PageBarSummary({
   facts,
   manual,
