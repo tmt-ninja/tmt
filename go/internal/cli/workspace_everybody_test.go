@@ -69,7 +69,7 @@ func TestMissingMembersAreNeverSilent(t *testing.T) {
 	if line := saved[0].line(); strings.Count(line, "resume") != 1 || *saved[0].NextStep != retry {
 		t.Fatalf("a failed start names more than one command: %s", line)
 	}
-	if text := othersText(others); !strings.Contains(text, "Rex (rex)") || !strings.Contains(text, "No pane and no conversation is recorded for these: Unlearned. To start one anew, run "+flavor.Binary+" resume --new <name>") {
+	if text := othersText(others); !strings.Contains(text, "Rex (rex)") || !strings.Contains(text, "In no pane now, and without a recorded conversation: Unlearned. To start one anew, run "+flavor.Binary+" resume --new <name>") {
 		t.Fatalf("the text does not name them:\n%s", text)
 	}
 }

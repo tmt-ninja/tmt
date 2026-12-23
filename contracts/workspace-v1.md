@@ -107,6 +107,11 @@ pane ID and pane process, and a marker that no other member of this store owns. 
 a release that does not know it ignores it. A restore offers such a member like any other, and `resume` still
 refuses one that runs.
 
+An older release could save the pane of a running member without a name. When a snapshot is read, such a pane, unless it
+holds a recorded command, gets the one member whose binding names the same server ID, server process and pane ID, with
+`unverified` as `pane_unnamed`, and the restore screen names these members before the question. The file, its digest and the consent for a smaller snapshot do not change. `unbind` deletes
+the binding, so a member that a person took out of its pane is not brought back this way.
+
 ## Retention and shrink protection
 
 Retain the union of the last 5 distinct publications, the fullest generation of each
@@ -273,8 +278,8 @@ a snapshot of it is refused with the command that starts its members.
   for its host alone. With a selector the snapshot opens on the host that saved it.
 - **At the end** the members are observed as `tmt ls` does. Each member of an opened snapshot that does not run is named with the
   reason and the command that brings it back, then each other known member that runs nowhere: those recorded in a pane, and
-  those without a recorded pane, also when no agent or conversation is recorded. Those without
-  a recorded pane are named and not started, because a member that a person took out of its pane looks the same.
+  those that are in no pane, also when no agent or conversation is recorded. Those in no pane are named and not started,
+  because a person may have taken them out of it.
 
 The JSON document is that of the caller's tmux server, else of the built-in host, else of the newest snapshot, unchanged, with
 two more fields. `others` holds the document of each other host, or `{host, socket?, status, ...}` with `status`

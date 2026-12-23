@@ -241,7 +241,9 @@ func (e everybody) missingMembers(rows []bindingPresence, outcomes map[string]me
 				if outcome.retry != nil {
 					missing.NextStep = outcome.retry
 				}
-				if member.Unverified {
+				if member.Unnamed {
+					missing.Message += "; it was found from its record, as an older release saved its pane without a name"
+				} else if member.Unverified {
 					missing.Message += "; it was saved from its record alone, as its pane could not prove it"
 				}
 			}
@@ -263,16 +265,15 @@ func (e everybody) missingMembers(rows []bindingPresence, outcomes map[string]me
 			if row.identity.Lifetime != core.LifetimeSaved {
 				continue // A temporary name ends with its pane.
 			}
-			// Whether a person took it out of its pane or an old release lost
-			// the record looks the same here, so the text claims neither.
-			missing.Reason, missing.Message = "no_pane", "no pane is recorded for it"
+			// A pane that is gone is not listed, so the text claims no more than that.
+			missing.Reason, missing.Message = "no_pane", "it is in no pane now, and the saved workspace does not name it"
 			switch {
 			case row.resume == nil && row.driverSupport == "":
-				missing.Reason, missing.Message = "no_agent", "no pane, conversation or agent is recorded for it, so there is nothing to bring back"
+				missing.Reason, missing.Message = "no_agent", "it is in no pane now, and no conversation or agent is recorded for it"
 				next := flavor.Binary + " run " + core.CommandWord(missing.Name) + " <agent>"
 				missing.NextStep = &next
 			case row.resume == nil:
-				missing.Reason, missing.Message = "no_session", "no pane and no conversation is recorded for it"
+				missing.Reason, missing.Message = "no_session", "it is in no pane now, and no conversation is recorded for it"
 			}
 		case binding.Session.RuntimeState == "ended" && row.presence == "active":
 			continue // Its agent ended in a pane that is still open.
@@ -355,9 +356,9 @@ func othersText(others []missingMember) string {
 		}
 	}
 	for _, kind := range []struct{ reason, text, next string }{
-		{"no_pane", "No pane is recorded for these, so they were not started", "To bring one back, run " + flavor.Binary + " resume <name>"},
-		{"no_session", "No pane and no conversation is recorded for these", "To start one anew, run " + flavor.Binary + " resume --new <name>"},
-		{"no_agent", "No pane, conversation or agent is recorded for these, so there is nothing to bring back", "To start an agent under a name, run " + flavor.Binary + " run <name> <agent>"},
+		{"no_pane", "In no pane now, and not named in the saved workspace", "To bring one back, run " + flavor.Binary + " resume <name>"},
+		{"no_session", "In no pane now, and without a recorded conversation", "To start one anew, run " + flavor.Binary + " resume --new <name>"},
+		{"no_agent", "In no pane now, and without a recorded conversation or agent", "To start an agent under a name, run " + flavor.Binary + " run <name> <agent>"},
 	} {
 		names, more := idle[kind.reason], ""
 		if len(names) == 0 {
@@ -656,10 +657,17 @@ func (app application) describe(ctx context.Context, root home.Root, out io.Writ
 		}
 		fmt.Fprintln(out)
 		notes := append([]string{part.unreadableText(), part.fullerText()}, plan.Waiting...)
+		var unnamed []string
 		for _, member := range part.members {
-			if member.Unverified {
+			if member.Unnamed {
+				unnamed = append(unnamed, member.Name)
+			} else if member.Unverified {
 				notes = append(notes, member.Name+": saved from its record alone, as its pane could not prove it")
 			}
+		}
+		if len(unnamed) != 0 {
+			notes = append(notes, fmt.Sprintf("%s found from %s's record, because an older release saved the pane without a name: %s",
+				counted(len(unnamed), "member", "members"), flavor.Binary, strings.Join(unnamed, ", ")))
 		}
 		for _, note := range notes {
 			if note != "" {

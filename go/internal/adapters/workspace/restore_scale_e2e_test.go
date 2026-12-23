@@ -655,6 +655,55 @@ func TestWorkspaceRestoreKeepsTheConversationsOfASessionClosedWhileItStarts(t *t
 	})
 }
 
+// An older release saved the panes of running members as empty shells (#8844).
+// Their bindings still name those panes, so a restore starts them there. A
+// member that a person took out of its pane has no binding, and one that moved
+// to another pane after the save has another; both stay away and are named.
+func TestWorkspaceRestoreBringsBackMembersThatAnOlderReleaseSavedWithoutAName(t *testing.T) {
+	withScaleTeam(t, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
+		before := team.place()
+		unnamed := team.members[1:4]
+		away, moved := team.members[4], team.members[5]
+		snapshot := w.readSnapshot()
+		cleared := 0
+		for _, pane := range asMaps(snapshot["panes"]) {
+			identity, _ := pane["identity"].(map[string]any)
+			if name, _ := identity["name"].(string); name == away || name == moved || slices.Contains(unnamed, name) {
+				pane["identity"] = nil
+				cleared++
+			}
+		}
+		if cleared != len(unnamed)+2 {
+			t.Fatalf("the snapshot holds %d of the %d members, so this proves nothing", cleared, len(unnamed)+2)
+		}
+		team.crash()
+		w.recoveryInput(snapshot)
+		w.exec("DELETE FROM bindings WHERE identity_id = (SELECT id FROM identities WHERE name = ?)", away)
+		w.exec("UPDATE bindings SET pane_id = '%999' WHERE identity_id = (SELECT id FROM identities WHERE name = ?)", moved)
+
+		var restored struct {
+			Revival []struct{ Name, Status string }
+			Missing []struct{ Name, Reason string }
+		}
+		res := w.runJSON(restoreRun{outside: true, limit: 60 * time.Second}, &restored, "workspace", "restore")
+		w.requireOK(res, "a plain restore of the older snapshot")
+		w.adoptServer()
+		var missing []string
+		for _, member := range restored.Missing {
+			missing = append(missing, member.Name+" "+member.Reason)
+		}
+		slices.Sort(missing)
+		if want := []string{away + " no_pane", moved + " no_pane"}; !slices.Equal(missing, want) {
+			t.Fatalf("missing = %q, want %q", missing, want)
+		}
+		delete(before.Members, away)
+		delete(before.Members, moved)
+		if members := team.live(); !maps.Equal(members, before.Members) {
+			t.Fatalf("members after the restore = %v, want each in its own pane: %v", members, before.Members)
+		}
+	})
+}
+
 // A computer that starts tmux by itself has a session named 0 before anyone
 // asks for the old workspace.
 func TestWorkspaceRestoreBringsAWholeTeamBackBesideAFreshDefaultSession(t *testing.T) {

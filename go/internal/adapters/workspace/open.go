@@ -47,6 +47,9 @@ type SourceMember struct {
 	ID, Name string
 	// Unverified says that TMT saved the member from its record alone.
 	Unverified bool
+	// Unnamed says that an older release saved its pane without a name, and
+	// that TMT found the member from its record.
+	Unnamed bool
 }
 
 // Members lists the members once each, in the saved order.
@@ -58,7 +61,8 @@ func (s Source) Members() []SourceMember {
 			slices.ContainsFunc(members, func(member SourceMember) bool { return member.ID == identity.ID }) {
 			continue
 		}
-		members = append(members, SourceMember{ID: identity.ID, Name: identity.Name, Unverified: identity.Unverified != nil})
+		members = append(members, SourceMember{ID: identity.ID, Name: identity.Name, Unverified: identity.Unverified != nil,
+			Unnamed: identity.Unverified != nil && *identity.Unverified == paneUnnamed})
 	}
 	return members
 }

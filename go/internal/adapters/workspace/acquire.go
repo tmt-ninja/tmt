@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
@@ -30,7 +32,17 @@ type Document struct {
 // Acquire reads the index and selected document under one directory descriptor.
 // An empty selector chooses the native default used for preview, which can
 // include a layout-only snapshot. Restore must admit layout and host separately.
+// The bytes, their digest and the consent are those of the file; the members of
+// panes saved without a name come from the store.
 func Acquire(root home.Root, socket, selector, expect string) (Document, error) {
+	document, err := acquire(root, socket, selector, expect)
+	if err == nil {
+		document.Snapshot.nameRecordedPanes(root)
+	}
+	return document, err
+}
+
+func acquire(root home.Root, socket, selector, expect string) (Document, error) {
 	generation := strings.HasPrefix(selector, "g:")
 	if selector != "" && !(generation && validGenerationID(selector) || validSnapshotName(selector)) ||
 		expect != "" && !validGenerationID("g:"+expect) {
@@ -89,6 +101,60 @@ func Acquire(root home.Root, socket, selector, expect string) (Document, error) 
 	}
 	setBaseline(&document, catalogue, selector != "" && expect != "")
 	return document, nil
+}
+
+// nameRecordedPanes gives a pane that was saved without a name the member whose
+// binding is for exactly this pane. An older release saved the pane of a running
+// member as an empty shell when the pane did not prove it. Taking a member out
+// of its pane deletes the binding, so nobody is started against a wish. A store that cannot be read
+// changes nothing here: restore reads it again and reports it.
+func (s *Snapshot) nameRecordedPanes(root home.Root) {
+	named := make(map[string]bool)
+	unnamed := false
+	for _, pane := range s.Panes {
+		if pane.Identity != nil {
+			named[pane.Identity.ID] = true
+		} else if pane.Command == nil {
+			unnamed = true
+		}
+	}
+	if !unnamed || s.Server.ID == nil || *s.Server.ID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), identityReadWithin)
+	defer cancel()
+	rows, err := storage.ReadWorkspaceSocket(ctx, root, s.Server.Socket)
+	if err != nil {
+		return
+	}
+	recorded := membersOfServer(s.Server, rows)
+	for i := range s.Panes {
+		members := recorded[s.Panes[i].ID]
+		if len(members) != 1 || s.Panes[i].Identity != nil || s.Panes[i].Command != nil || named[string(members[0].Identity.ID)] {
+			continue
+		}
+		identity, reason := snapshotRecordedIdentity(members[0]), paneUnnamed
+		identity.Unverified = &reason
+		s.Panes[i].Identity = &identity
+	}
+}
+
+// paneUnnamed is why a member was found from its record when the snapshot was
+// read. No file holds it.
+const paneUnnamed = "pane_unnamed"
+
+// membersOfServer lists the members recorded in each pane of this one run of the
+// server. Its ID is random and ends with the server, which also never gives a
+// pane ID out twice.
+func membersOfServer(server SnapshotServer, rows []storage.WorkspaceIdentity) map[string][]storage.WorkspaceIdentity {
+	panes := make(map[string][]storage.WorkspaceIdentity)
+	for _, row := range rows {
+		if binding := row.Binding; binding != nil && binding.IdentityID == row.Identity.ID && binding.Server.Host == "tmux" &&
+			binding.Server.Socket == server.Socket && binding.Server.ID == *server.ID && binding.Server.PID == server.Process.PID {
+			panes[binding.PaneID] = append(panes[binding.PaneID], row)
+		}
+	}
+	return panes
 }
 
 func acquireGeneration(store *os.File, socket string, catalogue *Catalogue, entry Generation) (Document, error) {

@@ -36,7 +36,7 @@ func (app application) prepareWorkspaceRestore(root home.Root, inv invocation, s
 	if err != nil {
 		return workspace.PreparedLayout{}, workspaceSnapshotFailure(err, "WORKSPACE_RESTORE_UNAVAILABLE", selector == "")
 	}
-	if selector == "" && !inv.has("layout-only") && document.Generation != nil && document.Generation.Agents == 0 {
+	if _, agents := document.Counts(); selector == "" && !inv.has("layout-only") && document.Generation != nil && agents == 0 {
 		return workspace.PreparedLayout{}, bindingFailure("WORKSPACE_NO_AGENT_GENERATION",
 			"No saved workspace records any agents. Nothing was restored. To restore only the layout, pick one from "+flavor.Binary+
 				" workspace ls and run "+flavor.Binary+" workspace restore g:<generation> --layout-only.", 1)
