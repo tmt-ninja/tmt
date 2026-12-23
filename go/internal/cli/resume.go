@@ -430,7 +430,7 @@ func (b bindingCLI) reconcileResumeAfterDestinationCheck(ctx context.Context, se
 		session := snapshot.PriorBinding.Session.ProviderSessionID
 		if session != nil && *session == snapshot.Selected.ProviderSession {
 			if failure := preflightResume(ctx, b.process, *snapshot); failure != nil {
-				return nil, failure
+				return nil, alreadyRunning(failure, *snapshot)
 			}
 		}
 	}
@@ -616,7 +616,27 @@ func preflightResume(ctx context.Context, observe func(context.Context, int) (ru
 	}
 	message := fmt.Sprintf("%s No new agent was launched. Check the old pane and exit the agent, or move it with: "+flavor.Binary+" resume --move -- %s",
 		reason, core.CommandWord(string(snapshot.Identity.Name)))
-	return bindingFailure("RUNTIME_CONFLICT", message, 5)
+	failure := bindingFailure("RUNTIME_CONFLICT", message, 5)
+	if observed.State == runtime.Alive {
+		failure.Reason = agentAlive
+	}
+	return failure
+}
+
+// agentAlive is preflightResume's reason when the exact recorded agent runs.
+const agentAlive = "agent_alive"
+
+// alreadyRunning is resume's own answer for a member whose agent runs, here or
+// on another host, so a caller that brings members back can skip it. Any other
+// refusal is unchanged.
+func alreadyRunning(failure *output.Failure, snapshot core.ResumeSnapshot) *output.Failure {
+	if failure == nil || failure.Reason != agentAlive {
+		return failure
+	}
+	name, binding := core.CommandWord(string(snapshot.Identity.Name)), snapshot.PriorBinding
+	return bindingFailure("ALREADY_RUNNING", fmt.Sprintf(
+		"%s is already running in %s pane %s. No new agent was launched. Go to it with: %s focus %s; or move it here with: %s resume --move -- %s",
+		snapshot.Identity.Name, binding.Server.Host, binding.PaneID, flavor.Binary, name, flavor.Binary, name), 5)
 }
 
 func resumeSessionPresenceFailure(ctx context.Context, snapshot *core.ResumeSnapshot, retry bool,

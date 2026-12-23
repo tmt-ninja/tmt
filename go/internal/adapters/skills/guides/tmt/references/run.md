@@ -132,12 +132,18 @@ combined with `--retry`, `--move`, `--driver`, `--show` or `--forget*`.
 
 To move a member to this pane on the same computer, use `{{binary}} resume <name> --move`.
 TMT verifies the old agent, sends it one TERM, and waits up to three seconds before
-moving the binding and resuming that exact session here. TMT never closes either
-pane; the identity and its notes, role and requests stay the same. A pane process
+moving the binding and resuming that exact session here. The two panes can be in
+different hosts (tmux, Herdr, Rex or built-in). TMT never closes either pane, except
+that a built-in terminal ends with the agent it ran; the identity and its notes, role
+and requests stay the same. A pane process
 or an unverified/shared agent cannot be stopped this way. TMT never stops a
 shared Codex channel server. If the old agent does not exit, nothing new starts and the
 binding stays put. Exit the old agent in its pane, then rerun the exact command
 printed in the error. TMT never force-kills it or falls back to a fresh session.
+
+Plain `tmt resume <name>` never moves a running member. It refuses with
+`ALREADY_RUNNING` (exit 5), names the host and pane, and prints the commands to go
+there or to move it here.
 
 To end a member's agent without moving it, run `{{binary}} stop <name>`: the same verified
 one-TERM stop, no KILL or retry. The identity, binding and remembered session stay, so

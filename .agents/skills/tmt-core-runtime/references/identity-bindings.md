@@ -422,7 +422,11 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   Pure `binding::move_identity` admits a concurrent Ended settlement only for that same
   attachment, process/session key and launch owner; all other captured fields and preferences
   remain fenced. It shares `bind_selected`, preserving identity lifetime and preferences;
-  host publication failures remain partial. A post-stop refusal states that the old agent
+  host publication failures remain partial. The source is probed through its own host, so any
+  pair of hosts works. After activation the source host's marker is cleared, best effort, and a
+  built-in terminal ends unless a person's shell runs in it. A plain `resume` of a member whose
+  recorded agent is alive refuses with `ALREADY_RUNNING`; suspended or unconfirmed evidence
+  stays `RUNTIME_CONFLICT`. A post-stop refusal states that the old agent
   stopped and offers ordinary resume in the caller pane. Existing foreground resume owns
   the new child. It does not roll back a delivered signal or silently start fresh.
 - Observation writes compare the complete expected observation inside the binding transaction,

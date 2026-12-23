@@ -36,10 +36,19 @@ type moveTarget struct {
 }
 
 func (b bindingCLI) tmuxMoveTarget(claim callerClaim) moveTarget {
+	// A tmux server that TMT has not used yet has no ID, and no probe of it
+	// reads as live. The first probe, which runs before the stop, gives it one.
+	identified := false
 	return moveTarget{socket: claim.pane.Server, pane: claim.pane.PaneID,
 		probe: func(ctx context.Context) (core.ServerEvidence, *core.PaneObservation, error) {
 			if b.host == nil {
 				return core.ServerEvidence{}, nil, errDestinationUnavailable
+			}
+			if !identified {
+				if _, err := b.host.EnsureServerID(ctx, claim.pane.Server); err != nil {
+					return core.ServerEvidence{}, nil, err
+				}
+				identified = true
 			}
 			probe, err := b.host.ProbeBinding(ctx, claim.pane)
 			if err != nil {
@@ -124,7 +133,7 @@ func (app application) runResumeMove(ctx context.Context, root home.Root, inv in
 		return fail(failure)
 	}
 	plan.closeStore = closeStore
-	moving, failure := app.moveBinding(ctx, bindings, store, target, *snapshot, &effect, nil)
+	moving, failure := app.moveBinding(ctx, root, bindings, store, target, *snapshot, &effect, nil)
 	if failure != nil {
 		return fail(failure)
 	}
@@ -191,7 +200,7 @@ func moveRefusal(code, reason string) *output.Failure {
 // (move_session.rs:86-325): it proves and stops the old agent, then returns
 // the stopped incarnation the bind may replace, or nil when the identity has
 // no binding (an ordinary bind).
-func (app application) moveBinding(ctx context.Context, bindings bindingCLI, store ports.Store, target moveTarget,
+func (app application) moveBinding(ctx context.Context, root home.Root, bindings bindingCLI, store ports.Store, target moveTarget,
 	captured core.ResumeSnapshot, effect *launchEffect, handoff func(core.Binding) *output.Failure,
 ) (*core.ProcessIncarnation, *output.Failure) {
 	if captured.Selected == nil {
@@ -222,7 +231,7 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 		return nil, moveRefusal("RUNTIME_CONFLICT", "The destination process could not be verified.")
 	}
 	destination := *pane
-	source, failure := proveMoveSource(ctx, bindings, *refreshed, *old)
+	source, failure := proveMoveSource(ctx, root, bindings, *refreshed, *old)
 	if failure != nil {
 		return nil, failure
 	}
@@ -242,9 +251,9 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 			!reflect.DeepEqual(current.Session.LaunchOwner, old.Session.LaunchOwner) {
 			return nil, moveRefusal("IDENTITY_CONFLICT", "The old attachment changed during handoff; no stop was requested.")
 		}
-		return app.moveBinding(ctx, bindings, store, target, *after, effect, nil)
+		return app.moveBinding(ctx, root, bindings, store, target, *after, effect, nil)
 	}
-	if failure := requestMoveStop(ctx, bindings, store, *refreshed, source, target, server, destination); failure != nil {
+	if failure := requestMoveStop(ctx, root, bindings, store, *refreshed, source, target, server, destination); failure != nil {
 		return nil, failure
 	}
 	*effect = effectOldStopped
@@ -268,10 +277,22 @@ type moveSource struct {
 	evidence core.BindingEvidence
 }
 
+// probeMoveSource observes the old binding on its own host. A probe that
+// answers nothing leaves the ownership unverified, which refuses the move.
+func (b bindingCLI) probeMoveSource(ctx context.Context, root home.Root, old core.Binding) (core.EndpointProbe, error) {
+	if old.Server.Host != "tmux" {
+		return b.probePriorBinding(ctx, root, old), nil
+	}
+	if b.host == nil {
+		return core.EndpointProbe{}, errors.New("tmux is unavailable")
+	}
+	return b.host.ProbeBinding(ctx, ports.PaneRef{Server: old.Server.Socket, PaneID: old.PaneID})
+}
+
 // proveMoveSource is native verified_stop::prove: everything a stop could not
 // safely act on is refused, and an agent that already ended is proven too.
-func proveMoveSource(ctx context.Context, bindings bindingCLI, snapshot core.ResumeSnapshot, old core.Binding) (moveSource, *output.Failure) {
-	probe, err := bindings.host.ProbeBinding(ctx, ports.PaneRef{Server: old.Server.Socket, PaneID: old.PaneID})
+func proveMoveSource(ctx context.Context, root home.Root, bindings bindingCLI, snapshot core.ResumeSnapshot, old core.Binding) (moveSource, *output.Failure) {
+	probe, err := bindings.probeMoveSource(ctx, root, old)
 	if err != nil {
 		return moveSource{}, bindingFailure("RECONCILIATION_FAILED", "Could not observe the old binding's host.", 1)
 	}
@@ -328,7 +349,7 @@ func movableProcess(ctx context.Context, observer runtime.Observer, session core
 // still-unbound destination with the same pane process, the source evidence
 // and the main proof hold, then the exact incarnation gets its one TERM. The
 // wait runs after the writer.
-func requestMoveStop(ctx context.Context, bindings bindingCLI, store ports.Store, captured core.ResumeSnapshot, source moveSource,
+func requestMoveStop(ctx context.Context, root home.Root, bindings bindingCLI, store ports.Store, captured core.ResumeSnapshot, source moveSource,
 	destination moveTarget, server core.ServerEvidence, target core.PaneObservation,
 ) *output.Failure {
 	observer := runtime.Observer{Process: process.Runner{}}
@@ -360,7 +381,7 @@ func requestMoveStop(ctx context.Context, bindings bindingCLI, store ports.Store
 			!reflect.DeepEqual(now.Incarnation, target.Incarnation) {
 			return moveRefusal("RUNTIME_CONFLICT", changed)
 		}
-		old, err := bindings.host.ProbeBinding(ctx, ports.PaneRef{Server: source.old.Server.Socket, PaneID: source.old.PaneID})
+		old, err := bindings.probeMoveSource(ctx, root, source.old)
 		if err != nil {
 			return moveRefusal("RUNTIME_CONFLICT", changed)
 		}
