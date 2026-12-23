@@ -631,6 +631,12 @@ Existing recorded refresh keeps its approved paths and usage choices. No provide
 applications or arbitrary drivers are installed; existing host-driver approval
 and removal rules remain. Agents must not use upgrade to obtain new setup authority.
 
+### Background clock
+
+TMT starts one background clock by itself for jobs, Digest delivery and workspace
+snapshots. `{{binary}} service status` shows it. An agent must not start a clock that a
+person stopped (`stopped_by_user`); tell the person that `{{binary}} service start` starts it.
+
 ### Missing official extensions
 
 When an official command such as `{{binary}} ops` is unavailable, TMT reports
