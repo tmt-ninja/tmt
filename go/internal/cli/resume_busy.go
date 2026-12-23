@@ -57,9 +57,10 @@ func (b bindingCLI) startedElsewhere(ctx context.Context, selection identitySele
 	default:
 		return nil
 	}
-	return bindingFailure("RUNTIME_CONFLICT", fmt.Sprintf(
-		"Another command is starting %s in %s pane %s. This one launched nothing. Go to it with: %s focus %s",
-		identity.Name, target.Server.Host, target.PaneID, flavor.Binary, core.CommandWord(string(identity.Name))), 5)
+	failure := bindingFailure("RUNTIME_CONFLICT", fmt.Sprintf(
+		"Another command is starting %s in %s pane %s."+noAgentLaunched, identity.Name, target.Server.Host, target.PaneID), 5)
+	failure.Suggestion = "Go to it with: " + flavor.Binary + " focus " + core.CommandWord(string(identity.Name))
+	return failure
 }
 
 // slowStart names the tmux command that did not answer when a start is refused

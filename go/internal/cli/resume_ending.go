@@ -166,7 +166,7 @@ func (b bindingCLI) unboundSessionRunning(ctx context.Context, snapshot *core.Re
 
 func unboundRunning(name core.Name, agent core.ProcessIncarnation) *output.Failure {
 	failure := bindingFailure("RUNTIME_CONFLICT", fmt.Sprintf(
-		"%s's session still runs in process %d, in a pane that TMT no longer tracks. A second agent on it could damage the conversation. No new agent was launched.",
+		"%s's session still runs in process %d, in a pane that TMT no longer tracks. A second agent on it could damage the conversation."+noAgentLaunched,
 		name, agent.PID), 5)
 	failure.Suggestion = fmt.Sprintf("Exit that agent in its pane, or end it with: kill %d; then run: %s resume -- %s",
 		agent.PID, flavor.Binary, core.CommandWord(string(name)))

@@ -105,8 +105,8 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 		"marker": {"move=5 ", "This pane already belongs to another member. Nothing was changed. Run the command in another pane. No new agent was launched", "pane=A"},
 		// Another command starts Worker again in pane A and its agent is not
 		// recorded yet: a second start would open the session twice.
-		"starting":       {"move=5 ", "Another command is starting Worker in tmux pane ", "This one launched nothing.", "pane=A", "markerA=owned"},
-		"starting-plain": {"move=5 ", "Another command is starting Worker in tmux pane ", "This one launched nothing.", "pane=A", "markerA=owned"},
+		"starting":       {"move=5 ", "Another command is starting Worker in tmux pane ", "<paneA>. No new agent was launched hint: Go to it with: <tmt> focus Worker pane=A", "markerA=owned"},
+		"starting-plain": {"move=5 ", "Another command is starting Worker in tmux pane ", "<paneA>. No new agent was launched hint: Go to it with: <tmt> focus Worker pane=A", "markerA=owned"},
 		"pane-process": {"move=5 ", "Worker's agent is the only process of pane ", "It was not stopped. Exit it there. No new agent was launched",
 			"pane=A", "paneA=alive"},
 		"stale": {"move=1 ", "TMT did not record which process runs Worker's remembered session in pane ", "so nothing was stopped. No new agent was launched", "unbind; then run here: ", "pane=A", "markerA=owned"},

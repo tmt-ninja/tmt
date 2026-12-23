@@ -84,6 +84,9 @@ const (
 	effectLaunched
 )
 
+// noAgentLaunched ends a refusal that is shared by a resume and a move.
+const noAgentLaunched = " No new agent was launched."
+
 // moveLaunchFailure is native move_session::launch_failure: the effect
 // sentence, and the exact command to retry once the refusal is resolved.
 func moveLaunchFailure(failure *output.Failure, name string, effect launchEffect) *output.Failure {
@@ -91,7 +94,9 @@ func moveLaunchFailure(failure *output.Failure, name string, effect launchEffect
 	var command string
 	switch effect {
 	case effectNotLaunched:
-		failure.Message += " No new agent was launched."
+		if !strings.HasSuffix(failure.Message, noAgentLaunched) {
+			failure.Message += noAgentLaunched
+		}
 		if failure.Suggestion != "" {
 			return failure // The refusal names its own next step.
 		}
