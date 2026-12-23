@@ -347,8 +347,6 @@ for (const [width, wait] of [
     if (wait) {
       await expect(view.locator('[data-page-frame]')).toBeVisible();
       await reviewScreenshot(page, `8815-panel-while-loading-${width}.png`);
-      // The picture of the tools is not a control.
-      await expect(view.getByRole('complementary', { name: 'Page panel' })).toHaveCount(0);
     }
     await expect(view.locator('[data-block-id]').first()).toBeAttached();
     await expect(opener).toBeEnabled();
@@ -356,6 +354,85 @@ for (const [width, wait] of [
     expect(seen).toHaveLength(1);
     expect(seen[0]).not.toContain('absent');
   });
+
+for (const [action, after] of [
+  ['close', null],
+  ['Escape', null],
+  ['Chat', 'Chat'],
+] as const)
+  test(`${action} works on the panel while a page loads, and the page keeps it (#8815)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'comments'));
+    await mount(page, at(8), { wait: 2500 });
+    await shown(page, 1);
+    const view = page.locator('#tabs-fixture');
+    const panel = view.getByRole('complementary', { name: 'Page panel' });
+    await expect(panel).toBeVisible();
+    await tab(page, 3).click();
+    await expect(view.locator('[data-page-frame]')).toBeVisible();
+    // The empty panel takes no focus from the tab that was chosen.
+    await expect(tab(page, 3)).toBeFocused();
+    if (action === 'Escape') await page.keyboard.press('Escape');
+    else if (action === 'Chat') await panel.getByRole('tab', { name: 'Chat' }).click();
+    else await panel.getByRole('button', { name: 'Close' }).click();
+    const settled = async () => {
+      if (after) await expect(panel.getByRole('tab', { selected: true })).toHaveText(after);
+      else await expect(panel).toBeHidden();
+    };
+    await settled();
+    await expect(view.locator('[data-page-frame]')).toBeVisible();
+    await shown(page, 3);
+    await expect(view.locator('[data-page-frame]')).toHaveCount(0);
+    await settled();
+  });
+
+test('the chosen tab keeps the focus when a slow page arrives beside an open panel (#8815)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'chat'));
+  await mount(page, at(8), { wait: 900 });
+  await shown(page, 1);
+  await tab(page, 3).click();
+  await shown(page, 3);
+  await expect(page.locator('#tabs-fixture [data-page-frame]')).toHaveCount(0);
+  await expect(tab(page, 3)).toBeFocused();
+});
+
+for (const width of [761, 980, 1279])
+  for (const theme of ['light', 'dark'] as const)
+    test(`an open panel covers no tab at ${width} in ${theme} (#8815)`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript((theme) => {
+        localStorage.setItem('tmt-ui-theme', theme);
+        sessionStorage.setItem('tmt:colab:side-panel', 'comments');
+      }, theme);
+      await mount(page, at(8));
+      await shown(page, 1);
+      const view = page.locator('#tabs-fixture');
+      const panel = view.locator('.tmt-side-panel:not([hidden])');
+      await expect(panel).toBeVisible();
+      await reviewScreenshot(page, `8815-panel-beside-tabs-${width}-${theme}.png`);
+      const edge = (await panel.boundingBox())!.x;
+      const ends = await view
+        .locator('.tmt-ui-document-tabs')
+        .evaluateAll((bars) =>
+          bars.flatMap((bar) =>
+            [bar, ...bar.querySelectorAll('[data-document-tab], .tmt-ui-document-tabs-more')]
+              .filter((node) => node.getClientRects().length)
+              .map((node) => node.getBoundingClientRect().right),
+          ),
+        );
+      expect(ends.length).toBeGreaterThan(1);
+      expect(Math.max(...ends)).toBeLessThanOrEqual(edge);
+      // Every other page is still one list away.
+      await view.locator('.tmt-ui-document-tabs-more').click();
+      await page.getByRole('button', { name: TITLES[3], exact: true }).last().click();
+      await shown(page, 3);
+      await expect(panel).toBeVisible();
+    });
 
 for (const width of [1440, 980])
   test(`a panel that opens, turns round and closes keeps one bar of tabs at ${width} (#8815)`, async ({

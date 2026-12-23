@@ -794,9 +794,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   display: block;
   font-size: 24px;
 }
-.page-opening-tools {
-  display: contents;
-}
 .page-opening-panel {
   display: none;
   place-items: center;

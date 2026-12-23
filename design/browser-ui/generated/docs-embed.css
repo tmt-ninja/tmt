@@ -3771,6 +3771,14 @@ svg.tmt-ui-tree-chevron {
   }
 }
 
+@media (min-width: 761px) and (max-width: 1279px) {
+  .tmt-ui-shell[data-side-rail][data-side-panel] > .tmt-ui-shell-content > .tmt-ui-shell-bar {
+    padding-inline-end: calc(
+      var(--tmt-side-panel-end) - var(--tmt-ui-side-rail-width) + var(--tmt-ui-side-panel-width)
+    );
+  }
+}
+
 @media (min-width: 761px) {
   :scope:has(.tmt-ui-shell[data-side-rail]) .tmt-ui-notifications {
     inset-inline-end: calc(var(--tmt-ui-side-rail-width) + var(--tmt-ui-space-s));
@@ -3916,6 +3924,16 @@ svg.tmt-ui-tree-chevron {
 @container tmt-ds-scope (min-width: 1280px) {
   [data-tmt-ds-scope] .tmt-ui-shell[data-side-rail][data-side-panel] {
     padding-inline-end: calc(var(--tmt-side-panel-end) + var(--tmt-ui-side-panel-width));
+  }
+}
+@container tmt-ds-scope (min-width: 761px) and (max-width: 1279px) {
+  [data-tmt-ds-scope]
+    .tmt-ui-shell[data-side-rail][data-side-panel]
+    > .tmt-ui-shell-content
+    > .tmt-ui-shell-bar {
+    padding-inline-end: calc(
+      var(--tmt-side-panel-end) - var(--tmt-ui-side-rail-width) + var(--tmt-ui-side-panel-width)
+    );
   }
 }
 @container tmt-ds-scope (max-width: 760px) {

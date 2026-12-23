@@ -279,7 +279,12 @@ import { SourceDraft } from './use-page-editor.js';
 import { PageSource } from './page-source.js';
 import { useOwnerActivity } from './owner-activity.js';
 import { PageAgentSend, TidyTodos } from './tidy-panel.js';
-import { usePagePanels, windowPanel } from './use-page-panels.js';
+import {
+  rememberWindowPanel,
+  usePagePanels,
+  windowPanel,
+  type WindowPanel,
+} from './use-page-panels.js';
 import { usePanelPush } from './panel-push.js';
 import { StillBlocks } from './still-blocks.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
@@ -1217,13 +1222,29 @@ function PageFrame() {
   );
 }
 const nothing = () => {};
-/** The rail and the open panel of a page on its way, in their places and without its content: a
- * switch of pages moves and empties nothing around the page (#8815). Only a picture: no one can
- * reach it, and the page brings the real ones. */
+/** The rail and the panels of a page on its way, in their places and without its content: a switch of
+ * pages moves and empties nothing around the page (#8815). The choice of a panel is the window's, so
+ * it works while the page loads, and the page then opens as the reader left it. */
 function OpeningTools() {
   const id = useId();
   const tools = useContext(LastPageTools).current;
-  const panel = windowPanel();
+  const [panel, setPanel] = useState<WindowPanel | null>(windowPanel);
+  const choose = (next: WindowPanel | null) => {
+    rememberWindowPanel(next);
+    setPanel(next);
+  };
+  useEffect(() => {
+    if (!panel) return;
+    // Escape closes the panel from anywhere, as on the page.
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      rememberWindowPanel(null);
+      setPanel(null);
+    };
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, [panel]);
   const waiting = {
     body: (
       // A phone's panel covers the frame's own mark.
@@ -1232,23 +1253,23 @@ function OpeningTools() {
       </div>
     ),
   };
-  const chrome = {
-    id: `${id}-panel`,
-    aboveRail: true,
-    open: true,
-    closeLabel: text.discussionClose,
-    onDismiss: nothing,
-  };
+  const chrome = { aboveRail: true, onDismiss: () => choose(null) };
+  const conversation = panel === 'resources' ? null : panel;
   return (
-    <div className="page-opening-tools" inert aria-hidden="true">
+    <>
       <BrowserSideRail
         label={text.pageTools}
         items={tools.map((tool) => ({
           id: tool,
           label: pageTools[tool].shortLabel,
           ...pageTools[tool],
-          ...(tool === 'select' ? {} : { controls: chrome.id, expanded: panel === tool }),
-          onActivate: nothing,
+          ...(tool === 'select'
+            ? { onActivate: nothing }
+            : {
+                controls: `${id}-${tool === 'resources' ? 'resources' : 'panel'}`,
+                expanded: panel === tool,
+                onActivate: () => choose(panel === tool ? null : tool),
+              }),
         }))}
         end={
           <BrowserIconAction
@@ -1265,30 +1286,35 @@ function OpeningTools() {
           />
         }
       />
-      {panel === 'resources' ? (
-        <BrowserSidePanel {...chrome} label={text.resources.tab} region={waiting} />
-      ) : (
-        panel && (
-          <BrowserSidePanel
-            {...chrome}
-            label={text.tidy.panel}
-            tabs={[
-              { id: 'chat', label: text.chat },
-              { id: 'comments', label: text.comments },
-              ...(tools.includes('tidy') ? [{ id: 'tidy', label: text.tidy.tab }] : []),
-            ].map((tab) => ({
-              ...tab,
-              tabId: `${id}-${tab.id}`,
-              panelId: `${id}-${tab.id}-panel`,
-            }))}
-            current={panel}
-            onTab={nothing}
-          >
-            {() => waiting}
-          </BrowserSidePanel>
-        )
-      )}
-    </div>
+      <BrowserSidePanel
+        {...chrome}
+        id={`${id}-panel`}
+        open={conversation !== null}
+        label={text.tidy.panel}
+        closeLabel={text.discussionClose}
+        tabs={[
+          { id: 'chat', label: text.chat },
+          { id: 'comments', label: text.comments },
+          ...(tools.includes('tidy') ? [{ id: 'tidy', label: text.tidy.tab }] : []),
+        ].map((tab) => ({
+          ...tab,
+          tabId: `${id}-${tab.id}`,
+          panelId: `${id}-${tab.id}-panel`,
+        }))}
+        current={conversation ?? 'chat'}
+        onTab={(next) => choose(next as WindowPanel)}
+      >
+        {() => waiting}
+      </BrowserSidePanel>
+      <BrowserSidePanel
+        {...chrome}
+        id={`${id}-resources`}
+        open={panel === 'resources'}
+        label={text.resources.tab}
+        closeLabel={text.resources.close}
+        region={waiting}
+      />
+    </>
   );
 }
 /** What the router keeps of an open page. */
@@ -2809,6 +2835,8 @@ function OpenPage({
         (target.isContentEditable || !!target.closest('input,textarea,select,[role="textbox"]'));
       if (
         !event.isTrusted ||
+        // The page that was left stays mounted, not drawn, while the next one loads (#8815).
+        host.current?.parentElement?.getClientRects().length === 0 ||
         quickSwitcherOwner.current?.open ||
         event.defaultPrevented ||
         editing ||
