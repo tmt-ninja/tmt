@@ -197,11 +197,7 @@ func (app application) checkTmuxMember(ctx context.Context, root home.Root, targ
 	}
 	current := reconciled.entry.binding
 	if reconciled.state != core.BindingActive || current == nil {
-		failure := inactiveCheckTarget(target)
-		if reconciled.state == core.BindingMarkerMismatch && current != nil {
-			failure.Suggestion = contestedNextStep(*pinnedIdentity, *current)
-		}
-		return failure
+		return inactiveCheckMember(target, reconciled)
 	}
 	if _, observed := core.EvaluateBinding(*pinnedIdentity, current, probe); observed == nil ||
 		current.PaneIncarnation != nil && observed.Incarnation == nil {
@@ -417,6 +413,16 @@ func checkIdentityFailure(err error) *output.Failure {
 
 func inactiveCheckTarget(target string) *output.Failure {
 	return &output.Failure{Code: "NAME_NOT_FOUND", Message: fmt.Sprintf("Identity '%s' is not active.", target), Status: 3}
+}
+
+// inactiveCheckMember also names both ways out when the member's recorded pane
+// runs on without its mark.
+func inactiveCheckMember(target string, reconciled reconciledBinding) *output.Failure {
+	failure := inactiveCheckTarget(target)
+	if entry := reconciled.entry; reconciled.state == core.BindingMarkerMismatch && entry.identity != nil && entry.binding != nil {
+		failure.Suggestion = contestedNextStep(*entry.identity, *entry.binding)
+	}
+	return failure
 }
 
 func checkEndpointFailure() *output.Failure {
@@ -639,7 +645,7 @@ func (app application) checkExternalMember(ctx context.Context, root home.Root, 
 		if reconciled.entry.identity == nil {
 			return identityMissing(target)
 		}
-		return inactiveCheckTarget(target)
+		return inactiveCheckMember(target, reconciled)
 	}
 	current := reconciled.entry
 	current.identity = pinnedIdentity
@@ -725,7 +731,7 @@ func (app application) checkPTYMember(ctx context.Context, root home.Root, targe
 		if reconciled.entry.identity == nil {
 			return identityMissing(target)
 		}
-		return inactiveCheckTarget(target)
+		return inactiveCheckMember(target, reconciled)
 	}
 	current := reconciled.entry
 	current.identity = pinnedIdentity

@@ -37,14 +37,16 @@ func TestTalkResolutionReconcilesAListedPaneThatIsNotActive(t *testing.T) {
 	inactive := &output.Failure{Code: "NAME_NOT_FOUND", Status: 3, Message: "Identity 'Worker' is not active.",
 		Suggestion: "A saved identity without an active pane receives plain `" + flavor.Binary +
 			" talk <identity> <message>` through its inbox; run the command again."}
+	contested := contestedWorker("%7")
 	for _, tc := range []struct {
-		name   string
-		probe  core.EndpointProbe
-		writes []string
+		name    string
+		probe   core.EndpointProbe
+		failure *output.Failure
+		writes  []string
 	}{
-		{"the marker is missing", pane(nil), []string{"detach"}},
-		{"the marker is another binding's", pane(&foreign), []string{"detach"}},
-		{"the pane is gone", core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server}, []string{"detach"}},
+		{"the marker is missing", pane(nil), contested, nil},
+		{"the marker is another binding's", pane(&foreign), contested, nil},
+		{"the pane is gone", core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server}, inactive, []string{"detach"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var writes []string
@@ -52,8 +54,8 @@ func TestTalkResolutionReconcilesAListedPaneThatIsNotActive(t *testing.T) {
 			app := application{store: talkRecoveryStore{tx: listingTestTx{identities: records.records, bindings: repo}},
 				live: liveTalkHost{listing: func(context.Context, core.Binding) (core.EndpointProbe, error) { return tc.probe, nil }}}
 			resolved, failure := app.resolveTalkRecipient(t.Context(), home.Root{}, "Worker", *recipient, &binding)
-			if resolved != nil || !reflect.DeepEqual(failure, inactive) {
-				t.Errorf("resolved %+v, failure %+v, want %+v", resolved, failure, inactive)
+			if resolved != nil || !reflect.DeepEqual(failure, tc.failure) {
+				t.Errorf("resolved %+v, failure %+v, want %+v", resolved, failure, tc.failure)
 			}
 			if !reflect.DeepEqual(writes, tc.writes) {
 				t.Errorf("writes = %v, want %v", writes, tc.writes)
@@ -65,8 +67,8 @@ func TestTalkResolutionReconcilesAListedPaneThatIsNotActive(t *testing.T) {
 // The same reconcile for a recipient on an external host: native's
 // resolve_identity is one function for every host, and its snapshot there is
 // the driver's (host/external/session.rs snapshot :589-605). A pane the
-// driver still shows without this binding's marker is detached and refused
-// before anything is stored; a driver that is not approved is
+// driver still shows without this binding's marker keeps the binding (#8844)
+// and is refused before anything is stored; a driver that is not approved is
 // recipient_failure's own refusal (target.rs :176-190).
 func TestTalkResolutionReconcilesAnExternalHostsSnapshot(t *testing.T) {
 	records, recipient, _ := requestIdentitiesFixture()
@@ -94,8 +96,8 @@ func TestTalkResolutionReconcilesAnExternalHostsSnapshot(t *testing.T) {
 		writes   []string
 	}{
 		{name: "active", probe: pane(&marker), resolved: true, writes: []string{"touch"}},
-		{name: "the marker is missing", probe: pane(nil), failure: inactive, writes: []string{"detach"}},
-		{name: "the marker is another binding's", probe: pane(&foreign), failure: inactive, writes: []string{"detach"}},
+		{name: "the marker is missing", probe: pane(nil), failure: contestedWorker("fixture_1")},
+		{name: "the marker is another binding's", probe: pane(&foreign), failure: contestedWorker("fixture_1")},
 		{name: "the pane is gone", probe: core.EndpointProbe{State: core.EndpointProbeLive, Server: binding.Server},
 			failure: inactive, writes: []string{"detach"}},
 		{name: "the driver is not approved", err: host.ErrDriverUnavailable, failure: &output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
@@ -147,8 +149,8 @@ func TestTalkResolutionReconcilesABuiltInSupervisorsSnapshot(t *testing.T) {
 		writes        []string
 	}{
 		{name: "active", marker: &marker, writes: []string{"touch"}},
-		{name: "missing marker", code: "NAME_NOT_FOUND", message: "Identity 'Worker' is not active.", status: 3, writes: []string{"detach"}},
-		{name: "another binding's marker", marker: &foreign, code: "NAME_NOT_FOUND", message: "Identity 'Worker' is not active.", status: 3, writes: []string{"detach"}},
+		{name: "missing marker", code: "RECONCILIATION_FAILED", message: contestedWorker("fixture_1").Message, status: 1},
+		{name: "another binding's marker", marker: &foreign, code: "RECONCILIATION_FAILED", message: contestedWorker("fixture_1").Message, status: 1},
 		{name: "snapshot error", err: hostErr, code: "RECONCILIATION_FAILED", message: "Built-in host: timed out", status: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -186,4 +188,13 @@ func TestTalkResolutionReconcilesABuiltInSupervisorsSnapshot(t *testing.T) {
 			}
 		})
 	}
+}
+
+// contestedWorker is the answer for a member whose recorded pane runs on
+// without its mark: nothing is typed, and the binding stays (#8844).
+func contestedWorker(pane string) *output.Failure {
+	return &output.Failure{Code: "RECONCILIATION_FAILED", Status: 1,
+		Message: "Pane " + pane + " no longer carries the mark of Worker and may belong to somebody else. Nothing was sent.",
+		Suggestion: "If Worker is still in pane " + pane + ", run in it: " + flavor.Binary + " name --save Worker. If not, run in it: " +
+			flavor.Binary + " unbind"}
 }

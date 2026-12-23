@@ -1541,12 +1541,12 @@ func verifyPTYReentry(t *testing.T, launch string) {
 	}
 	if launch == "run detached" {
 		identity := privatePTYResumeIdentity(t, ctx, root, session)
-		seedUnmarkedPriorForPTYRun(t, ctx, root, identity, false)
+		seedUnmarkedPriorForPTYRun(t, ctx, root, identity, true)
 	}
 	if launch == "resume" || launch == "resume detached" || launch == "new" {
 		identity := privatePTYResumeIdentity(t, ctx, root, session)
 		if launch == "resume detached" {
-			seedUnmarkedPriorForPTYRun(t, ctx, root, identity, false)
+			seedUnmarkedPriorForPTYRun(t, ctx, root, identity, true)
 		}
 		reentry = []string{"resume", "--host", "pty"}
 		if launch == "new" {
@@ -2234,16 +2234,17 @@ func verifyPTYCheck(t *testing.T, ctx context.Context, supervisor *exec.Cmd, exe
 			return strings.Count(string(data), message), err
 		})
 	// CLI-14: a live supervisor whose marker no longer names the member is
-	// native reconcile_observed on its snapshot (current_name_presence): the
-	// name is inactive and the lost binding is detached from the identity.
+	// not active, but its terminal still runs: the binding stays, and the
+	// answer names both ways out (#8844).
 	// The marker is cleared through native conditional_clear on the member.
 	if cleared, err := pty.ClearMemberBinding(ctx, root, identity, binding); err != nil || !cleared {
 		t.Fatalf("clear the member marker: %v %v", cleared, err)
 	}
 	status, out = run("check", "Member", "--capture-only", "--json")
 	after := readPrivatePTYEntry(t, ctx, store)
-	if want := `{"error":{"code":"NAME_NOT_FOUND","message":"Identity 'Member' is not active."}}`; status != 3 ||
-		strings.TrimSpace(string(out)) != want || after.identity == nil || after.binding != nil {
+	if want := `{"error":{"code":"NAME_NOT_FOUND","message":"Identity 'Member' is not active.","suggestion":"If Member is still in pane ` + binding.PaneID +
+		`, run in it: ` + flavor.Binary + ` name --save Member. If not, run in it: ` + flavor.Binary + ` unbind"}}`; status != 3 ||
+		strings.TrimSpace(string(out)) != want || after.identity == nil || after.binding == nil || after.binding.ID != binding.ID {
 		t.Fatalf("%s check of a member whose marker was cleared = %d %s, want %s; identity %+v binding %+v",
 			executable, status, out, want, after.identity, after.binding)
 	}

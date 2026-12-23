@@ -432,8 +432,8 @@ func TestIdentityLifecycleProcess(t *testing.T) {
 		})
 	})
 
-	// Ported: drops only a binding with malformed durable metadata while
-	// retaining its identity, profile, and healthy peer.
+	// A binding whose mark was damaged stays until a person ends it (#8844);
+	// that ends only this binding, not its identity, profile or healthy peer.
 	t.Run("malformed durable metadata", func(t *testing.T) {
 		t.Parallel()
 		forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
@@ -455,6 +455,9 @@ func TestIdentityLifecycleProcess(t *testing.T) {
 			}
 			beforeMarkers, before := markers(), w.durableIdentityState()
 			affectedID := w.identityIDNamed("MalformedCurrent")
+			contested := offlineRow(affectedID, "MalformedCurrent", "temporary")
+			contested["presence"] = "unknown"
+			contested["conflict"] = map[string]any{"pane": affected.pane, "nextStep": w.binary + " name MalformedCurrent"}
 			for range 2 {
 				rows := listedIdentities(t, caller)
 				var names []any
@@ -466,9 +469,12 @@ func TestIdentityLifecycleProcess(t *testing.T) {
 					}
 				}
 				requireJSONEqual(t, "names", names, []any{"HealthyCurrent", "HealthyPeer", "MalformedCurrent"})
-				requireJSONEqual(t, "affected row", affectedRow, offlineRow(affectedID, "MalformedCurrent", "temporary"))
+				requireJSONEqual(t, "affected row", affectedRow, contested)
 				requireJSONEqual(t, "markers", markers(), beforeMarkers)
 			}
+			requireJSONEqual(t, "kept bindings", withoutVerification(w.durableIdentityState()["bindings"]), withoutVerification(before["bindings"]))
+			caller.withPane(affected.pane).jsonCommand("unbind")
+			requireJSONEqual(t, "markers after unbind", markers(), beforeMarkers)
 			after := w.durableIdentityState()
 			requireJSONEqual(t, "identities", after["identities"], before["identities"])
 			requireJSONEqual(t, "profiles", after["profiles"], before["profiles"])
@@ -479,7 +485,7 @@ func TestIdentityLifecycleProcess(t *testing.T) {
 				}
 			}
 			requireJSONEqual(t, "bindings", withoutVerification(after["bindings"]), healthy)
-			// Once reconciliation removes the binding, ordinary talk uses the
+			// Once the binding is ended, ordinary talk uses the
 			// unbound foreground waiter; bound the probe.
 			waiting := caller.run("talk", "MalformedCurrent", "unbound-wait-must-not-route", "--timeout", "20ms", "--json")
 			waitingDoc := w.documentOf(waiting, nil)
