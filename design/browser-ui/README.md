@@ -420,6 +420,10 @@ and `./react` entries. The root installs `ShellControls.setCommonControls({ open
 belong to the root, never a route module. A route calls `ShellSlot.setTopBar()` and receives
 `readonly title`, `readonly status` and `readonly actions` elements; React's
 `BrowserTopBar({ title, status, actions, surface, pillTitle, pillAgent })` portals into those slots. The status precedes the page actions at the far right.
+Each `BrowserTopBar` draws into elements of its own, which leave the bar in the frame its view is
+hidden or removed, so a view waiting for data never shows its header beside another's (#8815).
+`BrowserTopBarLead` keeps what belongs to the window, such as its document tabs, at the start of
+the title's place across routes.
 Use `surface="flat"` in React or `setTopBar().setSurface?.('flat')` through a native slot to let
 the page show through the bar without its bottom rule. The standard surface is
 the default. Both options keep the same sticky geometry and controls.
@@ -1236,8 +1240,10 @@ state, a React component.
   `@tmt/browser-ui/tree.css`, loaded by the gallery, the docs and a design-system frame that declares
   the part. The capsule menu's own tree is the shell rail's nested rows (`ShellMenuItem.children`).
 - **Document tabs** (`document-tabs.css`, #7522): `BrowserDocumentTabs` draws the pages open in a
-  window as one row that never wraps, in one surround of the pill's height. A tab is as wide as its
-  title up to 184px; tabs that do not fit wait behind "+N" and the current one stays on the row.
+  window as one row that never wraps, in one surround of the pill's height. Every tab
+  is equally wide, 184px down to 144px, from the number of tabs and the row's width alone; a longer
+  title ends with an ellipsis. Tabs that do not fit wait behind "+N". One chosen there takes the
+  row's last place and keeps it when another tab is chosen (#8815).
   Inactive tabs reveal their close button on hover or focus. A narrow strip draws one count button.
   Both its sheet and the overflow list offer individual close buttons and, when the
   host supplies `onCloseOthers`, Close others. The host owns the open pages and their attention.

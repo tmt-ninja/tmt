@@ -1,0 +1,343 @@
+import { expect, test, type Page } from '@playwright/test';
+import { backToPageList } from '../test/home-list.js';
+import { reviewScreenshot } from './captures.js';
+
+// The tab bar belongs to the window (#8815): one bar in every frame, and no tab moves or changes its
+// width because a page opens, loads slowly, is chosen or gets its title late. Pictures of the ends of
+// a switch did not show either fault, so these tests read every frame between them.
+const fixture = '/test/document-tabs-browser.tsx';
+const id = (n: number) => `c01${String(n).padStart(5, '0')}-1111-4111-8111-000000000001`;
+const TITLES: Record<number, string> = {
+  1: 'GUI squad board',
+  2: 'Chat panel follow-ups',
+  3: 'Core decisions',
+  4: 'Release plan',
+  10: '專案討論與進度追蹤',
+  15: 'Topic 15',
+  20: 'Topic 20',
+};
+/** The pages of a window with this many tabs, the first one open: long, short, Chinese and equal
+ * titles, and both kinds of page. */
+const SETS: Record<number, number[]> = {
+  2: [1, 3],
+  4: [1, 10, 3, 5],
+  8: [1, 10, 3, 5, 11, 13, 14, 4],
+  20: [1, 10, 3, 5, 11, 13, 14, 4, 2, 6, 7, 8, 9, 12, 15, 16, 17, 18, 19, 20],
+};
+/** The pages of blocks (`crowd` in the fixture); the rest are HTML. */
+const BLOCKS = [3, 11, 15];
+const at = (count: number) =>
+  `/colab/pages/${id(1)}?tabs=-,${SETS[count]!.slice(1).map(id).join(',')}`;
+
+interface Frame {
+  at: number;
+  /** Tab bars in the document. */
+  bars: number;
+  /** Page headers in the shared bar. */
+  headers: number;
+  /** Each drawn tab's left edge and width, or the phone's one button. */
+  boxes: Record<string, [number, number]>;
+  chosen?: string;
+  /** The open side panel's left edge, and whether it is on its way. */
+  panel?: number;
+  sliding: boolean;
+}
+type Recording = Window & { tabFrames: Frame[] };
+
+async function mount(page: Page, url: string, options: object = {}, unread?: string) {
+  await page.goto('/');
+  const origin = new URL(page.url()).origin;
+  await page.unrouteAll({ behavior: 'wait' });
+  await page.route('**/colab/renderer.html', async (route) =>
+    route.fulfill({ response: await route.fetch({ url: `${origin}/renderer.html` }) }),
+  );
+  await page.evaluate(
+    async ({ fixture, url, unread, options }) => {
+      const { mountTabs } = await import(fixture);
+      const recording = window as unknown as Recording;
+      recording.tabFrames = [];
+      const read = () => {
+        // The preview's own app stays hidden in the same document.
+        const view = document.getElementById('tabs-fixture')!;
+        const bars = view.querySelectorAll('.tmt-ui-document-tabs');
+        const drawn = [
+          ...view.querySelectorAll<HTMLElement>(
+            '[data-document-tab], .tmt-ui-document-tabs[data-compact] .tmt-ui-document-tabs-more',
+          ),
+        ];
+        const frame: Frame = {
+          at: Math.round(performance.now()),
+          bars: bars.length,
+          headers: view.querySelectorAll('.tmt-ui-topbar .colab-topbar-identity').length,
+          boxes: Object.fromEntries(
+            drawn.map((node) => {
+              const { left, width } = node.getBoundingClientRect();
+              return [node.dataset.documentTab ?? 'button', [left, width]];
+            }),
+          ),
+          // While the opening frame is up React keeps the old page in the document, not drawn.
+          panel: [...view.querySelectorAll('.tmt-side-panel:not([hidden])')]
+            .find((node) => node.checkVisibility())
+            ?.getBoundingClientRect().left,
+          sliding: !!view.querySelector('[data-side-panel-moving], .tmt-side-panel[data-leaving]'),
+          chosen: drawn.find((node) => node.ariaSelected === 'true')?.dataset.documentTab,
+        };
+        recording.tabFrames.push(frame);
+        requestAnimationFrame(read);
+      };
+      mountTabs(url, unread, options);
+      requestAnimationFrame(read);
+    },
+    { fixture, url, unread, options: { many: true, ...options } },
+  );
+}
+const shown = async (page: Page, n: number) => {
+  const view = page.locator('#tabs-fixture');
+  const body = BLOCKS.includes(n) ? view : view.frameLocator('iframe');
+  await expect(body.getByText(`Body of ${TITLES[n]}`).first()).toBeVisible();
+};
+const tab = (page: Page, n: number) => page.locator(`[data-document-tab="${id(n)}"]`);
+/** What was drawn since the last call. */
+const frames = (page: Page) =>
+  page.evaluate(() => (window as unknown as Recording).tabFrames.splice(0));
+
+const moved = (from?: [number, number], to?: [number, number]) =>
+  !!from && !!to && (Math.abs(from[0] - to[0]) > 0.5 || Math.abs(from[1] - to[1]) > 0.5);
+/** One bar in every frame, and every tab where it was. `free` are tabs that may come and go. */
+function steady(all: readonly Frame[], what: string) {
+  expect(all.length, `${what}: frames`).toBeGreaterThan(2);
+  const first = all[0]!;
+  const faults = all.flatMap((frame) => [
+    ...(frame.bars === 1 ? [] : [`${frame.at}: ${frame.bars} bars`]),
+    ...(frame.headers <= 1 ? [] : [`${frame.at}: ${frame.headers} page headers`]),
+    ...Object.entries(frame.boxes)
+      .filter(([key, box]) => !first.boxes[key] || moved(first.boxes[key], box))
+      .map(([key, box]) => `${frame.at}: ${key.slice(0, 8)} at ${box}, was ${first.boxes[key]}`),
+    ...(Object.keys(frame.boxes).length === Object.keys(first.boxes).length
+      ? []
+      : [`${frame.at}: ${Object.keys(frame.boxes).length} tabs on the row`]),
+  ]);
+  expect(faults.slice(0, 6), `${what}: ${faults.length} faults in ${all.length} frames`).toEqual(
+    [],
+  );
+}
+
+for (const width of [1440, 980])
+  for (const wait of [0, 2000])
+    test(`switching pages moves nothing at ${width} when a load takes ${wait} ms (#8815)`, async ({
+      page,
+    }) => {
+      test.setTimeout(90_000);
+      await page.setViewportSize({ width, height: 900 });
+      for (const count of wait ? [4, 20] : [2, 4, 8, 20])
+        await test.step(`${count} tabs`, async () => {
+          await mount(page, at(count), { wait });
+          await shown(page, 1);
+          await expect(tab(page, 1)).toHaveAttribute('aria-selected', 'true');
+          await frames(page);
+          // HTML to blocks, and back.
+          const other = count === 2 ? 3 : 10;
+          await tab(page, other).click();
+          await shown(page, other);
+          steady(await frames(page), 'to another page');
+          if (other === 10)
+            // Its chip and its "Shared" are in the bar, beside the tabs and not over them.
+            await expect(page.locator('#tabs-fixture .template-badge')).toBeVisible();
+          if (count > 2 && (await tab(page, 3).count())) {
+            await tab(page, 3).click();
+            await shown(page, 3);
+            steady(await frames(page), 'to a page of blocks');
+            await page.goBack();
+            await shown(page, 10);
+            steady(await frames(page), 'Back');
+            await page.goForward();
+            await shown(page, 3);
+            steady(await frames(page), 'Forward');
+          }
+          await tab(page, 1).hover();
+          await tab(page, 1).click();
+          await shown(page, 1);
+          steady(await frames(page), 'to the first page');
+          // Work and the page list keep the bar where it is.
+          await backToPageList(page);
+          await expect(page.locator('section.home')).toBeVisible();
+          steady(await frames(page), 'to the page list');
+          await tab(page, 1).click();
+          await shown(page, 1);
+          steady(await frames(page), 'from the page list');
+        });
+    });
+
+test('a page from the +N list takes one place and the rest stay (#8815)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(20), { wait: 400 });
+  await shown(page, 1);
+  const more = page.getByRole('button', { name: /^\d+ more tabs/ });
+  await more.click();
+  await frames(page);
+  await page
+    .getByRole('list', { name: /more tabs/ })
+    .getByRole('button', { name: 'Topic 20', exact: true })
+    .click();
+  await shown(page, 20);
+  const all = await frames(page);
+  expect([...new Set(all.map((frame) => frame.bars))]).toEqual([1]);
+  const places = (frame: Frame) =>
+    Object.values(frame.boxes)
+      .map((box) => box.map(Math.round))
+      .sort((a, b) => a[0]! - b[0]!);
+  for (const frame of all) expect(places(frame)).toEqual(places(all[0]!));
+  const kept = Object.keys(all[0]!.boxes).filter((key) => all.at(-1)!.boxes[key]);
+  expect(kept).toHaveLength(Object.keys(all[0]!.boxes).length - 1);
+  // The page stays on the row while the reader goes to another one there and back.
+  await tab(page, 1).click();
+  await shown(page, 1);
+  await tab(page, 20).click();
+  await shown(page, 20);
+  steady(await frames(page), 'between tabs on the row');
+});
+
+test('opening and closing a tab moves only the tabs after it, once (#8815)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(4), { wait: 400 });
+  await shown(page, 1);
+  await frames(page);
+  await tab(page, 10).hover();
+  await tab(page, 10).locator('button').click();
+  await expect(tab(page, 10)).toHaveCount(0);
+  await page.waitForTimeout(500);
+  const all = await frames(page);
+  expect([...new Set(all.map((frame) => frame.bars))]).toEqual([1]);
+  expect(new Set(all.map((frame) => JSON.stringify(frame.boxes))).size).toBe(2);
+  expect(moved(all[0]!.boxes[id(1)], all.at(-1)!.boxes[id(1)])).toBe(false);
+});
+
+test('late titles and a slow first page move nothing (#8815)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(8), { wait: 900, listWait: 500 });
+  await shown(page, 1);
+  await expect(tab(page, 10)).toContainText('專案討論');
+  const all = await frames(page);
+  steady(all.slice(all.findIndex((frame) => frame.bars > 0)), 'opening the window');
+});
+
+test('the phone keeps one button in one place (#8815)', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mount(page, at(8), { wait: 600 });
+  await shown(page, 1);
+  await frames(page);
+  await page.getByRole('button', { name: '8 tabs' }).click();
+  await page
+    .getByRole('dialog', { name: '8 tabs' })
+    .getByRole('button', { name: 'Core decisions', exact: true })
+    .click();
+  await shown(page, 3);
+  steady(await frames(page), 'on a phone');
+});
+
+test('pages with 131 threads move nothing either (#8815)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(4), { large: true });
+  await shown(page, 1);
+  await frames(page);
+  for (const n of [3, 1]) {
+    await tab(page, n).click();
+    await shown(page, n);
+    steady(await frames(page), `to page ${n}`);
+  }
+});
+
+for (const wait of [0, 600])
+  test(`an open panel and the tabs stand still from page to page, load ${wait} ms (#8815)`, async ({
+    page,
+  }) => {
+    // The panel's own movement (#8816) is for opening and closing it, so it is on here.
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // The window opens every page with the panel its reader keeps open.
+    await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'comments'));
+    // The room beside a panel is small: both pages stand first.
+    const url = `/colab/pages/${id(1)}?tabs=-,${[3, 10, 5, 11].map(id).join(',')}`;
+    await mount(page, url, { wait, large: true });
+    await shown(page, 1);
+    const panel = page.locator('#tabs-fixture').getByRole('complementary', { name: 'Page panel' });
+    await expect(panel).toBeVisible();
+    await frames(page);
+    for (const n of [3, 1]) {
+      await tab(page, n).click();
+      await shown(page, n);
+      await expect(panel).toBeVisible();
+      await page.waitForTimeout(400);
+      const all = await frames(page);
+      steady(all, `to page ${n}`);
+      expect(all.filter((frame) => frame.sliding)).toEqual([]);
+      const edges = all.flatMap((frame) => frame.panel ?? []);
+      expect(edges.length).toBeGreaterThan(2);
+      expect(Math.max(...edges) - Math.min(...edges)).toBeLessThanOrEqual(0.5);
+    }
+  });
+
+for (const [width, theme] of [
+  [1440, 'light'],
+  [980, 'dark'],
+] as const)
+  test(`a template's chip, state and action are whole beside the tabs at ${width} (#8815)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    await mount(page, at(8));
+    await shown(page, 1);
+    await frames(page);
+    await tab(page, 10).click();
+    const chip = page.locator('#tabs-fixture .template-badge');
+    await expect(chip).toBeVisible();
+    steady(await frames(page), 'to a template');
+    const parts = await page
+      .locator('#tabs-fixture .tmt-ui-topbar-controls')
+      .evaluate((controls) => {
+        const row = controls.parentElement!.getBoundingClientRect();
+        const strip = controls.parentElement!.querySelector('.tmt-ui-topbar-lead')!;
+        const start = strip.getBoundingClientRect().right;
+        return [
+          ...controls.querySelectorAll('.template-badge, .page-attention, button:not([hidden])'),
+        ]
+          .filter((node) => node.getClientRects().length)
+          .map((node) => {
+            const box = node.getBoundingClientRect();
+            const whole =
+              box.left >= start - 0.5 &&
+              box.right <= row.right + 0.5 &&
+              box.top >= row.top - 0.5 &&
+              box.bottom <= row.bottom + 0.5 &&
+              node.scrollWidth <= Math.ceil(box.width);
+            return `${node.textContent}: ${whole ? 'whole' : JSON.stringify(box)}`;
+          });
+      });
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.filter((part) => !part.endsWith(': whole'))).toEqual([]);
+    await reviewScreenshot(page, `8815-template-${width}-${theme}.png`);
+    // A wider face than any here: the chip then leaves the bar whole, and the tabs still stand.
+    await page.addStyleTag({ content: '.template-badge { letter-spacing: 12px }' });
+    const [place, wide] = await Promise.all(
+      [page.locator('#tabs-fixture .colab-topbar-chips'), chip].map((one) => one.boundingBox()),
+    );
+    expect(wide!.width).toBeGreaterThan(place!.width);
+    expect(wide!.y).toBeGreaterThanOrEqual(place!.y + place!.height);
+    steady(await frames(page), 'with a chip too wide');
+  });
+
+test('a page chosen from "+N" by keyboard gives its tab the focus (#8815)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(20), { wait: 400 });
+  await shown(page, 1);
+  await page.getByRole('button', { name: /^\d+ more tabs/ }).focus();
+  await page.keyboard.press('Enter');
+  await page
+    .getByRole('list', { name: /more tabs/ })
+    .getByRole('button', { name: 'Topic 20', exact: true })
+    .focus();
+  await page.keyboard.press('Enter');
+  await shown(page, 20);
+  await expect(tab(page, 20)).toBeFocused();
+});

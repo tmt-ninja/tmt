@@ -16,7 +16,8 @@ import { text } from './strings.js';
 import './colab-header.css';
 import { QuickSwitcherControl } from './quick-switcher-control.js';
 import { SharedTopBar } from './shared-top-bar.js';
-import { DocumentStrip, useDocumentStrip } from './document-tabs.js';
+import { useDocumentStrip } from './document-tabs.js';
+import { useMedia } from './use-media.js';
 import { getThemeChoice, subscribeTheme } from './theme.js';
 import { setStoredTheme, THEMES } from '@tmt/browser-ui/theme';
 import { Sun } from 'lucide-react';
@@ -201,7 +202,11 @@ export function ColabHeader({
   // A page route whose title sits in the bar (an HTML or shell page) joins it into the pill once the
   // window scrolls, so nothing unbacked sits over the content passing under the bare bar (12-02).
   const scrolled = useWindowScrolled(pageRoute && !structuredPage);
+  // The window's document tabs (#8815) stand in the bar in front of this header.
   const tabs = useDocumentStrip() !== undefined && !embedded;
+  // On a wide bar they take the title's whole place, so a page's chips go to the bar's fixed right
+  // side: beside the tabs they would change the tabs' room.
+  const chipsAside = !useMedia('(max-width: 900px)') && tabs;
   if (embedded)
     return (
       <header className="colab-embedded-bar" ref={headerRef} aria-label={title}>
@@ -295,7 +300,7 @@ export function ColabHeader({
             : undefined
         }
         title={
-          tabs || titleVisible || headingSuffix !== undefined || caption !== undefined ? (
+          titleVisible || headingSuffix !== undefined || caption !== undefined ? (
             // The connection identity names the title's group for assistive technology, as the
             // module's own header names itself; nothing of it shows.
             <div
@@ -306,7 +311,6 @@ export function ColabHeader({
               data-block-title={structuredPage ? '' : undefined}
               data-tabs={tabs ? '' : undefined}
             >
-              {tabs && <DocumentStrip title={title} />}
               {titleVisible && (
                 <TitleElement
                   className={accessibleTitle ? 'colab-topbar-label' : undefined}
@@ -345,9 +349,9 @@ export function ColabHeader({
                   )}
                 </TitleElement>
               )}
-              {(headingSuffix !== undefined || caption !== undefined) && (
+              {((headingSuffix !== undefined && !chipsAside) || caption !== undefined) && (
                 <div className="tmt-ui-topbar-title-chips">
-                  {headingSuffix}
+                  {!chipsAside && headingSuffix}
                   {caption !== undefined && (
                     <span className="tmt-ui-caption" id={captionId} title={caption}>
                       {caption}
@@ -358,7 +362,16 @@ export function ColabHeader({
             </div>
           ) : undefined
         }
-        status={status}
+        status={
+          chipsAside && headingSuffix !== undefined ? (
+            <>
+              <div className="colab-topbar-chips">{headingSuffix}</div>
+              {status}
+            </>
+          ) : (
+            status
+          )
+        }
         actions={actions}
       />
     );

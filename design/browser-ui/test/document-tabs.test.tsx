@@ -4,8 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import {
   BrowserDocumentTabs,
-  DOCUMENT_TAB_WIDTH,
-  DOCUMENT_TABS_MORE_WIDTH,
+  DOCUMENT_TAB_MAX_WIDTH,
+  DOCUMENT_TAB_MIN_WIDTH,
   documentTabsLayout,
   type BrowserDocumentTab,
 } from '../src/document-tabs.js';
@@ -17,14 +17,14 @@ const tabs: BrowserDocumentTab[] = Array.from({ length: 9 }, (_, index) => ({
   title: `Page ${index + 1}`,
 }));
 const ids = (list: readonly BrowserDocumentTab[]) => list.map((tab) => tab.id);
-// Six tabs with their gaps and the row's edges beside the overflow button: the storyboard's 1440
-// frame with nine open.
-const six = 6 * (DOCUMENT_TAB_WIDTH + 2) + 6 + DOCUMENT_TABS_MORE_WIDTH;
+// Six tabs beside the overflow button, a little short of a seventh.
+const six = 7 * (DOCUMENT_TAB_MIN_WIDTH + 2);
 
 it('draws as many tabs as fit beside the overflow button and keeps the current one (#7522)', () => {
   expect(documentTabsLayout(tabs.slice(0, 3), 'p1', six)).toEqual({
     shown: tabs.slice(0, 3),
     hidden: [],
+    tabWidth: DOCUMENT_TAB_MAX_WIDTH,
   });
   const nine = documentTabsLayout(tabs, 'p2', six);
   expect(ids(nine.shown)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5', 'p6']);
@@ -33,13 +33,23 @@ it('draws as many tabs as fit beside the overflow button and keeps the current o
   const late = documentTabsLayout(tabs, 'p8', six);
   expect(ids(late.shown)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5', 'p8']);
   expect(ids(late.hidden)).toEqual(['p6', 'p7', 'p9']);
-  // Tabs are as wide as their titles, so short ones leave room for more.
-  const short = documentTabsLayout(tabs, 'p1', six, (tab) => (tab.id === 'p2' ? 200 : 100));
-  expect(ids(short.hidden)).toEqual([]);
-  const wide = documentTabsLayout(tabs, 'p9', six, (tab) => (tab.id === 'p9' ? 200 : 150));
-  expect(ids(wide.shown)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5', 'p9']);
+  // Called back while it is drawn in order, it keeps that place.
+  expect(ids(documentTabsLayout(tabs, 'p2', six).shown)).toEqual(ids(nine.shown));
   // However narrow, one tab stays on the row.
   expect(ids(documentTabsLayout(tabs, 'p9', 10).shown)).toEqual(['p9']);
+});
+
+it('makes every tab equally wide from their number and the room alone (#8815)', () => {
+  const width = (count: number, room: number, guest?: string) =>
+    documentTabsLayout(tabs.slice(0, count), guest, room).tabWidth;
+  // Room for all: as wide as a tab gets. Less: they share it, down to the narrowest.
+  expect(width(4, 1440)).toBe(DOCUMENT_TAB_MAX_WIDTH);
+  expect(width(7, 1100)).toBe(Math.floor((1100 - 6) / 7) - 2);
+  expect(width(9, 1100)).toBeGreaterThanOrEqual(DOCUMENT_TAB_MIN_WIDTH);
+  // Titles, marks and the chosen tab have no say.
+  const long = tabs.map((tab) => ({ ...tab, title: tab.title.repeat(20), attention: true }));
+  for (const guest of [undefined, 'p2', 'p9'])
+    expect(documentTabsLayout(long, guest, 1100).tabWidth).toBe(width(9, 1100));
 });
 
 let host: HTMLElement | undefined;
@@ -53,7 +63,7 @@ it('opens, closes and moves between tabs from the keyboard, and lists the rest',
   const onSelect = vi.fn();
   const onClose = vi.fn();
   // jsdom lays nothing out: a desktop-wide strip, measured once.
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1440);
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1300);
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -180,7 +190,7 @@ it('a phone draws one count button whose sheet lists, switches and closes the pa
   root.unmount();
 });
 
-it.each([1440, 240])(
+it.each([1300, 240])(
   'dismisses the tab list at %i px on Escape or outside press (#7522)',
   (width) => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);

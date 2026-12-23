@@ -91,6 +91,20 @@ function hold(target: Element, name: string): () => void {
 const scopeOf = (node: HTMLElement, scope: (() => HTMLElement | null) | undefined) =>
   scope ? scope() : node.closest<HTMLElement>('.tmt-ui-shell');
 
+/** Keeps the room of a rail, and of an open panel, around a frame that draws neither: a page on its
+ * way takes the last one's place, and nothing beside it moves (#8815). */
+export function useSideRoom(node: HTMLElement | null, panel: boolean) {
+  useLayoutEffect(() => {
+    const target = node && scopeOf(node, undefined);
+    if (!target) return;
+    const held = [
+      hold(target, 'data-side-rail'),
+      ...(panel ? [hold(target, 'data-side-panel')] : []),
+    ];
+    return () => held.forEach((release) => release());
+  }, [node, panel]);
+}
+
 /** The page's own tools along the window's end edge (#7026): a floating group in a 56px lane on a wide window, a bar
  * of labelled buttons along the bottom on a phone. Order, state and activation belong to the host. */
 export function BrowserSideRail({ label, items, callout, end, scope }: BrowserSideRailProps) {

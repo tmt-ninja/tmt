@@ -52,7 +52,21 @@ export interface BrowserTopBarProps {
   status?: ReactNode;
 }
 
-/** Route presentation portals into the one native shell renderer; common controls stay root-owned. */
+const PARTS = ['title', 'status', 'actions'] as const;
+/** A route's own element in each part of the bar. */
+const routeParts = () =>
+  PARTS.map((name) => {
+    const node = document.createElement('div');
+    node.className = 'tmt-ui-topbar-route';
+    return { name, node };
+  });
+
+/** Route presentation portals into the one native shell renderer; common controls stay root-owned.
+ *
+ * Each route draws into elements of its own, which are in the bar only while the route is on screen
+ * (#8815). While a view waits for its data React hides the outermost elements it drew, which are in
+ * the page; what the same view drew here would stay, beside the header of the view shown instead.
+ * Its layout effects do end then, in the same frame, so they take these elements out. */
 export function BrowserTopBar({
   surface,
   pillTitle,
@@ -63,8 +77,17 @@ export function BrowserTopBar({
 }: BrowserTopBarProps) {
   const adopt = useContext(TopBar);
   const [slot, setSlot] = useState<ShellTopBar | null>(null);
+  const [parts] = useState(routeParts);
   useLayoutEffect(() => {
     if (!adopt) throw new Error('BrowserTopBar requires a shell');
+    const next = adopt();
+    for (const { name, node } of parts) next[name].append(node);
+    return () => {
+      for (const { node } of parts) node.remove();
+    };
+  }, [adopt, parts]);
+  useLayoutEffect(() => {
+    if (!adopt) return;
     const next = adopt();
     next.setSurface?.(surface);
     setSlot(next);
@@ -97,13 +120,24 @@ export function BrowserTopBar({
     );
   }, [slot, agentName, agentState]);
   useLayoutEffect(() => () => slot?.setPillAgent?.(), [slot]);
-  return slot ? (
-    <>
-      {createPortal(title, slot.title)}
-      {createPortal(status, slot.status)}
-      {createPortal(actions, slot.actions)}
-    </>
-  ) : null;
+  const drawn = { title, status, actions };
+  return parts.map(({ name, node }) => createPortal(drawn[name], node, name));
+}
+
+/** What the window itself keeps at the start of the bar's title place, such as its document tabs
+ * (#8815). It is drawn once: a route that comes, waits or goes neither adds nor redraws it. */
+export function BrowserTopBarLead({ children }: { children: ReactNode }) {
+  const adopt = useContext(TopBar);
+  const [node, setNode] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!adopt) throw new Error('BrowserTopBarLead requires a shell');
+    const lead = document.createElement('div');
+    lead.className = 'tmt-ui-topbar-lead';
+    adopt().title.prepend(lead);
+    setNode(lead);
+    return () => lead.remove();
+  }, [adopt]);
+  return node && createPortal(children, node);
 }
 
 const ShellBar = createContext<HTMLElement | null>(null);

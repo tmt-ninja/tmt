@@ -16,6 +16,7 @@ import {
   BrowserField,
   BrowserShell,
   BrowserTopBar,
+  BrowserTopBarLead,
   useTopBarReady,
 } from '../src/react.js';
 import {
@@ -34,7 +35,7 @@ const rootNote =
 // Route-owned sample identities from the approved #5629 mocks, not adopted product routes.
 const identities: Record<
   string,
-  { prefix?: string; current: string; chips?: boolean; author?: string }
+  { prefix?: string; current: string; chips?: boolean; author?: string; tabs?: boolean }
 > = {
   home: { current: 'Home' },
   'colab-list': { prefix: 'Colab / ', current: 'pm' },
@@ -51,6 +52,7 @@ const identities: Record<
   settings: { prefix: 'TMT settings / ', current: 'General' },
   reader: { prefix: 'tmt / ', current: 'Weekly plan', author: 'by Ben' },
   pair: { current: 'tmt' },
+  'open-pages': { current: '', tabs: true },
 };
 type Identity = (typeof identities)[string];
 const defaultIdentity = { current: 'Shared top bar' };
@@ -138,12 +140,19 @@ function ReadyTopBar({
   surface?: ShellTopBarSurface;
 }) {
   return useTopBarReady() ? (
-    <BrowserTopBar
-      surface={surface}
-      title={<TitleContent identity={identity} />}
-      status={<span>Live</span>}
-      actions={actions}
-    />
+    <>
+      {identity.tabs && (
+        <BrowserTopBarLead>
+          <span className="tmt-ui-chip">Release plan</span>
+        </BrowserTopBarLead>
+      )}
+      <BrowserTopBar
+        surface={surface}
+        title={identity.tabs ? undefined : <TitleContent identity={identity} />}
+        status={<span>Live</span>}
+        actions={actions}
+      />
+    </>
   ) : null;
 }
 

@@ -36,7 +36,7 @@ import { onTemplateCount, templateCount } from './templates.js';
 import { ShellNotices } from './shell-notices.js';
 import { TEAMS_ROW, teamMenu, teamMenuPath } from './team-menu.js';
 import { inShell } from './entry.js';
-import { DocumentTabsContext, useDocumentTabs } from './document-tabs.js';
+import { DocumentStrip, DocumentTabsContext, useDocumentTabs } from './document-tabs.js';
 import { teamTree } from './team-work-model.js';
 
 /** The TMT app's slot when Colab runs as its `/colab/` route; the app owns the rail then. */
@@ -138,7 +138,7 @@ export function ColabShell({
             : undefined)),
     location.pathname,
     location.search,
-    listed ?? NO_PAGES,
+    listed,
   );
   const openPage = (pageId: string) =>
     documents
@@ -350,6 +350,7 @@ export function ColabShell({
   const content = (
     <ShortcutMenuRequestSlot value={shortcutRequest}>
       <DocumentTabsContext.Provider value={documents}>
+        <DocumentStrip />
         <ShellNotices>{children}</ShellNotices>
       </DocumentTabsContext.Provider>
     </ShortcutMenuRequestSlot>
