@@ -389,27 +389,29 @@ for (const [action, after] of [
     await settled();
   });
 
-test('the chosen tab keeps the focus when a slow page arrives beside an open panel (#8815)', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'chat'));
-  await mount(page, at(8), { wait: 900 });
-  await shown(page, 1);
-  await tab(page, 3).click();
-  await shown(page, 3);
-  await expect(page.locator('#tabs-fixture [data-page-frame]')).toHaveCount(0);
-  await expect(tab(page, 3)).toBeFocused();
-});
+for (const panel of ['chat', 'comments'])
+  test(`the chosen tab keeps the focus when a slow page arrives beside ${panel} (#8815)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.addInitScript(
+      (panel) => sessionStorage.setItem('tmt:colab:side-panel', panel),
+      panel,
+    );
+    await mount(page, at(8), { wait: 900 });
+    await shown(page, 1);
+    await tab(page, 3).click();
+    await shown(page, 3);
+    await expect(page.locator('#tabs-fixture [data-page-frame]')).toHaveCount(0);
+    await expect(tab(page, 3)).toBeFocused();
+  });
 
 for (const width of [761, 980, 1279])
   for (const theme of ['light', 'dark'] as const)
     test(`an open panel covers no tab at ${width} in ${theme} (#8815)`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
-      await page.addInitScript((theme) => {
-        localStorage.setItem('tmt-ui-theme', theme);
-        sessionStorage.setItem('tmt:colab:side-panel', 'comments');
-      }, theme);
+      await page.emulateMedia({ colorScheme: theme });
+      await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'comments'));
       await mount(page, at(8));
       await shown(page, 1);
       const view = page.locator('#tabs-fixture');

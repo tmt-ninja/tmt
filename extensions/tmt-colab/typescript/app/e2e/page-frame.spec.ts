@@ -73,13 +73,14 @@ test('a held open shows the frame by 400 ms and keeps it for at least 200 ms', a
   await expect(app(page).locator('iframe')).toHaveCount(0);
   await expect(
     frame(page).getByRole('button', {
-      name: /files|share|export|manage|more/i,
+      name: /files|share|export|manage/i,
     }),
   ).toHaveCount(0);
-  // Only the panel's openers work before the page is there; the choice is the window's (#8815).
+  // The rail is there (#8815). Its openers work, because the panel is the window's; More waits.
+  await expect(frame(page).locator('[inert]').getByRole('button')).toHaveText(['More']);
   await expect(
     frame(page).getByRole('group', { name: 'Page tools' }).getByRole('button'),
-  ).toHaveText(['Chat', 'Comments']);
+  ).toHaveText(['Chat', 'Comments', 'Resources', 'More']);
   // Reduced motion (this suite's default) shows the mark still.
   const animations = await frame(page).evaluate(
     (element) =>

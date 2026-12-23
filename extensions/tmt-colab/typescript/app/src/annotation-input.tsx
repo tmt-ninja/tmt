@@ -92,6 +92,7 @@ export function AnnotationInput({
   initialEdit,
   activation,
   quickChatSend,
+  mayFocus,
   recovery,
   onDraft,
   onBusy,
@@ -125,6 +126,8 @@ export function AnnotationInput({
   initialEdit?: ComposerEdit;
   activation?: ComposerActivation;
   quickChatSend?: QuickChatSend;
+  /** Whether a composer that has just been drawn may take the focus; it does by default. */
+  mayFocus?: () => boolean;
   recovery?: ComposerRecovery;
   /** Reports every value, so the owner can keep an unsent draft. */
   onDraft?(value: string, edit: ComposerEdit): void;
@@ -999,7 +1002,7 @@ export function AnnotationInput({
         }
         describedBy={quiet ? undefined : statusId}
         resetKey={resetKey}
-        autoFocus
+        autoFocus={mayFocus ?? true}
         disabled={inFlight || inert}
         busy={inFlight && !inert}
         onSubmit={(event, current) => {
