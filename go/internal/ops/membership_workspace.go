@@ -1,5 +1,10 @@
 package ops
 
+import (
+	"slices"
+	"strings"
+)
+
 // Confirmed workspace operations (membership/workspace.rs apply and
 // membership/assign.rs): the board's reviewed membership writes through the
 // same Core ports and membership service as the CLI. Frozen room and
@@ -19,16 +24,30 @@ func (r roomTarget) admit(core *Core) (*Squad, *SquadError) {
 	return &Squad{Name: r.name, RoomID: r.id}, nil
 }
 
-// savedIdentity is membership.rs saved: only a kept identity joins a squad.
-func savedIdentity(core *Core, name string) (resolved, *SquadError) {
-	found, record, err := coreIdentity(core, name)
+// current is the reviewed squad as it is now. Others who joined, left or
+// renamed it do not concern one member's link.
+func (r roomTarget) current(core *Core) (*Squad, *SquadError) {
+	shown, err := core.JSON("room", "show", r.id)
 	if err != nil {
-		return resolved{}, err
+		return nil, err
 	}
-	if lifetime, _ := Str(Path(record, "lifetime")); lifetime != "saved" {
-		return resolved{}, newError("SQUAD_IDENTITY_NOT_SAVED", "'"+found.name+"' is temporary; save it first with tmt identity create "+found.name+" (or tmt name -s).")
+	named, _ := Str(Path(shown, "room", "name"))
+	name, squad := strings.CutPrefix(named, roomName(""))
+	if !squad || Path(shown, "room", "id") != r.id || Path(shown, "room", "retired") != false {
+		return nil, roomChanged("Squad " + r.name + " was deleted. Nothing was changed.")
 	}
-	return found, nil
+	return &Squad{Name: name, RoomID: r.id}, nil
+}
+
+// keepIdentity saves a temporary identity that becomes a lead: a lead must
+// outlive the pane it was named in.
+func keepIdentity(core *Core, lead resolved) (saved bool, err *SquadError) {
+	_, record, err := coreIdentity(core, lead.id)
+	if err == nil && Path(record, "lifetime") == "temporary" {
+		_, err = core.JSON("identity", "create", lead.name)
+		saved = err == nil
+	}
+	return saved, err
 }
 
 func workspaceFailed(document *Object, stage string, err *SquadError) Outcome {
@@ -54,7 +73,7 @@ func assignMember(core *Core, source, destination *Squad, name string, move bool
 	if err := currentRoom(core, destination); err != nil {
 		return Outcome{}, err
 	}
-	member, err := savedIdentity(core, name)
+	member, _, err := coreIdentity(core, name)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -137,9 +156,18 @@ func applyWorkspace(core *Core, config *Config, op *workspaceOperation, publicat
 	case "create":
 		return createSquad(core, config, op.name, op.member, op.members)
 	case "add":
-		squad, err := admitted()
+		squad, err := op.room.current(core)
 		if err != nil {
 			return Outcome{}, err
+		}
+		roster, _, err := squad.RosterSnapshot(core, false)
+		if err != nil {
+			return Outcome{}, err
+		}
+		for _, joined := range roster {
+			if joined.ID == member {
+				return Outcome{}, newError("SQUAD_ALREADY_MEMBER", joined.Name+" is already in "+squad.Name+". Nothing was changed.")
+			}
 		}
 		layout, err := config.Layout(squad.Name)
 		if err != nil {
@@ -153,20 +181,27 @@ func applyWorkspace(core *Core, config *Config, op *workspaceOperation, publicat
 		}
 		return SetLead(core, squad, op.member)
 	case "remove":
-		squad, err := admitted()
+		squad, err := op.room.current(core)
 		if err != nil {
 			return Outcome{}, err
+		}
+		roster, _, err := squad.RosterSnapshot(core, false)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if !slices.ContainsFunc(roster, func(joined *Member) bool { return joined.ID == member }) {
+			return Outcome{}, newError("SQUAD_NOT_MEMBER", "This agent is no longer in "+squad.Name+". Nothing was changed.")
 		}
 		return RemoveMember(core, squad, member)
 	case "assign":
 		var source *Squad
 		if op.source != nil {
 			var err *SquadError
-			if source, err = op.source.admit(core); err != nil {
+			if source, err = op.source.current(core); err != nil {
 				return Outcome{}, err
 			}
 		}
-		destination, err := admitted()
+		destination, err := op.room.current(core)
 		if err != nil {
 			return Outcome{}, err
 		}
@@ -206,24 +241,32 @@ func createSquad(core *Core, config *Config, name string, leader *string, member
 	}
 	ids := make([]string, 0, len(members))
 	for _, each := range members {
-		found, err := savedIdentity(core, each)
+		found, _, err := coreIdentity(core, each)
 		if err != nil {
 			return Outcome{}, err
 		}
 		ids = append(ids, found.id)
 	}
-	var lead *string
+	var lead *resolved
 	if leader != nil {
-		found, err := savedIdentity(core, *leader)
+		found, _, err := coreIdentity(core, *leader)
 		if err != nil {
 			return Outcome{}, err
 		}
-		lead = &found.id
+		lead = &found
 	}
 	if _, err := core.JSON("room", "show", roomName(name)); err == nil {
 		return Outcome{}, newError("SQUAD_ALREADY_EXISTS", "That squad already exists; nothing created.")
 	} else if err.Code != "ROOM_NOT_FOUND" {
 		return Outcome{}, err
+	}
+	var leadID *string
+	saved := false
+	if lead != nil {
+		if saved, err = keepIdentity(core, *lead); err != nil {
+			return Outcome{}, err
+		}
+		leadID = &lead.id
 	}
 	created, err := InitSquad(core, name, nil)
 	if err != nil {
@@ -238,6 +281,9 @@ func createSquad(core *Core, config *Config, name string, leader *string, member
 	}
 	squad := &Squad{Name: name, RoomID: roomID}
 	document := Obj("created", created.Document, "members", nil, "lead", nil)
+	if saved {
+		document.Set("saved", lead.name)
+	}
 	added, err := AddMembers(core, squad, layout, ids)
 	if err != nil {
 		return workspaceFailed(document, "members", err), nil
@@ -246,7 +292,7 @@ func createSquad(core *Core, config *Config, name string, leader *string, member
 	if !added.Complete {
 		return Outcome{document, false}, nil
 	}
-	changed, err := SetLead(core, squad, lead)
+	changed, err := SetLead(core, squad, leadID)
 	if err != nil {
 		return workspaceFailed(document, "lead", err), nil
 	}

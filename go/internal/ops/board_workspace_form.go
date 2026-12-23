@@ -210,9 +210,9 @@ func (d *workspaceDraft) prompts() []string {
 	case kindCreate:
 		return []string{"Squad name", "Lead (optional tmt/agent)", "Member (tmt/agent; blank reviews the chosen members)"}
 	case kindAdd:
-		return []string{"Member (tmt/agent)"}
+		return []string{"Agent name"}
 	case kindLead:
-		return []string{"Lead (tmt/agent; blank clears leadership only)"}
+		return []string{"Lead (agent name; blank for no lead)"}
 	case kindRenameSquad:
 		return []string{"New squad name"}
 	case kindRenameMember:
@@ -235,7 +235,7 @@ func (d *workspaceDraft) identity(text string) (string, error) {
 		}
 	}
 	if len(matched) != 1 {
-		return "", fmt.Errorf("Choose one known identity by its tmt/name or UUID.")
+		return "", fmt.Errorf("Choose one known identity by its name.")
 	}
 	return matched[0], nil
 }
@@ -426,40 +426,31 @@ func (d *workspaceDraft) reviewText() string {
 	if op == nil {
 		return ""
 	}
-	identity := func(id string) string {
-		if member, ok := d.identities[id]; ok {
-			return member.Name + " · " + id
-		}
-		return id
-	}
 	name := func(id string) string {
 		if member, ok := d.identities[id]; ok {
 			return member.Name
 		}
 		return id
 	}
-	room := func(target *roomTarget) string {
-		return target.name + " · " + target.id + " · revision " + strconv.FormatUint(target.revision, 10)
-	}
 	var lines []string
 	switch op.kind {
 	case "create":
 		lead := "not set"
 		if op.member != nil {
-			lead = identity(*op.member)
+			lead = name(*op.member)
 		}
 		lines = append(lines, "New squad: "+op.name, "Lead: "+lead, "Members: "+strconv.Itoa(len(op.members)))
 		for _, id := range op.members {
-			lines = append(lines, identity(id))
+			lines = append(lines, "  "+name(id))
 		}
 	case "add":
-		lines = append(lines, "Squad: "+room(op.room), "Add member: "+identity(*op.member), "Existing memberships remain.")
+		lines = append(lines, name(*op.member)+" joins "+op.room.name+".", "It stays in its other squads.")
 	case "lead":
-		lead := "clear leadership only"
+		lead := "nobody"
 		if op.member != nil {
-			lead = identity(*op.member)
+			lead = name(*op.member)
 		}
-		lines = append(lines, "Squad: "+room(op.room), "Lead: "+lead)
+		lines = append(lines, "Squad: "+op.room.name, "Lead: "+lead)
 	case "rename-squad":
 		lines = append(lines, op.room.name+" becomes "+op.name+".", "Its timers and their pause state stay the same.")
 	case "remove":
@@ -712,6 +703,9 @@ func (a *boardApp) workspaceDeleteInstead() {
 // workspaceFormNext asks the next field, or freezes the operation for review.
 func (a *boardApp) workspaceFormNext() {
 	draft := a.form
+	// Each step starts in its field: a button that kept the focus would take
+	// the keys, and the typed text would go nowhere.
+	draft.fieldsButton = nil
 	prompts := draft.prompts()
 	index := len(draft.values)
 	if draft.kind == kindCreate && index >= 2 && !(draft.values[index-1] == "" && index > 2) {
@@ -726,6 +720,8 @@ func (a *boardApp) workspaceFormNext() {
 		draft.invalidate()
 		return
 	}
+	// The last field is taken: its prompt must not stay in the footer.
+	a.input = nil
 	operation, err := draft.operationOf()
 	if err != nil {
 		draft.stage, draft.result = stageResult, "Not applied: "+err.Error()

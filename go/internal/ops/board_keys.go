@@ -553,7 +553,7 @@ func (a *boardApp) workspaceKey(key tui.KeyEvent) {
 		a.perform(action)
 		return
 	}
-	if name == "N" && a.tab == TabAgents && a.input == nil && !a.modalOpen() && !a.searching {
+	if name == "A" && a.tab == TabAgents && a.input == nil && !a.modalOpen() && !a.searching {
 		a.openAttention()
 		return
 	}

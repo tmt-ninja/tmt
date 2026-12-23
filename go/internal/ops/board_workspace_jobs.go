@@ -61,6 +61,12 @@ func (a *boardApp) workspaceFormKey(key tui.KeyEvent) {
 				a.workspaceClose()
 				a.input = nil
 			}
+		case tui.KeyChar, tui.KeyBackspace:
+			// Typing on a button continues in the field that shows it.
+			if !key.Modifiers.Intersects(tui.KeyModControl | tui.KeyModAlt) {
+				draft.fieldsButton = nil
+				a.workspaceFieldKey(key)
+			}
 		}
 	case editing:
 		a.workspaceFieldKey(key)

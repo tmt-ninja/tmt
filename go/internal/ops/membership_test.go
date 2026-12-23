@@ -36,7 +36,11 @@ case "$1:$2:$3" in
       *) cat "$root/roster" ;;
     esac ;;
   ls:*) printf '%s\n' '{"identities":[]}' ;;
-  identity:show:*) printf '{"identity":{"id":"%s","name":"%s","lifetime":"saved"}}\n' "$3" "$3" ;;
+  config:*) printf '{"paths":{"global":"%s"}}\n' "$root/config.toml" ;;
+  room:show:*) cat "$root/room" ;;
+  identity:show:*)
+    lifetime=saved; [ -e "$root/$3-temporary" ] && lifetime=temporary
+    printf '{"identity":{"id":"%s","name":"%s","lifetime":"%s"}}\n' "$3" "$3" "$lifetime" ;;
   identity:meta:list) cat "$root/$5-metadata" ;;
   identity:meta:set)
     if [ -e "$root/fail-$7" ]; then

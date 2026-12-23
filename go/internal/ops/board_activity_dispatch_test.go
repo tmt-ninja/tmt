@@ -368,7 +368,7 @@ func TestLinkedAgentReviewAndStableLift(t *testing.T) {
 }
 
 func TestLinkedAgentMoveOrJoin(t *testing.T) {
-	for _, which := range []string{"join", "move", "stale", "existing", "pool", "cancel"} {
+	for _, which := range []string{"join", "move", "joined-meanwhile", "stale", "existing", "pool", "cancel"} {
 		t.Run(which, func(t *testing.T) {
 			a := linkedScene(t, boardLooks()[0].look)
 			drawSized(a, 144, 36)
@@ -410,11 +410,14 @@ func TestLinkedAgentMoveOrJoin(t *testing.T) {
 				return
 			}
 			if which == "stale" {
+				a.snapshot().Rows[squadTarget(target)].Set("name", "renamed")
+			}
+			if which == "joined-meanwhile" {
 				a.snapshot().Rows[squadTarget(target)].Set("revision", Num(2))
 			}
 			if which == "cancel" {
 				pressKey(a, tui.KeyEsc, 0)
-			} else if which == "move" {
+			} else if which == "join" {
 				clickAt(a, *a.confirm.hits.Buttons[1])
 			} else {
 				pressKey(a, tui.KeyEnter, 0)
@@ -520,7 +523,7 @@ func TestLinkedAgentDirectPlacement(t *testing.T) {
 			if a.confirm == nil || len(a.jobs) > 0 || a.moving.target == nil || *a.moving.target != room {
 				t.Fatal("expected target review before dispatch")
 			}
-			if via == "move" {
+			if via != "move" && a.confirm.chooseAlternative != nil {
 				pressKey(a, tui.KeyRight, 0)
 			}
 			pressKey(a, tui.KeyEnter, 0)

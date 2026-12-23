@@ -60,24 +60,23 @@ func (a *boardApp) saveLaunchTemplate(argv []string) {
 			loaded, err = readLaunch(core)
 		}
 		return func(a *boardApp) {
-			if a.newMember != owner {
-				return
-			}
-			if err != nil {
-				owner.notice, owner.stage = &err.Message, memberStageTemplate
+			a.finishMemberForm(owner, func() {
+				if err != nil {
+					owner.notice, owner.stage = &err.Message, memberStageTemplate
+					a.hiddenMemberNotice()
+					return
+				}
+				a.finishedNewMemberLoad(loaded, nil)
+				text := "Launch template saved."
+				if argv == nil {
+					text = "Launch template reset to Core default."
+				}
+				if owner.destination == destinationMember {
+					text += " Member draft kept."
+				}
+				owner.notice = &text
 				a.hiddenMemberNotice()
-				return
-			}
-			a.finishedNewMemberLoad(loaded, nil)
-			text := "Launch template saved."
-			if argv == nil {
-				text = "Launch template reset to Core default."
-			}
-			if owner.destination == destinationMember {
-				text += " Member draft kept."
-			}
-			owner.notice = &text
-			a.hiddenMemberNotice()
+			})
 		}
 	})
 }
@@ -92,14 +91,24 @@ func (a *boardApp) createMember(review *memberReview) {
 }
 
 func (a *boardApp) finishedCreateMember(owner *newMemberForm, review *memberReview, id string, room *string, message string, err *SquadError) {
-	if a.newMember != owner {
-		return
-	}
+	front := a.newMember == owner
+	a.finishMemberForm(owner, func() { a.settleCreateMember(owner, review, id, room, message, err, front) })
+}
+
+// settleCreateMember selects the new member only from the front form: another
+// form's row must not move under it.
+func (a *boardApp) settleCreateMember(owner *newMemberForm, review *memberReview, id string, room *string, message string, err *SquadError, front bool) {
 	if err != nil {
 		owner.notice, owner.stage = &err.Message, memberStageForm
 		if owner.destination == destinationSettings {
 			owner.stage = memberStageHosts
 		}
+		a.hiddenMemberNotice()
+		return
+	}
+	if !front {
+		owner.stage, owner.result = memberStageResult, message
+		a.refreshWanted = true
 		a.hiddenMemberNotice()
 		return
 	}

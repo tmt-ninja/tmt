@@ -234,15 +234,18 @@ func applyEdit(core *Core, plan *editPlan, config *Config, preset *launchPreset,
 	if err := editIdentityCurrent(core, target, target.targetName()); err != nil {
 		return "", nil, err
 	}
-	for _, room := range []*roomTarget{target.squad, target.source} {
-		if room != nil {
-			if _, err := room.admit(core); err != nil {
-				return "", nil, err
-			}
+	if target.squad != nil {
+		if _, err := target.squad.admit(core); err != nil {
+			return "", nil, err
+		}
+	}
+	if target.source != nil {
+		if _, err := target.source.current(core); err != nil {
+			return "", nil, err
 		}
 	}
 	if op := plan.membership; op != nil && op.kind == "assign" {
-		if _, err := op.room.admit(core); err != nil {
+		if _, err := op.room.current(core); err != nil {
 			return "", nil, err
 		}
 	}
@@ -388,26 +391,25 @@ func (a *boardApp) applyMemberEdit(plan *editPlan) {
 	a.submit("", func(core *Core) func(a *boardApp) {
 		message, next, err := applyEdit(core, plan, &held, preset, preferences)
 		return func(a *boardApp) {
-			if a.newMember != owner {
-				return
-			}
-			if err != nil {
-				owner.notice, owner.stage = &err.Message, memberStageForm
+			a.finishMemberForm(owner, func() {
+				if err != nil {
+					owner.notice, owner.stage = &err.Message, memberStageForm
+					a.hiddenMemberNotice()
+					return
+				}
+				if plan.runtime != nil && !strings.Contains(message, "✕") && !strings.Contains(message, "? ") {
+					// Its row shows the restart from here on.
+					a.newMember = nil
+					a.refreshWanted = true
+					return
+				}
+				owner.stage, owner.result = memberStageResult, message
+				if next != nil {
+					a.view.home.workspace.setPreferences(*next)
+					a.say("✓ Applied · Squad visibility")
+				}
 				a.hiddenMemberNotice()
-				return
-			}
-			if plan.runtime != nil && !strings.Contains(message, "✕") && !strings.Contains(message, "? ") {
-				// Its row shows the restart from here on.
-				a.newMember = nil
-				a.refreshWanted = true
-				return
-			}
-			owner.stage, owner.result = memberStageResult, message
-			if next != nil {
-				a.view.home.workspace.setPreferences(*next)
-				a.say("✓ Applied · Squad visibility")
-			}
-			a.hiddenMemberNotice()
+			})
 		}
 	})
 }

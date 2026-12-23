@@ -495,6 +495,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			a.installInventory(view.references)
 			a.keepSelection(&view.home.workspace.Roster)
 			a.saveLanding()
+			a.dropGoneEdits()
 			if a.workspace.Selected == nil {
 				rows := a.rows()
 				// The editor can commit before the first roster arrives.

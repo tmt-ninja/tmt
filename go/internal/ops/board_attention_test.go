@@ -23,7 +23,7 @@ func TestAgentAttentionReview(t *testing.T) {
 		a.workspace.Selected = &alt
 		draw := func() string { return screenOf(a, w, 24) }
 		open := func() {
-			a.key(plainKey(tui.CharKey('N')))
+			a.key(plainKey(tui.CharKey('A')))
 			if a.menu == nil || a.menu.attention == nil {
 				t.Fatal("no focus menu")
 			}
