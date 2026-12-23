@@ -147,7 +147,7 @@ func TestAReadOutlivesAChangeOfTheSpace(t *testing.T) {
 	}
 	for _, read := range [][]string{
 		{"show", parent}, {"subpage", "ls", parent}, {"ls", "--work"}, {"ls", "--state", "todo"},
-		{"storage"}, {"page", "reclaim", parent, "--dry-run"},
+		{"storage"}, {"storage", "reclaim", "--dry-run"}, {"page", "reclaim", parent, "--dry-run"},
 	} {
 		for name, page := range map[string]string{"itself": parent, "its sub-page": child, "another page": other} {
 			m.oneState("a change of "+name, insert(page), read...)
