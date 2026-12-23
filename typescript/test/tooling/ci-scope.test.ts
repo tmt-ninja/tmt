@@ -2243,6 +2243,65 @@ describe('component map', () => {
     for (const file of files) expect(ownerOf(file, map), file).not.toBe('unowned');
   });
 
+  // A blog story is published text: no test or build reads a repository file because a story
+  // names it. An entry here would be a tooling path, which turns a story PR into a full run (#8804).
+  const proseReaders = (files: string[], inert: string[], read: (file: string) => string) => {
+    const readers: string[] = [];
+    for (const file of files) {
+      if (file.startsWith('site/src/posts/')) continue;
+      const references = new Set(read(file).match(/[A-Za-z0-9_./-]+\.md\b/g) ?? []);
+      for (const reference of references) {
+        if (
+          inert.some(
+            (prose) =>
+              reference === prose ||
+              (prose.includes('/')
+                ? reference.endsWith(`/${prose}`)
+                : /^(\.\.?\/)+/.test(reference) && reference.replace(/^(\.\.?\/)+/, '') === prose)
+          )
+        ) {
+          readers.push(`${file} -> ${reference}`);
+        }
+      }
+    }
+    return readers;
+  };
+
+  it('lets a story name a guide, and keeps the rest of site/ guarded', () => {
+    const files = [
+      'site/src/posts/a-story/article.html',
+      'site/src/posts/a-story/ja/meta.json',
+      'site/src/blog/post.js',
+      'site/src/posts.mjs',
+    ];
+    expect(proseReaders(files, ['AGENTS.md'], () => 'see AGENTS.md')).toEqual([
+      'site/src/blog/post.js -> AGENTS.md',
+      'site/src/posts.mjs -> AGENTS.md',
+    ]);
+  });
+
+  it('selects no native, Go, E2E or Colab job for a story alone', () => {
+    const story = ['article.html', 'meta.json', 'approval.json'].map(
+      (name) => `site/src/posts/a-story/${name}`
+    );
+    expect(selectNativeScope(story, map)).toBe('none');
+    expect(selectCiAreas(story, map)).toEqual({ native: false });
+    expect(selectDockerE2e(story, map)).toBe(false);
+    expect(selectNativeNotices(story)).toBe(false);
+    expect(selectWireContracts(story)).toBe(false);
+    expect(selectBrowserUi(story)).toBe(false);
+    for (const colab of [
+      selectColabHarness(story, map),
+      selectColabApp(story, map),
+      selectColabServed(story),
+      selectColabAcceptance(story, map),
+      selectColabChrome(story, map),
+      selectColabPowerCut(story),
+      selectColabContainer(story),
+    ])
+      expect(colab).toBe(false);
+  });
+
   it('keeps prose inert only while no test or build input reads it', () => {
     const files = tracked();
     const inert = explainCiSelection(files, map)
@@ -2316,24 +2375,9 @@ describe('component map', () => {
           !translatedDevExtensionMentions.has(file)
       );
     expect(candidates.length).toBeGreaterThan(20);
-    const readers: string[] = [];
-    for (const file of candidates) {
-      const text = readFileSync(path.join(repository, file), 'utf8');
-      const references = new Set(text.match(/[A-Za-z0-9_./-]+\.md\b/g) ?? []);
-      for (const reference of references) {
-        if (
-          inert.some(
-            (prose) =>
-              reference === prose ||
-              (prose.includes('/')
-                ? reference.endsWith(`/${prose}`)
-                : /^(\.\.?\/)+/.test(reference) && reference.replace(/^(\.\.?\/)+/, '') === prose)
-          )
-        ) {
-          readers.push(`${file} -> ${reference}`);
-        }
-      }
-    }
+    const readers = proseReaders(candidates, inert, (file) =>
+      readFileSync(path.join(repository, file), 'utf8')
+    );
     expect(readers, 'these files read or name inert prose; map the prose to its consumer').toEqual(
       []
     );
@@ -2355,7 +2399,9 @@ describe('developer tooling scope', () => {
     expect(files).toEqual(
       expect.arrayContaining([
         'scripts/browser-slot.py',
+        'scripts/dev-worktree-remove.sh',
         'scripts/hosted-test.sh',
+        'typescript/test/tooling/dev-worktree-remove.test.ts',
         'typescript/test/tooling/host-health.test.ts',
       ])
     );
