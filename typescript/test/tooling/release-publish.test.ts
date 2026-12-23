@@ -845,6 +845,35 @@ describe('verifyPublication', () => {
     expect(sleeps).toHaveLength(2);
   });
 
+  describe('while a higher CLI version is published over this one (#8928)', () => {
+    const NEWER = 'v5.0.0-alpha.10';
+    const own = published();
+    const newer = published({ tag_name: NEWER });
+    /** The newer release appears on the second list read; `latest` answers in order. */
+    const overlap = (latest: string[]) => {
+      let lists = 0;
+      let reads = 0;
+      return fakeApi({
+        listReleases: () => (++lists >= 2 ? [newer, own] : [own]),
+        latestRelease: () => published({ tag_name: latest[Math.min(reads++, latest.length - 1)] }),
+      }).api;
+    };
+
+    it('waits for latest to leave the older one, then passes', () => {
+      const sleeps: number[] = [];
+      expect(failures(verify(overlap([TAG, NEWER]), sleeps))).toEqual({});
+      expect(sleeps).toEqual([15_000]);
+    });
+
+    it('fails when the older one stays latest', () => {
+      const sleeps: number[] = [];
+      expect(failures(verify(overlap([TAG]), sleeps))).toEqual({
+        flags: `${TAG} is still the latest release, though ${NEWER} is the highest published`,
+      });
+      expect(sleeps).toHaveLength(2);
+    });
+  });
+
   it('gives up after the bounded attempts and reports what gh said', () => {
     let verifications = 0;
     const { api } = fakeApi({
