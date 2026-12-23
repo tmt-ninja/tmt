@@ -115,7 +115,7 @@ func resolveExternalTarget(ctx context.Context, root home.Root, store ports.Stor
 	if probe.State == core.EndpointProbeUnknown {
 		return presence, checkEndpointFailure()
 	}
-	reconciled, err := reconcileTargetEntry(ctx, store, entry, probe)
+	reconciled, err := reconcileTargetEntry(ctx, root, store, entry, probe)
 	if err != nil {
 		return presence, checkIdentityFailure(err)
 	}
@@ -129,12 +129,17 @@ func resolveExternalTarget(ctx context.Context, root home.Root, store ports.Stor
 // for a resolved target: in one write it re-reads the identity, applies the
 // scoped probe of that binding's own pane only to the unchanged row or a row
 // it shows active, and repairs that row like reconcile (touch when active,
-// retire a lost temporary identity, detach a lost binding).
-func reconcileTargetEntry(ctx context.Context, store ports.Store, observed bindingEntry, probe core.EndpointProbe) (reconciledBinding, error) {
+// retire a lost temporary identity, detach a lost binding). A lost binding is
+// answered as such but kept when the saved workspace could not take its name.
+func reconcileTargetEntry(ctx context.Context, root home.Root, store ports.Store, observed bindingEntry, probe core.EndpointProbe) (reconciledBinding, error) {
+	mode := listWithSupport
+	if keepNamesOfLost(ctx, root, observed, probe) != nil {
+		mode = listBoardSnapshot
+	}
 	var reconciled reconciledBinding
 	err := store.Write(ctx, func(tx ports.StoreTx) error {
 		var err error
-		reconciled, err = reconcileListedBinding(tx, observed, probe, uint64(wallClock{}.NowMs()))
+		reconciled, err = reconcileListedBinding(tx, observed, probe, uint64(wallClock{}.NowMs()), mode)
 		return err
 	})
 	return reconciled, err
