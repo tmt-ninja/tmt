@@ -43,11 +43,11 @@ func TestGenerationsRepeatedShrinkCannotAgeOutTheProtectedBaseline(t *testing.T)
 		history.append(generationEntry(number, 1, 1))
 		preferred, found := history.Preferred()
 		latest := history.Entries[len(history.Entries)-1]
-		if protectedGeneration(t, history) != good || !found || preferred != good || !latest.Shrink || len(history.Entries) > 6 {
+		if protectedGeneration(t, history) != good || !found || preferred != good || !latest.Shrink || len(history.Entries) > maxReadEntries {
 			t.Fatalf("after %d: %+v", number, history)
 		}
 	}
-	if len(history.Entries) != 6 || history.Entries[1].ID != generationEntry(96, 1, 1).ID {
+	if history.Entries[len(history.Entries)-recentGenerations].ID != generationEntry(96, 1, 1).ID {
 		t.Fatalf("retained = %v", generationIDs(history.Entries))
 	}
 	history.append(generationEntry(101, 20, 10))
@@ -88,14 +88,51 @@ func TestGenerationsCrashAfterGradualDeclinePrefersTheLayoutImmediatelyBeforeIt(
 	}
 }
 
-// retention_keeps_five_recent_distinct_generations_without_hourly_buckets
+// #8732: five automatic snapshots within seven minutes pushed out every older
+// good one, so the only copies of a full team were its last degraded minutes.
+func TestGenerationsKeepTheFullestOfEachHourAndDayWhileALayoutDegrades(t *testing.T) {
+	var history Catalogue
+	const hour = uint64(3_600_000)
+	number := uint64(0)
+	add := func(at uint64, agents uint16) Generation {
+		number++
+		entry := generationEntry(number, 37, agents)
+		entry.CapturedAtMs = at
+		history.append(entry)
+		return entry
+	}
+	yesterday := add(1000*24*hour, 20)
+	full := add(1001*24*hour, 22)
+	for minute := range uint64(20) {
+		add(1001*24*hour+(minute+1)*60_000, 21-uint16(minute))
+	}
+	for _, want := range []Generation{yesterday, full} {
+		if _, found := history.Find(want.ID); !found {
+			t.Errorf("generation with %d agents was pushed out: %v", want.Agents, history.Entries)
+		}
+	}
+	for step := range uint64(400) {
+		add(1002*24*hour+step*hour/3, uint16(1+step%30))
+	}
+	if len(history.Entries) > maxReadEntries || len(history.Entries) < recentGenerations+hourlyGenerations {
+		t.Errorf("%d generations retained", len(history.Entries))
+	}
+	for index := 1; index < len(history.Entries); index++ {
+		if history.Entries[index-1].CapturedAtMs > history.Entries[index].CapturedAtMs {
+			t.Fatal("retention changed the publication order")
+		}
+	}
+}
+
 func TestGenerationsRetentionKeepsFiveRecentDistinctGenerations(t *testing.T) {
 	var history Catalogue
 	var want []string
 	for number := uint64(1); number <= 8; number++ {
-		history.append(generationEntry(number, 20, 10))
+		next := generationEntry(number, 20, 10)
+		next.CapturedAtMs = number
+		history.append(next)
 		if number >= 4 {
-			want = append(want, generationEntry(number, 20, 10).ID)
+			want = append(want, next.ID)
 		}
 	}
 	if got := generationIDs(history.Entries); !reflect.DeepEqual(got, want) {
@@ -126,10 +163,10 @@ func TestGenerationsClockRollbackKeepsFiveRecentGenerationsAndTheProtectedBaseli
 		}
 	}
 	if latest := history.Entries[len(history.Entries)-1]; latest.ID != generationEntry(250, 1, 1).ID ||
-		protectedGeneration(t, history).ID != generationEntry(200, 20, 10).ID || len(history.Entries) != 6 {
+		protectedGeneration(t, history).ID != generationEntry(200, 20, 10).ID {
 		t.Fatalf("history = %+v", history)
 	}
-	if got := generationIDs(history.Entries[1:]); !reflect.DeepEqual(got, want) {
+	if got := generationIDs(history.Entries[len(history.Entries)-recentGenerations:]); !reflect.DeepEqual(got, want) {
 		t.Fatalf("recent = %v, want %v", got, want)
 	}
 }

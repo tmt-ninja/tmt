@@ -9,13 +9,22 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
-const recentGenerations = 5
+// Automatic history: the newest generations, then the fullest one of each
+// recent hour and day that has any, and the protected baseline. The sum stays
+// within maxReadEntries, so every released reader accepts the index.
+const (
+	recentGenerations = 5
+	hourlyGenerations = 12
+	dailyGenerations  = 7
+	hourMs            = 60 * 60 * 1000
+)
 
 // PublishRecorded commits a new capture to an existing socket store. The
 // authoritative catalogue moves only after its immutable bytes are durable.
@@ -234,16 +243,39 @@ func (c *Catalogue) appendJudged(entry Generation, shrink bool) {
 		c.Protected = &entry.ID
 	}
 	c.Entries = append(c.Entries, entry)
-	older := max(len(c.Entries)-recentGenerations, 0)
-	retained := make([]Generation, 0, recentGenerations+1)
+	c.retain()
+}
+
+// retain drops what no retention rule keeps, in publication order. A layout
+// that degrades within one hour cannot push out the fullest one before it.
+func (c *Catalogue) retain() {
+	kept := make(map[string]bool)
 	if c.Protected != nil {
-		for _, generation := range c.Entries[:older] {
-			if generation.ID == *c.Protected {
-				retained = append(retained, generation)
+		kept[*c.Protected] = true
+	}
+	for _, entry := range c.Entries[max(len(c.Entries)-recentGenerations, 0):] {
+		kept[entry.ID] = true
+	}
+	for _, rule := range []struct {
+		span  uint64
+		count int
+	}{{hourMs, hourlyGenerations}, {24 * hourMs, dailyGenerations}} {
+		fullest := make(map[uint64]Generation)
+		for index := len(c.Entries) - 1; index >= 0; index-- {
+			entry := c.Entries[index]
+			best, seen := fullest[entry.CapturedAtMs/rule.span]
+			if !seen && len(fullest) == rule.count {
+				continue
+			}
+			if !seen || entry.Agents > best.Agents || entry.Agents == best.Agents && entry.Panes > best.Panes {
+				fullest[entry.CapturedAtMs/rule.span] = entry
 			}
 		}
+		for _, entry := range fullest {
+			kept[entry.ID] = true
+		}
 	}
-	c.Entries = append(retained, c.Entries[older:]...)
+	c.Entries = slices.DeleteFunc(c.Entries, func(entry Generation) bool { return !kept[entry.ID] })
 }
 
 // Prune only private, valid, unreferenced content addressed snapshots. Never

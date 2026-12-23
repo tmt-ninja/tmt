@@ -97,8 +97,10 @@ setting and binding/launch event triggers retain their own policy.
 
 ## Retention and shrink protection
 
-Retain the union of the last 5 distinct publications and one protected baseline:
-at most 6 unique automatic generations. There are no hourly buckets.
+Retain the union of the last 5 distinct publications, the fullest generation of each
+of the 12 latest hours and 7 latest days that have any, and one protected baseline:
+at most 25 unique automatic generations. Fullest means most agents, then most panes,
+then latest. A burst of captures therefore never pushes out the workspace before it.
 Publication order remains authoritative if the
 wall clock moves backwards. Pruning happens only after the new index commits,
 and removes only owned, unreferenced, valid documents whose exact content digest
@@ -107,7 +109,7 @@ orphans under the same lock. Manual saves are independent of this bound.
 
 V1 read admission accepts existing catalogues of up to 35 entries. Reads and
 unchanged captures do not rewrite them. The next changed publication commits the
-current retention selection before pruning, leaving at most 6 verified generations.
+current retention selection before pruning, leaving at most 25 verified generations.
 
 Compare each capture with the protected baseline (or the preceding capture
 before a baseline exists). Losing at least half of either nonzero pane count or
