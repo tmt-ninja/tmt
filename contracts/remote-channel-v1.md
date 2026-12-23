@@ -674,9 +674,9 @@ server challenge (32 lowercase hex characters). No private key is included in a 
 
 #### Native automatic opens
 
-`tmt remote open [short-target]` opens the local door (default `/remote/`). `open` and `pair` start Remote in the
-background if it is not running, with the loopback entry only, and say so on standard error. If Remote is turned off, they
-refuse. `launch` never starts it. Targets are the
+`tmt remote open [short-target]` opens the local door (default `/remote/`). `open` and `pair`
+start Remote in the background if it is not running, with the loopback entry only, and say so on
+standard error. If Remote is turned off, they refuse. `launch` never starts it. Targets are the
 [web app routes](#public-browser-routes), `/p/<id>` or `/read/<id>`; query/fragment,
 protocol/mount paths and external redirects refuse. Human output contains only the canonical
 origin plus short target. `--json` alone returns the versioned result without opening. For this

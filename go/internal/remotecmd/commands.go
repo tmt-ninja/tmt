@@ -263,7 +263,7 @@ func (c command) execute() error {
 	switch c.name {
 	case "members":
 		if c.action != "" && c.action != "machines" && (c.has("cursor") || c.has("limit")) {
-			return invalidMember()
+			return inputError("Nothing was changed: --cursor and --limit belong to the lists tmt remote members and tmt remote members machines.")
 		}
 	case "pair":
 		if err := c.policy.Validate(); err != nil {

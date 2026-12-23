@@ -54,6 +54,8 @@ func TestExecutableStartsRemoteOrSaysTheNextCommand(t *testing.T) {
 
 	says("REMOTE_INPUT_INVALID", []string{"open", "/r/other", "--no-open", "--json"}, "target")
 	says("REMOTE_NOT_RUNNING", []string{"members", "invite", "Pat", "--json"}, "Nothing was changed", "tmt remote serve --background --listen")
+	says("REMOTE_INPUT_INVALID", []string{"agents", "create", "--json"}, "No agent was invited", "tmt remote agents create <name>")
+	says("REMOTE_INPUT_INVALID", []string{"members", "confirm", "x", "--json"}, "No device was confirmed", "<four words>")
 	if running() {
 		t.Fatal("a refused command started Remote")
 	}

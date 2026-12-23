@@ -79,12 +79,14 @@ func runNetwork(args []string, out, stderr *os.File) error {
 	request := map[string]any{}
 	if args[1] == "confirm" {
 		if len(args) != 7 || !remoteprotocol.ValidRemoteID(args[2]) {
-			return invalidMember()
+			return inputError("No device was confirmed. Run tmt remote members confirm <invite-id> <four words>: the ID that the invitation printed and the four words that the device shows.")
 		}
 		request = map[string]any{"op": "network.confirm", "inviteId": args[2], "words": strings.Join(args[3:], " ")}
 	} else {
 		var in remotestore.InviteRequest
+		usage := inputError("Nobody was invited. Run tmt remote members invite <name> [--role owner|user] [--confirm].")
 		if args[0] == "agents" {
+			usage = inputError("No agent was invited. Run tmt remote agents create <name> [--owner <member-id>] [--confirm].")
 			in.Owner = "@owner"
 		}
 		for i := 2; i < len(args); i++ {
@@ -93,26 +95,26 @@ func runNetwork(args []string, out, stderr *os.File) error {
 				flag := args[i]
 				i++
 				if i == len(args) {
-					return invalidMember()
+					return usage
 				}
 				if flag == "--role" && args[0] == "members" && in.Role == "" {
 					in.Role = args[i]
 				} else if flag == "--owner" && args[0] == "agents" && remoteprotocol.ValidRemoteID(args[i]) {
 					in.Owner = args[i]
 				} else {
-					return invalidMember()
+					return usage
 				}
 			case "--confirm":
 				in.Confirm = true
 			default:
 				if strings.HasPrefix(args[i], "-") || in.Name != "" {
-					return invalidMember()
+					return usage
 				}
 				in.Name = args[i]
 			}
 		}
 		if !remoteprotocol.ValidDeviceName(in.Name) {
-			return invalidMember()
+			return usage
 		}
 		request = map[string]any{"op": "network.invite", "input": in}
 	}

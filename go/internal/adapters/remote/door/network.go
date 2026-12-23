@@ -8,7 +8,6 @@ import (
 	"net/netip"
 	"os"
 	"strings"
-	"syscall"
 
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
@@ -101,9 +100,9 @@ func (b NetworkBinding) bind() (*Door, error) {
 
 // reason is the system's own words for a failed listen, without the address.
 func reason(err error) string {
-	var code syscall.Errno
-	if errors.As(err, &code) {
-		return code.Error()
+	var call *os.SyscallError
+	if errors.As(err, &call) {
+		return call.Err.Error()
 	}
 	return "the system refused it"
 }
