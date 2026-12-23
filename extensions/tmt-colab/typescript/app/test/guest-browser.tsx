@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { applyOps } from '../src/block-apply.js';
 import type { BlockOp, BlockRecord } from '../src/block-model.js';
 import { blockRecords } from '../src/block-projection.js';
+import type { PageAsk } from '../src/ask-panel.js';
 import type { BlockEntry } from '../src/blocks.js';
 import { GuestApp, type GuestState } from '../src/guest-app.js';
 import type { CommentView, ThreadView } from '../src/thread-records.js';
@@ -130,6 +131,21 @@ let threads: ThreadView[] = params.has('comments')
       ]),
     ]
   : [];
+const asks: PageAsk[] = threads.map((one) => ({
+  thread: one.threadId,
+  messageIds: [one.comments[0]!.messageId],
+  operationId: id(900),
+  writer: OWNER,
+  message: '',
+  agent: '',
+  agentName: 'helper',
+  deviceName: '',
+  machine: '',
+  issuedAt: Date.now(),
+  state: 'accepted',
+  canTrack: false,
+  reply: 'The page says 10% in the table below, so I would use the number here too.',
+}));
 let state: GuestState = { kind: 'opening' };
 let held = false;
 let refuse = false;
@@ -208,7 +224,7 @@ const ready = (): GuestState => ({
   kind: 'ready',
   held,
   session,
-  page: { id: PAGE, title: 'Product weekly', blocks: entries, seq, threads, asks: [] },
+  page: { id: PAGE, title: 'Product weekly', blocks: entries, seq, threads, asks },
 });
 const root = createRoot(document.getElementById('root')!);
 function draw(next = state.kind === 'ready' ? ready() : state) {

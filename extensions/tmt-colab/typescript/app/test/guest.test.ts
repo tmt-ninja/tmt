@@ -23,10 +23,21 @@ describe('a guest’s page (#8764)', () => {
     block('f', 'paragraph', 'e'),
     block('g', 'question'),
     block('h', 'work-bundle'),
+    { ...block('i', 'heading'), props: { level: 2, topic: true } },
+    { ...block('j', 'todo'), props: { assignee: 'helper' } },
+    { ...block('k', 'heading'), props: { level: 2 } },
   ]);
   test('knows the blocks that only move, and one that holds such a block', () => {
-    const ids = ['a', 'b', 'c', 'd', 'e', 'g', 'h'];
-    expect(ids.filter((id) => guestMay(tree, id) === 'move')).toEqual(['b', 'c', 'd', 'g', 'h']);
+    const ids = ['a', 'b', 'c', 'd', 'e', 'g', 'h', 'i', 'j', 'k'];
+    expect(ids.filter((id) => guestMay(tree, id) === 'move')).toEqual([
+      'b',
+      'c',
+      'd',
+      'g',
+      'h',
+      'i',
+      'j',
+    ]);
   });
   test('such a block only moves, and an owner’s menu is as before', () => {
     const mockup = tree.get('b');
@@ -40,6 +51,19 @@ describe('a guest’s page (#8764)', () => {
       'move-down',
     ]);
     expect(blockMenuActions(mockup)).toEqual(['move-up', 'move-down', 'duplicate', 'delete']);
+  });
+  test('a guest is not offered to make or end a topic', () => {
+    const heading = tree.get('k');
+    expect(blockMenuActions(heading)).toContain('topic-on');
+    for (const [id, may] of [
+      ['k', 'edit'],
+      ['i', 'move'],
+    ] as const)
+      expect(
+        blockMenuActions(tree.get(id), undefined, false, false, false, may).filter((action) =>
+          action.startsWith('topic'),
+        ),
+      ).toEqual([]);
   });
   test('text does not turn into a question for a guest', () => {
     const words = tree.get('a');

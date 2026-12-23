@@ -229,17 +229,22 @@ export function blockMenuActions(
   if (block?.type !== 'heading') return actions;
   const current = block.props.progress === 'off' ? 'progress-off' : 'progress-auto';
   const topic: readonly BlockMenuAction[] =
-    block.props.level === 3 ? [] : [isTopic(block) ? 'topic-off' : 'topic-on'];
+    guest || block.props.level === 3 ? [] : [isTopic(block) ? 'topic-off' : 'topic-on'];
   return [...actions, ...topic, ...HEADING_MENU_ACTIONS.filter((action) => action !== current)];
 }
 
 /** The blocks that a guest only moves (#8764), as the serve's `guestMoves` names them: HTML runs in
- * everyone's page, and a question or a work item is a decision. */
+ * everyone's page, and a question or a work item is a decision. A topic is a ticket and an assigned
+ * to-do is someone's work: a guest edits their text, but does not set, copy or delete them. */
 const GUEST_MOVES: ReadonlySet<string> = new Set(['mockup', 'question', 'work-bundle']);
+const given = (props?: Readonly<Record<string, unknown>>) =>
+  props?.topic === true || !!props?.assignee;
 export type GuestMay = 'move' | 'edit';
-/** What a guest may do with a block: only move it when it is, or holds, one of `GUEST_MOVES`. */
+/** What a guest may do with a whole block: only move it when it is, or holds, one of those. */
 export function guestMay(tree: BlockTree, id: string): GuestMay {
-  return GUEST_MOVES.has(tree.get(id)?.type ?? '') ||
+  const block = tree.get(id);
+  return GUEST_MOVES.has(block?.type ?? '') ||
+    given(block?.props) ||
     tree.children(id).some((child) => guestMay(tree, child.id) === 'move')
     ? 'move'
     : 'edit';
@@ -387,9 +392,11 @@ function refusalOf(key: number, ops: BlockOp[], error: unknown): Refusal {
       message:
         error.code === 'COLAB_STALE_BASE'
           ? strings.blockEdit.stale
-          : error.message
-            ? strings.blockEdit.refused(error.message)
-            : strings.blockEdit.failed,
+          : error.code === 'COLAB_GUEST'
+            ? strings.guest.refused
+            : error.message
+              ? strings.blockEdit.refused(error.message)
+              : strings.blockEdit.failed,
     };
   if (error instanceof SaveNotApplied)
     return { key, ops, retryable: true, message: strings.blockEdit.notApplied };
@@ -2386,6 +2393,7 @@ export function useBlockEditing(
         ops.some(
           (op) =>
             ('type' in op && GUEST_MOVES.has(op.type)) ||
+            (op.op === 'insert' && given(op.props)) ||
             (op.op === 'delete' && guestMay(treeRef.current, op.id) === 'move'),
         );
       if (refused) noticeRef.current(strings.guest.moveOnly);
