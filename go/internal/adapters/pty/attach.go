@@ -212,14 +212,11 @@ func (c *TerminalConnection) relay(ctx context.Context, input, output *os.File, 
 
 func (c *TerminalConnection) attachInput(input *os.File) (bool, error) {
 	var buffer [4096]byte
-	n, retry, err := sys.StdioRead(input, buffer[:])
-	if retry || err != nil {
+	data, detach, err := readAttachInput(buffer[:],
+		func(into []byte) (int, bool, error) { return sys.StdioRead(input, into) },
+		func() (bool, error) { return sys.TerminalInputWithin(input, unfinishedKeyWait) })
+	if err != nil {
 		return false, err
-	}
-	data := buffer[:n]
-	detach := n == 0
-	if i := detachKey(data); i >= 0 {
-		data, detach = data[:i], true
 	}
 	if len(data) > 0 {
 		if err := c.attachSend(ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientInput, Data: data}); err != nil {
@@ -232,9 +229,42 @@ func (c *TerminalConnection) attachInput(input *os.File) (bool, error) {
 	return false, nil
 }
 
+// readAttachInput reads what was typed before a detach key, and whether one
+// (or the end of the input) follows. An extended key can arrive split over
+// two reads; the rest of one key is already on its way, so more waits only a
+// moment and a lone Escape still goes out.
+func readAttachInput(buffer []byte, read func([]byte) (int, bool, error), more func() (bool, error)) ([]byte, bool, error) {
+	n, retry, err := read(buffer)
+	if retry || err != nil {
+		return nil, false, err
+	}
+	data, ended := buffer[:n], n == 0
+	for !ended && len(data) < len(buffer) && detachKey(data) < 0 && unfinishedKey.Match(data) {
+		if ready, err := more(); err != nil || !ready {
+			return data, false, err
+		}
+		if n, retry, err = read(buffer[len(data):]); err != nil {
+			return nil, false, err
+		}
+		if !retry {
+			data, ended = buffer[:len(data)+n], n == 0
+		}
+	}
+	if at := detachKey(data); at >= 0 {
+		return data[:at], true, nil
+	}
+	return data, ended, nil
+}
+
 // enhancedDetach is Ctrl-\ after the program asked for extended keys: CSI u
 // or xterm's modifyOtherKeys form, with its modifiers.
 var enhancedDetach = regexp.MustCompile(`\x1b\[(?:92(?::\d*)*;(\d+)(?::[12])?(?:;[\d:]*)?u|27;(\d+);92~)`)
+
+// unfinishedKey is a control sequence at the end of the input that may still
+// become an extended key.
+var unfinishedKey = regexp.MustCompile(`\x1b(?:\[[\d:;]{0,32})?$`)
+
+const unfinishedKeyWait = 30 * time.Millisecond
 
 // detachKey is where a detach key begins in data, or -1.
 func detachKey(data []byte) int {

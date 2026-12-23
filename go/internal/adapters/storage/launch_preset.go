@@ -62,24 +62,9 @@ func (r bindingRows) RecordLaunchPreset(identity core.IdentityID, capture *ports
 // RetainLaunchPreset is native launch_preset::retain of the remembered
 // session's preset (read_for_session) under resume.driver.<harness>.
 func (r bindingRows) RetainLaunchPreset(identity core.IdentityID) error {
-	snapshot, err := r.ReadResume(identity)
-	if err != nil || snapshot == nil || snapshot.Selected == nil {
+	_, preset, _, err := r.rememberedPreset(identity)
+	if err != nil || preset == nil || preset.Harness == nil {
 		return err
-	}
-	metadata, err := r.Identities().ReadMetadata(identity)
-	if err != nil {
-		return err
-	}
-	selected := *snapshot.Selected
-	var preset *resumePreset
-	for _, key := range []string{launchPresetKey, "resume.driver." + string(selected.Driver)} {
-		if found := readResumePreset(metadata[key]); found != nil && found.matches(selected) {
-			preset = found
-			break
-		}
-	}
-	if preset == nil || preset.Harness == nil {
-		return nil
 	}
 	document, ok := preset.document()
 	if !ok {
@@ -87,6 +72,45 @@ func (r bindingRows) RetainLaunchPreset(identity core.IdentityID) error {
 	}
 	_, err = r.applyLaunchPreset(identity, []core.MetadataChange{{Key: "resume.driver." + string(*preset.Harness), Value: &document}})
 	return err
+}
+
+// rememberedPreset is the preset of the remembered session and its metadata
+// key and stored text; nil when none matches it.
+func (r bindingRows) rememberedPreset(identity core.IdentityID) (string, *resumePreset, string, error) {
+	snapshot, err := r.ReadResume(identity)
+	if err != nil || snapshot == nil || snapshot.Selected == nil {
+		return "", nil, "", err
+	}
+	metadata, err := r.Identities().ReadMetadata(identity)
+	if err != nil {
+		return "", nil, "", err
+	}
+	selected := *snapshot.Selected
+	for _, key := range []string{launchPresetKey, "resume.driver." + string(selected.Driver)} {
+		if found := readResumePreset(metadata[key]); found != nil && found.matches(selected) {
+			return key, found, metadata[key], nil
+		}
+	}
+	return "", nil, "", nil
+}
+
+func (r bindingRows) ChangeLaunchPreset(identity core.IdentityID, model, effort *string) (bool, error) {
+	key, preset, stored, err := r.rememberedPreset(identity)
+	if err != nil || preset == nil {
+		return false, err
+	}
+	if model != nil {
+		preset.Model = model
+	}
+	if effort != nil {
+		preset.Effort = effort
+	}
+	document, ok := preset.document()
+	if !ok {
+		return false, nil
+	}
+	return r.applyLaunchPreset(identity, []core.MetadataChange{{Key: key,
+		Expect: core.MetadataExpectation{Mode: core.MetadataExact, Value: stored}, Value: &document}})
 }
 
 // AssociateLaunchPreset is native launch_preset::associate, run inside the

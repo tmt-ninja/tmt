@@ -37,6 +37,9 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	entry bindingEntry, plan runPlan, stdout, stderr io.Writer,
 ) int {
 	app.store = store
+	if app.operationLaunch != nil && entry.identity != nil {
+		app.operationLaunch.identity = entry.identity.ID
+	}
 	var processSpawned, processReaped, launchStoreClosed bool
 	// A switch reports each refusal with what it did (native run_command.rs
 	// launch_failure); every other launch publishes the refusal unchanged.
@@ -44,7 +47,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		if plan.launchFailure != nil {
 			failure = plan.launchFailure(failure, processSpawned)
 		}
-		return publish(stdout, stderr, failure, false)
+		return app.refuseLaunch(stdout, stderr, failure)
 	}
 	if entry.binding == nil || entry.identity == nil {
 		return refuse(bindingUnverified())
@@ -503,7 +506,7 @@ observeLaunch:
 			_ = clistyle.WriteHint(stderr, outputTerminal(stderr), "to continue this pane's remembered session, use the current "+flavor.Binary+": "+flavor.Binary+" resume")
 		case err != nil:
 			_ = warn(stderr, "command exited, but its final state could not be stored; no command was retried.")
-		case replaced:
+		case replaced && !app.restarting(ctx, root, admitted.IdentityID):
 			_ = warn(stderr, "command exited, but its final state was not stored because this launch no longer owns the identity's binding; no command was retried.")
 		}
 		app.refreshRuntimePaneBadge(context.WithoutCancel(ctx), root, *admitted, true)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -182,6 +183,39 @@ func TestProbeLaunchCommandReadsCommAndArgvNatively(t *testing.T) {
 	if ok, err := observer.ProbeLaunchCommand(t.Context(), launch.Incarnation, func(string, string) bool { return true }); ok || err != nil {
 		t.Fatalf("denied probe = %v, %v", ok, err)
 	}
+}
+
+// A handoff starts the next agent with a prompt of many lines. Its line
+// breaks once made the arguments unreadable, so its hooks never committed.
+func TestProbeLaunchCommandReadsAPromptOfManyLines(t *testing.T) {
+	runner := paneTree(t)
+	runner.names[20] = "codex"
+	runner.argv[20] = []string{"codex", "--no-daemon", "--", "Continue.\nNotes: the app-server restarts\n"}
+	observer := Observer{Process: runner}
+	launch, err := observer.Observe(t.Context(), 20)
+	if err != nil || launch.State != Alive {
+		t.Fatalf("launch = %+v, %v", launch, err)
+	}
+	ok, err := observer.ProbeLaunchCommand(t.Context(), launch.Incarnation, func(command, args string) bool {
+		embedded, parsed := embeddedCodexHookCommand(command, args)
+		return embedded && parsed
+	})
+	if err != nil || !ok {
+		t.Fatalf("probe = %v, %v", ok, err)
+	}
+	if args, ok := (Observer{Process: psArgsRunner{"node /opt/codex.js -- one\ntwo\n"}}).LaunchField(t.Context(), 20, "args="); !ok ||
+		args != "node /opt/codex.js -- one\ntwo" {
+		t.Fatalf("args = %q, %v", args, ok)
+	}
+	if name, ok := (Observer{Process: psArgsRunner{"node\nother\n"}}).LaunchField(t.Context(), 20, "comm="); ok {
+		t.Fatalf("a name of two lines was read as %q", name)
+	}
+}
+
+type psArgsRunner struct{ stdout string }
+
+func (r psArgsRunner) Run(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+	return ports.Bounded{Stdout: []byte(r.stdout)}, nil
 }
 
 func TestIdentifyCallerRexShells(t *testing.T) {

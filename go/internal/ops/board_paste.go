@@ -62,14 +62,7 @@ func (a *boardApp) paste(text string) {
 		a.providerAnswerEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 	case a.newMember != nil && a.newMember.shown:
 		a.newMemberPaste(text)
-	case a.switchTool != nil && a.switchTool.shown:
-		c := a.switchTool
-		if c.stage == switchForm && c.focus < 2 && !hasControl(text, "") {
-			c.fields[c.focus].Insert(text, 1024)
-			if c.focus == 0 {
-				c.fields[1] = tui.NewEditor("")
-			}
-		}
+	case a.restartBatch != nil:
 	case a.recovery != nil && a.recovery.active:
 		a.recoveryEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 	case a.idleEditor != nil && a.idleEditor.shown:

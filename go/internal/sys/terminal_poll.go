@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -56,6 +57,28 @@ func PollTerminal(input, socket, wake syscall.Conn, immediate bool) (TerminalRea
 	}
 	ready := func(file unix.PollFd) bool { return file.Revents&(unix.POLLIN|unix.POLLHUP) != 0 }
 	return TerminalReady{Input: ready(poll[0]), Socket: ready(poll[1]), Wake: ready(poll[2])}, nil
+}
+
+// TerminalInputWithin reports whether input has something to read, or has
+// ended, before timeout passes.
+func TerminalInputWithin(input syscall.Conn, timeout time.Duration) (bool, error) {
+	raw, err := input.SyscallConn()
+	if err != nil {
+		return false, err
+	}
+	var ready bool
+	var result error
+	if err := raw.Control(func(fd uintptr) {
+		poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+		_, result = unix.Poll(poll, int(timeout.Milliseconds()))
+		ready = poll[0].Revents&(unix.POLLIN|unix.POLLHUP) != 0
+	}); err != nil {
+		return false, err
+	}
+	if errors.Is(result, unix.EINTR) {
+		return false, nil
+	}
+	return ready, result
 }
 
 func TerminalSignals() []os.Signal {
