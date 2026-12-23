@@ -3028,7 +3028,8 @@ describe('Colab real-binary acceptance selection', () => {
         // An independent reading of the specs: one that names the file is never left out.
         for (const [spec, files] of graph.specs) {
           const reads = [...files].some(
-            (file) => file.startsWith(`${app}/e2e/`) && file.endsWith('.ts') && read(file).includes(name)
+            (file) =>
+              file.startsWith(`${app}/e2e/`) && file.endsWith('.ts') && read(file).includes(name)
           );
           if (reads && specs) expect(specs, `${spec} reads ${name}`).toContain(spec);
         }
@@ -3076,7 +3077,8 @@ describe('Colab real-binary acceptance selection', () => {
         const file = `${app}/test/${name}`;
         const specs = colabSpecsForPath(file);
         const loadedBy = [...graph.specs].filter(([, files]) => files.has(file)).map(([n]) => n);
-        for (const spec of loadedBy) if (specs) expect(specs, `${spec} loads ${name}`).toContain(spec);
+        for (const spec of loadedBy)
+          if (specs) expect(specs, `${spec} loads ${name}`).toContain(spec);
         if (graph.acceptance.has(file) && loadedBy.length === 0)
           expect(specs, `acceptance loads ${name}`).toBeNull();
         if (specs?.length === 0) {
