@@ -93,6 +93,9 @@ type BindingRepo interface {
 	// CanClosePane checks the exact ended binding and outstanding launches in
 	// a read snapshot. Release the transaction before the verified host close.
 	CanClosePane(expected core.Binding, observedAtMs uint64) (bool, error)
+	// FindStartingLaunch answers the launcher of a start in this binding that
+	// has not recorded its agent yet.
+	FindStartingLaunch(bindingID core.BindingID, nowMs uint64) (*core.ProcessIncarnation, error)
 	ObserveLaunchActivity(LaunchActivityObservation) (bool, error)
 	ObserveClaudeLifecycle(ClaudeLifecycleObservation) (bool, error)
 	// RecoverRuntime commits a proved replacement only while the prior

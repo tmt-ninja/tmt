@@ -397,7 +397,7 @@ func TestLiveDamagedFileKeepsEveryPaneUnknown(t *testing.T) {
 	}
 	refused := l.publish(three, "55555555-5555-4555-8555-555555555555", "")
 	if refused == nil || refused.Code != driverprotocol.ErrorFailed || !strings.Contains(refused.Message, file) ||
-		!strings.Contains(refused.Message, "delete it, then resume the agents") {
+		!strings.Contains(refused.Message, "delete it, exit the agents in Rex, then resume them") {
 		t.Fatalf("publish over a damaged file: %v", refused)
 	}
 	if after, err := os.ReadFile(file); err != nil || !bytes.Equal(after, good[:len(good)/2]) {

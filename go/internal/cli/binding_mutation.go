@@ -1046,40 +1046,46 @@ func (b bindingCLI) reconcileTemporaryNameBinding(ctx context.Context, selection
 }
 
 func (b bindingCLI) probePriorBinding(ctx context.Context, root home.Root, old core.Binding) core.EndpointProbe {
+	probe, _ := b.probePriorBindingReason(ctx, root, old)
+	return probe
+}
+
+// probePriorBindingReason also returns why the pane's host refused to answer.
+func (b bindingCLI) probePriorBindingReason(ctx context.Context, root home.Root, old core.Binding) (core.EndpointProbe, error) {
 	if old.Server.Host == "tmux" {
-		return b.recordedProbe(ctx, old)
+		return b.recordedProbe(ctx, old), nil
 	}
 	if old.Server.PID == 0 || old.Server.PID > 1<<31-1 {
-		return core.EndpointProbe{}
+		return core.EndpointProbe{}, nil
 	}
 	recorded := runtime.Incarnation{PID: int(old.Server.PID), Start: old.Server.StartTime}
 	observed, err := b.process(ctx, recorded.PID)
 	if err != nil {
-		return core.EndpointProbe{}
+		return core.EndpointProbe{}, nil
 	}
 	switch observed.Match(recorded) {
 	case runtime.Gone:
-		return core.EndpointProbe{State: core.EndpointProbeDead}
+		return core.EndpointProbe{State: core.EndpointProbeDead}, nil
 	case runtime.Alive:
 		if old.Server.Host != "pty" {
 			probe, err := host.ProbeExternalBindingForRebind(ctx, root, process.Runner{}, old)
-			if err == nil {
-				return probe
+			if err != nil {
+				return core.EndpointProbe{}, err
 			}
-			return core.EndpointProbe{}
+			return probe, nil
 		}
 		pane, err := pty.ObservePane(ctx, root, old.PaneID)
 		if err != nil || pane.Socket != old.Server.Socket || pane.Supervisor.PID != old.Server.PID ||
 			pane.Supervisor.StartIdentity != old.Server.StartTime {
-			return core.EndpointProbe{}
+			return core.EndpointProbe{}, nil
 		}
 		current := core.PaneObservation{ID: pane.PaneID, PID: pane.ReportedPanePID, Marker: pane.Marker}
 		if pane.Running {
 			current.Incarnation = &pane.Pane.StartIdentity
 		}
-		return core.EndpointProbe{State: core.EndpointProbeLive, Server: old.Server, Panes: []core.PaneObservation{current}}
+		return core.EndpointProbe{State: core.EndpointProbeLive, Server: old.Server, Panes: []core.PaneObservation{current}}, nil
 	default:
-		return core.EndpointProbe{}
+		return core.EndpointProbe{}, nil
 	}
 }
 

@@ -93,6 +93,15 @@ func (r bindingRows) disconnectCodexClient(binding core.Binding, end ports.Launc
 	return changed, requiredMutation(changed, err, "Codex intent changed while disconnecting foreground")
 }
 
+func (r bindingRows) FindStartingLaunch(bindingID core.BindingID, nowMs uint64) (*core.ProcessIncarnation, error) {
+	var owner core.ProcessIncarnation
+	err := r.one(`SELECT owner_pid, owner_start FROM launch_observations
+		WHERE binding_id=? AND status IN ('intent','pending') AND expires_at_ms>?
+		ORDER BY created_at_ms DESC,owner_pid DESC,owner_start DESC LIMIT 1`, bindingID, nowMs).
+		Scan(&owner.PID, &owner.StartIdentity)
+	return optional(&owner, err)
+}
+
 func (r bindingRows) CanClosePane(expected core.Binding, observedAtMs uint64) (bool, error) {
 	if !safeTime(observedAtMs) || expected.Session.RuntimeState != "ended" {
 		return false, nil

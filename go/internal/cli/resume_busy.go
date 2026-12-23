@@ -20,11 +20,14 @@ import (
 const resumeAttempts = 3
 
 // startedElsewhere is the refusal of a resume whose member another command
-// starts right now: it holds a pane for it, or its launcher runs in one.
+// starts right now: it holds a pane for it, or its launcher runs in one. A
+// launcher in the member's own pane shows only in its launch, because the
+// binding still names the agent that ended there.
 func (b bindingCLI) startedElsewhere(ctx context.Context, selection identitySelection) *output.Failure {
 	var identity *core.Identity
 	var held *core.BindingReservation
 	var bound *core.Binding
+	var starting *core.ProcessIncarnation
 	if err := b.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
 		if identity, err = resolveResumeIdentity(tx, selection); err != nil {
@@ -33,7 +36,10 @@ func (b bindingCLI) startedElsewhere(ctx context.Context, selection identitySele
 		if held, err = tx.Bindings().FindReservationByIdentity(identity.ID); err != nil {
 			return err
 		}
-		bound, err = tx.Bindings().FindByIdentity(identity.ID)
+		if bound, err = tx.Bindings().FindByIdentity(identity.ID); err != nil || bound == nil {
+			return err
+		}
+		starting, err = tx.Bindings().FindStartingLaunch(bound.ID, b.now())
 		return err
 	}); err != nil {
 		return nil
@@ -45,12 +51,16 @@ func (b bindingCLI) startedElsewhere(ctx context.Context, selection identitySele
 	case bound != nil && bound.Session.Runtime == nil && bound.Session.LaunchOwner != nil &&
 		bound.Session.LaunchOwner.PID != uint64(os.Getpid()) && !b.processGone(ctx, *bound.Session.LaunchOwner):
 		target = *bound
+	case starting != nil && bound.Session.Runtime != nil && starting.PID != uint64(os.Getpid()) &&
+		!b.processGone(ctx, *starting) && b.processGone(ctx, *bound.Session.Runtime):
+		target = *bound
 	default:
 		return nil
 	}
-	return bindingFailure("RUNTIME_CONFLICT", fmt.Sprintf(
-		"Another command is starting %s in %s pane %s. This one launched nothing. Go to it with: %s focus %s",
-		identity.Name, target.Server.Host, target.PaneID, flavor.Binary, core.CommandWord(string(identity.Name))), 5)
+	failure := bindingFailure("RUNTIME_CONFLICT", fmt.Sprintf(
+		"Another command is starting %s in %s pane %s."+noAgentLaunched, identity.Name, target.Server.Host, target.PaneID), 5)
+	failure.Suggestion = "Go to it with: " + flavor.Binary + " focus " + core.CommandWord(string(identity.Name))
+	return failure
 }
 
 // slowStart names the tmux command that did not answer when a start is refused
