@@ -63,6 +63,11 @@ func TestExtensionContextProcessEnabledOnly(t *testing.T) {
 		reply(map[string]any{"summary": "Fixture: context line"})
 		caller, _ := w.paneCaller()
 		caller.env["PATH"] = dir + string(os.PathListSeparator) + caller.env["PATH"]
+		// Consent and content must not depend on how fast the runner starts a
+		// shell. Only the late reply below is about the shipped cap.
+		shipped := caller.executable
+		caller.executable = filepath.Join(t.TempDir(), w.binary)
+		buildContextCapFixture(t, w.ctx, caller.executable)
 		id := caller.jsonCommand("name", "Context Reader", "-s")["id"].(string)
 		context := func() map[string]any { return caller.jsonCommand("whoami", "--context") }
 		text := func() string {
@@ -116,8 +121,13 @@ func TestExtensionContextProcessEnabledOnly(t *testing.T) {
 		// Anything over the cap, malformed or late is omitted without breaking context.
 		for _, bad := range []any{map[string]any{"summary": strings.Repeat("x", 241)}, map[string]any{"summary": "ok", "extra": true}, "text"} {
 			reply(bad)
+			if err := os.Remove(input); err != nil {
+				t.Fatal(err)
+			}
 			noExtensions(context())
+			mustRead(t, input) // The extension was asked, so its answer was refused.
 		}
+		caller.executable = shipped
 		writeFixture(t, filepath.Join(dir, "ctxfix-slow"), "")
 		started := time.Now()
 		late := context()
