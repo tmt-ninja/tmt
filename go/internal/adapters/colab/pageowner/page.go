@@ -88,8 +88,10 @@ type kept struct {
 // at. Out closes when the connection ends. Name is the device's, to show.
 type Sub struct {
 	Device, Name, Writer string
+	Guest                string // the member, for a guest's tab
 	Out                  chan colabschema.AppliedChange
 	left                 bool
+	meta                 object // what a guest has of the page's metadata
 }
 
 // Joined is what a tab gets at one moment: what it missed, or the whole page
@@ -282,7 +284,7 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 	switch {
 	case !known:
 		return s, nil, ErrUnknown
-	case !p.page.Devices[w.from.Device]:
+	case w.from.Guest == "" && !p.page.Devices[w.from.Device]: // the store checks a guest
 		return s, nil, ErrDenied
 	case c.Number == last.Number && c.Number > 0:
 		if !bytes.Equal(hash, last.Hash) {
@@ -326,8 +328,15 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 	if err != nil {
 		return s, nil, err
 	}
+	who := pagestore.Who{Name: w.from.Name, Guest: w.from.Guest}
+	if who.Guest != "" {
+		theirs := func(id string) bool { return trash[id].Who.Guest == who.Guest }
+		if err = colabschema.GuestMay(s.PageState, blocks, result, theirs); err != nil {
+			return s, nil, err
+		}
+	}
 	w.out = colabschema.AppliedChange{Revision: s.revision + 1, Writer: name, Number: c.Number, Ops: result.Ops}
-	after, step, err := s.step(w.out, result, trash, blocks, maker{w.from.Device, pagestore.Who{Name: w.from.Name}}, w.at)
+	after, step, err := s.step(w.out, result, trash, blocks, maker{w.from.Device, who}, w.at)
 	if err != nil {
 		return s, nil, err
 	}
@@ -343,7 +352,7 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 	if err = colabschema.WithinPageLimits(count, size); err != nil {
 		return s, nil, err
 	}
-	step.Writer, step.From = name, pagestore.Writer{Device: w.from.Device, Number: c.Number, Revision: after.revision, Hash: hash}
+	step.Writer, step.Guest, step.From = name, who.Guest, pagestore.Writer{Device: w.from.Device, Number: c.Number, Revision: after.revision, Hash: hash}
 	after.writers = maps.Clone(s.writers)
 	after.writers[name] = step.From
 	return after, step, nil
@@ -479,12 +488,28 @@ func (p *Page) save(ctx context.Context, steps []*pagestore.Step, next state) er
 func (p *Page) tell(c colabschema.AppliedChange) {
 	c = c.Shown()
 	for s := range p.subs {
+		c := c
+		if s.Guest != "" {
+			c = p.guestChange(s, c)
+		}
 		select {
 		case s.Out <- c:
 		default: // too slow: it comes back and catches up
 			p.drop(s)
 		}
 	}
+}
+
+// guestChange is a change as this guest gets it: no source of a page from before
+// its blocks, and the metadata whenever theirs is another one. That is also when
+// a block begins to show a file that the page had already.
+func (p *Page) guestChange(s *Sub, c colabschema.AppliedChange) colabschema.AppliedChange {
+	c.Ops = slices.DeleteFunc(slices.Clone(c.Ops), func(op colabschema.AppliedOp) bool { return op.ID == metaPart || op.ID == htmlPart })
+	if meta := colabschema.GuestMeta(p.now.Meta, p.now.Blocks); !reflect.DeepEqual(meta, s.meta) {
+		s.meta = meta
+		c.Ops = append(c.Ops, colabschema.AppliedOp{ID: metaPart, Put: meta})
+	}
+	return c
 }
 
 func (p *Page) drop(s *Sub) {
@@ -507,12 +532,47 @@ func (p *Page) Watch(from uint64) (*Sub, Joined) {
 func (p *Page) Join(ctx context.Context, device, name, writer string, fresh bool, from, now uint64) (*Sub, Joined, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if !p.page.Devices[device] {
+		return nil, Joined{}, ErrDenied
+	}
+	return p.join(ctx, &Sub{Device: device, Name: name, Writer: writer}, fresh, from, now)
+}
+
+// JoinGuest opens a guest's connection. The store has admitted the device, and
+// checks it again with each change. A guest always gets the page as it is now:
+// what they missed could hold what was deleted before they came.
+func (p *Page) JoinGuest(ctx context.Context, member, device, name, writer string, fresh bool, now uint64) (*Sub, Joined, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s, j, err := p.join(ctx, &Sub{Device: device, Name: name, Writer: writer, Guest: member}, fresh, 0, now)
+	if err == nil {
+		page := *j.Page
+		s.meta = colabschema.GuestMeta(page.Meta, page.Blocks)
+		page.HTML, page.Meta = "", s.meta
+		j.Page = &page
+	}
+	return s, j, err
+}
+
+// EndGuest ends a guest's connections. Their grant is gone from the store.
+func (p *Page) EndGuest(member string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for s := range p.subs {
+		if member != "" && s.Guest == member {
+			p.drop(s)
+		}
+	}
+}
+
+func (p *Page) join(ctx context.Context, s *Sub, fresh bool, from, now uint64) (*Sub, Joined, error) {
+	writer, device := s.Writer, s.Device
 	last, known := p.now.writers[writer]
-	if !p.page.Devices[device] || known && last.Device != device {
+	if known && last.Device != device {
 		return nil, Joined{}, ErrDenied
 	}
 	if !known && fresh {
-		if err := p.store.Know(ctx, p.page, writer, device, now); err != nil {
+		if err := p.store.Know(ctx, p.page, writer, device, s.Guest, now); err != nil {
 			return nil, Joined{}, err
 		}
 		writers := maps.Clone(p.now.writers)
@@ -520,12 +580,12 @@ func (p *Page) Join(ctx context.Context, device, name, writer string, fresh bool
 		writers[writer] = last
 		p.now.writers = writers
 	}
-	for s := range p.subs {
-		if s.Writer == writer {
-			p.drop(s)
+	for former := range p.subs {
+		if former.Writer == writer {
+			p.drop(former)
 		}
 	}
-	s, j := p.enter(&Sub{Device: device, Name: name, Writer: writer}, from)
+	s, j := p.enter(s, from)
 	j.Last, j.Known = last.Number, known
 	return s, j, nil
 }

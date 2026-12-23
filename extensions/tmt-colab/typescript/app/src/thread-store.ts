@@ -22,6 +22,7 @@ import {
   type OwnState,
 } from './fold-protocol.js';
 import {
+  byGuest,
   anchorContext,
   discussionKey,
   nextSequence,
@@ -686,7 +687,10 @@ export function commentForAsk(threads: ThreadView[], context: CommentContext) {
     thread: thread.threadId,
     messageIds: [comment.messageId],
     quote: anchorContext(thread.anchor),
-    comment: messageText(comment, anchorContext(thread.anchor), true),
+    comment:
+      (byGuest(comment)
+        ? `A guest of the page, ${inert(comment.deviceName)}, wrote this comment, not the owner. The owner sends it to you:\n\n`
+        : '') + messageText(comment, anchorContext(thread.anchor), true),
     // A Work page's Chat turn names the page it was said on to the agent (#7314).
     ...(comment.fromPage ? { from: structuredClone(comment.fromPage) } : {}),
   };
@@ -815,7 +819,7 @@ export function conversationText(
           ask.reply !== undefined,
       );
       return [
-        `User (${comment.deviceName || comment.ref.writer}):\n${messageText(comment, anchor, false)}`,
+        `${byGuest(comment) ? 'Guest, not the owner' : 'User'} (${comment.deviceName || comment.ref.writer}):\n${messageText(comment, anchor, false)}`,
         ...replies.map((ask) => `Agent (${ask.agentName}):\n${ask.reply}`),
       ].join('\n\n');
     });

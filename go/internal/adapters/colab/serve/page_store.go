@@ -142,6 +142,10 @@ func (s *Server) startCopy(ctx context.Context, root string, c opening) error {
 	if err != nil {
 		return err
 	}
+	// Whoever restores the copy starts with nobody else on its pages.
+	if err = store.ForgetGuests(ctx); err != nil {
+		return errors.Join(err, store.Close())
+	}
 	var wrong error
 	report := func(err error) { wrong = errors.Join(wrong, err) }
 	s.owner.Pages = &page.Pages{Set: pageowner.NewSet(store, s.owner, unwritten, report), Writer: s.local}
@@ -269,7 +273,7 @@ func (s *Server) announceWritten(ctx context.Context) {
 			s.disconnect(p.Manifest().PageID)
 			continue
 		}
-		s.sendUpdates(ctx, p.Manifest(), updates, writer)
+		s.sendUpdates(ctx, p.Manifest(), updates, writer, false)
 	}
 }
 

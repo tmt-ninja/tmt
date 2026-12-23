@@ -195,6 +195,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			deny(w, 403)
 			return
 		}
+		if key, ok := device.GuestKey(); ok {
+			s.guestRequest(w, r, device, key)
+			return
+		}
 		if _, err := device.Key(); err != nil {
 			deny(w, 403)
 			return

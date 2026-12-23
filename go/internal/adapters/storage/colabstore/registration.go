@@ -58,6 +58,17 @@ func (c DeviceContext) validMember() bool {
 	return false
 }
 
+// GuestKey is the key of a person's browser that Remote admitted to the network,
+// and that is not the owner's.
+func (c DeviceContext) GuestKey() (key [32]byte, ok bool) {
+	if !c.validMember() || c.MemberKind != "person" || c.Owner {
+		return key, false
+	}
+	raw, ok := colabmodel.Binary(c.PublicKey, 32)
+	copy(key[:], raw)
+	return key, ok
+}
+
 // PageRole resolves an authenticated member's current grant on one page.
 // A missing grant has no role. No resolver is installed by the local serve.
 type PageRole func(ctx context.Context, memberID, pageID string) (string, error)
@@ -73,6 +84,7 @@ const (
 
 // AdmitMember checks page policy for an authenticated Remote principal. This
 // does not issue a device certificate, return keys, or authorize owner APIs.
+// Epoch 0 stands for the page's current one, for a guest, who has no page key.
 func (s *Store) AdmitMember(ctx context.Context, key *Keyring, c DeviceContext, page string, epoch uint64, op MemberOperation, lookup PageRole) error {
 	if lookup == nil || !c.validMember() || !colabmodel.ValidGeneratedID(page) || page == colabmodel.SpaceScopePage {
 		return ErrDenied
@@ -111,6 +123,9 @@ func (s *Store) AdmitMember(ctx context.Context, key *Keyring, c DeviceContext, 
 	if c.MemberID == a.Head.OwnerMember.ID || a.Policy.Deleted || a.RevokedDevice(c.ID) ||
 		op != MemberRead && !a.Policy.Writable() {
 		return ErrDenied
+	}
+	if epoch == 0 {
+		epoch = a.Policy.Epoch
 	}
 	if a.Policy.Epoch != epoch {
 		return ErrStaleEpoch
@@ -151,11 +166,28 @@ func deviceChain(ctx context.Context, tx *sql.Tx, id string) (*colabmodel.Certif
 }
 
 func (s *Store) LocalWriter(ctx context.Context, key *Keyring) (string, [32]byte, error) {
+	return s.derivedWriter(ctx, key, "")
+}
+
+// GuestWriter is the device that the hub signs a member's comments with. It
+// never speaks for the owner: see PageSnapshot.OwnerDevice.
+func (s *Store) GuestWriter(ctx context.Context, key *Keyring, member string) (string, [32]byte, error) {
+	if !colabmodel.ValidGeneratedID(member) {
+		return "", [32]byte{}, ErrInvalid
+	}
+	return s.derivedWriter(ctx, key, member)
+}
+
+func (s *Store) derivedWriter(ctx context.Context, key *Keyring, guest string) (string, [32]byte, error) {
 	var zero [32]byte
 	if key.closed {
 		return "", zero, ErrDenied
 	}
-	id, seed, enc, err := colabmodel.LocalWriter(key.seed, key.space)
+	derive := func() (string, [32]byte, [32]byte, error) { return colabmodel.LocalWriter(key.seed, key.space) }
+	if guest != "" {
+		derive = func() (string, [32]byte, [32]byte, error) { return colabmodel.GuestWriter(key.seed, key.space, guest) }
+	}
+	id, seed, enc, err := derive()
 	if err != nil {
 		return "", zero, err
 	}
@@ -168,7 +200,7 @@ func (s *Store) LocalWriter(ctx context.Context, key *Keyring) (string, [32]byte
 	defer tx.Rollback()
 	chain, err := deviceChain(ctx, tx, id)
 	if errors.Is(err, sql.ErrNoRows) {
-		if err = s.issueDevice(ctx, tx, key, id, sign, enc, colabmodel.MaxTimestamp); err != nil {
+		if err = s.issueDevice(ctx, tx, key, id, sign, enc, colabmodel.MaxTimestamp, guest); err != nil {
 			return "", zero, err
 		}
 	} else if err != nil {
@@ -304,7 +336,7 @@ func (s *Store) Register(ctx context.Context, key *Keyring, c DeviceContext, r R
 		return nil, ErrConflict
 	}
 	if renew {
-		if err = s.issueDevice(ctx, tx, key, c.ID, sign, enc, now+365*day); err != nil {
+		if err = s.issueDevice(ctx, tx, key, c.ID, sign, enc, now+365*day, ""); err != nil {
 			return nil, err
 		}
 	}

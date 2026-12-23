@@ -431,23 +431,33 @@ func (s *Server) announce(ctx context.Context, p *page.Publication) {
 		s.disconnect(m.PageID)
 		return
 	}
-	s.announceUpdates(ctx, m, updates, writer)
+	s.announceUpdates(ctx, m, updates, writer, false)
 }
 
 // announceUpdates includes the writer certificate needed by tabs that have
 // never seen this root's CLI device.
-func (s *Server) announceUpdates(ctx context.Context, m colabmodel.Manifest, updates []colabstore.Envelope, writer *colabmodel.CertificateChain) {
+func (s *Server) announceUpdates(ctx context.Context, m colabmodel.Manifest, updates []colabstore.Envelope, writer *colabmodel.CertificateChain, guest bool) {
 	s.announceWritten(ctx)
-	s.sendUpdates(ctx, m, updates, writer)
+	s.sendUpdates(ctx, m, updates, writer, guest)
 }
 
-func (s *Server) sendUpdates(ctx context.Context, m colabmodel.Manifest, updates []colabstore.Envelope, writer *colabmodel.CertificateChain) {
+// chainEntry is a writer's certificate as tabs get it. The certificate of a
+// guest's writer reads as the owner's, so the entry says whose words it signs.
+func chainEntry(id string, chain []byte, guest bool) object {
+	entry := object{"deviceId": id, "chain": encode(chain)}
+	if guest {
+		entry["guest"] = true
+	}
+	return entry
+}
+
+func (s *Server) sendUpdates(ctx context.Context, m colabmodel.Manifest, updates []colabstore.Envelope, writer *colabmodel.CertificateChain, guest bool) {
 	raw, err := writer.JSON()
 	if err != nil {
 		s.disconnect(m.PageID)
 		return
 	}
-	chains := []object{{"deviceId": m.StreamID, "chain": encode(raw)}}
+	chains := []object{chainEntry(m.StreamID, raw, guest)}
 	for _, e := range updates {
 		s.broadcast(ctx, scope{m.SpaceID, m.PageID, m.Epoch}, e, chains)
 	}

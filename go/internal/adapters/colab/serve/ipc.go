@@ -486,7 +486,7 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 		if named {
 			s.nameEdit(ctx, base, req.Agent)
 		}
-		s.announceUpdates(ctx, m, updates, base.Devices[s.local.ID])
+		s.announceUpdates(ctx, m, updates, base.Devices[s.local.ID], false)
 		s.combineOwnTail(ctx, m.PageID)
 	}
 	return object{"outcome": json.RawMessage(data), "revision": out.Revision}, nil

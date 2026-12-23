@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
@@ -100,6 +101,11 @@ func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementReq
 				return nil, colabstore.ErrInvalid
 			}
 			return s.applyDisplay(ctx, r.OperationID, r.Operation, r.Page, payload)
+		case "guest.read", "guest.invite", "guest.remove":
+			if r.ExpectedRevision != "" {
+				return nil, colabstore.ErrInvalid
+			}
+			return s.applyGuest(ctx, r.OperationID, r.Operation, r.Page, payload)
 		case "template.default":
 			if r.ExpectedRevision != "" || r.Page != colabmodel.SpaceScopePage {
 				return nil, colabstore.ErrInvalid
@@ -140,9 +146,11 @@ func (s *Server) manageFailed(w http.ResponseWriter, err error) {
 		status, code = 409, "STOPPED"
 	case errors.Is(err, errExpired):
 		status, code = 403, "EXPIRED"
+	case errors.Is(err, pagestore.ErrGuestTaken):
+		status, code = 409, "GUEST_TAKEN"
 	case errors.Is(err, errTemplateChanged):
 		status, code = 409, "TEMPLATE_CHANGED"
-	case errors.Is(err, colabstore.ErrDenied):
+	case errors.Is(err, colabstore.ErrDenied), errors.Is(err, pagestore.ErrDenied):
 		status, code = 403, "DENIED"
 	case errors.Is(err, colabstore.ErrConflict):
 		status, code = 409, "STALE_HEAD"

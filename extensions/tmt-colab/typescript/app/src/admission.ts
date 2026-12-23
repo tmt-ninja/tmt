@@ -141,6 +141,8 @@ export class Admission {
   root: CryptoKey | null = null;
   #roots = new Map<string, CryptoKey>();
   #authors = new Map<string, certificate.Certificate>();
+  /** Writers the hub keeps for a guest. Their chain reads as the owner's; their words are not. */
+  #guests = new Set<string>();
   #priorProofInvalid = false;
   constructor(
     readonly space: string,
@@ -254,6 +256,7 @@ export class Admission {
       return false;
     for (const [device, author] of previous.#authors)
       if (!this.#authors.has(device)) this.#authors.set(device, author);
+    for (const device of previous.#guests) this.#guests.add(device);
     return true;
   }
   async restore() {
@@ -378,9 +381,12 @@ export class Admission {
     requireValue(Array.isArray(values) && values.length <= 64 && this.head !== null);
     const verified: certificate.Certificate[] = [];
     for (const value of values) {
-      exactKeys(value, ['deviceId', 'chain']);
+      const guest = Object.hasOwn(value as object, 'guest');
+      exactKeys(value, ['deviceId', 'chain', ...(guest ? ['guest'] : [])]);
+      requireValue(!guest || value.guest === true);
       const chain = certificate.Chain.fromJson(binary(value.chain, 16 * 1024));
       requireValue(chain.certificate().deviceId === value.deviceId);
+      if (guest) this.#guests.add(value.deviceId as string);
       verified.push(await this.#admitChain(chain));
     }
     return verified;
@@ -563,6 +569,7 @@ export class Admission {
    * A bridge's own envelopes are admitted (`readAuthor`) but never have it, so a
    * status record can only come from such a device. */
   ownerDevice(device: string): boolean {
+    if (this.#guests.has(device)) return false;
     try {
       this.author(device, this.head!.revision.toString());
       return true;
@@ -658,7 +665,10 @@ export class Admission {
     }
     return bridge
       ? { key: bridge.signKey.slice(), ownerDevice: false }
-      : { key: c!.signingKey.slice(), ownerDevice: c!.issuerKind === 'member' };
+      : {
+          key: c!.signingKey.slice(),
+          ownerDevice: c!.issuerKind === 'member' && !this.#guests.has(c!.deviceId),
+        };
   }
   /** The pinned keys of an owner fold's signer and of the device whose stream it covers, once both
    * are owner-member devices and the fold is bound by what the owner signed (colab-v1, "Planned

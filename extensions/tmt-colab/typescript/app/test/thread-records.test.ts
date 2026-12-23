@@ -452,6 +452,45 @@ it('Ask gets exact verified comment context and rejects stale revisions or dupli
   expect(() => commentForAsk(read(), context)).toThrow();
 });
 
+it('a guest is named as one in what an agent gets and in the export, never as the user', async () => {
+  const { conversationText } = await import('../src/thread-store.js');
+  const { projectConversations, renderConversationsMarkdown } =
+    await import('../src/conversations.js');
+  const own: OwnState = {};
+  put(own, fixture.thread);
+  put(own, fixture.comment);
+  const [thread] = readThreads(
+    own,
+    fixture.scope,
+    () => new Uint8Array(32),
+    () => false,
+  );
+  const [comment] = thread.comments;
+  const name = JSON.stringify(comment.deviceName);
+  const asked = commentForAsk([thread], {
+    thread: thread.ref,
+    message: comment.ref,
+    threadRevision: '1',
+    messageRevision: '1',
+  });
+  expect(asked.comment).toBe(
+    `A guest of the page, ${name}, wrote this comment, not the owner. The owner sends it to you:\n\n${comment.body}`,
+  );
+  expect(conversationText([comment], fixture.scope.pageId, 'thread-id', 'Now', [])).toContain(
+    `Guest, not the owner (${comment.deviceName}):\n${comment.body}`,
+  );
+  const captured = await projectConversations({
+    ...fixture.scope,
+    title: 'Page',
+    membershipHead: { revision: '1', statementHash: 'h' },
+    own,
+    signingKey: () => new Uint8Array(32),
+    statusWriter: () => false,
+  });
+  expect(captured.threads[0]).toMatchObject({ guest: true, comments: [{ guest: true }] });
+  expect(renderConversationsMarkdown(captured).match(/\(guest, not the owner\)/g)).toHaveLength(2);
+});
+
 it('publisher timestamps refresh on every mutation without controlling revision selection', async () => {
   const clock = vi.spyOn(Date, 'now');
   try {

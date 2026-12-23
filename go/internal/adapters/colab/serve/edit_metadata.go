@@ -47,8 +47,8 @@ type metadataRequest struct {
 // ownerDevices are the writers whose own records speak for the owner.
 func ownerDevices(snap *colabstore.PageSnapshot) map[string]bool {
 	out := map[string]bool{}
-	for id, chain := range snap.Devices {
-		if cert, err := chain.Certificate(); err == nil && cert.IssuerKind == "member" && cert.IssuerID == snap.Authority.Head.OwnerMember.ID {
+	for id := range snap.Devices {
+		if snap.OwnerDevice(id) {
 			out[id] = true
 		}
 	}

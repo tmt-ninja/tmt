@@ -65,6 +65,27 @@ func LocalWriter(ownerSeed [32]byte, space string) (id string, sign, enc [32]byt
 	return
 }
 
+// GuestWriter derives the device that the hub signs a guest's comments with. Each
+// member has their own, apart from the CLI device's. The guest never gets it.
+func GuestWriter(ownerSeed [32]byte, space, member string) (id string, sign, enc [32]byte, err error) {
+	if !ValidGeneratedID(member) {
+		return "", sign, enc, ErrInvalid
+	}
+	if id, err = derivedID(ownerSeed, "tmt-colab-guest-device-id-v1:"+member, space); err != nil {
+		return
+	}
+	seed, err := deriveManagementSeed(ownerSeed, "tmt-colab-guest-encryption-seed-v1:"+member, space)
+	if err != nil {
+		return
+	}
+	defer clear(seed[:])
+	if enc, err = EncryptionPublicKey(seed); err != nil {
+		return
+	}
+	sign, err = deriveManagementSeed(ownerSeed, "tmt-colab-guest-signing-seed-v1:"+member, space)
+	return
+}
+
 // ManagementMember derives the owner-local principal from the keyring seed.
 func ManagementMember(ownerSeed [32]byte, space string) (OwnerMember, error) {
 	member, err := derivedID(ownerSeed, "tmt-colab-management-member-id-v1", space)
