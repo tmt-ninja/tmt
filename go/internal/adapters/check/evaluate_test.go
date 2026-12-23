@@ -1,6 +1,7 @@
 package check
 
 import (
+	"context"
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
@@ -54,16 +55,24 @@ func kinds() []kind {
 
 type bench struct {
 	Runner
+	folders   string
 	bin       string
 	evaluator Evaluator
 	request   Request
 }
 
+func folderIn(parent string) func(context.Context) (string, func(), error) {
+	return func(context.Context) (string, func(), error) {
+		dir, err := os.MkdirTemp(parent, "tmt-run-")
+		return dir, func() { os.RemoveAll(dir) }, err
+	}
+}
+
 // newBench installs a fake whose judging run is body. Its directory is $BENCH.
 func newBench(t *testing.T, k kind, body string) *bench {
 	t.Helper()
-	b := &bench{bin: t.TempDir(), evaluator: Evaluator{Name: k.name, BuiltIn: k.builtIn}}
-	b.Runner = Runner{Process: process.Runner{}, TempDir: t.TempDir(), Getenv: func(name string) string {
+	b := &bench{folders: t.TempDir(), bin: t.TempDir(), evaluator: Evaluator{Name: k.name, BuiltIn: k.builtIn}}
+	b.Runner = Runner{Process: process.Runner{}, Folder: folderIn(b.folders), Getenv: func(name string) string {
 		return map[string]string{"HOME": "/fixture/home", "LANG": "C", "TMUX": "leak", "TMT_IDENTITY": "leak", "ANTHROPIC_API_KEY": "leak",
 			"CLAUDE_CONFIG_DIR": "leak", "GEMINI_API_KEY": "leak", "OPENAI_API_KEY": "leak"}[name]
 	}}
@@ -89,7 +98,7 @@ func newBench(t *testing.T, k kind, body string) *bench {
 func (b *bench) run(t *testing.T) Outcome {
 	t.Helper()
 	out := b.Evaluate(t.Context(), b.evaluator, b.request)
-	if left, err := os.ReadDir(b.TempDir); err != nil || len(left) != 0 {
+	if left, err := os.ReadDir(b.folders); err != nil || len(left) != 0 {
 		t.Fatalf("private files were left: %v, %v", left, err)
 	}
 	return out
@@ -189,7 +198,7 @@ func TestChildrenGetOnlyTheAllowlist(t *testing.T) {
 		if !strings.Contains("\n"+env, "\nPATH="+path+"\n") {
 			t.Errorf("%s PATH: %s", k.name, env)
 		}
-		if dir := read(t, b.bin, "pwd"); !strings.Contains(dir, "tmt-evaluate-") {
+		if dir := read(t, b.bin, "pwd"); !strings.Contains(dir, "tmt-run-") {
 			t.Errorf("%s ran in %s", k.name, dir)
 		}
 	}
@@ -385,7 +394,7 @@ echo '{"status":"alert","summary":"One seat is idle.","items":[{"target":"seat-a
 			t.Fatal(err)
 		}
 	}
-	runner := Runner{Process: process.Runner{}, TempDir: t.TempDir(), Getenv: func(string) string { return "" }}
+	runner := Runner{Process: process.Runner{}, Folder: folderIn(t.TempDir()), Getenv: func(string) string { return "" }}
 	facts := "seat-a idle"
 	out := runner.Evaluate(t.Context(), Evaluator{Name: "local", Argv: []string{filepath.Join(bin, "judge-local")}},
 		Request{Instruction: "Report idle seats.", Facts: &facts, Path: bin + ":/usr/bin:/bin", Timeout: 20 * time.Second})

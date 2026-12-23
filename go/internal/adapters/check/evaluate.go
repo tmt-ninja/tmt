@@ -31,8 +31,8 @@ const (
 
 type Runner struct {
 	Process ports.Process
-	// TempDir holds the private working directory of each run.
-	TempDir string
+	// Folder makes the empty private working directory of one run; done removes it.
+	Folder func(context.Context) (path string, done func(), err error)
 	// Getenv reads the few inherited variables a child may see.
 	Getenv func(string) string
 }
@@ -94,7 +94,7 @@ func (r Runner) Ready(ctx context.Context, evaluator Evaluator, searchPath strin
 		return notReady(NotInstalled, core.CheckEvaluatorMissing, "Could not find "+evaluator.Name+" in PATH.")
 	}
 	ask := func(args []string) (ports.Bounded, error) {
-		return r.Process.Run(ctx, ports.ProcessSpec{Path: path, Args: args, Dir: r.TempDir, Env: r.environment(bin), MaxOut: 16 * 1024, Timeout: probeTimeout})
+		return r.Process.Run(ctx, ports.ProcessSpec{Path: path, Args: args, Dir: "/", Env: r.environment(bin), MaxOut: 16 * 1024, Timeout: probeTimeout})
 	}
 	at := func(state Readiness) Readiness { state.Path = path; return state }
 	run, err := ask([]string{"--version"})
@@ -193,11 +193,11 @@ func (r Runner) Evaluate(ctx context.Context, evaluator Evaluator, in Request) (
 	if ready.failure != nil {
 		return fail(ready.failure.Code, ready.failure.Message)
 	}
-	dir, err := os.MkdirTemp(r.TempDir, "tmt-evaluate-")
+	dir, done, err := r.Folder(ctx)
 	if err != nil {
-		return fail(core.CheckEvaluatorExit, "Could not make the evaluator's working directory.")
+		return fail(core.CheckEvaluatorExit, "The evaluator was not started: "+noFolder(err))
 	}
-	defer os.RemoveAll(dir)
+	defer done()
 	command, err := prepare(evaluator, in)
 	if errors.Is(err, errInputTooLong) {
 		return fail(core.CheckProbeOutput, fmt.Sprintf("The instruction and the probe's output need more than %d bytes as JSON. Control characters take six bytes each.", maxEvaluatorInput))

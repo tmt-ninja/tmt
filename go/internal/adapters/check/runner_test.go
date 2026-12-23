@@ -46,7 +46,7 @@ func newCheck(t *testing.T, probe, judge string) *checkBench {
 func (c *checkBench) run(t *testing.T) Outcome {
 	t.Helper()
 	out := c.Run(t.Context(), c.check)
-	if left, err := os.ReadDir(c.TempDir); err != nil || len(left) != 0 {
+	if left, err := os.ReadDir(c.folders); err != nil || len(left) != 0 {
 		t.Fatalf("private files were left: %v, %v", left, err)
 	}
 	return out

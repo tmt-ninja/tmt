@@ -210,6 +210,38 @@ func TestOnlyAPersonInATerminalApprovesACheck(t *testing.T) {
 	}
 }
 
+// Others can write in the shared temporary folder, so a run keeps nothing there.
+func TestARunWorksOnlyInItsPrivateFolder(t *testing.T) {
+	w := newCheckWorld(t)
+	look := `{ pwd; ls -ld .; find "` + w.tmp + `"; } >> "` + w.root + `/seen"` + "\n"
+	judge := w.install("judge", look+w.answers("", ""))
+	w.terminal(0, "judge\n", "evaluator", "add", "judge", "--", judge)
+	w.define([]string{"add"}, map[string]any{"probe": map[string]any{"lang": "sh", "code": look + "echo found; exit 10", "timeoutMs": 5000},
+		"evaluator": map[string]any{"name": "judge", "timeoutMs": 5000}})
+	w.terminal(0, "j1\n", "orch", "job", "approve", "j1")
+	w.terminal(0, "", "orch", "job", "budget", "--daily-runs", "1", "--daily-usd", "unlimited")
+	if ran := w.json(0, "orch", "job", "send", "j1", "--yes"); ran["result"].(map[string]any)["summary"] != "all busy" {
+		t.Fatalf("run = %v", ran)
+	}
+	body, err := os.ReadFile(filepath.Join(w.root, "seen"))
+	lines := strings.Split(strings.TrimSpace(string(body)), "\n")
+	if err != nil || len(lines) != 6 || lines[0] == lines[3] {
+		t.Fatalf("seen = %q, %v", lines, err)
+	}
+	state, err := filepath.EvalSymlinks(os.Getenv("XDG_STATE_HOME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []int{0, 3} {
+		if !strings.HasPrefix(lines[at], filepath.Join(state, "tmt/clock")+"/") || !strings.HasPrefix(lines[at+1], "drwx------") || lines[at+2] != w.tmp {
+			t.Errorf("a run saw %q", lines[at:at+3])
+		}
+		if _, err := os.Stat(lines[at]); !os.IsNotExist(err) {
+			t.Errorf("%s was left: %v", lines[at], err)
+		}
+	}
+}
+
 // The clock may stop while a check ends: its alert must still reach the owner.
 func TestAFinishedAlertSurvivesAStoppingClock(t *testing.T) {
 	w := newCheckWorld(t)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -85,11 +84,11 @@ func (r Runner) probe(ctx context.Context, in Check) (text string, settled *core
 	if answers {
 		limit = core.MaxCheckResultBytes
 	}
-	dir, err := os.MkdirTemp(r.TempDir, "tmt-check-")
+	dir, done, err := r.Folder(ctx)
 	if err != nil {
-		return fail(core.CheckProbeExit, "Could not make the probe's working directory.")
+		return fail(core.CheckProbeExit, "The probe was not started: "+noFolder(err))
 	}
-	defer os.RemoveAll(dir)
+	defer done()
 	shell := []string{"/bin/sh"}
 	if probe.Lang == "zsh" {
 		shell = []string{"/bin/zsh", "-f"}
@@ -147,6 +146,11 @@ func (r Runner) probe(ctx context.Context, in Check) (text string, settled *core
 		message += " " + core.CutText(detail, 300)
 	}
 	return fail(core.CheckProbeExit, message)
+}
+
+func noFolder(err error) string {
+	return "TMT could not make its private working folder (" + core.CutText(err.Error(), 300) +
+		"). Make that folder writable for you alone; the next run tries again."
 }
 
 func (r Runner) inherit(names ...string) []string {
