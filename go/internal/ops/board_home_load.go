@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"maps"
 	"slices"
 	"sort"
 )
@@ -131,6 +132,8 @@ func snapshotFromAcquired(squads []Squad, got *acquired, listed any) OpsWorkspac
 		if document != nil {
 			if id, ok := Str(Path(document, "squad", "lead", "id")); ok {
 				projected.Lead = &id
+				projected.LeadRepair, _ = Str(Path(document, "squad", "leadRights", "command"))
+				projected.LeadDoubt = leadDoubt(document.Get("squad"))
 			}
 			projected.IdleAlert = idleAlertSettingOf(document)
 			lead = Path(document, "squad", "lead")
@@ -179,6 +182,7 @@ func loadHome(core *Core, config *Config, squads []Squad, me *Me, listed any, li
 	}
 	got := homeSources(core, config, squads, me, idleSource)
 	got.digest(core)
+	leadRights(core, slices.Collect(maps.Values(got.documents)))
 	resumes := map[string]any{}
 	if listedErr != nil {
 		failure := listedErr.document()

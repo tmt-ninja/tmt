@@ -426,7 +426,9 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 // changed, so an unchanged read paints nothing.
 func (b *BoardSession) Apply(event BoardEvent) bool {
 	b.app.Apply(event)
-	return !event.unchanged
+	repaint := b.app.terminal.repaint
+	b.app.terminal.repaint = false
+	return !event.unchanged || repaint
 }
 
 func (b *BoardSession) Refresh() *time.Duration { return b.refresh }
@@ -491,10 +493,9 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 				a.unread.writer.legacy(*view.meID, view.home.workspace.ReadMarkers)
 			}
 			a.installInventory(view.references)
-			if selected := a.workspace.Selected; selected != nil && !view.home.workspace.Roster.contains(*selected) {
-				a.workspace.Selected = nil
-			}
+			a.keepSelection(&view.home.workspace.Roster)
 			a.saveLanding()
+			a.dropGoneEdits()
 			if a.workspace.Selected == nil {
 				rows := a.rows()
 				// The editor can commit before the first roster arrives.

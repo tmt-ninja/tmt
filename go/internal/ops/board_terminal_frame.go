@@ -3,6 +3,7 @@ package ops
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
@@ -195,19 +196,46 @@ func (a *boardApp) jumpToTerminal(row *Object) bool {
 }
 
 // openMemberFrame fills the board with identity's terminal.
-func (a *boardApp) openMemberFrame(identity string) { a.terminal.openFrame(identity) }
+func (a *boardApp) openMemberFrame(identity string) {
+	a.notice = nil
+	a.terminal.openFrame(identity)
+}
 
-func (a *boardApp) closeMemberFrame() { a.terminal.closeFrame() }
+func (a *boardApp) closeMemberFrame() {
+	kept := a.terminal.held != nil
+	name := a.terminalMemberName()
+	a.terminal.closeFrame()
+	if kept {
+		a.say("Not sent to " + name + ": its terminal was still connecting.")
+	}
+}
 
 func (a *boardApp) applyTerminalLocated(identity string, answer located) {
 	framed, _ := a.terminal.framedIdentity()
-	gone := answer.kind == locatedNoStream && framed == identity
-	a.terminal.located(identity, answer, a.nowMS)
-	if gone {
-		// The member's supervisor is gone: nothing is left to show.
-		a.terminal.closeFrame()
-		a.say("The member's terminal is gone; back on the board.")
+	if answer.kind == locatedNoStream && framed == identity {
+		row := a.identityRow(identity)
+		// A restart leaves the member without a terminal between its two agents.
+		starting, _ := a.frameRestarting(identity)
+		if answer.unknown || !starting && row != nil && Path(row, "pane", "location", "host") != builtInHost {
+			a.terminal.located(identity, answer, a.nowMS)
+			// Before the frame closes: it still has the typing that was not sent.
+			a.loseTyping("The member's terminal is gone.")
+			a.terminal.closeFrame()
+			return
+		}
+		// Its supervisor ended with the program, as an older tmt's does. The
+		// last screen stays, and a restart opens a new terminal.
+		term, _ := a.terminal.memberTerm(identity)
+		if term.ended == nil {
+			term.ended = ptr("its terminal closed")
+		}
+		address := streamAddress{}
+		if open := a.terminal.open; open != nil && open.identity == identity {
+			address = open.address
+		}
+		answer = located{kind: locatedStream, address: address, term: memberTerm{ended: term.ended, gone: true}}
 	}
+	a.terminal.located(identity, answer, a.nowMS)
 }
 
 // terminalSync opens, replaces or drops the one stream to match the frame.
@@ -226,42 +254,18 @@ func (a *boardApp) terminalSync() bool {
 	return changed
 }
 
-// frameDialog is the dialog the frame shows now, unless it was dismissed.
-func (a *boardApp) frameDialog() (frameDialog, bool) {
-	term, ok := a.framedTerm()
-	if !ok {
-		return 0, false
-	}
-	dialog := dialogPaused
-	switch {
-	case term.paused:
-	case term.ended != nil:
-		dialog = dialogEnded
-	default:
-		return 0, false
-	}
-	if a.terminal.dismissed != nil && *a.terminal.dismissed == dialog {
-		return 0, false
-	}
-	return dialog, true
+// pausedDialog: the framed member is paused and its dialog is not dismissed.
+func (a *boardApp) pausedDialog() bool {
+	return a.isFramed() && !a.terminal.dismissed && a.framedState().kind == framedPaused
 }
 
 type dialogChoice struct {
 	label string
 	hit   frameHit
-	key   rune
 }
 
-func dialogChoices(dialog frameDialog) []dialogChoice {
-	if dialog == dialogPaused {
-		return []dialogChoice{{"Resume", frameHit{kind: hitResume}, 0}, {"Back to board", frameHit{kind: hitBack}, 0}}
-	}
-	return []dialogChoice{
-		{"Resume the last session", frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchResume}, 0},
-		{"Start a new session", frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchNew}, 'n'},
-		{"Open a shell here", frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchShell}, 's'},
-		{"Back to board", frameHit{kind: hitBack}, 0},
-	}
+func pausedChoices() []dialogChoice {
+	return []dialogChoice{{"Resume", frameHit{kind: hitResume}}, {"Back to board", frameHit{kind: hitBack}}}
 }
 
 type frameMenuRowKind int
@@ -284,7 +288,8 @@ type frameMenuRow struct {
 
 func (a *boardApp) menuEntries(menu frameMenu) []frameMenuRow {
 	term, _ := a.framedTerm()
-	ended := term.ended != nil
+	state := a.framedState()
+	ended := state.kind == framedEnded
 	choice := func(label string, hit *frameHit) frameMenuRow { return frameMenuRow{label: label, hit: hit} }
 	when := func(on bool, hit frameHit) *frameHit {
 		if on {
@@ -314,10 +319,14 @@ func (a *boardApp) menuEntries(menu frameMenu) []frameMenuRow {
 		if term.paused {
 			resume = "Continue"
 		}
+		restart := "Restart, same conversation"
+		if term.shell {
+			restart = "Restart (exit the shell first)"
+		}
 		return []frameMenuRow{
-			choice("Resume the last session", when(ended, frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchResume})),
-			choice("Start a new session", when(ended, frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchNew})),
-			choice("Restart", when(ended, frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchNew})),
+			choice("Resume the last session", when(ended && state.member, frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchResume})),
+			choice("Start a new session", when(ended && state.member, frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchNew})),
+			choice(restart, when(state.member && state.kind == framedLive && !term.shell, frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchResume})),
 			choice(resume, when(term.paused, frameHit{kind: hitResume})),
 		}
 	}
@@ -344,11 +353,12 @@ func (a *boardApp) menuEntries(menu frameMenu) []frameMenuRow {
 	return append(rows, frameMenuRow{kind: frameMenuDivider}, choice("+ Add item", &frameHit{kind: hitAddItem}))
 }
 
-// frameAct is a click on the header, a menu row or a dialog choice; the
-// Core actions join with the input port's action lane.
-func (a *boardApp) frameAct(hit frameHit) {
-	if !a.isFramed() {
-		return
+// frameAct is a click on the header, a menu row or a dialog choice. It
+// reports whether the kind has an action; a test asks it for every kind.
+func (a *boardApp) frameAct(hit frameHit) bool {
+	identity, framed := a.terminal.framedIdentity()
+	if !framed {
+		return true
 	}
 	a.terminal.setMenu(nil)
 	switch hit.kind {
@@ -375,8 +385,74 @@ func (a *boardApp) frameAct(hit frameHit) {
 		a.closeMemberFrame()
 		a.workspaceAction("MemberNotes")
 	case hitDismiss:
-		a.terminal.dismiss(hit.dialog)
+		a.terminal.dismiss()
+	case hitResume:
+		a.terminal.setNotice(identity, nil)
+		a.frameCall("Resuming…", "terminal.resume", Obj("identityId", identity), terminalActWithin)
+	case hitRelaunch:
+		a.relaunchFramed(hit.relaunch)
+	case hitColab:
+		a.openFramedColab()
+	case hitMember:
+		if row := a.identityRow(hit.member); row != nil && a.jumpToTerminal(row) {
+			break
+		}
+		// A member on another host has no frame: its row is selected.
+		a.closeMemberFrame()
+		if target := a.memberLinkTarget(hit.member); target != nil {
+			a.showInAgents(*target)
+		} else {
+			a.say("Not opened: that member is no longer on the board.")
+		}
+	default:
+		return false
 	}
+	return true
+}
+
+// frameCall is one Core call for the framed program. The frame shows its
+// progress and why Core refused it.
+func (a *boardApp) frameCall(progress, operation string, input any, within time.Duration) {
+	t := &a.terminal
+	identity, _ := t.framedIdentity()
+	if t.acting == identity {
+		return
+	}
+	t.acting, t.dismissed, t.restart = identity, false, nil
+	a.submit(progress, func(core *Core) func(*boardApp) {
+		_, err := core.APIWithin(operation, input, within)
+		return func(a *boardApp) {
+			if a.notice = nil; a.terminal.acting == identity {
+				a.terminal.acting = ""
+			}
+			if err != nil {
+				a.terminal.restart = &frameRestart{identity: identity, failed: a.noticeNames(refusalText(err.Message))}
+			}
+			a.terminal.recheck(identity)
+		}
+	})
+}
+
+// openFramedColab opens Colab in the browser.
+func (a *boardApp) openFramedColab() {
+	opener := a.linkOpener()
+	a.submitAct("Opening Colab…", func(core *Core) (string, *SquadError) {
+		opened, err := core.JSON("colab", "open")
+		if err != nil {
+			return "", err
+		}
+		link, ok := Str(Path(opened, "link"))
+		if !ok {
+			link, ok = Str(Path(opened, "shortLink"))
+		}
+		if !ok {
+			return "", newError("SQUAD_CORE_INVALID", "Colab gave no link. Start it with: tmt colab serve")
+		}
+		if err := openLink(link, opener); err != nil {
+			return "", newError("SQUAD_LINK_FAILED", err.Error())
+		}
+		return "Opened Colab in the browser.", nil
+	})
 }
 
 // renderMemberFrame is the whole board: the header on row 0, the member's
@@ -390,6 +466,12 @@ func (a *boardApp) renderMemberFrame(buffer *tui.Buffer) {
 	}
 	look := a.look
 	framed, _ := t.framedIdentity()
+	if seen := t.seen[framed]; seen != nil {
+		// Core is asked again with a frame: a still screen needs one too.
+		if wait, ok := t.recheckIn(framed, seen, a.nowMS); ok {
+			a.clock.changesAt(a.nowMS + uint64(wait.Milliseconds()))
+		}
+	}
 	notice, hasNotice := t.inputNotice(framed)
 	if area.Height < 2 || area.Width < 20 {
 		a.paintTinyHeader(buffer, tui.NewRect(area.X, area.Y, area.Width, 1), notice, hasNotice)
@@ -399,10 +481,10 @@ func (a *boardApp) renderMemberFrame(buffer *tui.Buffer) {
 	screenArea := tui.NewRect(area.X, area.Y+1, area.Width, area.Height-1)
 	t.area = &screenArea
 	view := a.terminalView()
-	_, dialogShown := a.frameDialog()
+	state := a.framedState()
 	if view != nil && view.screen != nil {
 		screen := view.screen
-		live := view.condition.kind == conditionLive && !dialogShown
+		live := view.condition.kind == conditionLive && state.kind == framedLive
 		paintProgramCells(buffer, screenArea, screen, !live, look)
 		t.paintSelection(buffer, screenArea, screen, look.selection())
 		var caret *caretAt
@@ -414,7 +496,7 @@ func (a *boardApp) renderMemberFrame(buffer *tui.Buffer) {
 			paintProgramCursor(buffer, screenArea, screen)
 		}
 		paintScrolledMark(buffer, screenArea, screen.Scrolled, look)
-	} else {
+	} else if state.kind != framedEnded && state.kind != framedStarting {
 		text := "Looking for " + name + "'s terminal…"
 		if view != nil {
 			if view.condition.kind == conditionConnecting {
@@ -425,17 +507,38 @@ func (a *boardApp) renderMemberFrame(buffer *tui.Buffer) {
 		}
 		frameSay(buffer, screenArea, text, look)
 	}
-	if view != nil && view.condition.ended() {
-		frameSay(buffer, tui.NewRect(screenArea.X, screenArea.Bottom()-1, screenArea.Width, 1), streamOver(view.condition)+" ⏎ tries again.", look)
+	over := view != nil && view.condition.ended()
+	if !a.noProgram() && state.kind != framedPaused {
+		t.endShown, t.lifted = false, false
 	}
-	if hasNotice {
-		row := tui.NewRect(screenArea.X, screenArea.Bottom()-1, screenArea.Width, 1)
-		buffer.Clear(row)
-		frameSay(buffer, row, notice, look)
+	switch {
+	case a.noProgram():
+		a.paintEnded(buffer, screenArea, state, name)
+		over, hasNotice = false, false
+	case a.pausedDialog():
+		over, hasNotice = false, false // the dialog says it
+	case over && hasNotice:
+		notice += " " + streamOver(view.condition) + " ⏎ tries again."
+	case over:
+		notice = streamOver(view.condition) + " ⏎ tries again."
+	case !hasNotice && state.failed != "":
+		notice, hasNotice = clistyle.MarkFailed.Symbol()+" "+state.failed, true
+	}
+	if !over && !hasNotice && a.notice != nil && a.notice.text != "" {
+		// What a header or menu choice does, until the next key.
+		notice, hasNotice = a.notice.text, true
+	}
+	if over || hasNotice {
+		lines := reasonRows(notice, int(screenArea.Width)-1, int(screenArea.Height))
+		for index, line := range lines {
+			row := tui.NewRect(screenArea.X, screenArea.Bottom()-uint16(len(lines)-index), screenArea.Width, 1)
+			buffer.Clear(row)
+			frameSay(buffer, row, line, look)
+		}
 	}
 	a.paintFrameHeader(buffer, tui.NewRect(area.X, area.Y, area.Width, 1), name)
-	if dialog, ok := a.frameDialog(); ok {
-		a.paintFrameDialog(buffer, screenArea, dialog, name)
+	if a.pausedDialog() {
+		a.paintPausedDialog(buffer, screenArea, name)
 	} else if t.menu != nil {
 		a.paintFrameMenu(buffer, screenArea, *t.menu, name)
 	}
@@ -528,7 +631,14 @@ func (a *boardApp) paintFrameHeader(buffer *tui.Buffer, row tui.Rect, name strin
 	}
 	term, _ := a.framedTerm()
 	view := a.terminalView()
-	ended := term.ended != nil || view != nil && view.condition.kind == conditionExited
+	frame := a.framedState()
+	ended := frame.kind == framedEnded || frame.kind == framedStarting
+	operation, waits := tui.Line{}, false
+	if identity, ok := a.terminal.framedIdentity(); ok {
+		if o := a.operationOf(identity); o != nil && o.state != "done" && o.state != "failed" {
+			operation, waits = a.operationState(o, 24)
+		}
+	}
 	connecting := uint32(0)
 	switch {
 	case view == nil:
@@ -552,12 +662,18 @@ func (a *boardApp) paintFrameHeader(buffer *tui.Buffer, row tui.Rect, name strin
 	switch {
 	case term.paused:
 		pieces = append(pieces, framePiece{"■ paused ", mark, nil}, framePiece{" Resume ", button, hit(frameHit{kind: hitResume})})
+	case frame.kind == framedStarting:
+		pieces = append(pieces, framePiece{"◌ starting…", mark, nil})
+	case ended && !frame.member:
+		pieces = append(pieces, framePiece{"○ ended", mark, nil})
 	case ended:
-		pieces = append(pieces, framePiece{"○ not connected · ", mark, nil},
+		pieces = append(pieces, framePiece{"○ ended · ", mark, nil},
 			framePiece{" Resume ", button, hit(frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchResume})},
 			framePiece{"  ", plain, nil}, framePiece{" New ", button, hit(frameHit{kind: hitRelaunch, relaunch: ptyprotocol.RelaunchNew})})
 	case term.shell:
 		pieces = append(pieces, framePiece{"○ shell", mark, nil})
+	case waits && connecting == 0:
+		pieces = append(pieces, framePiece{lineText(operation), operation.Style.Patch(bar), nil})
 	case connecting > 1:
 		pieces = append(pieces, framePiece{"◌ reconnecting…", mark, nil})
 	case connecting == 1:
@@ -672,27 +788,42 @@ func boxRow(left, right string, width int, style tui.Style) tui.Line {
 	return tui.StyledLine(left+strings.Repeat(" ", gap)+right, style)
 }
 
-func (a *boardApp) paintFrameDialog(buffer *tui.Buffer, screen tui.Rect, dialog frameDialog, name string) {
+// refusalText is Core's reason on one line, which can end with what a program
+// said, in its colours.
+func refusalText(reason string) string { return singleLine(stripANSI(reason)) }
+
+// reasonRows wraps a reason onto as many rows as it needs. Its end says what
+// went wrong, so that is what stays when room is short.
+func reasonRows(reason string, width, room int) []string {
+	if reason == "" || width < 1 {
+		return nil
+	}
+	var rows []string
+	for _, line := range wrapStyled(tui.RawLine(reason), width) {
+		rows = append(rows, lineText(line))
+	}
+	if room = max(room, 1); len(rows) > room {
+		rows = rows[len(rows)-room:]
+		rows[0] = "…" + rows[0]
+	}
+	return rows
+}
+
+func (a *boardApp) paintPausedDialog(buffer *tui.Buffer, screen tui.Rect, name string) {
 	look := a.look
 	title, text := "Member paused", name+" got Ctrl-Z and is paused. Resume lets it run again."
-	if dialog == dialogEnded {
-		how := "for example Ctrl-C"
-		if term, ok := a.framedTerm(); ok && term.ended != nil {
-			how = *term.ended
-		}
-		title, text = "Agent ended", name+"'s agent ended ("+how+"). How do you want to go on?"
+	if _, refused := a.terminal.inputNotice(*a.terminal.framed); refused {
+		text = cardGlyph{a.asciiGlyphs}.pick("◆", "*") + " Not sent: " + name + " is paused. Resume lets it run again."
 	}
-	choices := dialogChoices(dialog)
-	var notice *string
-	if a.notice != nil && a.notice.text != "" {
-		notice = &a.notice.text
+	a.terminal.showEnd()
+	choices := pausedChoices()
+	_, reason := a.frameRestarting(*a.terminal.framed)
+	if reason == "" && a.notice != nil {
+		reason = a.notice.text
 	}
 	width := min(uint16(64), satSub16(screen.Width, 2))
-	extra := uint16(0)
-	if notice != nil {
-		extra = 1
-	}
-	height := min(uint16(len(choices))+6+extra, screen.Height)
+	notice := reasonRows(reason, int(satSub16(width, 4)), int(screen.Height)-len(choices)-6)
+	height := min(uint16(len(choices)+6+len(notice)), screen.Height)
 	if width < 24 || height < 6 {
 		return
 	}
@@ -711,15 +842,16 @@ func (a *boardApp) paintFrameDialog(buffer *tui.Buffer, screen tui.Rect, dialog 
 		switch {
 		case choice.hit.kind == hitBack:
 			cap = a.memberBackLabel()
-		case choice.key != 0:
-			cap = string(choice.key)
 		case index == 0:
 			cap = "⏎"
 		}
 		body = append(body, boxRow(mark+" "+choice.label, cap+" ", inner, style))
 	}
 	if notice != nil {
-		body = append(body, tui.Line{}, boxRow(*notice, "", inner, muted))
+		body = append(body, tui.Line{})
+	}
+	for _, line := range notice {
+		body = append(body, boxRow(line, "", inner, muted))
 	}
 	rows := int(height - 2)
 	for len(body) < rows-1 {
@@ -732,7 +864,7 @@ func (a *boardApp) paintFrameDialog(buffer *tui.Buffer, screen tui.Rect, dialog 
 			a.terminal.addHit(tui.NewRect(inside.X, y, inside.Width, 1), choice.hit)
 		}
 	}
-	a.terminal.addHit(tui.NewRect(area.Right()-3, area.Y, 3, 1), frameHit{kind: hitDismiss, dialog: dialog})
+	a.terminal.addHit(tui.NewRect(area.Right()-3, area.Y, 3, 1), frameHit{kind: hitDismiss})
 }
 
 func (a *boardApp) paintFrameMenu(buffer *tui.Buffer, screen tui.Rect, menu frameMenu, name string) {

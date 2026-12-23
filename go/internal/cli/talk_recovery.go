@@ -172,10 +172,10 @@ func (app application) resolveTalkRecipient(ctx context.Context, root home.Root,
 	}
 	// Native reconciles every snapshot it got (binding/observation.rs
 	// current_presence: reconcile_observed, then only an Active row is a
-	// presence): a pane that is gone, or there without this binding's
-	// marker, detaches the binding (retires a temporary identity on a lost
-	// pane) and is refused below from the committed row. Only a read that
-	// did not answer reconciles nothing.
+	// presence): a pane that is gone detaches the binding, or retires a
+	// temporary identity, and is refused below from the committed row. A pane
+	// without this binding's marker is refused and keeps the binding (#8844).
+	// A read that did not answer reconciles nothing.
 	if probe.State != core.EndpointProbeLive {
 		return binding, nil
 	}
@@ -194,11 +194,22 @@ func (app application) resolveTalkRecipient(ctx context.Context, root home.Root,
 		return nil, identityMissing(target)
 	}
 	failure := inactiveCheckTarget(target)
+	if reconciled.state == core.BindingMarkerMismatch && reconciled.entry.binding != nil {
+		// The pane may belong to somebody else now: nothing is typed into it.
+		return nil, contestedTalk(*reconciled.entry.identity, *reconciled.entry.binding)
+	}
 	if reconciled.entry.identity.Lifetime == core.LifetimeSaved {
 		failure.Suggestion = "A saved identity without an active pane receives plain `" + flavor.Binary +
 			" talk <identity> <message>` through its inbox; run the command again."
 	}
 	return nil, failure
+}
+
+func contestedTalk(identity core.Identity, binding core.Binding) *output.Failure {
+	failure := bindingFailure("RECONCILIATION_FAILED", fmt.Sprintf(
+		"Pane %s no longer carries the mark of %s and may belong to somebody else. Nothing was sent.", binding.PaneID, identity.Name), 1)
+	failure.Suggestion = contestedNextStep(identity, binding)
+	return failure
 }
 
 // talkRecipientObservation is resolution's own read of the recipient's

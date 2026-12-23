@@ -328,7 +328,6 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 		"sub missing orch job":        {"orch", "job"},
 		"sub bogus orch job":          {"orch", "job", "bogus"},
 		"sub typo orch job":           {"orch", "job", "adx"},
-		"sub missing orch leads":      {"orch", "leads"},
 		"sub bogus orch leads":        {"orch", "leads", "bogus"},
 		"sub typo orch leads":         {"orch", "leads", "sex"},
 		"sub missing orch plan":       {"orch", "plan"},

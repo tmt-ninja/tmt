@@ -146,6 +146,18 @@ func sanitize(text string) string { return ptyprotocol.SanitizeOutput([]byte(tex
 
 var singleLineReplacer = strings.NewReplacer("\n", " ", "\u2028", " ", "\u2029", " ")
 
+var pastedBreaks = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ", "\u2028", " ", "\u2029", " ")
+
+// pastedLine is pasted text for a one-line field: a copied name often ends in a
+// line break, which goes; breaks and tabs inside become one space each.
+func pastedLine(text string) string {
+	const breaks = "\t\r\n\u2028\u2029"
+	if end := strings.TrimRight(text, " "+breaks); strings.ContainsAny(text[len(end):], breaks) {
+		text = end
+	}
+	return sanitize(pastedBreaks.Replace(text))
+}
+
 // singleLine sanitizes a label onto one display row.
 func singleLine(text string) string {
 	// Plain printable ASCII is already a safe single line. Roster names

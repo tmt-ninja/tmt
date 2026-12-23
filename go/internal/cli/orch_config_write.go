@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -25,7 +26,7 @@ func registerConfigWriteGrammar(orch *commandSpec) {
 	focus.operands = []operandSpec{required("member-name"), required("focus-duration")}
 	focus.options = []string{"yes"}
 	leads := orch.child("leads")
-	leads.summary = "Set who counts as a lead for sending rules and talk limits"
+	leads.summary = "Show who counts as a lead for sending rules and talk limits"
 	set := leads.child("set")
 	set.summary = "Preview replacing the leads list and save only with consent"
 	set.operands = []operandSpec{optional("member-name")}
@@ -81,6 +82,7 @@ func orchFocusDuration(text string) (ms uint64, off, ok bool) {
 type configWriteReport struct {
 	preview orchestration.ConfigPreview
 	result  *orchestration.ConfigResult
+	leads   bool
 }
 
 func (r configWriteReport) JSON() any {
@@ -90,7 +92,16 @@ func (r configWriteReport) JSON() any {
 	return r.preview
 }
 func (r configWriteReport) HumanStream() output.Stream { return output.Stdout }
-func (r configWriteReport) ExitStatus() int            { return 0 }
+
+// ExitStatus fails a leads change that nobody approved: a script must not read
+// "not saved" as done.
+func (r configWriteReport) ExitStatus() int {
+	if r.leads && r.result == nil {
+		return 1
+	}
+	return 0
+}
+
 func (r configWriteReport) Human(w io.Writer) error {
 	if r.result == nil {
 		return nil
@@ -116,6 +127,7 @@ func (app application) runOrchConfigWrite(ctx context.Context, root home.Root, i
 	}
 	report := withOrchStore(ctx, root, func(store orchStore, now uint64) output.Report {
 		var mutation orchestration.ConfigMutation
+		leads, warning := inv.path[1] == "leads", ""
 		if inv.path[1] == "plan" {
 			var failure *output.Failure
 			mutation, failure = orchPlanMutation(inv)
@@ -137,7 +149,7 @@ func (app application) runOrchConfigWrite(ctx context.Context, root home.Root, i
 			}
 		} else {
 			app.store = store
-			actor, _, failure := app.talkOriginator(ctx, nil, false)
+			actor, failure := app.orchActor(ctx, root, store)
 			if failure != nil {
 				return failure
 			}
@@ -149,11 +161,21 @@ func (app application) runOrchConfigWrite(ctx context.Context, root home.Root, i
 				}
 				ids = append(ids, id)
 			}
-			mutation = orchestration.LeadsSet{Kind: "leads.set", IdentityIDs: ids, ActorID: actor.IdentityID}
+			mutation = orchestration.LeadsSet{Kind: "leads.set", IdentityIDs: ids, ActorID: actor}
+			loses, failure := squadsLosingLead(ctx, store, ids, now)
+			if failure != nil {
+				return failure
+			}
+			warning = loses
 		}
 		preview, problem := orchestration.PreviewConfig(ctx, store, mutation, now)
 		if problem != nil {
 			return orchInputFailure(problem)
+		}
+		if warning != "" {
+			if err := warn(stderr, warning); err != nil {
+				return bindingFailure("OUTPUT_ERROR", "Could not print orchestration preview.", 1)
+			}
 		}
 		approved := inv.has("yes")
 		if !inv.json {
@@ -171,7 +193,13 @@ func (app application) runOrchConfigWrite(ctx context.Context, root home.Root, i
 				}
 			}
 		}
-		result := configWriteReport{preview: preview}
+		if leads && !approved {
+			command := clistyle.ShellLine(append(append([]string{flavor.Binary, "orch", "leads", "set"}, inv.operands...), "--yes"))
+			if _, err := io.WriteString(stderr, "Not changed yet. To do it: "+command+"\n"); err != nil {
+				return bindingFailure("OUTPUT_ERROR", "Could not print orchestration preview.", 1)
+			}
+		}
+		result := configWriteReport{preview: preview, leads: leads}
 		if approved {
 			applied, problem := orchestration.ApplyConfig(ctx, store, mutation, preview.Approval(),
 				func() uint64 { return uint64(time.Now().UnixMilli()) })

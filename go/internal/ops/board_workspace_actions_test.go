@@ -112,6 +112,8 @@ func TestTerminalRename(t *testing.T) {
 	core, _ := recordingTMT(t, `{"terminalId":"`+id+`","socket":"/tmp/t3.sock","busy":false,"createdMs":3,"shell":"zsh"}`)
 	a.key(plainKey(tui.CharKey('t')))
 	runJobs(t, a, core)
+	// The new terminal has the keys; the back key returns them to the list.
+	a.key(tui.NewKeyEvent(tui.CharKey('g'), tui.KeyModControl))
 	for _, value := range []string{`"Build"`, "null"} {
 		a.key(plainKey(tui.CharKey('e')))
 		if a.namePrompt == nil {

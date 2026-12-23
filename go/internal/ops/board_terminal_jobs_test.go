@@ -75,7 +75,8 @@ esac`)
 	for _, code := range []tui.KeyCode{tui.CharKey('h'), tui.CharKey('i'), {Kind: tui.KeyEnter}} {
 		b.Input(tui.KeyInputEvent(code, tui.KeyModNone))
 	}
-	for _, ch := range []byte("hi\r") {
+	// x was typed before the first screen: it comes first, once.
+	for _, ch := range []byte("xhi\r") {
 		if m := next(); m.Tag != ptyprotocol.ClientInput || string(m.Data) != string(ch) {
 			t.Fatalf("unexpected input %+v", m)
 		}
@@ -106,7 +107,7 @@ func TestTOpensATerminalThroughTheLaneAndSelectsIt(t *testing.T) {
 	opened := `{"terminalId":"term_` + strings.Repeat("03", 16) + `","socket":"/tmp/t3.sock","busy":false,"createdMs":3,"shell":"zsh"}`
 	core, requests := recordingTMT(t, opened)
 	app.key(plainKey(tui.CharKey('t')))
-	if progress := runJobs(t, app, core); len(progress) != 1 || progress[0] != "Opening a terminal…" {
+	if progress := runJobs(t, app, core); len(progress) != 1 || progress[0] != "Opening a terminal; it takes your typing…" {
 		t.Fatalf("jobs = %q", progress)
 	}
 	raw, _ := os.ReadFile(requests)
@@ -147,7 +148,7 @@ func TestATerminalLimitIsSaidPlainly(t *testing.T) {
 	core := fakeTMT(t, `cat >/dev/null; printf '%s\n' '{"error":{"code":"TERMINAL_LIMIT","message":"limit"}}'; exit 1`)
 	app.key(plainKey(tui.CharKey('t')))
 	runJobs(t, app, core)
-	if app.notice == nil || app.notice.text != "This member already has 8 terminals." {
+	if app.notice == nil || app.notice.text != "No terminal opened: This member already has 8 terminals. Esc goes back to the list." {
 		t.Fatalf("notice = %+v", app.notice)
 	}
 }

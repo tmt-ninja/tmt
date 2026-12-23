@@ -1,0 +1,115 @@
+{
+  "id": "QA-101",
+  "title": "Restore brings back every member",
+  "area": "restore",
+  "severity": "high",
+  "origin": [
+    8844,
+    8732,
+    8875
+  ],
+  "start": [
+    "21 members in one team: tmux and built-in host, Claude and Codex.",
+    "Half of them were started by an older release, some by resume, some never had a turn.",
+    "Some were renamed while they ran, with `tmt mv` and as the board does it.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "End the team in one of the ways below.",
+    "Open a terminal, start tmux and type `tmt workspace restore` once."
+  ],
+  "expect": [
+    "Every member runs again: the same identity, the same provider conversation, on the same host, once.",
+    "In tmux, the agent runs inside the pane that its member is bound to.",
+    "0 members lost in every run. A lost member that restore names is still lost."
+  ],
+  "symptom": [
+    "After a restore, members are missing or their panes hold an empty shell. Nothing says so."
+  ],
+  "control": "Every member runs and has a remembered conversation before the team is ended.",
+  "proof": {
+    "fails_on": [
+      "6b4e544c32"
+    ],
+    "passes_on": [],
+    "by": "core-rex, 3 runs of each situation on #8844; main 3241ed7d47 with #8857, #8860, #8866 and #8879 passes `ending` 20 of 20; the other situations wait"
+  },
+  "needs": {
+    "platform": [
+      "macos"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake",
+    "old": "a release from before 2026-12-16; the proof used alpha.823"
+  },
+  "limit_seconds": 600,
+  "run": "restore.py",
+  "variants": [
+    {
+      "name": "kill",
+      "runs": 20,
+      "what": "the tmux server is killed"
+    },
+    {
+      "name": "ending",
+      "runs": 20,
+      "what": "the same, and the old agents end only after restore has reached them"
+    },
+    {
+      "name": "reboot",
+      "runs": 20,
+      "what": "everything ends, as in a reboot"
+    },
+    {
+      "name": "twice",
+      "runs": 20,
+      "what": "a reboot, restore typed twice, then lost and restored again"
+    },
+    {
+      "name": "upgrade",
+      "runs": 20,
+      "what": "a team of the old release, upgraded while it runs, then a reboot"
+    },
+    {
+      "name": "upgradesoon",
+      "runs": 20,
+      "what": "the same, but the team ends before the new version saved anything"
+    },
+    {
+      "name": "coldupgrade",
+      "runs": 20,
+      "what": "a reboot, then the upgrade before any other command"
+    },
+    {
+      "name": "reuse",
+      "runs": 20,
+      "what": "a new member first takes the pane ID of an old one"
+    },
+    {
+      "name": "stores",
+      "runs": 3,
+      "what": "another TMT data folder is used in a member's pane"
+    },
+    {
+      "name": "nested",
+      "runs": 3,
+      "what": "resume in a terminal that was started from a tmux pane"
+    },
+    {
+      "name": "nestedrun",
+      "runs": 3,
+      "what": "run in such a terminal"
+    },
+    {
+      "name": "nestedname",
+      "runs": 3,
+      "what": "name in such a terminal"
+    }
+  ],
+  "automated_by": "go/internal/adapters/workspace/restore_scale_e2e_test.go covers tmux members of one version"
+}

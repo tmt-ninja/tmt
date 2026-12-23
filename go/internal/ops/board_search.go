@@ -3,7 +3,6 @@ package ops
 import (
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -35,13 +34,7 @@ func (a *boardApp) searchKey(key tui.KeyEvent) {
 }
 
 func (a *boardApp) searchPaste(text string) {
-	text = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, sanitize(text))
-	if !a.searchEditor.Insert(text, searchMaxBytes) {
+	if !pasteField(&a.searchEditor, text) {
 		a.say("Search exceeds 4,096 bytes; query unchanged.")
 		return
 	}

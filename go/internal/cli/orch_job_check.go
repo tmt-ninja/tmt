@@ -22,7 +22,7 @@ type checkRuns struct {
 
 func (app application) checkRuns(root home.Root, store *storage.Storage) checkRuns {
 	return checkRuns{app: app, root: root, store: store, service: storage.NewRequestService(store, wallClock{}),
-		runner: evaluatorRunner()}
+		runner: evaluatorRunner(root)}
 }
 
 func (c checkRuns) LastSlot(ctx context.Context, jobID string, revision uint64) (*int64, error) {

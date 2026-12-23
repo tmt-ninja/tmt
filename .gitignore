@@ -13,6 +13,7 @@ target/workshop-art/
 target/workshop-concepts/
 # Bytecode from running go.yml's Python helpers locally.
 go/scripts/__pycache__/
+scripts/qa/support/__pycache__/
 
 # Owner-local Firebase settings and secrets; commit templates, never credentials.
 .firebaserc

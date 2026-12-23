@@ -17,9 +17,9 @@ The resolved home selects the private socket directory. The tmux host makes one 
 native ancestry is cached across panes without a per-pane subprocess fallback.
 Unknown ancestry omits an optional command annotation. One read-only joined
 storage projection supplies current unretired bindings and preferences without
-initialization, migration, reconciliation or housekeeping. Marker, binding,
-server, pane PID and recorded native pane incarnation must agree before an
-identity is annotated. Mismatch never retires or repairs durable state. External
+initialization, migration, reconciliation or housekeeping. Binding,
+server, pane PID and recorded native pane incarnation must agree before an identity is annotated.
+One whose marker is missing or from another TMT store is annotated as `unverified`. Mismatch never retires or repairs durable state. External
 hosts without a capture port skip.
 
 The built-in host has its own store ([contract](../../../../contracts/workspace-v1.md#built-in-host-snapshots)).
@@ -217,7 +217,8 @@ No pre-existing pane, window or session is removed or overwritten.
 
 ## Full restore
 
-`tmt workspace restore [<name>] [--socket PATH] [--json]` runs the same layout phase,
+`tmt workspace restore [<name>] --socket PATH [--json]`, and `--host tmux` for a snapshot
+that tmux saved, run the same layout phase,
 then starts eligible panes through this executable's ordinary `tmt resume -- <name>`
 or generic external dispatch with the recorded literal TMT argv. Core adds no
 provider launch path or board grammar. A pane is revived when its window belongs to at

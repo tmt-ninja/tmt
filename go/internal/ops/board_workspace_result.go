@@ -1,30 +1,19 @@
 package ops
 
 import (
-	"bytes"
-	"encoding/json"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 // A workspace operation's outcome (app/workspace.rs finished_workspace): a
-// lead change that Core offers to publish becomes its own Cancel-first
+// lead change that would move other leads' rights becomes a second Cancel-first
 // review; anything else is the form's result, kept per item.
-
-// prettyJSON is serde_json's pretty form of a document, in member order.
-func prettyJSON(value any) string {
-	var out bytes.Buffer
-	if err := json.Indent(&out, []byte(Encode(value)), "", "  "); err != nil {
-		return Encode(value)
-	}
-	return out.String()
-}
 
 // membershipNotApplied: membership errors Core proves left nothing applied.
 func membershipNotApplied(code string) bool {
 	switch code {
-	case "ROOM_REVISION_CONFLICT", "SQUAD_ALREADY_EXISTS", "SQUAD_NAME_INVALID", "SQUAD_IDENTITY_NOT_SAVED", "IDENTITY_NAME_CONFLICT":
+	case "ROOM_REVISION_CONFLICT", "SQUAD_ALREADY_EXISTS", "SQUAD_NAME_INVALID", "SQUAD_ALREADY_MEMBER", "SQUAD_NOT_MEMBER", "NAME_NOT_FOUND", "IDENTITY_NAME_CONFLICT", "ORCH_NOT_PERMITTED", "SQUAD_LEADS_PREVIEW_CHANGED":
 		return true
 	}
 	return false
@@ -75,7 +64,40 @@ func operationResults(document any) string {
 	if lines := operationResultLines(document); len(lines) > 0 {
 		return strings.Join(lines, "\n")
 	}
-	return prettyJSON(document)
+	return ""
+}
+
+// appliedText says in words what a finished change did.
+func (a *boardApp) appliedText(document any) string {
+	done := "Done."
+	if a.form == nil || a.form.operation == nil || a.form.operation.membership == nil {
+		return done
+	}
+	op := a.form.operation.membership
+	name := func(id string) string {
+		if member := a.form.identities[id]; member != nil {
+			return singleLine(member.Name)
+		}
+		return "The agent"
+	}
+	switch op.kind {
+	case "create":
+		done = "Squad " + op.name + " is ready"
+		if op.member != nil {
+			done += ", led by " + name(*op.member)
+		}
+		done += "."
+	case "add":
+		done = name(*op.member) + " is in " + op.room.name + " now."
+	case "remove":
+		done = name(*op.member) + " left " + op.room.name + " and keeps running."
+	case "rename-squad":
+		done = op.room.name + " is " + op.name + " now."
+	}
+	if note := savedNote(document); note != "" {
+		done += "\n" + note
+	}
+	return done
 }
 
 // finishedWorkspace takes a membership operation's outcome for the form.
@@ -84,27 +106,38 @@ func (a *boardApp) finishedWorkspace(document any, complete bool, err *SquadErro
 		a.finishedDeleteSquad(document, err)
 		return
 	}
-	if err == nil {
-		publication := Path(document, "coreLeads")
-		if status, _ := Str(Path(publication, "status")); status == "preview" {
-			if preview, previewErr := leadsPreviewFrom(publication); previewErr == nil && a.form != nil && a.form.stage == stagePending {
-				draft := a.form
-				draft.operation, draft.stage, draft.reopened = &workspaceChange{publish: preview}, stageReview, false
-				draft.review.Focus = reviewCancel(draft.reopened)
-				draft.invalidate()
-				draft.scroll = tui.ScrollState{}
-				a.say("Squad changed. Review the separate Core leads publication.")
-				return
-			}
+	leads := Path(document, "coreLeads")
+	if err == nil && complete && Path(leads, "status") == "preview" {
+		preview, previewErr := leadsPreviewFrom(leads)
+		if previewErr == nil && a.form != nil && a.form.stage == stagePending && a.form.operation != nil {
+			draft := a.form
+			draft.operation = &workspaceChange{membership: draft.operation.membership, leads: preview}
+			draft.stage, draft.reopened = stageReview, false
+			draft.review.Focus = reviewCancel(draft.reopened)
+			draft.invalidate()
+			draft.scroll = tui.ScrollState{}
+			a.say("Nothing has changed yet. Other leads would change too.")
+			return
 		}
 	}
-	publicationFailed := err == nil && Path(document, "coreLeads", "status") == "failed"
 	var message string
-	switch published, ok := publicationMessage(Path(document, "coreLeads")); {
-	case err == nil && ok:
-		message = published
+	said, answered := Str(Path(leads, "message"))
+	who, named := Str(Path(document, "lead", "name"))
+	squad, _ := Str(Path(document, "squad"))
+	switch {
+	case err == nil && answered && Path(document, "changed") == true && complete:
+		message = squad + " has no lead."
+		if named {
+			message = who + " leads " + squad + "."
+		}
+		message += "\n" + said
+		if note := savedNote(document); note != "" {
+			message += "\n" + note
+		}
+	case err == nil && answered && !complete && Path(document, "created") == nil:
+		message = said
 	case err == nil && complete:
-		message = "Applied. The workspace will refresh.\n" + prettyJSON(document)
+		message = a.appliedText(document)
 	case err == nil:
 		repair := ""
 		if text, ok := Str(Path(document, "repair")); ok {
@@ -114,27 +147,21 @@ func (a *boardApp) finishedWorkspace(document any, complete bool, err *SquadErro
 		if !ok {
 			failure = "Some requested steps were not confirmed; inspect the refreshed membership before another operation."
 		}
-		message = "Partially applied or unknown: " + failure + "." + repair + " Nothing is retried automatically.\n" + operationResults(document)
+		message = "Partially applied or unknown: " + failure + "." + repair + " Nothing is retried automatically."
+		if results := operationResults(document); results != "" {
+			message += "\n" + results
+		}
 	default:
 		status := "Unknown"
 		if membershipNotApplied(err.Code) {
 			status = "Not applied"
 		}
-		message = status + ": " + err.Message + ". Close and refresh before another operation; nothing is retried automatically."
+		message = status + ": " + strings.TrimSuffix(err.Message, ".") + ". Close and refresh before another operation; nothing is retried automatically."
 	}
 	a.say(message)
 	draft := a.form
 	if draft == nil || draft.kind == kindRenameMember {
 		return
-	}
-	if publicationFailed && draft.operation != nil {
-		if preview := draft.operation.publish; preview != nil || draft.operation.preview != nil {
-			if preview == nil {
-				preview = draft.operation.preview
-			}
-			draft.operation = &workspaceChange{preview: preview}
-			draft.review.Focus = reviewCancel(draft.reopened)
-		}
 	}
 	draft.stage, draft.result = stageResult, message
 	draft.invalidate()

@@ -81,8 +81,9 @@ For `send`, both UUIDs must be canonical lowercase and non-nil, and `message`
 must be nonblank. Send returns durable dispatch acceptance with the existing
 optional first advisory wake, not blocking talk completion. A caller must retain
 its operation UUID before invoking it. `answer` always names one incoming request
-and submits its exact final; empty finals are allowed. It never selects a latest
-request or takes a receipt, sender, file path or stdin selector from tool arguments.
+and submits its exact final; empty finals are allowed, as with an explicit `''` in the
+command. It never selects a latest request or takes a receipt, sender, file path or stdin
+selector from tool arguments.
 Identical retained finals replay and different finals conflict. `ack` acknowledges
 only the bound participant's incoming view at a supplied positive safe-integer
 revision (1–9,007,199,254,740,991). Stale revisions cannot suppress later attention.

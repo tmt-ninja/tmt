@@ -421,9 +421,9 @@ var (
 	clapRanges     = map[string][]string{"range": {"1d", "7d", "30d"}}
 	clapLaunchHost = []string{"tmux", "herdr", "rex", "pty"}
 	clapWorkspace  = clapRules{conflicts: map[string][]string{"host": {"socket"}}}
-	// Native grammar/workspace.rs restore: --layout-only conflicts_with host,
-	// --fresh requires host.
-	clapWorkspaceRestore = clapRules{conflicts: map[string][]string{"host": {"socket"}, "layout-only": {"host"}},
+	// --host is where a restore opens; --socket says which tmux server's
+	// snapshots to read. --layout-only is tmux's own, --fresh requires host.
+	clapWorkspaceRestore = clapRules{conflicts: map[string][]string{"layout-only": {"host"}},
 		requires: map[string][]string{"fresh": {"host"}}}
 )
 

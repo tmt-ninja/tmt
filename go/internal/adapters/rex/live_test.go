@@ -16,6 +16,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 type liveRex struct {
@@ -58,13 +59,22 @@ func (r *liveRex) start() {
 	r.t.Helper()
 	r.server = exec.Command(r.command, "server", "run", "--listen", serverURL(r.socket),
 		"--state-dir", filepath.Join(r.home, "state"), "--config", filepath.Join(r.home, "init.lua"))
-	r.server.Env = []string{"HOME=" + r.home, "PATH=/usr/bin:/bin", "SHELL=/bin/sh", "TERM=xterm-256color", "TMPDIR=" + r.home}
+	r.server.Env = append(clitest.HostGuardEnv(), "HOME="+r.home, "PATH=/usr/bin:/bin", "SHELL=/bin/sh", "TERM=xterm-256color", "TMPDIR="+r.home)
 	if err := r.server.Start(); err != nil {
 		r.t.Fatal(err)
 	}
 	server := r.server
 	r.t.Cleanup(func() { r.stopServer(server) })
 	r.wait("the server", func() bool { _, err := os.Stat(r.socket); return err == nil })
+	// Before any other pane opens, one proves that it cannot reach the host.
+	seen := filepath.Join(r.home, "pane-environment")
+	_ = os.Remove(seen)
+	r.rex("new", "guard", "--shell=none", "--json", "--", "/bin/sh", "-c", clitest.HostPaneReport(seen))
+	r.wait("a pane to report its environment", func() bool { _, err := os.Stat(seen); return err == nil })
+	if err := clitest.CheckHostPane(seen); err != nil {
+		r.t.Fatal(err)
+	}
+	r.rex("kill", "guard")
 }
 
 func (r *liveRex) stopServer(server *exec.Cmd) {

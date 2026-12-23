@@ -284,8 +284,8 @@ func TestBoardDigestCustomChangeStaysWithTheSelectedIdentity(t *testing.T) {
 	a.labels.sources[0].snapshot.stale = false
 	key(tui.CharKey('D'))
 	run()
-	if a.digest.menu == nil {
-		t.Fatal("missing menu", a.notice)
+	if a.digest.menu == nil || a.notice != nil {
+		t.Fatal("missing menu, or its progress line stays", a.notice)
 	}
 	key(tui.KeyCode{Kind: tui.KeyDown})
 	key(tui.KeyCode{Kind: tui.KeyEnter})

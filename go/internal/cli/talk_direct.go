@@ -126,8 +126,8 @@ func (app application) resolveDirectTalkPane(ctx context.Context, root home.Root
 	}}}
 	if result.binding != nil {
 		// Native target.rs resolve (:95-113) reaches binding::pane_presence,
-		// which commits the pane's reconcile first: a marker-mismatched or lost
-		// binding is detached, so the pane becomes an unbound raw target.
+		// which commits the pane's reconcile first: a lost binding is detached,
+		// so the pane becomes an unbound raw target. A contested one stays.
 		if err := reconcileCallerPane(ctx, app.store, callerClaim{pane: pane}, probe); err != nil {
 			return directTalkPane{}, talkFailure(err)
 		}
@@ -143,7 +143,11 @@ func (app application) resolveDirectTalkPane(ctx context.Context, root home.Root
 	if result.recipient == nil {
 		return directTalkPane{}, directTalkEvidenceFailure()
 	}
-	if state, _ := core.EvaluateBinding(*result.recipient, result.binding, probe); state != core.BindingActive {
+	switch state, _ := core.EvaluateBinding(*result.recipient, result.binding, probe); state {
+	case core.BindingActive:
+	case core.BindingMarkerMismatch:
+		return directTalkPane{}, contestedTalk(*result.recipient, *result.binding)
+	default:
 		return directTalkPane{}, directTalkEvidenceFailure()
 	}
 	return result, nil

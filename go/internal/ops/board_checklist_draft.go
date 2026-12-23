@@ -181,14 +181,8 @@ func (d *notesDraft) stops() int {
 
 func (d *notesDraft) onDiscard() bool { return d.reopened && d.focus+1 == d.stops() }
 
-// pasteField pastes onto one line: control characters become spaces; an
-// edit past the field's bound changes nothing (search_field.rs paste).
+// pasteField pastes onto one line; an edit past the field's bound changes
+// nothing (search_field.rs paste).
 func pasteField(field *tui.Editor, text string) bool {
-	text = strings.Map(func(c rune) rune {
-		if isControl(c) {
-			return ' '
-		}
-		return c
-	}, sanitize(text))
-	return field.Insert(text, searchMaxBytes)
+	return field.Insert(pastedLine(text), searchMaxBytes)
 }

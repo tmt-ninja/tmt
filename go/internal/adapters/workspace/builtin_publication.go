@@ -66,27 +66,15 @@ func publishBuiltinGated(ctx context.Context, root home.Root, admit func(store *
 func ForgetBuiltinMember(ctx context.Context, root home.Root, id core.IdentityID, nowMs uint64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	retry := time.NewTicker(25 * time.Millisecond)
-	defer retry.Stop()
-	for {
-		store, err := openPublicationKey(root, builtinStoreKey)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			return false, nil
-		case errors.Is(err, ErrSnapshotBusy):
-			select {
-			case <-retry.C:
-				continue
-			case <-ctx.Done():
-				return false, ctx.Err()
-			}
-		case err != nil:
-			return false, err
-		default:
-			defer store.close()
-			return store.forgetBuiltinMember(id, nowMs)
-		}
+	store, err := waitPublicationKey(ctx, root, builtinStoreKey)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
 	}
+	if err != nil {
+		return false, err
+	}
+	defer store.close()
+	return store.forgetBuiltinMember(id, nowMs)
 }
 
 func (s *publicationStore) forgetBuiltinMember(id core.IdentityID, nowMs uint64) (bool, error) {

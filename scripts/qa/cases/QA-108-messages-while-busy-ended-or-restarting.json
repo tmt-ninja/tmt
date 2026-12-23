@@ -1,0 +1,86 @@
+{
+  "id": "QA-108",
+  "title": "A message to a busy, ended or restarting member arrives once",
+  "area": "messages",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "One member, busy for 12 s, or in group mode, or ended, or restarting three times.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Send several messages, also with low and urgent priority.",
+    "Bring the member back where it ended."
+  ],
+  "expect": [
+    "The sender is told that each message is sent or waits.",
+    "Each one arrives once, in full; a waiting one is in the inbox once.",
+    "A busy member gets them in the order in which they were sent.",
+    "The urgent one does not wait for the group; the others do.",
+    "Nothing is typed into a shell."
+  ],
+  "symptom": [
+    "A message is lost, comes twice, or its text runs as a command."
+  ],
+  "control": "The long turn has started, group mode is on, or the agent has ended before the first message.",
+  "proof": {
+    "fails_on": [
+      "--fault loses, on busy-tmux and restarting",
+      "--fault doubles, on busy-pty and restarting"
+    ],
+    "passes_on": [
+      "6b4e544c32"
+    ],
+    "by": "qa-claude; no build is known on which it fails"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 180,
+  "run": "messages.py",
+  "variants": [
+    {
+      "name": "busy-tmux",
+      "runs": 3,
+      "what": "during a long turn, in tmux"
+    },
+    {
+      "name": "busy-pty",
+      "runs": 3,
+      "what": "during a long turn, in the built-in host"
+    },
+    {
+      "name": "urgent",
+      "runs": 3,
+      "what": "normal, low and urgent in group mode"
+    },
+    {
+      "name": "ended-tmux",
+      "runs": 3,
+      "what": "after the end, in tmux"
+    },
+    {
+      "name": "ended-pty",
+      "runs": 3,
+      "what": "after the end, in the built-in host"
+    },
+    {
+      "name": "restarting",
+      "runs": 3,
+      "what": "fourteen messages during three restarts"
+    }
+  ],
+  "automated_by": "Go tests cover each state; none sends a series"
+}

@@ -63,7 +63,7 @@ func (a *boardApp) rowDialogEvent(event tui.Event) {
 			}
 			d.note.retainQuoteSources()
 		case d.kind == "update-status" && d.focus == 1:
-			d.state.Insert(event.Paste, inputLimit)
+			d.state.Insert(pastedLine(event.Paste), inputLimit)
 		case d.kind == "update-status" && d.focus == 2:
 			d.reason.Insert(event.Paste, inputLimit)
 		}

@@ -11,8 +11,8 @@ import (
 // reconcileCallerPane is native binding::pane_presence's second binding
 // transaction (tmt-core binding/observation.rs:217-257): the binding on the
 // caller's observed pane and server is reconciled against that observation
-// (touched when active, detached on a lost endpoint or a marker mismatch, a
-// temporary identity retired) and committed before the command uses or
+// (touched when active, detached on a lost endpoint, a temporary identity
+// retired; a marker mismatch keeps it, #8844) and committed before the command uses or
 // refuses the caller. Every implicit pane caller that native resolves
 // through identity_context or pane_presence passes here first; explicit
 // selectors never do.

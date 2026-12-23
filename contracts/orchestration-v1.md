@@ -19,6 +19,7 @@ tmt orch plan rm NAME_OR_UUID [--yes] [--json]
 tmt orch focus MEMBER DURATION|off [--yes] [--json]
 tmt orch preview --file PLAN_JSON [--range 1d|7d|30d] [--at TIME] [--member TEXT] [--json]
 tmt orch why SUBJECT [--before EVENT_ID] [--limit 1..100] [--json]
+tmt orch leads [--json]
 tmt orch leads set [NAME...] [--yes] [--json]
 tmt orch route allow FROM TO [--until DURATION] [--yes] [--json]
 tmt orch talks [--member TEXT] [--limit 1..256] [--after CURSOR] [--json]
@@ -348,9 +349,13 @@ transaction, with the same resolver; there is no other entry point, counter or c
 Leads are an explicit list of canonical identity UUIDs in the orchestration
 configuration, replaced by `orchestration.write` mutation `leads.set`
 (`identityIds`, at most 256, unique; optional `actorId`) or
-`tmt orch leads set NAME...`. Only a person or a current lead may set it, as for
-`route.allow` below, so an agent cannot make itself a lead. Core never
-reads another component's squad metadata. A retired identity stays stored and
+`tmt orch leads set NAME...`. Only the user or a current lead may set it, as for
+`route.allow` below, so an agent cannot make itself a lead. Ops changes a squad's lead
+through this mutation, together with its own record or not at all. Squad
+metadata never decides who is on this list. `tmt orch leads` prints the current leads and the squads that
+name them (`{schemaVersion, configurationRevision, leads:[{identityId, name, squads}]}`).
+`leads set` names on stderr each squad lead that the new list leaves out, before it saves;
+without consent it saves nothing and exits 1. A retired identity stays stored and
 is dropped from the effective list at read time.
 
 The sender's effective `sending` decides the route: `anyone` allows every
@@ -398,7 +403,8 @@ the configuration: its preview lists the pair's `held` entries and the number of
 returns the `released` request IDs; a changed held set is `ORCH_CONFLICT` (exit 5).
 A caller attributed as a verified agent (the CLI's `--identity` or verified pane
 caller) that is not a current lead is refused with `ORCH_NOT_PERMITTED` (exit 1);
-a person at a terminal (no agent caller) may always. This is local attribution,
+the user may always: a terminal with no agent caller, or, for the CLI and Ops, a caller
+bound to the recorded user's own identity, which then sends no `actorId`. This is local attribution,
 not authentication.
 
 `orchestration.read` adds `talks` and `routes` views, both with optional
@@ -592,7 +598,10 @@ one. An invalid value returns `ORCH_INPUT_INVALID` with its `field`.
 `orchestration.job.run` refuses a check job.
 
 **Probe.** The script runs as the user and is not sandboxed. Its environment is
-an allowlist with the `PATH` stored at approval. Exit 0 with one line that is
+an allowlist with the `PATH` stored at approval. The shell reads the approved text
+itself, not a copy in a file, and the script's standard input is empty. It runs in an
+empty folder in the user's [private state folder](#background-clock). TMT deletes that
+folder after the run; the next run deletes one that a killed run left. Exit 0 with one line that is
 `ok` or starts with `ok ` is a quiet result. Exit 10 with output is a finding: it goes to
 the evaluator, or is the alert when there is none. Everything else is an error.
 With `output:"result"`, exit 0 means that stdout is exactly one JSON result, so a

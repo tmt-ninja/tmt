@@ -1,0 +1,23 @@
+{
+  "id": "QA-117",
+  "title": "Cmd and Ctrl with C, V and X in a member terminal and in the message field",
+  "area": "board",
+  "severity": "medium",
+  "origin": [
+    8729
+  ],
+  "start": [
+    "The board in the terminal app that is used every day, with a member open and a message field with text."
+  ],
+  "steps": [
+    "Select, copy, cut and paste with Cmd, then with Ctrl, in both places."
+  ],
+  "expect": [
+    "Cmd and Ctrl do the same where the text can be edited.",
+    "In a member, Ctrl-C without a selection still reaches the agent."
+  ],
+  "symptom": [
+    "Only Ctrl works, or text cannot be selected in the field."
+  ],
+  "automated_by": "Needs a person or a driver for the real terminal app: Cmd keys do not reach a scripted terminal"
+}

@@ -148,6 +148,12 @@ func TestNativeProofsRefuseAChangedProcessWhenTheClockSteps(t *testing.T) {
 			}
 		}
 	}
+	// The old chain never stands after a new parent; the walk returns the one
+	// that the process has now, with every link read twice (#8694).
+	runner := newSteppedRunner(t, 2, func(p *procfixture.Proc) { p.Process(300, 100, 'S', 50_002); p.StepClock(5) })
+	if chain, err := (Observer{Process: runner}).CallerAncestry(soonContext(t), 300); err != nil || !slices.Equal(chain, []int{300, 100, 1}) {
+		t.Errorf("chain after a new parent = %v, %v", chain, err)
+	}
 	// A reused parent pid is younger than its child in ticks, whatever the
 	// derived starts say after the clock went back.
 	for _, check := range steppedChecks[:3] {
@@ -157,6 +163,49 @@ func TestNativeProofsRefuseAChangedProcessWhenTheClockSteps(t *testing.T) {
 		}
 		if runner.reads != 2 {
 			t.Errorf("%s: %d reads, want the refusal at the parent", check.name, runner.reads)
+		}
+	}
+}
+
+// A process with several threads can end its main thread first. Until the last
+// one ends, the kernel names that process as its children's parent, so the
+// chain still holds; then its child has another parent (#8694).
+func TestCallerAncestryPassesThroughAnExitingParent(t *testing.T) {
+	exiting := func(p *procfixture.Proc) { p.Threads(200, 100, 'Z', 50_001, 2) }
+	for _, check := range steppedChecks[:3] {
+		for at := 1; at <= check.reads; at++ {
+			runner := newSteppedRunner(t, at, exiting)
+			if !check.prove(soonContext(t), Observer{Process: runner}) || runner.reads != check.reads {
+				t.Errorf("%s: an exiting parent before read %d refused, %d reads", check.name, at, runner.reads)
+			}
+			zombie := newSteppedRunner(t, at, func(p *procfixture.Proc) { p.Process(200, 100, 'Z', 50_001) })
+			if at <= 2 && check.prove(soonContext(t), Observer{Process: zombie}) {
+				t.Errorf("%s: a zombie parent before read %d was accepted", check.name, at)
+			}
+		}
+	}
+	if _, ok := (Observer{Process: newSteppedRunner(t, 1, exiting)}).nativeLink(soonContext(t), 200); ok {
+		t.Error("an exiting process counts as running")
+	}
+	for _, check := range steppedChecks[:3] {
+		// The caller's second read, or the only one of the pinned chain.
+		at := 4
+		if check.reads < at {
+			at = 1
+		}
+		runner := newSteppedRunner(t, at, func(p *procfixture.Proc) { p.Threads(300, 200, 'Z', 50_002, 2) })
+		if check.prove(soonContext(t), Observer{Process: runner}) {
+			t.Errorf("%s: an exiting caller before read %d was accepted", check.name, at)
+		}
+	}
+	for at := 3; at <= 5; at++ {
+		runner := newSteppedRunner(t, at, func(p *procfixture.Proc) {
+			p.Process(300, 1, 'S', 50_002)
+			p.Process(200, 100, 'Z', 50_001)
+		})
+		runner.proc.Threads(200, 100, 'Z', 50_001, 2)
+		if chain, err := (Observer{Process: runner}).CallerAncestry(soonContext(t), 300); err != nil || !slices.Equal(chain, []int{300, 1}) {
+			t.Errorf("exit completed before read %d: %v, %v", at, chain, err)
 		}
 	}
 }

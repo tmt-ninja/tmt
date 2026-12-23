@@ -23,6 +23,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/userstate"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -169,17 +170,19 @@ func quoteArgv(argv []string) string {
 	return strings.Join(quoted, " ")
 }
 
-func evaluatorRunner() check.Runner {
-	return check.Runner{Process: process.Runner{}, TempDir: os.TempDir(), Getenv: invoke.Getenv}
+func evaluatorRunner(root home.Root) check.Runner {
+	return check.Runner{Process: process.Runner{}, Getenv: invoke.Getenv,
+		Folder: func(ctx context.Context) (string, func(), error) { return userstate.RunFolder(ctx, root) }}
 }
 
 // readEvaluators asks every CLI at the same time. No model is called.
 func readEvaluators(ctx context.Context, evaluators []check.Evaluator, searchPath string) []evaluatorRow {
+	asker := check.Runner{Process: process.Runner{}, Getenv: invoke.Getenv}
 	rows := make([]evaluatorRow, len(evaluators))
 	var wait sync.WaitGroup
 	for i, evaluator := range evaluators {
 		wait.Go(func() {
-			ready := evaluatorRunner().Ready(ctx, evaluator, searchPath)
+			ready := asker.Ready(ctx, evaluator, searchPath)
 			row := evaluatorRow{Name: evaluator.Name, Kind: "custom", State: ready.State, Reason: ready.Detail, Path: ready.Path,
 				Version: ready.Version, SignIn: ready.Method, Limits: evaluatorLimits(evaluator.Name, evaluator.BuiltIn), Argv: evaluator.Argv}
 			if builtIn := evaluator.BuiltIn; builtIn != nil {

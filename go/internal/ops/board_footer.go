@@ -230,11 +230,11 @@ func (a *boardApp) agentsLegend() (keys, tail []keyHint, ok bool) {
 	selected := a.workspace.Selected
 	switch {
 	case a.selectedMember() != nil:
-		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "rename"}, {"OrderMember", "m", "move"}, {"RemoveMember", "x", "remove"}, {"MemberSession", "R", "resume"}}
+		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "edit"}, {"OrderMember", "m", "move"}, {"RemoveMember", "x", "remove"}, {"MemberSession", "R", "resume"}}
 	case selected != nil && selected.Kind == TargetSquad && a.snapshot() != nil && a.snapshot().Preferences.Hidden[selected.Room]:
-		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "rename"}, {"Manage", "e", "manage"}, {"CreateSquad", "N", "create squad"}, {"ShowSquad", "S", ""}}
+		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "edit"}, {"Manage", "e", "manage"}, {"CreateSquad", "N", "create squad"}, {"ShowSquad", "S", ""}}
 	case selected != nil && selected.Kind == TargetSquad:
-		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "rename"}, {"Manage", "e", "manage"}, {"DeleteSquad", "x", "delete"}, {"CreateSquad", "N", "create squad"}, {"HideSquad", "H", ""}}
+		row = [][3]string{{"NewMember", "n", "new"}, {"Rename", "e", "edit"}, {"Manage", "e", "manage"}, {"DeleteSquad", "x", "delete"}, {"CreateSquad", "N", "create squad"}, {"HideSquad", "H", ""}}
 	case selected != nil && selected.Kind == TargetPool:
 		row = [][3]string{{"NewMember", "n", "new"}, {"Manage", "e", "manage"}, {"CreateSquad", "N", "create squad"}}
 	default:

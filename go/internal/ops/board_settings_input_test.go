@@ -186,11 +186,7 @@ func TestSquadSettingsPasteValidatesBeforeSaving(t *testing.T) {
 	o.ui.list.Select("idle_alert.after")
 	pressKey(a, tui.KeyEnter, 0)
 	a.key(tui.KeyEvent{Code: tui.CharKey('u'), Modifiers: tui.KeyModControl})
-	a.paste("15m\n")
-	if o.editing.input.String() != "" || o.draft != nil {
-		t.Fatal("accepted a multi-line paste in a single value")
-	}
-	a.paste("2m")
+	a.paste("2m\n")
 	if o.editing.input.String() != "2m" || o.draft != nil || o.notice == nil {
 		t.Fatal("pasted value skipped validation")
 	}

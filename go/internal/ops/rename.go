@@ -189,10 +189,10 @@ func renamePartial(request RenameRequest, roomStatus, stage string, err *SquadEr
 
 func prepareRename(core *Core, config *Config, request RenameRequest, snapshot *Object) (*Object, *SquadError) {
 	if name, _ := Str(snapshot.Get("name")); name != roomName(request.Old) {
-		return nil, newError("ROOM_REVISION_CONFLICT", "The displayed squad changed; refresh before renaming.")
+		return nil, newError("ROOM_REVISION_CONFLICT", "Not renamed: the squad changed in the meantime. Look again and repeat it.")
 	}
 	if revision, _ := U64(snapshot.Get("revision")); request.ExpectedRevision != nil && *request.ExpectedRevision != revision {
-		return nil, newError("ROOM_REVISION_CONFLICT", "The displayed room revision changed; refresh before renaming.")
+		return nil, newError("ROOM_REVISION_CONFLICT", "Not renamed: the squad changed in the meantime. Look again and repeat it.")
 	}
 	if _, err := core.JSON("room", "show", roomName(request.New)); err == nil {
 		return nil, renameInvalid("The destination squad name already exists.")

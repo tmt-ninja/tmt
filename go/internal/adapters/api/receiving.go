@@ -69,7 +69,7 @@ func receivingSyncFault(err error) *Fault {
 	if errors.As(err, &failure) {
 		switch failure.Code {
 		case "ORCH_CONFLICT":
-			return &Fault{Code: failure.Code, Message: "Orchestration changed or a plan name or priority conflicts. Preview again before saving."}
+			return &Fault{Code: failure.Code, Message: "Not saved: the settings changed at the same moment, or another plan has this name or priority. Run the command again."}
 		case "ORCH_LIMIT":
 			return &Fault{Code: failure.Code, Message: "Orchestration query exceeds its bounded expansion."}
 		case "ORCH_STORAGE_UNAVAILABLE":

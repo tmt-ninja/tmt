@@ -1,6 +1,8 @@
 package ops
 
 import (
+	"strings"
+
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
@@ -42,7 +44,6 @@ type closeAct int
 
 const (
 	actDelete closeAct = iota
-	actDeleteAndPublish
 	actDeleteIdentity
 	actJump
 	actCancel
@@ -50,14 +51,16 @@ const (
 )
 
 func (a closeAct) label() string {
-	return [...]string{"Delete", "Delete and publish", "Delete identity", "Jump to pane", "Cancel", "Close"}[a]
+	return [...]string{"Delete", "Delete identity", "Jump to pane", "Cancel", "Close"}[a]
 }
 
 func (a closeAct) hintLabel() string {
-	return [...]string{"delete", "delete and publish", "delete identity", "jump to pane", "cancel", "close"}[a]
+	return [...]string{"delete", "delete identity", "jump to pane", "cancel", "close"}[a]
 }
 
-func closeActions(draft *workspaceDraft, jump, publish bool) []closeAct {
+// closeActions offers Delete only while held is false: a squad with a lead
+// first shows whose rights end.
+func closeActions(draft *workspaceDraft, jump, held bool) []closeAct {
 	if draft.stage == stagePending {
 		return []closeAct{actClose}
 	}
@@ -68,8 +71,8 @@ func closeActions(draft *workspaceDraft, jump, publish bool) []closeAct {
 		return []closeAct{actDeleteIdentity, actCancel}
 	case result != nil:
 		return []closeAct{actClose}
-	case publish:
-		return []closeAct{actDeleteAndPublish, actDelete, actCancel}
+	case held:
+		return []closeAct{actCancel}
 	}
 	return []closeAct{actDelete, actCancel}
 }
@@ -192,16 +195,16 @@ func (a *boardApp) renderCloseMember(buffer *tui.Buffer, draft *workspaceDraft, 
 	if !compact {
 		content = closeText(draft, pane)
 	}
-	publish := false
+	held := false
 	if squad := draft.close.squad; !compact && draft.stage == stageReview && squad != nil && squad.lead {
 		var lines []string
 		switch {
 		case !squad.read:
-			lines = []string{"Checking the leads update. Delete alone keeps Core's leads."}
+			held, lines = true, []string{"Checking who else this changes…"}
 		case squad.publicationErr != nil:
-			lines = []string{"The leads update is unavailable. Delete keeps Core's leads."}
+			held, lines = true, []string{squad.publicationErr.Message}
 		default:
-			lines = squad.publication.deletionLines()
+			lines = strings.Split(squad.publication.Text(), "\n")
 			measurement := tui.Dialog{Title: title, Kind: tui.DialogConfirm, Placement: tui.PlacementCenter,
 				Buttons: []tui.Button{tui.SecondaryButton("Cancel")}}.Areas(body, [2]uint16{90, 30}, false)
 			count := 0
@@ -211,9 +214,8 @@ func (a *boardApp) renderCloseMember(buffer *tui.Buffer, draft *workspaceDraft, 
 			for _, line := range lines {
 				count += len(noteWrap(line, int(measurement.Content.Width)))
 			}
-			publish = count <= int(measurement.Content.Height)
-			if !publish {
-				lines = []string{"The leads update does not fit here. Delete keeps Core's leads."}
+			if held = count > int(measurement.Content.Height); held {
+				lines = []string{"Enlarge the board to see whose rights end, then delete."}
 			}
 		}
 		for _, line := range lines {
@@ -222,7 +224,7 @@ func (a *boardApp) renderCloseMember(buffer *tui.Buffer, draft *workspaceDraft, 
 	}
 	acts := []closeAct{actCancel}
 	if !compact {
-		acts = closeActions(draft, pane, publish)
+		acts = closeActions(draft, pane, held)
 	}
 	makeDialog := func(enabled bool) tui.Dialog {
 		dialog := tui.Dialog{Title: title, Kind: tui.DialogConfirm, Placement: tui.PlacementCenter}
@@ -289,7 +291,7 @@ func (a *boardApp) renderCloseMember(buffer *tui.Buffer, draft *workspaceDraft, 
 	a.frameDialogCard(buffer, areas, draft.stage == stageReview)
 	if index, ok := review.Button(dialog.Buttons); ok && index < len(acts) && dialog.Buttons[index].IsEnabled() {
 		role := clistyle.RoleAccent
-		if acts[index] == actDelete || acts[index] == actDeleteAndPublish || acts[index] == actDeleteIdentity {
+		if acts[index] == actDelete || acts[index] == actDeleteIdentity {
 			role = clistyle.RoleBlocked
 		}
 		a.focusButton(buffer, hits, index, role)

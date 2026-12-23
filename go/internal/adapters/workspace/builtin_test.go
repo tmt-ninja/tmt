@@ -300,7 +300,7 @@ func TestWorkspaceBuiltinRestoreRechecksMembersInOrder(t *testing.T) {
 	live := map[string]bool{"b": true}
 	var checked, started, progress []string
 	check := func(ctx context.Context, member BuiltinMember) (BuiltinMemberPreview, error) {
-		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > time.Second {
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > identityReadWithin {
 			t.Fatalf("per-member recheck is unbounded: %v", deadline)
 		}
 		id := member.Identity.ID

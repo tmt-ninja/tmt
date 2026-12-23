@@ -403,9 +403,13 @@ func membershipFailures(command string, document any) [][2]string {
 	var failures [][2]string
 	switch command {
 	case "lead":
-		if status, _ := Str(Path(document, "coreLeads", "status")); status == "failed" {
-			message, _ := publicationMessage(Path(document, "coreLeads"))
-			failures = append(failures, [2]string{message, ""})
+		if status, _ := Str(Path(document, "coreLeads", "status")); status != "" && status != "applied" {
+			message, _ := Str(Path(document, "coreLeads", "message"))
+			hint, _ := Str(Path(document, "coreLeads", "command"))
+			if hint != "" {
+				message = strings.TrimSuffix(message, ": "+hint)
+			}
+			failures = append(failures, [2]string{message, hint})
 		}
 	case "add":
 		results, _ := Arr(Path(document, "results"))
@@ -463,18 +467,22 @@ func membershipFailures(command string, document any) [][2]string {
 
 func leadText(document any, term clistyle.Terminal) string {
 	object, _ := document.(*Object)
-	if publication := object.Get("coreLeads"); publication != nil {
-		squad := object.Clone()
-		squad.Remove("coreLeads")
-		output := leadText(squad, term)
-		if preview, err := leadsPreviewFrom(publication); err == nil {
-			output += preview.Text() + "\n"
-		} else if status, _ := Str(Path(publication, "status")); status != "failed" {
-			if message, ok := publicationMessage(publication); ok {
-				output += message + "\n"
-			}
+	rights := ""
+	switch publication := object.Get("coreLeads"); Path(publication, "status") {
+	case "applied":
+		message, _ := Str(Path(publication, "message"))
+		rights = message + "\n"
+		if note := savedNote(object); note != "" {
+			rights += note + "\n"
 		}
-		return output
+	case "preview":
+		preview, err := leadsPreviewFrom(publication)
+		if err != nil {
+			return ""
+		}
+		return preview.Text() + "\n"
+	default:
+		return ""
 	}
 	text := func(path ...string) string { s, _ := Str(Path(document, path...)); return s }
 	replacedList, _ := Arr(object.Get("replaced"))
@@ -488,13 +496,13 @@ func leadText(document any, term clistyle.Terminal) string {
 		retained = "; " + replaced + " remain members"
 	}
 	if object.Get("lead") == nil {
-		return doneLine(term, "Squad "+text("squad")+" has no lead"+retained)
+		return doneLine(term, "Squad "+text("squad")+" has no lead"+retained) + rights
 	}
 	suffix := ""
 	if replaced != "" {
 		suffix = " (replaces " + replaced + retained + ")"
 	}
-	return doneLine(term, text("lead", "name")+" leads squad "+text("squad")+suffix)
+	return doneLine(term, text("lead", "name")+" leads squad "+text("squad")+suffix) + rights
 }
 
 // RemoveMember pauses the member's timers, leaves the room, and clears its squad fields.
@@ -503,7 +511,17 @@ func RemoveMember(core *Core, squad *Squad, name string) (Outcome, *SquadError) 
 	if err != nil {
 		return Outcome{}, err
 	}
+	stepDown, err := planStepDown(core, squad, member, "take "+member.name+", the lead, out of "+squad.Name,
+		ShellLine([]string{"tmt", "ops", "squad", "rm", member.name, "--squad", squad.Name}))
+	if err != nil {
+		return Outcome{}, err
+	}
 	paused, _, leaveErr, err := withDeparturePause(core, squad.RoomID, member.id, func() (any, *SquadError) {
+		if stepDown != nil {
+			if _, _, err := stepDown.apply(core); err != nil {
+				return nil, err
+			}
+		}
 		return core.JSON("room", "leave", squad.RoomID, "--identity", member.id)
 	})
 	if err != nil {

@@ -14,6 +14,10 @@ type digestAsk struct {
 
 func (ask digestAsk) grant(core *Core) (ManagementActor, string) {
 	actor, err := managementActor(core, nil, digestRules)
+	if err != nil && err.Message == noCallerIdentity {
+		// Core names a person only where no agent started the board.
+		return actor, "Digest is unchanged: an agent started this board, or TMT could not check who did. Open the board from your own terminal, or try again."
+	}
 	if err != nil {
 		return actor, digestAdmission(err).Message
 	}
@@ -128,6 +132,7 @@ func (a *boardApp) openDigest(target *OpsTarget) {
 			if a.tab != tab || a.modalOpen() || a.input != nil || a.searching || current == nil || *current != selected {
 				return
 			}
+			a.notice = nil
 			a.showDigestMenu(ask, actor)
 		}
 	})
@@ -234,7 +239,7 @@ func (a *boardApp) digestCustomEvent(ev tui.Event) {
 		placePromptCursor(ev.Mouse, m.hits, m.custom)
 	case tui.EventPaste:
 		if m.state.Focus.Kind == tui.FocusField {
-			m.insertDuration(ev.Paste)
+			m.insertDuration(pastedLine(ev.Paste))
 		}
 		return
 	}

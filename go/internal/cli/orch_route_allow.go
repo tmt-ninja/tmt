@@ -85,7 +85,7 @@ func (app application) runOrchRouteAllow(ctx context.Context, root home.Root, in
 		}
 	}
 	report := withOrchStore(ctx, root, func(store orchStore, now uint64) output.Report {
-		ids, actor, failure := app.orchWritePair(ctx, store, inv)
+		ids, actor, failure := app.orchWritePair(ctx, root, store, inv)
 		if failure != nil {
 			return failure
 		}

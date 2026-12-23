@@ -526,12 +526,12 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		return publish(stdout, stderr, bindingUnavailable("foreground runtime admission"), false)
 	}
 
-	bindings := newBindingCLI(app.store, app.caller.lookup)
+	bindings := newBindingCLI(app.store, app.caller.lookup).forStart()
 	var claim callerClaim
 	if member == nil && external == nil {
 		claim, failure = bindings.callerClaim(ctx)
 		if failure != nil {
-			return publish(stdout, stderr, launchCallerUnverified(), false)
+			return publish(stdout, stderr, bindings.slowStart(launchCallerUnverified()), false)
 		}
 	}
 	store := app.store

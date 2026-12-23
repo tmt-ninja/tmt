@@ -243,10 +243,10 @@ func (o *settingsOverlay) beginEdit(name, text string) {
 // paste only edits the focused, single-line value. Saving still requires Enter.
 func (o *settingsOverlay) paste(text string) {
 	edit := o.editing
-	if edit == nil || hasControl(text, "") || o.host != nil && (o.bindingScope || o.bindingReadonly() || o.host.footerFocus != 0) {
+	if edit == nil || o.host != nil && (o.bindingScope || o.bindingReadonly() || o.host.footerFocus != 0) {
 		return
 	}
-	if !edit.input.Insert(text, inputLimit) {
+	if !edit.input.Insert(pastedLine(text), inputLimit) {
 		o.notice = settingsError("Paste exceeds " + strconv.Itoa(inputLimit) + " bytes. Draft unchanged.")
 		return
 	}

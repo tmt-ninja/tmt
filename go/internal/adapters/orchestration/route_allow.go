@@ -214,5 +214,5 @@ func DefaultRouteAllowUntil(ctx context.Context, reader ports.OrchReader, from c
 
 func orchConfigConflict() *core.RequestFailure {
 	return &core.RequestFailure{Code: "ORCH_CONFLICT",
-		Message: "Orchestration changed or a plan name or priority conflicts. Preview again before saving.", Status: 5}
+		Message: "Not saved: the settings changed at the same moment, or another plan has this name or priority. Run the command again.", Status: 5}
 }

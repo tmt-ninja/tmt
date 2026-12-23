@@ -58,7 +58,7 @@ func ReadProcessStartsFrom(ctx context.Context, root string, pids []int) ([]Proc
 		// Native process_info.rs: micros from the tick remainder.
 		return ProcessStart{Parent: parent, Seconds: boot + ticks/hz, State: state,
 			Micros: uint32(ticks % hz * 1_000_000 / hz), Precise: true, Ticks: ticks,
-			Terminal: procTerminal(pid, stat)}, true
+			Terminal: procTerminal(pid, stat), Exiting: state == 'Z' && procThreads(pid, stat) > 1}, true
 	})
 }
 
@@ -142,6 +142,19 @@ func procTerminal(pid int, data []byte) uint64 {
 		return 0
 	}
 	return uint64(uint32(tty))
+}
+
+// procThreads reads num_threads, stat field 20.
+func procThreads(pid int, data []byte) int {
+	fields := procPIDStatFields(pid, data)
+	if len(fields) < 18 {
+		return 0
+	}
+	threads, err := strconv.Atoi(string(fields[17]))
+	if err != nil {
+		return 0
+	}
+	return threads
 }
 
 func procPIDStatFields(pid int, data []byte) [][]byte {

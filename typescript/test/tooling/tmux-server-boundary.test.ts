@@ -29,6 +29,10 @@ const HOOK = 'the host-tmux hook: it detects the verbs to refuse them on the hos
 const GO_API_FIXTURE =
   'Go API parity fixture: mux() asserts its -S socket is not the host default and lies in its temp root before every command';
 
+const QA_WORLD = 'QA worlds: every tmux command goes through scripts/private-tmux.sh';
+const QA_RESTORE =
+  'QA restore proof: asserts that its -S socket directory is new and not a host one before any command';
+
 /** Every file allowed to name the verbs, with the reason; each must still do so. */
 const ALLOWED: Record<string, string> = {
   'scripts/private-tmux.sh': GUARD,
@@ -39,6 +43,8 @@ const ALLOWED: Record<string, string> = {
   'typescript/scripts/host-tmux-guard.mjs': HOOK,
   'typescript/test/tooling/host-tmux-guard.test.ts': HOOK,
   'typescript/test/e2e/harness/fixture.ts': FIXTURE,
+  'scripts/qa/support/world.py': QA_WORLD,
+  'scripts/qa/support/restore_proof.py': QA_RESTORE,
   'go/internal/adapters/api/testdata/native_dispatch_wire.py': GO_API_FIXTURE,
   'go/internal/adapters/api/testdata/native_forms_wire.py': GO_API_FIXTURE,
   'go/internal/adapters/api/testdata/native_identity_action_wire.py': GO_API_FIXTURE,

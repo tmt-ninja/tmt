@@ -344,7 +344,7 @@ func (a *boardApp) idleAlertEvent(event tui.Event) {
 		}
 	case tui.EventPaste:
 		if !e.pending && e.focus == 1 {
-			e.after.Insert(event.Paste, 32)
+			e.after.Insert(pastedLine(event.Paste), 32)
 			e.choice, e.notice = 0, nil
 		}
 	case tui.EventMouse:

@@ -167,12 +167,14 @@ func (r restartRequest) args() []string {
 	return args
 }
 
-func (r restartRequest) send(core *Core) *SquadError {
+// send answers the id of the recorded operation.
+func (r restartRequest) send(core *Core) (string, *SquadError) {
 	answer, err := core.JSONWithOperands(r.args(), []string{r.identity})
 	if err == nil && Path(answer, "identity", "id") != r.identity {
 		err = newError("SQUAD_CORE_INVALID", "Core's restart answer named another member.")
 	}
-	return err
+	id, _ := Str(Path(answer, "operation", "id"))
+	return id, err
 }
 
 // again repeats a recorded restart.
@@ -201,11 +203,11 @@ func (a *boardApp) operationChoices(identity string) []boardMenuEntry {
 func (a *boardApp) runOperationChoice(item *rowAction) {
 	request := *item.restart
 	if o := a.operationOf(request.identity); o == nil || o.id != item.operation {
-		a.say("The restart changed. Open Actions again.")
+		a.say("Nothing changed: the restart has moved on since this menu opened. Open Actions again.")
 		return
 	}
 	a.submit("", func(core *Core) func(a *boardApp) {
-		err := request.send(core)
+		_, err := request.send(core)
 		return func(a *boardApp) {
 			if err != nil {
 				a.say(err.Message)

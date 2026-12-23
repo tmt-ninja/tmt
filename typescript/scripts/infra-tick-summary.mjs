@@ -725,17 +725,37 @@ export function collectInfraTick(
       joined.set(run.id, run);
     }
   const tracked = new Set(previous?.activeRunIds ?? []);
-  for (const id of tracked)
-    if (!joined.has(id)) {
-      const run = api.get(`${root}/actions/runs/${id}`);
-      assert.equal(identity(run, 'tracked run'), id, 'Tracked run identity changed.');
-      assert.ok(
-        SHA.test(run.head_sha) && Number.isSafeInteger(run.run_attempt) && run.run_attempt > 0,
-        'Incomplete tracked run provenance.'
-      );
-      time(run.created_at);
-      joined.set(id, run);
+  const unread = new Set([...tracked].filter((id) => !joined.has(id)));
+  const join = (run) => {
+    assert.ok(
+      SHA.test(run.head_sha) && Number.isSafeInteger(run.run_attempt) && run.run_attempt > 0,
+      'Incomplete tracked run provenance.'
+    );
+    time(run.created_at);
+    joined.set(run.id, run);
+    unread.delete(run.id);
+  };
+  // Tracked runs were active at the cursor, so most are among the newest runs
+  // created before it: a listing page reads up to 100 of them in one call. It
+  // stops at GitHub's 1,000 searchable rows or a page without any of them; the
+  // rest are read one by one.
+  if (unread.size > 1) {
+    const created = encodeURIComponent(`${createdSince}..${previous.until}`);
+    for (let page = 1; page <= 10; page++) {
+      const rows = api.get(
+        `${root}/actions/runs?created=${created}&per_page=100&page=${page}`
+      )?.workflow_runs;
+      assert.ok(Array.isArray(rows) && rows.length <= 100, 'Incomplete tracked run listing.');
+      const wanted = rows.filter((run) => unread.has(identity(run, 'tracked run')));
+      for (const run of wanted) join(run);
+      if (!wanted.length || rows.length < 100 || unread.size <= 1) break;
     }
+  }
+  for (const id of unread) {
+    const run = api.get(`${root}/actions/runs/${id}`);
+    assert.equal(identity(run, 'tracked run'), id, 'Tracked run identity changed.');
+    join(run);
+  }
   const runs = [...joined.values()].filter(
     (run) =>
       time(run.created_at) <= end &&
@@ -879,7 +899,7 @@ export function collectInfraTick(
   const candidates = stableListing(
     `${root}/issues?state=closed&since=${encodeURIComponent(overlap)}&sort=updated&direction=desc`
   ).filter((row) => time(row.updated_at) >= start && row.pull_request != null);
-  for (const row of candidates)
+  for (const row of candidates) {
     assert.ok(
       Number.isSafeInteger(row.number) &&
         row.number > 0 &&
@@ -888,16 +908,24 @@ export function collectInfraTick(
         row.pull_request?.url === `https://api.github.com/${root}/pulls/${row.number}`,
       'Incomplete closed PR candidate identity.'
     );
-  api.stage?.('PR hydration', open.length + candidates.length);
+    const merged = row.pull_request.merged_at;
+    assert.ok(merged === null || typeof merged === 'string', 'Missing merge evidence.');
+  }
+  // A merge time never changes, so a PR merged outside the interval, or never,
+  // is dropped before it costs a read. A shorter interval reads fewer.
+  const merged = candidates.filter(({ pull_request: { merged_at: at } }) => {
+    return at !== null && time(at) >= start && time(at) <= end;
+  });
+  api.stage?.('PR hydration', open.length + merged.length);
   const used = api.evidence?.().requests;
   assert.ok(Number.isSafeInteger(used) && used >= 0 && used <= 80, 'Missing API budget evidence.');
-  const required = candidates.length + (open.length || candidates.length ? 1 : 0);
+  const required = merged.length + (open.length || merged.length ? 1 : 0);
   assert.ok(
     required <= 80 - used,
-    `Infra tick API call budget exhausted (80 calls / 120 seconds; stage=PR hydration; PRs=${open.length + candidates.length}; H=${candidates.length}; required=${required}; remaining=${80 - used}).`
+    `Infra tick API call budget exhausted (80 calls / 120 seconds; stage=PR hydration; PRs=${open.length + merged.length}; H=${merged.length}; required=${required}; remaining=${80 - used}).`
   );
   const closed = [];
-  for (const candidate of candidates) {
+  for (const candidate of merged) {
     const pr = api.get(`${root}/pulls/${candidate.number}`);
     identity(pr, 'PR');
     assert.ok(
@@ -1619,13 +1647,20 @@ function main() {
       /(?:Infra tick (?:API call|time) budget exhausted|REST budget 80 exhausted)/.test(
         error.message
       );
-    const windowSplit = budgetRefused ? api.splitWindow(since, until) : null;
+    // The calls before PR hydration are the same for any --until, so a shorter
+    // interval cannot help a call budget they exhaust.
+    const fixedCost =
+      /(?:API call budget|REST budget 80) exhausted/.test(error.message) &&
+      !['PR hydration', 'PR review', 'failed run metadata', 'failure logs'].includes(stage);
+    const windowSplit = budgetRefused && !fixedCost ? api.splitWindow(since, until) : null;
     const splitGuidance =
       error.code === 'TICK_LIVE_SCAN_DEADLINE'
         ? 'Retry this invocation once. If the live listing remains inconsistent, escalate; the cursor is unchanged.'
         : windowSplit
           ? `Retry the unchanged command with --until ${windowSplit.prefix.until} (${windowSplit.boundarySource}). Prefix: ${since}..${windowSplit.prefix.until}; remaining: ${windowSplit.remaining.since}..${until}. Only after that prefix completes, retry the original --until ${until} using its resulting cursor. Do not edit the cursor or skip a refused prefix; a smaller window may still refuse on live evidence. Pick a smaller prefix or escalate if needed.`
-          : 'Retry a transient refusal once; after a second refusal stop and split the window with --until or escalate.';
+          : fixedCost
+            ? 'A shorter --until would not help: the refused reads do not depend on the interval. Escalate; the cursor is unchanged.'
+            : 'Retry a transient refusal once; after a second refusal stop and split the window with --until or escalate.';
     const report = {
       schema: 1,
       complete: false,

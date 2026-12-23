@@ -54,6 +54,8 @@ type managementChoice struct {
 	target OpsTarget
 	form   workspaceKind
 	action string
+	// pick answers the form's first field: an identity, or "" for no lead.
+	pick *string
 }
 
 func (a *boardApp) manageSquad() {
@@ -68,7 +70,7 @@ func (a *boardApp) manageSquad() {
 	}
 	menu := &boardMenu{title: "Workspace"}
 	add := func(label, action string, kind workspaceKind) {
-		menu.entries = append(menu.entries, boardMenuEntry{label: label, manage: &managementChoice{*selected, kind, action}})
+		menu.entries = append(menu.entries, boardMenuEntry{label: label, manage: &managementChoice{target: *selected, form: kind, action: action}})
 	}
 	if squad := a.workspaceSquad(); squad != nil {
 		menu.title = singleLine(squad.Name)
@@ -104,8 +106,70 @@ func (a *boardApp) chooseManagement(c managementChoice) {
 		a.workspaceAction(c.action)
 		return
 	}
+	kept := a.form != nil && a.form.kind == c.form && a.form.stage != stageResult
+	if c.pick == nil && !kept && (c.form == kindAdd || c.form == kindLead) {
+		a.pickAgent(c)
+		return
+	}
 	a.workspaceBegin(c.form)
+	if c.pick != nil && a.form != nil && a.form.kind == c.form && a.form.stage == stageFields {
+		a.workspaceSubmitField(*c.pick)
+	}
 }
+
+// pickAgent lists who can join or lead the selected squad; typing filters.
+func (a *boardApp) pickAgent(c managementChoice) {
+	squad := a.workspaceSquad()
+	if squad == nil || a.snapshot() == nil {
+		a.say("Select a visible squad explicitly.")
+		return
+	}
+	name := singleLine(squad.Name)
+	menu := &boardMenu{title: "Add to " + name}
+	if c.form == kindLead {
+		menu.title = "Lead of " + name
+	}
+	members := slices.Collect(maps.Values(a.snapshot().Roster.Members))
+	joined := func(m *OpsMember) bool { return slices.Contains(squad.Members, m.ID) }
+	slices.SortFunc(members, func(x, y *OpsMember) int {
+		if c.form == kindLead && joined(x) != joined(y) {
+			if joined(x) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(x.Name, y.Name)
+	})
+	add := func(id, label string) {
+		choice := c
+		choice.pick = &id
+		menu.entries = append(menu.entries, boardMenuEntry{id: "agent:" + id, label: label, manage: &choice})
+	}
+	for _, member := range members {
+		label := singleLine(member.Name)
+		switch {
+		case c.form == kindAdd && joined(member):
+			continue
+		case c.form == kindLead && squad.Lead != nil && *squad.Lead == member.ID:
+			label += pickNote + "leads now"
+		case c.form == kindLead && !joined(member):
+			label += pickNote + "joins the squad"
+		}
+		add(member.ID, label)
+	}
+	if c.form == kindLead && squad.Lead != nil {
+		add("", "No lead")
+	}
+	if len(menu.entries) == 0 {
+		a.say("Every agent is already in " + name + ".")
+		return
+	}
+	menu.allowFilter(nil)
+	a.menu = menu
+}
+
+// pickNote parts an agent's name from what choosing it means.
+const pickNote = "  ·  "
 
 func (a *boardApp) setSquadHidden(hide bool) {
 	squad := a.workspaceSquad()

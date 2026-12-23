@@ -101,7 +101,7 @@ func TestImplicitExternalCallerAttributesSenderMatchesNative(t *testing.T) {
 		"unmarked external pane: unknown",
 		"shape observe-only\n\"talk Receiver from an unmarked external pane --detach --json\" -> 0 ",
 		"bound external pane: verified Member",
-		`"workspace ls --json" -> 1 {"error":{"code":"WORKSPACE_HOST_UNSUPPORTED"`,
+		`"workspace ls --json" -> 0 {"version":1,"host":"pty"`,
 		`"whoami --json" -> 0 {"bound":true,"id":"<id>","name":"Member"`,
 	} {
 		if !strings.Contains(results["go"], want) {

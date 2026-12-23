@@ -245,7 +245,7 @@ func TestOrchPlanAddConsent(t *testing.T) {
 	}{
 		{"approved", "y\n", false, "Orchestration saved", []string{"Quiet"}},
 		{"cancelled", "n\n", false, "Not saved.", nil},
-		{"plans changed meanwhile", "y\n", true, "Preview again before saving", []string{"Rival"}},
+		{"plans changed meanwhile", "y\n", true, "Not saved: the settings changed at the same moment", []string{"Rival"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newOrchPlanWorld(t)

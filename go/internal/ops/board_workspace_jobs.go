@@ -61,10 +61,16 @@ func (a *boardApp) workspaceFormKey(key tui.KeyEvent) {
 				a.workspaceClose()
 				a.input = nil
 			}
+		case tui.KeyChar, tui.KeyBackspace:
+			// Typing on a button continues in the field that shows it.
+			if !key.Modifiers.Intersects(tui.KeyModControl | tui.KeyModAlt) {
+				draft.fieldsButton = nil
+				a.workspaceFieldKey(key)
+			}
 		}
 	case editing:
 		a.workspaceFieldKey(key)
-	case draft.stage == stageReview || draft.stage == stageResult && draft.operation != nil && draft.operation.preview != nil:
+	case draft.stage == stageReview:
 		order := draft.buttons()
 		buttons := make([]tui.Button, len(order))
 		for index, slot := range order {
@@ -165,7 +171,7 @@ func (a *boardApp) workspaceFieldKey(key tui.KeyEvent) {
 // workspaceConfirm applies the reviewed operation on the lane.
 func (a *boardApp) workspaceConfirm() {
 	draft := a.form
-	if draft == nil || !(draft.stage == stageReview || draft.stage == stageResult && draft.operation != nil && draft.operation.preview != nil) {
+	if draft == nil || draft.stage != stageReview {
 		a.say("This operation is already pending or finished; close and refresh.")
 		return
 	}
@@ -178,26 +184,16 @@ func (a *boardApp) workspaceConfirm() {
 	draft.scroll = tui.ScrollState{}
 	change := *draft.operation
 	a.submit("Applying workspace operation…", func(core *Core) func(a *boardApp) {
-		switch {
-		case change.rename != nil:
+		if change.rename != nil {
 			request := *change.rename
 			outcome, name, changed, err := renameIdentity(core, request)
 			return func(a *boardApp) { a.finishedMemberRename(request, outcome, name, changed, err) }
-		case change.publish != nil:
-			outcome := publishReviewed(core, change.publish)
-			return func(a *boardApp) { a.finishedWorkspace(outcome.Document, outcome.Complete, nil) }
-		case change.preview != nil:
-			outcome := refreshLeads(core, change.preview)
-			return func(a *boardApp) { a.finishedWorkspace(outcome.Document, outcome.Complete, nil) }
 		}
 		op := change.membership
 		config, err := LoadConfig(core)
 		var outcome Outcome
 		if err == nil {
-			outcome, err = applyWorkspace(core, config, op, nil)
-		}
-		if err == nil && (op.kind == "lead" || op.kind == "create" && op.member != nil) {
-			outcome = offerLeads(core, outcome)
+			outcome, err = applyWorkspace(core, config, op, change.leads)
 		}
 		return func(a *boardApp) {
 			if err != nil {
@@ -236,44 +232,4 @@ func renameIdentity(core *Core, request renameRequest) (outcome, name string, ch
 		return outcome, "", false, nil
 	}
 	return "", "", false, invalid
-}
-
-// publishReviewed is publish.rs apply: the reviewed leads replacement.
-func publishReviewed(core *Core, preview *LeadsPreview) Outcome {
-	applied, err := preview.apply(core)
-	if err != nil {
-		return Outcome{Obj("coreLeads", publicationFailure(err)), false}
-	}
-	return done(Obj("coreLeads", applied))
-}
-
-// refreshLeads is publish.rs refresh: prepare the reviewed intent again,
-// never repeating the squad change or applying.
-func refreshLeads(core *Core, preview *LeadsPreview) Outcome {
-	mutation, _ := Path(preview.document, "preview", "mutation").(*Object)
-	after, _ := Arr(Path(preview.document, "after"))
-	fresh, err := prepareLeads(core, mutation, after)
-	if err != nil {
-		return Outcome{Obj("coreLeads", publicationFailure(err)), false}
-	}
-	return done(Obj("coreLeads", fresh.document))
-}
-
-// offerLeads is publish.rs offer: after a lead change, preview the Core leads.
-func offerLeads(core *Core, outcome Outcome) Outcome {
-	if !outcome.Complete {
-		return outcome
-	}
-	mutation, after, err := leadIntent(core, "")
-	var preview *LeadsPreview
-	if err == nil {
-		preview, err = prepareLeads(core, mutation, after)
-	}
-	if err != nil {
-		outcome.Document.Set("coreLeads", publicationFailure(err))
-		outcome.Complete = false
-		return outcome
-	}
-	outcome.Document.Set("coreLeads", preview.document)
-	return outcome
 }

@@ -60,10 +60,8 @@ func (a *boardApp) closeMemberEvent(key *tui.KeyEvent, mouse *tui.MouseEvent) {
 		// Jumping to a pane joins with Talk's agent references.
 	case chosen == actDeleteIdentity:
 		a.closeMemberSubmit(true)
-	case chosen == actDeleteAndPublish && squad:
-		a.deleteSquadSubmit(true)
 	case chosen == actDelete && squad:
-		a.deleteSquadSubmit(false)
+		a.deleteSquadSubmit()
 	case chosen == actDelete:
 		a.closeMemberSubmit(false)
 	case input.Kind == tui.DialogInputMoved:
@@ -210,22 +208,18 @@ func (a *boardApp) finishedCloseMember(request closeRequest, outcome closeOutcom
 	draft.scroll = tui.ScrollState{}
 }
 
-// deleteSquadSubmit deletes the reviewed squad, with the reviewed leads
-// publication when the person chose it.
-func (a *boardApp) deleteSquadSubmit(publish bool) {
+// deleteSquadSubmit deletes the reviewed squad and ends its lead's rights.
+func (a *boardApp) deleteSquadSubmit() {
 	draft := a.form
 	if draft == nil || draft.kind != kindDeleteSquad || draft.stage != stageReview || draft.close == nil || draft.close.squad == nil ||
 		!sameViewer(draft.close.viewer, a.viewer()) {
 		return
 	}
 	squad := draft.close.squad
-	var publication *LeadsPreview
-	if publish {
-		if squad.publication == nil || squad.publicationErr != nil {
-			return
-		}
-		publication = squad.publication
+	if squad.lead && (squad.publication == nil || squad.publicationErr != nil) {
+		return
 	}
+	publication := squad.publication
 	members := make([]string, len(squad.members))
 	for index, member := range squad.members {
 		members[index] = member[0]
@@ -245,15 +239,18 @@ func (a *boardApp) deleteSquadSubmit(publish bool) {
 	})
 }
 
-// previewAfterDelete is publish.rs preview_after_delete: the leads Core
-// would hold without the reviewed room.
+// previewAfterDelete is whose rights end with the reviewed squad.
 func previewAfterDelete(core *Core, room roomTarget) (*LeadsPreview, *SquadError) {
-	if _, err := room.admit(core); err != nil {
-		return nil, err
-	}
-	mutation, after, err := leadIntent(core, room.id)
+	squad, err := room.admit(core)
 	if err != nil {
 		return nil, err
 	}
-	return prepareLeads(core, mutation, after)
+	plan, err := planDelete(core, squad)
+	if err != nil {
+		return nil, err
+	}
+	if plan == nil {
+		return nil, roomChanged("The squad has no lead any more. Close this and look again.")
+	}
+	return plan.preview, nil
 }

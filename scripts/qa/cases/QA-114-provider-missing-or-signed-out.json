@@ -1,0 +1,23 @@
+{
+  "id": "QA-114",
+  "title": "The provider is missing, signed out or out of quota",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "Three cases: no provider program, a provider that asks for a login, a provider that has no quota left."
+  ],
+  "steps": [
+    "`tmt run --save worker claude`, and New agent on the board."
+  ],
+  "expect": [
+    "The answer within 5 s says which provider, why, and the command that repairs it.",
+    "No member is shown as running, and none is left half made."
+  ],
+  "symptom": [
+    "The pane closes at once, or the member looks alive and never answers."
+  ],
+  "automated_by": "No script yet"
+}

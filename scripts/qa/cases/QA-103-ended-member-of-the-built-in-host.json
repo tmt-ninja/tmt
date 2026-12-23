@@ -1,0 +1,110 @@
+{
+  "id": "QA-103",
+  "title": "Start an ended member of the built-in host again, where you are",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    8832
+  ],
+  "start": [
+    "One member in the built-in host that had a turn. Its agent quit, crashed or was suspended with Ctrl-Z.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Go on from one of the places below: attach, a plain terminal, a tmux pane, or the four ways that the board offers.",
+    "Then type a line."
+  ],
+  "expect": [
+    "Attach says within 5 s that the agent ended, and one key starts it again.",
+    "The same conversation runs again, once, in the same place. \"New\" starts another one.",
+    "The open view connects by itself.",
+    "The line arrives once."
+  ],
+  "symptom": [
+    "The screen looks alive but takes no input. The choices of the board do nothing. `tmt resume` answers that the name is active on another pane."
+  ],
+  "control": "The agent had a turn before it ended.",
+  "proof": {
+    "fails_on": [
+      "6b4e544c32"
+    ],
+    "passes_on": [
+      "#8854 (db1b3cb18d) for attach, resume and suspended",
+      "#8859 for the board"
+    ],
+    "by": "qa-claude; the three ways to suspend are from qa-claude-2"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "ended.py",
+  "variants": [
+    {
+      "name": "attach-exit",
+      "runs": 3,
+      "what": "attach after /exit"
+    },
+    {
+      "name": "attach-crash",
+      "runs": 3,
+      "what": "attach after the agent was killed"
+    },
+    {
+      "name": "resume-terminal",
+      "runs": 3,
+      "what": "`tmt resume` in a plain terminal"
+    },
+    {
+      "name": "resume-tmux",
+      "runs": 3,
+      "what": "`tmt resume` in a tmux pane"
+    },
+    {
+      "name": "board-resume",
+      "runs": 3,
+      "what": "Resume the last session"
+    },
+    {
+      "name": "board-new",
+      "runs": 3,
+      "what": "Start a new session"
+    },
+    {
+      "name": "board-shell",
+      "runs": 3,
+      "what": "Open a shell here"
+    },
+    {
+      "name": "board-elsewhere",
+      "runs": 3,
+      "what": "the board is open while someone resumes it elsewhere"
+    },
+    {
+      "name": "suspended",
+      "runs": 3,
+      "what": "Ctrl-Z as Claude Code does it (it waits, and ps does not show it as stopped), then attach again"
+    },
+    {
+      "name": "suspended-itself",
+      "runs": 3,
+      "what": "the same, only the agent is stopped"
+    },
+    {
+      "name": "suspended-group",
+      "runs": 3,
+      "what": "the same, its whole process group is stopped"
+    }
+  ],
+  "automated_by": "TestAnEndedBuiltInMemberStartsAgainInItsTerminal in go/internal/cli, with #8854"
+}

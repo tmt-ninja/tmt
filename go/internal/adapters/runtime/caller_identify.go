@@ -5,6 +5,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -84,10 +85,14 @@ func (o Observer) IdentifyCaller(ctx context.Context, caller int, markers Caller
 }
 
 // ancestryFailure is the native AncestryError display for the failures Go
-// distinguishes: an expired bound, else an incomplete chain.
+// distinguishes: an expired bound, else an incomplete chain with the link that
+// refused it when the native walk knows it.
 func ancestryFailure(ctx context.Context, err error) error {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return errCallerAncestryTimeout
+	}
+	if link, ok := errors.AsType[*refusedLink](err); ok {
+		return fmt.Errorf("%w %w", ErrCallerAncestryUnavailable, link)
 	}
 	return ErrCallerAncestryUnavailable
 }

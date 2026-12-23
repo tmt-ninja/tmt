@@ -1,0 +1,25 @@
+{
+  "id": "QA-115",
+  "title": "Leave and close anything without losing it",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    8858,
+    8832
+  ],
+  "start": [
+    "A member open on the board and in `tmt attach`, a form with text, a running job."
+  ],
+  "steps": [
+    "Leave each one with the key that is shown, then close the terminal window.",
+    "Open them again."
+  ],
+  "expect": [
+    "The way out is visible in every view.",
+    "Members go on running, and text that was typed is still there or its loss was asked about."
+  ],
+  "symptom": [
+    "No key leaves the view, or closing a window ends an agent."
+  ],
+  "automated_by": "No script yet"
+}
