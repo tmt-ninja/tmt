@@ -102,7 +102,6 @@ type frameHitKind int
 
 const (
 	hitBack frameHitKind = iota
-	hitRename
 	hitMenu
 	hitResume
 	hitRelaunch
@@ -111,6 +110,7 @@ const (
 	hitChecklist
 	hitAddItem
 	hitDismiss
+	hitKinds // the number of kinds
 )
 
 // frameHit is what a click on the header, a menu row or a dialog choice does.
@@ -134,6 +134,7 @@ const (
 	noticeWaiting inputNotice = iota
 	noticeNotSent
 	noticeUnconfirmed
+	noticeOverLimit
 )
 
 type seenLocated struct {
@@ -161,7 +162,9 @@ type openStream struct {
 	attempt  uint32
 	view     terminalView
 	window   *ptyprotocol.Size
-	stream   terminalStream
+	// closed: the connection ended after the program did.
+	closed bool
+	stream terminalStream
 }
 
 // caretAt is where the frame puts the real cursor for the program.
@@ -188,9 +191,19 @@ type terminalTab struct {
 	// pressed: the program got a press and is owed its release.
 	pressed   bool
 	dismissed *frameDialog
-	menu      *frameMenu
-	cursor    int
-	hits      []struct {
+	// exits counts ends, so an answer from before one is not believed.
+	exits int
+	// repaint: the last answer needs a frame although Core gave the same one
+	// before; the stream opens with the frame.
+	repaint bool
+	// acting: Core is starting or continuing the framed program.
+	acting bool
+	held   *heldInput
+	// gather collects input instead of sending it.
+	gather *[]byte
+	menu   *frameMenu
+	cursor int
+	hits   []struct {
 		area tui.Rect
 		hit  frameHit
 	}
@@ -256,6 +269,14 @@ func (t *terminalTab) located(identity string, answer located, nowMS uint64) {
 			t.dismissed = nil
 		}
 	}
+	if open := t.open; open != nil && open.identity == identity && open.view.condition.kind == conditionExited && answer.kind == locatedStream && answer.term.ended == nil {
+		// A program runs there again. The same connection carries it,
+		// unless that ended with the last one.
+		if open.view.condition = (condition{kind: conditionLive}); open.closed {
+			t.open = nil
+		}
+		t.setNotice(identity, nil)
+	}
 	if t.seen == nil {
 		t.seen = map[string]*seenLocated{}
 	}
@@ -288,7 +309,7 @@ func (t *terminalTab) openFrame(identity string) {
 
 // closeFrame returns to the board; the stream drops on the next pass.
 func (t *terminalTab) closeFrame() {
-	t.framed, t.notice, t.menu = nil, nil, nil
+	t.framed, t.notice, t.menu, t.held = nil, nil, nil, nil
 	t.hits, t.area, t.caret = nil, nil, nil
 }
 
@@ -354,7 +375,7 @@ func (t *terminalTab) inputNotice(identity string) (string, bool) {
 	if t.notice == nil || t.notice.identity != identity {
 		return "", false
 	}
-	return [...]string{"Input not sent. Try again when ready.", "Input not sent.", "Input unconfirmed."}[t.notice.notice], true
+	return [...]string{"Your typing is kept and sent when the terminal connects.", "Input not sent.", "Input unconfirmed.", "Too much text while connecting: the last part was not sent."}[t.notice.notice], true
 }
 
 func (t *terminalTab) modes() vt100.Modes {
@@ -389,17 +410,25 @@ func (t *terminalTab) apply(epoch uint64, event streamEvent) bool {
 		open.view.condition = condition{kind: conditionConnecting, attempt: event.attempt}
 	case "screen":
 		t.showScreen(event.screen)
-		open.view.condition = condition{kind: conditionLive}
-		if t.notice != nil && t.notice.identity == identity && t.notice.notice == noticeWaiting {
-			t.notice.notice = noticeNotSent
+		if open.view.condition.kind == conditionExited {
+			// Perhaps a new program draws; only Core says that one runs.
+			t.recheck(identity)
+			return true
 		}
+		open.view.condition = condition{kind: conditionLive}
 	case "exited":
 		open.view.condition = condition{kind: conditionExited, exit: event.exit}
+		t.exits++
 	case "evicted":
 		open.view.condition = condition{kind: conditionEvicted, eviction: event.eviction}
 	case "refused":
 		open.view.condition = condition{kind: conditionRefused, refusal: event.refusal}
 	case "lost":
+		if open.view.condition.kind == conditionExited {
+			open.closed = true
+			t.recheck(identity)
+			return true
+		}
 		open.view.condition = condition{kind: conditionLost, lost: event.lost}
 	case "input-not-sent":
 		notice := noticeNotSent

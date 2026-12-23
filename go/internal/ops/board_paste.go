@@ -43,7 +43,7 @@ func (a *boardApp) paste(text string) {
 		a.nameEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 	case a.isFramed() || a.typingSelectedTerminal():
 		if _, dialog := a.frameDialog(); !dialog && a.terminal.menu == nil {
-			a.typeTerminalBytes(tui.TerminalPasteBytes(text, a.terminal.modes()))
+			a.typeInTerminal(tui.Event{Kind: tui.EventPaste, Paste: text})
 		}
 	case a.confirm == nil && a.standalone.shown && a.standalone.page != nil:
 		a.standaloneEvent(tui.Event{Kind: tui.EventPaste, Paste: text})

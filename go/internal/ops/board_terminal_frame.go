@@ -3,6 +3,7 @@ package ops
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
@@ -197,7 +198,14 @@ func (a *boardApp) jumpToTerminal(row *Object) bool {
 // openMemberFrame fills the board with identity's terminal.
 func (a *boardApp) openMemberFrame(identity string) { a.terminal.openFrame(identity) }
 
-func (a *boardApp) closeMemberFrame() { a.terminal.closeFrame() }
+func (a *boardApp) closeMemberFrame() {
+	kept := a.terminal.held != nil
+	name := a.terminalMemberName()
+	a.terminal.closeFrame()
+	if kept {
+		a.say("Not sent to " + name + ": its terminal was still connecting.")
+	}
+}
 
 func (a *boardApp) applyTerminalLocated(identity string, answer located) {
 	framed, _ := a.terminal.framedIdentity()
@@ -344,11 +352,12 @@ func (a *boardApp) menuEntries(menu frameMenu) []frameMenuRow {
 	return append(rows, frameMenuRow{kind: frameMenuDivider}, choice("+ Add item", &frameHit{kind: hitAddItem}))
 }
 
-// frameAct is a click on the header, a menu row or a dialog choice; the
-// Core actions join with the input port's action lane.
-func (a *boardApp) frameAct(hit frameHit) {
-	if !a.isFramed() {
-		return
+// frameAct is a click on the header, a menu row or a dialog choice. It
+// reports whether the kind has an action; a test asks it for every kind.
+func (a *boardApp) frameAct(hit frameHit) bool {
+	identity, framed := a.terminal.framedIdentity()
+	if !framed {
+		return true
 	}
 	a.terminal.setMenu(nil)
 	switch hit.kind {
@@ -376,7 +385,77 @@ func (a *boardApp) frameAct(hit frameHit) {
 		a.workspaceAction("MemberNotes")
 	case hitDismiss:
 		a.terminal.dismiss(hit.dialog)
+	case hitResume:
+		a.frameCall("Resuming…", "terminal.resume", Obj("identityId", identity), terminalActWithin)
+	case hitRelaunch:
+		progress, kind := "Starting "+a.terminalMemberName()+"…", "resume"
+		switch hit.relaunch {
+		case ptyprotocol.RelaunchNew:
+			kind = "new"
+		case ptyprotocol.RelaunchShell:
+			progress, kind = "Opening a shell…", "shell"
+		}
+		a.frameCall(progress, "terminal.relaunch", Obj("identityId", identity, "kind", kind), relaunchWithin)
+	case hitColab:
+		a.openFramedColab()
+	case hitMember:
+		if row := a.identityRow(hit.member); row != nil && a.jumpToTerminal(row) {
+			break
+		}
+		// A member on another host has no frame: its row is selected.
+		a.closeMemberFrame()
+		if target := a.memberLinkTarget(hit.member); target != nil {
+			a.showInAgents(*target)
+		} else {
+			a.say("Not opened: that member is no longer on the board.")
+		}
+	default:
+		return false
 	}
+	return true
+}
+
+// frameCall is one Core call for the framed program. The frame's dialog
+// shows its progress and why Core refused it, so a dismissed one returns.
+func (a *boardApp) frameCall(progress, operation string, input any, within time.Duration) {
+	t := &a.terminal
+	if t.acting {
+		return
+	}
+	identity, _ := t.framedIdentity()
+	t.acting, t.dismissed = true, nil
+	a.submit(progress, func(core *Core) func(*boardApp) {
+		_, err := core.APIWithin(operation, input, within)
+		return func(a *boardApp) {
+			a.terminal.acting, a.notice = false, nil
+			if err != nil {
+				a.notice = &boardNotice{text: a.noticeNames(singleLine(err.Message)), failed: true}
+			}
+			a.terminal.recheck(identity)
+		}
+	})
+}
+
+// openFramedColab opens Colab in the browser.
+func (a *boardApp) openFramedColab() {
+	opener := a.linkOpener()
+	a.submitAct("Opening Colab…", func(core *Core) (string, *SquadError) {
+		opened, err := core.JSON("colab", "open")
+		if err != nil {
+			return "", err
+		}
+		link, ok := Str(Path(opened, "link"))
+		if !ok {
+			link, ok = Str(Path(opened, "shortLink"))
+		}
+		if !ok {
+			return "", newError("SQUAD_CORE_INVALID", "Colab gave no link. Start it with: tmt colab serve")
+		}
+		if err := openLink(link, opener); err != nil {
+			return "", newError("SQUAD_LINK_FAILED", err.Error())
+		}
+		return "Opened Colab in the browser.", nil
+	})
 }
 
 // renderMemberFrame is the whole board: the header on row 0, the member's

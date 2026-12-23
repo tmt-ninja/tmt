@@ -51,6 +51,7 @@ func (a *boardApp) memberStreamJob() (LaneJob, bool) {
 		return LaneJob{}, false
 	}
 	t.locating = true
+	exits := t.exits
 	return LaneJob{work: func(core *Core) func(*boardApp) {
 		result := locateMember(core, id)
 		return func(a *boardApp) {
@@ -58,12 +59,22 @@ func (a *boardApp) memberStreamJob() (LaneJob, bool) {
 			if current, ok := a.terminal.framedIdentity(); !ok || current != id {
 				return
 			}
+			if a.terminal.exits != exits {
+				return
+			}
+			if seen := a.terminal.seen[id]; seen == nil || seen.stale {
+				a.terminal.repaint = true
+			}
 			if result.kind == locatedFailed {
-				a.closeMemberFrame()
-				a.say(result.failed)
+				kept := a.terminal.held != nil
+				a.terminal.closeFrame()
+				if a.say(result.failed); kept {
+					a.say("Your typing was not sent: " + result.failed)
+				}
 				return
 			}
 			a.applyTerminalLocated(id, result)
+			a.settleHeld()
 		}
 	}}, true
 }
@@ -204,7 +215,11 @@ func (l *TerminalLink) Ended(message ptyprotocol.ServerMessage) BoardEvent {
 }
 
 func (l *TerminalLink) event(event streamEvent) BoardEvent {
-	return BoardEvent{apply: func(a *boardApp) { a.terminal.apply(l.epoch, event) }}
+	return BoardEvent{apply: func(a *boardApp) {
+		if a.terminal.apply(l.epoch, event) {
+			a.settleHeld()
+		}
+	}}
 }
 
 func (a *boardApp) sendTerminalBytes(data []byte) {
@@ -212,6 +227,10 @@ func (a *boardApp) sendTerminalBytes(data []byte) {
 		return
 	}
 	t := &a.terminal
+	if t.gather != nil {
+		*t.gather = append(*t.gather, data...)
+		return
+	}
 	id, framed := t.framedIdentity()
 	if !framed && a.terminals.typing != nil {
 		id = *a.terminals.typing

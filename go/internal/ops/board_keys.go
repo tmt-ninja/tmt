@@ -169,7 +169,7 @@ func (a *boardApp) frameKey(key tui.KeyEvent) bool {
 		a.terminal.sync(nil, nil)
 		return true
 	}
-	a.terminalKey(key)
+	a.typeInTerminal(tui.Event{Kind: tui.EventKey, Key: key})
 	return true
 }
 

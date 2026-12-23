@@ -172,7 +172,14 @@ func serveTerminal(ctx context.Context, link *ops.TerminalLink, deliver func(ops
 					link.Resized(msg.Size)
 					dirty = true
 				}
-			case ptyprotocol.ServerEvicted, ptyprotocol.ServerRefused, ptyprotocol.ServerExited:
+			case ptyprotocol.ServerExited:
+				// The kept terminal stays connected: what runs there next
+				// draws on this screen. An older supervisor closes instead.
+				if dirty && !deliver(link.Show()) || !deliver(link.Ended(msg)) {
+					return nil
+				}
+				dirty = false
+			case ptyprotocol.ServerEvicted, ptyprotocol.ServerRefused:
 				if dirty {
 					deliver(link.Show())
 				}

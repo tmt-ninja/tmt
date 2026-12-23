@@ -423,7 +423,9 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 // changed, so an unchanged read paints nothing.
 func (b *BoardSession) Apply(event BoardEvent) bool {
 	b.app.Apply(event)
-	return !event.unchanged
+	repaint := b.app.terminal.repaint
+	b.app.terminal.repaint = false
+	return !event.unchanged || repaint
 }
 
 func (b *BoardSession) Refresh() *time.Duration { return b.refresh }

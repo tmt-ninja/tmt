@@ -678,7 +678,10 @@ member, the one open `Stream` with the view it last drew, the dismissed dialog, 
 menu and the hit areas of the last draw. `Tab::sync`, called once per board-loop pass, opens,
 replaces or drops the stream so it matches the frame; every open takes a new epoch and
 `BoardEvent::Terminal` carries it. Core finding no stream for the framed member closes the frame
-and says so.
+and says so. An answer to a pending open always paints a frame, also when it equals the last one,
+because the stream opens with the frame. Keys and pastes typed before the first screen are held
+(`board_terminal_held.go`, up to one largest paste), encoded with the program's modes and sent
+once, in order; over the limit, on leaving, or when no program takes them, the board says so.
 
 The header shows the member's name and state (`◌ connecting…` before the first screen,
 `◌ reconnecting…` while a lost stream retries, `● connected`, `■ paused` with Resume,
@@ -700,8 +703,12 @@ scope), which closes the frame and is never sent; `workspace_keys` warns when th
 A paused member (`MemberTerm::paused`) or an ended agent shows a dialog over the dimmed screen
 (`Dialog::Paused`: Resume, back; `Dialog::Ended`: Resume the last session, `n` a new one, `s` a
 shell here, back) that takes the keys until Esc dismisses it; the header keeps the state and
-the dialog comes back the next time that state begins. Each choice is a `Request::Terminal`
-whose failure shows in the dialog. A stream that ended (`Evicted`, `Refused`, `Lost`) keeps its
+the dialog comes back the next time that state begins. Each choice is one `terminal.relaunch` or
+`terminal.resume` (`frameCall`) whose progress and failure show in the dialog. `frameAct` has an
+action for every `frameHitKind`; a test asks it for each. The stream stays open after `Exited`,
+and Core's answer that a program runs again makes the same view live, or opens a new stream when
+the supervisor closed the old one. An answer that Core was asked for before the end is dropped.
+A stream that ended (`Evicted`, `Refused`, `Lost`) keeps its
 last screen, dimmed, under a line that says why; `⏎` asks Core again and reconnects.
 
 `paint` lays the cells with the program's own colours (`foreign::style`): a bigger screen is cut
