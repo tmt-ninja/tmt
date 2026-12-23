@@ -229,8 +229,11 @@ func (s *scaleTeam) quiet() {
 	s.w.t.Helper()
 	s.w.waitFor(20*time.Second, "every program of the ended server to finish", func() bool {
 		res, err := clitest.RunSpec(s.w.ctx, ports.ProcessSpec{Path: "/bin/ps", Args: []string{"-A", "-o", "args="},
-			Timeout: 5 * time.Second, MaxOut: 4 << 20})
-		return err == nil && res.ExitCode == 0 && !strings.Contains(string(res.Stdout), s.w.root+"/")
+			Env: s.w.env(restoreRun{outside: true}), Timeout: 5 * time.Second, MaxOut: 4 << 20})
+		if err != nil || res.ExitCode != 0 {
+			s.w.t.Fatalf("list processes: exit %d, %v", res.ExitCode, err)
+		}
+		return !strings.Contains(string(res.Stdout), s.w.root+"/")
 	})
 }
 
