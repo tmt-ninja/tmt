@@ -1160,7 +1160,7 @@ func (c *bindingConflictDocument) writeWarning(w io.Writer, term clistyle.Termin
 		return nil
 	}
 	return clistyle.WriteWarning(w, term, fmt.Sprintf("Pane %s runs on, but no longer carries the mark of %s: another TMT data directory took it, or it was cleared. %s stays recorded there.",
-		c.Pane, name, name), "If it is still "+string(name)+"'s pane, run in it: "+c.NextStep)
+		c.Pane, name, name), "If it is still "+string(name)+"'s pane, run in it: "+c.NextStep+". If not, run in it: "+flavor.Binary+" unbind")
 }
 
 func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {

@@ -194,11 +194,22 @@ func (app application) resolveTalkRecipient(ctx context.Context, root home.Root,
 		return nil, identityMissing(target)
 	}
 	failure := inactiveCheckTarget(target)
+	if reconciled.state == core.BindingMarkerMismatch && reconciled.entry.binding != nil {
+		// The pane may belong to somebody else now: nothing is typed into it.
+		return nil, contestedTalk(*reconciled.entry.identity, *reconciled.entry.binding)
+	}
 	if reconciled.entry.identity.Lifetime == core.LifetimeSaved {
 		failure.Suggestion = "A saved identity without an active pane receives plain `" + flavor.Binary +
 			" talk <identity> <message>` through its inbox; run the command again."
 	}
 	return nil, failure
+}
+
+func contestedTalk(identity core.Identity, binding core.Binding) *output.Failure {
+	failure := bindingFailure("RECONCILIATION_FAILED", fmt.Sprintf(
+		"Pane %s no longer carries the mark of %s and may belong to somebody else. Nothing was sent.", binding.PaneID, identity.Name), 1)
+	failure.Suggestion = contestedNextStep(identity, binding)
+	return failure
 }
 
 // talkRecipientObservation is resolution's own read of the recipient's

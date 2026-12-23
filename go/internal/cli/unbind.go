@@ -250,7 +250,10 @@ func (b bindingCLI) unbindProbed(ctx context.Context, pane ports.PaneRef, probe 
 			return requiredBindingLookup(err)
 		}
 		state, observed := core.EvaluateBinding(*entry.identity, entry.binding, probe)
-		if state != core.BindingActive || observed == nil || entry.binding.PaneIncarnation == nil {
+		// The caller runs in the recorded pane, so it may also end a record
+		// whose mark is foreign or gone. Clearing touches only its own mark.
+		proved := state == core.BindingActive && observed != nil || state == core.BindingMarkerMismatch
+		if !proved || entry.binding.PaneIncarnation == nil {
 			return bindingUnverified()
 		}
 		var changed bool

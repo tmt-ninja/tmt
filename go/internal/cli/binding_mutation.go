@@ -487,6 +487,9 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 			}
 			return bindingEntry{}, bindingFailure("PANE_ALREADY_BOUND", "Pane is already bound to another name.", 5)
 		}
+		if state == core.BindingMarkerMismatch && (existing.identity == nil || existing.identity.ID != occupant.identity.ID) {
+			return bindingEntry{}, contestedPaneTaken(*occupant.identity, *occupant.binding)
+		}
 		// An unfamiliar marker or changed pane is not permission to adopt it.
 		return bindingEntry{}, bindingUnverified()
 	}
@@ -635,8 +638,22 @@ func (b bindingCLI) refuseHeldPane(ctx context.Context, key core.EndpointKey, se
 func bindingContested(identity core.Identity, binding core.Binding) *output.Failure {
 	failure := bindingFailure("NAME_ALREADY_ACTIVE", fmt.Sprintf(
 		"%s is recorded in pane %s, whose process still runs, though the pane lost its mark. Nothing was changed.", identity.Name, binding.PaneID), 5)
-	failure.Suggestion = fmt.Sprintf("Run in pane %s: %s. If %s is not there any more, close that pane and run this command again.",
-		binding.PaneID, newBindingConflict(identity, binding).NextStep, identity.Name)
+	failure.Suggestion = contestedNextStep(identity, binding)
+	return failure
+}
+
+// contestedNextStep names both ways to settle a contested pane. Both run in
+// that pane, so neither needs it closed.
+func contestedNextStep(identity core.Identity, binding core.Binding) string {
+	return fmt.Sprintf("If %s is still in pane %s, run in it: %s. If not, run in it: %s unbind",
+		identity.Name, binding.PaneID, newBindingConflict(identity, binding).NextStep, flavor.Binary)
+}
+
+// contestedPaneTaken answers a bind of another member in a contested pane.
+func contestedPaneTaken(identity core.Identity, binding core.Binding) *output.Failure {
+	failure := bindingFailure("PANE_ALREADY_BOUND", fmt.Sprintf(
+		"Pane %s is still recorded for %s, though it lost that mark. Nothing was changed.", binding.PaneID, identity.Name), 5)
+	failure.Suggestion = contestedNextStep(identity, binding) + ", then this command again."
 	return failure
 }
 

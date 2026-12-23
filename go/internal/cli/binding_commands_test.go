@@ -652,6 +652,22 @@ func TestAnotherStoreNeverMakesAMemberDisappear(t *testing.T) {
 		t.Fatalf("take back = %+v", report.JSON())
 	}
 	owner("taken back", false)
+
+	// The other way out: the member is gone, and the pane is used for another.
+	server.Run("set-option", "-p", "-u", "-t", pane, tmux.AgentOption)
+	report := first("name", "Next")
+	refused, ok := report.(*output.Failure)
+	if !ok || refused.Code != "PANE_ALREADY_BOUND" || !strings.Contains(refused.Message, "Owner") ||
+		!strings.Contains(refused.Suggestion, flavor.Binary+" unbind") {
+		t.Fatalf("another member in a contested pane = %+v", report)
+	}
+	owner("after the refusal", true)
+	if report := first("unbind"); report.ExitStatus() != 0 || bindingTestJSON(t, report)["name"] != "Owner" {
+		t.Fatalf("unbind of a contested member = %+v", report.JSON())
+	}
+	if report := first("name", "Next"); report.ExitStatus() != 0 {
+		t.Fatalf("name after unbind = %+v", report.JSON())
+	}
 }
 
 func bindingCommandStore(t *testing.T) *storage.Storage {
