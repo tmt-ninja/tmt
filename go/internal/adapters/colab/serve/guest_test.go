@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -411,6 +413,53 @@ func TestAGrantAndItsEndLastThroughARestart(t *testing.T) {
 	if _, code := f.dialGuest(t, d); code != 403 {
 		t.Fatal(code)
 	}
+}
+
+// sendingThreads reports that a guest's comment update waits for its tab. An
+// update that has not got so far ends by itself when the hub stops.
+func sendingThreads() bool {
+	stacks := make([]byte, 1<<20)
+	stacks = stacks[:runtime.Stack(stacks, true)]
+	return slices.ContainsFunc(strings.Split(string(stacks), "\n\n"), func(one string) bool {
+		return strings.Contains(one, "(*guestPeer).tellThreads") && strings.Contains(one, "sync.(*Mutex).Lock")
+	})
+}
+
+// The hub closes the owner's files only after nothing of a guest reads from them (#8901).
+func TestStoppingWaitsForAGuestsCommentUpdate(t *testing.T) {
+	f := hubFixture(t)
+	g := f.guestTab(t)
+	g.join()
+	g.next("threads", &object{}) // the first update has been told
+	f.hub.Lock()
+	var tab *guestPeer
+	for g := range f.guests {
+		tab = g
+	}
+	f.hub.Unlock()
+	// The tab takes nothing now, so the update that is due stays under way.
+	tab.sending.Lock()
+	f.hub.Lock()
+	f.guestThreadsDue(id(1))
+	f.hub.Unlock()
+	deadline := time.Now().Add(receiveWait)
+	for !sendingThreads() {
+		if time.Now().After(deadline) {
+			tab.sending.Unlock()
+			t.Fatal("the update did not get to the tab")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	f.Stop()
+	<-tab.ctx.Done()
+	select {
+	case err := <-f.done:
+		tab.sending.Unlock()
+		t.Fatal("the hub stopped before the guest's update ended", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	tab.sending.Unlock()
+	must(t, <-f.done)
 }
 
 func TestARestoredHubIsClosedToGuests(t *testing.T) {

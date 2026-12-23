@@ -615,3 +615,20 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** Each page opens with its text and takes an edit. The message "This browser did not
   keep the key of this device" appears only on a device that was paired before this version. After
   you run the two commands in the message and pair again, it works.
+
+### QA-047 Stop Colab while a guest has the shared page open
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Share one page with a guest and open it in the guest's browser. The owner has it open too.
+  2. The owner sends comments one after another. While they arrive, run `tmt colab stop`, then
+     `tmt colab serve --background`. Do this 20 times.
+  3. After each round, compare the comments on both screens with the ones that were sent.
+- **Expected:** Every stop ends without an error, and nothing in the Colab log says "panic". After each
+  start both screens connect again by themselves. No comment that was sent is missing or doubled.
+- **Reproduce:** `TestStoppingWaitsForAGuestsCommentUpdate` in `go/internal/adapters/colab/serve`
+  fails on a version without the fix.
+- **Verify:** 20 rounds out of 20 as expected.
+- **Automated by:** the same test. It holds one update open while the serve stops, in one process.
+- **Origin:** #8901

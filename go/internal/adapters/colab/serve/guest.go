@@ -223,14 +223,24 @@ func (s *Server) guestSocket(w http.ResponseWriter, r *http.Request, d colabstor
 	conn.SetReadLimit(frameLimit)
 	// A tab that is removed does not wait for its next frame.
 	context.AfterFunc(p.ctx, func() { conn.CloseNow() })
-	time.AfterFunc(0, p.keepalive)
-	time.AfterFunc(0, p.tellThreads)
+	p.start(p.keepalive)
+	p.start(p.tellThreads)
 	for {
 		kind, raw, err := conn.Read(p.ctx)
 		if err != nil || kind != websocket.MessageText || p.frame(raw) != nil {
 			return
 		}
 	}
+}
+
+// start runs do beside the tab's frames. Stopping waits for it, as it reads from
+// the owner. Only the tab's own connection starts one, which is itself waited for.
+func (p *guestPeer) start(do func()) {
+	p.server.tunnels.Add(1)
+	time.AfterFunc(0, func() {
+		defer p.server.tunnels.Done()
+		do()
+	})
 }
 
 func (p *guestPeer) keepalive() {
@@ -314,7 +324,7 @@ func (p *guestPeer) join(ctx context.Context, f guestFrame) error {
 	if err = p.send("page-joined", pageJoined{Stored: true, Revision: joined.Revision, Last: joined.Last, Known: joined.Known, Page: joined.Page}); err != nil {
 		return err
 	}
-	time.AfterFunc(0, func() {
+	p.start(func() {
 		for c := range sub.Out {
 			if p.send("page-changed", c) != nil {
 				break
