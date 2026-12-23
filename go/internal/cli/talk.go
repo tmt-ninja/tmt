@@ -69,6 +69,31 @@ type talkPlan struct {
 	captured bool
 	// noReply sends an announcement: no receipt, capture, waiter or notice.
 	noReply bool
+	// fyi: the sender named --kind fyi, so its defaults chose what the other
+	// flags left open.
+	fyi bool
+}
+
+// talkIntent is the priority and reply obligation of one talk. Only a kind the
+// sender typed changes them: an explicit fyi is low and asks for no reply,
+// unless a flag names the priority or needs the reply. Passthrough text is not
+// a request and has neither.
+func talkIntent(inv invocation) (priority string, noReply, fyi bool) {
+	priority, noReply = inv.options["priority"], inv.has("no-reply")
+	if inv.has("passthrough") {
+		return priority, noReply, false
+	}
+	if inv.has("urgent") {
+		priority = "urgent"
+	}
+	fyi = inv.options["kind"] == string(core.DigestKindFyi)
+	if fyi && priority == "" {
+		priority = "low"
+	}
+	if fyi && !inv.has("reply") && !inv.has("timeout") {
+		noReply = true
+	}
+	return priority, noReply, fyi
 }
 
 func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
@@ -78,11 +103,7 @@ func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
 		digestKind: core.DigestKind(inv.options["kind"]), passthrough: inv.has("passthrough"),
 		warnOverlap: !inv.json && !inv.has("force"),
 	}
-	plan.priority = inv.options["priority"]
-
-	if plan.urgent && !plan.passthrough {
-		plan.priority = "urgent"
-	}
+	plan.priority, plan.noReply, plan.fyi = talkIntent(inv)
 	if inv.has("max-wait") {
 		ms, ok := digestsettings.DurationMillis(inv.options["max-wait"])
 		if !ok || !core.ValidLowMaxWaitMs(ms) {
@@ -90,7 +111,6 @@ func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
 		}
 		plan.lowMaxWaitMs = ms
 	}
-	plan.noReply = inv.has("no-reply")
 	if plan.noReply {
 		plan.detach = true
 		plan.preambleEvery = 0
@@ -175,6 +195,16 @@ func talkUsage(message string) *output.Failure {
 	return &output.Failure{Code: "USAGE_ERROR", Message: message, Status: 1}
 }
 
+// needsInbox refuses a target without an identity. A sender who only named the
+// kind also gets the flags that send the message to such a pane.
+func (plan talkPlan) needsInbox(message string) *output.Failure {
+	failure := talkUsage(message)
+	if plan.fyi {
+		failure.Suggestion = "--kind fyi defaults to low priority and no reply. Add --priority normal --reply to send it to a pane without an identity."
+	}
+	return failure
+}
+
 func talkConfigFailure() *output.Failure {
 	return &output.Failure{Code: "CONFIG_ERROR", Message: "Could not read talk settings.", Status: 1}
 }
@@ -232,6 +262,9 @@ func (r talkReport) MarshalJSON() ([]byte, error) {
 	if r.LowMaxWaitMs != 0 {
 		document.put("lowMaxWaitMs", r.LowMaxWaitMs)
 	}
+	if r.noReply {
+		document.put("replyExpected", false)
+	}
 	if r.RequestedPriority == "urgent" && r.Priority == "normal" {
 		setText("reason", "urgent_limit")
 	}
@@ -286,21 +319,25 @@ func (r talkReport) Human(w io.Writer) error {
 	target := r.Target
 	term := outputTerminal(w)
 	if r.Priority == "low" && r.Status == "queued" {
+		noun := "request"
 		if r.noReply {
-			_, err := fmt.Fprintf(w, "Queued announcement %s for %s. No reply requested.\n", r.RequestID, clistyle.Escape(target))
+			noun = "message"
+		}
+		if _, err := fmt.Fprintf(w, "Queued low-priority %s %s for %s. %s\n", noun, r.RequestID, clistyle.Escape(target), r.lowDelivery()); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintf(w, "Queued low-priority request %s for %s.\n", r.RequestID, clistyle.Escape(target)); err != nil {
-			return err
-		}
-		return clistyle.WriteHint(w, term, fmt.Sprintf("retrieve it later with "+flavor.Binary+" result %s", r.RequestID))
+		return r.humanClosing(w, term)
 	}
 	if r.noReply && r.DigestUntilMs == nil && !r.boundOffline && r.DeliveryState != "uncertain" && r.Status != "held" {
 		verb, preposition := "Queued", "for"
 		if r.Pane != "" {
 			verb, preposition = "Sent", "to"
 		}
-		_, err := fmt.Fprintf(w, "%s message %s %s %s. No reply requested.\n", verb, r.RequestID, preposition, clistyle.Escape(target))
+		noun := "message"
+		if r.Priority == "low" {
+			noun = "low-priority message"
+		}
+		_, err := fmt.Fprintf(w, "%s %s %s %s %s. No reply requested.\n", verb, noun, r.RequestID, preposition, clistyle.Escape(target))
 		return err
 	}
 	if r.RequestedPriority == "urgent" && r.Priority == "normal" {
@@ -312,18 +349,14 @@ func (r talkReport) Human(w io.Writer) error {
 		if _, err := fmt.Fprintf(w, "Held %s: the talk limit for this pair is reached, so it waits for a person. Nothing reached %s. %s\n", r.RequestID, clistyle.Escape(target), clistyle.Escape(r.Suggestion)); err != nil {
 			return err
 		}
-		return clistyle.WriteHint(w, term, fmt.Sprintf("retrieve it later with "+flavor.Binary+" result %s", r.RequestID))
+		return r.humanClosing(w, term)
 	}
 	if r.DigestUntilMs != nil {
-		seconds := *r.RemainingMs / 1000
-		if *r.RemainingMs%1000 != 0 {
-			seconds++
-		}
 		if _, err := fmt.Fprintf(w, "Queued %s: %s is in digest mode for %d seconds (until UTC epoch %d ms); delivery is in its next checklist.\n",
-			r.RequestID, clistyle.Escape(target), seconds, *r.DigestUntilMs); err != nil {
+			r.RequestID, clistyle.Escape(target), r.remainingSeconds(), *r.DigestUntilMs); err != nil {
 			return err
 		}
-		return clistyle.WriteHint(w, term, fmt.Sprintf("retrieve it later with "+flavor.Binary+" result %s", r.RequestID))
+		return r.humanClosing(w, term)
 	}
 	var message string
 	switch {
@@ -364,7 +397,33 @@ func (r talkReport) Human(w io.Writer) error {
 			return err
 		}
 	}
+	return r.humanClosing(w, term)
+}
+
+// humanClosing says how the exchange ends for the sender: no reply, or where to
+// read it later.
+func (r talkReport) humanClosing(w io.Writer, term clistyle.Terminal) error {
+	if r.noReply {
+		_, err := fmt.Fprintln(w, "No reply requested.")
+		return err
+	}
 	return clistyle.WriteHint(w, term, fmt.Sprintf("retrieve it later with "+flavor.Binary+" result %s", r.RequestID))
+}
+
+// lowDelivery says when a queued low message arrives.
+func (r talkReport) lowDelivery() string {
+	switch {
+	case r.DigestUntilMs != nil:
+		return fmt.Sprintf("It arrives with the next delivery or turn, at the latest in %d seconds (UTC epoch %d ms).", r.remainingSeconds(), *r.DigestUntilMs)
+	case r.Offline:
+		return "No live delivery; it waits for the recipient's inbox pull."
+	}
+	return "It arrives with the recipient's next checklist."
+}
+
+// remainingSeconds rounds the time left in a Digest hold up to whole seconds.
+func (r talkReport) remainingSeconds() uint64 {
+	return (*r.RemainingMs + 999) / 1000
 }
 
 func (r talkReport) heldByDigest(until uint64, recipient core.IdentityID, now uint64) talkReport {
@@ -659,7 +718,7 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 		req.DeliveryPolicy.Urgent = plan.priority == "urgent"
 		if plan.priority == "low" {
 			if recipient == nil {
-				return talkUsage("Low priority needs an identity inbox.")
+				return plan.needsInbox("Low priority needs an identity inbox.")
 			}
 			// Both a Digest hold and inbox-only delivery return immediately.
 			// Keep the reply receipt and notifications, without a live waiter.
@@ -678,7 +737,7 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 	}
 	if plan.noReply {
 		if recipient == nil {
-			return talkUsage("A message without a reply needs an identity inbox.")
+			return plan.needsInbox("A message without a reply needs an identity inbox.")
 		}
 		req.Kind = core.RequestKindAnnouncement
 	}

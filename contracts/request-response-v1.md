@@ -1189,7 +1189,8 @@ person's reply notice also skips the fixed reply window. Readiness, approval and
 transport guards still apply; an item held before the mark stays in its checklist,
 shown as `(user)`. Result notices use the responding recipient UUID for this
 comparison, not the originator. `talk --kind decision|review|fyi` records purpose without text guessing
-(default `fyi`); finals use `result`, timeout notices use `fyi`. Classification is
+(default `fyi`); finals use `result`, timeout notices use `fyi`. Naming `fyi` also sets
+[defaults](#explicit-fyi). Classification is
 separate from request/announcement kind. Existing delivery, approval, enrollment,
 receipt and response-acceptance guards remain mandatory. An already claimed
 external attempt cannot be recalled by a later Digest write.
@@ -1315,7 +1316,8 @@ Priority belongs to the message, independently of sender, purpose (`--kind`)
 and reply obligation. People, agents, CI notices and [jobs](orchestration-v1.md#job-execution)
 share the same admission rules. Digest alone decides when to deliver.
 
-`--priority urgent|normal|low` defaults to normal. Interactive omission can warn.
+`--priority urgent|normal|low` defaults to normal, or to low for an
+[explicit fyi](#explicit-fyi). Interactive omission can warn.
 Normal keeps existing auto caps and receiving fences. Legacy `--urgent` selects
 urgent. Admission and the sender's rolling three-grant hourly quota share a
 transaction. Talk JSON reports `requestedPriority`, effective `priority` and,
@@ -1323,11 +1325,12 @@ on downgrade, `reason: "urgent_limit"`. A legacy attempt keeps its original
 notice semantics.
 
 Low requires an identity inbox. A low request keeps its reply receipt and
-returns without waiting for a reply. Only `--no-reply` makes it an announcement.
+returns without waiting for a reply. Priority never makes it an announcement:
+`--no-reply` or an [explicit fyi](#explicit-fyi) does.
 Without an active Digest policy for the recipient, low follows normal detached
 delivery, including live notification when available.
 
-`--max-wait <duration>` is valid only with `--priority low`. It controls
+`--max-wait <duration>` is valid only when the priority is low. It controls
 Digest delivery independently of the reply observer's
 `--timeout`. The explicit value overrides the recipient's `lowInterval` in
 `digest.toml`, then the global `lowInterval`, then 60 minutes. Accept 30 seconds
@@ -1350,3 +1353,22 @@ neither `--timeout` nor `--passthrough`. Digest, channel and approval rules are 
 seat that would get the message directly receives it as a Digest item due now when its prompt hook works,
 by the same rule as a [result notice](#reply-and-result-commands); otherwise the message is typed once,
 followed by `<tmt-message from="…">No reply is expected.</tmt-message>`.
+Its talk JSON carries `replyExpected: false`; the field is absent when a reply is expected.
+
+### Explicit fyi
+
+`talk --kind fyi`, with the kind named by the sender, defaults to low priority and no reply. A talk
+without `--kind`, and the kinds `decision` and `review`, keep normal priority and a reply. Named flags win,
+each for its own half:
+
+- `--priority` or `--urgent` sets the priority; the message still asks for no reply.
+- `--reply` or `--timeout` keeps the reply; the priority stays low, so talk returns without waiting.
+  `--reply` changes nothing on a talk that already asks for a reply, and refuses `--no-reply` and
+  `--passthrough`.
+- `--passthrough` text is no request: the defaults do not apply.
+
+`--detach` needs no reply and changes neither half. The output states the low priority, that no reply is
+requested and, when Digest holds the message, the latest delivery time (`digestUntilMs` in JSON). Without an
+active Digest policy the message follows the ordinary `--no-reply` route and has no delivery time; an
+unbound or offline recipient keeps it in its inbox. A pane without an identity has no inbox: the send is refused and names
+`--priority normal --reply`. Room broadcast takes no `--kind`; it is already an announcement.

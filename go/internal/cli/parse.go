@@ -576,8 +576,11 @@ func validateOperands(parsed invocation) string {
 				return "Conflicting priority and delivery options."
 			}
 		}
-		if parsed.has("max-wait") && parsed.options["priority"] != "low" {
+		if priority, _, _ := talkIntent(parsed); parsed.has("max-wait") && priority != "low" {
 			return "--max-wait requires --priority low."
+		}
+		if parsed.has("reply") && (parsed.has("no-reply") || parsed.has("passthrough")) {
+			return "--reply asks for a reply; it takes no --no-reply or --passthrough."
 		}
 		if parsed.has("no-reply") && (parsed.has("timeout") || parsed.has("passthrough")) {
 			return "--no-reply waits for nothing; it takes no --timeout or --passthrough."

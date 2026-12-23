@@ -213,6 +213,10 @@ Use low for routine checks and FYIs. With Digest, they join the recipient's
 next delivery or turn, or become due at the maximum wait. Without Digest,
 low is delivered like normal.
 Low requests can still ask for a reply. Use `--no-reply` only for announcements.
+For a status note, name the kind: `talk <target> "message" --kind fyi` is low priority
+and asks for no reply. `--priority` keeps the priority you name; `--reply` or
+`--timeout` keeps the reply. `decision`, `review` and a talk without `--kind` stay
+normal requests with a reply.
 See `talk --help` for priorities and wait limits.
 
 Digest holds non-owner, non-urgent automatic requests and result notices in a

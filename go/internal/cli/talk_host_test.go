@@ -168,6 +168,20 @@ esac
 			if err != nil || waiting || held || wake != "sent" {
 				t.Fatalf("low waiter=%t held=%t wake=%q: %v", waiting, held, wake, err)
 			}
+
+			// An explicit fyi takes the same route without a reply command.
+			out, status = run("talk", "Worker", "status note", "--kind", "fyi", "--identity", "Sender", "--json")
+			var note map[string]any
+			if status != 0 || json.Unmarshal(out, &note) != nil || note["status"] != "sent" || note["priority"] != "low" ||
+				note["replyExpected"] != false || note["digestUntilMs"] != nil {
+				t.Fatalf("fyi talk %d: %s", status, out)
+			}
+			written, err = os.ReadFile(trace)
+			lines = strings.Split(strings.TrimSpace(string(written)), "\n")
+			if err != nil || len(lines) != 3 || !strings.Contains(lines[2], "status note") ||
+				!strings.Contains(lines[2], "No reply is expected.") || strings.Contains(lines[2], "--receipt") {
+				t.Fatalf("fyi prompt %q: %v", written, err)
+			}
 		})
 	}
 }
@@ -336,6 +350,16 @@ esac
 		row += fmt.Sprintf("\nfx2: status=%v pane=%v inputs=%v", report["status"], report["pane"], inputs)
 		if !strings.HasPrefix(id, "req_") {
 			row += " raw=" + out
+		}
+		// A pane without an identity cannot keep a message without a reply:
+		// an explicit fyi types nothing and names the flags that send it.
+		before, _ := os.ReadFile(trace)
+		if _, out := run("talk", "fx2", "status note", "--kind", "fyi", "--identity", "Sender", "--json"); !strings.HasPrefix(out, "status=1 ") ||
+			!strings.Contains(out, "USAGE_ERROR") || !strings.Contains(out, "--priority normal --reply") {
+			t.Fatalf("fyi to an unbound pane: %s", out)
+		}
+		if after, _ := os.ReadFile(trace); string(after) != string(before) {
+			t.Fatalf("a refused fyi reached the driver: %s", after)
 		}
 		// Every failure row is the whole document: code, message,
 		// suggestion and stage in native's key order, request and target
