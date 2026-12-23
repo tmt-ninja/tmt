@@ -527,6 +527,12 @@ storage, logs, notices or Digest. Closing the session discards it, and the chang
   redirections and credential-flag values. For a file it is the base name, for a URL the host, and
   for MCP `server.tool`. There is none for other tools, and none when anything looks like a token.
   The label is at most 48 bytes.
+- Not every item is preamble. A Codex reasoning summary is an item, and the item with the text
+  `◇ Context compacted` marks where the provider compacted its context. A Codex message without a
+  phase is an item only when a tool follows it; until then it is the `draft`.
+- `draft`, omitted when empty, is the newest text that no tool has followed yet. It may still be the
+  final answer, so it is never an item at the same time. It has the byte limit of an item, no
+  truncation mark, and does not advance `token`: every answer carries the current one.
 - `steps`, omitted at zero, counts the tools that the turn's main agent started, as far as the
   reader saw the turn.
 - One call reads at most 256 KiB per transcript and 1 MiB in all, within 250 ms. A first read, or a

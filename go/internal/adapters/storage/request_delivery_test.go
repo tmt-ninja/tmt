@@ -164,7 +164,7 @@ func TestQueuedAgyReplyWaitsForExactInputThroughTenMinutes(t *testing.T) {
 				}
 				const deadline = delivered + 600000
 				for _, now := range []uint64{stop, deadline} {
-					if answer, err := readDeliveryAnswer(r, *attempt, now); err != nil || answer != core.DeliveryNoAnswer {
+					if answer, err := (&deliveryProjector{r: r, now: now}).readAnswer(*attempt); err != nil || answer != core.DeliveryNoAnswer {
 						t.Fatalf("early settlement at %d: %v %v", now, answer, err)
 					}
 				}
@@ -175,7 +175,7 @@ func TestQueuedAgyReplyWaitsForExactInputThroughTenMinutes(t *testing.T) {
 				if delta != 0 {
 					want = core.DeliveryNoTurnStarted
 				}
-				if answer, err := readDeliveryAnswer(r, *attempt, deadline+1); err != nil || answer != want {
+				if answer, err := (&deliveryProjector{r: r, now: deadline + 1}).readAnswer(*attempt); err != nil || answer != want {
 					t.Fatalf("deadline settlement: %v %v want %v", answer, err, want)
 				}
 				return nil
@@ -285,7 +285,7 @@ func TestCaptureOnlyReplyBindsTypedPromptAndSettlesFirstFinal(t *testing.T) {
 				if final != nil || attempt.ResponseSubmittedAtMs != nil {
 					t.Fatal("refused reply left a partial final")
 				}
-				answer, err := readDeliveryAnswer(r, *attempt, 10300)
+				answer, err := (&deliveryProjector{r: r, now: 10300}).readAnswer(*attempt)
 				if err != nil || answer != core.DeliveryReplyNotRecorded {
 					t.Fatalf("answer = %v, %v", answer, err)
 				}

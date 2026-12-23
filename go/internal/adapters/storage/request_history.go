@@ -44,7 +44,7 @@ func (s *Storage) ReadRequestHistoryDetail(ctx context.Context, id core.RequestI
 			return err
 		}
 		if summary.Mode == string(core.RequestDeliveryPassthrough) {
-			detail.Passthrough, err = readHistoryPassthrough(r, id, nowMs)
+			detail.Passthrough, err = delivery.readHistoryPassthrough(id)
 		}
 		return err
 	})
@@ -81,12 +81,12 @@ func readHistoryPrompt(r records, id core.RequestID, now uint64) (core.RequestHi
 	return prompt, keep, nil
 }
 
-func readHistoryPassthrough(r records, id core.RequestID, now uint64) (*core.RequestHistoryPassthrough, error) {
+func (p *deliveryProjector) readHistoryPassthrough(id core.RequestID) (*core.RequestHistoryPassthrough, error) {
 	var capture core.RequestHistoryPassthrough
 	var text, provider *string
 	var truncated *bool
 	var ended, sequence *uint64
-	err := r.one(`SELECT p.state,p.delivered_at_ms,p.bound_at_ms,p.settled_at_ms,p.folded,
+	err := p.r.one(`SELECT p.state,p.delivered_at_ms,p.bound_at_ms,p.settled_at_ms,p.folded,
 		(SELECT batch_id FROM capture_entries e WHERE e.kind='input' AND e.source='incoming' AND e.request_id=p.request_id LIMIT 1),
 		p.answer_text,p.answer_provider,p.answer_truncated,p.answer_ended_ms,p.answer_response
 		FROM request_passthrough p WHERE p.request_id=?`, id).Scan(
@@ -111,7 +111,7 @@ func readHistoryPassthrough(r records, id core.RequestID, now uint64) (*core.Req
 	}
 
 	if capture.State == core.RequestHistoryPassthroughNoAnswer && capture.BoundAtMs != nil {
-		held, answer, err := readHeldTurn(r, id)
+		held, answer, err := p.readHeldTurn(id)
 		switch {
 		case err != nil:
 			return nil, err
@@ -125,11 +125,11 @@ func readHistoryPassthrough(r records, id core.RequestID, now uint64) (*core.Req
 	// Native PassthroughCapture::state_at projects expiry without settling a row.
 	switch capture.State {
 	case core.RequestHistoryPassthroughPending:
-		if now-min(now, capture.DeliveredAtMs) > core.DeliveryBindWindowMs {
+		if p.now-min(p.now, capture.DeliveredAtMs) > core.DeliveryBindWindowMs {
 			capture.State = core.RequestHistoryPassthroughNoAnswer
 		}
 	case core.RequestHistoryPassthroughBound:
-		if capture.BoundAtMs == nil || now-min(now, *capture.BoundAtMs) > core.DeliveryTurnWindowMs {
+		if capture.BoundAtMs == nil || p.now-min(p.now, *capture.BoundAtMs) > core.DeliveryTurnWindowMs {
 			capture.State = core.RequestHistoryPassthroughNoAnswer
 		}
 	}

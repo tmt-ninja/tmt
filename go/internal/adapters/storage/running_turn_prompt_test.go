@@ -55,9 +55,33 @@ func TestReleasedTurnReadsAsRunningAndThenAnswered(t *testing.T) {
 	editResumeFixture(t, w.store, "UPDATE request_passthrough SET state='no_answer',settled_at_ms=?", w.clock.ms)
 	w.want("asked", core.RequestHistoryPassthroughBound, "")
 	w.want("more", core.RequestHistoryPassthroughBound, "")
+	w.wantPage(core.RequestHistoryPassthroughBound)
 	w.final("all done")
+	w.wantPage(core.RequestHistoryPassthroughAnswered)
 	w.want("asked", core.RequestHistoryPassthroughAnswered, "answered_by_turn")
 	w.want("more", core.RequestHistoryPassthroughAnswered, "answered_by_folded_turn")
+}
+
+// Neither read may cost one walk of the recipient's messages for each row.
+func TestTurnReadsUseTheirIndexes(t *testing.T) {
+	w := newTurnWorld(t)
+	for _, test := range []struct {
+		name, sql string
+		args      []any
+		want      string
+	}{
+		{"open messages", runningTurnMessagesSQL, []any{bindingOwnerID, 0, "session", 0}, "SEARCH p USING INDEX request_passthrough_open (state=? AND delivered_at_ms>?)"},
+		{"held turns", heldTurnsSQL, []any{bindingOwnerID, heldTurnReleaseMs}, "SEARCH a USING COVERING INDEX request_history_recipient (recipient_identity_id=?)"},
+	} {
+		var id, parent, unused int
+		var first string
+		if err := w.store.db.QueryRowContext(t.Context(), "EXPLAIN QUERY PLAN "+test.sql, test.args...).Scan(&id, &parent, &unused, &first); err != nil {
+			t.Fatal(err)
+		}
+		if first != test.want {
+			t.Errorf("%s starts with %q", test.name, first)
+		}
+	}
 }
 
 type turnWorld struct {
@@ -133,5 +157,20 @@ func (w *turnWorld) want(id core.RequestID, state core.RequestHistoryPassthrough
 	}
 	if answered := state == core.RequestHistoryPassthroughAnswered; answered != (detail.Passthrough.Answer != nil) || answered && detail.Passthrough.Answer.Text != "all done" {
 		w.Errorf("%s answer: %+v", id, detail.Passthrough.Answer)
+	}
+}
+
+// wantPage reads both messages in one page, which shares one evidence read.
+func (w *turnWorld) wantPage(state core.RequestHistoryPassthroughState) {
+	w.Helper()
+	recipient := *passthroughFixtureInput().Recipient
+	page, err := w.store.ReadRequestHistoryPage(w.Context(), RequestHistoryQuery{RecipientID: &recipient, Limit: 10}, uint64(w.clock.ms))
+	if err != nil || len(page.Items) != 2 {
+		w.Fatalf("page: %+v %v", page, err)
+	}
+	for _, item := range page.Items {
+		if item.Passthrough == nil || item.Passthrough.State != state {
+			w.Errorf("%s: %+v, want %s", item.Summary.Attempt.RequestID, item.Passthrough, state)
+		}
 	}
 }

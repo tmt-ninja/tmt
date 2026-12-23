@@ -88,6 +88,14 @@ func recordPromptBoundary(r records, boundary promptBoundary, prompt *string, ke
 	return nil
 }
 
+// It starts from the few open messages, not from the recipient's history.
+const runningTurnMessagesSQL = `SELECT p.request_id,COALESCE(p.prompt_text,a.message_text)
+	FROM request_passthrough p INDEXED BY request_passthrough_open CROSS JOIN request_attempts a ON a.request_id=p.request_id
+	WHERE p.state IN ('pending','bound') AND p.delivered_at_ms>=?2 AND a.recipient_identity_id=?1
+		AND (p.state='bound' AND p.folded=1 AND p.bound_session=?3
+			OR p.state='pending' AND COALESCE(a.sending_at_ms,a.prepared_at_ms)>=?4)
+	ORDER BY p.delivered_at_ms DESC,p.request_id`
+
 // joinRunningTurn recognizes a message that was typed while a turn runs. Its
 // prompt event is not a new turn: that turn's final still answers this message
 // and the ones before it, so nothing is released.
@@ -99,12 +107,7 @@ func joinRunningTurn(r records, boundary promptBoundary, prompt string) (bool, e
 	}
 	// The event and the sender's own settlement race, so the message may
 	// already be folded into the turn or still be pending.
-	rows, err := r.query(`SELECT p.request_id,COALESCE(p.prompt_text,a.message_text) FROM request_passthrough p
-		JOIN request_attempts a ON a.request_id=p.request_id
-		WHERE a.recipient_identity_id=?1 AND p.delivered_at_ms>=?2
-			AND (p.state='bound' AND p.folded=1 AND p.bound_session=?3
-				OR p.state='pending' AND COALESCE(a.sending_at_ms,a.prepared_at_ms)>=?4)
-		ORDER BY p.delivered_at_ms DESC,p.request_id`, boundary.binding.IdentityID,
+	rows, err := r.query(runningTurnMessagesSQL, boundary.binding.IdentityID,
 		boundary.now-min(boundary.now, core.DeliveryBindWindowMs), boundary.session, running.SinceMs)
 	if err != nil {
 		return false, err
