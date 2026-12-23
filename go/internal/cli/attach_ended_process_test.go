@@ -184,6 +184,9 @@ func TestAnEndedBuiltInMemberStartsAgainInItsTerminal(t *testing.T) {
 	run("after it ended while nobody watched", func(t *testing.T, w *restartWorld) {
 		first := w.startBuiltIn("worker")
 		before := w.member("worker")
+		// Until the viewer has taken over the terminal, this key is a signal. A
+		// line that the agent has read went through the viewer.
+		w.answers(first, "one")
 		w.server.Run("send-keys", "-t", first, "C-\\")
 		w.shows(first, "Detached from worker; the member keeps running")
 		_, _, agent := w.builtInProcesses()
