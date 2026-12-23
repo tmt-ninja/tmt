@@ -164,8 +164,15 @@ func (a *boardApp) jobCard(s *orchSnapshot) (string, []cardRow) {
 	} else if j.key == nil {
 		lines = append(lines, plainRow("Read only here  ·  edit with tmt orch job", clistyle.RoleMuted))
 	}
-	if j.approved != nil && *j.approved {
-		lines = append(lines, labelledRow("Approved", cardSpan{"yes", clistyle.RoleWorking, false}))
+	if j.approved != nil && !j.needsApproval() {
+		span := cardSpan{"yes", clistyle.RoleWorking, false}
+		switch {
+		case !*j.approved:
+			span = cardSpan{"no  ·  runs without one, approval is off", clistyle.RoleText, false}
+		case j.approvalOff:
+			span.text = "yes  ·  approval is off"
+		}
+		lines = append(lines, labelledRow("Approved", span))
 	}
 	if len(j.recentRuns) == 0 {
 		lines = append(lines, labelledRow("Recent", cardSpan{"No run recorded", clistyle.RoleMuted, false}).optionalRow())
@@ -186,7 +193,7 @@ func (a *boardApp) jobCard(s *orchSnapshot) (string, []cardRow) {
 func checkCardRows(s *orchSnapshot, j *cronJobRow) []cardRow {
 	var lines []cardRow
 	switch {
-	case !*j.approved:
+	case j.needsApproval():
 		lines = append(lines, labelledRow("Approved", cardSpan{"no  ·  tmt orch job approve " + j.displayID, clistyle.RoleWaiting, false}))
 	case j.lateMS != nil && j.state == cronJobReady:
 		lines = append(lines, labelledRow("Late", cardSpan{s.shortTime(*j.lateMS) + "  ·  not run yet", clistyle.RoleWaiting, false}))

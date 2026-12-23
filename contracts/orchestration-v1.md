@@ -617,11 +617,37 @@ names. An unknown member, a wrong type or more than 16 KiB makes the run an erro
 interactive terminal; there is no API operation. It covers the exact job ID,
 message, probe, evaluator, fields and `PATH`, and the stored command of a custom evaluator. Any change to them needs a new approval;
 the title, owner and schedule do not. It does not cover the content of a
-program or file that these name or start. The caller test prevents accidents. It is not a
-boundary against code that already runs as the user. `revoke` removes an approval.
+program or file that these name or start. `revoke` removes an approval.
+
+**Who counts as the user.** `approve`, `revoke`, `budget` with a value and `approval on|off` use one
+test: input, output and errors are an interactive terminal, and neither the environment (`TMT_AGENT`
+or a provider's session variables) nor the processes above the command show an agent. Anything
+unclear is refused with `HUMAN_REQUIRED`. The test prevents accidents. It is not a boundary against
+code that already runs as the user: such code can open a terminal of its own and hide those signs.
+
+**Approval switch.** `tmt orch job approval off` lets every check job of this store run without an
+approval of its own, also a new or changed one, whoever wrote it. Approval is on by default. It is one
+setting for all checks, without an API operation, configuration key or environment variable. `off` first
+says what it means and wants one word typed. It approves nothing:
+
+- A check with a valid approval still runs with the `PATH` of that approval. Another check runs with
+  the `PATH` of the terminal that said `off`; saying it again replaces that `PATH`.
+- Such a run has `withoutApproval:true` in the history. A refused, skipped or missed one does not.
+- After `on`, a check without a valid approval of its own ends as the error `unapproved` until the
+  user approves it. Approvals given earlier or meanwhile stay valid while they match the definition.
+- `approval` without a value changes nothing and may be read by anyone. With `--json` it returns
+  `{schemaVersion, approvalRequired, offSinceMs, unapproved}`; `unapproved` lists the display IDs of
+  the checks without a valid approval. The answer of `on` and `off` and `job ls` name them too.
+
+The daily limits and who may write a job do not change. Adding, removing and choosing an
+evaluator still needs a person: see the [evaluator contract](evaluators-v1.md#commands).
 
 **Daily limits.** `tmt orch job budget --daily-runs N --daily-usd X` sets the limits
-for all checks together. Both are 0 at first, so no evaluator runs. Each run of an
+for all checks together. Both are 0 at first, so no evaluator runs. Each takes the word
+`unlimited` on its own: that limit then refuses nothing, while use is still counted and shown, and
+the budget of each run still holds. A number brings the limit back, and 0 stops evaluators. In JSON
+a lifted limit is the string `"unlimited"`, never a number or null. A check without an evaluator has
+no daily limit. Each run of an
 evaluator counts; a check whose probe settles it does not. A run with a
 `maxBudgetUsd` reserves it first and needs room in both limits. Without room the run
 is the error `daily_cap`. A run with an unknown cost keeps the whole reservation. The
@@ -642,9 +668,10 @@ streak is sent, and one recovery follows if that error was sent. If the message
 cannot be sent, the run is still recorded. Check runs are kept for 30 days, and
 the newest always stays.
 
-In the jobs view, a check row has `kind:"check"`, `approved`, the `evaluator` it names,
+The jobs views have `approvalRequired`, false while approval is off. A check row has
+`kind:"check"`, `approved` (it has a valid approval of its own), the `evaluator` it names,
 and `lateAtMs` while a passed slot has no record. A failed, refused, skipped or missed slot has one; a run by hand takes no slot. An entry of `recentRuns` has `check`
-with `outcome`, `summary`, `errorCode`, `finishedAtMs` and what the `evaluator` used;
+with `outcome`, `summary`, `errorCode`, `finishedAtMs`, `withoutApproval` when true, and what the `evaluator` used;
 reading one job adds `result`, its path, version and sign-in method. A null `costUsd`
 or token count is unknown.
 `lastRun` stays null until a run has sent a message.

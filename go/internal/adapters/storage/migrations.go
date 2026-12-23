@@ -141,7 +141,11 @@ func applyMigration(ctx context.Context, conn *sql.Conn, version int) (err error
 				return err
 			}
 		case 112:
-			if err := validateJobRunSource(ctx, tx); err != nil {
+			if err := validateRebuildSource(ctx, tx, 89, "orchestration_job_runs", 6); err != nil {
+				return err
+			}
+		case 114:
+			if err := validateRebuildSource(ctx, tx, 112, "orchestration_check_budget", 4); err != nil {
 				return err
 			}
 		}

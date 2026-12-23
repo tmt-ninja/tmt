@@ -53,6 +53,21 @@ func (r jobsReport) Human(w io.Writer) error {
 	if err := table.Write(w, term); err != nil {
 		return err
 	}
+	checks := 0
+	var unapproved []string
+	for _, row := range r.view.Jobs {
+		if row.Approved != nil {
+			checks++
+			if !*row.Approved {
+				unapproved = append(unapproved, row.DisplayID)
+			}
+		}
+	}
+	if len(unapproved) != 0 || checks != 0 && !r.view.ApprovalRequired {
+		if err := clistyle.WriteDetail(w, term, "Check jobs", checkApprovalFields(r.view.ApprovalRequired, unapproved)); err != nil {
+			return err
+		}
+	}
 	if cursor := r.view.NextCursor; cursor != nil {
 		return clistyle.WriteDetail(w, term, "More jobs", []clistyle.DetailField{{Label: "cursor", Value: *cursor}})
 	}
@@ -86,11 +101,24 @@ func (r jobReport) Human(w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return clistyle.WriteDetail(w, outputTerminal(w), "Job", []clistyle.DetailField{
+	fields := []clistyle.DetailField{
 		{Label: "id", Value: row.DisplayID}, {Label: "owner", Value: owner}, {Label: "state", Value: row.State},
 		{Label: "definition", Value: string(definition)}, {Label: "next run", Value: next}, {Label: "last run", Value: string(lastRun)},
 		{Label: "last failure", Value: string(lastFailure)},
-	})
+	}
+	if row.Approved != nil {
+		approved := "yes"
+		switch {
+		case !*row.Approved && r.view.ApprovalRequired:
+			approved = "no. It does not run until you approve it: tmt orch job approve " + row.DisplayID
+		case !*row.Approved:
+			approved = "no. Approval is off, so it runs without one."
+		case !r.view.ApprovalRequired:
+			approved = "yes. Approval is off, so a change would run without one."
+		}
+		fields = append(fields, clistyle.DetailField{Label: "approved", Value: approved})
+	}
+	return clistyle.WriteDetail(w, outputTerminal(w), "Job", fields)
 }
 
 func runOrchJobs(ctx context.Context, root home.Root, inv invocation) output.Report {

@@ -126,8 +126,8 @@ row would claim the slot; only an accepted run ends it.
 A check job runs a script, asks an evaluator or both. Adapter `check` runs it and knows
 nothing about jobs. Storage claims a slot, reserves the daily limits, and settles the
 result and its message in one transaction; no transaction spans the run. The CLI joins the
-two for the clock and for a manual run. Only an approval that matches the stored
-definition may run. [Check jobs](../../../../contracts/orchestration-v1.md#check-jobs)
+two for the clock and for a manual run. The claim decides in its own transaction whether a
+definition may run: with an approval that matches it, or while the user has approval off. [Check jobs](../../../../contracts/orchestration-v1.md#check-jobs)
 owns the rules.
 
 Adapter `tick` owns the explicit finite/foreground process lifetime and kernel

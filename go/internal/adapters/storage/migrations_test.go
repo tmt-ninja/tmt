@@ -97,7 +97,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"PRAGMA synchronous", "1"},
 		{"PRAGMA busy_timeout", "5000"},
 		{"PRAGMA journal_size_limit", "4194304"},
-		{"SELECT COUNT(*) FROM _migrations", "113"},
+		{"SELECT COUNT(*) FROM _migrations", "114"},
 		{"SELECT name FROM _migrations WHERE version = 101", "mark confirmation-only replies quiet"},
 		{"SELECT name FROM _migrations WHERE version = 102", "record capture-only replies by their typed text"},
 		{"SELECT name FROM _migrations WHERE version = 103", "hold lines agents ask to type into another member's terminal"},
@@ -111,6 +111,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"SELECT name FROM _migrations WHERE version = 111", "store the user's evaluator commands and default evaluator"},
 		{"SELECT name FROM _migrations WHERE version = 112", "add check jobs, their approval and budget, and one run history"},
 		{"SELECT name FROM _migrations WHERE version = 113", "keep the latest failed start of a scheduled job"},
+		{"SELECT name FROM _migrations WHERE version = 114", "let the user lift the daily limits and the approval of check jobs"},
 		{"SELECT COUNT(*) FROM pragma_foreign_key_check", "0"},
 	} {
 		var got string
@@ -315,6 +316,60 @@ func TestCheckJobMigrationKeepsSequenceOfEmptyHistory(t *testing.T) {
 	var seq int
 	if err := conn.QueryRowContext(t.Context(), "SELECT seq FROM sqlite_sequence WHERE name='orchestration_job_runs'").Scan(&seq); err != nil || seq != 7 {
 		t.Fatalf("sequence = %d, %v; want 7", seq, err)
+	}
+}
+
+func TestCheckLimitMigrationKeepsTheBudget(t *testing.T) {
+	parallelStorageFixture(t)
+	conn := predecessor(t, 113)
+	execMigrationTest(t, conn, "INSERT INTO orchestration_check_budget(id,daily_runs,daily_micro_usd) VALUES(1,0,500000)")
+	execMigrationTest(t, conn, `INSERT INTO orchestration_jobs(id,revision,message,schedule,pause_by,pause_ms) VALUES('job',1,'send','{}','person',1)`)
+	execMigrationTest(t, conn, `INSERT INTO orchestration_job_runs(job_id,revision,slot_ms,observed_slot_ms,manual,recorded_ms,outcome) VALUES('job',1,9,9,0,9,'running')`)
+	read := func(query string) (got string) {
+		t.Helper()
+		if err := conn.QueryRowContext(t.Context(), query).Scan(&got); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		return got
+	}
+	const cursor = "SELECT value FROM change_cursor WHERE id=1"
+	before := read(cursor)
+	if err := migrateThrough(t.Context(), conn, 114); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(cursor); got != before {
+		t.Fatalf("migration advanced the cursor from %s to %s", before, got)
+	}
+	if got := read("SELECT daily_runs||' '||typeof(daily_runs)||' '||daily_micro_usd FROM orchestration_check_budget"); got != "0 integer 500000" {
+		t.Fatalf("budget = %s", got)
+	}
+	// Nobody switched approval off, and no old run is marked.
+	if got := read("SELECT (SELECT COUNT(*) FROM orchestration_check_approval_off)||' '||(SELECT SUM(without_approval) FROM orchestration_job_runs)"); got != "0 0" {
+		t.Fatalf("defaults = %s", got)
+	}
+	for _, change := range []string{
+		"UPDATE orchestration_check_budget SET daily_runs='unlimited'",
+		"INSERT INTO orchestration_check_approval_off(id,probe_path,off_ms) VALUES(1,'/bin',1)",
+		"UPDATE orchestration_check_approval_off SET off_ms=2",
+		"DELETE FROM orchestration_check_approval_off",
+	} {
+		before := read("SELECT value+1 FROM change_cursor WHERE id=1")
+		execMigrationTest(t, conn, change)
+		if got := read(cursor); got != before {
+			t.Errorf("%s: cursor %s, want %s", change, got, before)
+		}
+	}
+}
+
+func TestCheckLimitMigrationRefusesACustomBudget(t *testing.T) {
+	parallelStorageFixture(t)
+	conn := predecessor(t, 113)
+	execMigrationTest(t, conn, "ALTER TABLE orchestration_check_budget ADD COLUMN note TEXT")
+	if err := migrateThrough(t.Context(), conn, 114); err == nil || !strings.Contains(err.Error(), "customized orchestration_check_budget") {
+		t.Fatalf("custom budget was not refused: %v", err)
+	}
+	if got, err := recordedThrough(t.Context(), conn); err != nil || got != 113 {
+		t.Fatalf("version %d, %v", got, err)
 	}
 }
 
@@ -537,7 +592,7 @@ func TestHookFlusherRequiresCurrentSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 113, found 112") {
+	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 114, found 113") {
 		if flusher != nil {
 			_ = flusher.Close()
 		}
