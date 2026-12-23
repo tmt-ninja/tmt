@@ -22,6 +22,8 @@ interface Drawn {
   readonly key: string;
   readonly holder: BlockLock['holder'];
   readonly state: Visit['state'];
+  /** It says what changed, until it is gone; one that changed nothing goes as it was. */
+  readonly updated: boolean;
   /** The region's first block. */
   readonly first: string;
   readonly box: FrameBox;
@@ -121,6 +123,7 @@ function useRegions(
               key: `${key}:${at}`,
               holder,
               state,
+              updated: touched.size > 0,
               first: region[0]!.dataset.blockId!,
               box,
               tint: tintPath(box, pictureBands(region, place)),
@@ -372,6 +375,7 @@ export function BlockLockLayer(props: BlockLockLayerProps) {
         <div
           className="block-lock-lane"
           data-beside={room !== undefined || undefined}
+          data-under={[...passed.values()].some((beside) => beside !== undefined) || undefined}
           style={
             {
               '--block-lock-room': `${room ?? 0}px`,
@@ -403,13 +407,13 @@ export function BlockLockLayer(props: BlockLockLayerProps) {
           </button>
         </div>
       )}
-      {drawn.map(({ key, holder, state, box, tint }) => (
+      {drawn.map(({ key, holder, state, updated, box, tint }) => (
         <div
           key={key}
           className="block-lock-frame"
           data-testid="block-lock"
           data-tone={tone(holder.id)}
-          data-updated={state !== 'working' || undefined}
+          data-updated={updated || undefined}
           data-leaving={state === 'leaving' || undefined}
           data-named={named.has(key) || undefined}
           data-beside={passed.get(key) !== undefined || undefined}
@@ -427,8 +431,8 @@ export function BlockLockLayer(props: BlockLockLayerProps) {
         >
           <span className="block-lock-tint" style={{ clipPath: tint }} />
           {/* Its end stays where it is; a new one, so its other words never count as a move. */}
-          <span key={state === 'working' ? 'at-work' : 'updated'} className="block-lock-chip">
-            {state !== 'working' ? (
+          <span key={updated ? 'updated' : 'at-work'} className="block-lock-chip">
+            {updated ? (
               <span className="block-lock-name">
                 {text.updatedJustNow} · {holder.name}
               </span>

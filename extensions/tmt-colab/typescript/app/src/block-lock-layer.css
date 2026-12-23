@@ -150,6 +150,10 @@
   .block-lock-lane:not([data-beside]) ~ .block-lock-frame .block-lock-chip {
     max-width: calc(50% - 16px);
   }
+  /* Another agent's name stands beside the column already: the label goes under it. */
+  .block-lock-lane[data-beside][data-under] .block-lock-who {
+    top: calc(var(--page-bar-size, 0px) + 40px);
+  }
   /* The space between the two is a real one here. */
   .block-lock-lane[data-beside] .block-lock-name + span {
     margin: 0;

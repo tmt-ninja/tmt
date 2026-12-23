@@ -356,3 +356,19 @@ test('a region stays around its blocks while the side panel opens, turns round a
   expect(seen.filter((row) => row.outside)).toEqual([]);
   expect(Math.max(...seen.map((row) => row.names['gui-claude'] ?? 0))).toBe(1);
 });
+
+test('a lock let go without a change fades as it was and never says it updated', async ({
+  page,
+}) => {
+  await open(page, 1440);
+  await expect(page.locator('[data-recent-update]')).toHaveCount(0, { timeout: 15_000 });
+  const { read } = await watch(page);
+  await run(page, 'setEditLocks', [lock([id(2), id(3)])]);
+  await expect(frames(page)).toHaveCount(1);
+  await run(page, 'setEditLocks', [lock([id(2), id(3)], { revision: '2', released: true })]);
+  await expect(frames(page)).toHaveCount(0);
+  const { seen } = await read();
+  expect(new Set(seen.flatMap((row) => row.frames.map(({ state }) => state)))).toEqual(
+    new Set(['working']),
+  );
+});

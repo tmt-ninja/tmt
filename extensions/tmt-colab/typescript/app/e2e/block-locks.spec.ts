@@ -36,11 +36,18 @@ async function open(page: Page, sections = 6): Promise<string[]> {
     page.getByRole('heading', { name: `Section ${sections}`, exact: true }),
   ).toBeAttached();
   await page.evaluate(() => {
-    const shifts: number[] = [];
+    const shifts: string[] = [];
     Object.assign(window, { shifts });
     new PerformanceObserver((list) => {
-      for (const entry of list.getEntries())
-        shifts.push((entry as PerformanceEntry & { value: number }).value);
+      for (const entry of list.getEntries()) {
+        const { value, sources } = entry as PerformanceEntry & {
+          value: number;
+          sources: { node?: Node }[];
+        };
+        shifts.push(
+          `${value}: ${sources.map(({ node }) => (node as Element | null)?.className ?? node?.textContent).join(', ')}`,
+        );
+      }
     }).observe({ type: 'layout-shift' });
   });
   return page
@@ -58,7 +65,7 @@ const places = (page: Page) =>
     }),
   }));
 const shifts = (page: Page) =>
-  page.evaluate(() => (window as unknown as { shifts: number[] }).shifts);
+  page.evaluate(() => (window as unknown as { shifts: string[] }).shifts);
 const frames = (page: Page) => page.getByTestId('block-lock');
 const label = (page: Page) => page.locator('.block-lock-who');
 /** Each agent's name is on screen once: on its first region in sight, or in the label while none is.

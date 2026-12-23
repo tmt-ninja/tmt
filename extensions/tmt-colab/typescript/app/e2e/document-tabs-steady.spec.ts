@@ -390,15 +390,15 @@ test('the pointer leaves the focus on the strip: a close, "+N" and the phone lis
   await tab(page, 1)
     .getByRole('button', { name: /^Close/ })
     .click();
-  await shown(page, 2);
-  await expect(tab(page, 2)).toBeFocused();
+  await shown(page, 10);
+  await expect(tab(page, 10)).toBeFocused();
   // One behind it: the chosen tab stays chosen.
   await tab(page, 3).hover();
   await tab(page, 3)
     .getByRole('button', { name: /^Close/ })
     .click();
   await expect(tab(page, 3)).toHaveCount(0);
-  await expect(tab(page, 2)).toBeFocused();
+  await expect(tab(page, 10)).toBeFocused();
   await page.getByRole('button', { name: /^\d+ more tabs/ }).click();
   await page
     .getByRole('list', { name: /more tabs/ })
