@@ -9,7 +9,7 @@ import (
 func TestMemberOperationRecordFitsItsMetadataValue(t *testing.T) {
 	runtime := &ProcessIncarnation{PID: 4194304, StartIdentity: "ps-v1:Wed Dec 23 18:00:00 2026"}
 	operation := MemberOperation{ID: "d092a9fe-c775-455d-9217-135450d5061a", Kind: MemberRestart, State: OperationFailed,
-		Driver: DriverClaude, From: DriverCodex, Model: "claude-opus-5-6", Effort: "medium", Fresh: true,
+		Driver: DriverClaude, From: DriverCodex, Model: "claude-opus-5-6", Effort: "medium", Fresh: true, WhenIdle: true,
 		Reason: "one\nline \x1b[31m" + strings.Repeat("過", 200), RequestedAtMs: 1789000000000, SinceMs: 1789000004000,
 		Worker: runtime, Owner: runtime, Runtime: runtime, Stopped: true}
 	document, ok := operation.Document()

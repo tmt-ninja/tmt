@@ -2,9 +2,9 @@
 // own turns: it reports its hooks, answers a handoff, resumes a session and
 // ends on TERM. A file <name>-<mode> in TMT_FAKE_AGENT/mode changes it:
 // stubborn ignores TERM, die exits at start, login waits for a key before its
-// session starts, silent leaves a handoff unanswered, still leaves the prompt
-// it was started with alone. Every start and end is a line in
-// TMT_FAKE_AGENT/log.jsonl.
+// session starts, silent leaves a handoff unanswered, slow answers it late,
+// still leaves the prompt it was started with alone. Every start, turn and end
+// is a line in TMT_FAKE_AGENT/log.jsonl.
 package main
 
 import (
@@ -128,9 +128,15 @@ func (a *agent) turn(text string) error {
 		time.Sleep(time.Duration(length) * time.Second)
 	}
 	if found := a.answer.FindStringSubmatch(text); found != nil && !a.is("silent") {
+		if a.is("slow") {
+			time.Sleep(8 * time.Second)
+		}
 		if out, err := exec.Command(a.tmt, "reply", found[1], "--receipt", found[2], "--message", "notes saved").CombinedOutput(); err != nil {
 			return fmt.Errorf("reply: %w: %s", err, out)
 		}
+	}
+	if err := a.log("stop", ""); err != nil {
+		return err
 	}
 	return a.fire("Stop", map[string]any{"stop_hook_active": false, "last_assistant_message": "done", "turn_id": id})
 }

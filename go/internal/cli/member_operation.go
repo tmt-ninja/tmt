@@ -132,8 +132,10 @@ func (app application) failOperation(ctx context.Context, id core.IdentityID, op
 	})
 }
 
+// startMemberOperation starts one worker. An operation can need several, one
+// for each turn end it waited for, so every worker has a log of its own.
 func startMemberOperation(ctx context.Context, root home.Root, id core.IdentityID, operationID string) error {
-	return startNoticeWorker(ctx, root, "member-operations/"+operationID+".log", "__member-operation", string(id), operationID)
+	return startNoticeWorker(ctx, root, "member-operations/"+talkUUID()+".log", "__member-operation", string(id), operationID)
 }
 
 // settledOperation is the record as it reads now. A worker that is gone left

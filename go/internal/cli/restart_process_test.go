@@ -281,6 +281,37 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			fakeAgentRecord{Name: "claude", Session: w.starts()[0].Session, Resumed: true, Model: "claude-opus-5-6", Effort: "low"})
 		w.run(1, "restart", "--cancel", "--", "worker")
 	})
+	run("a turn that starts in the queue ends first", func(t *testing.T, w *restartWorld) {
+		w.start("one", "claude")
+		pane := w.start("two", "claude")
+		w.mode("claude-slow", true)
+		w.run(0, "restart", "--driver", "codex", "--", "one")
+		w.settled("one", "handoff")
+		w.run(0, "restart", "--when-idle", "--effort", "high", "--", "two")
+		w.settled("two", "queued")
+		w.say(pane, "work 25")
+		w.settled("one", "done")
+		// The turn on the machine is two's now, and it gives it back.
+		if member := w.settled("two", "waiting", "starting", "done", "failed"); member.Operation.State != "waiting" || len(w.starts()) != 3 {
+			t.Fatalf("operation %+v, starts %+v", member.Operation, w.starts())
+		}
+		w.run(0, "restart", "--when-idle", "--", "one")
+		if member := w.settled("one", "done", "failed"); member.Operation.State != "done" || w.member("two").Operation.State != "waiting" {
+			t.Fatalf("the next member did not go on: %+v", member.Operation)
+		}
+		if member := w.settled("two", "done", "failed"); member.Operation.State != "done" || member.Pane != pane {
+			t.Fatalf("member %+v operation %+v", member, member.Operation)
+		}
+		var kinds []string
+		for _, record := range w.records() {
+			if record.Pane == pane && record.Name == "claude" {
+				kinds = append(kinds, record.Kind)
+			}
+		}
+		if got := strings.Join(kinds, " "); got != "start prompt stop end start" {
+			t.Fatalf("two went %q", got)
+		}
+	})
 	run("a refused stop changes nothing", func(t *testing.T, w *restartWorld) {
 		pane := w.start("worker", "claude")
 		w.mode("claude-stubborn", true)

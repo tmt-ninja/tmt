@@ -287,7 +287,7 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 	now := uint64(wallClock{}.NowMs())
 	operation := &core.MemberOperation{ID: talkUUID(), Kind: core.MemberRestart, State: core.OperationQueued,
 		Driver: target, From: current, Model: inv.options["model"], Effort: inv.options["effort"],
-		Fresh: inv.has("new"), RequestedAtMs: now, SinceMs: now}
+		Fresh: inv.has("new"), WhenIdle: inv.has("when-idle"), RequestedAtMs: now, SinceMs: now}
 	if view.binding != nil {
 		operation.Runtime = view.binding.Session.Runtime
 	}
@@ -377,46 +377,68 @@ func (w restartWorker) run(ctx context.Context) *output.Failure {
 	if w.self == nil {
 		return bindingFailure("PROCESS_ERROR", "The restart could not prove its own process; nothing was stopped.", 1)
 	}
-	view, err := w.view(ctx)
-	switch {
-	case errors.Is(err, errOperationTaken):
-		return nil
-	case err != nil:
-		return unavailable
-	}
-	if view.operation.State == core.OperationWaiting {
-		// A turn end is published a moment after its hook, and can start the
-		// next turn at once, such as a checklist; that turn's end comes here.
-		for until := time.Now().Add(restartIdleWithin); ; {
-			waitForTalkTimer(ctx, time.Second)
-			if view, err = w.view(ctx); err != nil || view.working() && !time.Now().Before(until) {
+	for {
+		view, err := w.view(ctx)
+		switch {
+		case errors.Is(err, errOperationTaken):
+			return nil
+		case err != nil:
+			return unavailable
+		}
+		if !w.idle(ctx, view) {
+			return nil
+		}
+		if view.operation.State == core.OperationStarting || view.operation.State == core.OperationNeedsYou {
+			if err := w.advance(ctx, func(*core.MemberOperation) {}); err != nil {
 				return nil
 			}
-			if !view.working() {
-				break
-			}
+			return w.watch(ctx)
 		}
-	}
-	if view.operation.State == core.OperationStarting || view.operation.State == core.OperationNeedsYou {
-		if err := w.advance(ctx, func(*core.MemberOperation) {}); err != nil {
+		if err := w.advance(ctx, func(o *core.MemberOperation) { o.State = core.OperationQueued }); err != nil {
 			return nil
+		}
+		// Members are replaced one after another on this machine.
+		release, err := process.WaitTurn(ctx, filepath.Join(w.root.Dir, "member-operation.lock"), restartPoll)
+		if err != nil {
+			return bindingFailure("OPERATION_NOT_STARTED", "The restart could not wait for its turn; nothing was stopped.", 1)
+		}
+		// A turn may have started in the queue. The member then waits again,
+		// without a worker, so that its turn end can start one; this one looks
+		// once more for a turn that ended in between.
+		if view, err = w.view(ctx); err == nil && view.operation.WhenIdle && view.working() {
+			err := w.advance(ctx, func(o *core.MemberOperation) { o.State, o.Worker = core.OperationWaiting, nil })
+			release()
+			if err != nil {
+				return nil
+			}
+			continue
+		}
+		failure := w.replace(ctx)
+		release()
+		if failure != nil {
+			return failure
 		}
 		return w.watch(ctx)
 	}
-	if err := w.advance(ctx, func(o *core.MemberOperation) { o.State = core.OperationQueued }); err != nil {
-		return nil
+}
+
+// idle reports whether an operation that waits for a turn end may go on.
+func (w restartWorker) idle(ctx context.Context, view *restartView) bool {
+	if view.operation.State != core.OperationWaiting {
+		return true
 	}
-	// Members are replaced one after another on this machine.
-	release, err := process.WaitTurn(ctx, filepath.Join(w.root.Dir, "member-operation.lock"), restartPoll)
-	if err != nil {
-		return bindingFailure("OPERATION_NOT_STARTED", "The restart could not wait for its turn; nothing was stopped.", 1)
+	// A turn end is published a moment after its hook, and can start the
+	// next turn at once, such as a checklist; that turn's end comes here.
+	for until := time.Now().Add(restartIdleWithin); ; {
+		waitForTalkTimer(ctx, time.Second)
+		next, err := w.view(ctx)
+		if err != nil || next.working() && !time.Now().Before(until) {
+			return false
+		}
+		if !next.working() {
+			return true
+		}
 	}
-	failure := w.replace(ctx)
-	release()
-	if failure != nil {
-		return failure
-	}
-	return w.watch(ctx)
 }
 
 // replace asks for the handoff, stops the old agent once and starts the new

@@ -47,7 +47,9 @@ type MemberOperation struct {
 	Model  string     `json:"model,omitempty"`
 	Effort string     `json:"effort,omitempty"`
 	// Fresh starts a new conversation from the member's notes.
-	Fresh         bool   `json:"fresh,omitempty"`
+	Fresh bool `json:"fresh,omitempty"`
+	// WhenIdle never stops the member inside a turn, however long it queued.
+	WhenIdle      bool   `json:"whenIdle,omitempty"`
 	Reason        string `json:"reason,omitempty"`
 	RequestedAtMs uint64 `json:"requestedAtMs"`
 	SinceMs       uint64 `json:"sinceMs"`
