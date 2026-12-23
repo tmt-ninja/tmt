@@ -50,7 +50,7 @@ var ErrCallerBudget = errors.New("tmux did not answer within 5 s while checking 
 // admits one pane in the caller's ancestry on the single selected server.
 // Neither path requires or initializes tmux metadata.
 func (c Client) DiscoverCaller(ctx context.Context, socket string, serverPID uint64, paneID string, processID int) (PaneSnapshot, error) {
-	snapshot, _, err := c.discoverCaller(ctx, socket, serverPID, paneID, processID, operationTimeout)
+	snapshot, _, err := c.discoverCaller(ctx, socket, serverPID, paneID, processID, c.command())
 	return snapshot, err
 }
 

@@ -62,9 +62,11 @@ type bindingCLI struct {
 	// tmux.RequiredCallerTimeout and reports running out of it.
 	discoverRequired callerDiscovery
 	requiredCaller   bool
-	process          func(context.Context, int) (runtime.Observation, error)
-	ancestry         func(context.Context, int, int, int) (bool, error)
-	here             *tmux.PaneSnapshot
+	// slow names the tmux command of a start that did not answer in time.
+	slow     *string
+	process  func(context.Context, int) (runtime.Observation, error)
+	ancestry func(context.Context, int, int, int) (bool, error)
+	here     *tmux.PaneSnapshot
 	// hereExternal is ls --here's caller session on an approved external
 	// host: its pane target before ':', empty when the target has none.
 	hereExternal *string
@@ -235,6 +237,25 @@ func newBindingCLI(store ports.Store, lookup func(string) (string, bool)) bindin
 	observer := runtime.Observer{Process: process.Runner{}}
 	b.process, b.ancestry = observer.Observe, observer.InProcessTree
 	return b
+}
+
+// forStart gives every tmux command of a member's start the budget of a caller
+// check that a command cannot do without. A busy machine takes longer than the
+// ordinary second, and a refused start leaves the member behind (#8844).
+func (b bindingCLI) forStart() bindingCLI {
+	if client, ok := b.host.(tmux.Client); ok {
+		client = startClient(client)
+		client.Slow = new(string)
+		b.slow = client.Slow
+		b.host, b.discover, b.discoverRequired = client, client.DiscoverCaller, client.DiscoverRequiredCaller
+	}
+	b.requiredCaller = true
+	return b
+}
+
+func startClient(client tmux.Client) tmux.Client {
+	client.Budget = tmux.RequiredCallerTimeout
+	return client
 }
 
 func (b bindingCLI) run(ctx context.Context, inv invocation) output.Report {

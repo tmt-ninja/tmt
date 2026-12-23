@@ -101,7 +101,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return app.startPTYLaunch(ctx, root, inv, true, inv.operands[0], stdout, stderr)
 	}
 
-	bindings := newBindingCLI(app.store, app.caller.lookup)
+	bindings := newBindingCLI(app.store, app.caller.lookup).forStart()
 	bindings.root = root
 	var selection identitySelection
 	if external != nil {
@@ -118,7 +118,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	if member == nil && external == nil && (selection.explicit != nil || selection.claim != (callerClaim{})) {
 		claim, failure = bindings.callerClaim(ctx)
 		if failure != nil {
-			return fail(launchCallerUnverified())
+			return fail(bindings.slowStart(launchCallerUnverified()))
 		}
 	}
 	if selection.explicit == nil && selection.claim != claim {
@@ -190,37 +190,15 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		if failure == nil {
 			break
 		}
-		if attempt == resumeAttempts || !bindings.changedByNoStart(ctx, selection, failure) {
-			return fail(failure)
+		if other := bindings.startedElsewhere(ctx, selection); other != nil {
+			return fail(other)
+		}
+		if attempt == resumeAttempts || failure.Message != storage.ResumeChanged {
+			return fail(bindings.slowStart(failure))
 		}
 	}
 	plan.closeStore = closeStore
 	return app.launch(ctx, root, store, entry, plan, stdout, stderr)
-}
-
-// resumeAttempts bounds how often a resume checks a member again that changed
-// between the check and its bind.
-const resumeAttempts = 3
-
-// changedByNoStart reports a refused resume whose member changed although
-// nothing starts it: any command that finds a lost pane clears its record.
-// Nothing was launched or bound then, so the resume checks everything again
-// instead of leaving the member behind (#8844).
-func (b bindingCLI) changedByNoStart(ctx context.Context, selection identitySelection, failure *output.Failure) bool {
-	if failure.Message != storage.ResumeChanged {
-		return false
-	}
-	var started bool
-	err := b.store.Read(ctx, func(tx ports.StoreTx) error {
-		identity, err := resolveResumeIdentity(tx, selection)
-		if err != nil {
-			return err
-		}
-		held, err := tx.Bindings().FindReservationByIdentity(identity.ID)
-		started = held != nil && !b.stalePublisher(ctx, *held)
-		return err
-	})
-	return err == nil && !started
 }
 
 // bindResume checks the member once, prepares its launch and binds it.
