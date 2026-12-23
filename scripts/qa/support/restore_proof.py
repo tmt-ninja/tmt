@@ -214,7 +214,7 @@ class World:
         except Broken as error:
             m = self.member(first)
             if m and m['host'] and not m['session'] and self.answers(m, provider):
-                self.unrecorded.append({'member': name, 'host': host, 'provider': provider, 'named': False, 'old': name in OLD,
+                self.unrecorded.append({'member': name, 'host': host, 'provider': provider, 'named': False, 'old': self.all_old or name in OLD,
                                         'why': 'runs, but its session was never recorded: its first hook failed'})
                 return
             raise Broken(f'{error}\nstore {self.member(first)}\nagents {self.agents()[-2:]}\n{self.screen(self.pane[name]) if host == "tmux" else self.run("tmt", "check", first, "30")[1]}')
@@ -248,6 +248,7 @@ class World:
                 raise Broken(f'{name} resumed another session')
 
     def build(self, all_old):
+        self.all_old = all_old
         self.private()
         waves = [('old', self.old), ('new', self.new)] if not all_old else [('old', self.old)]
         for wave, binary in waves:
