@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -303,7 +305,7 @@ func TestDigestHeldCountMatchesWhatCoreDelivers(t *testing.T) {
 			editResumeFixture(t, f.s, "UPDATE request_attempts SET expires_at_ms=12000,prepared_at_ms=1 WHERE request_id=?", f.request)
 			editResumeFixture(t, f.s, "UPDATE request_attempts SET retention_expires_at_ms=?", waitingTestNow+core.ResponseAcceptanceWindowMs+100000)
 			f.clock.ms = waitingTestNow + core.ResponseAcceptanceWindowMs
-		}, 2}, // The announcement expires with it.
+		}, 1}, // The announcement expires with it, and the quiet answer is too old.
 		{"incoming acknowledged", func(t *testing.T, f *fixture) {
 			if _, err := f.svc.AckAllX(t.Context(), bindingOwnerID, core.XIncoming); err != nil {
 				t.Fatal(err)
@@ -447,5 +449,156 @@ func TestDigestMissedLineReturnsRepliesAndAnnouncements(t *testing.T) {
 	}
 	if page, err := s.ClaimableItems(ctx, turnEnd); err != nil || len(page.Items) != 0 || readWaiting(t, s, now+2).HeldCount != 0 {
 		t.Fatalf("offered a third time: %+v %v", page, err)
+	}
+}
+
+const waitingTestDayMs = uint64(24 * 60 * 60 * 1000)
+
+// keepWaiting keeps the member's policy live and the bodies retained until now.
+func keepWaiting(t *testing.T, s *Storage, now uint64) {
+	t.Helper()
+	editResumeFixture(t, s, "UPDATE focus_policies SET until_ms=? WHERE identity_id=?", now+900000, bindingOwnerID)
+	editResumeFixture(t, s, "UPDATE request_attempts SET retention_expires_at_ms=?", now+900000)
+	if _, err := s.MarkDue(t.Context(), core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: now}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func claimable(t *testing.T, s *Storage, op core.DigestOpportunity, accompany bool, now uint64) []core.RequestID {
+	t.Helper()
+	page, err := s.ClaimableItems(t.Context(), core.DigestClaimableQuery{IdentityID: bindingOwnerID, Opportunity: op, Limit: 128, NowMs: now, Accompany: accompany})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]core.RequestID, 0, len(page.Items))
+	for _, item := range page.Items {
+		ids = append(ids, item.RequestID)
+	}
+	return ids
+}
+
+// An upgrade finds a backlog of old confirmations. None of them opens or joins
+// a delivery, and each stays readable.
+func TestDigestOldQuietBacklogStaysAway(t *testing.T) {
+	parallelStorageFixture(t)
+	s, svc, _ := waitingFixture(t)
+	var ids []core.RequestID
+	for i := range 24 {
+		ids = append(ids, seedLowReply(t, svc, core.RequestID(fmt.Sprintf("req_0b7f7d1c-52a5-4c56-8a5c-5bb1f2d6c1%02d", i)), true))
+	}
+	now := 11000 + 7*waitingTestDayMs
+	keepWaiting(t, s, now)
+	if got := readWaiting(t, s, now); got.HeldCount != 0 || got.DueCount != 0 || got.LowCount != 0 || got.NextEligibleAtMs != nil {
+		t.Fatalf("stats: %+v", got)
+	}
+	if wakes, err := s.DigestHeldWakes(t.Context(), core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: now}); err != nil || wakes {
+		t.Fatalf("wakes %t %v", wakes, err)
+	}
+	for _, op := range []core.DigestOpportunity{core.DigestOpportunityIdle, core.DigestOpportunityTurnBoundary} {
+		claim, err := s.Claim(t.Context(), core.DigestClaim{IdentityID: bindingOwnerID, Opportunity: op, Kind: core.DigestProjectionFull,
+			ChecklistID: digestTestChecklist, AttemptToken: digestTestToken, NowMs: now})
+		if err != nil || claim != nil {
+			t.Fatalf("%s claim: %+v %v", op, claim, err)
+		}
+	}
+	for _, id := range ids {
+		var body string
+		if err := s.db.QueryRowContext(t.Context(), "SELECT body FROM request_responses WHERE request_id=?", id).Scan(&body); err != nil || body == "" {
+			t.Fatalf("%s: %q %v", id, body, err)
+		}
+	}
+}
+
+// The limit counts from the reply's own arrival, for a passenger, for a typed
+// prompt and for the quiet answer to a low message.
+func TestDigestQuietReplyLimit(t *testing.T) {
+	parallelStorageFixture(t)
+	const plain, low = core.RequestID("req_0b7f7d1c-52a5-4c56-8a5c-5bb1f2d6c101"), core.RequestID("req_0b7f7d1c-52a5-4c56-8a5c-5bb1f2d6c102")
+	for _, tc := range []struct {
+		name string
+		at   uint64
+		want []core.RequestID
+	}{
+		{"at the limit", 11000 + waitingTestDayMs, []core.RequestID{plain, low}},
+		{"past the limit", 11000 + waitingTestDayMs + 1, []core.RequestID{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, svc, _ := waitingFixture(t)
+			seedReply(t, svc, plain, true)
+			seedLowReply(t, svc, low, true)
+			keepWaiting(t, s, tc.at)
+			if got := readWaiting(t, s, tc.at); (got.HeldCount == 1) != (len(tc.want) != 0) {
+				t.Fatalf("stats: %+v", got)
+			}
+			if got := claimable(t, s, core.DigestOpportunityTurnBoundary, true, tc.at); !slices.Equal(got, tc.want) {
+				t.Fatalf("typed prompt: %v", got)
+			}
+			if got := claimable(t, s, core.DigestOpportunityIdle, false, tc.at); !slices.Equal(got, tc.want) {
+				t.Fatalf("idle: %v", got)
+			}
+		})
+	}
+}
+
+// Announcements, ordinary replies and requests that still accept an answer arrive
+// however old they are. An old quiet reply does not travel with them.
+func TestDigestOldWorkStillArrives(t *testing.T) {
+	parallelStorageFixture(t)
+	s, svc, _ := waitingFixture(t)
+	request, _ := seedDigestRequest(t, s, 1, false)
+	reply := seedReply(t, svc, noticeTestID, false)
+	seedReply(t, svc, "req_0b7f7d1c-52a5-4c56-8a5c-5bb1f2d6c101", true)
+	in := optIntoRequestHold(holdRequest())
+	in.RequestID, in.AttemptID, in.Kind, in.Wait = "req_5d2c8f1e-3f8a-4d1e-9f43-0c6a7d1b2e55", "a_announcement", core.RequestKindAnnouncement, false
+	in.DeliveryPolicy.Priority, in.DeliveryPolicy.LowMaxWaitMs = "low", waitingTestLowMs
+	if _, err := svc.Enqueue(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+	now := 11000 + 6*waitingTestDayMs
+	keepWaiting(t, s, now)
+	want := []core.RequestID{request, reply, in.RequestID}
+	if got := readWaiting(t, s, now); got.HeldCount != 3 {
+		t.Fatalf("stats: %+v", got)
+	}
+	for _, op := range []core.DigestOpportunity{core.DigestOpportunityIdle, core.DigestOpportunityTurnBoundary} {
+		if got := claimable(t, s, op, false, now); !slices.Equal(got, want) {
+			t.Fatalf("%s: %v", op, got)
+		}
+	}
+}
+
+// A quiet reply in a delivery that no prompt confirmed is offered again only
+// within its limit.
+func TestDigestMissedQuietReplyLimit(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name string
+		at   uint64
+		want int
+	}{{"at the limit", 11000 + waitingTestDayMs, 1}, {"past the limit", 11000 + waitingTestDayMs + 1, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s, svc, _ := waitingFixture(t)
+			seedLowReply(t, svc, noticeTestID, true)
+			const sent = 11000 + waitingTestLowMs
+			claim, err := s.Claim(ctx, core.DigestClaim{IdentityID: bindingOwnerID, Opportunity: core.DigestOpportunityIdle, Kind: core.DigestProjectionFull,
+				ChecklistID: digestTestChecklist, AttemptToken: digestTestToken, NowMs: sent})
+			if err != nil || claim == nil {
+				t.Fatalf("claim: %+v %v", claim, err)
+			}
+			if ok, err := s.SettleDigestWakeLine(ctx, core.DigestSettlement{IdentityID: bindingOwnerID, ChecklistID: claim.ID, AttemptToken: claim.AttemptToken,
+				Outcome: core.DigestStateDelivered, NowMs: sent}); err != nil || !ok {
+				t.Fatalf("settle: %t %v", ok, err)
+			}
+			keepWaiting(t, s, tc.at)
+			if got := claimable(t, s, core.DigestOpportunityTurnBoundary, false, tc.at); len(got) != tc.want {
+				t.Fatalf("offered again: %v", got)
+			}
+			again, err := s.Claim(ctx, core.DigestClaim{IdentityID: bindingOwnerID, Opportunity: core.DigestOpportunityTurnBoundary, Kind: core.DigestProjectionFull,
+				ChecklistID: "9e0dfb2b-5f0c-4b5c-b5c8-1a0f5f4c3b21", AttemptToken: digestTestNextToken, NowMs: tc.at})
+			if err != nil || (again != nil) != (tc.want == 1) {
+				t.Fatalf("claim: %+v %v", again, err)
+			}
+		})
 	}
 }

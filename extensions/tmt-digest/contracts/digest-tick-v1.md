@@ -142,7 +142,8 @@ No timer, status read or elapsed duration authorizes replay.
 A quiet reply without a delivery time of its own opens no idle delivery and is not
 held work: the tick neither counts it nor paces on it. It goes along with the
 [next turn](../../../contracts/request-response-v1.md#reply-and-result-commands). The quiet
-answer to a low message is low work with a deadline. A quiet-only flush returns
+answer to a low message is low work with a deadline. After 24 hours no quiet reply is
+delivered or counted. A quiet-only flush returns
 `nothing_due` and the recorded decision clears the previous failure period.
 
 Held counts include the open items of an active claim. A live claim can therefore leave

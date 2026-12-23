@@ -111,11 +111,15 @@ func (notice ReplyNotice) Paste() string {
 }
 
 // Full is the unbounded display form used in a fitted Digest checklist.
-func (notice ReplyNotice) Full() string {
+// A late reply names its age after the request ID.
+func (notice ReplyNotice) Full(age string) string {
 	if notice.body == nil {
 		return notice.Line()
 	}
 	text := notice.header("✓", notice.RequestID)
+	if age != "" {
+		text += " · " + age
+	}
 	if body := strings.TrimSpace(normalizeRequestText(*notice.body)); body != "" {
 		text += "\nreply from " + notice.Recipient + ":\n" + QuoteNoticeBody(EscapeFrameText(body), "")
 	}
