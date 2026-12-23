@@ -291,7 +291,8 @@ PRs never deploy. Publication timing remains Ben's decision.
 
 A finished story may enter the merge queue ahead of product PRs when its PR changes
 only `site/**` and every check on its head is green. A translation that also adds a
-`languageExceptions` entry does not qualify. The lead who merges it runs:
+`languageExceptions` entry does not qualify. The lead who merges it runs the call
+below; a PR that is already queued is dequeued first:
 
 ```sh
 gh api graphql -f id="$(gh pr view <pr> --json id -q .id)" -f head=<reviewed-head-sha> \
