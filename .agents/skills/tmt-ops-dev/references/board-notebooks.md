@@ -138,7 +138,9 @@ marked truncated with `tmt x show <request>`. They are
 `Detail.sent`; the legacy renderer places them among acquired exchanges by their
 public clocks, while a committed timeline owns its own order; a live session entry
 with the same request ID replaces its restored copy, so sends survive an Ops restart and are not
-capped by the session's own list. The same read carries Core's
+capped by the session's own list. The same page gives the messages of other senders that still
+wait for delivery (`waitsForDelivery`): Talk lists the newest 20 from their previews, counts the
+older ones, and offers no Send now; the filter treats them like delivered ones. The same read carries Core's
 [message state](../../../../contracts/request-response-v1.md#message-state) and passthrough
 capture by exact sender/recipient/request ID. Delivery labels keep `reason.text`
 verbatim, beside a mark from Core's state and its supplied countdown; capture and

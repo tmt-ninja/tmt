@@ -216,8 +216,10 @@ type convSession struct {
 	context        transcriptContext
 	pendingSinceMS *uint64
 	refreshingMS   *uint64
-	// sent are the viewer's durable sends to this agent.
-	sent []restoredSend
+	// sent are the viewer's durable sends to this agent; waiting are the
+	// messages of others that it has not received yet.
+	sent    []restoredSend
+	waiting []waitingMessage
 }
 
 func sameReplySource(old, new convReply) bool {
@@ -371,6 +373,11 @@ func (s *convSession) observeContext(a *boardApp, target OpsTarget, row *Object)
 		s.sent = sent
 		s.observeCaptures()
 		s.stale = true
+	}
+	if !slices.EqualFunc(s.waiting, detail.waiting, func(a, b waitingMessage) bool {
+		return restoredSendEqual(a.restoredSend, b.restoredSend) && sameOptional(a.from, b.from) && a.earlier == b.earlier
+	}) {
+		s.waiting, s.stale = detail.waiting, true
 	}
 	s.update(detail.reply)
 	var terminal terminalShown
