@@ -344,17 +344,21 @@ esac
 		}
 		// Listing can detach a binding. Keep the database state on either
 		// side of ls if the occupied-pane lookup aborts the transcript.
-		// While the process it names still runs there, the pane is somebody's.
-		lines = append(lines, "add held: "+run("add", "fx2", "Claimed", "--json"))
-		held, err := os.ReadFile(filepath.Join(state, "marker"))
+		// The mark of a member this store does not know keeps the pane while
+		// the process it names runs there.
+		orphan, err := os.ReadFile(filepath.Join(state, "marker"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		gone := regexp.MustCompile(`"panePid":\d+`).ReplaceAll(held, []byte(`"panePid":1`))
-		if bytes.Equal(gone, held) {
-			t.Fatalf("marker without a pane process: %s", held)
+		held := regexp.MustCompile(`"identityId":"[^"]+"`).ReplaceAll(orphan, []byte(`"identityId":"77777777-7777-4777-8777-777777777777"`))
+		if bytes.Equal(held, orphan) {
+			t.Fatalf("marker without an identity: %s", orphan)
 		}
-		if err := os.WriteFile(filepath.Join(state, "marker"), gone, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(state, "marker"), held, 0600); err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, "add held: "+run("add", "fx2", "Claimed", "--json"))
+		if err := os.WriteFile(filepath.Join(state, "marker"), orphan, 0600); err != nil {
 			t.Fatal(err)
 		}
 		lines = append(lines, "add orphan: "+run("add", "fx2", "Claimed", "--json"))

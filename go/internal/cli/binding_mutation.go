@@ -593,8 +593,9 @@ func (b bindingCLI) readAutomaticBinding(ctx context.Context, key core.EndpointK
 }
 
 // refuseHeldPane protects a pane that a member of another TMT store holds: its
-// marker names a binding this store never had, and the process it names still
-// runs there. The pane may be taken back from inside, by a member this store
+// marker names a member and a binding this store does not know, and the process
+// it names still runs there. A mark that this store's own member left behind is
+// an orphan, not somebody else's. The pane may be taken back from inside, by a member this store
 // records in it or by a person who names it there. It answers before anything
 // is written, so a refusal leaves nothing half done.
 func (b bindingCLI) refuseHeldPane(ctx context.Context, key core.EndpointKey, server core.ServerEvidence,
@@ -607,7 +608,11 @@ func (b bindingCLI) refuseHeldPane(ctx context.Context, key core.EndpointKey, se
 	var known bool
 	if err := b.store.Read(ctx, func(tx ports.StoreTx) error {
 		var err error
-		if known, err = tx.Bindings().BindingExists(marker.BindingID); err != nil || known || !inside {
+		if known, err = tx.Bindings().BindingExists(marker.BindingID); err != nil || known {
+			return err
+		}
+		own, err := tx.Identities().FindByID(marker.IdentityID)
+		if known = own != nil; err != nil || known || !inside {
 			return err
 		}
 		recorded, err := tx.Bindings().FindByEndpoint(key)
@@ -620,7 +625,7 @@ func (b bindingCLI) refuseHeldPane(ctx context.Context, key core.EndpointKey, se
 		return nil
 	}
 	failure := bindingFailure("PANE_ALREADY_BOUND", fmt.Sprintf(
-		"Pane %s belongs to '%s' of another TMT data directory, and its process still runs. Nothing was changed.", pane.ID, marker.Name), 5)
+		"Pane %s carries the mark of '%s', a member that this TMT data directory does not know, and its process still runs. Nothing was changed.", pane.ID, marker.Name), 5)
 	failure.Suggestion = "Use another pane. To take this one over, run in it: " + flavor.Binary + " name <name>"
 	return failure
 }
