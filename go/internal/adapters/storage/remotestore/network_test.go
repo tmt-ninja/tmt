@@ -76,6 +76,14 @@ func TestNetworkAuthority(t *testing.T) {
 	if _, err := f.Invite(ctx, testOrigin, &g, InviteRequest{Name: "Other", Role: "owner"}); err == nil {
 		t.Fatal("browser bootstrapped owner")
 	}
+	if _, err := f.Invite(ctx, testOrigin, &g, InviteRequest{Name: "Other"}); err == nil {
+		t.Fatal("a network owner invited a person")
+	}
+	// The owner's own browser stays the one on this machine.
+	f.check("SELECT count(*) FROM settings_designation", 0)
+	if _, err := f.Designate(ctx, g.ClientID, testOrigin); err == nil {
+		t.Fatal("a network browser became the owner's own")
+	}
 	if _, err := f.SetTalk(ctx, g.ClientID, true); err == nil {
 		t.Fatal("network member gained talk")
 	}
