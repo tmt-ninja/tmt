@@ -1,4 +1,22 @@
-# Browser slot
+# Host slots
+
+One [script](../../../../scripts/browser-slot.py) owns both limits of the shared Mac.
+
+## Heavy jobs
+
+Two heavy local jobs at once per host, for every seat: Go or vitest suites, builds
+of the whole tree, installs, tree copies and eval runs. Tests under about 20
+seconds need no place.
+
+```sh
+scripts/browser-slot.sh --heavy [--wait-min <n>] -- <command>
+```
+
+Waiters are served in order, for up to 30 minutes by default. Exit 75 means no
+place came in time and the command did not run; it is not a test result. A call
+below a command that holds a place passes through.
+
+## Browser slot
 
 One Playwright or Chromium run per host, for every seat, including headless
 renders and crops. Run headless with one worker (`--workers=1`). Never open a
@@ -16,8 +34,8 @@ Ask tmt-gui-lead first for a run over 6 minutes or a repeat of a failed run on
 an unchanged tree, and name where the OK was given in `--lead-ok`. A refusal or
 leftover report names the processes: their owner stops them. Never bypass the
 slot, change its directory or replace the gate. `--status` shows the queue and log;
-`--pause <reason>` and `--resume` are tmt-gui-lead's. The
-[script](../../../../scripts/browser-slot.py) owns options and exit codes.
+`--pause <reason>` and `--resume` are tmt-gui-lead's. The script owns options and
+exit codes.
 
 A headless screenshot keeps the Mac's display awake. After each run the slot turns
 the display off if nobody has used the Mac for its display-sleep time. A Playwright

@@ -38,11 +38,12 @@ interface Run {
 }
 
 function slot(seat: string, command: string[], extra: string[] = [], cwd = root): Run {
-  const child = spawn(
-    script,
-    ['--identity', seat, '--tests', '1', '--minutes', '1', ...extra, '--', ...command],
-    { cwd, env }
-  );
+  const options = ['--identity', seat, '--tests', '1', '--minutes', '1', ...extra];
+  return start(seat, script, [...options, '--', ...command], cwd);
+}
+
+function start(seat: string, file: string, args: string[], cwd = root): Run {
+  const child = spawn(file, args, { cwd, env });
   let output = '';
   const listeners = new Set<() => void>();
   for (const stream of [child.stdout, child.stderr]) {
@@ -117,6 +118,7 @@ beforeEach(() => {
     TMT: path.join(root, 'tmt'),
     TMT_HOST_HEALTH: path.join(root, 'gate'),
     TMT_BROWSER_SLOT_DIR: path.join(root, 'state'),
+    TMT_HEAVY_SLOT_DIR: path.join(root, 'heavy'),
     TMT_BROWSER_SLOT_PS: path.join(root, 'ps'),
     TMT_BROWSER_SLOT_GATE_WAIT: '0',
     TMT_BROWSER_SLOT_POLL: '0',
@@ -164,6 +166,172 @@ async function leak(executable: string, argv: string[]): Promise<number> {
   expect(run.out()).toContain(`pid ${pid}:`);
   return pid;
 }
+
+const heavy = (seat: string, command: string[], extra: string[] = []) =>
+  start(seat, script, ['--heavy', ...extra, '--', ...command]);
+const heavyHeld = (seat: string, extra: string[] = []) =>
+  heavy(seat, [...HELD, seat, path.join(root, 'order')], extra);
+
+/**
+ * A holder as the private script is one: `zsystem flock` takes an fcntl record
+ * lock on a place file and writes `<pid> <directory>` beside it. The lock and
+ * the command live in this one process.
+ */
+const OUTSIDE = `
+import fcntl, os, subprocess, sys
+place = os.path.join(sys.argv[1], sys.argv[2])
+os.makedirs(sys.argv[1], exist_ok=True)
+handle = open(place, "a")
+try:
+    fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(75)
+open(place + ".holder", "w").write(f"{os.getpid()} {os.getcwd()}")
+print("started", flush=True)
+if sys.argv[3:]:
+    sys.exit(subprocess.call(sys.argv[3:]))
+sys.stdin.read()
+`;
+const outside = (place: string, command: string[] = []) =>
+  start(`outside-${place}`, 'python3', [
+    '-c',
+    OUTSIDE,
+    path.join(root, 'heavy'),
+    place,
+    ...command,
+  ]);
+
+describe('heavy slots', () => {
+  beforeEach(() => {
+    env.TMT_BROWSER_SLOT_POLL = '0.05';
+    // The real process list: nesting is read from this process's own parents.
+    delete env.TMT_BROWSER_SLOT_PS;
+    delete env.TMT_HEAVY_SLOT;
+  });
+
+  it('holds two at most and serves waiters in the order they came', async () => {
+    const a = heavyHeld('a');
+    await a.saw('started');
+    const b = heavyHeld('b');
+    await b.saw('started');
+    const c = heavyHeld('c');
+    await c.saw('both heavy places busy');
+    const d = heavyHeld('d');
+    await d.saw('waiting, 1 ahead');
+    expect(order()).toEqual(['start a', 'start b']);
+    await finish(b);
+    await c.saw('started');
+    expect(order()).toEqual(['start a', 'start b', 'end b', 'start c']);
+    await finish(a);
+    await d.saw('started');
+    expect(await finish(c)).toBe(0);
+    expect(await finish(d)).toBe(0);
+  });
+
+  it('frees the place of a killed holder', async () => {
+    const a = heavyHeld('a');
+    await a.saw('started');
+    const b = heavyHeld('b');
+    await b.saw('started');
+    const c = heavyHeld('c');
+    await c.saw('both heavy places busy');
+    a.child.kill('SIGKILL');
+    await c.saw('started');
+    expect(await finish(c)).toBe(0);
+  });
+
+  it('exits 75 without running the command, at the head of the line or behind it', async () => {
+    const a = heavyHeld('a');
+    await a.saw('started');
+    const b = heavyHeld('b');
+    await b.saw('started');
+    const alone = heavyHeld('c', ['--wait-min', '0']);
+    expect(await alone.exit, alone.out()).toBe(75);
+    const head = heavyHeld('head');
+    await head.saw('both heavy places busy');
+    const behind = heavyHeld('d', ['--wait-min', '0']);
+    expect(await behind.exit, behind.out()).toBe(75);
+    expect(order()).toEqual(['start a', 'start b']);
+    head.child.kill('SIGKILL');
+  });
+
+  it('passes the command its exit code and a default GOMAXPROCS', async () => {
+    delete env.GOMAXPROCS;
+    const run = heavy('a', ['sh', '-c', 'echo "procs $GOMAXPROCS"; exit 9']);
+    expect(await run.exit).toBe(9);
+    expect(run.out()).toContain('procs 3\n');
+    env.GOMAXPROCS = '7';
+    const set = heavy('b', ['sh', '-c', 'echo "procs $GOMAXPROCS"']);
+    expect(await set.exit).toBe(0);
+    expect(set.out()).toContain('procs 7\n');
+  });
+
+  it('lets a call below a holder through, and nobody for an inherited variable', async () => {
+    const a = heavyHeld('a');
+    await a.saw('started');
+    const nest = heavy('b', [script, '--heavy', '--wait-min', '0', '--', 'echo', 'nested ran']);
+    expect(await nest.exit, nest.out()).toBe(0);
+    expect(nest.out()).toContain('nested ran');
+    const b = heavyHeld('c');
+    await b.saw('started');
+    env.TMT_HEAVY_SLOT = '1';
+    const stranger = heavy('d', ['echo', 'ran'], ['--wait-min', '0']);
+    expect(await stranger.exit, stranger.out()).toBe(75);
+  });
+
+  it('does not let a call through for a holder record whose place is free', async () => {
+    mkdirSync(path.join(root, 'heavy'));
+    // Names this process, which is above the call, but holds no lock.
+    writeFileSync(path.join(root, 'heavy', '1.holder'), `${process.pid} ${root}`);
+    const run = heavy('a', ['true']);
+    expect(await run.exit).toBe(0);
+    expect(run.out()).toContain('got heavy place 1');
+  });
+
+  it('counts the same two places as a script that locks the files itself', async () => {
+    const old = outside('1');
+    await old.saw('started');
+    const a = heavyHeld('a');
+    await a.saw('started');
+    expect(a.out()).toContain('got heavy place 2');
+    const b = heavyHeld('b');
+    await b.saw('both heavy places busy');
+    // The other way round: the outside script cannot take a place held here.
+    expect(await outside('2').exit).toBe(75);
+    expect(order()).toEqual(['start a']);
+    await finish(old);
+    await b.saw('started');
+    expect(await outside('1').exit).toBe(75);
+    await finish(a);
+    await finish(b);
+    // Below such a holder a call passes too.
+    const nest = outside('1', [script, '--heavy', '--wait-min', '0', '--', 'echo', 'nested ran']);
+    expect(await nest.exit, nest.out()).toBe(0);
+    expect(nest.out()).toContain('nested ran');
+    expect(nest.out()).not.toContain('got heavy place');
+  });
+
+  it('shows holders and waiters of both kinds', async () => {
+    // Only the browser run gets the faked list: the host's browsers stay out of it.
+    env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');
+    const browser = held('web');
+    delete env.TMT_BROWSER_SLOT_PS;
+    await browser.saw('started');
+    const a = heavyHeld('a');
+    await a.saw('started');
+    const b = heavyHeld('b');
+    await b.saw('started');
+    const c = heavyHeld('c');
+    await c.saw('both heavy places busy');
+    const status = start('status', script, ['--status']);
+    expect(await status.exit).toBe(0);
+    expect(status.out()).toContain(`holds: web pid ${browser.child.pid}`);
+    expect(status.out()).toContain(`heavy 1 holds: pid ${a.child.pid} ${root}`);
+    expect(status.out()).toContain(`heavy 2 holds: pid ${b.child.pid} ${root}`);
+    expect(status.out()).toContain(`heavy waits: pid ${c.child.pid} ${root}`);
+    c.child.kill('SIGKILL');
+  });
+});
 
 describe('browser slot', () => {
   it('runs a second holder only after the first ends', async () => {
@@ -254,6 +422,31 @@ describe('browser slot', () => {
     expect(await blocked.exit).toBe(3);
     expect(blocked.out()).toContain(`pid ${pid}:`);
     expect(blocked.out()).not.toContain(`pid ${standing.pid}:`);
+  });
+
+  it('takes an installed door for a leftover only when the run started it', async () => {
+    env.HOME = path.join(root, 'home');
+    const release = path.join(env.HOME, '.local', 'lib', 'tmt-colab', 'releases', 'r1');
+    mkdirSync(release, { recursive: true });
+    const file = path.join(release, 'tmt-colab');
+    writeExecutable(file, '', 0o755);
+    const fifo = path.join(root, 'hold');
+    expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
+    const run = slot('a', ['sh', '-c', 'echo started; read -r _ <"$1"', 'held', fifo]);
+    await run.saw('started');
+    // Restarted by somebody else during the run: no marker, another group.
+    const service = spawn('sleep', ['600'], { argv0: file, cwd: root, stdio: 'ignore' });
+    await once(service, 'spawn');
+    strays.push(service.pid!);
+    writeFileSync(fifo, '\n');
+    expect(await run.exit, run.out()).toBe(0);
+    // The same installed door, started by the run. Not `sleep`: macOS hides a
+    // system binary's environment, and the run's marker is all this one has.
+    const pid = await leak(process.execPath, [file, '-e', 'setInterval(() => {}, 1000)']);
+    const blocked = held('next');
+    expect(await blocked.exit).toBe(3);
+    expect(blocked.out()).toContain(`pid ${pid}:`);
+    expect(blocked.out()).not.toContain(`pid ${service.pid}:`);
   });
 
   it('takes a change to an untracked file as a new tree', async () => {
