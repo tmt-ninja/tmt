@@ -8,7 +8,7 @@
 //                 no new SQLite migration (an alpha publishes its migrations, which are forward-only)
 //   colab         the release commit's release-dispatched Colab browser run passed, on its first attempt or the
 //                 one rerun a tracked flake gets, and every job a cut runs succeeded in it (colab-browser.yml;
-//                 read only, never started or rerun)
+//                 read only, never started or rerun), and no newer full run of main is red
 //   upgrade       the upgrade from the last published release was proven (native-release-upgrade.yml)
 // A failed gate holds the draft: `publication-held.json` on the draft says which gate, why and
 // which run, and the draft is neither built again nor published until the owner publishes it by
@@ -268,6 +268,24 @@ export function isColabCutRun(run, sha) {
   );
 }
 
+/** The commit a release-pinned run tests, or '' for any other run. */
+export function colabRunSha(run) {
+  const sha = /([a-f0-9]{40})$/.exec(run?.display_title ?? '')?.[1];
+  return sha && isColabCutRun(run, sha) ? sha : '';
+}
+
+/** The newest finished full run of any commit: a release cut's or a batch's (colab-batch.mjs). */
+export function latestFullRun(runs) {
+  return runs
+    .filter(
+      (run) =>
+        colabRunSha(run) &&
+        run.status === 'completed' &&
+        !['cancelled', 'skipped', 'startup_failure'].includes(run.conclusion)
+    )
+    .sort((left, right) => right.id - left.id)[0];
+}
+
 /**
  * The jobs every release cut runs (colab-browser.yml), by their check names. A run can conclude
  * `success` with a skipped job, so each must be there and have succeeded. The app component specs
@@ -311,6 +329,9 @@ export function checkColabRun({ runs, sha, readJobs }) {
     return fail(`${named} passed only after more than the one rerun a tracked flake gets`);
   const problem = colabJobProblem(readJobs(run));
   if (problem) return fail(`${named} ${problem}`);
+  const later = latestFullRun(runs);
+  if (later.id > run.id && later.conclusion !== 'success')
+    return fail(`${named} passed, but a later full run is red: ${later.html_url}`);
   return pass(`${named} passed`);
 }
 

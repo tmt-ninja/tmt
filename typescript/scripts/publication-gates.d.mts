@@ -75,6 +75,8 @@ export interface ColabJob {
   readonly name: string;
   readonly conclusion: string | null;
 }
+export function colabRunSha(run: unknown): string;
+export function latestFullRun<T>(runs: readonly T[]): (T & ColabRun) | undefined;
 export const COLAB_CUT_JOBS: readonly string[];
 export function colabJobProblem(jobs: readonly ColabJob[]): string;
 export function checkColabRun(input: {

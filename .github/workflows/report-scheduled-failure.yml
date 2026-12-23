@@ -1,12 +1,18 @@
 name: Report scheduled CI failure
 on:
   workflow_call:
+    inputs:
+      details:
+        description: What the issue says instead of the failed run of this workflow
+        required: false
+        default: ''
+        type: string
 
 permissions: {}
 
 jobs:
   report:
-    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_run') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     concurrency: scheduled-failure-${{ github.workflow }}
@@ -16,21 +22,31 @@ jobs:
       - name: Record the latest failed audit in one tracking issue
         env:
           AUDIT: ${{ github.workflow }}
+          DETAILS: ${{ inputs.details }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           case "$AUDIT" in
             go) title='Nightly Go race failing on main'; marker='<!-- nightly-go-race -->' ;;
             'Colab browser verification') title='Daily Colab browser run failing on main'; marker='<!-- nightly-colab-stress -->' ;;
+            'Colab batch run') title='Colab full run is red on main'; marker='<!-- colab-batch-red -->' ;;
             *) echo "Unknown scheduled audit" >&2; exit 1 ;;
           esac
           run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
           body="$marker
           Latest failure on main at $GITHUB_SHA. [Inspect the failed jobs]($run)."
+          if [ -n "$DETAILS" ]; then
+            body="$marker
+          $DETAILS
+
+          Owner: GUI lead (tmt-gui-lead)."
+          fi
           endpoint="repos/$GITHUB_REPOSITORY/issues"
           number=$(gh api --paginate "$endpoint?state=all&creator=github-actions%5Bbot%5D&per_page=100" |
             jq -r --arg marker "$marker" '.[] | select(.pull_request == null and (.body // "" | startswith($marker))) | .number' | sort -n | sed -n '1p')
           if [ -n "$number" ]; then
+            # The same red run is reported once: a person may have settled the issue since.
+            if [ -n "$DETAILS" ] && [ "$(gh api "$endpoint/$number" --jq .body)" = "$body" ]; then exit 0; fi
             gh api --method PATCH "$endpoint/$number" -f state=open -f body="$body" --silent
           else
             gh api --method POST "$endpoint" -f title="$title" -f body="$body" --silent

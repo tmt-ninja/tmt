@@ -1,0 +1,62 @@
+name: Colab batch run
+
+# Main runs the full Colab suite once per batch of merges (#8829). main's CI is the debounce: a new
+# push cancels it (ci.yml), so its finishing means main was quiet. Runs trusted main code only.
+on:
+  workflow_run:
+    workflows: [CI, Colab browser verification]
+    types: [completed]
+    branches: [main]
+  # The last catch-up for lost events.
+  schedule:
+    - cron: '47 5 * * *'
+
+permissions: {}
+
+jobs:
+  decide:
+    name: Decide the batch run
+    if: >-
+      github.event_name == 'schedule' || (
+      github.event.workflow_run.head_repository.full_name == github.repository && (
+      (github.event.workflow_run.path == '.github/workflows/ci.yml' && github.event.workflow_run.event == 'push') ||
+      (github.event.workflow_run.path == '.github/workflows/colab-browser.yml' && github.event.workflow_run.event == 'workflow_dispatch')))
+    # One decision at a time, so one dispatch per batch. Each decision reads everything again.
+    concurrency:
+      group: colab-batch
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      red: ${{ steps.decide.outputs.red }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-tooling
+      - name: Install reviewed release parsing dependencies
+        working-directory: typescript
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter tmt --fail-if-no-match
+      # The acceptance selection reads the Go executables' closures.
+      - uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      - name: Dispatch the full run when main is quiet or has waited long enough
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node typescript/scripts/colab-batch.mjs
+
+  report:
+    needs: decide
+    if: needs.decide.outputs.red != ''
+    permissions:
+      issues: write
+    uses: ./.github/workflows/report-scheduled-failure.yml
+    with:
+      details: ${{ needs.decide.outputs.red }}
