@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,15 +62,16 @@ func TestResumeAfterIndependentlyRecordedSessionMatchesNative(t *testing.T) {
 		"resume live":         "status=5 argv= stderr=error: Direct is already running in tmux pane ",
 		"resume stopped":      "status=5 argv= stderr=error: Direct's agent is suspended in pane ",
 		"resume unknown":      "status=5 argv= stderr=error: TMT cannot confirm that the recorded agent in pane ",
-		"resume unbound":      "status=5 argv= stderr=error: Direct's session still runs in process ",
+		"resume unbound":      "status=5 argv= stderr=warning: " + flavor.Binary + ": Direct's agent still runs in process ",
 		"resume unbound gone": "status=0 ",
+		"resume unbound ends": "status=0 ",
 		"run gone":            "status=0 ",
 		"run live":            attached,
 		"run stopped":         attached,
 		"run unknown":         "status=1 argv= stderr=warning: " + flavor.Binary + ": automatic delivery is off for this run: TMT can't confirm who owns this pane; retry after this command exits",
 	}
 	for _, command := range []string{"resume", "run"} {
-		for _, mode := range []string{"gone", "live", "stopped", "unknown", "unbound", "unbound gone"} {
+		for _, mode := range []string{"gone", "live", "stopped", "unknown", "unbound", "unbound gone", "unbound ends"} {
 			row := command + " " + mode
 			if want[row] == "" {
 				continue // Only a resume continues the remembered session.
@@ -80,9 +82,12 @@ func TestResumeAfterIndependentlyRecordedSessionMatchesNative(t *testing.T) {
 				t.Logf("%s %s: %s", rt.name, row, results[rt.name])
 			}
 			got := strings.ReplaceAll(results["go"], "warning: "+flavor.Binary+": no launch preset is associated with this session; using its registered driver command\\n", "")
-			if !strings.HasPrefix(got, want[row]) || row == "run unknown" &&
-				(!strings.Contains(got, "error: The binding changed before launch. No new agent was launched; inspect the member and rerun this command") ||
-					!strings.HasSuffix(got, " runtime=unknown,"+strconv.FormatUint(1<<31, 10))) {
+			if !strings.HasPrefix(got, want[row]) ||
+				row == "resume unbound" && !strings.Contains(got, "error: Direct's session still runs in process ") ||
+				row == "resume unbound ends" && (!strings.Contains(got, "Waiting for it to end.") || !strings.Contains(got, "--resume")) ||
+				row == "run unknown" &&
+					(!strings.Contains(got, "error: The binding changed before launch. No new agent was launched; inspect the member and rerun this command") ||
+						!strings.HasSuffix(got, " runtime=unknown,"+strconv.FormatUint(1<<31, 10))) {
 				t.Errorf("Go %s = %s, want prefix %s", row, results["go"], want[row])
 			}
 		}
@@ -155,7 +160,8 @@ IFS= read -r keep
 		added, _ := os.ReadFile(steps + ".add")
 		t.Fatalf("add = %s %s", status, added)
 	}
-	if pid := recordIndependentSession(t, ctx, root, session, mode); mode == "stopped" {
+	pid, end := recordIndependentSession(t, ctx, root, session, mode)
+	if mode == "stopped" {
 		// Stop the recorded agent from the test's own private tmux server;
 		// continue it before its cleanup kill.
 		server.Run("run-shell", "/bin/kill -STOP "+strconv.Itoa(pid))
@@ -180,6 +186,20 @@ IFS= read -r keep
 	}
 	if err := os.WriteFile(steps+".go", nil, 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if mode == "unbound ends" {
+		// The agent ends only after the resume has said that it waits for it.
+		for {
+			if said, _ := os.ReadFile(steps + ".err"); strings.Contains(string(said), "Waiting for it to end.") {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("the resume did not wait: %v", ctx.Err())
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+		end()
 	}
 	poll("resume", steps+".final")
 	status, _ := os.ReadFile(steps + ".final")
@@ -253,11 +273,11 @@ func detachOnlyBinding(t *testing.T, root home.Root) {
 
 // recordIndependentSession commits what an independently started Claude
 // leaves after it exited: the first-key admission and the Started commit of
-// a process that is now gone.
-func recordIndependentSession(t *testing.T, ctx context.Context, root home.Root, session, mode string) int {
+// a process that is now gone. end ends a process that still runs.
+func recordIndependentSession(t *testing.T, ctx context.Context, root home.Root, session, mode string) (pid int, end func()) {
 	t.Helper()
 	var incarnation core.ProcessIncarnation
-	pid := 0
+	end = func() {}
 	if mode == "unknown" {
 		// A PID no process observation can read: neither live nor gone.
 		incarnation = core.ProcessIncarnation{PID: 1 << 31, StartIdentity: "ps-v1:unobservable"}
@@ -274,16 +294,14 @@ func recordIndependentSession(t *testing.T, ctx context.Context, root home.Root,
 		}
 		incarnation = core.ProcessIncarnation{PID: uint64(observed.Incarnation.PID), StartIdentity: observed.Incarnation.Start}
 		pid = child.Process.Pid
-		switch mode {
-		case "gone", "unbound gone":
+		end = sync.OnceFunc(func() {
 			_ = child.Process.Kill()
 			_ = child.Wait()
-		default:
-			t.Cleanup(func() {
-				_ = child.Process.Kill()
-				_ = child.Wait()
-			})
+		})
+		if mode == "gone" || mode == "unbound gone" {
+			end()
 		}
+		t.Cleanup(end)
 	}
 	store, err := storage.Open(ctx, root)
 	if err != nil {
@@ -328,7 +346,7 @@ func recordIndependentSession(t *testing.T, ctx context.Context, root home.Root,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return pid
+	return pid, end
 }
 
 // recordedRuntime reads the Direct binding's recorded process and state.
