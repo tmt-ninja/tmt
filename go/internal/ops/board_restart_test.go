@@ -23,7 +23,7 @@ func restartMemberID(index int) string {
 
 // restartCase is a squad of five: every state of a member's operation on
 // its row, or the Restart agents dialog.
-func restartCase(t *testing.T, scene string, look Look) *boardApp {
+func restartCase(t *testing.T, scene string, look Look, size [2]uint16) *boardApp {
 	app := sceneBoard(t, look)
 	workspace := app.view.home.workspace
 	workspace.SquadLooks = nil
@@ -47,12 +47,16 @@ func restartCase(t *testing.T, scene string, look Look) *boardApp {
 		if scene != "restart-agents-mixed" {
 			member.tool, member.model = "codex", "gpt-6.1-sol"
 		}
+		if index == 0 {
+			operation += `,"session":{"activity":{"state":"working"}}`
+		}
 		rows = append(rows, fmt.Sprintf(`{"id":%q,"name":%q,"pane":"%%%d","driverSupport":"full","runningDriver":%q,"location":{"host":"tmux","session":"work"},"resume":{"driver":%q,"session":"s","model":%q}%s}`,
 			id, member.name, index, member.tool, member.tool, member.model, operation))
 		if index > 0 {
 			copied := *workspace.Roster.Members[sceneMember]
 			copied.ID, copied.Name, copied.Activity = id, member.name, ObservedActivity{Phase: PhaseIdle}
 			workspace.Roster.Members[id] = &copied
+			workspace.Rows[memberTarget(ptr(sceneRoom), id)] = workspace.Rows[memberTarget(ptr(sceneRoom), sceneMember)].Clone().Set("id", id).Set("name", member.name)
 			squad.Members = append(squad.Members, id)
 			squad.MemberStates[id] = OpsMembershipState{}
 		}
@@ -67,8 +71,17 @@ func restartCase(t *testing.T, scene string, look Look) *boardApp {
 	}
 	app.workspace.Expanded[sceneRoom] = true
 	if strings.HasPrefix(scene, "restart-rows") {
-		target := memberTarget(ptr(sceneRoom), restartMemberID(4))
+		selected := map[string]int{"restart-rows-done": 3, "restart-rows-waiting": 0}
+		index, ok := selected[scene]
+		if !ok {
+			index = 4
+		}
+		target := memberTarget(ptr(sceneRoom), restartMemberID(index))
 		app.workspace.Selected = &target
+		if scene == "restart-rows-waiting" {
+			screenOf(app, size[0], size[1])
+			app.openRowActions()
+		}
 		return app
 	}
 	target := squadTarget(sceneRoom)
@@ -108,7 +121,7 @@ printf '{"identity":{"id":"%s","name":"x"},"operation":{}}\n' "$id"`)
 func TestAMembersOperationShowsOnItsRow(t *testing.T) {
 	for _, size := range [][2]uint16{{80, 24}, {100, 36}, {160, 40}} {
 		for _, look := range boardLooks() {
-			app := restartCase(t, "restart-rows", look.look)
+			app := restartCase(t, "restart-rows", look.look, size)
 			screen := screenOf(app, size[0], size[1])
 			words := []string{"✕ restart failed", "builder did not stop"}
 			if size[1] == 40 {
@@ -121,7 +134,7 @@ func TestAMembersOperationShowsOnItsRow(t *testing.T) {
 			}
 		}
 	}
-	app := restartCase(t, "restart-rows", boardLooks()[0].look)
+	app := restartCase(t, "restart-rows", boardLooks()[0].look, [2]uint16{160, 40})
 	if screen := screenOf(app, 160, 40); !strings.Contains(screen, "✓ restarted") {
 		t.Fatal(screen)
 	}
@@ -133,7 +146,7 @@ func TestAMembersOperationShowsOnItsRow(t *testing.T) {
 
 func TestActionsOfferWhatARestartNeeds(t *testing.T) {
 	for index, want := range map[int][]string{0: {"Restart now", "Cancel restart"}, 2: nil, 4: {"Retry restart"}} {
-		app := restartCase(t, "restart-rows", boardLooks()[0].look)
+		app := restartCase(t, "restart-rows", boardLooks()[0].look, [2]uint16{160, 40})
 		target := memberTarget(ptr(sceneRoom), restartMemberID(index))
 		app.workspace.Selected = &target
 		screenOf(app, 160, 40)
@@ -148,7 +161,7 @@ func TestActionsOfferWhatARestartNeeds(t *testing.T) {
 			t.Errorf("member %d offers %q, want %q", index, got, want)
 		}
 	}
-	app := restartCase(t, "restart-rows", boardLooks()[0].look)
+	app := restartCase(t, "restart-rows", boardLooks()[0].look, [2]uint16{160, 40})
 	screenOf(app, 160, 40)
 	app.openRowActions()
 	core, sent := restartTMT(t)
@@ -162,7 +175,7 @@ func TestActionsOfferWhatARestartNeeds(t *testing.T) {
 }
 
 func TestRestartAgentsSendsTheChosenMembersAndCloses(t *testing.T) {
-	app := restartCase(t, "restart-agents", boardLooks()[0].look)
+	app := restartCase(t, "restart-agents", boardLooks()[0].look, [2]uint16{160, 40})
 	screenOf(app, 100, 36)
 	app.workspace.Expanded[sceneRoom] = false
 	key := func(code tui.KeyCode) { app.key(plainKey(code)) }
@@ -177,7 +190,8 @@ func TestRestartAgentsSendsTheChosenMembersAndCloses(t *testing.T) {
 	if b := app.restartBatch; b.effort != "high" || len(b.chosen()) != 4 || b.rows[1].on {
 		t.Fatalf("effort %q, chosen %+v", b.effort, b.chosen())
 	}
-	if screen := screenOf(app, 100, 36); !strings.Contains(screen, "medium → high") || !strings.Contains(screen, "Restart 4") {
+	if screen := screenOf(app, 100, 36); !strings.Contains(screen, "medium → high") || !strings.Contains(screen, "Restart 4") ||
+		!strings.Contains(screen, "1 working agent restarts when its turn ends.") {
 		t.Fatal(screen)
 	}
 	for app.restartBatch.dialog.Focus.Kind != tui.FocusButtons {
@@ -205,7 +219,7 @@ func TestRestartAgentsSendsTheChosenMembersAndCloses(t *testing.T) {
 }
 
 func TestRestartAgentsKeepsTheModelOfMixedTools(t *testing.T) {
-	app := restartCase(t, "restart-agents-mixed", boardLooks()[0].look)
+	app := restartCase(t, "restart-agents-mixed", boardLooks()[0].look, [2]uint16{160, 40})
 	b := app.restartBatch
 	if screen := screenOf(app, 100, 36); len(b.choices(batchModel)) != 1 || !strings.Contains(screen, "claude and codex use different models") {
 		t.Fatal(screen)
@@ -294,7 +308,7 @@ func TestEditKeepsOnlyAChangedDraft(t *testing.T) {
 }
 
 func TestSwitchToolOpensEditOnTheTool(t *testing.T) {
-	app := restartCase(t, "restart-rows", boardLooks()[0].look)
+	app := restartCase(t, "restart-rows", boardLooks()[0].look, [2]uint16{160, 40})
 	target := memberTarget(ptr(sceneRoom), restartMemberID(1))
 	app.workspace.Selected = &target
 	screenOf(app, 160, 40)
@@ -309,12 +323,19 @@ func TestSwitchToolOpensEditOnTheTool(t *testing.T) {
 }
 
 func TestASquadsActionsOfferRestartAgents(t *testing.T) {
-	app := restartCase(t, "restart-rows", boardLooks()[0].look)
+	app := restartCase(t, "restart-rows", boardLooks()[0].look, [2]uint16{160, 40})
 	target := squadTarget(sceneRoom)
 	app.workspace.Selected = &target
 	screenOf(app, 80, 24)
 	app.openRowActions()
 	if app.menu == nil || app.menu.entries[1].label != "Restart agents…" {
 		t.Fatalf("actions %+v", app.menu)
+	}
+}
+
+func TestEditSaysThatAWorkingMemberWaits(t *testing.T) {
+	if screen := screenOf(editCase(t, "edit-member-working", boardLooks()[0].look), 100, 36); !strings.Contains(screen, "1 waits until this turn ends") ||
+		!strings.Contains(screen, "2 codex starts in the same pane and continues this conversation") {
+		t.Fatal(screen)
 	}
 }

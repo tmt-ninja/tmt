@@ -1055,6 +1055,9 @@ func editCase(t *testing.T, scene string, look Look) *boardApp {
 			"location":{"host":"tmux","session":"work"},
 			"resume":{"driver":"codex","session":"thread-worker","model":"gpt-6.1-sol","observedModel":{"model":"gpt-6.1-sol","observedAtMs":100}}}]}`))
 		app.references = inventoryFromListed(listed.(*Object))
+		if scene == "edit-member-working" {
+			app.references.agents[sceneMember].parameters.Set("session", Obj("activity", Obj("state", "working")))
+		}
 		app.openMemberEdit()
 		if scene == "edit-member-retry" {
 			operation, _ := Decode([]byte(`{"id":"op","kind":"restart","state":"failed","driver":"codex","from":"codex","effort":"high","sinceMs":1,"reason":"worker did not stop, so nothing changed."}`))
@@ -1083,6 +1086,8 @@ func editCase(t *testing.T, scene string, look Look) *boardApp {
 	case "edit-member-changes":
 		c.draft.set(slotName, "worker-two")
 		c.draft.set(slotModel, "gpt-6.1-terra")
+		c.draft.set(slotEffort, "high")
+	case "edit-member-working":
 		c.draft.set(slotEffort, "high")
 	case "edit-member-tool":
 		c.draft.set(slotTool, "claude")

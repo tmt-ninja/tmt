@@ -353,8 +353,8 @@ func (e *memberEdit) next(plan *editPlan) []string {
 	running := Path(row, "runningDriver") != nil
 	other := tool != old
 	fresh := e.fresh || other && len(e.contexts(tool)) == 1
-	if state := Path(row, "session", "activity", "state"); running && (state == "working" || state == "waiting") {
-		steps = append(steps, old+" finishes its current turn")
+	if running && inTurn(row) {
+		steps = append(steps, "waits until this turn ends")
 	}
 	if running && (other || e.fresh) {
 		steps = append(steps, old+" writes a handoff into its notes")
@@ -377,6 +377,12 @@ func (e *memberEdit) next(plan *editPlan) []string {
 	}
 	steps = append(steps, tool+" starts "+place+ending)
 	return append(numbered(steps), "Name, squad, notes and open requests stay.")
+}
+
+// inTurn: the listed member is in a turn, so its restart waits for the end.
+func inTurn(listed *Object) bool {
+	state := Path(listed, "session", "activity", "state")
+	return state == "working" || state == "waiting"
 }
 
 func numbered(steps []string) []string {

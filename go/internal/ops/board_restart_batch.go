@@ -17,6 +17,8 @@ type restartMember struct {
 	id, name, tool, model, effort string
 	state                         tui.Line
 	on                            bool
+	// inTurn: the restart waits for the member's turn to end.
+	inTurn bool
 	// refusal is why the member cannot restart from here.
 	refusal string
 }
@@ -60,7 +62,8 @@ func (a *boardApp) openRestartBatch(target OpsTarget) {
 			if !ok {
 				continue
 			}
-			row := restartMember{id: id, name: agent.name, tool: agent.lastTool(), state: a.memberState(memberTarget(&target.Room, id), 12)}
+			row := restartMember{id: id, name: agent.name, tool: agent.lastTool(), state: a.memberState(memberTarget(&target.Room, id), 12),
+				inTurn: inTurn(agent.parameters)}
 			row.model, _ = Str(Path(agent.parameters, "resume", "model"))
 			switch o := readMemberOperation(agent.parameters); {
 			case row.tool == "" || row.tool == plainTool:
@@ -120,6 +123,23 @@ func (b *restartBatch) chosen() []restartMember {
 		}
 	}
 	return rows
+}
+
+// waits says which of the chosen members do not restart at once.
+func (b *restartBatch) waits() string {
+	count := 0
+	for _, row := range b.chosen() {
+		if row.inTurn {
+			count++
+		}
+	}
+	switch count {
+	case 0:
+		return ""
+	case 1:
+		return "1 working agent restarts when its turn ends."
+	}
+	return strconv.Itoa(count) + " working agents restart when their turns end."
 }
 
 // tools are the chosen members' different tools.
@@ -346,6 +366,9 @@ func (a *boardApp) renderRestartBatch(buffer *tui.Buffer, body tui.Rect) {
 		spans = append(spans, tui.StyledSpan(" · ", ink))
 		part(row.effort, b.effort)
 		lines = append(lines, line{spans: spans, field: batchFields + index})
+	}
+	if waits := b.waits(); waits != "" {
+		lines = append(lines, line{field: -1}, line{spans: []tui.Span{tui.StyledSpan(waits, muted)}, field: -1})
 	}
 	wide := 60
 	for _, each := range lines {
