@@ -339,11 +339,16 @@ func (b *BoardSession) Input(event tui.Event) {
 	}
 	switch event.Kind {
 	case tui.EventKey:
-		b.app.key(event.Key)
+		b.app.typedKey(event.Key)
 	case tui.EventMouse:
+		if event.Mouse.Kind == tui.MouseDown {
+			b.app.typed = typedRun{}
+		}
 		b.app.mouse(event.Mouse)
 	case tui.EventPaste:
-		b.app.paste(event.Paste)
+		if !b.app.typedPaste() {
+			b.app.paste(event.Paste)
+		}
 	}
 }
 
