@@ -2951,12 +2951,15 @@ conversation drafts or admit a message recipient.
 
 ### Ask recipients and the person (#7122)
 
-Chat's `@` list, the comment recipient control and the question recipients leave out
-the directory row Remote marks
-[`person: true`](../../../contracts/remote-channel-v1.md#operations), and a page the
-person created seeds no creator mention or creator row there. Only the mark decides
-it, never a name or presence, so a list without it (an older Core or Remote) is offered
-whole. The Owner and Creator fields and the Creator dialog keep the row.
+The directory row Remote marks
+[`person: true`](../../../contracts/remote-channel-v1.md#operations) is not offered in
+Chat's `@` list, the comment recipient control or the question and answer recipient
+pickers, and it is never a default: a page the person created seeds no creator mention,
+creator row or default answer recipient. This narrows choices only. A mention, typed
+exactly or kept in a draft, resolves against the whole directory and is sent; the
+recipient control lists a person already mentioned so that it can be taken off. Only the
+mark decides, never a name or presence, so a list without it (an older Core or Remote) is
+offered whole. The Owner and Creator fields and the Creator dialog keep the row.
 
 ### Agent working-state line (#3331)
 
