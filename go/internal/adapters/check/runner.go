@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -66,6 +66,14 @@ func cutOff(ctx context.Context, err error) bool {
 
 const cutOffMessage = "TMT stopped before the check finished. It is not run again."
 
+// The script reaches its shell through a pipe, never as a file, so what runs is
+// what was approved. probeStart moves that pipe away from standard input, which
+// is empty for the script.
+const (
+	probeScript = "/dev/fd/3"
+	probeStart  = `exec "$0" "$@" 3<&0 </dev/null`
+)
+
 // probe returns the text of a finding, or the result when the probe settled the
 // check itself.
 func (r Runner) probe(ctx context.Context, in Check) (text string, settled *core.CheckResult, failure *core.CheckFailure) {
@@ -82,16 +90,13 @@ func (r Runner) probe(ctx context.Context, in Check) (text string, settled *core
 		return fail(core.CheckProbeExit, "Could not make the probe's working directory.")
 	}
 	defer os.RemoveAll(dir)
-	path := filepath.Join(dir, "probe")
-	if err := os.WriteFile(path, []byte(probe.Code), 0600); err != nil {
-		return fail(core.CheckProbeExit, "Could not write the probe's private copy.")
-	}
-	shell, args := "/bin/sh", []string{path}
+	shell := []string{"/bin/sh"}
 	if probe.Lang == "zsh" {
-		shell, args = "/bin/zsh", []string{"-f", path}
+		shell = []string{"/bin/zsh", "-f"}
 	}
+	args := slices.Concat([]string{"-c", probeStart}, shell, []string{probeScript}, probe.Args)
 	result, err := r.Process.Run(ctx, ports.ProcessSpec{
-		Path: shell, Args: append(args, probe.Args...), Dir: dir, MaxOut: limit,
+		Path: "/bin/sh", Args: args, Dir: dir, MaxOut: limit, Stdin: []byte(probe.Code),
 		Env:     append(r.inherit("HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMT_HOME"), "PATH="+in.Path),
 		Timeout: time.Duration(probe.TimeoutMs) * time.Millisecond,
 	})
@@ -105,7 +110,7 @@ func (r Runner) probe(ctx context.Context, in Check) (text string, settled *core
 	case errors.Is(err, process.ErrOutputLimit):
 		return fail(core.CheckProbeOutput, fmt.Sprintf("The probe wrote more than %d bytes.", limit))
 	case err != nil:
-		return fail(core.CheckProbeExit, "Could not run the probe with "+shell+".")
+		return fail(core.CheckProbeExit, "Could not run the probe with "+shell[0]+".")
 	}
 	text = strings.TrimSpace(string(result.Stdout))
 	valid := utf8.ValidString(text) && !strings.ContainsRune(text, 0)

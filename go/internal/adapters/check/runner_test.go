@@ -96,6 +96,31 @@ func TestProbeGetsOnlyItsAllowlistAndArguments(t *testing.T) {
 	}
 }
 
+// The script reads like a file: its standard input is empty, a here-document
+// and a long text are whole, and no copy of it lies in its folder.
+func TestProbeRunsTheExactScriptWithoutAFile(t *testing.T) {
+	const script = `ls -A; if read -r line; then echo "read $line"; fi
+cat <<'TEXT'
+here $0
+TEXT
+`
+	filler := strings.Repeat("# filler\n", (core.MaxCheckCodeBytes-len(script)-50)/9)
+	for _, lang := range []string{"sh", "zsh"} {
+		if _, err := os.Stat("/bin/" + lang); err != nil {
+			continue
+		}
+		f := newCheck(t, script+filler+`echo "end $#"; exit 10`, "")
+		f.check.Definition.Probe.Lang, f.check.Definition.Probe.Args = lang, []string{"-x", ""}
+		if out := f.run(t); out.Result.ProbeOutput != "here $0\nend 2" {
+			t.Errorf("%s: %+v", lang, out.Result)
+		}
+	}
+	// A script that ends before its shell has read all of it still counts.
+	if out := newCheck(t, "echo ok; exit 0\n"+filler, "").run(t); out.Result.Status != core.CheckOK {
+		t.Fatalf("result = %+v", out.Result)
+	}
+}
+
 func TestZshProbeSkipsStartupFiles(t *testing.T) {
 	if _, err := os.Stat("/bin/zsh"); err != nil {
 		f := newCheck(t, "echo ok", "")

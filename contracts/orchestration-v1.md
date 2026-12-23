@@ -592,7 +592,8 @@ one. An invalid value returns `ORCH_INPUT_INVALID` with its `field`.
 `orchestration.job.run` refuses a check job.
 
 **Probe.** The script runs as the user and is not sandboxed. Its environment is
-an allowlist with the `PATH` stored at approval. Exit 0 with one line that is
+an allowlist with the `PATH` stored at approval. The shell reads the approved text itself, not a
+copy in a file, and the script's standard input is empty. Exit 0 with one line that is
 `ok` or starts with `ok ` is a quiet result. Exit 10 with output is a finding: it goes to
 the evaluator, or is the alert when there is none. Everything else is an error.
 With `output:"result"`, exit 0 means that stdout is exactly one JSON result, so a
