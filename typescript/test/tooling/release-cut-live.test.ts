@@ -1825,7 +1825,7 @@ describe('live release cut lifecycle', () => {
 
 describe('#8760 unanswered draft create', () => {
   const decodeError = new Error(
-    'Packed command failed (exited 1, expected 0): gh api repos/pj-tmt/tmt/releases: unexpected end of JSON input'
+    'Packed command failed (exited 1, expected 0): gh api repos/tmt-ninja/tmt/releases: unexpected end of JSON input'
   );
   /** The cli create is answered by `answer`; `readback` is what the exact-tag lookup finds. */
   async function cut(applied: boolean, answer: () => string, readback?: () => string) {
@@ -1834,7 +1834,7 @@ describe('#8760 unanswered draft create', () => {
     let created: Record<string, unknown> | undefined;
     let creates = 0;
     const execute = vi.fn((command: string, args: string[], options: { timeoutMs: number }) => {
-      const path = args[1].replace('repos/pj-tmt/tmt/', '');
+      const path = args[1].replace(`repos/${f.state.repository}/`, '');
       if (path === 'releases' && ++creates === 1) {
         if (applied)
           created = {
@@ -1853,7 +1853,7 @@ describe('#8760 unanswered draft create', () => {
       return transport(command, args, options);
     });
     const client = createCutClient(
-      { repository: 'pj-tmt/tmt', token: 'fixture-token', ref: 'refs/heads/main' },
+      { repository: f.state.repository, token: 'fixture-token', ref: 'refs/heads/main' },
       execute
     );
     const result = await runReleaseCuts({ ...f, client, live: true });
