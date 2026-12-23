@@ -208,16 +208,35 @@ func (app application) runConfig(ctx context.Context, root home.Root, inv invoca
 		return shown
 	}
 	switch inv.path[1] {
+	case "ls":
+		catalog, err := readConfigCatalog(files)
+		if err != nil {
+			return configFileFailure(err)
+		}
+		return catalog
 	case "set":
 		if inv.operands[0] == "user.name" && !app.caller.isPerson(ctx) {
 			return userOnly(core.UserNameRefused, "config set user.name NAME --global")
 		}
 		return setConfig(ctx, files, inv.operands[0], inv.operands[1], inv.has("global"))
 	case "rm":
+		if inv.has("global") {
+			return app.clearGlobalConfig(ctx, files, inv.operands)
+		}
 		return clearConfig(ctx, files, inv.operands)
 	default:
 		panic("unhandled config subcommand")
 	}
+}
+
+func (app application) clearGlobalConfig(ctx context.Context, files config.Files, args []string) output.Report {
+	if len(args) == 0 {
+		return configFailure(errors.New("Name the setting to set back; --global never resets all settings at once."))
+	}
+	if args[0] == "user.name" && !app.caller.isPerson(ctx) {
+		return userOnly(core.UserNameRefused, "config rm user.name --global")
+	}
+	return resetGlobalSetting(ctx, files, args[0])
 }
 
 func configFailure(err error) *output.Failure {

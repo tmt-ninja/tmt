@@ -82,7 +82,7 @@ Zero disables command refresh while preserving event capture. Fresh snapshots
 need no host or storage reads; due captures retain native caller verification.
 Listen, provider hooks, API/MCP and launch/binding event owners do not use this
 command path. Optional refresh errors preserve output and exit status.
-`config rm` retains its local-only contract. Unknown configuration keys survive
+`config rm` without `--global` retains its local-only contract. Unknown configuration keys survive
 writes.
 
 Committed binding changes request capture after their output. Foreground launches

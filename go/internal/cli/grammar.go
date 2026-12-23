@@ -196,8 +196,9 @@ var grammar = commandSpec{
 		{name: "init", summary: "Create workspace settings"},
 		{name: "config", summary: "View or modify settings", children: []commandSpec{
 			{name: "show", summary: "Show settings"},
+			{name: "ls", aliases: []string{"list"}, summary: "List every setting in plain words"},
 			{name: "set", summary: "Set a setting", options: []string{"global"}, operands: []operandSpec{required("key"), required("value")}},
-			{name: "rm", aliases: []string{"clear"}, summary: "Reset local setting overrides", operands: []operandSpec{optional("key")}},
+			{name: "rm", aliases: []string{"clear"}, summary: "Reset setting overrides", options: []string{"global"}, operands: []operandSpec{optional("key")}},
 		}},
 		{name: "providers", summary: "Inspect provider launch configuration", children: []commandSpec{
 			{name: "show", summary: "Show effective global provider launch settings and their sources"},
