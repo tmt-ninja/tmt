@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The Ask lists never offer the person (#7122). Core marks the person's row and Remote forwards
 // the mark; Colab leaves that row out of the three ask lists and keeps it everywhere else.
-import { act, createElement, type ReactElement } from 'react';
+import { act, createElement, useEffect, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, onTestFinished, test, vi } from 'vite-plus/test';
 import { createRemoteClient } from '../src/ask-remote.js';
@@ -126,7 +126,7 @@ for (const [name, rows, offered] of [
         { archived: false } as PageView,
         { ask: binding, canMetadata: () => true } as unknown as PageBinding,
       );
-      answers = useQuestionAnswers({
+      const offeredAnswers = useQuestionAnswers({
         group: { id: 'group', split: false } as never,
         members: [],
         selected: '',
@@ -137,7 +137,10 @@ for (const [name, rows, offered] of [
         asks: [],
         title: 'Page',
         blocked: false,
-      }).agents?.map((agent) => agent.agent);
+      }).agents;
+      useEffect(() => {
+        answers = offeredAnswers?.map((agent) => agent.agent);
+      }, [offeredAnswers]);
       return createElement(QuestionRecipientPicker, {
         question: {
           id: id(55),
