@@ -216,7 +216,7 @@ func (r bindingRows) ObserveDigestPrompt(p ports.DigestPromptObservation) (bool,
 	}
 	err = recordPromptBoundary(r.records, promptBoundary{
 		binding: *current, driver: core.DriverClaude, runtime: p.Runtime, session: p.ProviderSession, now: p.ObservedAtMs,
-		read: read,
+		running: previous, read: read,
 	}, p.Prompt, p.KeepOwner)
 	return err == nil, err
 }

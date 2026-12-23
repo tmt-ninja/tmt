@@ -113,6 +113,9 @@ func (p *deliveryProjector) readInboxDelivery(row scanner, item *core.InboxItem)
 	facts.Attempt = *attempt
 	item.RoomID = attempt.RoomID
 	if answer != nil {
+		if *answer, err = heldTurnState(p.r, item.RequestID, *answer, bound); err != nil {
+			return err
+		}
 		facts.Answer, err = deliveryAnswer(*answer, delivered, bound, folded, refusal, p.now)
 		if err != nil {
 			return err

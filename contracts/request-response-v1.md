@@ -741,8 +741,10 @@ and `requests.show` items with `mode: "passthrough"` carry
   writes it).
 - `bound`: a turn started with that prompt, or the text was typed into a turn that was already
   running (`folded: true`). A running turn is one the recipient's verified binding shows
-  `Working` since before the send began; no prompt will announce text it takes in, so the
-  capture binds to that turn when the text is typed, and the turn's final message answers it
+  `Working` since before the send began. The capture binds to that turn when the text is typed
+  or, on a provider that reports such text as one more prompt without a turn ID (Claude), when
+  that prompt arrives first. That prompt starts no turn, so it releases nothing. The turn's final
+  message answers it
   together with the message that started the turn (both read `answered`, the folded one with
   reason `answered_by_folded_turn`). Only a driver that declares `folds_queued_text` folds,
   and a driver declares it only once measured: `claude` does; `codex` and every other driver

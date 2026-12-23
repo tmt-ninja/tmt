@@ -110,6 +110,18 @@ func readHistoryPassthrough(r records, id core.RequestID, now uint64) (*core.Req
 		}
 	}
 
+	if capture.State == core.RequestHistoryPassthroughNoAnswer && capture.BoundAtMs != nil {
+		held, answer, err := readHeldTurn(r, id)
+		switch {
+		case err != nil:
+			return nil, err
+		case answer != nil:
+			capture.State, capture.Answer = core.RequestHistoryPassthroughAnswered, answer
+		case held:
+			capture.State, capture.SettledAtMs = core.RequestHistoryPassthroughBound, nil
+		}
+	}
+
 	// Native PassthroughCapture::state_at projects expiry without settling a row.
 	switch capture.State {
 	case core.RequestHistoryPassthroughPending:

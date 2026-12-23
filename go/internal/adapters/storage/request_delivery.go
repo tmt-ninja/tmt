@@ -256,7 +256,60 @@ func readDeliveryAnswer(r records, attempt core.RequestAttempt, now uint64) (cor
 	if err != nil {
 		return core.DeliveryNoAnswer, err
 	}
+	if state, err = heldTurnState(r, attempt.RequestID, state, bound); err != nil {
+		return core.DeliveryNoAnswer, err
+	}
 	return deliveryAnswer(state, delivered, bound, folded, refusal, now)
+}
+
+// heldTurnState is the state of a capture that an older hook released because
+// it took text typed during the turn for a new turn: answered by the turn's
+// later final, else still bound to it.
+func heldTurnState(r records, id core.RequestID, state string, bound *uint64) (string, error) {
+	if state != "no_answer" || bound == nil {
+		return state, nil
+	}
+	held, answer, err := readHeldTurn(r, id)
+	switch {
+	case err != nil || !held:
+		return state, err
+	case answer != nil:
+		return "answered", nil
+	default:
+		return "bound", nil
+	}
+}
+
+// Such a release settles the typed message within moments of folding it, and
+// every earlier message of that turn at the same time.
+const heldTurnReleaseMs = 5000
+
+func readHeldTurn(r records, id core.RequestID) (bool, *core.RequestHistoryPassthroughAnswer, error) {
+	var recipient core.IdentityID
+	var session string
+	var settled uint64
+	err := r.one(`SELECT a.recipient_identity_id,p.bound_session,p.settled_at_ms FROM request_passthrough p
+		JOIN request_attempts a ON a.request_id=p.request_id WHERE p.request_id=?1 AND p.state='no_answer' AND p.bound_turn IS NULL AND EXISTS(
+			SELECT 1 FROM request_passthrough q JOIN request_attempts b ON b.request_id=q.request_id
+			WHERE b.recipient_identity_id=a.recipient_identity_id AND q.bound_session=p.bound_session AND q.folded=1
+				AND q.state='no_answer' AND q.settled_at_ms=p.settled_at_ms AND q.settled_at_ms-q.bound_at_ms<=?2)`,
+		id, heldTurnReleaseMs).Scan(&recipient, &session, &settled)
+	if isNoRows(err) {
+		return false, nil, nil
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	var answer core.RequestHistoryPassthroughAnswer
+	var sequence uint64
+	err = r.one(`SELECT sequence,substr(text,1,2048),provider,truncated OR length(text)>2048,ended_ms FROM recent_responses
+		WHERE identity_id=? AND session_id=? AND ended_ms>=? AND ordinary_dropped=0 ORDER BY sequence LIMIT 1`, recipient, session, settled).
+		Scan(&sequence, &answer.Text, &answer.Provider, &answer.Truncated, &answer.EndedMs)
+	if isNoRows(err) {
+		return true, nil, nil
+	}
+	answer.ResponseSequence = &sequence
+	return true, &answer, err
 }
 
 func deliveryAnswer(state string, delivered uint64, bound *uint64, folded bool, refusal *string, now uint64) (core.DeliveryAnswer, error) {
