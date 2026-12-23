@@ -9,6 +9,8 @@ export interface RemoteAgent {
   id: string;
   name: string;
   presence?: 'active' | 'offline' | 'unknown';
+  /** Core's mark on the person's own identity; Ask lists leave that row out. */
+  person?: true;
   runningDriver?: RunningDriver;
   activity?: AgentActivity;
   observedAtMs?: number;
@@ -229,6 +231,7 @@ export interface OperationsSdk {
         id: string;
         name: string;
         presence: 'active' | 'offline' | 'unknown';
+        person?: unknown;
         delivery?: unknown;
         /** Additive verified SDK field; absent until Remote ships it. */
         runningDriver?: unknown;
@@ -407,10 +410,11 @@ export async function createRemoteClient(
           typeof row.name === 'string' && ['active', 'offline', 'unknown'].includes(row.presence),
         );
       }
-      return rows.map(({ id, name, presence, runningDriver, activity, observedAtMs }) => ({
+      return rows.map(({ id, name, presence, person, runningDriver, activity, observedAtMs }) => ({
         id,
         name,
         presence,
+        ...(person === true ? { person: true as const } : {}),
         ...(runningDriver === 'claude' || runningDriver === 'codex' ? { runningDriver } : {}),
         ...(agentActivity(activity) ? { activity: agentActivity(activity) } : {}),
         ...(Number.isSafeInteger(observedAtMs) && Number(observedAtMs) >= 0

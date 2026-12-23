@@ -261,7 +261,8 @@ Other Core writes can also invalidate a cursor.
 - `board.members` returns the `ls --json` document: per identity the same
   host and session evidence (`presence`, `pane`, `location`, `session`,
   `resume`, `driverSupport`, `address`, host `driver` and optional
-  `runningDriver` and `hue`) for tmux, built-in and approved external hosts.
+  `runningDriver` and `hue`) for tmux, built-in and approved external hosts,
+  with the same [person mark](identity-status-v1.md#list-person-mark).
   Core observes hosts without touching or detaching bindings or retiring
   identities. The normal CLI remains responsible for reconciliation.
   `conflict` (`pane`, `nextStep`) is present, with `presence: unknown`, while the

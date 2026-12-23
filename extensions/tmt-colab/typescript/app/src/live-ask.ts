@@ -28,6 +28,7 @@ import type { NotificationAdoption } from './thread-status-coordinator.js';
 
 export type AgentDestination = AskDestination & {
   presence?: RemoteAgent['presence'];
+  person?: RemoteAgent['person'];
   runningDriver?: RemoteAgent['runningDriver'];
   activity?: RemoteAgent['activity'];
   observedAtMs?: number;
@@ -44,6 +45,7 @@ function agentDestinations(snapshot: AskDestinations): AgentDestination[] {
       agent: agent.id,
       agentName: agent.name,
       presence: agent.presence,
+      ...(agent.person ? { person: agent.person } : {}),
       ...(agent.runningDriver ? { runningDriver: agent.runningDriver } : {}),
       ...(agent.activity ? { activity: agent.activity } : {}),
       ...(agent.observedAtMs !== undefined ? { observedAtMs: agent.observedAtMs } : {}),

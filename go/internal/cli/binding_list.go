@@ -166,6 +166,7 @@ type bindingPresence struct {
 	resume        *bindingResumeDocument
 	runningDriver *core.DriverName
 	driverSupport string
+	person        bool
 	operation     *memberOperationDocument
 	conflict      *bindingConflictDocument
 }
@@ -403,13 +404,15 @@ type bindingListDocument struct {
 	Operation *memberOperationDocument `json:"operation,omitempty"`
 	// Conflict is set while the recorded pane does not prove the member.
 	Conflict *bindingConflictDocument `json:"conflict,omitempty"`
+	// Person marks the person's own identity; absent for every other row.
+	Person bool `json:"person,omitzero"`
 }
 
 func (p bindingPresence) listed() bindingListDocument {
 	row := bindingListDocument{
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
 		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
-		Operation: p.operation, Conflict: p.conflict,
+		Operation: p.operation, Conflict: p.conflict, Person: p.person,
 	}
 	if row.RunningDriver != nil {
 		row.Hue, _ = core.BuiltinDriverHue(string(*row.RunningDriver))
@@ -755,6 +758,7 @@ type listedBinding struct {
 	learning  *core.SessionLearningDisplay
 	preferred *core.DriverName
 	operation *core.MemberOperation
+	person    bool
 }
 
 type listMode uint8
@@ -897,6 +901,18 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		if err != nil {
 			return bindingFailure("IDENTITY_ERROR", "Could not read member operations.", 1)
 		}
+		// One query names the person for every row; a target lookup reports no mark.
+		people := map[core.IdentityID]bool{}
+		if mode != listTargetOnly {
+			mark := "true"
+			marked, err := tx.Identities().ListMatchingMetadata([]core.MetadataFilter{{Key: core.UserMark, Value: &mark}})
+			if err != nil {
+				return err
+			}
+			for _, identity := range marked {
+				people[identity.ID] = true
+			}
+		}
 		// Re-read after probing. Keep the original membership and compare
 		// against the current binding before any touch, detach or retirement.
 		var current map[core.IdentityID]bindingEntry
@@ -938,7 +954,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			if err != nil {
 				return rememberedDisplayFailure()
 			}
-			listed := listedBinding{reconciledBinding: row, display: display}
+			listed := listedBinding{reconciledBinding: row, display: display, person: people[row.entry.identity.ID]}
 			if operation, ok := operations[row.entry.identity.ID]; ok {
 				listed.operation = &operation
 			}
@@ -982,6 +998,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			row.binding.Server.Socket != b.here.Pane.Server || row.binding.Server.PID != b.here.Server.PID) {
 			continue
 		}
+		row.person = entry.person
 		row = b.withRuntimeDisplay(ctx, row, entry.display)
 		row.session.Learning = projectBindingLearning(entry.learning, *row.identity, entry.display)
 		if row.session.Learning == nil && waitingForProviderEvent(row) {

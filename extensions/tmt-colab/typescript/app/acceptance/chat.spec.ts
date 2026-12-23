@@ -219,12 +219,13 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
           userTurn.getByRole('button', { name: 'Message actions', exact: true }),
         ).toHaveCount(0);
         await input.fill('@');
-        // The agent's own option. The list also offers the person's own identity once it has been
-        // read again after the first send; that row is tracked in #7122.
+        // The send made Core resolve the person, and the list has been read again since:
+        // it still offers the agent alone.
         const option = first.getByRole('option', {
           name: `@${agent.name} · This machine`,
           exact: true,
         });
+        await expect(first.getByRole('option')).toHaveCount(1);
         await expect(option).toBeInViewport();
         await expect
           .poll(() =>
@@ -314,6 +315,13 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     await expect(first.getByTestId('chat-thread')).toHaveCount(2);
     await expect(first.getByTestId('chat-panel')).toContainText('Ordinary page comment');
     await expect(askEntry(first, sent.operationId).getByTestId('ask-reply')).toHaveText(reply);
+    // A reload reads the list from the start, after the send: the exact options are the agent.
+    const reloaded = await annotationInput(first.getByTestId('chat-panel'));
+    await reloaded.fill('@');
+    await expect(first.getByRole('option')).toHaveCount(1);
+    await expect(first.getByRole('option')).toHaveAccessibleName(`@${agent.name} · This machine`);
+    await reloaded.press('Escape');
+    await reloaded.fill('');
     await restartColab(world, door);
     await first.reload();
     await openChat(first);

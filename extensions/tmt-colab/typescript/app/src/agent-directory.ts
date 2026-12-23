@@ -125,6 +125,13 @@ export function useAgentDirectory(binding: DirectorySource | undefined): {
   return { directory, retry: () => store?.retry() };
 }
 
+/** What an Ask list offers (#7122): every agent but the row Core marks as the person, who is not
+ * someone to ask. Only the mark decides it, never a name or presence. This narrows choices only:
+ * a mention, typed or kept in a draft, still resolves against the whole directory. */
+export function offeredAgents<T extends { person?: true }>(agents: readonly T[]): T[] {
+  return agents.filter((agent) => !agent.person);
+}
+
 /** Read-only presentation scope, distinct from the composer's destination admission. */
 export const AgentPresentation = createContext<readonly AgentDestination[]>([]);
 

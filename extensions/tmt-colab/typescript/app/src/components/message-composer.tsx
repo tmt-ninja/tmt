@@ -11,6 +11,7 @@ import {
   COMMAND_PRIORITY_HIGH,
   SKIP_DOM_SELECTION_TAG,
 } from 'lexical';
+import { offeredAgents } from '../agent-directory.js';
 import { resolveMessageMentions } from '../message-recipient.js';
 import { Listbox } from './listbox.js';
 import { sameComposerContent, type MessageComposerProps } from './message-composer-edit.js';
@@ -149,7 +150,11 @@ function MessageField(props: MessageComposerProps) {
         { discrete: true, tag: SKIP_DOM_SELECTION_TAG },
       );
   }, [editor, props.candidates]);
-  const candidates = fuzzyMessageCandidates(props.candidates ?? [], query?.query ?? '');
+  // Offered rows only: typed and kept mentions bind against every candidate.
+  const candidates = fuzzyMessageCandidates(
+    offeredAgents(props.candidates ?? []),
+    query?.query ?? '',
+  );
   const topics =
     query?.topic && blockScope
       ? topicMentionEntries(new BlockTree(blockScope.blocks.values()), query.query)

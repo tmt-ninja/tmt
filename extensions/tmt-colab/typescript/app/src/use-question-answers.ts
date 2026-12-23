@@ -242,7 +242,8 @@ export function useQuestionAnswers({
       const matches = agents.filter((agent) =>
         registry === undefined
           ? agent.agentName === question.agent
-          : target !== undefined && agent.agent === target.id,
+          : // The page's creator is only a default, and the person is never a default.
+            target !== undefined && agent.agent === target.id && (!!entry?.agent || !agent.person),
       );
       if (matches.length !== 1) continue;
       const agent = matches[0];
