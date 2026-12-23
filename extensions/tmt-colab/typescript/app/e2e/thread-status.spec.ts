@@ -1,5 +1,5 @@
 import { pageAction, commentsAction, showResolvedOn } from '../test/page-actions.js';
-import { commentsRegion, openCard } from '../test/comments-region.js';
+import { commentsRegion, openCard, showLastCards } from '../test/comments-region.js';
 import { capturePath } from './captures.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
@@ -264,6 +264,7 @@ test('a page with 500 threads can immediately Reopen while Resolve notifications
   await run(page, 'mount', { statusAgents: true, holdStatusNotice: true });
   await run(page, 'seedManyThreads');
   await (await pageAction(page.locator('#ask-page-fixture'), 'Comments')).click();
+  await showLastCards(page, 500);
   await openCard(page, 'Opening note');
   await expect(page.locator('.discussion-position')).toHaveText('1 / 500');
   await expect(page.getByTestId('annotation-row')).toHaveCount(0);

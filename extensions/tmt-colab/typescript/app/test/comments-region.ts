@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /** The Comments tab of the side panel while it shows (#7026): its caption (position, filter,
  * arrows) and its body. Closed or on the Chat tab, it stays mounted and hidden. Every spec reaches it
@@ -37,6 +37,16 @@ export function commentsClose(page: Page, _view: 'empty' | 'discussion'): Locato
  * open" and for specs that open a panel by name; use `commentsRegion` when the spec means Comments. */
 export function openPanel(page: Page): Locator {
   return page.locator(`.tmt-ui-drawer[open], ${tab('chat')}, ${commentsSelector}`);
+}
+
+/** A long list draws only the cards near its viewport (#8490). This says the list holds `count`
+ * threads and brings its last ones, the oldest, into it. */
+export async function showLastCards(page: Page, count: number): Promise<void> {
+  const list = commentsRegion(page).getByTestId('comments-list');
+  const first = list.locator('li[aria-posinset="1"]');
+  await expect(first).toHaveAttribute('aria-setsize', String(count));
+  await first.locator('.tmt-thread-card').press('End');
+  await expect(list.locator(`li[aria-posinset="${count}"] .tmt-thread-card`)).toBeFocused();
 }
 
 /** Comments opens to its thread cards (m3, #7089); this opens the card that quotes `quote`, or the
