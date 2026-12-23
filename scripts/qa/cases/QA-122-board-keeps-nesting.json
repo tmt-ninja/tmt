@@ -7,16 +7,60 @@
     8732
   ],
   "start": [
-    "Nested members, one of which is missing for a moment."
+    "Four members in a squad; a person nested them on the board, two levels deep.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
   ],
   "steps": [
-    "Open the board while the member is missing, then bring it back."
+    "A member leaves the squad while the board is open, and comes back.",
+    "Or: everything ends, the board opens, and the members start one after another."
   ],
   "expect": [
-    "Every member has its old place."
+    "Every member has its old place on the board, and the saved places are the same."
   ],
   "symptom": [
     "Members that were nested are flat after the board was open."
   ],
-  "automated_by": "Needs the fix of #8732 first"
+  "control": "The board shows the nested members before, and the others while one is away.",
+  "proof": {
+    "fails_on": [
+      "f9a7251dcc (build 919: parent-away, child-away)"
+    ],
+    "passes_on": [
+      "bed07f548d"
+    ],
+    "by": "qa-claude"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 200,
+  "run": "nesting.py",
+  "variants": [
+    {
+      "name": "parent-away",
+      "runs": 3,
+      "what": "a member with others under it is away"
+    },
+    {
+      "name": "child-away",
+      "runs": 3,
+      "what": "a nested member is away"
+    },
+    {
+      "name": "restarted",
+      "runs": 3,
+      "what": "all members end and start again"
+    }
+  ],
+  "automated_by": "Native tests of the saved order"
 }

@@ -1,6 +1,6 @@
 {
   "id": "QA-113",
-  "title": "`tmt upgrade` while a team works",
+  "title": "A new version is installed while a team works",
   "area": "install",
   "severity": "high",
   "origin": [
@@ -8,18 +8,58 @@
     8850
   ],
   "start": [
-    "An installed older alpha with members in tmux and the built-in host, one of them busy, and the board open."
+    "An older release with four members: Claude and Codex, in tmux and the built-in host. The board is open.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
   ],
   "steps": [
-    "`tmt upgrade`.",
+    "Send two members work and one more message each, which waits.",
+    "Replace every program by the new version.",
     "Send each member a message."
   ],
   "expect": [
-    "No member ends, no key and no message is lost.",
-    "The board, the clock and Colab run the new version within a minute, or say what is left to do."
+    "No agent ends, and each keeps its conversation.",
+    "Every message arrives once: those sent after the upgrade and those that waited over it.",
+    "The board runs the new version within a minute, or says that one waits."
   ],
   "symptom": [
-    "Something still runs the old version, and nothing says so."
+    "A member that worked during the upgrade gets no messages. Something still runs the old version, and nothing says so."
   ],
-  "automated_by": "No script yet; QA-102 covers the board"
+  "control": "With the old version, each member gets a message.",
+  "proof": {
+    "fails_on": [],
+    "passes_on": [
+      "e1deabfb36 (busy)",
+      "bed07f548d (idle)"
+    ],
+    "by": "qa-claude, from build 919; no build is known to fail"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake",
+    "old": "any older release"
+  },
+  "limit_seconds": 400,
+  "run": "upgrade_team.py",
+  "variants": [
+    {
+      "name": "idle",
+      "runs": 3,
+      "what": "nobody works during the upgrade"
+    },
+    {
+      "name": "busy",
+      "runs": 3,
+      "what": "two members work, and one message waits for each"
+    }
+  ],
+  "automated_by": "The download, `tmt upgrade` itself and Colab are not part of it; the release proofs cover the archives"
 }

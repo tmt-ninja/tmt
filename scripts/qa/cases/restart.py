@@ -1,5 +1,5 @@
 """QA-104: `tmt restart` ends a provider and starts it again in the same place and conversation."""
-import os, sys
+import os, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import Terminal, main, until, Failed
 
@@ -19,7 +19,11 @@ def restart(host, provider):
             # A restart that has just ended may still be settling; TMT says so and changes nothing.
             code, out = until('a settled restart', lambda: (r := w.tmt('restart', 'worker')) and 'already restarting' not in r[1] and r, 10, Failed)
             w.check(code == 0, f'restart {n} succeeds', out)
-            after = until('the restarted agent', lambda: (a := w.agent('worker')) and a['pid'] != before['pid'] and a, 20, Failed)
+            try:
+                after = until('the restarted agent', lambda: (a := w.agent('worker')) and a['pid'] != before['pid'] and a, 20, Failed)
+            except Failed as error:
+                shown = w.screen(pane) if pane else view.text()
+                raise Failed(f'{error}\n     restart said: {out}\n     member: {w.identity("worker")}\n     agents: {w.agents()}\n     hooks: {w.rows("hooks")[-4:]}\n     {shown.strip()[-1500:]}')
             w.check(after['session'] == before['session'], f'restart {n} keeps the conversation', after)
             w.check(sum(a['session'] == before['session'] for a in w.agents()) == 1, f'restart {n} leaves one agent', w.agents())
             say(f'after restart {n} 測試')
@@ -30,5 +34,48 @@ def restart(host, provider):
     return case
 
 
+def after_a_turn(w):
+    """The restart comes while TMT still records the end of the member's turn."""
+    pane = w.member('worker')
+    for n in range(1, 6):
+        before = w.agent('worker')
+        w.type(pane, f'line {n}')
+        until('the turn', lambda: any(turn['text'].strip() == f'line {n}' for turn in w.turns(before['session'])))
+        code, out = until('a settled restart', lambda: (r := w.tmt('restart', 'worker')) and 'already restarting' not in r[1] and r, 10, Failed)
+        try:
+            until('the restarted agent', lambda: (a := w.agent('worker')) and a['pid'] != before['pid'], 12, Failed)
+            restarted = True
+        except Failed:
+            restarted = False
+        shown = w.tmt('ls', '--', 'worker')[1]
+        w.check(restarted, f'restart {n}, right after a turn, restarts the agent', f'exit {code}: {out}\n{shown}')
+        if not restarted:
+            w.check(code != 0 or 'fail' in shown.lower(), 'a restart that did not happen is not reported as one', f'exit {code}: {out}\n{shown}')
+            return
+
+
+def failed_start(how):
+    """The provider ends at once, one time. After that it works again, and the person does what TMT says."""
+    def case(w):
+        old = w.member('worker')
+        first = w.agent('worker')
+        w.type(old, 'hello')
+        until('a turn', lambda: w.turns(first['session']))
+        time.sleep(2)
+        if how != 'move':
+            w.type(old, '/exit')
+            until('the end', lambda: not w.agents())
+            time.sleep(2)
+        repair = w.break_provider('claude')
+        pane = old if how == 'same pane' else w.pane()
+        w.type(pane, 'tmt resume --move worker' if how != 'same pane' else 'tmt resume worker')
+        until('the failed start', lambda: 'provider is broken' in w.screen(pane))
+        time.sleep(3)
+        repair()
+        w.follow(first, pane=pane if how == 'same pane' else None)
+        w.check(len(w.agents()) == 1, 'and no other agent runs', w.agents())
+    return case
+
+
 if __name__ == '__main__':
-    main({f'{host}-{provider}': restart(host, provider) for host in ('tmux', 'pty') for provider in ('claude', 'codex')}, __doc__)
+    main({'after-a-turn': after_a_turn, 'failed-start-same-pane': failed_start('same pane'), 'failed-start-other-pane': failed_start('other pane'), 'failed-start-move': failed_start('move'), **{f'{host}-{provider}': restart(host, provider) for host in ('tmux', 'pty') for provider in ('claude', 'codex')}}, __doc__)

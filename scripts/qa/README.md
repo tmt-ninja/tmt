@@ -62,5 +62,7 @@ build is known, `--fault` lets the fake agent make a mistake that the case has t
 - Raise `NotTested` when the setup fails, and `Failed` or `check` for the product.
 - Typed text includes wide letters (Chinese, Japanese, Korean) on purpose: they are the input that
   terminals cut or misplace.
-- Never start a real provider, and never reach the person's tmux server, store or clipboard. All
-  tmux commands go through `scripts/private-tmux.sh`, and TMT's test guard refuses the rest.
+- Never start a real provider, and never reach the person's tmux server, store or clipboard. tmux
+  commands go through `scripts/private-tmux.sh`, and TMT's test guard refuses the rest. Only the
+  restore proof uses its own socket, because it needs a server with the default name; it asserts
+  first that the directory is not the host's.

@@ -7,18 +7,66 @@
     8731
   ],
   "start": [
-    "A member with a conversation, an open request, notes, a squad and a job."
+    "A member with a conversation, an open request, notes, a squad and a job.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
   ],
   "steps": [
-    "Move it to the other host and back.",
-    "Break one move: the other host cannot start."
+    "`tmt resume worker --move` in a tmux pane, or with `--host pty`, and back.",
+    "Or: the provider cannot start at the moment of the move. Afterwards do what the messages of TMT say."
   ],
   "expect": [
-    "Conversation, requests, notes, squad and settings are the same after each move.",
-    "After a failed move the member runs in the old place or can be resumed; it never runs twice."
+    "It runs once, in the new place, with the same conversation, notes, squad, job and open request. A message arrives once.",
+    "After a failed move it never runs twice. The commands that TMT names bring the same conversation back, in at most two commands, and the first one does not give it up."
   ],
   "symptom": [
-    "The member is in two places or in none."
+    "The member is in two places or in none. The messages lead in a circle."
   ],
-  "automated_by": "No script yet"
+  "control": "The member has a conversation and an open request before the move.",
+  "proof": {
+    "fails_on": [
+      "bed07f548d (broken-tmux, broken-built-in)"
+    ],
+    "passes_on": [
+      "bed07f548d (from-tmux, from-built-in)"
+    ],
+    "by": "qa-claude; the pass side of a failed move waits for a fix"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 200,
+  "run": "moving.py",
+  "variants": [
+    {
+      "name": "from-tmux",
+      "runs": 3,
+      "what": "tmux, built-in host, tmux"
+    },
+    {
+      "name": "from-built-in",
+      "runs": 3,
+      "what": "built-in host, tmux, built-in host"
+    },
+    {
+      "name": "broken-built-in",
+      "runs": 3,
+      "what": "the provider fails to start in the built-in host"
+    },
+    {
+      "name": "broken-tmux",
+      "runs": 3,
+      "what": "the provider fails to start in tmux"
+    }
+  ],
+  "automated_by": "None. Herdr and Rex are not part of it"
 }

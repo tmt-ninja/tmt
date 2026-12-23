@@ -252,6 +252,39 @@ class World:
         time.sleep(.3)
         return sum(turn['text'] == text for turn in self.turns()) == 1
 
+    def break_provider(self, name):
+        """From now on this provider ends at once, as after a bad update or without a network; returns the repair."""
+        program = f'{self.bin}/{name}'
+        os.rename(program, program + '.aside')
+        with open(program, 'w') as stub:
+            stub.write('#!/bin/sh\necho "provider is broken" >&2\nexit 1\n')
+        os.chmod(program, 0o755)
+        return lambda: os.replace(program + '.aside', program)
+
+    def follow(self, first, seen='', pane=None):
+        """Does what a person does: `tmt resume`, then the command that each answer names to keep the conversation."""
+        running = lambda: [a for a in self.agents() if a['session'] == first['session']]
+        pane, line, tried = pane or self.pane(), 'tmt resume worker', []
+        while line and len(tried) < 4 and not running():
+            self.tmux('clear-history', '-t', pane)
+            self.type(pane, 'clear')
+            time.sleep(.5)
+            self.type(pane, line)
+            tried.append(line)
+            try:
+                until('an answer', lambda: running() or 'error:' in self.screen(pane), 20)
+                time.sleep(1)
+            except NotTested:
+                pass
+            said = self.screen(pane)
+            print(f'     {line}\n       ' + '\n       '.join(row for row in said.splitlines() if re.match('error|hint|warning', row)))
+            named = re.findall(r'tmt resume --(?:retry|move)(?: --)? worker', said.split(line, 1)[-1])
+            line = next((way for way in named if way not in tried), None)
+            if len(tried) == 1 and named:
+                self.check('--forget' not in said.split(named[0])[0], 'the first way that it names keeps the conversation', said)
+        self.check(len(running()) == 1, 'the commands that TMT names bring the same conversation back', f'{tried}\n{seen}')
+        self.check(len(tried) <= 2, 'in at most two commands', tried)
+
     def squad(self, name, *members, lead=None):
         self.must('config', 'set', 'user.name', 'qa-person', '--global')
         self.must('ops', 'squad', 'init', name)
