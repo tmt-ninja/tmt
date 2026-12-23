@@ -134,9 +134,20 @@ func newScaleTeam(t *testing.T, w *restoreWorld) *scaleTeam {
 	}
 	team.board = panes[scaleMembers]
 	w.tmux("send-keys", "-t", team.board, shellWord(w.rt.executable)+" workspace-board ui", "Enter")
+	started := false
+	defer func() {
+		if live := team.live(); !started {
+			for index, name := range team.members {
+				if live[name] == "" {
+					t.Logf("%s's pane:\n%s", name, w.tmux("-u", "capture-pane", "-p", "-t", panes[index]))
+				}
+			}
+		}
+	}()
 	w.waitFor(20*time.Second, "every member to run with a remembered conversation", func() bool {
 		return len(team.live()) == scaleMembers && team.remembered() == scaleMembers
 	})
+	started = true
 	w.waitFor(5*time.Second, "the board to run", func() bool {
 		return w.tmuxTrim("show-option", "-p", "-qv", "-t", team.board, w.option("workspace-command")) != ""
 	})
@@ -233,7 +244,8 @@ func (s *scaleTeam) quiet() {
 		if err != nil || res.ExitCode != 0 {
 			s.w.t.Fatalf("list processes: exit %d, %v", res.ExitCode, err)
 		}
-		return !strings.Contains(string(res.Stdout), s.w.root+"/")
+		// The CLI itself lives outside the world's root.
+		return !strings.Contains(string(res.Stdout), s.w.root+"/") && !strings.Contains(string(res.Stdout), s.w.rt.executable)
 	})
 }
 

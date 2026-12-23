@@ -1874,7 +1874,7 @@ func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleC
 			gates = append(gates, gate)
 			w.install(fake, executable, map[string]string{"Gate": gate.gate, "Report": gate.report, "Done": gate.done})
 		}
-		w.recoveryInput(saved)
+		w.recoveryInput(savedElsewhere(saved))
 		var live []struct {
 			pid   int
 			start sys.ProcessStart
