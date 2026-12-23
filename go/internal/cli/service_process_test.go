@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -397,5 +398,54 @@ func requireNoNetwork(t *testing.T, pid int) {
 		if inode, ok := strings.CutPrefix(link, "socket:["); ok && slices.Contains(strings.Fields(tables.String()), strings.TrimSuffix(inode, "]")) {
 			t.Fatalf("the clock has a network socket %s", link)
 		}
+	}
+}
+
+// The clock takes its extensions from its installation and nowhere else. The
+// record of an earlier build still has a path, which is not used.
+func TestBackgroundClockRunsOnlyInstalledExtensions(t *testing.T) {
+	w := newServiceWorld(t)
+	script := func(folder, name string) (ran string) {
+		ran = filepath.Join(w.root.Dir, "ran-"+name)
+		if err := os.WriteFile(filepath.Join(folder, "tmt-digest"), []byte("#!/bin/sh\nprintf %s \"$TMT_EXECUTABLE\" > '"+ran+"'\necho '{}'\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		return ran
+	}
+	elsewhere := filepath.Join(w.root.Dir, "programs")
+	if err := errors.Join(os.Mkdir(elsewhere, 0700), os.MkdirAll(filepath.Join(w.root.Dir, "tick"), 0700),
+		os.WriteFile(filepath.Join(w.root.Dir, "tick", "service.json"), []byte(`{"schemaVersion":1,"path":"`+elsewhere+`"}`), 0600)); err != nil {
+		t.Fatal(err)
+	}
+	other := script(elsewhere, "elsewhere")
+	w.addJob()
+	if status := w.service("start"); status.State != "running" {
+		t.Fatalf("start without extensions = %+v", status)
+	}
+	// Its first minute starts at once.
+	time.Sleep(time.Second)
+	if _, err := os.Stat(other); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("an extension outside the installation ran", err)
+	}
+	w.service("stop")
+	w.waitFor("stopped_by_user")
+	installed := script(filepath.Dir(w.launcher), "installed")
+	if status := w.service("start"); status.State != "running" || status.PathRecorded {
+		t.Fatalf("start = %+v", status)
+	}
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		body, err := os.ReadFile(installed)
+		if err == nil && len(body) != 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the installed extension never ran", err)
+		}
+	}
+	if _, err := os.Stat(other); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("an extension outside the installation ran", err)
+	}
+	if result := w.run("", nil, "service", "status"); !strings.Contains(string(result.Stdout), flavor.Binary+" service start") {
+		t.Fatalf("status does not say how to record a PATH: %s", result.Stdout)
 	}
 }

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
@@ -72,7 +74,7 @@ func readService(ctx context.Context, root home.Root, store *storage.Storage) (t
 	return tick.ObserveService(root, need, uint64(time.Now().UnixMilli()))
 }
 
-func (app application) startService(ctx context.Context, root home.Root, store *storage.Storage, path string) (tick.ServiceStatus, error) {
+func (app application) startService(ctx context.Context, root home.Root, store *storage.Storage) (tick.ServiceStatus, error) {
 	if sandboxed() {
 		return tick.ServiceStatus{}, tick.ErrServiceSandboxed
 	}
@@ -80,7 +82,7 @@ func (app application) startService(ctx context.Context, root home.Root, store *
 	if installed, err := install.InspectNativeInstallation(executable); err == nil {
 		executable = installed.Launcher()
 	}
-	if err := app.serviceStarter(executable).Request(root, path, uint64(time.Now().UnixMilli())); err != nil {
+	if err := app.serviceStarter(executable).Request(root, uint64(time.Now().UnixMilli())); err != nil {
 		return tick.ServiceStatus{}, err
 	}
 	return readService(ctx, root, store)
@@ -99,7 +101,7 @@ func (app application) serviceActions(root home.Root) api.ServiceActions {
 			return readService(ctx, root, store)
 		},
 		Start: func(ctx context.Context, store *storage.Storage) (tick.ServiceStatus, error) {
-			return app.startService(ctx, root, store, "")
+			return app.startService(ctx, root, store)
 		},
 		Stop: func(ctx context.Context, store *storage.Storage) (tick.ServiceStatus, error) {
 			return stopService(ctx, root, store)
@@ -139,7 +141,13 @@ func (app application) runService(ctx context.Context, root home.Root, inv invoc
 	var status tick.ServiceStatus
 	switch inv.path[1] {
 	case "start":
-		status, err = app.startService(ctx, root, store, app.personPath(ctx, stdout, stderr))
+		if path := app.personPath(ctx, stdout, stderr); path != "" && !sandboxed() {
+			if failed := tick.RecordClockPath(root, path); failed != nil {
+				// The clock works without the record, so the start goes on.
+				_, _ = fmt.Fprintf(stderr, "Your PATH was not recorded for the clock: %v. The clock starts without it; `%s service status` shows which PATH it has.\n", failed, flavor.Binary)
+			}
+		}
+		status, err = app.startService(ctx, root, store)
 	case "stop":
 		status, err = stopService(ctx, root, store)
 	default:
@@ -186,6 +194,14 @@ func serviceFields(status tick.ServiceStatus) []clistyle.DetailField {
 	if fault := status.LastError; fault != nil {
 		fields = append(fields, clistyle.DetailField{Label: "last error", Value: fault.Message + " (" + fault.Code + ", " + at(fault.AtMs) + ")"})
 	}
+	path := "the one of the terminal where a person last ran `" + flavor.Binary + " service start`"
+	if !status.PathRecorded {
+		path = "the standard folders only; run `" + flavor.Binary + " service start` in your own terminal to record yours"
+		if status.PathError != "" {
+			path += " (the record is unused: " + status.PathError + ")"
+		}
+	}
+	fields = append(fields, clistyle.DetailField{Label: "PATH", Value: path})
 	if status.Hint != "" {
 		fields = append(fields, clistyle.DetailField{Label: "note", Value: status.Hint})
 	}

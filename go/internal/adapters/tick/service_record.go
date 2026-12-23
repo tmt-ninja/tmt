@@ -1,7 +1,6 @@
 package tick
 
 import (
-	"crypto/rand"
 	json "encoding/json/v2"
 	"errors"
 	"io"
@@ -19,7 +18,6 @@ const (
 	serviceName     = "service.json"
 	serviceLockName = "service.lock"
 	serviceLimit    = 64 << 10
-	servicePathMax  = 32 << 10
 	serviceTextMax  = 512
 	serviceLockWait = 2 * time.Second
 )
@@ -53,8 +51,6 @@ type ServiceRecord struct {
 	LastError   *ServiceFault `json:"lastError,omitempty"`
 	// Duties are the extension duties that need a clock.
 	Duties []string `json:"duties,omitempty"`
-	// Path is the PATH a person's own terminal had, for approved checks.
-	Path string `json:"path,omitempty"`
 }
 
 func validServiceTime(value *uint64) bool {
@@ -66,8 +62,7 @@ func (r ServiceRecord) valid() bool {
 	return r.SchemaVersion == 1 && validServiceTime(r.StoppedAtMs) && validServiceTime(r.AttemptAtMs) &&
 		(r.Background == "" || core.ValidUUID(r.Background)) && (r.EndToken == "" || core.ValidUUID(r.EndToken)) &&
 		(fault == nil || fault.Code != "" && safeText(fault.Code, 64) && safeText(fault.Message, serviceTextMax) && validServiceTime(&fault.AtMs)) &&
-		len(r.Duties) <= 16 && !slices.ContainsFunc(r.Duties, func(duty string) bool { return duty == "" || !safeText(duty, 64) }) &&
-		safeText(r.Path, servicePathMax)
+		len(r.Duties) <= 16 && !slices.ContainsFunc(r.Duties, func(duty string) bool { return duty == "" || !safeText(duty, 64) })
 }
 
 // ReadService returns the retained record, or an empty one when none exists.
@@ -79,7 +74,7 @@ func ReadService(root home.Root) (ServiceRecord, error) {
 	if err != nil {
 		return ServiceRecord{}, err
 	}
-	defer dir.close()
+	defer dir.Close()
 	return dir.readService()
 }
 
@@ -136,7 +131,7 @@ func changeService(root home.Root, replaceDamaged bool, change func(*ServiceReco
 	if err != nil {
 		return ServiceRecord{}, err
 	}
-	defer dir.close()
+	defer dir.Close()
 	lock, err := dir.open(serviceLockName, os.O_CREATE|os.O_RDWR)
 	if err != nil {
 		return ServiceRecord{}, err
@@ -162,5 +157,5 @@ func changeService(root home.Root, replaceDamaged bool, change func(*ServiceReco
 	if err != nil {
 		return ServiceRecord{}, err
 	}
-	return record, dir.replace(serviceName, ".service-"+rand.Text(), body)
+	return record, dir.Replace(serviceName, body)
 }

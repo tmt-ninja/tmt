@@ -133,7 +133,7 @@ func (p timerPlan) remove(ctx context.Context, manager TimerManager) (string, er
 	if err != nil {
 		return path, err
 	}
-	defer lockDir.close()
+	defer lockDir.Close()
 	lock, err := lockDir.open("timer.lock", os.O_CREATE|os.O_RDWR)
 	if err != nil {
 		return path, err

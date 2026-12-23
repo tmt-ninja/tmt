@@ -19,6 +19,8 @@ import (
 
 type RunOptions struct {
 	Executable string
+	// Extensions is the folder where this installation has its extensions.
+	Extensions string
 	Build      string
 	Foreground bool
 	// Background is a clock that TMT started by itself: it proves what it needs,
@@ -85,15 +87,11 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 		defer watch.stop()
 		ctx, ending = watched, watch.end.Load
 	}
-	digest, err := extcmd.Resolve("digest", os.Getenv("PATH"))
-	if err != nil {
-		return false, err
-	}
-	ops, err := extcmd.Resolve("ops", os.Getenv("PATH"))
-	if err != nil {
-		return false, err
-	}
 	env := childEnv(root)
+	extensionEnv, err := extcmd.Environment(root)
+	if err != nil {
+		return false, err
+	}
 	jobs := ScheduledJobs{
 		Storage: store, Lease: lease, SchemaVersion: uint64(storage.SchemaVersion),
 		Executable: options.Executable, Env: env,
@@ -103,11 +101,11 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 	timerLease := *lease
 	work := clockWork{
 		time: clock, lease: lease, leaseToken: lease.holder.Token, executable: options.Executable,
-		env: env, runner: runner, digestInstalled: digest != "", workspaceCapture: options.WorkspaceCapture,
+		env: env, runner: runner, extensions: options.Extensions, extensionEnv: extensionEnv, workspaceCapture: options.WorkspaceCapture,
 		cleanupUnconfirmed: cleanupUnconfirmed, ending: ending,
 		idleScan: func() bool {
 			record, err := ReadService(root)
-			return ops != "" && err == nil && slices.Contains(record.Duties, DutyIdleScan)
+			return err == nil && slices.Contains(record.Duties, DutyIdleScan)
 		},
 		timerPass: func(ctx context.Context, now uint64, within func() bool) error {
 			return runTimers(ctx, root, store, now, within, timerLease.Verify, options.SendTimer)

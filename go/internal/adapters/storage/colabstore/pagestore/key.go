@@ -7,8 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -38,12 +38,9 @@ type KeyFile struct {
 // the data folder, so a copy of that folder cannot be read. Any other root
 // than the user's own has its keys beside it, so a test cannot reach the real one.
 func FindKeyFile(root, space string, env func(string) string, userHome string) (KeyFile, error) {
-	config, state := filepath.Join(userHome, ".config"), filepath.Join(userHome, ".local", "state")
+	config := filepath.Join(userHome, ".config")
 	if v := env("XDG_CONFIG_HOME"); v != "" {
 		config = v
-	}
-	if v := env("XDG_STATE_HOME"); v != "" {
-		state = v
 	}
 	key := KeyFile{Path: env(KeyFileEnv)}
 	outside := root
@@ -55,14 +52,14 @@ func FindKeyFile(root, space string, env func(string) string, userHome string) (
 			outside = volume
 		}
 	case filepath.Clean(root) == filepath.Join(config, "tmt"):
-		key.Path = filepath.Join(state, "tmt", "colab-keys", space+".key")
+		key.Path = filepath.Join(home.StateDir(env, userHome), "colab-keys", space+".key")
 	default:
 		key.Path = filepath.Join(filepath.Clean(root)+".keys", space+".key")
 	}
 	if !filepath.IsAbs(key.Path) {
 		return key, &KeyError{Path: key.Path, Reason: "needs an absolute path"}
 	}
-	inside, err := contains(outside, key.Path)
+	inside, err := home.Contains(outside, key.Path)
 	if err != nil {
 		return key, err
 	}
@@ -70,30 +67,6 @@ func FindKeyFile(root, space string, env func(string) string, userHome string) (
 		return key, &KeyError{Path: key.Path, Reason: "lies with the data it protects; it has to be outside " + outside}
 	}
 	return key, nil
-}
-
-// contains compares real paths, so that a link cannot lead back inside.
-func contains(folder, path string) (bool, error) {
-	folder, err := realPath(folder)
-	if err != nil {
-		return false, err
-	}
-	if path, err = realPath(path); err != nil {
-		return false, err
-	}
-	relative, err := filepath.Rel(folder, path)
-	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)), err
-}
-
-// realPath resolves what exists of a path and keeps the rest.
-func realPath(path string) (string, error) {
-	resolved, err := filepath.EvalSymlinks(path)
-	if parent := filepath.Dir(path); errors.Is(err, os.ErrNotExist) && parent != path {
-		if resolved, err = realPath(parent); err == nil {
-			resolved = filepath.Join(resolved, filepath.Base(path))
-		}
-	}
-	return resolved, err
 }
 
 const nextKey = ".next"

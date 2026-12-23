@@ -44,6 +44,10 @@ type ServiceStatus struct {
 	Holder        *ServiceHolder `json:"holder"`
 	StoppedAtMs   *uint64        `json:"stoppedAtMs"`
 	LastError     *ServiceFault  `json:"lastError"`
+	// PathRecorded reports a PATH of a person's terminal for the clock. Without
+	// one it has the standard folders only; PathError says why a record is unused.
+	PathRecorded bool   `json:"pathRecorded"`
+	PathError    string `json:"pathError,omitempty"`
 	// Hint tells an agent that reads this answer what it may do about the state.
 	Hint string `json:"hint,omitempty"`
 }
@@ -65,6 +69,10 @@ func ObserveService(root home.Root, need ServiceNeed, now uint64) (ServiceStatus
 	status := ServiceStatus{
 		SchemaVersion: 1, ObservedAtMs: now, Mode: need.Mode, Scheduled: need.Scheduled,
 		StoppedAtMs: record.StoppedAtMs, LastError: record.LastError,
+	}
+	path, err := ReadClockPath(root)
+	if status.PathRecorded = path != ""; err != nil {
+		status.PathError = err.Error()
 	}
 	held := clock.State == "running" || clock.State == "unconfirmed"
 	if held && clock.Holder != nil && record.starting(now) && clock.Holder.StartedAtMs >= *record.AttemptAtMs {

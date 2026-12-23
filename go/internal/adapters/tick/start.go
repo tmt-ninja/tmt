@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 const (
@@ -17,8 +18,10 @@ const (
 	// startReport is how long a requested start waits for the clock's report.
 	startReport = 5 * time.Second
 	// systemPath follows the installation's own folder when no person's PATH is
-	// recorded. The self-test adds the folder of a running host.
+	// recorded.
 	systemPath = "/usr/bin:/bin:/usr/sbin:/sbin"
+	// packagePath follows it: package managers put tmux there.
+	packagePath = ":/opt/homebrew/bin:/usr/local/bin"
 )
 
 // backgroundVariables is everything a background clock takes from its caller.
@@ -46,16 +49,17 @@ func (s Starter) environment(root home.Root, path string) []string {
 	})
 	if path == "" {
 		path = systemPath
+		if _, guarded := invoke.LookupEnv(invoke.TmuxGuardEnv); !guarded {
+			path += packagePath // a test must not reach the programs of its host
+		}
 	}
 	return append(env, "PATH="+filepath.Dir(s.Executable)+string(os.PathListSeparator)+path)
 }
 
 func (s Starter) spawn(root home.Root, now uint64) error {
-	record, err := ReadService(root)
-	if err == nil {
-		err = s.Spawn(s.Executable, []string{BackgroundCommand}, s.environment(root, record.Path))
-	}
-	if err != nil {
+	// A record that cannot be read leaves the system folders; status names it.
+	path, _ := ReadClockPath(root)
+	if s.Spawn(s.Executable, []string{BackgroundCommand}, s.environment(root, path)) != nil {
 		return failService(root, ServiceFault{Code: "SERVICE_START_FAILED", Message: "The background clock could not be started.", AtMs: now})
 	}
 	return nil
@@ -82,18 +86,8 @@ func (s Starter) Ensure(root home.Root, need ServiceNeed, now uint64) error {
 	return s.spawn(root, now)
 }
 
-// Request starts a clock because a person asked, and waits for its report. A
-// path that is not empty becomes the PATH of approved checks.
-func (s Starter) Request(root home.Root, path string, now uint64) error {
-	if path != "" && safeText(path, servicePathMax) {
-		if _, err := ReplaceService(root, func(r *ServiceRecord) bool {
-			changed := r.Path != path
-			r.Path = path
-			return changed
-		}); err != nil {
-			return err
-		}
-	}
+// Request starts a clock because a person asked, and waits for its report.
+func (s Starter) Request(root home.Root, now uint64) error {
 	begun, err := BeginRequestedStart(root, now)
 	if err != nil || !begun {
 		return err

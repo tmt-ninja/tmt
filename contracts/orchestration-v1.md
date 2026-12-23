@@ -735,11 +735,18 @@ names another clock, when its program is gone, or when `tmt upgrade` or `tmt uni
 two are not a stop: the next use starts the new build.
 
 **Environment.** The clock receives a fixed list of variables, not its caller's
-environment. `tmt-digest` and `tmt-ops` come from its own installation. PATH for
-approved checks is the one of the terminal where a person last ran
-`tmt service start`; an agent's PATH is never recorded. Without a record it is the
-installation's folder, the system folders and the folder of a running host's own
-program.
+environment. Every clock takes `tmt-digest` and `tmt-ops` from the folder of its own
+installation's launcher, never from PATH. When one is missing there, its duty is
+skipped: the minute report has `state` `not_installed` with a `reason`.
+
+PATH for approved checks is the one of the terminal where a person last ran
+`tmt service start`; an agent's PATH is never recorded. It is kept in the user's own
+state, `$XDG_STATE_HOME/tmt/clock/`, else `~/.local/state/tmt/clock/`, with one private
+folder (0700, files 0600) for each data folder, and never in a data folder. A path in
+the clock's record of an earlier build is ignored. Without a usable record PATH is the
+installation's folder, the system folders, `/opt/homebrew/bin` and `/usr/local/bin`, and
+`tmt service status` says that `tmt service start` records it. `tmt uninstall --purge`
+deletes this state together with the data.
 
 `board.service`, `service.start`, `service.stop` and `service.ensure` take `{}`.
 `service.duty` takes `{"name":"idle-scan","active":true|false}`. Each answers with:
@@ -754,6 +761,8 @@ program.
 | `holder`        | Null, or `kind`, `pid`, `build`, `startedAtMs` and `heartbeatAtMs`         |
 | `stoppedAtMs`   | When a person stopped it, else null                                        |
 | `lastError`     | Null, or `code`, `message` and `atMs` of the last failed start or run      |
+| `pathRecorded`  | Whether a person's PATH is recorded for this data folder                   |
+| `pathError`     | Only when a record exists and is not used: why                             |
 | `hint`          | Only with `stopped_by_user`: an agent must not start the clock, and tells the person about `tmt service start` |
 
 The first match wins:
@@ -768,8 +777,8 @@ The first match wins:
 | `stopped`         | None of these; normal when nothing is scheduled                          |
 
 `holder.kind` is `background`, `foreground` (a program that a person keeps open) or
-`once` (one `tmt tick`). The stop, the last attempt and error, the clock's token, the
-duties and the PATH live in one file beside the lock, not in SQLite. A damaged file
+`once` (one `tmt tick`). The stop, the last attempt and error, the clock's token and the
+duties live in one file beside the lock, not in SQLite. A damaged file
 means stopped with an error, never permission to start.
 
 **Idle alerts.** Ops sets the `idle-scan` duty when an idle alert is configured. The
