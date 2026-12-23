@@ -418,3 +418,37 @@ func TestDriverCallMarkerAllowsOnlyHelpAndVersion(t *testing.T) {
 		t.Fatalf("driver invocation created state: %v", err)
 	}
 }
+
+// Other tools read standard input for "-"; these commands sent it as the text
+// and lost what was piped.
+func TestLoneDashIsNoMessage(t *testing.T) {
+	for _, tt := range []struct {
+		args []string
+		next string
+	}{
+		{[]string{"talk", "peer", "-"}, flavor.Binary + ` talk NAME "TEXT"`},
+		{[]string{"send", "--detach", "peer", "--", "-"}, flavor.Binary + ` talk NAME "TEXT"`},
+		{[]string{"talk", "--passthrough", "peer", "-"}, flavor.Binary + ` talk NAME "TEXT"`},
+		{[]string{"room", "send", "ops", "-"}, flavor.Binary + ` room send ROOM "TEXT"`},
+		{[]string{"room", "broadcast", "ops", "-"}, flavor.Binary + ` room broadcast ROOM "TEXT"`},
+		{[]string{"terminal", "send", "tmt/terminal/x", "-"}, flavor.Binary + ` terminal send TERMINAL "TEXT"`},
+		{[]string{"reply", "req", "--receipt", "token", "--message", "-"}, "use --stdin"},
+		{[]string{"answer", "peer", "-"}, "use --stdin"},
+		{[]string{"answer", "--request", "req", "-"}, "use --stdin"},
+	} {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			_, failure := parse(tt.args)
+			if failure == nil || failure.Code != "USAGE_ERROR" || !strings.HasPrefix(failure.Message, "Nothing was sent: ") || !strings.Contains(failure.Message, tt.next) {
+				t.Fatalf("got %+v, want a refusal that names %s", failure, tt.next)
+			}
+		})
+	}
+	for _, args := range [][]string{
+		{"talk", "peer", "--", "- item"}, {"talk", "peer", "--", "--"}, {"talk", "-", "hello"},
+		{"reply", "req", "--receipt", "token", "--stdin"}, {"answer", "peer", "--stdin"},
+	} {
+		if _, failure := parse(args); failure != nil {
+			t.Errorf("%q refused: %+v", args, failure)
+		}
+	}
+}
