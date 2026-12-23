@@ -109,7 +109,12 @@ import { AppHeader } from './app-header.js';
 import { SharedTopBar } from './shared-top-bar.js';
 import { ColabHeader } from './colab-header.js';
 import { keepTabs, tabSearch } from './document-search.js';
-import { DocumentTabsContext, useDocumentTabs } from './document-tabs.js';
+import {
+  DocumentStrip,
+  DocumentTabsContext,
+  useDocumentTabs,
+  useOpenPageTitle,
+} from './document-tabs.js';
 import { creatorName, PageAttribution } from './page-attribution.js';
 import { PageLayoutSection } from './page-layout-section.js';
 import { ErrorDetails, NoticeCard, RecoveryBody } from './notice-card.js';
@@ -149,7 +154,7 @@ import {
   useRouterState,
   useRouter,
 } from '@tanstack/react-router';
-import type { PageView, PageSnapshot, PageSummary, PageTransport, SpaceHome } from './transport.js';
+import type { PageView, PageSnapshot, PageTransport, SpaceHome } from './transport.js';
 import type { PageRouting } from './page-routing.js';
 import {
   EmbeddedPageContext,
@@ -932,14 +937,13 @@ function PageOpenFailure({
     </NoticeCard>
   );
 }
-const NO_PAGES: readonly PageSummary[] = [];
 /** A page that cannot open keeps the window's other tabs in reach (#8723). Nothing has read the list
  * yet when the window opens on such a page, so their titles are read here. */
 function useFailedPageTabs(pageId: string | undefined) {
   const { transport, space } = useRouter().options.context as AppContext;
   const location = useRouterState({ select: (state) => state.location });
   const listed = useSyncExternalStore(onRememberedPages, () => rememberedPages(transport, space));
-  const documents = useDocumentTabs(pageId, location.pathname, location.search, listed ?? NO_PAGES);
+  const documents = useDocumentTabs(pageId, location.pathname, location.search, listed);
   const unread = listed === undefined && (documents?.tabs.length ?? 0) > 1;
   useEffect(() => {
     if (unread)
@@ -987,7 +991,10 @@ const root = createRootRouteWithContext<AppContext>()({
       hostSlot ? (
         <HostedShell slot={hostSlot} menu={undefined}>
           <DocumentTabsContext.Provider value={documents}>
-            <SharedTopBar value={hostSlot.topBarReady()}>{view}</SharedTopBar>
+            <SharedTopBar value={hostSlot.topBarReady()}>
+              <DocumentStrip />
+              {view}
+            </SharedTopBar>
           </DocumentTabsContext.Provider>
         </HostedShell>
       ) : (
@@ -2144,6 +2151,7 @@ function OpenPage({
   // the icon is the row's tile and the status sits on the meta line; the bar holds only the pill
   // until the heading scrolls away.
   const pageHead = !design && !embedded && view.pageType !== 'shell';
+  useOpenPageTitle(snapshot.id, view.title || snapshot.title || text.unknownPageTitle);
   const selectionLayer = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!design) return;
