@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { backToPageList } from '../test/home-list.js';
+import { reviewScreenshot } from './captures.js';
 
 // The tab bar belongs to the window (#8815): one bar in every frame, and no tab moves or changes its
 // width because a page opens, loads slowly, is chosen or gets its title late. Pictures of the ends of
@@ -217,4 +218,65 @@ test('the phone keeps one button in one place (#8815)', async ({ page }) => {
     .click();
   await shown(page, 3);
   steady(await frames(page), 'on a phone');
+});
+
+test('pages with 131 threads move nothing either (#8815)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(4), { large: true });
+  await shown(page, 1);
+  await frames(page);
+  for (const n of [3, 1]) {
+    await tab(page, n).click();
+    await shown(page, n);
+    steady(await frames(page), `to page ${n}`);
+  }
+});
+
+for (const [width, theme] of [
+  [1440, 'light'],
+  [980, 'dark'],
+] as const)
+  test(`a team page's status is whole beside the tabs at ${width} (#8815)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    await mount(page, `/colab/pages/${id(1)}?tabs=-,${[12, 3, 10].map(id).join(',')}`);
+    await shown(page, 1);
+    await frames(page);
+    await tab(page, 12).click();
+    const chips = page.locator('#tabs-fixture .colab-topbar-chips');
+    await expect(chips).toContainText('Waiting for release');
+    steady(await frames(page), 'to a team page');
+    // Every part is whole inside the chips' place, or not in it at all.
+    const cut = await chips.evaluate((place) => {
+      const room = place.getBoundingClientRect();
+      return [...place.querySelectorAll('.page-bar-status, .page-bar-label, .template-badge')]
+        .map((node) => ({ box: node.getBoundingClientRect(), text: node.textContent }))
+        .filter(
+          ({ box }) =>
+            box.top < room.bottom &&
+            (box.left < room.left - 0.5 ||
+              box.right > room.right + 0.5 ||
+              box.bottom > room.bottom + 0.5),
+        )
+        .map(({ text }) => text);
+    });
+    expect(cut).toEqual([]);
+    const word = chips.locator('.page-bar-status-label');
+    expect(await word.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await reviewScreenshot(page, `8815-team-status-${width}-${theme}.png`);
+  });
+
+test('a page chosen from "+N" by keyboard gives its tab the focus (#8815)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(20), { wait: 400 });
+  await shown(page, 1);
+  await page.getByRole('button', { name: /^\d+ more tabs/ }).focus();
+  await page.keyboard.press('Enter');
+  await page
+    .getByRole('list', { name: /more tabs/ })
+    .getByRole('button', { name: 'Topic 20', exact: true })
+    .focus();
+  await page.keyboard.press('Enter');
+  await shown(page, 20);
+  await expect(tab(page, 20)).toBeFocused();
 });

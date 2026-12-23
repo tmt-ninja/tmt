@@ -5,6 +5,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import { hostInShell } from '../src/entry.js';
 import type { ManagementPort } from '../src/management.js';
 import { createAppRouter, shellLocation } from '../src/router.js';
+import type { ThreadView } from '../src/thread-records.js';
 import { localTransport, type PageSnapshot, type PageSummary, type PageView } from '../src/transport.js';
 
 const id = (n: number) => `c01${String(n).padStart(5, '0')}-1111-4111-8111-000000000001`;
@@ -58,6 +59,45 @@ const crowd = [
   page(14, 'Untitled'),
   ...Array.from({ length: 6 }, (_, at) => page(15 + at, `Topic ${15 + at}`)),
 ];
+/** A team's own page: its status stands in the bar. */
+const teamPage = id(12);
+const EMPTY_SHELL = { version: 1 as const, items: {}, order: [] };
+const WORDS = 'The words of a page that a team has kept for some weeks. '.repeat(4);
+/** 131 threads of a page, one with 281 comments. */
+const discussion = (pageId: string): ThreadView[] =>
+  Array.from({ length: 131 }, (_, index): ThreadView => {
+    const at = String(1_760_000_000_000 + index * 1000);
+    const key = (n: number) => `${n.toString(16).padStart(8, '0')}-2222-4222-8222-000000000002`;
+    const common = {
+      version: 1 as const,
+      spaceId: id(8),
+      pageId,
+      epoch: '1',
+      senderDevice: id(9),
+      deviceName: 'Asker browser',
+      revision: '1',
+      at,
+      deleted: false,
+    };
+    const ref = { writer: id(9), id: key(index) };
+    return {
+      ...common,
+      kind: 'thread',
+      threadId: ref.id,
+      createdAt: at,
+      anchor: { exact: `Paragraph ${1 + (index % 44)}.`, prefix: '', suffix: '' },
+      resolved: false,
+      ref,
+      comments: Array.from({ length: index ? 10 : 281 }, (_, n) => ({
+        ...common,
+        kind: 'comment' as const,
+        messageId: key(1000 + index * 300 + n),
+        thread: ref,
+        body: `Reply ${n}. ${WORDS.repeat(5)}`.slice(0, 1150),
+        ref: { writer: id(9), id: key(1000 + index * 300 + n) },
+      })),
+    };
+  });
 /** Pages of blocks; every other page is HTML. */
 const blockPages = [id(3), id(11), id(15)];
 
@@ -71,7 +111,8 @@ let bindings: WeakRef<object>[] = [];
 export const held = () => bindings.filter((binding) => binding.deref()).length;
 
 /** `unread` is a page whose title the list has not read yet. A page's load takes `wait` and the
- * list's `listWait` milliseconds; `many` adds the pages of a window with twenty tabs. */
+ * list's `listWait` milliseconds; `many` adds the pages of a window with twenty tabs, and `large` gives
+ * the first and third page 45 blocks or paragraphs and 131 threads, about 1.85 MB of comments. */
 export function mountTabs(
   url: string,
   unread?: string,
@@ -79,7 +120,8 @@ export function mountTabs(
     wait = 0,
     listWait = 0,
     many = false,
-  }: { wait?: number; listWait?: number; many?: boolean } = {},
+    large = false,
+  }: { wait?: number; listWait?: number; many?: boolean; large?: boolean } = {},
 ) {
   const pages = many ? [...listed, ...crowd] : listed;
   root?.unmount();
@@ -101,17 +143,22 @@ export function mountTabs(
       ...(many && blockPages.includes(row.id)
         ? {
             pageType: 'blocks' as const,
-            blocks: {
-              [id(90)]: {
-                type: 'paragraph',
-                parent: 'root',
-                pos: 'A',
-                props: {},
-                text: { s: `Body of ${row.title}`, marks: [] },
-              },
-            },
+            blocks: Object.fromEntries(
+              Array.from({ length: large && row.id === id(3) ? 45 : 1 }, (_, at) => [
+                id(90 + at),
+                {
+                  type: 'paragraph' as const,
+                  parent: 'root' as const,
+                  pos: `A${String.fromCharCode(65 + Math.floor(at / 26), 65 + (at % 26))}`,
+                  props: {},
+                  text: { s: at ? `Paragraph ${at}. ${WORDS}` : `Body of ${row.title}`, marks: [] },
+                },
+              ]),
+            ),
           }
         : {}),
+      ...(many && row.id === teamPage ? { pageType: 'shell' as const, shell: EMPTY_SHELL } : {}),
+      ...(large && [id(1), id(3)].includes(row.id) ? { threads: discussion(row.id) } : {}),
       layout: 'column',
       source: `<h1>${row.title}</h1><p>Body of ${row.title}</p>${row.id === lead ? `<a href="/colab/pages/${id(4)}">Plan</a>` : ''}<div style="height:2400px"></div>`,
     })),
@@ -132,6 +179,22 @@ export function mountTabs(
         subscribe: (publish: (view: PageView) => void) => {
           subscribers += 1;
           // One page is a template, so it has a chip of its own in the bar.
+          if (many && pageId === teamPage)
+            queueMicrotask(() =>
+              publish({
+                source: '',
+                title: snapshot.title,
+                pageType: 'shell',
+                shell: EMPTY_SHELL,
+                workFacts: {
+                  asOfMs: 0,
+                  state: 'waiting-release',
+                  known: true,
+                  pulls: [],
+                  activity: null,
+                } as unknown as PageView['workFacts'],
+              }),
+            );
           if (many && pageId === id(10))
             queueMicrotask(() =>
               publish({
@@ -153,9 +216,13 @@ export function mountTabs(
           throw new Error('The fixture binding does not export');
         },
         close,
-      },
+        // The owner of a team page reads its computed status.
+        ...(many && pageId === teamPage
+          ? { canWork: () => true, work: async () => ({}) }
+          : {}),
+      } as PageSnapshot['binding'],
     };
-    bindings.push(new WeakRef(page.binding));
+    bindings.push(new WeakRef(page.binding!));
     return page;
   };
   transport.spaceHome = async () => {

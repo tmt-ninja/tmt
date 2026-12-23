@@ -197,6 +197,17 @@ export function BrowserDocumentTabs({
     else if (trigger.current) trigger.current.focus();
     else focus(tabbable);
   });
+  // A page chosen in the list takes the list, and the focus in it, away: its tab gets the focus once
+  // it is on screen, or a phone's button at once.
+  const chosen = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (chosen.current === undefined || (!compact && chosen.current !== current)) return;
+    chosen.current = undefined;
+    const owner = strip.current!.ownerDocument;
+    if (owner.activeElement && owner.activeElement !== owner.body) return;
+    if (compact) trigger.current?.focus();
+    else focus(current);
+  });
   const closeRow = (id: string, at: number) => {
     closed.current = { id, at };
     onClose(id);
@@ -230,6 +241,7 @@ export function BrowserDocumentTabs({
         type="button"
         onClick={() => {
           setListOpen(false);
+          chosen.current = tab.id;
           onSelect(tab.id);
         }}
       >

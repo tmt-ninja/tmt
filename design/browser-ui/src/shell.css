@@ -785,11 +785,11 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
    change the room of what the window keeps (#8815). */
 .tmt-ui-topbar:has(.tmt-ui-topbar-lead) .tmt-ui-topbar-controls {
   justify-content: flex-end;
-  inline-size: 200px;
+  inline-size: 240px;
 }
 :is(.tmt-ui-topbar-title, .tmt-ui-topbar-status, .tmt-ui-topbar-actions):not(
-    :has(> :not(.tmt-ui-topbar-route:empty))
-  ) {
+  :has(> :not(.tmt-ui-topbar-route:empty))
+) {
   display: none;
 }
 /* Phone (the shell's own breakpoint): the pill names the module alone, and the open menu fills the

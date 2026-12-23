@@ -330,13 +330,29 @@ button.colab-work-number:focus-visible {
   .tmt-ui-topbar-status:has(> .tmt-ui-topbar-route > .colab-topbar-chips) {
     min-width: 0;
   }
+  /* One line high: a chip with no room left goes to a second line, which does not show, so none is
+     ever cut in half. The page's status details name the projects too. */
   .colab-topbar-chips {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    align-content: flex-start;
     justify-content: flex-end;
-    gap: var(--tmt-ui-space-xs);
+    gap: var(--tmt-ui-space-m) var(--tmt-ui-space-xs);
+    height: 24px;
     min-width: 0;
     overflow: hidden;
+  }
+  .colab-topbar-chips :is(.page-bar-summary, span.page-bar-labels) {
+    display: contents;
+  }
+  .colab-topbar-chips .page-bar-status {
+    max-width: 100%;
+  }
+  .colab-topbar-chips .page-bar-status-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 @media (max-width: 900px) {
