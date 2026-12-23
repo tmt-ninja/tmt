@@ -494,7 +494,9 @@ A link to a filtered-out thread reveals it in All for that discussion only.
 threads and existing attention metadata. Deleted
 and Chat records stay excluded. `use-thread-filter.ts` keeps the filter on this
 device, accepting the previous Show-resolved preference as All when no filter is
-stored. The static position `n / m` and Previous / Next follow that sequence;
+stored. The list (`BrowserThreadList`) draws the cards near its viewport and the one tab stop
+(`@tmt/browser-ui/windowed-list`, #8490), and each card states its place among all the filter's threads. Arrows, Home, End
+and Back reach undrawn cards; the browser's find-in-page finds only drawn ones. The static position `n / m` and Previous / Next follow that sequence;
 the rail count remains the canonical pending count. When an Open thread resolves, it leaves the filter and the next matching thread is selected.
 An agent resolution is announced in the panel. The same mounted window
 retains its draft, input node and Not-notified warning. A reserved status line

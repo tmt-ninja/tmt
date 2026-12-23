@@ -47,3 +47,23 @@ it('shows the host’s empty state instead of an empty list', () => {
   );
   expect(html).toBe('<p>No comments yet.</p>');
 });
+
+it('draws the cards near the viewport and the one it opens at, each placed among all threads', () => {
+  const many = Array.from({ length: 500 }, (_, index) => ({ ...items[0]!, id: `t${index}` }));
+  const html = renderToStaticMarkup(
+    <BrowserThreadList
+      label="Comment threads"
+      items={many}
+      unseenLabel="New"
+      initial="t400"
+      onOpen={() => {}}
+    />,
+  );
+  expect(html.match(/<button/g)!.length).toBeLessThan(40);
+  expect(html.match(/aria-setsize="500"/g)).toHaveLength(html.match(/<button/g)!.length);
+  expect(html).toContain('aria-posinset="1"');
+  expect(html).toContain('aria-posinset="401"');
+  // The card it opens at is the one tab stop.
+  expect(html.match(/tabindex="0"/g)).toHaveLength(1);
+  expect(html).toContain('data-thread-id="t400" tabindex="0"');
+});

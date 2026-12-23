@@ -183,3 +183,77 @@ test("the selected thread's composer keeps its node and reads nothing across a w
   // The window's composer shares the binding's read (#7087): nothing read the directory again.
   expect(await reads(page)).toBe(before);
 });
+
+// #8490: five hundred cards were six elements each, twice the budget of an open surface. The list
+// draws the cards near its viewport; every thread stays counted, ordered and reachable.
+for (const width of [1440, 390])
+  test(`${width}: 500 threads stay within the element budget and all are reachable`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.goto(fixturePage);
+    await run(page, 'mount', { history: 'thread' });
+    await run(page, 'scaleThreads', 500);
+    await commentsAction(page).click();
+    await expect(cards(page).first()).toBeVisible();
+    const region = commentsRegion(page);
+    const elements = () => region.evaluate((node) => node.querySelectorAll('*').length);
+    const card = (place: number) =>
+      list(page).locator(`li[aria-posinset="${place}"][aria-setsize="500"] > .tmt-thread-card`);
+    const stops = list(page).locator('.tmt-thread-card[tabindex="0"]');
+    /** Cards fill the scroller from edge to edge: no undrawn space shows. */
+    const filled = () =>
+      region.locator('.discussion-region').evaluate((scroller) => {
+        const view = scroller.getBoundingClientRect();
+        return [0.25, 0.5, 0.75].every((part) => {
+          const x = view.left + view.width / 2;
+          const y = view.top + view.height * part;
+          return [y, y + 12].some((at) =>
+            document.elementFromPoint(x, at)?.closest('.tmt-thread-card'),
+          );
+        });
+      });
+    expect(await elements()).toBeLessThanOrEqual(1500);
+    expect(await filled()).toBe(true);
+
+    await card(1).focus();
+    const first = await card(1).getAttribute('data-thread-id');
+    await page.keyboard.press('ArrowDown');
+    await expect(card(2)).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(card(500)).toBeFocused();
+    await expect(card(500)).toBeInViewport();
+    await expect.poll(filled).toBe(true);
+    await expect(stops).toHaveCount(1);
+    await page.keyboard.press('ArrowUp');
+    await expect(card(499)).toBeFocused();
+
+    // The focused card keeps focus and the one tab stop while the reader scrolls away from it.
+    await region.locator('.discussion-region').evaluate((node) => {
+      node.scrollTop = node.scrollHeight / 2;
+    });
+    await expect.poll(filled).toBe(true);
+    await expect(card(250)).toBeAttached();
+    await expect(card(499)).toBeFocused();
+    await expect(stops).toHaveCount(1);
+    expect(await elements()).toBeLessThanOrEqual(1500);
+
+    // A thread opened from far down the list takes focus back on its card.
+    const id = await card(499).getAttribute('data-thread-id');
+    await page.keyboard.press('Enter');
+    await expect(view(page)).toHaveAttribute('data-view', 'discussion');
+    await region.getByRole('button', { name: 'Back to comments', exact: true }).click();
+    await expect(list(page).locator(`[data-thread-id="${id}"]`)).toBeFocused();
+    await expect(card(499)).toBeFocused();
+    await expect(stops).toHaveCount(1);
+    await page.keyboard.press('Home');
+    await expect(card(1)).toBeFocused();
+    expect(await card(1).getAttribute('data-thread-id')).toBe(first);
+    expect(await elements()).toBeLessThanOrEqual(1500);
+
+    // The panel stays mounted while closed: opened again, it draws the cards in view.
+    await page.keyboard.press('Escape');
+    await expect(region).toHaveCount(0);
+    await commentsAction(page).click();
+    await expect.poll(filled).toBe(true);
+  });

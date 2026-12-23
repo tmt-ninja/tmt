@@ -3,10 +3,13 @@
 .tmt-thread-list {
   display: flex;
   flex-direction: column;
-  gap: var(--tmt-ui-space-s);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+/* The space between cards belongs to the card above it, so a card's measured height holds it. */
+.tmt-thread-list-item:not(:last-child) {
+  padding-block-end: var(--tmt-ui-space-s);
 }
 .tmt-thread-card {
   position: relative;

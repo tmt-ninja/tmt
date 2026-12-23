@@ -59,7 +59,7 @@ export const threadListDoc: ComponentDoc = {
   slug: 'thread-list',
   name: 'Thread list',
   description:
-    'The Comments panel’s threads as cards: each names its quote, the latest message and a quiet line with replies or its state; a card opens its thread. One tab stop, arrow keys between cards.',
+    'The Comments panel’s threads as cards: each names its quote, the latest message and a quiet line with replies or its state; a card opens its thread. One tab stop, arrow keys between cards. A long list draws the cards near its viewport; find-in-page finds only those.',
   preview: () => <ThreadListExample width={384} />,
   usage: "import { BrowserThreadList } from '@tmt/browser-ui/thread-list';",
   variants: [
