@@ -14,7 +14,8 @@ scripts/browser-slot.sh --heavy [--wait-min <n>] -- <command>
 
 Waiters are served in order, for up to 30 minutes by default. Exit 75 means no
 place came in time and the command did not run; it is not a test result. A call
-below a command that holds a place passes through.
+below a command that holds a place passes through. No new place is given while a
+browser run waits for the host to calm down.
 
 ## Browser slot
 

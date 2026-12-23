@@ -311,6 +311,53 @@ describe('heavy slots', () => {
     expect(nest.out()).not.toContain('got heavy place');
   });
 
+  it('gives no new place while a browser run waits at the host gate', async () => {
+    env.TMT_BROWSER_SLOT_GATE_WAIT = '600';
+    executable('busy', '');
+    /** Holds the browser slot and waits at the gate; only it gets the faked process list. */
+    const waiting = async (seat: string) => {
+      env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');
+      const run = held(seat);
+      delete env.TMT_BROWSER_SLOT_PS;
+      await run.saw('host busy, keeping the place');
+      return run;
+    };
+    const running = heavyHeld('running');
+    await running.saw('started');
+
+    const killed = await waiting('killed');
+    const a = heavyHeld('a');
+    await a.saw('a browser run waits for a calm host');
+    const b = heavyHeld('b');
+    await b.saw('waiting, 1 ahead');
+    // A place is free, the running job goes on, and a caller's own deadline still counts.
+    const late = heavyHeld('late', ['--wait-min', '0']);
+    expect(await late.exit, late.out()).toBe(75);
+    expect(order()).toEqual(['start running']);
+    const status = start('status', script, ['--status']);
+    expect(await status.exit).toBe(0);
+    expect(status.out()).toContain('heavy 2: free');
+    expect(status.out()).toContain('heavy: no new place while a browser run waits');
+    // A killed holder holds nothing back.
+    killed.child.kill('SIGKILL');
+    await a.saw('started');
+    expect(order()).toEqual(['start running', 'start a']);
+    expect(await finish(a)).toBe(0);
+    await b.saw('started');
+    expect(await finish(b)).toBe(0);
+
+    // Nor does one that the gate let through, while its command runs.
+    const web = await waiting('web');
+    const c = heavyHeld('c');
+    await c.saw('a browser run waits for a calm host');
+    rmSync(path.join(root, 'busy'));
+    await web.saw('started');
+    await c.saw('started');
+    expect(await finish(c)).toBe(0);
+    expect(await finish(web)).toBe(0);
+    expect(await finish(running)).toBe(0);
+  });
+
   it('shows holders and waiters of both kinds', async () => {
     // Only the browser run gets the faked list: the host's browsers stay out of it.
     env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');

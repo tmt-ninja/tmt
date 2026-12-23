@@ -19,6 +19,8 @@ own numbered ticket, so a holder that dies frees its place at once; there is no
 timeout. The holder runs the host-health gate, keeping its place and asking again for up to
 10 minutes while the host is busy, looks for other browsers right before the
 command, and keeps the slot closed while anything its run started is still alive.
+While it waits at that gate the heavy line gives out no new place: the running jobs
+end, the host calms down, the browser runs, and the line goes on in its order.
 
 Exit codes: the command's own; 2 usage or needs the GUI lead's OK; 3 refused
 before the command started; 70 the run left processes behind.
@@ -322,21 +324,40 @@ def describe(found):
     return "\n".join(f"  pid {pid}: {command[:200]}" for pid, command in sorted(found.items()))
 
 
+def hold_back_heavy():
+    """Keeps new heavy jobs waiting while the returned handle is open, so a killed holder cannot."""
+    handle = open(heavy_dir() / "browser-waits", "a")
+    fcntl.flock(handle, fcntl.LOCK_SH)
+    return handle
+
+
+def browser_waits(root):
+    """Whether a browser run holds its slot and waits at the host-health gate."""
+    with open(root / "browser-waits", "a") as handle:
+        return not locked(handle)
+
+
 def gate():
     script = os.environ.get("TMT_HOST_HEALTH") or GATE
     if not os.access(script, os.X_OK):
         raise Refused(f"no executable host-health gate at {script}; check TMT_HOST_HEALTH")
     deadline = time.time() + float(os.environ.get("TMT_BROWSER_SLOT_GATE_WAIT", GATE_WAIT_SECONDS))
-    while True:
-        result = subprocess.run([script, "--gate"], capture_output=True, text=True, errors="replace")
-        verdict = (result.stdout + result.stderr).strip()
-        if result.returncode == 0:
-            break
-        # 1 is the gate's WAIT; anything else is a broken gate and will not clear.
-        if result.returncode != 1 or time.time() >= deadline:
-            raise Refused(f"the host-health gate refused: {verdict}")
-        say(f"host busy, keeping the place: {verdict}")
-        time.sleep(poll(GATE_POLL_SECONDS))
+    waiting = None
+    try:
+        while True:
+            result = subprocess.run([script, "--gate"], capture_output=True, text=True, errors="replace")
+            verdict = (result.stdout + result.stderr).strip()
+            if result.returncode == 0:
+                break
+            # 1 is the gate's WAIT; anything else is a broken gate and will not clear.
+            if result.returncode != 1 or time.time() >= deadline:
+                raise Refused(f"the host-health gate refused: {verdict}")
+            waiting = waiting or hold_back_heavy()
+            say(f"host busy, keeping the place: {verdict}")
+            time.sleep(poll(GATE_POLL_SECONDS))
+    finally:
+        if waiting:
+            waiting.close()
     say(f"host-health: {verdict}")
 
 
@@ -511,17 +532,19 @@ def acquire(root, command, deadline):
         first = lambda entry: f"pid {entry.get('pid')} is next for a heavy place"
         if not wait_for_turn(queue, ticket, first, deadline):
             return None
-        announced = False
+        announced = None
         while True:
-            for place in PLACES:
+            held_back = browser_waits(root)
+            for place in () if held_back else PLACES:
                 taken = take_place(root / place)
                 if taken:
                     return place, taken
             if time.time() >= deadline:
                 return None
-            if not announced:
-                say(f"both heavy places busy, waiting up to {(deadline - time.time()) / 60:.0f} min")
-                announced = True
+            busy = "a browser run waits for a calm host" if held_back else "both heavy places busy"
+            if busy != announced:
+                say(f"{busy}, waiting up to {(deadline - time.time()) / 60:.0f} min")
+                announced = busy
             # Polled: a holder outside this line wakes nobody.
             time.sleep(poll(HEAVY_POLL_SECONDS))
     finally:
@@ -585,6 +608,8 @@ def heavy_status():
             print(f"heavy {place} holds: pid {pid or 'unknown'} {where}")
         else:
             print(f"heavy {place}: free")
+    if browser_waits(root):
+        print("heavy: no new place while a browser run waits for a calm host")
     queue = queue_dir(root / "queue")
     with mutex(queue):
         for path in queued(queue):
