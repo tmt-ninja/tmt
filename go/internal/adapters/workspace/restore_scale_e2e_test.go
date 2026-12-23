@@ -127,27 +127,33 @@ func newScaleTeam(t *testing.T, w *restoreWorld) *scaleTeam {
 		t.Fatalf("built %d panes, want %d", len(panes), scalePanes)
 	}
 	w.pane = panes[scalePanes-1]
-	for index := range scaleMembers {
-		name := fmt.Sprintf("member-%02d", index)
-		team.members = append(team.members, name)
-		w.tmux("send-keys", "-t", panes[index], shellWord(w.rt.executable)+" run --save "+name+" claude", "Enter")
-	}
-	team.board = panes[scaleMembers]
-	w.tmux("send-keys", "-t", team.board, shellWord(w.rt.executable)+" workspace-board ui", "Enter")
 	started := false
 	defer func() {
-		if live := team.live(); !started {
+		if !started {
+			remembered := team.remembered()
 			for index, name := range team.members {
-				if live[name] == "" {
+				if !remembered[name] {
 					t.Logf("%s's pane:\n%s", name, w.tmux("-u", "capture-pane", "-p", "-t", panes[index]))
 				}
 			}
 		}
 	}()
-	w.waitFor(20*time.Second, "every member to run with a remembered conversation", func() bool {
-		return len(team.live()) == scaleMembers && team.remembered() == scaleMembers
-	})
+	// People start members a few at a time, and so does this. A session-start
+	// callback has 2 s; a member whose callback misses that is remembered at its
+	// first prompt, which these never get. The restore starts them all at once.
+	for index := range scaleMembers {
+		name := fmt.Sprintf("member-%02d", index)
+		team.members = append(team.members, name)
+		w.tmux("send-keys", "-t", panes[index], shellWord(w.rt.executable)+" run --save "+name+" claude", "Enter")
+		if (index+1)%4 == 0 || index == scaleMembers-1 {
+			w.waitFor(20*time.Second, "the started members to run with a remembered conversation", func() bool {
+				return len(team.live()) == index+1 && len(team.remembered()) == index+1
+			})
+		}
+	}
 	started = true
+	team.board = panes[scaleMembers]
+	w.tmux("send-keys", "-t", team.board, shellWord(w.rt.executable)+" workspace-board ui", "Enter")
 	w.waitFor(5*time.Second, "the board to run", func() bool {
 		return w.tmuxTrim("show-option", "-p", "-qv", "-t", team.board, w.option("workspace-command")) != ""
 	})
@@ -196,14 +202,26 @@ func (s *scaleTeam) live() map[string]string {
 	return result
 }
 
-func (s *scaleTeam) remembered() (count int) {
+func (s *scaleTeam) remembered() map[string]bool {
+	result := make(map[string]bool)
 	db, err := sql.Open("sqlite", readOnlyOracleDSN(s.w.database()))
 	if err != nil {
-		return 0
+		return result
 	}
 	defer db.Close()
-	_ = db.QueryRowContext(s.w.ctx, "SELECT count(*) FROM identity_session_preferences WHERE provider_session_id IS NOT NULL").Scan(&count)
-	return count
+	rows, err := db.QueryContext(s.w.ctx, `SELECT i.name FROM identity_session_preferences p JOIN identities i ON i.id = p.identity_id
+		WHERE p.provider_session_id IS NOT NULL`)
+	if err != nil {
+		return result
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if rows.Scan(&name) == nil {
+			result[name] = true
+		}
+	}
+	return result
 }
 
 func (s *scaleTeam) layout() []string {
