@@ -3126,6 +3126,13 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			t.Logf("pane:\n%s", server.Run("capture-pane", "-p", "-t", pane))
 			raw, _ := os.ReadFile(diagnostics)
 			t.Logf("diagnostics: %s", raw)
+			for _, suffix := range []string{"-elapsed", "-stderr"} {
+				paths, _ := filepath.Glob(filepath.Join(fixture, "*"+suffix))
+				for _, path := range paths {
+					raw, _ := os.ReadFile(path)
+					t.Logf("hook %s: %q", filepath.Base(path), raw)
+				}
+			}
 		}
 	})
 	read := func(name string) string {
