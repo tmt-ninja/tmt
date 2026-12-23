@@ -66,3 +66,6 @@ build is known, `--fault` lets the fake agent make a mistake that the case has t
   commands go through `scripts/private-tmux.sh`, and TMT's test guard refuses the rest. Only the
   restore proof uses its own socket, because it needs a server with the default name; it asserts
   first that the directory is not the host's.
+
+QA-112 runs the public installer, so its script refuses every computer except a hosted runner. Start
+it with the workflow `qa-first-start.yml`.

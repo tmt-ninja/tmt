@@ -1,0 +1,60 @@
+# QA-112 (#8858): a new user installs the newest public release as the website says, sets TMT up and
+# reaches a first agent. The case changes the account it runs in, so scripts/qa/cases/first_start.py
+# refuses every computer except a hosted runner. Started by hand; its result gates nothing.
+name: QA first start
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: qa-first-start-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  first-start:
+    name: First start (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      GOFLAGS: -trimpath
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      - name: Install tmux on Linux
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/apt-install/cached
+        with:
+          family: shell
+          packages: tmux zsh
+      - name: Install tmux on macOS
+        if: runner.os == 'macOS'
+        run: brew install tmux >/dev/null
+      # The case needs a build to make its private world; it removes this build before it installs.
+      - name: Build TMT for the private world
+        working-directory: go
+        run: |
+          mkdir -p "$RUNNER_TEMP/tmt"
+          CGO_ENABLED=0 go build -tags nativecompat -o "$RUNNER_TEMP/tmt/" ./cmd/tmt ./cmd/tmt-ops ./cmd/tmt-digest
+      - name: Install, set up and reach a first agent
+        run: |
+          mkdir -p "$RUNNER_TEMP/qa"
+          env -u TMUX -u TMUX_PANE python3 scripts/qa/cases/first_start.py first-start --bin "$RUNNER_TEMP/tmt" \
+            > "$RUNNER_TEMP/qa/first-start.log" 2>&1 || { code=$?; cat "$RUNNER_TEMP/qa/first-start.log"; exit "$code"; }
+          cat "$RUNNER_TEMP/qa/first-start.log"
+      - name: Keep the log of a run that did not pass
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-first-start-${{ matrix.os }}
+          path: ${{ runner.temp }}/qa/first-start.log
+          retention-days: 14

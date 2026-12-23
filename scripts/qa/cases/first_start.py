@@ -2,42 +2,56 @@
 
 It runs the public installer, so it runs only on a hosted CI runner that is thrown away afterwards.
 Everywhere else it changes nothing and reports "not tested"."""
-import os, sys, time
+import os, re, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import PRODUCTS, NotTested, Terminal, main, until
 
 INSTALL = 'curl -fsSL https://install.tmt.ninja | sh'
+NEWEST = 'https://github.com/tmt-ninja/tmt/releases/latest/download/install.sh'
 
 
 def hosted():
     return os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
 
 
+def accept(view, line, done, seconds):
+    """Types one line, and Enter whenever the screen stands still: a new user takes what is proposed."""
+    view.send(line + '\r')
+    end, before = time.time() + seconds, ''
+    while time.time() < end:
+        time.sleep(3)
+        now = view.text()
+        if re.search(done + r'\d', now):
+            break
+        if now == before:
+            view.send('\r')
+        before = now
+    return view.text()
+
+
 def first_start(w):
     if not hosted():
         raise NotTested('it runs the real installer: only on a hosted CI runner')
-    wanted = w.tmt('--version')[1].strip()
+    code, script = w.run('curl', '-fsSL', NEWEST)
+    found = re.search(r"version='([^']+)'", script)
+    if code or not found:
+        raise NotTested(f'the newest release is not known: {script[-300:]}')
+    wanted = found[1]
     for name in PRODUCTS:  # The new account has no TMT; the installer has to bring it.
         os.unlink(f'{w.bin}/{name}')
     for name in ('TMT_HOME', 'TMT_EXECUTABLE', 'TMT_HINTS'):
         del w.env[name]
     w.env['PATH'] = f'{w.home}/.local/bin:{w.env["PATH"]}'
     began, view = time.time(), Terminal(w)
-    view.shell(INSTALL + '; echo "installer: $?"', 'installer: ', 180)
-    said = view.text()
+    said = accept(view, INSTALL + '; echo "installer: $?"', 'installer: ', 180)
     w.check('installer: 0' in said, 'the installer succeeds', said)
     if not w.check(w.run('tmt', '--version')[1].strip() == wanted, 'it installs the release under test', f'wanted {wanted}\n{said}'):
         return
-    w.check('tmt ' in said.split('installer: ')[0], 'its last lines name the next command', said)
-    view.shell('clear; tmt setup; echo "setup: $?"')
-    for _ in range(12):  # A new user accepts what is proposed.
-        time.sleep(3)
-        if 'setup: ' in view.text():
-            break
-        view.send('\r')
-    said = view.text()
+    w.check(re.search(r'\btmt [a-z]+', said.split('installer: ')[-2]), 'its last lines name a next command', said)
+    said = accept(view, 'clear; tmt setup; echo "setup: $?"', 'setup: ', 60)
     w.check('setup: 0' in said, '`tmt setup` succeeds with the proposed answers', said)
-    pane = w.pane()
+    pane = w.pane()  # Its tmux server is older than the installation: give it what a new login has.
+    w.type(pane, f'unset TMT_HOME TMT_EXECUTABLE TMT_HINTS; PATH={w.env["PATH"]}; clear')
     w.type(pane, 'tmt run --save helper claude')
     until('the first agent', lambda: w.agents() or w.shows(pane), 30)
     code, said = w.run('tmt', 'talk', 'helper', 'hello', '--detach')
