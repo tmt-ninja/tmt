@@ -200,3 +200,11 @@ A fresh signed open under the retained valid device key can prove revoked or exp
 unknown, deleted/corrupt keys and opaque replies remain unconfirmed. The SDK's bounded reopen
 ends only on verified proof and offers re-pair, never resending an uncertain original effect.
 Restart requires a new current-window open; it does not revive sessions or grant authority.
+
+## Behind a tailnet proxy
+
+`go/test/serveproxy` stands in for `tailscale serve`; no Tailscale code, account or network
+takes part. `TestDoorBehindTailnetProxy` (`go/internal/remotecmd`) and `tailnet-proxy.spec.ts`
+(remote client, Chromium) prove the door's Host, Origin, header, cookie, tunnel, revocation and
+restart rules behind it. Keep its request rewrite equal to Tailscale's `serve.go` when that changes.
+The mounted tunnel is reachable only in that Go test. A shipped network door refuses every mount.
