@@ -10,7 +10,8 @@ Start both through browser-slot.sh.
 Heavy jobs (Go or vitest suites, builds, installs, tree copies) share places 1 and 2,
 first come, first served, waiting up to 30 minutes by default. Places 3 and up are
 given only while load1 is below the number of cores, memory pressure is normal and
-more than 100 GiB are free on /, at most one per 60 s, because a new job takes that long to show in the load.
+more than 100 GiB are free on /, at most one per 60 s, because a new job takes that
+long to show in the load.
 
 A quick job has one more place and its own line. After 60 s its process group is
 stopped and the exit code is 76: run it with --heavy instead.
