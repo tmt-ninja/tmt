@@ -937,7 +937,16 @@ test('the scrolled page keeps its tab and shows its state at each width and colo
         const text = (await label.boundingBox())!;
         expect(text.width).toBeGreaterThan(0);
         expect(text.x).toBeGreaterThan(bounds.x + bounds.width);
-        expect(text.y).toBeGreaterThan(bounds.y);
+        // On a phone the name has a surface as high as the pill, so the words themselves are measured.
+        const words = await label.evaluate((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const box = range.getBoundingClientRect();
+          return { top: box.top, bottom: box.bottom };
+        });
+        expect(words.top).toBeGreaterThan(bounds.y);
+        expect(words.bottom).toBeLessThan(bounds.y + bounds.height);
+        expect(text.y).toBeGreaterThanOrEqual(bounds.y);
         expect(text.y + text.height).toBeLessThanOrEqual(bounds.y + bounds.height);
         // The state stands at the bar's other end, clear of the name.
         const end = (await chip.boundingBox())!;
