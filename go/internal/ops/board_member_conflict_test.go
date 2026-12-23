@@ -20,9 +20,25 @@ func conflictBoard(t *testing.T) (*boardApp, string) {
 	agent.parameters = agent.parameters.Clone().Set("presence", "unknown").
 		Set("conflict", Obj("pane", "%4", "nextStep", conflictStep))
 	app.references.agents[id] = agent
+	roster, loaded := app.view.home.workspace.Roster, loadedConflict(id, Obj("pane", "%4", "nextStep", conflictStep))
+	roster.Members[id].Waiting = loaded.Members[id].Waiting
+	roster.Squads[0].MemberStates[id] = loaded.Squads[0].MemberStates[id]
 	target := memberTarget(ptr(sceneRoom), id)
 	app.workspace.Selected = &target
 	return app, id
+}
+
+// loadedConflict is the roster the board loads from a listing with conflict;
+// the squad's own row does not carry it.
+func loadedConflict(id string, conflict any) OpsRoster {
+	room := Obj("id", sceneRoom, "name", roomName("product"), "retired", false, "revision", Num(1), "memberIds", []any{id})
+	listed := Obj("id", id, "name", "builder", "presence", "unknown")
+	if conflict != nil {
+		listed.Set("conflict", conflict)
+	}
+	got := &acquired{documents: map[string]*Object{"product": Obj()}, rooms: map[string]any{"product": room},
+		rows: map[string][]*projectedRow{"product": {{value: Obj("id", id, "name", "builder")}}}}
+	return snapshotFromAcquired([]Squad{{Name: "product", RoomID: sceneRoom}}, got, Obj("identities", []any{listed})).Roster
 }
 
 func TestAMemberWhosePaneLostItsMarkNeedsYou(t *testing.T) {
@@ -31,8 +47,18 @@ func TestAMemberWhosePaneLostItsMarkNeedsYou(t *testing.T) {
 	if got := strings.Count(screen, "◆ needs you"); got != 2 {
 		t.Fatalf("needs you is shown %d times, want the row and the header:\n%s", got, screen)
 	}
-	if got := strings.Count(screen, "Run in pane %4: "+conflictStep); got != 2 {
+	if got := strings.Count(screen, "Pane %4 lost its mark. Run there: "+conflictStep); got != 2 {
 		t.Fatalf("the next step is shown %d times, want the row's line and the header:\n%s", got, screen)
+	}
+	// One state everywhere: the totals, the squad's dots and the member's card.
+	for _, want := range []string{"◆ Waiting       1", "○ Idle          3", "● ◌ ◌ ◌ ◆", "Agent  ·  waiting"} {
+		if !strings.Contains(screen, want) {
+			t.Fatalf("no %q:\n%s", want, screen)
+		}
+	}
+	row := app.memberState(memberTarget(ptr(sceneRoom), id), 20)
+	if text := lineText(row); !strings.Contains(text, "waiting") {
+		t.Fatalf("the squad pane says %q", text)
 	}
 	if strings.Contains(screen, "z open") {
 		t.Fatalf("the row offers to open a pane the board cannot reach:\n%s", screen)
@@ -49,18 +75,8 @@ func TestAMemberWhosePaneLostItsMarkNeedsYou(t *testing.T) {
 // The header and the squad count the member among those that wait for the user.
 func TestAConflictCountsAsWaitingForYou(t *testing.T) {
 	id := restartMemberID(4)
-	room := Obj("id", sceneRoom, "name", roomName("product"), "retired", false, "revision", Num(1), "memberIds", []any{id})
-	listed := func(conflict any) any {
-		row := Obj("id", id, "name", "builder", "presence", "unknown")
-		if conflict != nil {
-			row.Set("conflict", conflict)
-		}
-		return Obj("identities", []any{row})
-	}
-	got := &acquired{documents: map[string]*Object{"product": Obj()}, rooms: map[string]any{"product": room},
-		rows: map[string][]*projectedRow{"product": {{value: Obj("id", id, "name", "builder")}}}}
 	count := func(conflict any) (int, bool) {
-		roster := snapshotFromAcquired([]Squad{{Name: "product", RoomID: sceneRoom}}, got, listed(conflict)).Roster
+		roster := loadedConflict(id, conflict)
 		return roster.counts(nil).Waiting, roster.Squads[0].MemberStates[id].Waiting
 	}
 	if all, squad := count(Obj("pane", "%4", "nextStep", conflictStep)); all != 1 || !squad {
@@ -178,5 +194,22 @@ func TestMovingStepsThroughTheListAndStopsAtItsEnds(t *testing.T) {
 	}
 	if got := groupTarget(app.moving.target); got != poolTarget() {
 		t.Fatalf("Up ends in %v, want Common pool", got)
+	}
+}
+
+func TestAConflictLineShortensTheReasonBeforeTheCommand(t *testing.T) {
+	conflict := &memberConflict{pane: "%4", nextStep: conflictStep}
+	for width, want := range map[int]string{
+		76: "Pane %4 lost its mark. Run there: " + conflictStep,
+		50: "Run in pane %4: " + conflictStep,
+		30: "%4: " + conflictStep,
+	} {
+		if got := conflict.line(width); got != want {
+			t.Fatalf("%d cells: %q", width, got)
+		}
+	}
+	app, _ := conflictBoard(t)
+	if screen := screenOf(app, 80, 24); strings.Count(screen, "Run there: "+conflictStep) != 2 {
+		t.Fatalf("80 columns cut the command:\n%s", screen)
 	}
 }

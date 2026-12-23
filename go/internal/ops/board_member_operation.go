@@ -101,7 +101,7 @@ func (a *boardApp) paintOperationNote(buffer *tui.Buffer, line tui.Rect) bool {
 	}
 	o, conflict := a.operationOf(selected.Identity), a.conflictOf(selected.Identity)
 	if conflict != nil {
-		o = &memberOperation{state: "conflict", reason: conflict.step()}
+		o = &memberOperation{state: "conflict", reason: conflict.line(int(line.Width) - 3)}
 	}
 	if o == nil {
 		return false

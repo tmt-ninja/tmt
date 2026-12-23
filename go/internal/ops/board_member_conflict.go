@@ -27,21 +27,40 @@ func (a *boardApp) conflictOf(identity string) *memberConflict {
 	return readMemberConflict(agent.parameters)
 }
 
+// conflictLabel is waiting for a member in conflict, whatever its agent does.
+func (a *boardApp) conflictLabel(identity string, observed activityLabel) activityLabel {
+	if a.conflictOf(identity) == nil {
+		return observed
+	}
+	return activityLabel{state: "waiting"}
+}
+
 func (c *memberConflict) step() string {
 	return "Run in pane " + c.pane + ": " + singleLine(c.nextStep)
 }
 
-// refusal answers a key or a form that would reach or start the member. The
-// command comes first: a narrow bottom line cuts the end.
-func (c *memberConflict) refusal() string {
-	return c.step() + " · it still runs there, without its mark"
+// line is the reason and the step in width cells. A narrow line drops
+// the reason: the command is of use only whole.
+func (c *memberConflict) line(width int) string {
+	command := singleLine(c.nextStep)
+	for _, text := range []string{"Pane " + c.pane + " lost its mark. Run there: " + command, c.step()} {
+		if clistyle.DisplayWidth(text) <= width {
+			return text
+		}
+	}
+	return c.pane + ": " + command
 }
 
-// conflictLine is the reason with the next step, for the member's header.
+// refusal answers a key or a form that would reach or start the member. The
+// command comes first: a narrow bottom line cuts the end.
+func (c *memberConflict) refusal() string { return c.step() + " · the pane lost its mark" }
+
+// conflictLine is the state, the reason and the next step, for the member's header.
 func (a *boardApp) conflictLine(c *memberConflict, width int) tui.Line {
 	state, _ := a.operationState(&memberOperation{state: "needs_you"}, width)
+	room := width - state.Width() - 3
 	return tui.LineFromSpans(append([]tui.Span{tui.RawSpan(" ")}, append(state.Spans,
-		tui.StyledSpan("  "+c.step(), a.role(clistyle.RoleText)))...)...)
+		tui.StyledSpan("  "+c.line(room), a.role(clistyle.RoleText)))...)...)
 }
 
 // choice copies the next step: the one thing Actions can do for it.
