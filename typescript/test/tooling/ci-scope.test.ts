@@ -1625,6 +1625,8 @@ describe('CI area selection', () => {
       'extensions/tmt-digest/contracts/**',
       'contracts/owner-reads-v1.json',
     ];
+    // The browser spec puts this stand-in for tailscale serve in front of the door.
+    const proxyInputs = ['go/test/serveproxy/**', 'go/test/fixtures/serve-proxy-fixture/**'];
     const shared = [
       'go/go.mod',
       'go/go.sum',
@@ -1642,7 +1644,7 @@ describe('CI area selection', () => {
     ];
     const paths = [...workflow.matchAll(/^      - '([^']+)'$/gm)].map((m) => m[1]);
     expect(paths.sort()).toEqual(
-      [...owned.map((root) => `${root}/**`), ...digestInputs, ...shared].sort()
+      [...owned.map((root) => `${root}/**`), ...digestInputs, ...proxyInputs, ...shared].sort()
     );
     const filters = paths.map((glob) => globToRegExp(glob));
     const selected = (file: string) => filters.some((filter) => filter.test(file));
