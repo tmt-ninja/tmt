@@ -191,6 +191,14 @@ func (o *Owner) readStored(ctx context.Context, page string) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
+	return o.Fold(ctx, p)
+}
+
+// Fold decodes a page that the caller took from the store, so that it reads
+// several pages in one moment and decodes them after it. It neither follows nor
+// writes back the page store, which a command does not have. It must not run
+// inside Store.ReadTogether, which holds the store's one connection.
+func (o *Owner) Fold(ctx context.Context, p *colabstore.PageSnapshot) (*View, error) {
 	return o.fold(ctx, p, pageCopy{ctx, o, p})
 }
 

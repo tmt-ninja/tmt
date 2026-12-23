@@ -68,9 +68,14 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
+	return catalog(ctx, tx, key)
+}
+
+func catalog(ctx context.Context, tx *sql.Tx, key *Keyring) (*Catalog, error) {
 	c := &Catalog{Space: key.space, Owner: b64(key.owner[:]), Revision: "0", IDs: []string{}, Pages: []CatalogPage{}, Projects: []string{}, All: []PageID{}, Pins: ProjectPins{Names: []string{}}}
 	var exists bool
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM owner_state)").Scan(&exists); err != nil {
+	err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM owner_state)").Scan(&exists)
+	if err != nil {
 		return nil, err
 	}
 	var membership *colabmodel.VerifiedLog
@@ -281,19 +286,22 @@ type Usage struct {
 
 // Usage measures encrypted payloads, never SQLite file size. Remote object
 // usage stays unknown until its owner supplies it.
-func (s *Store) Usage(ctx context.Context, key *Keyring, page string) (*Usage, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	p, err := snapshot(ctx, tx, key, page)
-	if err != nil {
-		return nil, err
-	}
+func (s *Store) Usage(ctx context.Context, key *Keyring, page string) (u *Usage, err error) {
+	err = s.ReadTogether(ctx, key, func(m *Reading) error {
+		p, err := m.Page(page)
+		if err == nil {
+			u, err = m.Usage(p)
+		}
+		return err
+	})
+	return u, err
+}
+
+func measure(ctx context.Context, tx *sql.Tx, p *PageSnapshot) (*Usage, error) {
+	page := p.Authority.Page
 	u := &Usage{Page: page, Freeable: map[string]int64{"history": 0, "files": 0}}
 	var total int64
-	err = tx.QueryRowContext(ctx, `SELECT coalesce(sum(CASE WHEN namespace='content' THEN size END),0),coalesce(sum(CASE WHEN namespace='own' THEN size END),0) FROM (
+	err := tx.QueryRowContext(ctx, `SELECT coalesce(sum(CASE WHEN namespace='content' THEN size END),0),coalesce(sum(CASE WHEN namespace='own' THEN size END),0) FROM (
  SELECT namespace,length(payload) AS size FROM receipts WHERE page=?1
  UNION ALL SELECT namespace,length(payload) FROM checkpoints WHERE page=?1
  UNION ALL SELECT 'content',length(envelope) FROM baselines WHERE page=?1)`, page).Scan(&total, &u.Comments)

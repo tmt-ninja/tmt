@@ -202,11 +202,14 @@ func (c *command) local(ctx context.Context, args []string) error {
 		args = args[1:]
 	}
 	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		if len(args) == 2 && (subpages || args[0] == "show") {
+			return c.inspectPage(ctx, o, args[1], subpages)
+		}
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err
 		}
-		if len(args) != 2 || !subpages && args[0] != "read" && args[0] != "show" && args[0] != "threads" {
+		if len(args) != 2 || args[0] != "read" && args[0] != "threads" {
 			return errors.New("invalid Colab command")
 		}
 		id, err := resolvePage(catalog, args[1])
@@ -224,9 +227,6 @@ func (c *command) local(ctx context.Context, args []string) error {
 			}
 			epoch, head := v.ReadHead()
 			return c.print(object{"spaceId": catalog.Space, "pageId": id, "pageType": "shell", "title": meta["title"], "shell": meta["shell"], "epoch": epoch, "membershipHead": head, "revision": v.Revision})
-		}
-		if subpages || args[0] == "show" {
-			return c.inspectPage(ctx, o, catalog, id, v, subpages)
 		}
 		source, _ := v.Content["html"].(string)
 		if meta, _ := v.Content["meta"].(object); selection.legacy && (meta["pageType"] != "blocks" || meta["convertedAt"] == nil) {
@@ -681,8 +681,31 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 	}
 	days := expiryDays(settings)
 	cutoff := time.Now().UnixMilli() + 7*dayMS
+	// A warm ordinary list needs no page fold. State, Work and uncached titles
+	// share one.
+	folds := func(p colabstore.CatalogPage) bool { return !p.Archived && (state != "" || work || p.Title == "") }
+	listed := func(p colabstore.CatalogPage) bool {
+		return (!p.Archived || archived) && (project == "" || slices.Contains(p.Projects, project)) && (!expiring || listRow(p, days).expiring(cutoff))
+	}
 	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-		catalog, err := o.Store.Catalog(ctx, o.Key)
+		// The rows and the pages they are folded from are one moment, so a
+		// write meanwhile neither fails the list nor mixes into it.
+		var catalog *colabstore.Catalog
+		pages := map[string]*colabstore.PageSnapshot{}
+		broken := map[string]error{}
+		err := o.Store.ReadTogether(ctx, o.Key, func(m *colabstore.Reading) (err error) {
+			if catalog, err = m.Catalog(); err != nil {
+				return err
+			}
+			for _, p := range catalog.Pages {
+				if listed(p) && folds(p) {
+					if pages[p.ID], err = m.Page(p.ID); err != nil {
+						broken[p.ID] = err
+					}
+				}
+			}
+			return ctx.Err()
+		})
 		if err != nil {
 			return err
 		}
@@ -699,13 +722,10 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 			out.Unavailable = &unavailable
 		}
 		for _, p := range catalog.Pages {
-			if p.Archived && !archived || project != "" && !slices.Contains(p.Projects, project) {
+			if !listed(p) {
 				continue
 			}
 			row := listRow(p, days)
-			if expiring && !row.expiring(cutoff) {
-				continue
-			}
 			if p.Archived {
 				if state != "" {
 					unavailable = append(unavailable, p.ID)
@@ -715,19 +735,22 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 				out.Pages = append(out.Pages, row)
 				continue
 			}
-			// A warm ordinary list needs no page fold. State, Work and
-			// uncached titles share one revision-checked read.
-			if state != "" || work || p.Title == "" {
-				v, err := o.Read(ctx, p.ID)
+			if folds(p) {
+				var v *page.View
+				err := broken[p.ID]
+				if err == nil {
+					v, err = o.Fold(ctx, pages[p.ID])
+					if err == nil && pages[p.ID].Frozen {
+						return colabstore.ErrConflict
+					}
+				}
+				delete(pages, p.ID)
 				if err != nil {
 					if ctx.Err() != nil || state == "" {
 						return err
 					}
 					unavailable = append(unavailable, p.ID)
 					continue
-				}
-				if v.Revision != p.Revision {
-					return colabstore.ErrConflict
 				}
 				meta, _ := v.Content["meta"].(object)
 				if state != "" {

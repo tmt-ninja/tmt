@@ -8576,6 +8576,17 @@ These measurements describe the merge-only path. A page that is
 [eligible for collection](#content-collection-8101) GC-encodes its content at a new checkpoint instead, so its
 size follows what it shows; every other page retains merge-only bytes. `percent` still includes the gzipped state.
 
+### One state per CLI read (#8753)
+
+`show`, `subpage ls`, `ls`, `storage`, `storage reclaim --dry-run`, and `page reclaim
+PAGE --dry-run` print one state of the space. They take everything they decode from one read
+transaction and decode after it, so what others write meanwhile neither fails them nor mixes into
+the answer. Only a page's content names its sub-pages, so `show` and `subpage ls` take the page
+again, in one transaction with them; that repeats only if the page named another sub-page between
+the two. None of these commands writes. A damaged page is reported as before, and `show`,
+`subpage ls` and a `ls` that decodes it still refuse a page with a forked writer stream. Write
+commands keep their revision fences and conflict answers.
+
 ### Local storage and reclaim (#5283)
 
 `tmt colab storage [--json]` reads the owner's local page catalog and reports retained payload bytes.
