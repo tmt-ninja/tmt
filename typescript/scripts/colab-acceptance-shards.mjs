@@ -28,6 +28,50 @@ const COMPONENT = {
 export const ACCEPTANCE_SHARDS = 8;
 export const COMPONENT_SHARDS = 14;
 
+/**
+ * The smoke group of a Core-only PR (#8829): existing cases for pair and open, edit and save,
+ * comment, Ask with its answer, and the page again after Colab restarts.
+ */
+export const SMOKE_CASES = [
+  [
+    'open-launch.spec.ts',
+    'tmt colab open connects an unpaired browser through Remote and prints only the short link',
+  ],
+  [
+    'page-save.spec.ts',
+    'wide CLI and browser batches keep the original live socket and exact source through a following edit',
+  ],
+  [
+    'discussion.spec.ts',
+    'paired comment-only selection creates one durable comment without any Ask dispatch',
+  ],
+  [
+    'ask.spec.ts',
+    'direct Chat send: the turn reaches the recipient exactly once and the reply shows in a second viewer',
+  ],
+  ['short-links.spec.ts', 'an open Colab tab recovers its page and home list after Colab restarts'],
+];
+
+/** Playwright's file filters and `--grep` for the smoke group. A missing or repeated case throws. */
+export function smokeSelection(
+  cases = SMOKE_CASES,
+  read = (file) => readFileSync(new URL(file, ACCEPTANCE_DIRECTORY), 'utf8')
+) {
+  const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const [file, title] of cases) {
+    const source = read(file);
+    const found = ["'", '`'].reduce(
+      (count, quote) => count + source.split(`test(${quote}${title}${quote}`).length - 1,
+      0
+    );
+    if (found !== 1) throw new Error(`Smoke case is not in ${file} exactly once: ${title}`);
+  }
+  return {
+    files: cases.map(([file]) => `acceptance/${file}`),
+    grep: cases.map(([file, title]) => `[ /]${literal(file)} (?:.* )?${literal(title)}$`).join('|'),
+  };
+}
+
 export function loadShardWeights(text = readFileSync(WEIGHTS, 'utf8')) {
   const weights = JSON.parse(text);
   const positive = (value) => Number.isFinite(value) && value > 0;
@@ -149,7 +193,10 @@ export function componentShardCount(files, weights = loadComponentWeights()) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [index, count, suite] = process.argv.slice(2);
   const component = () => selectedComponentFiles(process.env.COLAB_COMPONENT_SPECS);
-  if (index === 'plan') {
+  if (index === 'smoke') {
+    const { files, grep } = smokeSelection();
+    process.stdout.write(`${files.join(' ')}\n${grep}\n`);
+  } else if (index === 'plan') {
     const shards = Array.from({ length: componentShardCount(component()) }, (_, at) => at + 1);
     process.stdout.write(JSON.stringify(shards) + '\n');
   } else {

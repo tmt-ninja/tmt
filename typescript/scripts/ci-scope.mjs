@@ -1081,6 +1081,95 @@ export function selectsColabFull(path, map = componentMap(), inputs = defaultCol
   return !map.rules.some(({ patterns }) => patterns.some((pattern) => pattern.test(path)));
 }
 
+// A Core-only PR runs one acceptance smoke group instead of all eight (#8829, terms on #7584): its
+// Go files are outside the Colab, Remote and Digest trees and shared storage (`digest` files inside
+// Core are Core's own digest mode). This allowlist is the definition, so a new directory runs all
+// eight until it is added.
+export const COLAB_CORE_ONLY_GO = [
+  ...['release-index-keys', 'release-version', 'tmt', 'tmt-driver-herdr', 'tmt-ops'].map(
+    (name) => `go/cmd/${name}`
+  ),
+  ...[
+    'cli',
+    'clistyle',
+    'core',
+    'driverprotocol',
+    'flavor',
+    'home',
+    'hostgrammar',
+    'invoke',
+    'jobcalendar',
+    'ops',
+    'output',
+    'ports',
+    'ptyprotocol',
+    'squadrole',
+    'sys',
+    'tui',
+    'tuicomponents',
+    'vt100',
+  ].map((name) => `go/internal/${name}`),
+  ...[
+    'api',
+    'channel',
+    'check',
+    'config',
+    'delivery',
+    'drivers',
+    'extcmd',
+    'exthooks',
+    'herdr',
+    'host',
+    'install',
+    'interrupt',
+    'jsondocument',
+    'mcp',
+    'orchestration',
+    'process',
+    'profile',
+    'pty',
+    'release',
+    'rex',
+    'runtime',
+    'skills',
+    'tick',
+    'tmux',
+    'verifiedstop',
+    'workspace',
+  ].map((name) => `go/internal/adapters/${name}`),
+];
+// Trees of those three extensions, shared pages and the Colab jobs' own definitions: one changed
+// path there runs all eight, whatever else the PR holds.
+const COLAB_SMOKE_BARRED = [
+  'design',
+  'extensions/tmt-colab',
+  'extensions/tmt-remote',
+  'extensions/tmt-digest',
+  '.github/actions',
+  COLAB_WORKFLOW,
+];
+
+/** A Go file in one of Core's own directories. */
+export function isColabCoreOnlyGo(path) {
+  return path.endsWith('.go') && COLAB_CORE_ONLY_GO.some((root) => within(root, path));
+}
+
+/**
+ * Whether the diff is clearly Core-only: it holds a Core Go file, and every other path is one too or
+ * could not have selected acceptance on its own and is outside the barred trees.
+ */
+export function selectColabSmoke(paths, map = componentMap(), tmtSources = () => null) {
+  return (
+    paths.some(isColabCoreOnlyGo) &&
+    paths.every(
+      (path) =>
+        isColabCoreOnlyGo(path) ||
+        (!COLAB_SMOKE_BARRED.some((root) => within(root, path)) &&
+          !selectColabAcceptance([path], map, tmtSources))
+    )
+  );
+}
+
 // Component specs by import graph (#8089). A spec, test helper, acceptance or stress file, or skill
 // text reaches a component spec only when that spec's graph loads it, so a change to one selects
 // just those specs. Every other Colab input still selects the whole suite.
@@ -2508,17 +2597,19 @@ export function runCiScope(
   const colabFull =
     pullRequest && (Boolean(fallback) || colabSpecs.rest.some((path) => selectsColabFull(path)));
   let goTmtFallback;
+  let tmtClosure;
+  const tmtSources = () => {
+    if (tmtClosure !== undefined) return tmtClosure;
+    try {
+      tmtClosure = readTmtSources(cwd);
+    } catch (error) {
+      goTmtFallback = lockfileDiagnosticExcerpt(error?.message ?? error);
+      tmtClosure = null;
+    }
+    return tmtClosure;
+  };
   const colabAcceptance =
-    colabFull ||
-    (pullRequest &&
-      selectColabAcceptance(selection.paths, undefined, () => {
-        try {
-          return readTmtSources(cwd);
-        } catch (error) {
-          goTmtFallback = lockfileDiagnosticExcerpt(error?.message ?? error);
-          return null;
-        }
-      }));
+    colabFull || (pullRequest && selectColabAcceptance(selection.paths, undefined, tmtSources));
   // The harness reads vectors the spec split owns, so it sees the whole diff.
   const colabHarness = colabFull || (pullRequest && selectColabHarness(selection.paths));
   let colabLockfileFallback;
@@ -2551,6 +2642,15 @@ export function runCiScope(
       ? [...defaultColabSpecGraph().specs.keys()].filter((name) => !colabSkipped.includes(name))
       : [];
   const colabApp = colabWholeApp || colabComponentSpecs.length > 0;
+  // One smoke group only when nothing else of Colab is selected and the Go closure was readable.
+  const colabSmoke =
+    colabAcceptance &&
+    !colabFull &&
+    !colabHarness &&
+    !colabApp &&
+    !colabServed &&
+    selectColabSmoke(selection.paths, undefined, tmtSources) &&
+    !goTmtFallback;
   const runtimeProofProduct = (product) =>
     !seed &&
     (full ||
@@ -2594,6 +2694,7 @@ export function runCiScope(
       : '') +
     `\nColab native served PR selection (serve surface, app inputs or served spec): ${colabServed}.\n` +
     `\nColab real-binary acceptance PR selection (server executables by build closure, served-page sources, or shared and unknown inputs): ${colabAcceptance}.\n` +
+    `\nColab acceptance for this Core-only PR is one smoke group (the colab-acceptance label runs all eight): ${colabSmoke}.\n` +
     (colabFull ? '\nShared or unknown inputs select every Colab browser job.\n' : '') +
     (goTmtFallback
       ? `\nGo tmt build closure unreadable (keeping acceptance selected): ${goTmtFallback}\n`
@@ -2621,6 +2722,7 @@ export function runCiScope(
       `colab_component_specs=${colabComponentSpecs.join(' ')}\n` +
       `colab_served=${colabServed}\n` +
       `colab_acceptance=${colabAcceptance}\n` +
+      `colab_smoke=${colabSmoke}\n` +
       `colab_chrome=${colabChrome}\n` +
       `colab_container=${colabContainer}\n` +
       `colab_power_cut=${colabPowerCut}\n` +

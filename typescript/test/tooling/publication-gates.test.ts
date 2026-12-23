@@ -668,10 +668,12 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
       "name: Colab browser (${{ github.event_name == 'pull_request' && 'Chromium' || 'Chromium, Firefox; WebKitGTK refusal' }})"
     );
     expect(COLAB_CUT_JOBS).toContain('Colab browser (Chromium, Firefox; WebKitGTK refusal)');
+    // A dispatch never selects the smoke group, so a cut's matrix is the eight shards.
     expect(workflow).toContain(
-      'name: Colab real-binary acceptance (Chromium, shard ${{ matrix.shard }}/8)'
+      "name: Colab real-binary ${{ matrix.shard == 'smoke' && 'smoke (Chromium)' || format('acceptance (Chromium, shard {0}/8)', matrix.shard) }}"
     );
-    expect(workflow).toContain('shard: [1, 2, 3, 4, 5, 6, 7, 8]\n');
+    expect(workflow).toContain("colab_smoke: ${{ steps.scope.outputs.colab_smoke || 'false' }}");
+    expect(workflow).toContain("|| '[1, 2, 3, 4, 5, 6, 7, 8]') }}");
   });
 
   it('passes only a release-dispatched colab-browser.yml run of the release commit on attempt 1 or 2', () => {

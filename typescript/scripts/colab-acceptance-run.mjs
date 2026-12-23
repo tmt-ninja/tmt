@@ -116,7 +116,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = await runAcceptance({
       command,
       args,
-      deadlineMs: acceptanceDeadline(startedAt, Number(shard)),
+      // The smoke group is one job with the first shard's budget.
+      deadlineMs: acceptanceDeadline(startedAt, shard === 'smoke' ? 1 : Number(shard)),
       graceMs: 30_000,
       verdictPath,
     });
