@@ -29,24 +29,29 @@ func manualState(meta object) any {
 
 // Read only direct children. Archived links stay in order but do not
 // contribute to progress. An unavailable state cannot count as done.
-func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colabstore.Catalog, id string, v *page.View, list bool) error {
+func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colabstore.Catalog, id string, seen pageViews, list bool) error {
+	v, err := seen.listed(ctx, o, catalog, id)
+	if err != nil {
+		return err
+	}
 	meta, _ := v.Content["meta"].(object)
 	state := manualState(meta)
 	if list && state == nil {
 		return colabstore.ErrInvalid
 	}
 	epoch, head := v.ReadHead()
+	// The output names this head. A view kept from before holds an older one.
+	if head.Revision != catalog.Revision {
+		delete(seen, id)
+		return errPageMoved
+	}
 	rows := map[string]colabstore.CatalogPage{}
 	for _, row := range catalog.Pages {
 		rows[row.ID] = row
 	}
-	if head.Revision != catalog.Revision || rows[id].Revision != v.Revision {
-		return colabstore.ErrConflict
-	}
 	work, _ := meta["work"].(object)
 	children := []any{}
 	if work != nil {
-		var err error
 		children, err = colabschema.WorkChildren(work)
 		if err != nil {
 			return err
@@ -62,11 +67,8 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 			item["workNumber"] = number
 		}
 		if known {
-			cv, err := o.Read(ctx, child)
+			cv, err := seen.listed(ctx, o, catalog, child)
 			if err == nil {
-				if cv.Revision != row.Revision {
-					return colabstore.ErrConflict
-				}
 				cm, _ := cv.Content["meta"].(object)
 				item["state"] = manualState(cm)
 				if !row.Archived {
@@ -74,6 +76,8 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 				}
 			} else if ctx.Err() != nil {
 				return ctx.Err()
+			} else if errors.Is(err, errPageMoved) || cv != nil {
+				return err
 			}
 		}
 		subpages = append(subpages, item)
@@ -91,13 +95,6 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 		default:
 			counts["unknown"]++
 		}
-	}
-	token, err := o.Store.ListToken(ctx)
-	if err != nil {
-		return err
-	}
-	if token != catalog.Token {
-		return colabstore.ErrConflict
 	}
 	var out object
 	if list {

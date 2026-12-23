@@ -201,7 +201,8 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if subpages || dashboard {
 		args = args[1:]
 	}
-	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+	seen := pageViews{}
+	read := func(o *page.Owner) error {
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err
@@ -212,6 +213,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 		id, err := resolvePage(catalog, args[1])
 		if err != nil {
 			return err
+		}
+		if subpages || args[0] == "show" {
+			return c.inspectPage(ctx, o, catalog, id, seen, subpages)
 		}
 		v, err := o.Read(ctx, id)
 		if err != nil {
@@ -224,9 +228,6 @@ func (c *command) local(ctx context.Context, args []string) error {
 			}
 			epoch, head := v.ReadHead()
 			return c.print(object{"spaceId": catalog.Space, "pageId": id, "pageType": "shell", "title": meta["title"], "shell": meta["shell"], "epoch": epoch, "membershipHead": head, "revision": v.Revision})
-		}
-		if subpages || args[0] == "show" {
-			return c.inspectPage(ctx, o, catalog, id, v, subpages)
 		}
 		source, _ := v.Content["html"].(string)
 		if meta, _ := v.Content["meta"].(object); selection.legacy && (meta["pageType"] != "blocks" || meta["convertedAt"] == nil) {
@@ -284,6 +285,9 @@ func (c *command) local(ctx context.Context, args []string) error {
 			return c.selectedSource(source, out, selection)
 		}
 		return c.print(out)
+	}
+	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		return reread(ctx, func() error { return read(o) })
 	})
 }
 
@@ -681,7 +685,8 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 	}
 	days := expiryDays(settings)
 	cutoff := time.Now().UnixMilli() + 7*dayMS
-	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+	seen := pageViews{}
+	read := func(o *page.Owner) error {
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err
@@ -718,16 +723,13 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 			// A warm ordinary list needs no page fold. State, Work and
 			// uncached titles share one revision-checked read.
 			if state != "" || work || p.Title == "" {
-				v, err := o.Read(ctx, p.ID)
+				v, err := seen.listed(ctx, o, catalog, p.ID)
 				if err != nil {
-					if ctx.Err() != nil || state == "" {
+					if ctx.Err() != nil || state == "" || v != nil || errors.Is(err, errPageMoved) {
 						return err
 					}
 					unavailable = append(unavailable, p.ID)
 					continue
-				}
-				if v.Revision != p.Revision {
-					return colabstore.ErrConflict
 				}
 				meta, _ := v.Content["meta"].(object)
 				if state != "" {
@@ -750,6 +752,9 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 			out.Pages = append(out.Pages, row)
 		}
 		return c.print(out)
+	}
+	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		return reread(ctx, func() error { return read(o) })
 	})
 }
 

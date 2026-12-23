@@ -4629,6 +4629,14 @@ it on the revision read after it; it prints `childPage` and `title`. If that att
 command says which page exists and the `subpage attach` command that finishes it. It never searches
 for a page to adopt, so running it again makes another page.
 
+`show`, `subpage ls` and `ls` list the space and then read pages. They print only pages that still
+match that listing, so their output is the space at one moment, and a write to a page they do not
+read does not concern them ([#8753](https://github.com/tmt-ninja/tmt/issues/8753)). When a page
+they read changed in between (for `show` and `subpage ls`, or the membership did) they list again,
+at most three more times, and then fail with `COLAB_ERROR` and a message that says the page kept
+changing and that running the command again is safe. A frozen or unreadable page is not a change:
+it is refused at once with its own message.
+
 #### Browser work actions (#4051)
 
 The owner browser changes work through the sync socket's `work` frame (`operationId, action, body`),
