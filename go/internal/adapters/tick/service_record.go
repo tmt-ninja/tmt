@@ -110,7 +110,7 @@ func ChangeService(root home.Root, change func(*ServiceRecord) bool) (ServiceRec
 	return changeService(root, false, change)
 }
 
-// ReplaceService is ChangeService for an explicit start, which may also begin
+// ReplaceService is ChangeService for a person's start or stop, which may begin
 // again from a damaged record.
 func ReplaceService(root home.Root, change func(*ServiceRecord) bool) (ServiceRecord, error) {
 	return changeService(root, true, change)
