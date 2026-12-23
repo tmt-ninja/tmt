@@ -44,7 +44,7 @@ behind. A valid legacy latest is adopted on the first changed publication;
 named save continues to copy that legacy projection byte-for-byte. Recovery
 content equality excludes capture time, so no-change publication preserves
 recovery bytes and timestamps. The pure Core catalogue retains recent distinct
-generations plus the protected pre-shrink baseline, without hourly buckets.
+generations, the fullest of each recent hour and day, and the protected baseline.
 It owns the bound and shrink classification; IO callers do not duplicate them.
 Existing v1 history remains readable within the contract's admission bound and
 is trimmed on the next changed publication, preserving no-write reads and unchanged captures.
