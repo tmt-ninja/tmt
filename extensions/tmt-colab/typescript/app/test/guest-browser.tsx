@@ -28,6 +28,7 @@ export const BLOCKS = {
   bundle: id(8),
   link: id(9),
   question: id(10),
+  answered: id(13),
   image: id(11),
   last: id(12),
 };
@@ -65,6 +66,12 @@ const others = (): Record<string, BlockEntry> => ({
   [BLOCKS.question]: entry('question', 'Ship on Friday?', {
     kind: 'single',
     choices: ['Yes', 'No'],
+  }),
+  [BLOCKS.answered]: entry('question', 'Who writes the notes?', {
+    kind: 'single',
+    choices: ['Alex', 'Sam'],
+    state: 'answered',
+    answer: 'Sam',
   }),
 });
 const html = (): Record<string, BlockEntry> => ({

@@ -63,6 +63,8 @@ export const text = {
     noFiles: 'Files cannot be added on a page shared with you, so none was.',
     moveOnly: 'You can move this block, but not copy or delete it.',
     refused: 'Only the page’s owner can change that, so nothing changed.',
+    question: 'Only the page’s owner answers this.',
+    questionAnswered: 'Answered by the page’s owner',
     listClosed: 'Only the page’s owner sees this list.',
     opening: 'Opening shared page…',
     openingBody: 'Checking your access and loading the page.',

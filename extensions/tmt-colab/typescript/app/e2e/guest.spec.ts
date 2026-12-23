@@ -11,8 +11,8 @@ declare global {
   }
 }
 const at = (n: number) => `40000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-const [INTRO, TODO, HTML, CARD, VIEW, BUNDLE, LINK, QUESTION, LAST] = [
-  2, 3, 4, 5, 7, 8, 9, 10, 12,
+const [INTRO, TODO, HTML, CARD, VIEW, BUNDLE, LINK, QUESTION, LAST, ANSWERED] = [
+  2, 3, 4, 5, 7, 8, 9, 10, 12, 13,
 ].map(at) as [string, ...string[]];
 const LOOKS = [1440, 390].flatMap((width) =>
   (['light', 'dark'] as const).map((theme) => ({ width, theme })),
@@ -176,8 +176,14 @@ test.describe('guest page', () => {
       await page.keyboard.press('Escape');
     }
     await expect(block(page, QUESTION)).toContainText('Ship on Friday?');
-    await expect(block(page, QUESTION).getByRole('radio')).toHaveCount(0);
-    await expect(block(page, QUESTION).getByRole('textbox')).toHaveCount(0);
+    await expect(block(page, QUESTION)).toContainText('Only the page’s owner answers this.');
+    await expect(block(page, QUESTION).getByRole('listitem')).toHaveText(['Yes', 'No']);
+    await expect(block(page, ANSWERED)).toContainText('Answered by the page’s owner');
+    await expect(block(page, ANSWERED).locator('.guest-question-answer')).toHaveText('Sam');
+    for (const id of [QUESTION, ANSWERED])
+      await expect(
+        block(page, id).locator('input, textarea, [contenteditable="true"]'),
+      ).toHaveCount(0);
     await block(page, LAST).getByText('Numbers follow').click();
     await page.keyboard.press('End');
     await page.keyboard.press('Enter');
@@ -256,7 +262,7 @@ for (const look of LOOKS) {
     await reviewScreenshot(page, `share-remove-${name}.png`);
 
     await guest(page, 'comments&html', look);
-    await expect(block(page, LAST)).toBeVisible();
+    await expect(block(page, HTML).frameLocator('iframe').getByText('Sketch')).toBeVisible();
     expect(await fits(page)).toBe(true);
     await reviewScreenshot(page, `guest-page-${name}.png`);
     await page.getByRole('button', { name: 'Comments (1)' }).click();
@@ -264,6 +270,10 @@ for (const look of LOOKS) {
     await page.getByRole('button', { name: /a tenth of visitors/ }).click();
     await expect(page.getByText('I would write 10%.')).toBeVisible();
     await reviewScreenshot(page, `guest-thread-${name}.png`);
+    await guest(page, 'others', look);
+    await block(page, ANSWERED).scrollIntoViewIfNeeded();
+    expect(await fits(page)).toBe(true);
+    await reviewScreenshot(page, `guest-question-${name}.png`);
     await guest(page, '', look);
     await page.evaluate(() => window.guestPage.held(true));
     await expect(page.getByText('Reconnecting…')).toBeVisible();

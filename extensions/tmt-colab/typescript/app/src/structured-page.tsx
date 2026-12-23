@@ -2252,6 +2252,44 @@ function ReadOnlyQuestion({ block }: { block: BlockRecord }) {
   );
 }
 
+/** A question on a page shared with a guest (#8764): what the owner was asked, and the answer the
+ * block stores. Nothing here can be picked, because only the owner answers. */
+function GuestQuestion({ block }: { block: BlockRecord }) {
+  const question = blockQuestion(block);
+  const { state, answer } = block.props;
+  const answered = state === 'answered' && typeof answer === 'string';
+  const choices = blockAnswerChoices(question);
+  return (
+    <section className="tmt-block-question" role="group" aria-label={question.title}>
+      <div className="tmt-block-question-mark" aria-hidden="true">
+        {answered ? '✓' : '?'}
+      </div>
+      <div className="tmt-block-question-content">
+        <div className="tmt-block-question-eyebrow">
+          {answered ? strings.guest.questionAnswered : strings.guest.question}
+        </div>
+        <h3 className="tmt-block-question-heading">{question.title}</h3>
+        {question.description && (
+          <div className="tmt-block-question-description">
+            {renderedDescription(question.description)}
+          </div>
+        )}
+        {answered ? (
+          <p className="guest-question-answer">{answer}</p>
+        ) : (
+          choices.length > 0 && (
+            <ul className="guest-question-choices">
+              {choices.map((choice, index) => (
+                <li key={`${choice}-${index}`}>{choice}</li>
+              ))}
+            </ul>
+          )
+        )}
+      </div>
+    </section>
+  );
+}
+
 /** A callout's tone from its props: one the design system draws, else `working`. */
 const calloutTone = (tone: unknown): CalloutTone =>
   typeof tone === 'string' && Object.hasOwn(calloutLabels, tone)
@@ -2513,6 +2551,7 @@ function Content({
       );
     }
     case 'question':
+      if (rest.guest) return <GuestQuestion block={block} />;
       // A writer edits it in place; answers go through the page's answer path; without one (a
       // reader) it only shows.
       if (!rest.readonly && rest.onQuestionEdit && rest.authoring === block.id)

@@ -36,6 +36,14 @@
     margin-inline: 0;
   }
 }
+.guest-page .guest-question-choices,
+.guest-page .guest-question-answer {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.guest-page .guest-question-choices {
+  padding-inline-start: 20px;
+}
 .guest-composer {
   display: grid;
   justify-items: end;
