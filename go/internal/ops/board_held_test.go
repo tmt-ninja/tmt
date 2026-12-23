@@ -137,6 +137,13 @@ func TestEverythingKeptUnsentHoldsAReload(t *testing.T) {
 		},
 		"squad checklist": func(a *boardApp) { a.roomChecklist = &roomChecklist{draft: &roomDraft{title: "x"}} },
 		"agent question":  func(a *boardApp) { a.providerAnswer.draft = &formDraft{questions: []formAnswer{{choices: []int{0}}}} },
+		"label studio":    func(a *boardApp) { a.labelStudio = &labelStudio{} },
+		"form answer": func(a *boardApp) {
+			menu := &glanceMenu{id: "q", options: []glanceOption{{label: "Other", text: true}}}
+			a.setGlance(sceneMember, &memberGlance{phase: "menu", answerable: true, menu: menu})
+			a.glance.follow(sceneMember, menu, 0)
+			a.glance.text.Insert("x", 10)
+		},
 		"form":            func(a *boardApp) { a.form = &workspaceDraft{} },
 		"new agent":       func(a *boardApp) { a.newMember = &newMemberForm{} },
 		"set aside agent": func(a *boardApp) { a.keptMembers = []*newMemberForm{{}} },

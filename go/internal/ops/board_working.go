@@ -3,6 +3,7 @@ package ops
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,6 +43,9 @@ type workingView struct {
 	items     []workingItem
 	dropped   bool
 	tool      *workingTool
+	draft     string
+	// steps is how many tools this turn has started; newMS when the last came.
+	steps, newMS uint64
 }
 
 // workingUpdate is one identity's answer to a working.read call.
@@ -97,6 +101,10 @@ func parseWorkingRead(document any) map[string]workingUpdate {
 			}
 			update.view.items = append(update.view.items, workingItem{id: id, batch: batch, text: text, truncated: truncated})
 		}
+		if draft, ok := Str(row.Get("draft")); ok && len(draft) <= workingMaxText {
+			update.view.draft = draft
+		}
+		update.view.steps, _ = U64(row.Get("steps"))
 		switch tool := row.Get("tool").(type) {
 		case nil:
 		case *Object:
@@ -147,7 +155,11 @@ func (v *workingView) merge(update workingUpdate) bool {
 	if over := len(held) - workingMaxItems; over > 0 {
 		held, dropped = append([]workingItem(nil), held[over:]...), true
 	}
-	*v = workingView{available: true, token: update.view.token, items: held, dropped: dropped, tool: update.view.tool}
+	at := v.newMS
+	if v.available && !update.reset && (changed || update.view.steps > v.steps) {
+		at = nowMS()
+	}
+	*v = workingView{available: true, token: update.view.token, items: held, dropped: dropped, tool: update.view.tool, draft: update.view.draft, steps: update.view.steps, newMS: at}
 	return changed
 }
 
@@ -249,13 +261,19 @@ func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBo
 		}
 		notes = append(notes, item)
 	}
+	live := batch == nil && before == (workingBoundary{})
+	if live && s.draft != "" {
+		// Text the agent has written since its last step. It becomes an update
+		// or its answer; until then it is shown as what it is.
+		notes = append(notes, workingItem{id: "draft", text: s.draft})
+	}
 	if len(notes) == 0 {
 		return
 	}
 	p.separate()
 	start := 0
 	if !s.allUpdates {
-		start = max(0, len(notes)-2)
+		start = max(0, len(notes)-workingNotesShown)
 	}
 	anchor := "updates live"
 	title := "Updates"
@@ -277,10 +295,10 @@ func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBo
 	if len(notes) > 1 {
 		label += "  " + itoa(len(notes))
 	}
-	if len(notes) > 2 {
+	if len(notes) > workingNotesShown {
 		label = "▾ " + label + "   Fold"
 		if start > 0 {
-			label = "▸ " + title + "  ·  latest 2 of " + itoa(len(notes)) + "   Show all"
+			label = "▸ " + title + "  ·  latest " + itoa(workingNotesShown) + " of " + itoa(len(notes)) + "   Show all"
 		}
 		p.updateRows = append(p.updateRows, len(p.lines))
 	}
@@ -366,6 +384,12 @@ func workingElapsed(seconds uint64) string {
 }
 
 // workingReadEvery paces working.read; elapsed time is drawn locally.
+// workingNotesShown is how many of a turn's notes show without a fold.
+const workingNotesShown = 4
+
+// workingFlashMS is how long the status line stays lit after something new.
+const workingFlashMS = 450
+
 const workingReadEvery = time.Second
 
 // workingReads holds what working.read returned, in this board's memory.
@@ -446,6 +470,7 @@ func (a *boardApp) workingReadJob(now time.Time) (LaneJob, bool) {
 				}
 				changed := view.merge(update)
 				a.workingChanged(id, view, changed)
+				a.workingDraft(id, view)
 			}
 		}}
 	}}, true
@@ -476,6 +501,22 @@ func (a *boardApp) workingChanged(id string, view *workingView, items bool) {
 	}
 }
 
+// workingDraft shows the text being written only during a turn: when the
+// turn ends that text is the answer, which the transcript brings itself.
+func (a *boardApp) workingDraft(id string, view *workingView) {
+	draft := ""
+	if snapshot := a.snapshot(); snapshot != nil && view.available {
+		if member := snapshot.Roster.Members[id]; member != nil && member.Activity.Phase == PhaseWorking {
+			draft = view.draft
+		}
+	}
+	for key, session := range a.conversation.sessions {
+		if key.agent == id && session.draft != draft {
+			session.draft, session.stale = draft, true
+		}
+	}
+}
+
 // workingTool is the agent's running tool, for its Agents row.
 func (a *boardApp) workingToolOf(id string) *workingTool {
 	if view := a.working.views[id]; view != nil && view.available {
@@ -485,28 +526,102 @@ func (a *boardApp) workingToolOf(id string) *workingTool {
 }
 
 // workingStatus is the chat's bottom line for this agent, "" when it shows
-// nothing: the running tool, or the turn itself while the agent works
-// between tools. It keeps the board clock moving while shown.
+// nothing. It says what became of the person's last message, what the agent
+// does now, and how far the turn is. It keeps the board clock moving.
 func (a *boardApp) workingStatus(target OpsTarget, row *Object, session *convSession) string {
-	if session == nil || session.working == nil || !session.working.available {
-		return ""
+	id, _ := Str(row.Get("id"))
+	glance := a.glanceOf(id)
+	if glance != nil && glance.menu != nil {
+		return "" // the form card says what it waits for
 	}
 	var turn *uint64
-	if id, ok := Str(row.Get("id")); ok && a.snapshot() != nil {
-		if member := a.snapshot().Roster.Members[id]; member != nil && member.Activity.Phase == PhaseWorking {
+	if snapshot := a.snapshot(); snapshot != nil {
+		if member := snapshot.Roster.Members[id]; member != nil && member.Activity.Phase == PhaseWorking {
 			turn = member.Activity.SinceMS
 		}
 	}
-	tool := session.working.tool
-	if tool == nil && turn == nil {
+	now, working := nowMS(), &workingView{}
+	if session != nil && session.working != nil && session.working.available {
+		working = session.working
+	}
+	glyph := feedbackGlyph(now, a.motionAllowed(target))
+	seen := glance != nil && glance.status != "" && (glance.phase == "compacting" || working.tool == nil)
+	if !seen && working.tool == nil && turn == nil {
+		if waited, ok := session.unseenSend(now, a.snapshot(), id); ok {
+			a.clock.changesAt(now - now%1000 + 1000)
+			return glyph + " delivered · waiting for " + singleLine(a.conversationAgentName()) + " to start · " + workingElapsed(waited/1000)
+		}
 		return ""
 	}
-	now := nowMS()
-	motion := a.motionAllowed(target)
-	// Tool ages use the ordinary second clock. A pulse animates only
-	// the visible mark between reads, including while typing a draft.
 	a.clock.changesAt(now - now%1000 + 1000)
-	return workingStatusText(tool, turn, now, motion, 1<<15)
+	text := ""
+	if seen {
+		// The agent's own status line says more than a turn's age: what it
+		// does, for how long, and above all that it is compacting.
+		text = glance.phase + " · " + singleLine(glance.status)
+	} else {
+		_, text, _ = strings.Cut(workingStatusText(working.tool, turn, now, false, 1<<15), " ")
+	}
+	quiet, isQuiet := a.glance.quiet(id, now)
+	sent, own := session.newestSend()
+	switch {
+	case isQuiet:
+		glyph = cardGlyph{ascii: a.asciiGlyphs}.pick("◷", "~")
+		text = "quiet for " + strconv.FormatUint(quiet/60_000, 10) + "m · " + strings.TrimPrefix(text, "working · ")
+	case seen && glance.phase == "compacting" || !own || sent.state == feedbackAnswered:
+	case sent.state == feedbackWorking || turn != nil && *turn+1500 >= sent.atMS:
+		text = "on your message · " + strings.TrimPrefix(text, "working · ")
+	case sent.state == feedbackDelivered:
+		// It arrived inside an older turn, or the turn has no known start;
+		// nobody says when the agent reads it.
+		text = "has your message · " + strings.TrimPrefix(text, "working · ")
+	}
+	if working.steps > 0 {
+		text += ", step " + strconv.FormatUint(working.steps, 10)
+	}
+	return glyph + " " + text
+}
+
+type newestSend struct {
+	atMS  uint64
+	state feedbackState
+}
+
+// newestSend is the person's last message in this conversation and where it is.
+func (s *convSession) newestSend() (newestSend, bool) {
+	var newest newestSend
+	found := false
+	if s == nil {
+		return newest, false
+	}
+	for _, send := range s.sent {
+		if send.messageState != nil && (!found || send.atMS >= newest.atMS) {
+			newest, found = newestSend{send.atMS, send.messageState.state}, true
+		}
+	}
+	for _, entry := range s.outgoing {
+		if !found || entry.startedMS >= newest.atMS || slices.ContainsFunc(s.sent, func(send restoredSend) bool { return entry.requestIs(send.request) && send.atMS == newest.atMS }) {
+			newest, found = newestSend{entry.startedMS, entry.status().state}, true
+		}
+	}
+	return newest, found
+}
+
+// unseenLimitMS ends the wait: an agent that has not begun by then says so by
+// its own state.
+const unseenLimitMS = 10 * 60 * 1000
+
+// unseenSend is how long the delivered last message has waited for a turn.
+func (s *convSession) unseenSend(now uint64, snapshot *OpsWorkspaceSnapshot, id string) (uint64, bool) {
+	sent, ok := s.newestSend()
+	if !ok || sent.state != feedbackDelivered || sent.atMS > now || now-sent.atMS > unseenLimitMS || snapshot == nil {
+		return 0, false
+	}
+	member := snapshot.Roster.Members[id]
+	if member == nil || member.Activity.Phase != PhaseIdle || member.Activity.SinceMS == nil || *member.Activity.SinceMS >= sent.atMS {
+		return 0, false // a turn came after it, or nobody can tell
+	}
+	return now - sent.atMS, true
 }
 
 // workingStatusFor is workingStatus for a conversation target.
@@ -530,15 +645,32 @@ func (a *boardApp) paintWorkingStatus(buffer *tui.Buffer, r tui.Rect, text strin
 		return
 	}
 	session := a.conversation.sessions[keyOf(a.viewerID(), member)]
-	if session == nil || session.working == nil {
+	if session == nil {
 		return
 	}
+	working := session.working
+	if working == nil {
+		working = &workingView{}
+	}
 	role := clistyle.RoleWorking
-	if session.working.tool != nil {
+	if working.tool != nil {
 		role = clistyle.RoleAccent
 	}
+	if glance := a.glanceOf(member); glance != nil && glance.phase == "compacting" {
+		role = clistyle.RoleReview
+	}
+	_, isQuiet := a.glance.quiet(member, nowMS())
+	if isQuiet {
+		role = clistyle.RoleWaiting
+	}
 	ink := a.role(role).WithModifier(tui.ModifierBold)
-	wash := a.look.wash(role, 9)
+	strength := 9
+	if now := nowMS(); a.motionAllowed(target) && now-min(now, working.newMS) < workingFlashMS {
+		// A new step or note lights the line for a moment.
+		strength = 26
+		a.clock.changesAt(working.newMS + workingFlashMS)
+	}
+	wash := a.look.wash(role, strength)
 	buffer.SetStyle(r, wash)
 	_, body, _ := strings.Cut(text, " ")
 	// The stable base owns the slot. capturePulse paints the current phase
@@ -551,13 +683,16 @@ func (a *boardApp) paintWorkingStatus(buffer *tui.Buffer, r tui.Rect, text strin
 			mark = "*"
 		}
 	}
+	if isQuiet {
+		motion, mark = false, cardGlyph{ascii: a.asciiGlyphs}.pick("◷", "~")
+	}
 	x := r.X + 1
 	buffer.SetString(x, r.Y, mark, ink.Patch(wash))
 	if motion && !a.modalOpen() && a.menu == nil && !a.searching && a.kept.picker == nil && a.palette == nil {
 		a.pulse.spinner = workingPulse{at: tui.Position{X: x, Y: r.Y}, glyph: mark}
 	}
 	w := int(r.Width) - 4
-	if len(session.working.items) > 2 && session.rendered != nil && len(session.rendered.updateRows) > 0 {
+	if len(working.items) > workingNotesShown && session.rendered != nil && len(session.rendered.updateRows) > 0 {
 		hint := "All updates"
 		if session.allUpdates {
 			hint = "Fold updates"
@@ -599,7 +734,7 @@ func (a *boardApp) toggleUpdates(y *uint16) bool {
 		return false
 	}
 	session := c.sessions[*c.active]
-	if session == nil || session.working == nil || len(session.working.items) < 3 {
+	if session == nil || session.working == nil || len(session.working.items) <= workingNotesShown {
 		return false
 	}
 	r := session.rendered

@@ -59,8 +59,11 @@ answer appears in **Updates**. New inputs stay between the updates they
 follow and those that come later. Press `U` outside the composer to fold or
 expand longer groups. Typing in the composer keeps the letter literal.
 The chat's last line shows the running tool, a short label and the elapsed time, such as
-`⠋ Bash · go test ./internal/ops · 12s`. Between tools it shows `working` and the turn's
-time. An agent's Agents row may add the tool name. This needs usage consent for that
+`⠋ Bash · go test ./internal/ops · 12s, step 3`. Between tools it shows `working` and the turn's
+time. It begins with your last message: `delivered · waiting for NAME to start`, `has your
+message` while an earlier task runs, then `on your message`. `◷ quiet for 4m` means that
+the agent's screen has shown nothing new for that time; it can still be thinking, so press
+`v` to look. `compacting` shows while the agent shortens its context. An agent's Agents row may add the tool name. This needs usage consent for that
 provider (`tmt setup`). After Ops restarts, only recent notes return.
 
 A two-pane `rows`/`replies` workspace uses terminal cells without blank row padding.
@@ -98,8 +101,12 @@ With list focus, actions stay available, ↑/↓ change the target, and Home res
 the Common pool tree. Select a member to retrieve its draft, or enlarge the
 terminal to reveal more of the list.
 
-The Talk heading shows the member's Checklist button above the scope, provider, model, driver,
-state and clickable unread. The composer shows the recipient, open requests, key
+The header shows the member's scope, label, provider, model and driver, then the
+conversation's controls and the Checklist button. Ctrl+O leaves out messages between
+agents and names how many are hidden. `[` and `]`, or Alt+↑ and Alt+↓ while you
+write, step through your own messages. An open question of the agent docks above the
+composer: ↑↓ or a number chooses, Enter answers, ← returns to the list, and Esc asks
+before it cancels the question. The composer shows the recipient, open requests, key
 hints and known context, such as `ctx 57% · 147k / 258k`.
 Click Keep reply below the input to toggle it for the current message.
 When the member has saved replies, use unbound `B` outside the composer

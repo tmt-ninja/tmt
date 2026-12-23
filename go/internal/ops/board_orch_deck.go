@@ -95,6 +95,17 @@ func (a *boardApp) paintRules(buffer *tui.Buffer, snapshot *orchSnapshot, area t
 			note += " · n new rule"
 		}
 		a.deckEmpty(buffer, area, note)
+		for i, line := range []string{
+			"A rule changes how a group gets messages, for a time you set.",
+			"WHO    everyone, a squad, or single agents",
+			"WHEN   always, daily hours, weekdays, or once",
+			"DOES   send at once · gather into batches · urgent only · limit talks",
+			"Without a rule everyone keeps their own setting (SET BY: Base).",
+		} {
+			if area.Height > uint16(i)+3 {
+				a.deckText(buffer, deckLine(area, area.Y+uint16(i)+2), " "+line, clistyle.RoleMuted)
+			}
+		}
 		return
 	}
 	stride := 1
@@ -107,6 +118,9 @@ func (a *boardApp) paintRules(buffer *tui.Buffer, snapshot *orchSnapshot, area t
 	if area.Height >= 16 && area.Width >= 48 {
 		stride = 4
 	}
+	if area.Width >= 48 && int(area.Height) >= 6*min(len(rows), 3) && area.Height >= 6 {
+		stride = 6
+	}
 	room := int(area.Height) / stride
 	selected := -1
 	if s.section == sectionDeck {
@@ -118,7 +132,7 @@ func (a *boardApp) paintRules(buffer *tui.Buffer, snapshot *orchSnapshot, area t
 	at := snapshot.document.atMS
 	glyph := cardGlyph{ascii: a.asciiGlyphs}
 	for offset, row := range rows[start:min(len(rows), start+room)] {
-		rect := tui.NewRect(area.X, area.Y+uint16(offset*stride), area.Width, uint16(min(stride, 3)))
+		rect := tui.NewRect(area.X, area.Y+uint16(offset*stride), area.Width, uint16(map[bool]int{true: 5, false: min(stride, 3)}[stride == 6]))
 		chosen := selected == start+offset
 		if row.isEnded {
 			word := "Show"
@@ -153,11 +167,34 @@ func (a *boardApp) paintRules(buffer *tui.Buffer, snapshot *orchSnapshot, area t
 		if stride == 1 {
 			title = append(title, tui.StyledSpan("   "+singleLine(plan.who)+" · "+singleLine(plan.sets), text))
 		}
-		line(0, title...)
-		if stride >= 2 {
-			line(1, tui.StyledSpan(singleLine(plan.who)+"  ", a.role(clistyle.RoleAccent)), tui.StyledSpan(singleLine(plan.sets), text))
+		if stride == 6 {
+			tui.PaintLeft(buffer, tui.NewRect(rect.X+2, rect.Y, satSub16(rect.Width, 3), 1), tui.LineFromSpans(roleChip(strings.ToUpper(tag), ink, a.look),
+				tui.StyledSpan("  "+fitCaption(singleLine(plan.name), int(satSub16(rect.Width, 16))), text.WithModifier(tui.ModifierBold))))
+			label := muted.WithModifier(tui.ModifierBold)
+			line(1, tui.StyledSpan("WHO   ", label), tui.StyledSpan(singleLine(plan.who), a.role(clistyle.RoleAccent)))
+			line(2, tui.StyledSpan("WHEN  ", label), tui.StyledSpan(singleLine(plan.when), text))
+			settings := strings.Split(singleLine(plan.sets), " · ")
+			does := ruleMeaning(settings[0])
+			if len(settings) > 1 {
+				does += "  +" + orchPlural(len(settings)-1, "more setting")
+			}
+			line(3, tui.StyledSpan("DOES  ", label), tui.StyledSpan(does, text))
+			width := int(satSub16(rect.Width, 9))
+			var bar []tui.Span
+			bar = append(bar, tui.StyledSpan("TODAY ", label))
+			for _, seg := range dayStrip(snapshot, []string{plan.id}, width, glyph) {
+				bar = append(bar, tui.StyledSpan(seg.text, a.role(seg.role)))
+			}
+			line(4, bar...)
+		} else {
+			line(0, title...)
 		}
-		if stride >= 3 {
+		if stride == 6 {
+			// The card above says it all.
+		} else if stride >= 2 {
+			line(1, tui.StyledSpan(singleLine(plan.who)+"  ", a.role(clistyle.RoleAccent)), tui.StyledSpan(ruleMeanings(singleLine(plan.sets)), text))
+		}
+		if stride >= 3 && stride != 6 {
 			var bar []tui.Span
 			for _, seg := range dayStrip(snapshot, []string{plan.id}, int(rect.Width), glyph) {
 				bar = append(bar, tui.StyledSpan(seg.text, a.role(seg.role)))

@@ -243,16 +243,6 @@ func (a *boardApp) paintSquadBanner(w *paneWriter, area tui.Rect, squad *OpsSqua
 	band := tui.NewRect(area.X, w.y, area.Width, h)
 
 	x := area.X + 1
-	if tall {
-		agentPixels(squad.RoomID, func(i int, line string) {
-			style := accent
-			if i == 0 || i == 4 {
-				style = look.role(clistyle.RoleReview)
-			}
-			tui.PaintLeft(w.buffer, tui.NewRect(x+1, w.y+uint16(i), 10, 1), tui.StyledLine(line, style))
-		})
-		x += 14
-	}
 	span := int(area.Right() - x)
 	put := func(i uint16, line tui.Line) {
 		if i < h {
@@ -353,9 +343,6 @@ func (a *boardApp) paintSquadBanner(w *paneWriter, area tui.Rect, squad *OpsSqua
 	}
 	if h > 1 {
 		w.buffer.SetStyle(tui.NewRect(band.X, band.Y, band.Width, h-1), look.wash(clistyle.RoleAccent, 6))
-	}
-	if tall {
-		w.buffer.SetStyle(tui.NewRect(band.X, band.Bottom()-1, 15, 1), look.wash(clistyle.RoleAccent, 6))
 	}
 	w.y += h
 	if tall {

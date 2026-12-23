@@ -23,7 +23,7 @@ type boardHeld struct {
 func (a *boardApp) held() boardHeld {
 	return boardHeld{
 		terminal: a.isFramed() || a.typingSelectedTerminal(),
-		open: a.modalOpen() || a.input != nil || a.searching || a.labelDraft != nil ||
+		open: a.modalOpen() || a.input != nil || a.searching || a.glance.editing && a.glance.typed() ||
 			a.moving != nil || a.saved.moving != nil || a.kept.picker != nil,
 		unsent: a.unsent(),
 	}
@@ -48,6 +48,7 @@ func (a *boardApp) unsent() []string {
 	}
 	keep(a.roomChecklist != nil && a.roomChecklist.draft != nil, "a squad checklist item")
 	keep(a.providerAnswer.draft.answered(), "an answer to an agent's question")
+	keep(!a.glance.text.IsEmpty() && a.glance.typed(), "a typed answer to an agent's form")
 	keep(a.form != nil, "a squad or agent form")
 	keep(a.newMember != nil, "a new agent form")
 	for range a.keptMembers {

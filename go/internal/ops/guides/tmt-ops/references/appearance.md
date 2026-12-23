@@ -17,17 +17,21 @@ Use Ctrl+P to find an agent or page. For an agent linked to several squads,
 check the selected room before moving a link or removing the identity.
 The squad pane shows the lead, crew activity, Checklist and Timers. Select a
 Held count to inspect pending messages beside the roster.
-On a member, `l` opens board labels: `1`–`9` choose the first nine, `0` clears,
-and arrows or the mouse reach the rest and the editor. Labels are private board
-preferences, not member metadata or extension-supplied labels. Their chip appears
-beside the name and the selected member's identity line names the label.
+On a member, `l` opens the label studio: `1`–`9` choose the first nine, `0` clears,
+and arrows or the mouse reach the rest. `n` adds a label, `e` changes its name,
+symbol or color with a preview, `J` and `K` change the order, `d` deletes and `r`
+resets the labels after a question. Labels are private board preferences, not member
+metadata or extension-supplied labels. Their chip appears beside the name in the
+list and in the member's header.
 Activity first opens on `all`. Switching destinations remembers each selection for
 this board session; explicit named views and reload restores keep their selected UUID.
 Existing Core-owned policy controls stay in place. A squad's theme applies to Agents and Activity.
 Member conversation status, selected-squad usage and the Measure Digest table show `Est. ctx avoided`: Digest's estimate of context input tokens avoided by batching,
 not billed tokens, cost or turns saved. Digest supplies savings for 1d, 7d and 30d.
 Choose a [global range](activity.md#live-board) in Usage, Activity or settings.
-Shorter ranges still show observed tokens. Savings are unavailable at those ranges.
+Shorter live ranges still show observed tokens. The Activity summary labels
+its separate Digest period. Other savings tied to an unsupported live range
+are unavailable.
 The old `workspace.digest_window` key is ignored. `—` means unavailable; known zero
 is `0`. Partial sums show `(N of M)` included members.
 The Measure Digest table sums the agents it counts and follows with the estimate only
@@ -189,7 +193,7 @@ keeps the mark and words. `N+` is a lower bound from the 50-answer page, not an 
 count; zero observed unread never invents an unread state. Only answer body rows
 actually visible in the focused conversation are acknowledged in Core. Opening a
 conversation or jumping with `z` does not mark offscreen answers read. Open Unread with `u` or click
-`● N unread` in an Agents row's STATE or the member header.
+`● N unread` in an Agents row's STATE.
 Unread shows the agent, squad or pool (everyone with no selection). The list groups answers by agent, oldest first, with read and unread
 counts. List and detail sit side by side. ↑↓ choose, → moves ↑↓ and
 PgUp/PgDn into the detail and ← back to the list. Below 100
@@ -220,6 +224,13 @@ the header names the saved window and the twelve grey cells run oldest to newest
 The TOK column switches between tokens and cost. Its Range cycles through 5m,
 10m, 1h, 3h, 6h, 1d and 7d. A recent increase in observed tokens bolds the figure
 in every look. Workspace settings can turn motion off while keeping this cue.
+When the terminal shows a recognized permission menu, select the member
+and press Enter to focus it. Open the scope selector, choose the scope, then
+review the separate Allow and Reject actions. Confirm **Always allow** or
+**Allow** with `y` or the Confirm button. Esc backs out of confirmation.
+If the controls or full request cannot be shown, use `t` to review the
+terminal directly. A scope choice alone does not approve the request.
+
 `◆ form` marks waiting forms. For complete, Core-answerable forms, press `f`
 or click Answer form. Only users answer. Approve plan uses manual edits.
 Truncated, stale or terminal-only forms are read-only. Jump for terminal-only.

@@ -68,3 +68,15 @@ func TestTextBecomesPreambleOnlyBeforeATool(t *testing.T) {
 		t.Fatalf("items %+v", s.Items)
 	}
 }
+
+func TestStepsCountTheToolsOfOneTurn(t *testing.T) {
+	var state State
+	state.Apply(&Appended{Reset: true}, []Event{{Kind: TurnStart}, {Kind: ToolStart, ID: "a", Tool: Tool{Name: "Bash"}}, {Kind: ToolEnd, ID: "a"}, {Kind: ToolStart, ID: "b", Tool: Tool{Name: "Read"}}})
+	if state.Steps != 2 {
+		t.Fatalf("steps = %d", state.Steps)
+	}
+	state.Apply(&Appended{}, []Event{{Kind: TurnStart}})
+	if state.Steps != 0 {
+		t.Fatalf("a new turn starts again: %d", state.Steps)
+	}
+}

@@ -554,9 +554,13 @@ func (a *boardApp) toggleKeepReply() {
 			} else {
 				a.keptAdd(member, key)
 			}
-		} else {
-			a.say("Select one of your sent messages or an agent reply in Talk.")
+			return
 		}
+		a.keepLatest()
+		return
+	}
+	if a.input == nil || a.ownsKeepReplyKey() && a.input.text.IsEmpty() && !a.input.keepReply {
+		a.keepLatest()
 		return
 	}
 	switch {
@@ -567,6 +571,54 @@ func (a *boardApp) toggleKeepReply() {
 	default:
 		a.input.keepReply = !a.input.keepReply
 		a.rememberDraft()
+		if a.input.keepReply {
+			a.say("✓ The answer to this message will be kept.")
+		} else {
+			a.say("The answer to this message will not be kept.")
+		}
+	}
+}
+
+// keepLatest keeps the newest answer on screen, or gives it back, without
+// asking for a selection first. The answer lights up, so it is clear which.
+func (a *boardApp) keepLatest() {
+	member, ok := a.conversationMemberID()
+	active := a.conversation.active
+	switch {
+	case !ok || a.tab != TabAgents || a.conversation.screenMode || active == nil || active.agent != member:
+		a.say("Open an agent's chat to keep one of its answers.")
+		return
+	case a.kept.supported != nil && !a.keepMessageCapable():
+		a.say("Kept replies require a newer Core (keptReplies API unavailable).")
+		return
+	case a.kept.supported == nil:
+		a.say("Still reading this chat · try again in a moment.")
+		return
+	}
+	session := a.conversation.sessions[*active]
+	if session == nil || session.rendered == nil {
+		return
+	}
+	bottom := len(session.rendered.mapped.lines)
+	if area := a.conversation.responseArea; area != nil {
+		bottom = min(bottom, a.scrollOffset(PaneReplies)+int(area.Height))
+	}
+	var hit *keepableReply
+	for index := range session.rendered.keepable {
+		if reply := &session.rendered.keepable[index]; !reply.sent && (hit == nil || reply.start < bottom) {
+			hit = reply
+		}
+	}
+	if hit == nil {
+		a.say("No answer from " + a.conversationAgentName() + " to you here yet, so there is nothing to keep.")
+		return
+	}
+	session.keptAnchor = &keptAnchor{key: hit.key, untilMS: nowMS() + keptHighlightMS}
+	session.setFollow(false)
+	if a.kept.holds(hit.key) {
+		a.keptRemove(member, hit.key)
+	} else {
+		a.keptAdd(member, hit.key)
 	}
 }
 
@@ -1265,6 +1317,7 @@ func (r *renderedTranscript) keepPreview(reply keepableReply) string {
 
 func (a *boardApp) openKeepPicker() {
 	if !a.keepMessageCapable() {
+		a.say("Kept replies are not ready yet: the chat is still loading, or Core is older.")
 		return
 	}
 	member, ok := a.conversationMemberID()

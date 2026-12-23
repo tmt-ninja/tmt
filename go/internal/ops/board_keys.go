@@ -381,9 +381,6 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 		// Menus opened from Help or Settings take the keys until they close.
 		a.menuKey(key)
 		return true
-	case a.input != nil && a.labelDraft != nil && a.labelDraft.field != "":
-		a.labelFieldKey(key)
-		return true
 	case a.help != nil:
 		// The lowest overlay: dialogs opened from its rows take keys first.
 		a.helpEvent(tui.Event{Kind: tui.EventKey, Key: key})
@@ -422,6 +419,10 @@ func (a *boardApp) key(key tui.KeyEvent) {
 func (a *boardApp) routeKey(key tui.KeyEvent) {
 	if a.palette != nil {
 		a.paletteKey(key)
+		return
+	}
+	if a.labelStudio != nil {
+		a.labelKey(key)
 		return
 	}
 	a.kept.hover = nil
@@ -469,6 +470,12 @@ func (a *boardApp) routeKey(key tui.KeyEvent) {
 	}
 	if key.Modifiers == tui.KeyModControl && key.Code == tui.CharKey('p') && a.goToAvailable() {
 		a.openGoTo()
+		return
+	}
+	if a.usKey(key) {
+		return
+	}
+	if a.glanceKey(key) {
 		return
 	}
 	if a.flowKey(key) {
@@ -529,15 +536,20 @@ func (a *boardApp) routeKey(key tui.KeyEvent) {
 	a.workspaceKey(key)
 }
 
+// leaveReplies goes back from the chat to the list that it was opened from.
+func (a *boardApp) leaveReplies() {
+	a.focus = 0
+	if a.returnToActivity {
+		a.selectTab(TabActivity)
+	}
+}
+
 func (a *boardApp) workspaceKey(key tui.KeyEvent) {
 	if a.keptRepliesKey(key) {
 		return
 	}
 	if pane, ok := a.focusedPane(); ok && pane == PaneReplies && key.Code.Kind == tui.KeyEsc {
-		a.focus = 0
-		if a.returnToActivity {
-			a.selectTab(TabActivity)
-		}
+		a.leaveReplies()
 		return
 	}
 	if a.orchKey(key) {

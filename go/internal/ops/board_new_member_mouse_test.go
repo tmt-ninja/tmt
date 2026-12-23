@@ -210,13 +210,13 @@ func TestAgentsQuickControls(t *testing.T) {
 				}
 				a.workspace.Selected = &before
 				clickAt(a, label)
-				if a.menu != nil {
+				if a.labelStudio != nil {
 					t.Fatal("stale action changed the new selection")
 				}
 				draw()
 				clickAt(a, label)
-				if a.menu == nil || a.menu.entries[0].label != "In progress" {
-					t.Fatalf("status menu: %+v", a.menu)
+				if a.labelStudio == nil || a.labelStudio.target == nil || *a.labelStudio.target != before {
+					t.Fatalf("label studio: %+v", a.labelStudio)
 				}
 			}
 			for _, scene := range []string{"new-member-form", "edit-member-form", "close-member-confirm", "crud-rename-fields", "tmux-setup-return"} {
@@ -374,7 +374,7 @@ func TestAgentsProfileAndPeek(t *testing.T) {
 	a.workspaceSelect(4)
 	a.jobs = nil
 	pressKey(a, tui.KeyEnter, 0)
-	if len(a.jobs) > 0 || a.menu != nil {
+	if len(a.jobs) > 0 || a.labelStudio == nil || !a.labelStudio.failed {
 		t.Fatal("a stale label menu may not modify a different member")
 	}
 	a = sceneCase(t, "sent-replied", boardLooks()[0].look)

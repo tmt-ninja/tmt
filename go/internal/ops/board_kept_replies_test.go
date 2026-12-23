@@ -183,13 +183,13 @@ func TestKeepPickerShowsLegacyCaptureAndPreservesScrollHint(t *testing.T) {
 				return buf
 			}
 			frame := draw()
-			for _, text := range []string{timelineA, "Answer 0:", "Esc close", "26 more ↑ · PgUp"} {
+			for _, text := range []string{timelineA, "Answer 0:", "Esc close", "25 more ↑ · PgUp"} {
 				if !bufferContains(frame, text) {
 					t.Fatalf("picker obscures %q", text)
 				}
 			}
 			pressKey(app, tui.KeyEsc, 0)
-			if app.kept.picker != nil || !bufferContains(draw(), "26 more ↑ · PgUp") {
+			if app.kept.picker != nil || !bufferContains(draw(), "25 more ↑ · PgUp") {
 				t.Fatal("closing picker lost scroll position")
 			}
 		})

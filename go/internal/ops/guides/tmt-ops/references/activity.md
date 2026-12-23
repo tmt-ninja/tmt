@@ -44,6 +44,12 @@ views directly when available. Unbound `v` opens the view menu. Both use the sam
 board session. Small terminals fall back to the line chart or route list.
 
 - **Lines** shows senders on the left and receivers on the right.
+  On graphs with room for two rows per route and at least 72 columns,
+  a branch above each receiver shows messages waiting in Digest. Each
+  diamond is one message. An ellipsis means the queue continues beyond
+  the visible diamonds. The count covers the entire queue. Click a branch
+  to inspect it. Unbound `h` includes receivers outside the current graph.
+  With motion on, waiting diamonds pulse in place while deliveries travel.
 - **3D Globe** projects agents onto a transparent sphere. Match the
   letters to the names at the sides. Comets follow directed routes. A
   solid dot marks a fresh delivery. Hollow diamonds and fainter trails
@@ -194,6 +200,12 @@ when you hide a panel. Click a page name to go there directly.
 - `S` **Savings** compares deliveries, estimated avoided input and waiting
   time over 1d, 7d or 30d. Use **Usage** to inspect the token chart for
   the shared live range. Space switches between Savings and Usage.
+
+Activity compares interruptions with and without Digest for the labeled
+report period. The list-price estimate uses only priced members. A partial
+amount excludes unpriced tokens. If those members account for all the
+estimated savings, the amount reads **Unavailable** and the summary shows
+the unpriced token count. A decrease in wakes alone gives no dollar amount.
 
 On a supported route or in Savings, `t` compares batching intervals. The
 estimate covers the recipient's incoming traffic across all senders. Trying

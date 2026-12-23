@@ -2,6 +2,7 @@ package ops
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,8 +89,8 @@ func TestTheLabelMenuAssignsAndClearsTheSelectedAgentsLabel(t *testing.T) {
 	selected := memberTarget(ptr(sceneRoom), sceneMember)
 	app.workspace.Selected = &selected
 	app.workspaceAction("MemberLabel")
-	if app.menu == nil {
-		t.Fatalf("no menu: %+v", app.notice)
+	if app.labelStudio == nil {
+		t.Fatalf("no studio: %+v", app.notice)
 	}
 	app.key(plainKey(tui.CharKey('1')))
 	if progress := runJobs(t, app, core); len(progress) != 1 || progress[0] != "Saving label…" {
@@ -107,41 +108,94 @@ func TestTheLabelMenuAssignsAndClearsTheSelectedAgentsLabel(t *testing.T) {
 	}
 }
 
-func TestTheLabelEditorRecolorsMovesAndDeletesADefinition(t *testing.T) {
+func TestTheLabelStudioAddsRecolorsMovesDeletesAndResets(t *testing.T) {
 	app := sceneBoard(t, boardLooks()[0].look)
 	core := keysTMT(t, app)
-	app.openLabelEditor()
-	app.menuChoose(boardMenuEntry{id: "label-new"})
-	app.menuChoose(boardMenuEntry{id: "label-save"})
-	if app.notice == nil || app.notice.text != "Label names must be nonblank text." {
-		t.Fatalf("a nameless label: %+v", app.notice)
+	selected := memberTarget(ptr(sceneRoom), sceneMember)
+	app.workspace.Selected = &selected
+	config := func() string {
+		runJobs(t, app, core)
+		raw, _ := os.ReadFile(app.snapshot().ConfigPath)
+		return string(raw)
 	}
-	app.labelDraft = nil
-	app.menuChoose(boardMenuEntry{id: "label-definition:review"})
-	app.menuChoose(boardMenuEntry{id: "label-field:color"})
-	app.menuChoose(boardMenuEntry{id: "label-color:blocked"})
-	app.menuChoose(boardMenuEntry{id: "label-move:0"})
-	if app.notice == nil || app.notice.text != "Save the label before changing its order." {
-		t.Fatalf("an unsaved move: %+v", app.notice)
+	char := func(c rune) { app.key(plainKey(tui.CharKey(c))) }
+	app.workspaceAction("MemberLabel")
+	char('n')
+	pressKey(app, tui.KeyEnter, 0)
+	if s := app.labelStudio; !s.failed || s.field != labelName || len(app.jobs) != 0 {
+		t.Fatalf("a nameless label: %+v", s)
 	}
-	app.menuChoose(boardMenuEntry{id: "label-save"})
-	if progress := runJobs(t, app, core); len(progress) != 1 || progress[0] != "Saving labels…" || app.labelDraft != nil {
-		t.Fatalf("jobs %q notice %+v", progress, app.notice)
+	for _, c := range "QA" {
+		char(c)
 	}
-	raw, _ := os.ReadFile(app.snapshot().ConfigPath)
-	if !strings.Contains(string(raw), `{ id = "review", glyph = "◇", color = "blocked", name = "In review" }`) || app.notice.text != "Labels saved." {
-		t.Fatalf("ops.toml = %s notice %+v", raw, app.notice)
+	pressKey(app, tui.KeyDown, 0)
+	app.paste("🚀")
+	pressKey(app, tui.KeyEnter, 0)
+	if raw := config(); !strings.Contains(raw, `glyph = "🚀"`) || !strings.Contains(raw, `name = "QA"`) {
+		t.Fatalf("added ops.toml = %s", raw)
 	}
-	app.menuChoose(boardMenuEntry{id: "label-definition:review"})
-	app.menuChoose(boardMenuEntry{id: "label-delete"})
-	if app.confirm == nil {
+	labels := app.labelDefinitions()
+	if at := app.labelStudio.at; labels[at].Name != "QA" {
+		t.Fatalf("the new label is not selected: %d of %+v", at, labels)
+	}
+	// Joined emoji do not fit a list cell.
+	char('e')
+	pressKey(app, tui.KeyDown, 0)
+	app.paste("👩‍💻")
+	if s := app.labelStudio; !s.failed || s.draft.Glyph != "🚀" {
+		t.Fatalf("joined emoji: %+v", s.draft)
+	}
+	pressKey(app, tui.KeyDown, 0)
+	before := app.labelStudio.draft.Color
+	pressKey(app, tui.KeyRight, 0)
+	after := app.labelStudio.draft.Color
+	pressKey(app, tui.KeyEnter, 0)
+	if raw := config(); after == before || !strings.Contains(raw, `color = "`+after+`", name = "QA"`) {
+		t.Fatalf("recolored %s to %s: %s", before, after, raw)
+	}
+	app.key(tui.NewKeyEvent(tui.KeyCode{Kind: tui.KeyUp}, tui.KeyModShift))
+	config()
+	if labels = app.labelDefinitions(); labels[len(labels)-2].Name != "QA" || labels[app.labelStudio.at].Name != "QA" {
+		t.Fatalf("moved: %+v", labels)
+	}
+	// Put it on the agent, then delete it: the agent has no label after.
+	pressKey(app, tui.KeyEnter, 0)
+	if raw := config(); app.labelStudio != nil || !strings.Contains(raw, sceneMember+` = "label-1"`) {
+		t.Fatalf("assigned: %s", raw)
+	}
+	app.workspaceAction("MemberLabel")
+	char('d')
+	if app.labelStudio.ask != labelAskDelete || len(app.jobs) != 0 {
 		t.Fatal("deleting asks first")
 	}
-	app.confirm.choose(app)
-	app.confirm = nil
-	runJobs(t, app, core)
-	if raw, _ := os.ReadFile(app.snapshot().ConfigPath); strings.Contains(string(raw), `id = "review"`) {
-		t.Fatalf("deleted ops.toml = %s notice %+v", raw, app.notice)
+	char('y')
+	if raw := config(); strings.Contains(raw, "QA") || strings.Contains(raw, sceneMember+" =") {
+		t.Fatalf("deleted: %s", raw)
+	}
+	char('d')
+	char('y')
+	config()
+	char('1')
+	config()
+	app.workspaceAction("MemberLabel")
+	char('R')
+	pressKey(app, tui.KeyEsc, 0)
+	if app.labelStudio.ask != labelAskNothing || len(app.jobs) != 0 {
+		t.Fatal("Esc keeps the labels")
+	}
+	char('R')
+	char('y')
+	config()
+	if !slices.Equal(app.labelDefinitions(), defaultLabels().Definitions) {
+		t.Fatalf("reset: %+v", app.labelDefinitions())
+	}
+	char('1')
+	config()
+	app.workspaceAction("MemberLabel")
+	char('R')
+	char('a')
+	if raw := config(); strings.Contains(raw, sceneMember+" =") || len(app.labelDefinitions()) != 6 {
+		t.Fatalf("cleared: %s", raw)
 	}
 }
 
@@ -163,37 +217,6 @@ func TestMovingIntoASquadTheAgentIsInReviewsThenOnlyLeavesTheSource(t *testing.T
 	app.finishedMembershipMove(Outcome{Document: Obj(), Complete: true}, nil)
 	if app.notice == nil || app.notice.text != "worker left product; it stays in infra." || app.workspace.Selected.Room != "77777777-7777-4777-8777-777777777777" {
 		t.Fatalf("notice %+v selected %+v", app.notice, app.workspace.Selected)
-	}
-}
-
-func TestLabelFieldsOwnTypingAndRetainInvalidDrafts(t *testing.T) {
-	app := sceneBoard(t, boardLooks()[0].look)
-	core := keysTMT(t, app)
-	app.newLabelDefinition()
-	typeText(app, "n")
-	pressKey(app, tui.KeyEnter, 0)
-	if app.input == nil || app.notice == nil || app.notice.text != invalidLabelName {
-		t.Fatal("blank name accepted")
-	}
-	typeText(app, "a1q")
-	pressKey(app, tui.KeyEsc, 0)
-	typeText(app, "n")
-	app.paste(" review")
-	pressKey(app, tui.KeyEnter, 0)
-	typeText(app, "gX")
-	pressKey(app, tui.KeyEnter, 0)
-	if app.input == nil || app.notice == nil || app.notice.text != invalidGlyph {
-		t.Fatal("invalid glyph accepted")
-	}
-	pressKey(app, tui.KeyBackspace, 0)
-	pressKey(app, tui.KeyBackspace, 0)
-	typeText(app, "⭐")
-	pressKey(app, tui.KeyEnter, 0)
-	typeText(app, "s")
-	runJobs(t, app, core)
-	raw, _ := os.ReadFile(app.snapshot().ConfigPath)
-	if app.quit || !strings.Contains(string(raw), `glyph = "⭐", color = "muted", name = "a1q review"`) {
-		t.Fatalf("saved %s notice %+v", raw, app.notice)
 	}
 }
 

@@ -105,7 +105,7 @@ func (f providerForm) summary() string {
 		if f.tool == nil {
 			return "Permission"
 		}
-		return f.tool.summary
+		return f.tool.name + " · " + strings.SplitN(toolRequest(f.tool.summary), "\n", 2)[0]
 	}
 	if f.plan == nil {
 		return "Plan approval"

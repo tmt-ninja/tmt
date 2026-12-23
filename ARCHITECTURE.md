@@ -147,12 +147,12 @@ Core owns identity handoff, verified stop/remove, rooms and orchestration. Jobs 
 delivery, locks and deadlines. Ops owns extension data and disposable caches, excluding
 Core storage and user configuration. New public APIs need Core review.
 
-`go/cmd/tmt-ops` runs the board and commands in `go/internal/ops`. Its `run` package owns
-terminal and process I/O. Workers handle acquisition and effects. Board paint and input do no I/O.
-The Go board uses `go/internal/tuicomponents` for role-based cell grids and
-`go/internal/tui` for markup, layout, input and painting. Applications own data,
-effects and terminal lifecycle. Colab renders TerminalFrame in the verified TypeScript
-UI chunk. Its frozen Rust fixture pins the registry, grid and error bytes.
+`go/cmd/tmt-ops` runs the board and commands in `go/internal/ops`. Its `run` package owns terminal and process I/O.
+Workers handle acquisition and effects. Board paint and input do no I/O.
+For [live terminal menus](contracts/extension-api.md#live-terminal-menus), Ops owns user confirmation. Core checks the binding and sends the chosen keys.
+The board uses `go/internal/tuicomponents` for role-based cell grids and `go/internal/tui` for markup, layout, input and painting.
+Applications own data, effects and terminal lifecycle. Colab renders TerminalFrame in the verified TypeScript UI chunk.
+Its frozen Rust fixture pins the registry, grid and error bytes.
 
 The [Ops skill](.agents/skills/tmt-ops-dev/SKILL.md) owns workspace, discovery,
 checklist and worker mechanics; [tmt-tui](.agents/skills/tmt-tui/SKILL.md) owns the

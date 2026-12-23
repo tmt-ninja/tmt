@@ -17,11 +17,18 @@ func (f *liveFlow) memberAt(at tui.Position) (flowMemberHit, bool) {
 }
 
 func (a *boardApp) flowMember(b *tui.Buffer, r tui.Rect, id string) {
+	a.flowEndpoint(b, r, id, true)
+}
+
+func (a *boardApp) flowEndpoint(b *tui.Buffer, r tui.Rect, id string, mark bool) {
 	f := &a.flow
 	if r.IsEmpty() || a.snapshot() == nil || a.snapshot().Roster.Members[id] == nil {
 		return
 	}
 	f.members = append(f.members, flowMemberHit{r, id, a.flowName(id)})
+	if mark {
+		a.paintFlowHeldMark(b, r, id)
+	}
 	if f.heat.hovered.from == id || f.heat.hovered.to == id || r == a.pointerCue {
 		b.SetStyle(r, tui.NewStyle().WithModifier(tui.ModifierBold|tui.ModifierUnderlined))
 	}

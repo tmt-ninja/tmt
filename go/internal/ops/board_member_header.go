@@ -8,33 +8,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
-// The conversation stays visible when opening the member checklist.
-func (a *boardApp) paintConversationHeading(buffer *tui.Buffer, area tui.Rect, target OpsTarget) {
-	var note tui.Line
-	if target.HasRoom {
-		label := "Checklist"
-		if summary, ok := a.notes.summary(checklistKey{target.Room, target.Identity}); ok {
-			label = checklistChip(&summary)
-		}
-		if key := a.uiKey("MemberNotes", "ctrl-l"); key != "" {
-			label = key + "  " + label
-		}
-		note = tui.LineFromSpans(tui.StyledSpan(" "+label+" ", a.look.keycap(false)))
-		if hit := sectionNoteArea("Talk", note.Width(), area); hit != nil && a.selectionVisible() {
-			a.workspaceActions = append(a.workspaceActions, workspaceActionHit{area: *hit, owner: target, kind: hitMemberNotes})
-			if !a.modalOpen() && a.composerHover == *hit {
-				note.Spans[0].Style = a.look.keycap(true).WithModifier(tui.ModifierUnderlined)
-			}
-		}
-	}
-	paintSectionRule(buffer, area, "Talk", note, a.focused() == PaneReplies, a.look)
-	if !a.conversation.screenMode && int(area.Width) >= sectionNeeded("Talk", note.Width())+3 {
-		if glyph := a.conversationSpinner(target); glyph != nil {
-			tui.PaintLeft(buffer, tui.NewRect(area.X+8, area.Y, 1, 1), neutralLine(*glyph, a.look))
-		}
-	}
-}
-
 // providerLabel is Provider::from_driver(..).label(), else the raw ID.
 func providerLabel(driver string) string {
 	plain := driver != "" && len(driver) <= 24
@@ -53,50 +26,27 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 	}
 	look := a.look
 	y := area.Y
-	tab := tui.NewRect(area.X, y, area.Width, min(area.Height, 1))
-	a.paintConversationHeading(buffer, tab, target)
-	y += tab.Height
-	if y >= area.Bottom() {
-		return y
-	}
 	area = tui.NewRect(area.X, y, area.Width, 1)
 	muted := look.role(clistyle.RoleMuted)
-	status := tui.Line{Spans: []tui.Span{tui.RawSpan(stateGlyph(nil, a.glyphs()) + " unknown")}, Style: muted}
-	if row := a.snapshot().Roster.memberTargetRow(target); row != nil && row.Activity != nil {
-		label := agentSummary(row.State, row.Activity.Waiting, row.Activity.label(a.activityStale(), a.nowMS))
-		mark := stateMark(&label.state, look, a.glyphs())
-		if label.state == "working" {
-			mark = tui.StyledSpan(stateGlyph(&label.state, a.glyphs()), look.role(clistyle.RoleWorking))
-		}
-		status = tui.LineFromSpans(mark, tui.StyledSpan(" "+label.state, muted))
-	}
-	// No unread answer has no mark (#7256).
-	unread := tui.Line{Spans: []tui.Span{tui.RawSpan("0 unread")}, Style: muted}
-	if line := unreadLine(a.unreadTarget(target), look, a.glyphs()); line != nil {
-		unread = *line
-	}
-	var badge string
-	if a.kept.owns(target.Identity) && len(a.kept.items) > 0 && !a.conversation.screenMode && a.rightTab == RightTalk {
-		badge = clistyle.MarkKeepReply.Glyph(a.glyphs()) + " " + itoa(len(a.kept.items)) + " kept"
-		status.Spans = append(status.Spans, tui.StyledSpan(" · ", look.role(clistyle.RoleDim)),
-			tui.StyledSpan(badge, look.role(clistyle.RoleWaiting).WithModifier(tui.ModifierBold)))
-	}
+	controls := a.memberControls(target)
 	name = singleLine(name)
 	scopeName := "COMMON POOL"
 	if squad != nil {
 		scopeName = strings.ToUpper(singleLine(squad.Name))
 	}
-	scopeText := scopeName
+	// The person's own label, drawn as on the list.
+	tag := tui.RawSpan("")
 	labels := a.snapshot().Preferences.Labels
 	if assigned, ok := labels.Members[target.Identity]; ok {
 		for _, label := range labels.Definitions {
 			if label.ID == assigned {
-				scopeText += " · " + singleLine(label.Name)
+				role, _ := lookRole(label.Color)
+				tag = roleChip(label.Glyph+" "+singleLine(label.Name), role, look)
 				break
 			}
 		}
 	}
-	scope := tui.StyledSpan("  "+scopeText, muted)
+	scope := tui.StyledSpan("  "+scopeName, muted)
 	// The held inventory observation wins over the row's copy.
 	observed, isObserved := a.references.agents[target.Identity]
 	runtime, hasRuntime := Str(row.Get("runningDriver"))
@@ -139,56 +89,61 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 		}
 		driver = tui.StyledSpan(" · "+singleLine(label), look.role(clistyle.RoleWaiting))
 	}
-	const namePad, chipGap, sideGap, unreadGap = 1, 2, 2, 2
+	const namePad, chipGap, sideGap = 1, 2, 2
 	width := int(area.Width)
-	left := namePad + clistyle.DisplayWidth(name) + scope.Width() + chipGap + chip.Width() + model.Width() + driver.Width()
-	right := status.Width() + unreadGap + unread.Width()
-	if left+sideGap+right > width {
-		last := &unread.Spans[len(unread.Spans)-1]
-		last.Content = strings.TrimSuffix(last.Content, " unread")
-		right = status.Width() + unreadGap + unread.Width()
+	tagWidth := func() int {
+		if tag.Content == "" {
+			return 0
+		}
+		return chipGap + tag.Width()
 	}
-	for _, optional := range []*tui.Span{&driver, &model, &scope} {
-		if left+sideGap+right > width {
+	left := namePad + clistyle.DisplayWidth(name) + scope.Width() + tagWidth() + chipGap + chip.Width() + model.Width() + driver.Width()
+	for _, optional := range []*tui.Span{&driver, &scope} {
+		if left+sideGap+controls.width() > width {
 			left -= optional.Width()
 			*optional = tui.RawSpan("")
 		}
 	}
-	minIdentity := namePad + 1 + chipGap + chip.Width()
-	if minIdentity+sideGap+right > width {
-		unread = tui.Line{}
-		right = status.Width()
+	for left+sideGap+controls.width() > width && controls.shorten() {
 	}
-	if minIdentity+sideGap+right > width {
-		status.Spans = status.Spans[:1]
-		right = status.Width()
+	if left+sideGap+controls.width() > width {
+		left -= model.Width()
+		model = tui.RawSpan("")
 	}
-	right = min(right, width)
-	leftWidth := max(width-(right+sideGap), 0)
+	if left+sideGap+controls.width() > width {
+		left -= tagWidth()
+		tag = tui.RawSpan("")
+	}
+	right := min(controls.width(), max(0, width-namePad-1-chipGap-chip.Width()-sideGap))
+	leftWidth := width
+	if right > 0 {
+		leftWidth = max(width-(right+sideGap), 0)
+	}
 	chipWidth := min(chip.Width(), max(leftWidth-(namePad+1+chipGap), 0))
-	nameWidth := max(leftWidth-(namePad+scope.Width()+chipGap+chipWidth+model.Width()+driver.Width()), 0)
+	nameWidth := max(leftWidth-(namePad+scope.Width()+tagWidth()+chipGap+chipWidth+model.Width()+driver.Width()), 0)
 	name = strings.TrimRight(fit(name, nameWidth), " ")
 	chip = tui.StyledSpan(fit(chip.Content, chipWidth), chipStyle)
 	separator := ""
 	if label, ok := strings.CutPrefix(driver.Content, " · "); ok {
 		driver.Content, separator = label, " · "
 	}
-	tui.PaintLeft(buffer, tui.NewRect(area.X, y, uint16(leftWidth), 1), tui.LineFromSpans(
-		tui.StyledSpan(" "+name, look.role(clistyle.RoleText).WithModifier(tui.ModifierBold)),
-		scope, tui.RawSpan("  "), chip, model,
+	lead := tui.RawSpan(" ")
+	if a.focused() == PaneReplies {
+		lead = tui.StyledSpan(cardGlyph{ascii: a.asciiGlyphs}.pick("▌", "|"), look.role(clistyle.RoleAccent))
+	}
+	if glyph := a.conversationSpinner(target); glyph != nil && !a.conversation.screenMode {
+		lead = neutralLine(*glyph, look).Spans[0]
+	}
+	tui.PaintLeft(buffer, tui.NewRect(area.X, y, uint16(leftWidth), 1), tui.LineFromSpans(lead,
+		tui.StyledSpan(name, look.role(clistyle.RoleText).WithModifier(tui.ModifierBold)),
+		scope, tui.RawSpan(strings.Repeat(" ", max(0, tagWidth()-tag.Width()))), tag, tui.RawSpan("  "), chip, model,
 		tui.StyledSpan(separator, look.role(clistyle.RoleDim)), driver))
-	if badge != "" && len(status.Spans) > 1 && status.Spans[len(status.Spans)-1].Content == badge && status.Width() <= right {
-		bw := uint16(clistyle.DisplayWidth(badge))
-		a.kept.badge = ptr(tui.NewRect(area.Right()-uint16(right-status.Width())-bw, y, bw, 1))
+	if right > 0 {
+		a.paintMemberControls(buffer, tui.NewRect(area.Right()-uint16(right), y, uint16(right), 1), controls, target)
 	}
-	if unread.Width() > 0 {
-		status.Spans = append(status.Spans, tui.RawSpan("  "))
-		status.Spans = append(status.Spans, unread.Spans...)
-	}
-	tui.PaintLeft(buffer, tui.NewRect(area.Right()-uint16(right), y, uint16(right), 1), status)
 	if hasHost && a.selectionVisible() {
 		if action := a.bindings()[hostActionKey]; action != nil && !action.Retired {
-			x := namePad + clistyle.DisplayWidth(name) + scope.Width() + chipGap
+			x := namePad + clistyle.DisplayWidth(name) + scope.Width() + tagWidth() + chipGap
 			width := chip.Width() + model.Width()
 			for _, rect := range []tui.Rect{
 				tui.NewRect(area.X+uint16(x), y, uint16(width), 1),
@@ -199,9 +154,6 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 				}
 			}
 		}
-	}
-	if width := min(unread.Width(), right); width > 0 && a.unreadTarget(target).total > 0 {
-		a.pushUnreadRowHit(tui.NewRect(area.Right()-uint16(width), y, uint16(width), 1), target)
 	}
 	return y + 1
 }

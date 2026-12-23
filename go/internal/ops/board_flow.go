@@ -31,6 +31,7 @@ type liveFlow struct {
 	page, pages                    int
 	heat                           flowHeat
 	echo                           *flowEchoFeed
+	held                           []flowHeld
 }
 
 const flowBucketMS = 30 * 60 * 1000
@@ -244,10 +245,16 @@ func (a *boardApp) flowKey(k tui.KeyEvent) bool {
 	if !a.flow.open {
 		return false
 	}
+	if a.digest.held != nil {
+		a.heldKey(k)
+		return true
+	}
 	if k.Modifiers.Intersects(tui.KeyModControl | tui.KeyModAlt) {
 		return true
 	}
 	switch {
+	case k.Code == tui.CharKey('h'):
+		a.openFlowHeld()
 	case a.flow.view == flowGlobe && k.Code == tui.CharKey('c'):
 		a.toggleFlowText()
 	case a.flowSwitchKey(k):

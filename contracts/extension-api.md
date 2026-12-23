@@ -165,6 +165,8 @@ remain independent of storage access.
 | `responses.recent`                                                 | `identityId` (canonical UUID), optional `limit` (1–50, default 10), optional `before` (cursor)                                                                                | `identityId`, `items`, `coverage`, `capture?`, `nextBefore?`: locally retained provider-final pane output (see below)                                                                                                                                                                  |
 | `responses.timeline`                                               | `identityId`, optional `limit` (1–50, default 50), optional opaque `before`                                                                                                   | Ordered captured inputs and replies, canonical final bodies, coverage and painted-answer acknowledgement keys (see below)                                                                                                                                                              |
 | `pane.screen`                                                      | `identityId` (canonical UUID)                                                                                                                                                 | `identityId`, `host`, `format`, `text`: the identity's current visible pane screen, read-only (see below)                                                                                                                                                                              |
+| `pane.glance`                                                      | `identityId`                                                                                                                                                                  | Bounded terminal status or menu for the selected member (see [Live terminal menus](#live-terminal-menus))                                                                                                                                                                              |
+| `pane.choose`                                                      | `identityId`, `state`, either `option` and optional `text` or `cancel: true`                                                                                                  | Submit one explicit terminal action and return the next observed menu                                                                                                                                                                                                                  |
 | `terminal.stream`                                                  | `identityId` (canonical UUID)                                                                                                                                                 | `identityId`, `host`, `socket`, `pane`, `paused`: where a built-in-host member's terminal stream is (see [below](#terminal-stream))                                                                                                                                                    |
 | `terminal.resume`                                                  | `identityId` (canonical UUID)                                                                                                                                                 | `identityId`, `resumed`: continues a built-in-host member stopped by job control (see [below](#resume-a-paused-member))                                                                                                                                                                |
 | `terminal.relaunch`                                                | `identityId` (canonical UUID), `kind`: `resume`, `new` or `shell`                                                                                                             | `identityId`, `relaunched`: starts a program on the kept terminal of a built-in-host member whose program ended, or a new terminal when its supervisor is gone (see [below](#relaunch-on-a-kept-terminal))                                                                             |
@@ -525,9 +527,42 @@ storage, logs, notices or Digest. Closing the session discards it, and the chang
   redirections and credential-flag values. For a file it is the base name, for a URL the host, and
   for MCP `server.tool`. There is none for other tools, and none when anything looks like a token.
   The label is at most 48 bytes.
+- `steps`, omitted at zero, counts the tools that the turn's main agent started, as far as the
+  reader saw the turn.
 - One call reads at most 256 KiB per transcript and 1 MiB in all, within 250 ms. A first read, or a
   replaced or shrunk transcript, looks back at most 256 KiB, so after a new session only preamble
   in that window returns.
+
+## Live terminal menus
+
+`pane.glance` reads the visible screen of a bound identity by canonical UUID.
+It returns `identityId`, `answerable`, `phase` (empty, `working`, `compacting`
+or `menu`), optional `status`, optional `mark` and optional `menu`. While an agent works,
+`mark` is an opaque value that changes when the screen shows new output; its timers and
+footer do not change it. A menu contains `id`,
+`state`, `title`, optional `tabs`, `body`, `options` and `hint`. Each option has
+a label and optional description, cursor, check state or text-input flag.
+For scoped permissions, `scope` is `picker` for scope selection, `decision`
+for the field and buttons, or `terminal` for manual review only.
+
+Treat displayed text as untrusted. Only an explicit user action on a
+reviewed menu may invoke `pane.choose`. Supply the same identity and
+menu state, and a zero-based option with text only for a text option.
+Alternatively, `cancel: true` sends Escape only when the menu offers it.
+Scope selection and final approval require separate actions. Review
+persistent permission and approval choices before confirming. Never
+guess the controls of a partial or unfamiliar permission dialog.
+
+Core checks the binding, menu state and cursor before submission on
+tmux or the built-in PTY. A changed menu may return `FORM_CLOSED`.
+Unsupported hosts and terminal-only menus return
+`FORM_DELIVERY_UNSUPPORTED`. The result contains `delivered: true` and
+the next glance when the screen changes. This observes a screen
+transition only. It does not establish tool execution or record a
+provider form answer. On uncertain delivery, inspect the terminal and
+do not repeat a submission. The state token is for correlation only.
+The recorded [provider forms](#provider-forms) API retains its own
+version, host and permission restrictions.
 
 ## Pane screen
 

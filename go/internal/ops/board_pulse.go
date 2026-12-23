@@ -14,15 +14,17 @@ import (
 // Each content frame supplies its own geometry. Replay always starts from
 // untouched cells, so overlays, resize and expired trails leave no residue.
 type boardPulse struct {
-	spinner workingPulse
-	numbers [3]pulseNumber
-	rail    pulseRail
-	base    *tui.Buffer
-	outputs [2]*tui.Buffer
-	bars    []pulseBar
-	routes  []pulseRoute
-	meter   flowMeter
-	echoes  []flowCaption
+	activity activityPulse
+	queues   []tui.Rect
+	spinner  workingPulse
+	numbers  [3]pulseNumber
+	rail     pulseRail
+	base     *tui.Buffer
+	outputs  [2]*tui.Buffer
+	bars     []pulseBar
+	routes   []pulseRoute
+	meter    flowMeter
+	echoes   []flowCaption
 }
 
 // Keep the exact target in the base frame. Sample from the number currently
@@ -319,6 +321,17 @@ func (a *boardApp) motionDelay() time.Duration {
 	}
 	now := a.nowMS
 	var wait uint64
+	if a.digestMotion() {
+		if len(a.pulse.queues) > 0 {
+			wait = 300
+		}
+		if !a.pulse.activity.tab.IsEmpty() {
+			wait = 120
+			if !a.pulse.activity.batch.area.IsEmpty() {
+				wait = 65
+			}
+		}
+	}
 	if a.pulse.rail.running(now) {
 		wait = 60
 	}
@@ -447,5 +460,146 @@ func (a *boardApp) replayPulse() *tui.Buffer {
 		bar.paint(out, a.nowMS, a.look.Theme.Base == clistyle.ThemeLight)
 	}
 	a.paintFlowMotion(out, bright)
+	if a.digestMotion() {
+		a.paintDigestMotion(out)
+	}
 	return p.publish(out)
+}
+
+// Digest motion changes only the drawn frame. It never advances the
+// reporting window or invents a delivery on an observed route.
+type activityPulse struct {
+	tab, bars, skyline, divider tui.Rect
+	batch                       batchDiagram
+}
+
+func (a *boardApp) digestMotion() bool {
+	return (!a.pulse.activity.tab.IsEmpty() || len(a.pulse.queues) > 0) && a.digest.held == nil && a.motionAllowed(OpsTarget{})
+}
+
+func (a *boardApp) paintDigestMotion(out *tui.Buffer) {
+	now := a.nowMS
+	light := a.look.Theme.Base == clistyle.ThemeLight
+	// Waiting packets breathe together in place. Only delivered traffic travels.
+	for _, q := range a.pulse.queues {
+		phase := (now/300 + uint64(q.Y)) % 8
+		if phase >= 4 {
+			continue
+		}
+		for x := q.X; x < q.Right(); x++ {
+			c := out.At(x, q.Y)
+			if c.Symbol == "◇" {
+				c.Fg = highlightInk(c.Fg, []float64{0.3, 0.75, 1, 0.5}[phase], light)
+				if phase == 2 {
+					c.Symbol = "◆"
+				}
+			}
+		}
+	}
+	p := a.pulse.activity
+	if p.tab.IsEmpty() {
+		return
+	}
+	p.batch.paint(out, now)
+	// The focus glow crosses the active tab, then the charts. Labels,
+	// magnitudes, and click targets stay in the same cells.
+	for i, r := range [...]tui.Rect{p.tab, p.bars, p.skyline, p.divider} {
+		if r.IsEmpty() {
+			continue
+		}
+		vertical := r.Width == 1
+		size := r.Width
+		if vertical {
+			size = r.Height
+		}
+		head := int((now+uint64(i)*720)%4320) * (int(size) + 5) / 3360
+		for j := max(0, head-4); j <= head && j < int(size); j++ {
+			x, y := r.X+uint16(j), r.Y
+			if vertical {
+				x, y = r.X, r.Y+uint16(j)
+			}
+			for row := y; row < r.Bottom(); row++ {
+				c := out.At(x, row)
+				if i == 0 || c.Symbol == "│" || filledBar(c.Symbol) {
+					c.Fg = highlightInk(c.Fg, float64(5-head+j)/5, light)
+					if j == head {
+						c.Modifier |= tui.ModifierBold
+						c.Modifier &^= tui.ModifierDim
+					}
+				}
+				if vertical {
+					break
+				}
+			}
+		}
+	}
+}
+
+// A loop illustrates the report ratio, independent of the live event clock.
+// The three lanes take turns. One beat can enter and one can leave the gate.
+type batchDiagram struct {
+	area          tui.Rect
+	gate          uint16
+	in, out       int
+	lanes         [3]tui.Style
+	digest, flash tui.Style
+}
+
+func (a *boardApp) drawBatchDiagram(b *tui.Buffer, r tui.Rect, before, after uint64) batchDiagram {
+	peak := float64(max(before, after))
+	d := batchDiagram{area: r, gate: r.X + (r.Width-5)*3/5,
+		in: int(math.Round(1000 * float64(before) / peak)), out: int(math.Round(1000 * float64(after) / peak)),
+		lanes:  [3]tui.Style{a.role(clistyle.RoleReview), a.role(clistyle.RoleLink), a.role(clistyle.RoleWorking)},
+		digest: a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold),
+		flash:  roleChip("", clistyle.RoleAccent, a.look).Style.WithModifier(tui.ModifierBold)}
+	for i, edge := range [...]string{"╮ ", "┼─", "╯ "} {
+		y := r.Y + uint16(i)
+		b.SetString(r.X, y, strings.Repeat("─", int(d.gate-r.X)-2)+edge, d.lanes[i].WithModifier(tui.ModifierDim))
+	}
+	for i, line := range [...]string{"╭───╮", "┤TMT├", "╰───╯"} {
+		b.SetString(d.gate, r.Y+uint16(i), line, d.digest)
+	}
+	b.SetString(d.gate+5, r.Y+1, strings.Repeat("─", int(r.Right()-d.gate)-6)+"▸", a.role(clistyle.RoleMuted))
+	return d
+}
+
+func (d batchDiagram) paint(b *tui.Buffer, now uint64) {
+	if d.area.IsEmpty() {
+		return
+	}
+	const beat = 520
+	// Three beats of approach and two of departure. Use absolute time
+	// so a delayed frame or a resize cannot stretch or restart a batch.
+	t := int(now%(3000*beat)) + 3000*beat
+	step := t / beat
+	r := d.area
+	packet := func(x, y, start uint16, ink tui.Style, symbol string) {
+		if x >= start+2 {
+			b.SetString(x-2, y, "·", ink)
+		}
+		if x > start {
+			b.SetString(x-1, y, "━", ink)
+		}
+		b.SetString(x, y, symbol, ink.WithModifier(tui.ModifierBold))
+	}
+	for i := 1; i <= 3; i++ {
+		n := step + i
+		if n*d.in%1000 >= d.in {
+			continue
+		}
+		dx := int(d.gate-r.X-2) * (3*beat + t - n*beat) / (3 * beat)
+		packet(r.X+uint16(dx), r.Y+uint16(n%3), r.X, d.lanes[n%3], "●")
+	}
+	for i := 0; i < 2; i++ {
+		n := step - i
+		if n*d.out%1000 >= d.out {
+			continue
+		}
+		age := t - n*beat
+		if age < 195 {
+			b.SetStyle(tui.NewRect(d.gate+1, r.Y+1, 3, 1), d.flash)
+		}
+		dx := int(r.Right()-d.gate-6) * age / (2 * beat)
+		packet(d.gate+5+uint16(dx), r.Y+1, d.gate+5, d.digest, "◆")
+	}
 }

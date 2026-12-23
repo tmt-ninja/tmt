@@ -90,3 +90,27 @@ func TestDeliveryIsOptional(t *testing.T) {
 		}
 	}
 }
+
+func TestActivityPriceCoverage(t *testing.T) {
+	status := &digestStatus{members: map[string]digestMember{}}
+	add := func(id string, n uint64, c *digestCost) {
+		status.members[id] = digestMember{savings: &digestSavings{window: DigestDay, method: "context-input-avoided-v1", tokens: &n, cost: c}}
+	}
+	add("a", 0, &digestCost{})
+	add("b", 91816386, nil)
+	read := func(ids ...string) (string, string) {
+		s := summarizeSavings(status, false, true, ids, DigestDay)
+		money, note, _ := activityPrice(s)
+		return money, note
+	}
+	if money, note := read("a", "b", "b"); money != "Unavailable" || note != "91.8M tokens unpriced" {
+		t.Fatal(money, note)
+	}
+	if money, _ := read("a"); money != "$0" {
+		t.Fatal(money)
+	}
+	add("a", 10, &digestCost{usdMicros: 1200000})
+	if money, _ := read("a", "b"); money != "≈$1.20 partial" {
+		t.Fatal(money)
+	}
+}

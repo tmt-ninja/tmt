@@ -32,6 +32,10 @@ func (a *boardApp) paste(text string) {
 		a.palettePaste(text)
 		return
 	}
+	if a.labelStudio != nil {
+		a.labelText(text)
+		return
+	}
 	if a.kept.picker != nil {
 		return
 	}
@@ -61,6 +65,7 @@ func (a *boardApp) paste(text string) {
 		if a.notesModal() {
 			a.notesEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 		}
+	case a.glancePaste(text):
 	case a.confirm == nil && a.providerAnswer.shown():
 		a.providerAnswerEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 	case a.newMember != nil && a.newMember.shown:

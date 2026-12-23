@@ -126,10 +126,6 @@ func (a *boardApp) menuKey(key tui.KeyEvent) {
 	}
 	a.menu = nil
 	if chosen != nil {
-		if menu.labelTarget != nil && strings.HasPrefix(chosen.id, "label:") && (a.workspace.Selected == nil || *menu.labelTarget != *a.workspace.Selected || !a.selectionVisible()) {
-			a.say("Selection changed. Reopen labels on the intended agent.")
-			return
-		}
 		a.menuChoose(*chosen)
 	}
 }
@@ -234,28 +230,6 @@ func (a *boardApp) menuChoose(entry boardMenuEntry) {
 	case id == "host-action":
 		// Change what z does: the binding editor for the selected occurrence.
 		a.loadSettingsJob(nil, true, true)
-	case strings.HasPrefix(id, "label:"):
-		a.saveMemberLabel(strings.TrimPrefix(id, "label:"))
-	case id == "edit-labels":
-		a.openLabelEditor()
-	case id == "label-new":
-		a.newLabelDefinition()
-	case strings.HasPrefix(id, "label-field:"):
-		a.editLabelField(strings.TrimPrefix(id, "label-field:"))
-	case strings.HasPrefix(id, "label-color:"):
-		if a.labelDraft != nil {
-			a.labelDraft.value.Color = strings.TrimPrefix(id, "label-color:")
-			a.labelDraftMenu()
-		}
-	case id == "label-save" && a.labelDraft != nil:
-		a.saveLabelDefinition()
-	case strings.HasPrefix(id, "label-move:") && a.labelDraft != nil:
-		index, _ := strconv.Atoi(strings.TrimPrefix(id, "label-move:"))
-		a.moveLabelDefinition(index)
-	case id == "label-delete" && a.labelDraft != nil:
-		a.deleteLabelDefinition()
-	case strings.HasPrefix(id, "label-definition:"):
-		a.openLabelDefinition(strings.TrimPrefix(id, "label-definition:"))
 	case id == "range":
 		a.openDigestWindow()
 	case id == "estimate-basis":
