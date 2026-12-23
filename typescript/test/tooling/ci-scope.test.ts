@@ -3015,6 +3015,80 @@ describe('Colab real-binary acceptance selection', () => {
       );
     });
 
+    const vectors = 'extensions/tmt-colab/contracts/vectors';
+    const read = (file: string) =>
+      readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
+
+    it('gives every contract vector the specs that read it', () => {
+      const names = readdirSync(new URL(`../../../${vectors}`, import.meta.url));
+      expect(names.length).toBeGreaterThan(20);
+      let owned = 0;
+      for (const name of names) {
+        const specs = colabSpecsForPath(`${vectors}/${name}`);
+        // An independent reading of the specs: one that names the file is never left out.
+        for (const [spec, files] of graph.specs) {
+          const reads = [...files].some(
+            (file) => file.startsWith(`${app}/e2e/`) && file.endsWith('.ts') && read(file).includes(name)
+          );
+          if (reads && specs) expect(specs, `${spec} reads ${name}`).toContain(spec);
+        }
+        if (specs) owned += 1;
+        // Acceptance and the client harness still take every vector.
+        expect(selectColabAcceptance([`${vectors}/${name}`]), name).toBe(true);
+        expect(selectColabHarness([`${vectors}/${name}`]), name).toBe(true);
+      }
+      expect(owned).toBeGreaterThan(20);
+      expect(colabSpecsForPath(`${vectors}/edit-lock-v1.json`)).toEqual(
+        expect.arrayContaining(['block-locks.spec.ts', 'edit-locks.spec.ts'])
+      );
+      // A vector the app imports is part of the build, so every spec runs.
+      for (const name of ['page-elements-v1.json', 'page-runtime-chunks-v1.json'])
+        expect(colabSpecsForPath(`${vectors}/${name}`), name).toBeNull();
+      expect(colabSpecsForPath(`${vectors}/deleted-v1.json`)).toBeNull();
+    });
+
+    it('gives the runtime pin and the app README explicit owners', () => {
+      const pin = `${app}/runtime-pin.json`;
+      expect(selectsColabFull(pin)).toBe(false);
+      expect(selectColabApp([pin])).toBe(true);
+      expect(selectColabServed([pin])).toBe(true);
+      expect(selectColabAcceptance([pin])).toBe(true);
+      expect(selectColabHarness([pin])).toBe(false);
+      const readme = `${app}/README.md`;
+      expect(selectsColabFull(readme)).toBe(false);
+      for (const selects of [
+        selectColabApp,
+        selectColabServed,
+        selectColabAcceptance,
+        selectColabHarness,
+      ])
+        expect(selects([readme]), selects.name).toBe(false);
+    });
+
+    it('keeps a test/ file selected while a spec or the acceptance suite loads it', () => {
+      const all = readdirSync(new URL(`../../../${app}/test`, import.meta.url), {
+        recursive: true,
+        encoding: 'utf8',
+      }).filter((name) => /\.[cm]?[jt]sx?$/.test(name) && !/\.(?:spec|test)\.tsx?$/.test(name));
+      expect(all.length).toBeGreaterThan(10);
+      let skipped = 0;
+      for (const name of all) {
+        const file = `${app}/test/${name}`;
+        const specs = colabSpecsForPath(file);
+        const loadedBy = [...graph.specs].filter(([, files]) => files.has(file)).map(([n]) => n);
+        for (const spec of loadedBy) if (specs) expect(specs, `${spec} loads ${name}`).toContain(spec);
+        if (graph.acceptance.has(file) && loadedBy.length === 0)
+          expect(specs, `acceptance loads ${name}`).toBeNull();
+        if (specs?.length === 0) {
+          skipped += 1;
+          expect(loadedBy, name).toEqual([]);
+          expect(graph.acceptance.has(file), name).toBe(false);
+          expect(graph.shared.has(file), name).toBe(false);
+        }
+      }
+      expect(skipped).toBeGreaterThan(0);
+    });
+
     it.each([
       ['e2e/live.spec.ts', ['live.spec.ts']],
       ['e2e/deleted.spec.ts', []],
