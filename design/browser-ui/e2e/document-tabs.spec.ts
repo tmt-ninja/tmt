@@ -92,9 +92,13 @@ for (const theme of ['light', 'dark'])
         await count.click();
         const sheet = strip.getByRole('dialog');
         await expect(sheet).toHaveAccessibleName('9 tabs');
-        await expect(sheet.locator('li')).toHaveCount(9);
+        // "+" first, then a row for each tab.
+        await expect(sheet.locator('li')).toHaveCount(10);
+        await expect(sheet.locator('li').first()).toHaveText('Open a page in a new tab');
+        const rows = sheet.locator('li[data-document-row]');
+        await expect(rows).toHaveCount(9);
         await expect(sheet.locator('li[aria-current="page"]')).toHaveText('GUI discussion board');
-        const centers = await sheet.locator('li > :last-child').evaluateAll((nodes) =>
+        const centers = await rows.locator('> :last-child').evaluateAll((nodes) =>
           nodes.map((node) => {
             const rect = node.getBoundingClientRect();
             return rect.x + rect.width / 2;
@@ -121,7 +125,7 @@ for (const theme of ['light', 'dark'])
         expect(box.x + box.width).toBeLessThanOrEqual(width);
         await capture('sheet');
         await sheet.getByRole('button', { name: 'Close Settings notes' }).click();
-        await expect(sheet.locator('li')).toHaveCount(8);
+        await expect(rows).toHaveCount(8);
         await expect(sheet.getByText('Settings notes')).toHaveCount(0);
         await expect(sheet.locator('li[aria-current="page"]')).toHaveText('GUI discussion board');
         await sheet.getByRole('button', { name: 'Close others' }).click();

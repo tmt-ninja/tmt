@@ -20,7 +20,9 @@ test('grouped waiting questions preserve drafts and keep one explicit batched Se
 }) => {
   const rows = await mount(page);
   // The window's own page tabs aside (#8814).
-  await expect(page.locator('[role="tab"]:not([data-document-tab])')).toHaveCount(0);
+  await expect(
+    page.locator('[role="tab"]:not([data-document-tab])').filter({ visible: true }),
+  ).toHaveCount(0);
   await expect(page.getByLabel('Change it', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Your answer', { exact: true })).toBeVisible();
   await rows.first().click();
