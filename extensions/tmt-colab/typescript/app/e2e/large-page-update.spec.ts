@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { commentsRegion, discussionThread } from '../test/comments-region.js';
+import { commentsRegion, discussionThread, openCard } from '../test/comments-region.js';
 import { text } from '../src/strings.js';
 import { chooseThreadFilter, pageAction, selectDiscussion } from '../test/page-actions.js';
 import { slowFrame } from './slow-frame.js';
@@ -123,8 +123,7 @@ test('a comment whose text the page could not get to says so, and not that it ch
   await (await pageAction(page, 'Comments')).click();
   const drawer = commentsRegion(page);
   await chooseThreadFilter(page, 'All');
-  const cards = drawer.getByTestId('comments-list').getByRole('button');
-  await cards.filter({ hasText: 'Comment on paragraph 7.' }).click();
+  await openCard(page, 'Comment on paragraph 7.');
   await expect(drawer.getByText(text.commentQuoteUnsearched)).toBeVisible();
   await expect(drawer.getByText(text.commentQuoteChanged)).toHaveCount(0);
 });
@@ -192,9 +191,11 @@ test('a reply on a large page updates its thread and leaves the document alone',
   // Open the target card directly. Walking back from the newest thread renders
   // more than a hundred unrelated discussions before the measurement starts.
   await chooseThreadFilter(page, 'All');
-  const cards = drawer.getByTestId('comments-list').getByRole('button');
-  await expect(cards).toHaveCount(120);
-  await cards.filter({ hasText: 'Comment on paragraph 7.' }).click();
+  await expect(drawer.getByTestId('comments-list').getByRole('listitem').first()).toHaveAttribute(
+    'aria-setsize',
+    '120',
+  );
+  await openCard(page, 'Comment on paragraph 7.');
   await expect(
     drawer.getByTestId('comment-entry').getByText('Comment on paragraph 7.'),
   ).toBeVisible();

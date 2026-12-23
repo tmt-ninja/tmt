@@ -39,12 +39,31 @@ export function openPanel(page: Page): Locator {
   return page.locator(`.tmt-ui-drawer[open], ${tab('chat')}, ${commentsSelector}`);
 }
 
+/** The card that quotes or says `words`. A long list draws the cards near its viewport (#8490), so
+ * this scrolls down the list, as a reader would, until the card is drawn or the list ends. */
+async function drawnCard(region: Locator, cards: Locator, words: string | RegExp) {
+  const card = cards.filter({ hasText: words }).first();
+  await cards.first().waitFor();
+  const scroller = region.locator('.discussion-region');
+  let moved = true;
+  while (moved && !(await card.count()))
+    moved = await scroller.evaluate(async (node) => {
+      const from = node.scrollTop;
+      node.scrollTop += node.clientHeight;
+      // The list places its window in one frame and draws it by the next.
+      for (let frame = 0; frame < 2; frame++)
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      return node.scrollTop !== from;
+    });
+  return card;
+}
+
 /** Comments opens to its thread cards (m3, #7089); this opens the card that quotes `quote`, or the
  * first card, and returns once the thread's view shows. */
 export async function openCard(page: Page, quote?: string | RegExp): Promise<Locator> {
   const region = commentsRegion(page);
   const cards = region.getByTestId('comments-list').locator('.tmt-thread-card');
-  await (quote === undefined ? cards.first() : cards.filter({ hasText: quote }).first()).click();
+  await (quote === undefined ? cards.first() : await drawnCard(region, cards, quote)).click();
   const view = region.getByTestId('comments-panel');
   await view.waitFor();
   return view;
