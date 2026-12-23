@@ -194,8 +194,7 @@ for (const width of [1440, 390])
     await run(page, 'scaleThreads', 500);
     await commentsAction(page).click();
     await expect(cards(page).first()).toBeVisible();
-    const panel = () =>
-      commentsRegion(page).evaluate((node) => node.querySelectorAll('*').length);
+    const panel = () => commentsRegion(page).evaluate((node) => node.querySelectorAll('*').length);
     expect(await panel()).toBeLessThanOrEqual(1500);
     const rows = list(page).locator('li[aria-posinset]');
     await expect(rows.first()).toHaveAttribute('aria-setsize', '500');
