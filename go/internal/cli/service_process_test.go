@@ -454,7 +454,7 @@ func TestUpgradeSaysWhenItCouldNotSaveTheWorkspace(t *testing.T) {
 	world := t.TempDir()
 	t.Setenv("HOME", world)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
-	root := home.Root{Dir: filepath.Join(world, "state"), Database: filepath.Join(world, "state", "tmt.db")}
+	root := home.Root{Dir: filepath.Join(world, "state"), Database: filepath.Join(world, "state", home.DatabaseName)}
 	if row := (application{}).saveAfterUpgrade(t.Context(), root); row != nil {
 		t.Fatalf("without a saved workspace = %+v", row)
 	}
