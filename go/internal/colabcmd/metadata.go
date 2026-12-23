@@ -117,6 +117,9 @@ func (c *command) metadata(ctx context.Context, verb, id string, args []string) 
 			return colabstore.ErrInvalid
 		}
 		body[verb] = strings.TrimSpace(args[0])
+		if verb == "title" && body[verb] == "" {
+			return says(errInputInvalid, "The title was not changed: a page needs one. Give at least one character.")
+		}
 		if verb == "state" {
 			if !colabschema.ValidMetaValue("pageState", args[0]) {
 				return errInputInvalid
@@ -279,8 +282,11 @@ func (c *command) question(ctx context.Context, verb, selector string, args []st
 			return fmt.Errorf("%w: question %s does not take --%s (or repeats it). question add takes --id, --agent, --title, --group and --expected-revision; a question's text and choices are its question block's props.", errInputInvalid, verb, key)
 		}
 	}
-	if body["id"] == nil {
-		return colabstore.ErrInvalid
+	if key, _ := body["id"].(string); !colabmodel.ValidGeneratedID(key) {
+		if verb == "add" {
+			return says(errInputInvalid, "The question was not added: --id takes a new UUID. uuidgen | tr A-Z a-z makes one.")
+		}
+		return says(errInputInvalid, "The question was not changed: %q is not a question ID. tmt colab question ls PAGE lists them.", key)
 	}
 	var id string
 	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {

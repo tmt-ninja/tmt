@@ -886,7 +886,7 @@ test('export and attachment read return the same bytes as the browser, and say w
         ]),
       ).toThrow();
 
-      // With no serve, nothing can be read: every row is listed and none is disclosed.
+      // With no serve, an export starts none: every row is listed and none is disclosed.
       run(world, world.binaries.colab, ['stop']);
       const offline = colab(['export', created.pageId, '--dir', out]);
       const offlineManifest = JSON.parse(
@@ -896,7 +896,10 @@ test('export and attachment read return the same bytes as the browser, and say w
         (offlineManifest.attachments as Row[]).map((row) => [row.state, row.file, row.sha256]),
       ).toEqual(Array(3).fill(['unavailable', undefined, undefined]));
       expect(fs.existsSync(path.join(offline.directory as string, 'attachments'))).toBe(false);
-      expect(() => read('chat.bin')).toThrow(/COLAB_UNAVAILABLE/);
+      // A read needs the serve, so the command starts it and returns the same bytes (#8835).
+      const started = read('chat.bin');
+      expect(sha(fs.readFileSync(started.path as string))).toBe(sha(chat.buffer));
+      run(world, world.binaries.colab, ['stop']);
     } finally {
       fs.rmSync(out, { recursive: true, force: true });
     }

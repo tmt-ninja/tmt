@@ -53,7 +53,9 @@ test('removed blocks come back one by one', async ({ page }) => {
   await expect(dialog.getByRole('status')).toBeFocused();
   // One that cannot come back stays in the list, and the dialog says so.
   await dialog.getByRole('button', { name: 'Put back: 要先問 PM 的三件事' }).click();
-  await expect(dialog.getByRole('status')).toHaveText('The block could not be put back.');
+  await expect(dialog.getByRole('status')).toHaveText(
+    'The block was not put back. Reload the page, then try again.',
+  );
   await expect(rows).toHaveCount(2);
 });
 

@@ -46,7 +46,7 @@ func (c *command) attachment(ctx context.Context, args []string) error {
 		return c.attachmentRead(ctx, args[1], args[2], args[3:])
 	}
 	if len(args) < 3 || args[0] != "attach" {
-		return errors.New("invalid Colab command")
+		return errUsage
 	}
 	selector, rest := args[1], args[2:]
 	var file, slot string
@@ -153,12 +153,22 @@ var errPageInactive = errors.New("COLAB_PAGE_INACTIVE")
 
 // post sends one private local request to the running serve.
 func (c *command) post(ctx context.Context, path string, request, reply any) error {
+	return c.exchange(ctx, c.withServe, path, request, reply)
+}
+
+// exchange sends one request to the serve. through decides what happens when
+// none runs; an answer, also a refusal, is never asked for twice.
+func (c *command) exchange(ctx context.Context, through func(func() error) error, path string, request, reply any) error {
 	body, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}
-	code, raw, err := serve.Post(ctx, c.root, path, body)
-	if err != nil {
+	var code int
+	var raw []byte
+	if err = through(func() (err error) {
+		code, raw, err = serve.Post(ctx, c.root, path, body)
+		return err
+	}); err != nil {
 		return err
 	}
 	if code != 200 {
@@ -166,6 +176,9 @@ func (c *command) post(ctx context.Context, path string, request, reply any) err
 		json.Unmarshal(raw, &failure)
 		if codedRefusal.MatchString(failure.Code) {
 			return refusal{code, failure.Code}
+		}
+		if failure.Code == "UNAVAILABLE" {
+			return says(serve.ErrNotServing, "Colab has no connection to Remote, which keeps the files, so this was not done. Look at tmt remote status, then run the command again.")
 		}
 		return fmt.Errorf("COLAB_ATTACHMENT_REFUSED: %d %s %s", code, failure.Code, failure.Message)
 	}

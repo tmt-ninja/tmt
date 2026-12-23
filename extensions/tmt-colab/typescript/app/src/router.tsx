@@ -191,6 +191,7 @@ import './colab-settings.css';
 import { TemplateDialogs, type TemplateDialogKind } from './template-dialogs.js';
 import { Toast, useToast } from './template-toast.js';
 import { useQuickSwitcher } from './quick-switcher-context.js';
+import { SaveRefused } from './save.js';
 import { shareView } from './share-view.js';
 import {
   focusNeedsYouTarget,
@@ -1942,7 +1943,7 @@ function OpenPage({
         setConversionError(
           error instanceof Error && 'code' in error && error.code === 'COLAB_STALE_BASE'
             ? text.conversion.changed
-            : error instanceof Error
+            : error instanceof SaveRefused
               ? error.message
               : text.conversion.readFailed,
         );
@@ -1969,7 +1970,7 @@ function OpenPage({
         setConversionError(
           error instanceof Error && 'code' in error && error.code === 'COLAB_STALE_BASE'
             ? text.conversion.changed
-            : error instanceof Error
+            : error instanceof SaveRefused
               ? error.message
               : text.conversion.changeFailed,
         );

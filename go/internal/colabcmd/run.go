@@ -2,6 +2,7 @@
 package colabcmd
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
@@ -37,6 +39,31 @@ type command struct {
 	stop            atomic.Bool
 	// caller is who the running block command acts for.
 	caller blockCaller
+	// start replaces the background start in a test.
+	start func(serveOptions) (object, error)
+	// ask puts a yes or no question to the person at the terminal; nil when
+	// an agent or a script runs the command.
+	ask func(question string) (bool, error)
+}
+
+// terminalAsk returns the ask of a command that a person runs at a terminal.
+func terminalAsk(json bool, stdin io.Reader, stderr io.Writer) func(string) (bool, error) {
+	in, _ := stdin.(*os.File)
+	errs, _ := stderr.(*os.File)
+	if os.Getenv("TMT_AGENT") != "" || clistyle.DetectInteraction(json, in, nil, errs).Prompt() != clistyle.Interactive {
+		return nil
+	}
+	return func(question string) (bool, error) {
+		if _, err := io.WriteString(errs, question); err != nil {
+			return false, err
+		}
+		line, err := bufio.NewReader(io.LimitReader(in, 64)).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return false, err
+		}
+		answer := strings.ToLower(strings.TrimSpace(line))
+		return answer == "y" || answer == "yes", nil
+	}
 }
 
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) int {
@@ -53,7 +80,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 	}
 	if len(args) > 0 && args[0] == "skill" && !slices.Contains(args, "--help") && !slices.Contains(args, "-h") {
 		if err := printSkill(stdout, app, args[1:]); err != nil {
-			fmt.Fprintln(stderr, "COLAB_ERROR:", err.Error())
+			fmt.Fprintln(stderr, "COLAB_ERROR:", (&command{}).refusalText(args, "COLAB_ERROR", err, err.Error()))
 			return 1
 		}
 		return 0
@@ -64,80 +91,28 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 			return 0
 		}
 		if len(args) == 2 && args[0] == "block" {
-			var names []string
-			for _, spec := range colabschema.BlockCatalog() {
-				names = append(names, spec.Name)
-			}
-			fmt.Fprintf(stdout, "Usage: tmt colab block <COMMAND>\n\nAn agent locks the blocks it changes: tmt colab block lock PAGE BLOCK... [--as NAME]. The change releases the lock; block unlock PAGE [--as NAME] gives it up. For an insert, lock the block it goes after.\n\nTypes: %s. Run tmt colab block types for props and insert examples.\n", strings.Join(names, ", "))
+			commands := strings.TrimPrefix(usageText(args[:1]), "Use tmt colab block with one of: ")
+			fmt.Fprintf(stdout, "Usage: tmt colab block <COMMAND> PAGE\n\nCommands: %s Run tmt colab block <COMMAND> --help for its form.\n\nAn agent locks the blocks it changes: tmt colab block lock PAGE BLOCK... [--as NAME]. The change releases the lock; block unlock PAGE [--as NAME] gives it up. For an insert, lock the block it goes after.\n\nTypes: %s. Run tmt colab block types for props and insert examples.\n", commands, strings.Join(blockTypeNames(), ", "))
 			return 0
 		}
-		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: skill, serve, stop, settings, agents, spaces, open, page, show, threads, work, project, subpage, summary, dashboard, block, question, pin, unpin, archive, unarchive, retention, share, design, template, storage, backup\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
+		if asked := slices.DeleteFunc(withoutJSON(args), func(arg string) bool { return arg == "--help" || arg == "-h" }); len(asked) > 0 && asked[0] != "serve" {
+			if _, words := usageOf(asked); words > 0 {
+				fmt.Fprintln(stdout, usageText(asked))
+				return 0
+			}
+		}
+		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: skill, serve, stop, settings, agents, spaces, open, ls, page, show, threads, work, project, subpage, summary, dashboard, block, question, resource, attachment, pin, unpin, archive, unarchive, delete, retention, share, design, template, export, storage, backup\n\nRun tmt colab <COMMAND> --help for its form.\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
 		return 0
 	}
 	if app != nil {
 		app = commandAssets{app}
 	}
 	c := &command{stdin: stdin, out: stdout, stderr: stderr, app: app, json: slices.Contains(args, "--json")}
+	c.ask = terminalAsk(c.json, stdin, stderr)
 	if err := c.execute(args); err != nil {
-		code := "COLAB_ERROR"
-		msg := err.Error()
-		if errors.Is(err, colabstore.ErrCapacity) {
-			code = "COLAB_CAPACITY"
-		}
-		if errors.Is(err, colabstore.ErrSpaceFull) {
-			code = "COLAB_SPACE_FULL"
-		}
-		if errors.Is(err, colabstore.ErrSpaceUsedUp) {
-			code = "COLAB_SPACE_USED_UP"
-		}
-		if errors.Is(err, page.ErrSourcePublication) {
-			code = "COLAB_EXPORT_FAILED"
-		}
-		if errors.Is(err, errInputInvalid) {
-			code = "COLAB_INPUT_INVALID"
-		}
-		for _, cause := range []error{errLockHeld, errRegionLocked, errNoHolder, errLockRequired} {
-			if errors.Is(err, cause) {
-				code = cause.Error()
-			}
-		}
-		if errors.Is(err, errPatchConflict) {
-			code = "COLAB_PATCH_CONFLICT"
-		}
-		if errors.Is(err, serve.ErrBackup) {
-			code = "COLAB_BACKUP_FAILED"
-		}
-		if errors.Is(err, serve.ErrNotServing) {
-			code = "COLAB_UNAVAILABLE"
-		}
-		if errors.Is(err, colabstore.ErrUnsigned) {
-			code = "COLAB_LINK_STOPPED"
-		}
-		if errors.Is(err, page.ErrKeyStuck) {
-			code = page.ErrKeyStuck.Error()
-		}
-		if errors.Is(err, page.ErrTeamTaken) || errors.Is(err, page.ErrAgentTaken) {
-			code = msg
-		}
-		if codedRefusal.MatchString(msg) {
-			code = msg
-		}
-		switch msg {
-		case "COLAB_QUESTION_AGENT_UNKNOWN", "COLAB_IDENTITY_UNVERIFIED", "COLAB_CONFIRMATION_REQUIRED", "COLAB_OUTCOME_UNKNOWN", "COLAB_NOT_STRUCTURED", "COLAB_BLOCK_NOT_FOUND", "COLAB_PAGE_NOT_FOUND", "COLAB_PAGE_AMBIGUOUS", "COLAB_LINK_REFUSED", "COLAB_THREAD_NOT_FOUND", "COLAB_THREAD_INACTIVE", "COLAB_PROJECT_NOT_FOUND", "COLAB_INPUT_INVALID":
-			code = msg
-		}
-		var start *extserve.StartupError
-		if errors.As(err, &start) {
-			code, msg = start.Code, start.Message
-		}
+		code, msg := c.refusal(args, err)
 		var diagrams *colabschema.DiagramRefused
-		if errors.As(err, &diagrams) {
-			code = "COLAB_INPUT_INVALID"
-		}
-		var refused *colabschema.BlockRefused
-		if errors.As(err, &refused) {
-			code = refused.Code
-		}
+		errors.As(err, &diagrams)
 		// A page check refusal carries its whole report, on stdout as Rust
 		// prints it, so a script reads the findings with the error.
 		var cleanup *releaseFailure
@@ -194,6 +169,77 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 	}
 	return 0
 }
+
+// refusal is the stable code of a failed command, and what a reader is told.
+func (c *command) refusal(args []string, err error) (string, string) {
+	code := "COLAB_ERROR"
+	msg := err.Error()
+	if errors.Is(err, colabstore.ErrCapacity) {
+		code = "COLAB_CAPACITY"
+	}
+	if errors.Is(err, colabstore.ErrSpaceFull) {
+		code = "COLAB_SPACE_FULL"
+	}
+	if errors.Is(err, colabstore.ErrSpaceUsedUp) {
+		code = "COLAB_SPACE_USED_UP"
+	}
+	if errors.Is(err, page.ErrSourcePublication) {
+		code = "COLAB_EXPORT_FAILED"
+	}
+	if errors.Is(err, errInputInvalid) {
+		code = "COLAB_INPUT_INVALID"
+	}
+	for _, cause := range []error{errLockHeld, errRegionLocked, errNoHolder, errLockRequired} {
+		if errors.Is(err, cause) {
+			code = cause.Error()
+		}
+	}
+	if errors.Is(err, errPatchConflict) {
+		code = "COLAB_PATCH_CONFLICT"
+	}
+	if errors.Is(err, serve.ErrBackup) {
+		code = "COLAB_BACKUP_FAILED"
+	}
+	if errors.Is(err, serve.ErrNotServing) {
+		code = "COLAB_UNAVAILABLE"
+	}
+	if errors.Is(err, colabstore.ErrDenied) {
+		code = "COLAB_DENIED"
+	}
+	if errors.Is(err, colabstore.ErrUnsigned) {
+		code = "COLAB_LINK_STOPPED"
+	}
+	if errors.Is(err, page.ErrKeyStuck) {
+		code = page.ErrKeyStuck.Error()
+	}
+	if codedRefusal.MatchString(msg) {
+		code = msg
+	}
+	var said *worded
+	if errors.As(err, &said) && codedRefusal.MatchString(said.cause.Error()) {
+		code = said.cause.Error()
+	}
+	if errors.Is(err, colabstore.ErrConflict) && code == "COLAB_ERROR" {
+		code = "COLAB_STALE_BASE"
+	}
+	if own := ownCode(msg); own != "" && code == "COLAB_ERROR" {
+		code = own
+	}
+	var start *extserve.StartupError
+	if errors.As(err, &start) {
+		code, msg = start.Code, start.Message
+	}
+	var diagrams *colabschema.DiagramRefused
+	if errors.As(err, &diagrams) {
+		code = "COLAB_INPUT_INVALID"
+	}
+	var refused *colabschema.BlockRefused
+	if errors.As(err, &refused) {
+		code = refused.Code
+	}
+	return code, c.refusalText(args, code, err, msg)
+}
+
 func (c *command) execute(args []string) (err error) {
 	if args[0] == "block" {
 		plain := withoutJSON(args)
@@ -264,7 +310,7 @@ func (c *command) execute(args []string) (err error) {
 	default:
 		return c.local(ctx, args)
 	}
-	return errors.New("invalid Colab arguments")
+	return errUsage
 }
 func (c *command) resolve() error { return c.resolveWithin(5 * time.Second) }
 func (c *command) resolveWithin(limit time.Duration) error {

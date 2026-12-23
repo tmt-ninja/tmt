@@ -122,11 +122,11 @@ func (s *Server) attachRun(ctx context.Context, body []byte) (any, error) {
 	if owner, ok := slots.PageOf(req.Slot); !ok || owner != req.Page {
 		return nil, codedError{404, "COLAB_STATE_MISSING", colabstore.ErrInvalid}
 	}
-	client, _ := s.objects.Current()
 	// A staged file is the serve's to finish: a caller that dies after
 	// staging leaves an attach that completes on its own, bounded here.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attachBudget)
 	defer cancel()
+	client := s.objectClient(ctx)
 	attached, err := slots.Attach(ctx, req.Slot, expected, nativePage{s}, client)
 	if errors.Is(err, objectchannel.ErrStale) {
 		return nil, errMovedPage
@@ -313,6 +313,30 @@ func (s *Server) attachRead(ctx context.Context, body []byte) (any, error) {
 	return data, err
 }
 
+// objectWait bounds how long a file request waits for Remote's object channel.
+const objectWait = 5 * time.Second
+
+// objectClient is Remote's object channel, or nil. Remote opens it a moment
+// after a serve starts, so a request that comes first waits for it.
+func (s *Server) objectClient(ctx context.Context) *objectchannel.Client {
+	ctx, cancel := context.WithTimeout(ctx, objectWait)
+	defer cancel()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if client, _ := s.objects.Current(); client != nil {
+			return client
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-s.closed:
+			return nil
+		case <-ticker.C:
+		}
+	}
+}
+
 // codedError answers a refusal with its status and stable code.
 type codedError struct {
 	status int
@@ -349,7 +373,7 @@ func (s *Server) readAttachment(ctx context.Context, body []byte) (any, error) {
 		}
 		exact = &sel
 	}
-	client, _ := s.objects.Current()
+	client := s.objectClient(ctx)
 	if client == nil {
 		return nil, ErrUnavailable
 	}

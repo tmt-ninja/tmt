@@ -29,7 +29,7 @@ type serveOptions struct {
 func parseServe(args []string) (serveOptions, error) {
 	var o serveOptions
 	seen := map[string]bool{}
-	bad := errors.New("invalid Colab serve options")
+	bad := errUsage
 	for len(args) > 0 {
 		a := args[0]
 		args = args[1:]
@@ -66,23 +66,60 @@ func parseServe(args []string) (serveOptions, error) {
 	o.launch = !o.upgrade && !fg && (!seen["--json"] || bg)
 	return o, nil
 }
+
+// startServe starts a serve in the background and returns its status.
+func (c *command) startServe(o serveOptions) (object, error) {
+	args := []string{"serve", "--foreground", "--worker"}
+	if o.dir != "" {
+		args = append(args, "--app-dir", o.dir)
+	}
+	var value object
+	_, failure := extserve.Start(extserve.Launch{Program: c.exe, Args: args, Handshake: &handshake}, &c.stop, func(raw json.RawMessage) (json.RawMessage, *extserve.StartupError) {
+		if json.Unmarshal(raw, &value) != nil || value["state"] != "mounted" || value["socket"] != filepath.Join(c.root, "colab", "door.sock") || value["profile"] != "colab-sync-v2" {
+			return nil, &handshake.Unconfirmed
+		}
+		return raw, nil
+	})
+	if failure != nil {
+		return nil, failure
+	}
+	value["background"] = true
+	return value, nil
+}
+
+// withServe runs do, and starts a serve and runs do once more when none was
+// running. serve.ErrNotServing means that no request was sent, so nothing
+// happens twice.
+func (c *command) withServe(do func() error) error {
+	err := do()
+	if !errors.Is(err, serve.ErrNotServing) || c.stop.Load() {
+		return err
+	}
+	start := c.start
+	if start == nil {
+		start = c.startServe
+	}
+	_, failure := start(serveOptions{})
+	var refused *extserve.StartupError
+	if errors.As(failure, &refused) && refused.Code == "COLAB_ALREADY_SERVING" {
+		// It runs, or another command started it meanwhile.
+		return do()
+	}
+	if failure != nil {
+		return failure
+	}
+	if !c.json {
+		fmt.Fprintln(c.stderr, "Colab was not running, so it was started.")
+	}
+	return do()
+}
+
 func (c *command) serve(ctx context.Context, o serveOptions, h *extserve.Handoff) error {
 	if o.launch {
-		args := []string{"serve", "--foreground", "--worker"}
-		if o.dir != "" {
-			args = append(args, "--app-dir", o.dir)
+		value, err := c.startServe(o)
+		if err != nil {
+			return err
 		}
-		var value object
-		_, failure := extserve.Start(extserve.Launch{Program: c.exe, Args: args, Handshake: &handshake}, &c.stop, func(raw json.RawMessage) (json.RawMessage, *extserve.StartupError) {
-			if json.Unmarshal(raw, &value) != nil || value["state"] != "mounted" || value["socket"] != filepath.Join(c.root, "colab", "door.sock") || value["profile"] != "colab-sync-v2" {
-				return nil, &handshake.Unconfirmed
-			}
-			return raw, nil
-		})
-		if failure != nil {
-			return failure
-		}
-		value["background"] = true
 		return c.present(value)
 	}
 	var server *serve.Server

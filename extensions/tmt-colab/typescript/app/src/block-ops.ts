@@ -111,20 +111,23 @@ export function duplicateBlock(tree: BlockTree, id: string, newId: () => string)
   const block = tree.get(id);
   if (!block || !tree.visible(id) || !isBlockType(block.type)) return [];
   const copy = newId();
+  const { inserted, titled } = copiedText(copy, block);
   const ops: BlockOp[] = [
     insertBlock(tree, {
       id: copy,
       type: block.type,
       after: id,
       props: copiedProps(block.props),
-      ...(block.text !== undefined && { text: block.text }),
+      ...inserted,
     }),
+    ...titled,
     ...rowCopies(tree, id, copy, newId),
   ];
   let after: string | null = null;
   for (const child of tree.children(id)) {
     if (!isBlockType(child.type)) continue;
     const childCopy = newId();
+    const text = copiedText(childCopy, child);
     ops.push(
       {
         op: 'insert',
@@ -133,14 +136,30 @@ export function duplicateBlock(tree: BlockTree, id: string, newId: () => string)
         parent: copy,
         after,
         props: copiedProps(child.props),
-        ...(child.text !== undefined && { text: child.text }),
+        ...text.inserted,
       },
+      ...text.titled,
       ...rowCopies(tree, child.id, childCopy, newId),
     );
     after = childCopy;
   }
   return ops;
 }
+
+/** The text of a copy. The serve takes no new titled question without a description, and one from
+ * before descriptions has none: its copy gets the title as an edit, as a person would type it. */
+function copiedText(
+  id: string,
+  { type, text, props }: Pick<BlockRecord, 'type' | 'text' | 'props'>,
+): { inserted: { text?: string }; titled: BlockOp[] } {
+  if (text === undefined) return { inserted: {}, titled: [] };
+  if (type !== 'question' || !text.trim() || described(props.description))
+    return { inserted: { text }, titled: [] };
+  return { inserted: {}, titled: [{ op: 'text', id, set: text, base: '', overlap: 'both' }] };
+}
+
+/** Whether a question has a description. */
+const described = (value: unknown) => typeof value === 'string' && value.trim() !== '';
 
 /** A table's rows added to its copy `copy`, in order (each lands last). */
 const rowCopies = (tree: BlockTree, table: string, copy: string, newId: () => string): BlockOp[] =>
@@ -638,7 +657,7 @@ export function questionDescription(value: string): string {
 export type QuestionRefusal = 'undescribed' | 'description-kept' | 'title-long';
 
 /** Why the serve would refuse `ops` for a question (#7436), or nothing: a titled question made
- * without a description (a copy of one from before descriptions), a description removed or blanked
+ * without a description, a description removed or blanked
  * (the undo of a first description), or a title made longer past its limit. The page then says so
  * in a person's words and sends nothing, so nothing is drawn and taken back. */
 export function questionRefusal(
@@ -646,7 +665,6 @@ export function questionRefusal(
   ops: readonly BlockOp[],
 ): QuestionRefusal | undefined {
   const points = (value: string) => Array.from(value).length;
-  const described = (value: unknown) => typeof value === 'string' && value.trim() !== '';
   for (const op of ops) {
     if (op.op === 'insert') {
       if (op.type !== 'question') continue;

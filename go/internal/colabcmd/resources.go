@@ -61,8 +61,12 @@ func (c *command) resource(ctx context.Context, args []string) error {
 	var id, base string
 	var err error
 	if verb == "ls" || verb == "update" {
-		base, err = serve.ResourceBase(c.core, c.stop.Load)
-		if err != nil {
+		if err = c.withServe(func() (err error) {
+			base, err = serve.ResourceBase(c.core, c.stop.Load)
+			return err
+		}); err == serve.ErrNotServing {
+			return says(err, "Colab runs without Remote, and the links of the resources need its address. Look at tmt remote status, then run the command again.")
+		} else if err != nil {
 			return err
 		}
 	}

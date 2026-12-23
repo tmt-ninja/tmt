@@ -72,7 +72,7 @@ func (c *command) design(ctx context.Context, args []string) error {
 // space; direct is the page a name resolves to, if any.
 func (c *command) designSystems(ctx context.Context, name string) (space *string, systems []designSystem, direct string, err error) {
 	if c.app == nil {
-		return nil, nil, "", errDesignInvalid
+		return nil, nil, "", says(errDesignInvalid, "This build of Colab has no browser app inside, so it has no design systems. Install a released build with tmt upgrade.")
 	}
 	raw, err := fs.ReadFile(c.app, "design.json")
 	if err != nil {

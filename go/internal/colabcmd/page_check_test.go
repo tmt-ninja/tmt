@@ -207,7 +207,7 @@ func TestPatchReevaluatesAfterConcurrentPublication(t *testing.T) {
 		err                       error
 	}{
 		{"merge", "</p>", "</p><p>Peer</p>", "<p>Final</p><p>Peer</p>", false, nil},
-		{"overlap", "Draft", "Peer", "<p>Peer</p>", false, colabstore.ErrConflict},
+		{"overlap", "Draft", "Peer", "<p>Peer</p>", false, errPatchConflict},
 		{"fenced", "</p>", "</p><p>Peer</p>", "<p>Draft</p><p>Peer</p>", true, serve.ErrStaleBase},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -248,7 +248,7 @@ func TestPatchReevaluatesAfterConcurrentPublication(t *testing.T) {
 			if tc.guarded {
 				wantAttempts = 1
 			}
-			if err != tc.err || attempts != wantAttempts {
+			if !errors.Is(err, tc.err) || attempts != wantAttempts {
 				t.Fatal(attempts, out, err)
 			}
 			got := run("page", "read", id)

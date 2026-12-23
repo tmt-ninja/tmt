@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type Ref } from 'react';
 import { useAgentDirectory } from './agent-directory.js';
 import { Listbox } from './components/listbox.js';
 import { QuestionRegistryView } from './question-registry-view.js';
-import { SaveRefused, type MetadataAction } from './save.js';
+import { changeMessage, SaveRefused, type MetadataAction } from './save.js';
 import { TeamFields, useTeamFields } from './team-fields.js';
 import type { PageTransport } from './transport.js';
 import type { PageBinding, PageView } from './transport.js';
@@ -58,7 +58,7 @@ function MetadataEditor({ kind, view, binding, onDismiss }: Props & { kind: Kind
         if (active) setRevision(value);
       },
       (failure: unknown) => {
-        if (active) setError(failure instanceof Error ? failure.message : t.unavailable);
+        if (active) setError(changeMessage(failure));
       },
     );
     return () => {
@@ -76,7 +76,7 @@ function MetadataEditor({ kind, view, binding, onDismiss }: Props & { kind: Kind
       if (kind === 'creator') onDismiss();
       else setAttempt((value) => value + 1);
     } catch (failure) {
-      if (alive.current) setError(failure instanceof Error ? failure.message : t.unavailable);
+      if (alive.current) setError(changeMessage(failure));
     } finally {
       busy.current = false;
       if (alive.current) setPending(undefined);

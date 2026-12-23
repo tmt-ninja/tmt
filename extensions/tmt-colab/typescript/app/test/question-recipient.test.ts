@@ -11,6 +11,7 @@ import {
   recipientRequest,
 } from '../src/question-recipient.js';
 import type { RegisteredQuestion } from '../src/question-registry.js';
+import { SaveRefused } from '../src/save.js';
 import { text } from '../src/strings.js';
 
 const attribution = { writerId: '00000000-0000-4000-8000-000000000004', timeMs: 1 };
@@ -91,9 +92,7 @@ describe('choosing a recipient', () => {
   });
 
   it('reads a refused owner frame as a refusal with its code and says nothing was changed', async () => {
-    const refused = Object.assign(new Error('That identity was not found.'), {
-      code: 'COLAB_IDENTITY_UNKNOWN',
-    });
+    const refused = new SaveRefused('COLAB_IDENTITY_UNKNOWN', 'That identity was not found.');
     const error = await chooseRecipient(entry, builder, {
       owner: async () => {
         throw refused;

@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { QuestionDismissal } from './question-dismiss.js';
 import { removeQuestion } from './question-source.js';
 import type { PageBinding, PageView } from './transport.js';
+import { changeMessage } from './save.js';
+import { text } from './strings.js';
 import './question-dismiss.css';
 
 /** Owns the page-level Undo lifetime after the removed block unmounts. */
@@ -48,7 +50,7 @@ export function useQuestionDismissal(view: PageView, binding?: PageBinding) {
       await next.dismiss(before, after, entry.state === 'open');
       refresh();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not remove the question.');
+      setError(changeMessage(failure, text.metadata.questionUnchanged));
     } finally {
       setBusy(false);
     }
@@ -64,7 +66,7 @@ export function useQuestionDismissal(view: PageView, binding?: PageBinding) {
       await operation.current[action]();
       refresh();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not restore the question.');
+      setError(changeMessage(failure, text.metadata.questionUnchanged));
     } finally {
       setBusy(false);
     }

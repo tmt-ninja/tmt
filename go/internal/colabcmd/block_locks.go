@@ -251,7 +251,7 @@ func (c *command) blockLock(ctx context.Context, id string, args []string) error
 	result, err := c.publishLocks(ctx, id, func(v *page.View, local string) (lockChange, error) {
 		blocks, ok := v.Content["blocks"].(object)
 		if !ok {
-			return lockChange{}, errors.New("COLAB_NOT_STRUCTURED")
+			return lockChange{}, errNotStructured
 		}
 		ids := map[string]bool{}
 		named := []any{}

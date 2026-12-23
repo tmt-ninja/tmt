@@ -314,7 +314,7 @@ test('Resolve all reports a partial failure in the existing Discussion status li
     .getByRole('button', { name: 'Resolve all', exact: true })
     .click();
   await expect(panel.locator('.discussion-status')).toContainText(
-    '1 comment could not be resolved.',
+    '1 comment could not be resolved. Try again.',
   );
   await expect(panel.locator('.resolve-all-report')).toHaveCount(0);
   await expect(
@@ -334,7 +334,7 @@ for (const action of ['navigation', 'filter change', 'close'] as const)
       .getByRole('button', { name: 'Resolve all', exact: true })
       .click();
     await expect(panel.locator('.discussion-status')).toContainText(
-      '1 comment could not be resolved.',
+      '1 comment could not be resolved. Try again.',
     );
     if (action === 'navigation') {
       await panel.getByRole('button', { name: 'Next', exact: true }).click();
@@ -346,7 +346,7 @@ for (const action of ['navigation', 'filter change', 'close'] as const)
       await commentsAction(page).click();
     }
     // The list draws no status line once the report clears (#7089).
-    await expect(panel.getByText('1 comment could not be resolved.')).toHaveCount(0);
+    await expect(panel.getByText('1 comment could not be resolved. Try again.')).toHaveCount(0);
   });
 
 test('an in-flight Resolve all report cannot reappear after closing and reopening', async ({
@@ -366,7 +366,7 @@ test('an in-flight Resolve all report cannot reappear after closing and reopenin
   await commentsAction(page).click();
   await run(page, 'releaseStatus', { fail: true });
   // The list draws no status line once the report clears (#7089).
-  await expect(panel.getByText('1 comment could not be resolved.')).toHaveCount(0);
+  await expect(panel.getByText('1 comment could not be resolved. Try again.')).toHaveCount(0);
 });
 
 for (const width of [390, 1440])
@@ -406,7 +406,7 @@ for (const width of [390, 1440])
         .getByRole('button', { name: 'Resolve all', exact: true })
         .click();
       await expect(panel.locator('.discussion-status')).toContainText(
-        '1 comment could not be resolved.',
+        '1 comment could not be resolved. Try again.',
       );
       await page.screenshot({ path: info.outputPath('error.png') });
       await panel.getByRole('button', { name: 'Thread filter', exact: true }).click();
