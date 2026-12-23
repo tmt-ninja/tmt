@@ -75,7 +75,10 @@ Approval pins that key. Claim, device association and grant issuance are atomic.
 The invite is single use. Neither a session nor an operation accepts the code
 as a credential.
 
-**Authority.** Each member has at most five devices. Network grants last 30 days,
+**Authority.** Each member has at most five devices. From its devices a member can have at most 20 agents and five
+open invitations for own devices; one more answers a signed `REMOTE_MEMBER_LIMIT`. The next invitation removes the
+member's ended ones and the agents that never used theirs. A new rotation replaces an unclaimed one. The local owner
+has none of these limits. Network grants last 30 days,
 have an empty agent list and carry only `ext.use`. No Core operation is available.
 POST `/append` admits signed session opening and the signed network operations
 `network.status` and `network.invite`. Inviting people and revoking devices belong to
@@ -1878,7 +1881,9 @@ before effect refuses; after an effect it preserves partial/uncertain recovery.
 Default budgets: 120 authenticated calls/device/minute, 20 new sends/device/minute, 16 outstanding
 held intents/device, and 60 approvals/recipient/minute. Send counters persist across restart.
 Unauthenticated edge traffic is globally bounded to 20 attempts/minute and 32 concurrent
-connections. Rate/quota refusal is explicit and creates no hidden queue. Bound storage/counters;
+connections. With `--tls direct`, one peer (an IPv4 address or an IPv6 /64) holds at most 8 of those connections
+and makes at most 5 of those attempts. With `--tls proxy` every peer has the address of the proxy, so the proxy must
+limit slow, idle and repeated connections itself. Rate/quota refusal is explicit and creates no hidden queue. Bound storage/counters;
 cannot-write/over-capacity fails closed before effects.
 
 Message errors are signed `{error:{code,message},operationId?}` responses after authentication.

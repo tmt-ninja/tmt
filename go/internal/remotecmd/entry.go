@@ -44,6 +44,9 @@ func openNetworkEntry(admission door.Admission, binding door.NetworkBinding, roo
 	})
 	invites := &pairing.Invites{Store: store, Machine: machine.ID, Window: window, Origin: origin, Prefix: prefix, Key: key.Public(), EndDevice: sessions.EndDevice}
 	routes.WithSessions(sessions).WithInvites(invites)
+	if binding.TLS == "direct" {
+		routes.WithPeerLimit()
+	}
 	site := door.NewSite(routes, mount.Config{Root: root, Origin: origin, Prefix: prefix, Sessions: sessions}, door.NewPages(origin, machine.ID, window, prefix))
 	return &networkEntry{door: listener, site: site, sessions: sessions, invites: invites, binding: binding}, nil
 }

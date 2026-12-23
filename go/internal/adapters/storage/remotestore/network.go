@@ -6,13 +6,18 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
 const (
-	DevicesPerMember     = 5
+	DevicesPerMember = 5
+	// AgentsPerMember and OpenInvitesPerMember bound what a member adds from
+	// a device. The local owner has no such limit.
+	AgentsPerMember      = 20
+	OpenInvitesPerMember = 5
 	InviteLifetime       = 24 * time.Hour
 	NetworkGrantLifetime = 30 * 24 * time.Hour
 )
@@ -65,6 +70,10 @@ type Invitation struct {
 	Expires uint64 `json:"expiresAtMs"`
 	Secret  string `json:"-"`
 }
+
+// MemberLimit is the refusal of an invitation above a member's limit.
+const MemberLimit = "REMOTE_MEMBER_LIMIT"
+
 type InviteRequest struct {
 	Name    string `json:"name"`
 	Role    string `json:"role"`
@@ -84,6 +93,42 @@ func networkActor(ctx context.Context, tx *sql.Tx, actor remoteprotocol.Grant, n
 		return Member{}, denied()
 	}
 	return m, nil
+}
+
+// dropUnusedInvites removes what a member and its agents left unused: ended
+// invitations, and agents whose only invitations have ended.
+func dropUnusedInvites(tx *sql.Tx, member string, now uint64) error {
+	if _, err := tx.Exec(`DELETE FROM invites WHERE used_at_ms IS NULL AND expires_at_ms<=?1
+ AND member_id IN (SELECT member_id FROM network_members WHERE member_id=?2 OR owner_member_id=?2)`, now, member); err != nil {
+		return err
+	}
+	ids, err := idsIn(tx, `SELECT n.member_id FROM network_members n JOIN members m USING(remote_id,member_id)
+ WHERE n.owner_member_id=? AND m.revoked_at_ms IS NULL
+ AND NOT EXISTS(SELECT 1 FROM invites i WHERE i.member_id=n.member_id)
+ AND NOT EXISTS(SELECT 1 FROM member_machines d WHERE d.member_id=n.member_id)`, member)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := one(tx, "DELETE FROM network_members WHERE member_id=?", id); err != nil {
+			return err
+		}
+		if err := one(tx, "DELETE FROM members WHERE member_id=?", id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func memberRoom(tx *sql.Tx, limit int, count, member, refusal string) error {
+	var used int
+	if err := tx.QueryRow(count, member).Scan(&used); err != nil {
+		return err
+	}
+	if used >= limit {
+		return remoteprotocol.NewError(MemberLimit, refusal)
+	}
+	return nil
 }
 
 // A nil actor is reserved for private control socket calls.
@@ -108,10 +153,22 @@ func (s *Store) Invite(ctx context.Context, origin string, actor *remoteprotocol
 				return out, denied()
 			}
 			creator = actor.ClientID
+			if err := dropUnusedInvites(tx, m.MemberID, now); err != nil {
+				return out, err
+			}
 			switch {
 			case in.Self:
 				if in.Owner != "" || in.Name != "" {
 					return out, denied()
+				}
+				if in.Rotate {
+					// A new rotation takes the place of one that was never claimed.
+					if _, err := tx.Exec("DELETE FROM invites WHERE replace_id=? AND used_at_ms IS NULL", creator); err != nil {
+						return out, err
+					}
+				} else if err := memberRoom(tx, OpenInvitesPerMember, "SELECT count(*) FROM invites WHERE member_id=? AND replace_id IS NULL AND used_at_ms IS NULL", m.MemberID,
+					fmt.Sprintf("No invitation was made, because this member already has %d open ones. Use one of them, or try again later: an unused invitation ends after 24 hours.", OpenInvitesPerMember)); err != nil {
+					return out, err
 				}
 				out.Member = m.MemberID
 				device = actor.Kind
@@ -119,6 +176,10 @@ func (s *Store) Invite(ctx context.Context, origin string, actor *remoteprotocol
 					replace = creator
 				}
 			case in.Owner == m.MemberID:
+				if err := memberRoom(tx, AgentsPerMember, "SELECT count(*) FROM network_members JOIN members USING(remote_id,member_id) WHERE owner_member_id=? AND revoked_at_ms IS NULL", m.MemberID,
+					fmt.Sprintf("No agent was invited, because this member already has %d agents. The owner of the machine can remove one there with tmt remote members revoke <member-id>.", AgentsPerMember)); err != nil {
+					return out, err
+				}
 			default:
 				// Inviting people is the local owner's act, on this machine.
 				return out, denied()
