@@ -142,3 +142,31 @@ func TestDetachKeyIsFoundInEveryKeyboardMode(t *testing.T) {
 		}
 	}
 }
+
+func TestDetachKeyIsFoundWhenItArrivesInTwoReads(t *testing.T) {
+	read := func(parts ...string) (string, bool) {
+		t.Helper()
+		next := func(into []byte) (int, bool, error) {
+			n := copy(into, parts[0])
+			parts = parts[1:]
+			return n, false, nil
+		}
+		data, detach, err := readAttachInput(make([]byte, 64), next, func() (bool, error) { return len(parts) > 0, nil })
+		if err != nil || len(parts) != 0 {
+			t.Fatalf("%q left unread, %v", parts, err)
+		}
+		return string(data), detach
+	}
+	for _, key := range []string{"\x1b[92;5u", "\x1b[27;5;92~", "\x1b[92:124;5:1u"} {
+		for cut := 1; cut < len(key); cut++ {
+			if got, detach := read("ab"+key[:cut], key[cut:]+"c"); got != "ab" || !detach {
+				t.Errorf("%q cut at %d: sent %q, detach %v", key, cut, got, detach)
+			}
+		}
+	}
+	for _, typed := range [][]string{{"\x1b"}, {"a\x1b["}, {"\x1b[92;", "6u"}, {"\x1b", "[A"}, {"\x1b[9", "2;5", ":3u"}} {
+		if got, detach := read(typed...); got != strings.Join(typed, "") || detach {
+			t.Errorf("%q: sent %q, detach %v", typed, got, detach)
+		}
+	}
+}

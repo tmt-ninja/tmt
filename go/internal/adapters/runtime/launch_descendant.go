@@ -49,8 +49,10 @@ func (o Observer) probeLaunchCommand(ctx context.Context, launch Incarnation, ma
 		if err != nil {
 			return "", err
 		}
+		// One process was asked for, so a line break in args is part of an
+		// argument, such as a handoff prompt. A name has none.
 		value = strings.TrimSpace(value)
-		if strings.ContainsRune(value, '\n') {
+		if field == psComm && strings.ContainsRune(value, '\n') {
 			return "", nil
 		}
 		return value, nil
@@ -163,8 +165,8 @@ func uniqueForegroundChild(rows map[int]processRow, launcher, owner, pane int, d
 }
 
 // LaunchField reads one ps field of the exact launch process: comm= (16 KiB)
-// or args= (32 KiB). A failed, non-UTF-8, empty or multi-line read is no
-// value.
+// or args= (32 KiB). A failed, non-UTF-8 or empty read, or a name with a line
+// break, is no value. Arguments keep theirs: a prompt may span lines.
 func (o Observer) LaunchField(ctx context.Context, pid int, field string) (string, bool) {
 	limit := 16 * 1024
 	if field == "args=" {
@@ -175,7 +177,7 @@ func (o Observer) LaunchField(ctx context.Context, pid int, field string) (strin
 		return "", false
 	}
 	value := strings.TrimSpace(string(got.Stdout))
-	if value == "" || strings.ContainsRune(value, '\n') {
+	if value == "" || field != "args=" && strings.ContainsRune(value, '\n') {
 		return "", false
 	}
 	return value, true

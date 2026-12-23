@@ -298,8 +298,8 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.quotaDetails != nil:
 		a.quotaDetailsEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
-	case a.switchTool != nil && a.switchTool.shown:
-		a.switchToolKey(key)
+	case a.restartBatch != nil:
+		a.restartBatchKey(key)
 		return true
 	case a.idleEditor != nil && a.idleEditor.shown:
 		a.idleAlertEvent(tui.Event{Kind: tui.EventKey, Key: key})
@@ -716,7 +716,10 @@ func (a *boardApp) workspaceAction(name string) {
 			c.edit.rename = true
 		}
 	case "SwitchTool":
-		a.openSwitchTool()
+		a.openMemberEdit()
+		if c := a.newMember; c != nil && c.edit != nil && c.shown && c.edit.target.squad == nil {
+			c.edit.dialog.Focus = tui.Focus{Kind: tui.FocusField, Index: 1}
+		}
 	case "IdleAlert":
 		a.openIdleAlert(nil)
 	case "QuotaDetails":

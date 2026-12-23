@@ -48,7 +48,7 @@ func learnsCallerSession(inv invocation) bool {
 		return false
 	}
 	switch inv.path[0] {
-	case "__hook", "__rule-hook", "__digest-hook", "__flush", "__reply-notice-worker", "__request-observer", "mcp", "api":
+	case "__hook", "__rule-hook", "__digest-hook", "__flush", "__member-operation", "__reply-notice-worker", "__request-observer", "mcp", "api":
 		return false
 	}
 	return true

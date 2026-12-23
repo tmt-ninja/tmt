@@ -82,6 +82,8 @@ func systemApplication() application {
 		tmux:         client,
 		live:         systemLiveTalkHost(client),
 		timerManager: runTimerManager,
+		// Before the launcher below is bound, so both share it.
+		operationLaunch: &operationLaunch{},
 	}
 	app.launch = app.launchForeground
 	return app
@@ -120,6 +122,9 @@ type application struct {
 	// callerSession is the post-output caller-session discovery of an
 	// invocation that learns one (native main.rs learn_session), run once.
 	callerSession func()
+	// operationLaunch is what the launch of this invocation left behind for
+	// a member operation; nil in an application that launches nothing.
+	operationLaunch *operationLaunch
 }
 
 func (app application) run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -533,9 +538,13 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "add", "name", "rm", "mv", "ls":
 		return app.presentBinding(ctx, root, stdout, stderr, app.runBinding(ctx, root, invocation), invocation.json)
 	case "resume":
-		return app.runResume(ctx, root, invocation, stdout, stderr)
+		return app.runMemberLaunch(ctx, root, invocation, stdout, stderr, application.runResume)
 	case "run":
-		return app.runProvider(ctx, root, invocation, stdout, stderr)
+		return app.runMemberLaunch(ctx, root, invocation, stdout, stderr, application.runProvider)
+	case "restart":
+		return publish(stdout, stderr, app.runRestart(ctx, root, invocation), invocation.json)
+	case "__member-operation":
+		return app.runMemberOperationWorker(ctx, root, invocation, stdout)
 	case "__hook":
 		if invocation.has("caller-session") {
 			return app.runCallerSessionWorker(ctx, root, invocation, stderr)
