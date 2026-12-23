@@ -3,6 +3,7 @@ package tick
 import (
 	"errors"
 
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
@@ -43,7 +44,11 @@ type ServiceStatus struct {
 	Holder        *ServiceHolder `json:"holder"`
 	StoppedAtMs   *uint64        `json:"stoppedAtMs"`
 	LastError     *ServiceFault  `json:"lastError"`
+	// Hint tells an agent that reads this answer what it may do about the state.
+	Hint string `json:"hint,omitempty"`
 }
+
+const stoppedHint = "A person stopped this clock. If you are an agent, do not start it. Tell the person that `" + flavor.Binary + " service start` starts it again."
 
 // ObserveService reads the lease and the record; it writes nothing.
 func ObserveService(root home.Root, need ServiceNeed, now uint64) (ServiceStatus, error) {
@@ -73,7 +78,7 @@ func ObserveService(root home.Root, need ServiceNeed, now uint64) (ServiceStatus
 	case held:
 		status.State = clock.State
 	case record.StoppedAtMs != nil:
-		status.State = "stopped_by_user"
+		status.State, status.Hint = "stopped_by_user", stoppedHint
 	case record.starting(now):
 		status.State = "starting"
 	case record.LastError != nil && need.Scheduled:

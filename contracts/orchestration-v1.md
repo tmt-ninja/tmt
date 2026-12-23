@@ -727,6 +727,7 @@ program.
 | `holder`        | Null, or `kind`, `pid`, `build`, `startedAtMs` and `heartbeatAtMs`         |
 | `stoppedAtMs`   | When a person stopped it, else null                                        |
 | `lastError`     | Null, or `code`, `message` and `atMs` of the last failed start or run      |
+| `hint`          | Only with `stopped_by_user`: an agent must not start the clock, and tells the person about `tmt service start` |
 
 The first match wins:
 

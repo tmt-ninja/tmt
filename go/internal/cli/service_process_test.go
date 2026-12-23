@@ -285,11 +285,12 @@ func TestBackgroundClockStartsOnceAndStaysStopped(t *testing.T) {
 	w.waitFor("stopped_by_user")
 	w.automaticStarts()
 	w.requireNoClock("after a stop")
-	if status := w.service("status"); status.State != "stopped_by_user" || status.LastError != nil {
+	if status := w.service("status"); status.State != "stopped_by_user" || status.LastError != nil ||
+		!strings.Contains(status.Hint, "do not start it") || !strings.Contains(status.Hint, "tmt service start") {
 		t.Fatalf("after a stop = %+v", status)
 	}
 
-	if status := w.service("start"); status.State != "running" || status.Holder.Kind != "background" || status.StoppedAtMs != nil {
+	if status := w.service("start"); status.State != "running" || status.Holder.Kind != "background" || status.StoppedAtMs != nil || status.Hint != "" {
 		t.Fatalf("start = %+v", status)
 	}
 	if again := w.service("start"); again.State != "running" || len(w.processes()) != 1 {

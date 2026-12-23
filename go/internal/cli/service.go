@@ -15,7 +15,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
-	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
@@ -161,7 +160,7 @@ func (app application) runService(ctx context.Context, root home.Root, inv invoc
 func serviceFields(status tick.ServiceStatus) []clistyle.DetailField {
 	at := func(ms uint64) string { return time.UnixMilli(int64(ms)).Format(time.DateTime) }
 	state := map[string]string{
-		"stopped_by_user": "stopped by you; " + flavor.Binary + " service start runs it again",
+		"stopped_by_user": "stopped by a person",
 		"unconfirmed":     "unconfirmed: a clock holds the lock but does not report",
 		"starting":        "starting",
 	}[status.State]
@@ -186,6 +185,9 @@ func serviceFields(status tick.ServiceStatus) []clistyle.DetailField {
 	}
 	if fault := status.LastError; fault != nil {
 		fields = append(fields, clistyle.DetailField{Label: "last error", Value: fault.Message + " (" + fault.Code + ", " + at(fault.AtMs) + ")"})
+	}
+	if status.Hint != "" {
+		fields = append(fields, clistyle.DetailField{Label: "note", Value: status.Hint})
 	}
 	return fields
 }
