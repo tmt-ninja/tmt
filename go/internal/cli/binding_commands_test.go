@@ -234,6 +234,38 @@ func TestRemoveMarkerMismatchedBindingLikeNative(t *testing.T) {
 	}
 }
 
+// After a crash the next server hands out the same pane IDs. While a restore
+// starts the member of that pane, its process cannot be observed, and the
+// member that was bound to the ID before must still be free to start: the
+// recorded server is not the one that answers.
+func TestABindingOfAnEndedServerIsLostWhileItsPaneIDIsBeingStarted(t *testing.T) {
+	server := tmuxtest.Start(t)
+	pane := strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}", "/bin/sleep", "30"))
+	server.Run("set-option", "-s", tmux.ServerIDOption, "00000000-0000-4000-8000-000000000002")
+	server.Run("set-option", "-p", "-t", pane, "remain-on-exit", "on")
+	server.Run("respawn-pane", "-k", "-t", pane, "/usr/bin/true")
+	deadline := time.Now().Add(5 * time.Second)
+	for strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pane_dead}")) != "1" {
+		if time.Now().After(deadline) {
+			t.Fatal("the pane's process did not end")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	serverPID, err := strconv.ParseUint(strings.TrimSpace(server.Run("display-message", "-p", "#{pid}")), 10, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli := newBindingCLI(nil, func(string) (string, bool) { return "", false })
+	start := "ps-v1:Sat Jan 1 00:00:00 2000"
+	identity := core.Identity{ID: "worker", Name: "Worker", CanonicalName: "worker"}
+	binding := core.Binding{ID: "binding", IdentityID: identity.ID, PaneID: pane, PanePID: 42, PaneIncarnation: &start,
+		Server: core.ServerEvidence{Host: "tmux", Socket: server.Socket, ID: "00000000-0000-4000-8000-000000000001",
+			PID: serverPID, StartTime: "1"}}
+	if state, _ := core.EvaluateBinding(identity, &binding, cli.recordedProbe(t.Context(), binding)); state != core.BindingEndpointLost {
+		t.Fatalf("binding of an ended server = %v, want its endpoint lost", state)
+	}
+}
+
 func TestRemoveRecordedRuntimeRequiresNativeEndedProof(t *testing.T) {
 	const start = "ps-v1:Sat Jan 1 00:00:00 2000"
 	binding := core.Binding{Session: core.BindingSessionState{RuntimeState: "unknown",
