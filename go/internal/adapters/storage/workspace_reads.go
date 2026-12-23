@@ -48,6 +48,11 @@ func ReadWorkspaceBuiltin(ctx context.Context, root home.Root) ([]WorkspaceIdent
 	return readWorkspaceIdentities(ctx, root, "b.transport=?", []any{"pty"})
 }
 
+// ReadWorkspaceBound observes every bound identity, on whatever host.
+func ReadWorkspaceBound(ctx context.Context, root home.Root) ([]WorkspaceIdentity, error) {
+	return readWorkspaceIdentities(ctx, root, "b.id IS NOT NULL", nil)
+}
+
 type workspaceIdentityRow struct {
 	WorkspaceIdentity
 	bindingID *core.BindingID

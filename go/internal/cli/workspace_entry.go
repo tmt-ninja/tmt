@@ -52,9 +52,9 @@ func (app application) workspaceCommand(ctx context.Context, root home.Root, inv
 	}
 	switch inv.path[1] {
 	case "ls":
-		return runWorkspaceInventory(root, inv, builtin, implicit)
+		return runWorkspaceInventory(ctx, root, inv, builtin, implicit)
 	case "save", "rm":
-		return runWorkspaceNamed(root, inv, builtin)
+		return runWorkspaceNamed(ctx, root, inv, builtin)
 	case "show":
 		if builtin {
 			return runBuiltinWorkspacePreview(ctx, root, inv, implicit)

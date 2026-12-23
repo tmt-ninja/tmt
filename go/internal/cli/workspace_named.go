@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -28,7 +29,7 @@ func (r workspaceNamedReport) Human(w io.Writer) error {
 	return err
 }
 
-func runWorkspaceNamed(root home.Root, inv invocation, builtin bool) output.Report {
+func runWorkspaceNamed(ctx context.Context, root home.Root, inv invocation, builtin bool) output.Report {
 	socket := inv.options["socket"]
 	host := "tmux"
 	if builtin {
@@ -53,9 +54,10 @@ func runWorkspaceNamed(root home.Root, inv invocation, builtin bool) output.Repo
 			Host    string `json:"host"`
 			Socket  string `json:"socket,omitempty"`
 			workspace.SnapshotEntry
-		}{Version: 1, Host: host, Socket: socket, SnapshotEntry: entry}
+			unsavedMembers
+		}{Version: 1, Host: host, Socket: socket, SnapshotEntry: entry, unsavedMembers: readUnsaved(ctx, root)}
 		age := time.Duration(max(0, wallClock{}.NowMs()-int64(entry.CapturedAtMs))) * time.Millisecond
-		return workspaceNamedReport{body: body, text: fmt.Sprintf("Saved workspace %q (captured %s).", name, clistyle.RelativeTime(age))}
+		return workspaceNamedReport{body: body, text: strings.TrimSuffix(fmt.Sprintf("Saved workspace %q (captured %s).\n%s", name, clistyle.RelativeTime(age), body.text()), "\n")}
 	}
 	var err error
 	if builtin {

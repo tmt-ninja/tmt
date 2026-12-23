@@ -46,14 +46,107 @@ func TestWorkspaceCaptureAnnotatesOnlyExactRecordedBinding(t *testing.T) {
 		t.Fatal("pane PID without its exact incarnation acquired identity")
 	}
 	process.Start = start
-	marker.Name = "OldOwner"
-	if snapshotIdentity(server, observation, process, records) != nil {
-		t.Fatal("stale binding marker acquired identity")
+	// A rename that did not rewrite the marker loses nobody: IDs own a pane.
+	marker.Name, marker.CanonicalName = "OldOwner", "oldowner"
+	if got := snapshotIdentity(server, observation, process, records); got == nil || got.Name != "Owner" || got.Unverified != nil {
+		t.Fatalf("a renamed member lost its pane: %+v", got)
 	}
-	marker.Name = identity.Name
+	marker = binding.Marker(identity)
+	marker.IdentityID = "somebody-else"
+	if snapshotIdentity(server, observation, process, records) != nil {
+		t.Fatal("a marker of another identity acquired this one")
+	}
+	marker = binding.Marker(identity)
 	server.Socket += "-other"
 	if snapshotIdentity(server, observation, process, records) != nil {
 		t.Fatal("annotation crossed the recorded server boundary")
+	}
+}
+
+// A pane that cannot prove its recorded member still names it, marked; a pane
+// that belongs to somebody else never does.
+func TestWorkspaceCaptureNeverSavesARecordedMemberAsAnEmptyPane(t *testing.T) {
+	start, other := "pane-start", "other-start"
+	server := core.ServerEvidence{Host: "tmux", ID: "marked", Socket: "/private/socket", PID: 10, StartTime: "200"}
+	identity := core.Identity{ID: "owner", Name: "Owner", CanonicalName: "owner", Lifetime: core.LifetimeSaved}
+	session := core.ResumeSession{Driver: "codex", Mode: "embedded", ProviderSession: "conversation"}
+	for _, test := range []struct {
+		name   string
+		change func(server *core.ServerEvidence, pane *core.PaneObservation, process *runtime.Incarnation, binding *core.Binding)
+		want   string
+	}{
+		{"marker gone", func(_ *core.ServerEvidence, pane *core.PaneObservation, _ *runtime.Incarnation, _ *core.Binding) {
+			pane.Marker = nil
+		}, "pane_marker"},
+		{"marker of another TMT store", func(_ *core.ServerEvidence, pane *core.PaneObservation, _ *runtime.Incarnation, _ *core.Binding) {
+			pane.Marker.BindingID, pane.Marker.IdentityID = "foreign", "stranger"
+		}, "pane_marker"},
+		{"process start not read", func(_ *core.ServerEvidence, _ *core.PaneObservation, process *runtime.Incarnation, _ *core.Binding) {
+			*process = runtime.Incarnation{}
+		}, "pane_start"},
+		{"process start never recorded", func(_ *core.ServerEvidence, _ *core.PaneObservation, _ *runtime.Incarnation, binding *core.Binding) {
+			binding.PaneIncarnation = nil
+		}, "pane_start"},
+		{"marker of another member here", func(_ *core.ServerEvidence, pane *core.PaneObservation, _ *runtime.Incarnation, _ *core.Binding) {
+			pane.Marker.BindingID, pane.Marker.IdentityID = "second", "second-owner"
+		}, ""},
+		{"another process in the pane", func(_ *core.ServerEvidence, pane *core.PaneObservation, _ *runtime.Incarnation, _ *core.Binding) {
+			pane.PID, pane.Marker = 12, nil
+		}, ""},
+		{"the PID used again", func(_ *core.ServerEvidence, pane *core.PaneObservation, process *runtime.Incarnation, _ *core.Binding) {
+			process.Start, pane.Marker = other, nil
+		}, ""},
+		{"a new server with the same pane ID", func(server *core.ServerEvidence, pane *core.PaneObservation, _ *runtime.Incarnation, _ *core.Binding) {
+			server.PID, server.StartTime, pane.Marker = 20, "300", nil
+		}, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			binding := core.Binding{ID: "binding", IdentityID: identity.ID, Server: server, PaneID: "%0", PanePID: 11, PaneIncarnation: &start}
+			marker := binding.Marker(identity)
+			live, pane, process := server, core.PaneObservation{ID: "%0", PID: 11, Marker: &marker}, runtime.Incarnation{PID: 11, Start: start}
+			test.change(&live, &pane, &process, &binding)
+			record := storage.WorkspaceIdentity{Identity: identity, Binding: &binding, Remembered: &session}
+			bindings := map[core.BindingID]storage.WorkspaceIdentity{binding.ID: record, "second": {}}
+			if got := snapshotIdentity(live, pane, process, bindings); got != nil {
+				t.Fatalf("proved without evidence: %+v", got)
+			}
+			got := unverifiedIdentity(live, pane, process, record, bindings)
+			if test.want == "" {
+				if got != nil {
+					t.Fatalf("named a member in somebody else's pane: %+v", got)
+				}
+				return
+			}
+			if got == nil || got.ID != "owner" || got.Session == nil || *got.Session != "conversation" ||
+				got.Unverified == nil || *got.Unverified != test.want {
+				t.Fatalf("saved %+v, want the member marked %s", got, test.want)
+			}
+		})
+	}
+}
+
+// The old server's member and the new server's member can both be recorded in
+// pane %5 of one socket; whichever row comes last must not hide the live one.
+func TestWorkspaceCaptureLooksOnlyAtTheMembersOfThisServer(t *testing.T) {
+	server := core.ServerEvidence{Host: "tmux", ID: "new", Socket: "/private/socket", PID: 20, StartTime: "300"}
+	old := server
+	old.ID, old.PID, old.StartTime = "old", 10, "200"
+	row := func(id core.IdentityID, server core.ServerEvidence, pid uint64) storage.WorkspaceIdentity {
+		return storage.WorkspaceIdentity{Identity: core.Identity{ID: id, Name: core.Name(id), Lifetime: core.LifetimeSaved},
+			Binding: &core.Binding{ID: core.BindingID("binding-" + id), IdentityID: id, Server: server, PaneID: "%5", PanePID: pid}}
+	}
+	live, stale := row("live", server, 21), row("stale", old, 11)
+	for name, rows := range map[string][]storage.WorkspaceIdentity{"stale last": {live, stale}, "stale first": {stale, live}} {
+		t.Run(name, func(t *testing.T) {
+			got := unverifiedIdentity(server, core.PaneObservation{ID: "%5", PID: 21}, runtime.Incarnation{PID: 21, Start: "s"},
+				recordedPanes(server, rows)["%5"], nil)
+			if got == nil || got.ID != "live" || got.Unverified == nil {
+				t.Fatalf("saved %+v, want the live member", got)
+			}
+		})
+	}
+	if panes := recordedPanes(server, []storage.WorkspaceIdentity{stale}); len(panes) != 0 {
+		t.Fatalf("a member of the old server was found in the new one: %+v", panes)
 	}
 }
 
