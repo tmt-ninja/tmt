@@ -64,7 +64,7 @@ func newRestartWorldIn(t *testing.T, world, tmt, bin string) *restartWorld {
 	w := &restartWorld{t: t, ctx: ctx, server: tmuxtest.Start(t), tmt: tmt, dir: world, path: path,
 		env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir,
 			"PATH="+path, "TMT_EXECUTABLE="+tmt, "CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"),
-			"CODEX_HOME="+filepath.Join(world, "codex"), "TMT_FAKE_AGENT="+world))}
+			"CODEX_HOME="+filepath.Join(world, "codex"), "TMT_FAKE_AGENT="+world, "TMT_HOOK_DEBUG=1"))}
 	// A window that a restart opens has only the server's environment.
 	for _, entry := range w.env {
 		name, value, _ := strings.Cut(entry, "=")
@@ -145,6 +145,9 @@ func (w *restartWorld) starts() (starts []fakeAgentRecord) {
 
 func (w *restartWorld) screens() string {
 	var screens strings.Builder
+	// A hook that spent its budget recorded nothing, and says so only here.
+	hooks, _ := os.ReadFile(filepath.Join(w.dir, "hooks.log"))
+	screens.Write(hooks)
 	for line := range strings.Lines(w.server.Run("list-panes", "-a", "-F", "#{pane_id} #{pane_current_command}")) {
 		pane, _, _ := strings.Cut(line, " ")
 		screens.WriteString(line + strings.TrimSpace(w.server.Run("capture-pane", "-p", "-J", "-t", pane)) + "\n")
