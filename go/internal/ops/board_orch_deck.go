@@ -39,7 +39,7 @@ func (a *boardApp) paintOrchDeck(buffer *tui.Buffer, area tui.Rect) {
 		return
 	}
 	snapshot := state.snapshot()
-	title, note := "Schedule", ""
+	title, note, approvalOff := "Schedule", "", false
 	switch state.deck {
 	case deckRules:
 		if snapshot != nil {
@@ -48,12 +48,16 @@ func (a *boardApp) paintOrchDeck(buffer *tui.Buffer, area tui.Rect) {
 	case deckJobs:
 		title = "Jobs"
 		if snapshot != nil && snapshot.jobs.listed != nil {
-			note = state.jobNote(snapshot.jobs.listed)
+			note, approvalOff = state.jobNote(snapshot.jobs.listed), snapshot.jobs.listed.approvalOff
 		}
 	case deckOwner:
 		title, note = "Digest owner", a.ownerStatus()
 	}
-	paintSectionRule(buffer, deckLine(area, area.Y), title, tui.RawLine(note), state.section == sectionDeck, a.look)
+	heading := tui.RawLine(note)
+	if approvalOff {
+		heading = a.approvalOffNote(title, note, int(area.Width))
+	}
+	paintSectionRule(buffer, deckLine(area, area.Y), title, heading, state.section == sectionDeck, a.look)
 	body := tui.NewRect(area.X, area.Y+1, area.Width, satSub16(area.Height, 1))
 	if body.IsEmpty() {
 		return
@@ -234,7 +238,7 @@ func jobStateWords(snapshot *orchSnapshot, job cronJobRow) (string, clistyle.Rol
 			return "✕ failed", clistyle.RoleBlocked
 		}
 		if job.approvalOff && !*job.approved {
-			return "○ no approval", clistyle.RoleWaiting
+			return "✓ unapproved", clistyle.RoleWorking
 		}
 		return "✓ ready", clistyle.RoleWorking
 	case cronJobHeld:
@@ -291,6 +295,20 @@ func jobNext(snapshot *orchSnapshot, job cronJobRow) string {
 		return snapshot.clockTime(*next)
 	}
 	return "—"
+}
+
+// approvalOffNote puts the setting before the counts. A heading drops a note that
+// does not fit, so the last counts go first: the setting must stay visible.
+func (a *boardApp) approvalOffNote(title, counts string, width int) tui.Line {
+	const off = "approval off"
+	for counts != "" && sectionNeeded(title, clistyle.DisplayWidth(off+" · "+counts)) > width {
+		counts = counts[:max(strings.LastIndex(counts, " · "), 0)]
+	}
+	spans := []tui.Span{tui.StyledSpan(off, a.look.role(clistyle.RoleWaiting))}
+	if counts != "" {
+		spans = append(spans, tui.RawSpan(" · "+counts))
+	}
+	return tui.LineFromSpans(spans...)
 }
 
 // jobNote is the Jobs page status in the deck heading: 5 ready · 11 paused.

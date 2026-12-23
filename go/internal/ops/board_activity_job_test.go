@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
 func activityJobsCase(t *testing.T) *boardApp {
@@ -456,11 +458,31 @@ func TestABoardShowsThatApprovalIsOff(t *testing.T) {
 		for i := range rows[:3] {
 			rows[i].approvalOff = true
 		}
-		if got := screenOf(a, 100, 36); !strings.Contains(got, "yes  ·  approval is off") || !strings.Contains(got, "○ no approval") || strings.Contains(got, "needs approval") {
+		if got := screenOf(a, 80, 36); strings.Contains(got, "approval off") {
+			t.Errorf("%s: the heading must follow the setting:\n%s", look.name, got)
+		}
+		a.orch.snapshot().jobs.listed.approvalOff = true
+		for _, width := range []uint16{80, 100, 240} {
+			if got := screenOf(a, width, 36); !strings.Contains(got, " approval off · 4 ready · ") {
+				t.Errorf("%s: %d columns do not show the setting:\n%s", look.name, width, got)
+			}
+		}
+		for width, want := range map[int]string{45: "approval off · 4 ready · 1 held", 35: "approval off · 4 ready", 25: "approval off"} {
+			if got := a.approvalOffNote("Jobs", "4 ready · 1 held", width); got.Width() != clistyle.DisplayWidth(want) {
+				t.Errorf("%s: at %d columns the heading must keep %q, got %d columns", look.name, width, want, got.Width())
+			}
+		}
+		// Only a ready check takes the word; the others keep their own.
+		rows[1].state = cronJobPaused
+		if got := screenOf(a, 100, 36); strings.Contains(got, "✓ unapproved") {
+			t.Errorf("%s: a paused check looks ready:\n%s", look.name, got)
+		}
+		rows[1].state = cronJobReady
+		if got := screenOf(a, 100, 36); !strings.Contains(got, "yes  ·  approval is off") || !strings.Contains(got, "✓ unapproved") || strings.Contains(got, "needs approval") {
 			t.Errorf("%s: an approved check while approval is off:\n%s", look.name, got)
 		}
 		a.orch.job = &rows[1].jobID
-		if got := screenOf(a, 100, 36); !strings.Contains(got, "○ no  ·  approval is off") || strings.Contains(got, "tmt orch job approve") {
+		if got := screenOf(a, 100, 36); !strings.Contains(got, "no  ·  runs without one, approval is off") || strings.Contains(got, "tmt orch job approve") {
 			t.Errorf("%s: a check without an approval:\n%s", look.name, got)
 		}
 	}
@@ -478,7 +500,7 @@ func TestOnlyAStatedFalseMeansThatApprovalIsOff(t *testing.T) {
 		row.Set("approved", false)
 		page := Obj(append([]any{"jobs", []any{row}, "nextCursor", nil}, tc.page...)...)
 		listed, problem := readCronJobRows(func(string, any) (any, *SquadError) { return page, nil })
-		if problem != "" || listed.rows[0].needsApproval() != tc.needs || listed.rows[0].approvalOff == tc.needs {
+		if problem != "" || listed.rows[0].needsApproval() != tc.needs || listed.rows[0].approvalOff == tc.needs || listed.approvalOff == tc.needs {
 			t.Errorf("%s: %+v, %s", name, listed, problem)
 		}
 	}

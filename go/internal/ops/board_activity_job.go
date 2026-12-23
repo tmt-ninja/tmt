@@ -168,7 +168,7 @@ func (a *boardApp) jobCard(s *orchSnapshot) (string, []cardRow) {
 		span := cardSpan{"yes", clistyle.RoleWorking, false}
 		switch {
 		case !*j.approved:
-			span = cardSpan{"○ no  ·  approval is off", clistyle.RoleWaiting, false}
+			span = cardSpan{"no  ·  runs without one, approval is off", clistyle.RoleText, false}
 		case j.approvalOff:
 			span.text = "yes  ·  approval is off"
 		}

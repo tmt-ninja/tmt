@@ -283,6 +283,8 @@ type cronJobRows struct {
 	rows []cronJobRow
 	// more: more jobs exist than the bounded read covers.
 	more bool
+	// approvalOff: the setting itself, also while no check job is listed.
+	approvalOff bool
 }
 
 // readCronJobRows lists every job through Core's public API, in pages. An
@@ -300,6 +302,7 @@ func readCronJobRows(api func(operation string, input any) (any, *SquadError)) (
 		}
 		// Only an explicit false: an older Core has no such setting.
 		required, stated := Bool(Path(value, "approvalRequired"))
+		rows.approvalOff = stated && !required
 		jobs, ok := Arr(Path(value, "jobs"))
 		if !ok {
 			return nil, "Invalid Core job list."
@@ -309,7 +312,7 @@ func readCronJobRows(api func(operation string, input any) (any, *SquadError)) (
 			if !ok {
 				return nil, "Invalid Core job row."
 			}
-			job.approvalOff = job.approved != nil && stated && !required
+			job.approvalOff = job.approved != nil && rows.approvalOff
 			rows.rows = append(rows.rows, job)
 		}
 		cursor = Path(value, "nextCursor")
