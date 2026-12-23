@@ -837,6 +837,18 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		if err != nil {
 			return bindingFailure("IDENTITY_ERROR", "Could not read member operations.", 1)
 		}
+		// One query names the person for every row; a target lookup reports no mark.
+		people := map[core.IdentityID]bool{}
+		if mode != listTargetOnly {
+			mark := "true"
+			marked, err := tx.Identities().ListMatchingMetadata([]core.MetadataFilter{{Key: core.UserMark, Value: &mark}})
+			if err != nil {
+				return err
+			}
+			for _, identity := range marked {
+				people[identity.ID] = true
+			}
+		}
 		// Re-read after probing. Keep the original membership and compare
 		// against the current binding before any touch, detach or retirement.
 		var current map[core.IdentityID]bindingEntry
@@ -874,11 +886,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			if err != nil {
 				return rememberedDisplayFailure()
 			}
-			metadata, err := tx.Identities().ReadMetadata(row.entry.identity.ID)
-			if err != nil {
-				return err
-			}
-			listed := listedBinding{reconciledBinding: row, display: display, person: metadata["user"] == "true"}
+			listed := listedBinding{reconciledBinding: row, display: display, person: people[row.entry.identity.ID]}
 			if operation, ok := operations[row.entry.identity.ID]; ok {
 				listed.operation = &operation
 			}
