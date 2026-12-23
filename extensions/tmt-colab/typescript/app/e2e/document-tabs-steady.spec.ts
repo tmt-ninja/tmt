@@ -305,17 +305,24 @@ for (const [width, wait] of [
         const { left, top, width, height } = node.getBoundingClientRect();
         return [left, top, width, height].map(Math.round).join(' ');
       };
+      // While a page waits, the last one is still in the document and not drawn: only what is drawn
+      // counts, and it is there once.
+      const drawn = (selector: string) => {
+        const nodes = [...document.querySelectorAll(`#tabs-fixture ${selector}`)].filter(
+          (node) => node.getClientRects().length > 0,
+        );
+        return nodes.length === 1 ? nodes[0] : null;
+      };
       const read = () => {
-        const root = document.getElementById('tabs-fixture')!;
         const look = ['chat', 'comments', 'resources'].map((id) => {
-          const button = root.querySelector(`.tmt-side-rail [data-id="${id}"] button`);
+          const button = drawn(`.tmt-side-rail [data-id="${id}"] button`);
           if (!button) return `${id} absent`;
           const { color, backgroundColor, opacity } = getComputedStyle(button);
           return `${id} ${color} ${backgroundColor} ${opacity}`;
         });
         const line = [
-          `panel ${place(root.querySelector('.tmt-side-panel:not([hidden])'))}`,
-          `rail ${place(root.querySelector('.tmt-side-rail'))}`,
+          `panel ${place(drawn('.tmt-side-panel:not([hidden])'))}`,
+          `rail ${place(drawn('.tmt-side-rail'))}`,
           ...look,
         ].join(' | ');
         if (seen.at(-1) !== line) seen.push(line);
