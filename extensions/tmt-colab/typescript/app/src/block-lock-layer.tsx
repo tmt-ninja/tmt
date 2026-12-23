@@ -13,9 +13,16 @@ import { flushSync } from 'react-dom';
 import { BrowserAction } from '@tmt/browser-ui/react';
 import { BlockToast } from '@tmt/browser-ui/blocks';
 import { advance, type Changed, type Left, type Visit } from './block-lock-visits.js';
-import { lockedRegions, pictureBands, regionBox, type FrameBox } from './block-lock-frames.js';
+import {
+  inRegion,
+  lockedRegions,
+  pictureBands,
+  regionBox,
+  type FrameBox,
+} from './block-lock-frames.js';
 import type { BlockLock } from './edit-lock-layer.js';
 import type { OutlineAgent } from './page-outline.js';
+import { clearRecentUpdate } from './recent-update.js';
 import { text } from './strings.js';
 
 interface Drawn {
@@ -118,6 +125,9 @@ function useRegions(
           const box = regionBox(region, place);
           if (!box) return [];
           if (touched.size && !region.some((block) => touches(block, touched))) return [];
+          // The region speaks for everything in it, also for what is between the agent's blocks.
+          for (const own of page.querySelectorAll<HTMLElement>('[data-recent-update]'))
+            if (inRegion(region, own)) clearRecentUpdate(own);
           return [
             {
               key: `${key}:${at}`,
@@ -147,7 +157,11 @@ function useRegions(
       watch();
       follow();
     });
-    changes.observe(page, { childList: true, subtree: true, attributeFilter: ['open', 'hidden'] });
+    changes.observe(page, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ['open', 'hidden', 'data-recent-update'],
+    });
     document.fonts?.addEventListener('loadingdone', measure);
     watch();
     measure();

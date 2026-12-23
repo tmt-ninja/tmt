@@ -112,6 +112,7 @@ import { BLOCK_CELL_BYTES, richType } from './blocks.js';
 import { BlockTextEditor, type TextRange } from './block-text-editor.js';
 import type { BlockTree } from './block-tree.js';
 import { text as strings } from './strings.js';
+import { clearRecentUpdate, markRecentUpdate } from './recent-update.js';
 import { DiagramBlock } from './diagram-block.js';
 import { type Drag, useBlockDrag } from './use-block-drag.js';
 import {
@@ -430,21 +431,6 @@ class ReadingPosition extends Component<ReadingProps, object, ReadingAnchor | nu
   render() {
     return null;
   }
-}
-
-const updateTimers = new WeakMap<HTMLElement, number>();
-function clearRecentUpdate(block: HTMLElement) {
-  window.clearTimeout(updateTimers.get(block));
-  delete block.dataset.recentUpdate;
-  updateTimers.delete(block);
-}
-function markRecentUpdate(block: HTMLElement) {
-  window.clearTimeout(updateTimers.get(block));
-  block.dataset.recentUpdate = strings.updatedJustNow;
-  updateTimers.set(
-    block,
-    window.setTimeout(() => clearRecentUpdate(block), 3000),
-  );
 }
 
 /**

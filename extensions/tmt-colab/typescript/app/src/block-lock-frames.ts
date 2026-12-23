@@ -48,6 +48,19 @@ export function lockedRegions(page: ParentNode, ids: ReadonlySet<string>): HTMLE
   return regions;
 }
 
+/** The block is in the region: one of its blocks, inside one, or between two of them. */
+export function inRegion(region: readonly HTMLElement[], block: HTMLElement): boolean {
+  const [first, last] = [region[0]!, region.at(-1)!];
+  return (
+    last.contains(block) ||
+    first.contains(block) ||
+    Boolean(
+      first.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING &&
+      block.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+  );
+}
+
 /** Closer than this, two pictures have no other block between them. */
 const PICTURE_GAP = 40;
 

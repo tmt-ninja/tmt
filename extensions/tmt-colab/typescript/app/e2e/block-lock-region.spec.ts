@@ -274,14 +274,16 @@ for (const [width, theme] of [
     await run(page, 'setBlocks', changed);
     await expect(own).toBeVisible();
     await page.screenshot({ path: info.outputPath('1-own-mark.png') });
-    await run(page, 'setEditLocks', [lock([id(2), id(3)])]);
+    await run(page, 'setEditLocks', [lock([id(2), id(5)])]);
     await expect(frames(page)).toHaveCount(1);
     await expect(own).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('2-locked.png') });
+    // Block 4 is not locked, but stands in the region, between two blocks that are.
     const again = structuredClone(changed);
-    again[id(3)]!.text = text('Changed under the lock.');
+    again[id(2)]!.text = text('Changed under the lock.');
+    again[id(4)]!.text = text('Changed beside the lock.');
     await run(page, 'setBlocks', again);
-    await run(page, 'setEditLocks', [lock([id(2), id(3)], { revision: '2', released: true })]);
+    await run(page, 'setEditLocks', [lock([id(2), id(5)], { revision: '2', released: true })]);
     await expect(frames(page).first()).toHaveAttribute('data-updated', 'true');
     await expect(frames(page)).toHaveCount(0);
     const { seen } = await read();
