@@ -91,6 +91,7 @@ type Sub struct {
 	Guest                string // the member, for a guest's tab
 	Out                  chan colabschema.AppliedChange
 	left                 bool
+	meta                 object // what a guest has of the page's metadata
 }
 
 // Joined is what a tab gets at one moment: what it missed, or the whole page
@@ -489,7 +490,7 @@ func (p *Page) tell(c colabschema.AppliedChange) {
 	for s := range p.subs {
 		c := c
 		if s.Guest != "" {
-			c = p.guestChange(c)
+			c = p.guestChange(s, c)
 		}
 		select {
 		case s.Out <- c:
@@ -499,13 +500,14 @@ func (p *Page) tell(c colabschema.AppliedChange) {
 	}
 }
 
-// guestChange is a change as a guest gets it.
-func (p *Page) guestChange(c colabschema.AppliedChange) colabschema.AppliedChange {
-	c.Ops = slices.Clone(c.Ops)
-	for i, op := range c.Ops {
-		if op.ID == metaPart {
-			c.Ops[i].Put = colabschema.GuestMeta(p.now.Meta, p.now.Blocks)
-		}
+// guestChange is a change as this guest gets it: no source of a page from before
+// its blocks, and the metadata whenever theirs is another one. That is also when
+// a block begins to show a file that the page had already.
+func (p *Page) guestChange(s *Sub, c colabschema.AppliedChange) colabschema.AppliedChange {
+	c.Ops = slices.DeleteFunc(slices.Clone(c.Ops), func(op colabschema.AppliedOp) bool { return op.ID == metaPart || op.ID == htmlPart })
+	if meta := colabschema.GuestMeta(p.now.Meta, p.now.Blocks); !reflect.DeepEqual(meta, s.meta) {
+		s.meta = meta
+		c.Ops = append(c.Ops, colabschema.AppliedOp{ID: metaPart, Put: meta})
 	}
 	return c
 }
@@ -545,7 +547,8 @@ func (p *Page) JoinGuest(ctx context.Context, member, device, name, writer strin
 	s, j, err := p.join(ctx, &Sub{Device: device, Name: name, Writer: writer, Guest: member}, fresh, 0, now)
 	if err == nil {
 		page := *j.Page
-		page.HTML, page.Meta = "", colabschema.GuestMeta(page.Meta, page.Blocks)
+		s.meta = colabschema.GuestMeta(page.Meta, page.Blocks)
+		page.HTML, page.Meta = "", s.meta
 		j.Page = &page
 	}
 	return s, j, err

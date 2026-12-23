@@ -241,7 +241,7 @@ func TestAGuestAsksForNothingElse(t *testing.T) {
 	f.guestTab(t).join()
 	h := contextHeader(t, memberContext(guestMember, guestPhone))
 	want := string(f.request(t, "GET", "/api/guest", nil, h, 403))
-	for _, path := range []string{"/api/pages", "/api/pages/" + id(1), "/api/pages/" + id(9), "/api/pages/" + id(98), "/api/templates", "/api/serve-release", "/api/devices/register", "/api/events", "/sync", "/api/guest/x"} {
+	for _, path := range []string{"/api/pages", "/api/pages/" + id(1), "/api/pages/" + id(9), "/api/pages/" + id(98), "/api/templates", "/api/serve-release", "/api/devices/register", "/api/events", "/sync", "/api/guest/x", ManagementPath, AttachReadPath, BrowserManagementPath} {
 		for _, method := range []string{"GET", "POST"} {
 			if got := string(f.request(t, method, path, nil, h, 403)); got != want {
 				t.Errorf("%s %s: %s", method, path, got)

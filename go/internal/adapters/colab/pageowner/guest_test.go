@@ -180,3 +180,25 @@ func TestARemovedGuestChangesNothing(t *testing.T) {
 		t.Fatal(now.Blocks[blockID(0)])
 	}
 }
+
+func TestAGuestLearnsOfAFileWhenABlockShowsIt(t *testing.T) {
+	g := withGuest(t, fourBlocks())
+	const file = "10000000-0000-4000-8000-0000000000f1"
+	g.page.now.Meta["attachments"] = []any{object{"attachmentId": file, "filename": "notes.txt"}}
+	change := func(ops ...colabschema.AppliedOp) string {
+		raw, err := json.Marshal(g.page.guestChange(g.guest, colabschema.AppliedChange{Ops: ops}))
+		must(t, err)
+		return string(raw)
+	}
+	if got := change(colabschema.AppliedOp{ID: metaPart, Put: g.page.now.Meta}, colabschema.AppliedOp{ID: htmlPart, Put: "<p>From before</p>"}); strings.Contains(got, "put") {
+		t.Fatal(got)
+	}
+	shown := object{"type": "image", "parent": "root", "pos": "z", "props": object{"variant": "file", "files": []any{object{"name": "notes.txt", "href": "colab-attachment:" + file}}}}
+	g.page.now.Blocks[blockID(9)] = shown
+	if got := change(colabschema.AppliedOp{ID: blockID(9), Put: shown}); !strings.Contains(got, `"filename":"notes.txt"`) {
+		t.Fatal(got)
+	}
+	if got := change(); strings.Contains(got, "notes.txt") {
+		t.Fatal("told twice", got)
+	}
+}

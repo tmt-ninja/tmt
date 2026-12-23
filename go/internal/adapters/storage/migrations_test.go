@@ -921,6 +921,7 @@ var separateSQLiteStores = map[string]string{
 	"go/internal/extstate/store.go":                         "an extension state store's own tables; extstate.TestStoreMigratesWritesAndReadsLikeTheNativeStore",
 	"go/internal/ops/state.go":                              "tmt-ops ops.db; ops.TestStateMigrationSQLMatchesNative",
 
+	"go/internal/adapters/storage/colabstore/pagestore/guests.go":  "Colab pages.db, only on a hub; pagestore.TestOnlyAHubHasGrants",
 	"go/internal/adapters/storage/colabstore/page_usage.go":        "Colab space.db, optional derived table; colabstore.TestCountersFollowEveryRow",
 	"go/internal/adapters/storage/colabstore/page_usage.sql":       "Colab space.db, optional derived table; colabstore.TestCountersFollowEveryRow",
 	"go/internal/adapters/storage/colabstore/unwritten.go":         "Colab space.db, a list that exists only with the page store; page.TestTypedTextIsWrittenBackBeforeAnyoneReadsThePage",
