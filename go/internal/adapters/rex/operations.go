@@ -1,0 +1,281 @@
+package rex
+
+import (
+	"encoding/json"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+)
+
+const (
+	maxPanes = 4096
+	// captureLimit leaves room for JSON escaping within the 1 MiB answer.
+	captureLimit = 480 * 1024
+)
+
+type rexProcess struct {
+	PID  uint64 `json:"pid"`
+	Name string `json:"name"`
+	Cwd  string `json:"cwd"`
+}
+
+type rexBlock struct {
+	ID      string `json:"id"`
+	Process struct {
+		Child      *rexProcess     `json:"child"`
+		Foreground *rexProcess     `json:"foreground"`
+		LastExit   json.RawMessage `json:"last_exit"`
+	} `json:"process"`
+}
+
+type rexSnapshot struct {
+	Status struct {
+		InstanceID string `json:"instance_id"`
+	} `json:"status"`
+	// Lua encodes an empty list as an object.
+	Blocks blockList `json:"blocks"`
+}
+
+type blockList []rexBlock
+
+func (l *blockList) UnmarshalJSON(data []byte) error {
+	if string(data) == "{}" {
+		*l = nil
+		return nil
+	}
+	var rows []rexBlock
+	if err := json.Unmarshal(data, &rows); err != nil {
+		return err
+	}
+	*l = rows
+	return nil
+}
+
+func validPID(pid uint64) bool { return pid > 0 && pid < 1<<53 }
+
+func plain(value string, maxBytes int) bool {
+	return len(value) <= maxBytes && utf8.ValidString(value) && !strings.ContainsFunc(value, unicode.IsControl)
+}
+
+func badRequest(message string) *failure { return fail(driverprotocol.ErrorBadRequest, message) }
+
+func (d *driver) block(socket, pane string) (string, *failure) {
+	if !validSocket(socket) {
+		return "", badRequest("the socket is not an absolute path")
+	}
+	if !d.grammar.IsPaneID(pane) {
+		return "", badRequest("the pane ID is not a Rex pane")
+	}
+	block, ok := blockID(pane)
+	if !ok {
+		return "", fail(driverprotocol.ErrorNotFound, "the pane is gone")
+	}
+	return block, nil
+}
+
+func (d *driver) snapshot(socket string, blocks *[]string, until time.Time) (rexSnapshot, *failure) {
+	return call[rexSnapshot](d, socket, until, scriptRequest{Op: "snapshot", Blocks: blocks})
+}
+
+// pane reads one block's evidence. A block whose program has ended is no pane.
+func (b rexBlock) pane() (*driverprotocol.Pane, *failure) {
+	id, ok := paneID(b.ID)
+	if !ok {
+		return nil, fail(driverprotocol.ErrorFailed, "Rex reported an invalid block")
+	}
+	if b.Process.Child == nil || !validPID(b.Process.Child.PID) {
+		if len(b.Process.LastExit) != 0 && string(b.Process.LastExit) != "null" {
+			return nil, nil
+		}
+		return nil, fail(driverprotocol.ErrorFailed, "Rex reported no process for a pane")
+	}
+	pane := &driverprotocol.Pane{ID: id, PanePID: b.Process.Child.PID}
+	shown := b.Process.Foreground
+	if shown == nil {
+		shown = b.Process.Child
+	}
+	if plain(shown.Name, 256) {
+		pane.Command = shown.Name
+	}
+	if strings.HasPrefix(shown.Cwd, "/") && plain(shown.Cwd, 4096) {
+		pane.Cwd = &shown.Cwd
+	}
+	return pane, nil
+}
+
+func (d *driver) Caller(request driverprotocol.Request[driverprotocol.CallerRequest]) (reply driverprotocol.CallerResponse, _ *failure) {
+	until := deadline(request.DeadlineMs)
+	block := request.Body.Env["REX_BLOCK"]
+	socket, local := localSocket(request.Body.Env["REX_SERVER"])
+	if _, ok := paneID(block); !ok || !local {
+		return reply, nil
+	}
+	found, err := d.snapshot(socket, &[]string{block}, until)
+	if err != nil {
+		return reply, err
+	}
+	for _, row := range found.Blocks {
+		pane, err := row.pane()
+		if err != nil {
+			return reply, err
+		}
+		if pane != nil && row.ID == block {
+			reply.Pane = &driverprotocol.CallerPane{ID: pane.ID, Socket: socket, ShellPID: pane.PanePID}
+		}
+	}
+	return reply, nil
+}
+
+func (d *driver) Server(request driverprotocol.Request[driverprotocol.ServerRequest]) (reply driverprotocol.ServerResponse, _ *failure) {
+	until := deadline(request.DeadlineMs)
+	socket := ""
+	if request.Body.Socket != nil {
+		if socket = *request.Body.Socket; !validSocket(socket) {
+			return reply, badRequest("the socket is not an absolute path")
+		}
+	} else if inherited, present := invoke.LookupEnv("REX_SERVER"); present {
+		var local bool
+		if socket, local = localSocket(inherited); !local {
+			return reply, nil
+		}
+	}
+	out, err := d.run(socket, until, nil, "server", "status", "--json")
+	if err != nil {
+		if *err == *notRunning() {
+			return reply, nil
+		}
+		return reply, err
+	}
+	var status struct {
+		Endpoint  string `json:"endpoint"`
+		PID       uint64 `json:"pid"`
+		StartedAt string `json:"started_at"`
+	}
+	if json.Unmarshal(out, &status) != nil {
+		return reply, fail(driverprotocol.ErrorFailed, "Rex returned a malformed answer")
+	}
+	selected, local := localSocket(status.Endpoint)
+	if !local || socket != "" && selected != socket || !validPID(status.PID) ||
+		status.StartedAt == "" || !plain(status.StartedAt, 64) {
+		return reply, fail(driverprotocol.ErrorFailed, "Rex did not report its local server")
+	}
+	reply.Server = &driverprotocol.ServerIncarnation{Socket: selected, PID: status.PID, StartTime: status.StartedAt}
+	return reply, nil
+}
+
+func (d *driver) Snapshot(request driverprotocol.Request[driverprotocol.SnapshotRequest]) (reply driverprotocol.SnapshotResponse, _ *failure) {
+	until := deadline(request.DeadlineMs)
+	body := request.Body
+	if !validSocket(body.Socket) {
+		return reply, badRequest("the socket is not an absolute path")
+	}
+	var scope *[]string
+	if body.Panes != nil {
+		if len(*body.Panes) > maxPanes {
+			return reply, badRequest("the pane scope is invalid")
+		}
+		blocks := make([]string, 0, len(*body.Panes))
+		for _, id := range *body.Panes {
+			if !d.grammar.IsPaneID(id) {
+				return reply, badRequest("the pane scope is invalid")
+			}
+			if block, ok := blockID(id); ok {
+				blocks = append(blocks, block)
+			}
+		}
+		scope = &blocks
+	}
+	found, err := d.snapshot(body.Socket, scope, until)
+	if err != nil {
+		return reply, err
+	}
+	if len(found.Blocks) > maxPanes {
+		return reply, fail(driverprotocol.ErrorFailed, "Rex lists more panes than a snapshot holds")
+	}
+	reply.Panes = make([]driverprotocol.Pane, 0, len(found.Blocks))
+	for _, row := range found.Blocks {
+		pane, err := row.pane()
+		if err != nil {
+			return reply, err
+		}
+		if pane != nil {
+			reply.Panes = append(reply.Panes, *pane)
+		}
+	}
+	return reply, nil
+}
+
+func (d *driver) Capture(request driverprotocol.Request[driverprotocol.CaptureRequest]) (reply driverprotocol.CaptureResponse, _ *failure) {
+	until := deadline(request.DeadlineMs)
+	block, err := d.block(request.Body.Socket, request.Body.PaneID)
+	if err != nil {
+		return reply, err
+	}
+	got, err := call[struct {
+		Rows int    `json:"rows"`
+		Text string `json:"text"`
+	}](d, request.Body.Socket, until, scriptRequest{Op: "capture", Block: block, Limit: captureLimit})
+	if err != nil {
+		return reply, err
+	}
+	lines := int(min(request.Body.Lines, 1<<30))
+	if lines == 0 {
+		// Rex returns the screen after its scrollback and names only the height.
+		lines = got.Rows
+	}
+	reply.Text = lastLines(invoke.LossyUTF8(got.Text), lines)
+	return reply, nil
+}
+
+func lastLines(text string, count int) string {
+	end := len(strings.TrimSuffix(text, "\n"))
+	start := end
+	for range count {
+		start = strings.LastIndexByte(text[:start], '\n')
+		if start < 0 {
+			return text
+		}
+	}
+	return text[start+1:]
+}
+
+func (d *driver) Input(request driverprotocol.Request[driverprotocol.InputRequest]) *failure {
+	until := deadline(request.DeadlineMs)
+	block, err := d.block(request.Body.Socket, request.Body.PaneID)
+	if err != nil {
+		return err
+	}
+	_, err = call[struct{}](d, request.Body.Socket, until,
+		scriptRequest{Op: "input", Block: block, Text: request.Body.Text, Enter: request.Body.Enter})
+	return err
+}
+
+func (d *driver) Focus(request driverprotocol.Request[driverprotocol.FocusRequest]) (reply driverprotocol.FocusResponse, _ *failure) {
+	until := deadline(request.DeadlineMs)
+	block, err := d.block(request.Body.Socket, request.Body.PaneID)
+	if err != nil {
+		return reply, err
+	}
+	// Rex shows another session only through its app, so the caller's own
+	// block, when it is on this server, decides which session is on screen.
+	caller := ""
+	if server, _ := invoke.LookupEnv("REX_SERVER"); server != "" {
+		if socket, local := localSocket(server); local && socket == request.Body.Socket {
+			caller, _ = invoke.LookupEnv("REX_BLOCK")
+		}
+	}
+	got, err := call[struct {
+		Previous string `json:"previous"`
+	}](d, request.Body.Socket, until, scriptRequest{Op: "focus", Block: block, Caller: caller})
+	if err != nil {
+		return reply, err
+	}
+	if id, ok := paneID(got.Previous); ok {
+		reply.Previous = &id
+	}
+	return reply, nil
+}
