@@ -4295,12 +4295,13 @@ svg.tmt-ui-tree-chevron {
 @scope (.tmt-design-docs) {
 
 .tmt-thread-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--tmt-ui-space-s);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.tmt-thread-list-row:not(:last-child) {
+  padding-block-end: var(--tmt-ui-space-s);
 }
 .tmt-thread-card {
   position: relative;

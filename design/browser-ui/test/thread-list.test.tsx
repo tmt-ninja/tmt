@@ -47,3 +47,24 @@ it('shows the host’s empty state instead of an empty list', () => {
   );
   expect(html).toBe('<p>No comments yet.</p>');
 });
+
+it('draws the first screen of a long list, and each card names its place in the whole list', () => {
+  const many = Array.from({ length: 500 }, (_, n) => ({ ...items[0]!, id: `t${n}` }));
+  const html = renderToStaticMarkup(
+    <BrowserThreadList
+      label="Comment threads"
+      items={many}
+      initialCurrent="t400"
+      unseenLabel="New"
+      onOpen={() => {}}
+    />,
+  );
+  const drawn = html.match(/<button/g)!.length;
+  expect(drawn).toBeGreaterThan(8);
+  expect(drawn).toBeLessThan(60);
+  expect(html.match(/aria-setsize="500"/g)).toHaveLength(drawn);
+  expect(html).toContain('aria-posinset="1"');
+  // The one tab stop is drawn although it is far from the first screen.
+  expect(html.match(/tabindex="0"/g)).toHaveLength(1);
+  expect(html).toMatch(/aria-posinset="401"><button[^>]*data-thread-id="t400"[^>]*tabindex="0"/);
+});

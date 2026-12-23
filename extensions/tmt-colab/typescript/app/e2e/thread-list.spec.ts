@@ -184,3 +184,63 @@ test("the selected thread's composer keeps its node and reads nothing across a w
   // The window's composer shares the binding's read (#7087): nothing read the directory again.
   expect(await reads(page)).toBe(before);
 });
+
+// A long list draws the cards near the viewport (#8490): the open tab keeps the element budget of
+// perf-baseline.spec.ts, while the keyboard, the order and the list's size still cover every thread.
+for (const width of [1440, 390])
+  test(`${width}: 500 threads keep the element budget and stay reachable`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.goto(fixturePage);
+    await run(page, 'mount', { history: 'thread' });
+    await run(page, 'scaleThreads', 500);
+    await commentsAction(page).click();
+    const card = (place: number) =>
+      list(page).locator(`li[aria-posinset="${place}"][aria-setsize="500"]`).getByRole('button');
+    const message = (place: number) =>
+      expect(card(place)).toContainText(`Comment ${place} on the selected text.`);
+    const elements = () =>
+      commentsRegion(page).evaluate((node) => node.querySelectorAll('*').length);
+    await expect(card(1)).toBeInViewport();
+    await message(1);
+    expect(await elements()).toBeLessThanOrEqual(1500);
+
+    await card(1).focus();
+    await page.keyboard.press('End');
+    await expect(card(500)).toBeFocused();
+    await expect(card(500)).toBeInViewport({ ratio: 1 });
+    await message(500);
+    // The neighbours of a far card are drawn too, in order.
+    await expect(card(499)).toBeInViewport();
+    await message(499);
+    await page.keyboard.press('ArrowUp');
+    await expect(card(499)).toBeFocused();
+    await page.keyboard.press('Home');
+    await expect(card(1)).toBeFocused();
+    await expect(card(1)).toBeInViewport({ ratio: 1 });
+    // Keys faster than the list draws lose no step.
+    for (let step = 0; step < 60; step++) await page.keyboard.press('ArrowDown');
+    await expect(card(61)).toBeFocused();
+    await expect(card(61)).toBeInViewport({ ratio: 1 });
+
+    // The focused card keeps focus while the list scrolls away from it, and stays the one tab stop.
+    await list(page).evaluate((node) => {
+      const scroller = node.closest('.discussion-region')!;
+      scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) / 2;
+    });
+    await expect(card(250)).toBeInViewport();
+    await expect(card(61)).toBeFocused();
+    await expect(card(61)).not.toBeInViewport();
+    await expect(list(page).locator('.tmt-thread-card[tabindex="0"]')).toHaveCount(1);
+    expect(await elements()).toBeLessThanOrEqual(1500);
+
+    // A thread opened from the middle of the list gets its card and focus back.
+    await card(250).click();
+    await expect(view(page)).toHaveAttribute('data-view', 'discussion');
+    await commentsRegion(page)
+      .getByRole('button', { name: 'Back to comments', exact: true })
+      .click();
+    await expect(card(250)).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(card(251)).toBeFocused();
+    await expect(card(251)).toBeInViewport({ ratio: 1 });
+  });

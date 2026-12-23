@@ -507,7 +507,10 @@ across pages (#7572). A thread address opens its discussion without saving a
 panel choice. Comments starts on the Open list unless a filter was chosen.
 A link to a filtered-out thread reveals it in All for that discussion only.
 `comments-listing.ts` owns the Open / Needs you / Resolved / All sequence from the verified
-threads and existing attention metadata. Deleted
+threads and existing attention metadata. The cards are windowed (`BrowserThreadList`, #8490): only those
+near the viewport and the tab stop are drawn, so 500 threads keep the 1,500-element budget. Each card
+carries its place and the list's size, and the arrow keys, Home and End cover every thread; the browser's
+find in page sees the drawn cards only. Deleted
 and Chat records stay excluded. `use-thread-filter.ts` keeps the filter on this
 device, accepting the previous Show-resolved preference as All when no filter is
 stored. The static position `n / m` and Previous / Next follow that sequence;
