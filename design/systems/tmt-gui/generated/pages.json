@@ -496,7 +496,7 @@
     "title": "Thread list",
     "html": "<div class=\"tmt-design-docs\"><tmt-ui-component-docs page=\"components/thread-list\"></tmt-ui-component-docs></div>",
     "path": "components/thread-list",
-    "description": "The Comments panel’s threads as cards: each names its quote, the latest message and a quiet line with replies or its state; a card opens its thread. One tab stop, arrow keys between cards.",
+    "description": "The Comments panel’s threads as cards: each names its quote, the latest message and a quiet line with replies or its state; a card opens its thread. One tab stop, arrow keys between cards. A long list draws only the cards near the view.",
     "usage": "import { BrowserThreadList } from '@tmt/browser-ui/thread-list';",
     "dos": [
      [

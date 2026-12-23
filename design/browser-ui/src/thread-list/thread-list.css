@@ -3,10 +3,14 @@
 .tmt-thread-list {
   display: flex;
   flex-direction: column;
-  gap: var(--tmt-ui-space-s);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+/* The gap is each card's own, so a drawn card's measured height holds it: a flex gap would also
+   sit beside the spaces that stand in for undrawn cards. */
+.tmt-thread-list > li[aria-posinset]:not(:last-child) {
+  padding-bottom: var(--tmt-ui-space-s);
 }
 .tmt-thread-card {
   position: relative;

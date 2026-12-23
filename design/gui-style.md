@@ -789,6 +789,9 @@ The Comments panel offers Open, Needs you and All filters over the authenticated
 Open, the count and Resolve all share the unresolved-thread predicate; a thread leaves Open when
 resolved. Discussion shows the selected thread, its position, previous and next controls, visible
 Resolve or Reopen text and the reply composer. A resolution by an agent is announced when observed.
+The thread list draws the cards near its viewport and the card that holds the tab stop. Each card
+states its place in the whole list, and arrows, Home and End reach every thread. The browser's
+find-in-page reaches only the drawn cards.
 Inline thread references show the admitted thread number and quote excerpt; activation opens its
 discussion and selects the passage. Missing, deleted and Chat references show "Thread not found".
 The [Colab contract](../extensions/tmt-colab/contracts/colab-v1.md#own-stream-discussion-records-1427) owns the

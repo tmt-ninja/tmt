@@ -1007,6 +1007,8 @@ export function ThreadPanel({
           if (thread) onOpen?.(thread);
         }}
         empty={empty}
+        // Back from a thread's view focuses its card, so the list draws it (#8490).
+        returnTo={active ?? undefined}
       />
     </aside>
   );

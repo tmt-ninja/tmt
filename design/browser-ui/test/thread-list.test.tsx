@@ -47,3 +47,39 @@ it('shows the host’s empty state instead of an empty list', () => {
   );
   expect(html).toBe('<p>No comments yet.</p>');
 });
+
+const many = Array.from({ length: 500 }, (_, n) => ({
+  id: `thread-${n + 1}`,
+  quote: `Quote ${n + 1}`,
+  author: 'Ben',
+  message: 'Hello',
+  meta: '1 message',
+}));
+const drawn = (html: string) =>
+  [...html.matchAll(/data-thread-id="thread-(\d+)"/g)].map((m) => +m[1]!);
+
+it('draws only the cards near the viewport of a long list, saying each one’s place', () => {
+  const html = renderToStaticMarkup(
+    <BrowserThreadList label="Comment threads" items={many} unseenLabel="New" onOpen={() => {}} />,
+  );
+  expect(drawn(html)[0]).toBe(1);
+  expect(drawn(html).length).toBeLessThan(50);
+  expect(html).toContain('aria-setsize="500" aria-posinset="1"');
+  expect(html.match(/tabindex="0"/g)).toHaveLength(1);
+});
+
+it('draws the card the host returns to and makes it the tab stop, wherever it is', () => {
+  const html = renderToStaticMarkup(
+    <BrowserThreadList
+      label="Comment threads"
+      items={many}
+      unseenLabel="New"
+      onOpen={() => {}}
+      returnTo="thread-400"
+    />,
+  );
+  expect(drawn(html)).toContain(400);
+  expect(drawn(html)).not.toContain(200);
+  expect(html).toMatch(/data-thread-id="thread-400" tabindex="0"/);
+  expect(html).toContain('aria-setsize="500" aria-posinset="400"');
+});

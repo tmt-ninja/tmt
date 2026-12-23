@@ -1,7 +1,7 @@
 import { fixturePage, runAsk as run } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
 import { commentsRegion } from '../test/comments-region.js';
-import { commentsAction } from '../test/page-actions.js';
+import { chatAction, commentsAction } from '../test/page-actions.js';
 
 // Comments opens to a list of thread cards (m3, #7089). A card opens its thread's view, which goes
 // back to the list with Back or Escape; a marker opens the thread's view directly.
@@ -182,4 +182,97 @@ test("the selected thread's composer keeps its node and reads nothing across a w
   expect(await same()).toBe(true);
   // The window's composer shares the binding's read (#7087): nothing read the directory again.
   expect(await reads(page)).toBe(before);
+});
+
+// 500 threads draw only the cards near the viewport (#8490); what the list does for the keyboard,
+// a screen reader and the way back holds over all of them.
+for (const width of [1440, 390])
+  test(`${width}: 500 threads stay within the element budget and keep the list whole`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.goto(fixturePage);
+    await run(page, 'mount', { history: 'thread', creator: true });
+    await run(page, 'scaleThreads', 500);
+    await commentsAction(page).click();
+    const card = (place: number) =>
+      list(page).locator(`li[aria-posinset="${place}"] .tmt-thread-card`);
+    await expect(card(1)).toBeVisible();
+    await expect(list(page).locator('li[aria-posinset="1"]')).toHaveAttribute(
+      'aria-setsize',
+      '500',
+    );
+    // The open panel, as the element budget counts it (perf-baseline.spec.ts).
+    const elements = () =>
+      page.evaluate(
+        () =>
+          document
+            .querySelector('.tmt-side-panel:not([hidden]) [role="tabpanel"]:not([hidden])')!
+            .querySelectorAll('*').length,
+      );
+    expect(await elements()).toBeLessThanOrEqual(1500);
+    const oneStop = () =>
+      expect(list(page).locator('.tmt-thread-card[tabindex="0"]')).toHaveCount(1);
+
+    await card(1).focus();
+    await page.keyboard.press('End');
+    await expect(card(500)).toBeFocused();
+    await expect(card(500)).toBeInViewport();
+    await oneStop();
+    await page.keyboard.press('Home');
+    await expect(card(1)).toBeFocused();
+    await expect(card(1)).toBeInViewport();
+    for (let place = 2; place <= 25; place++) {
+      await page.keyboard.press('ArrowDown');
+      await expect(card(place)).toBeFocused();
+    }
+    await expect(card(25)).toBeInViewport();
+
+    // Scrolled far from the tab stop, the cards there are drawn and the stop stays.
+    const scroller = (fraction: number) =>
+      list(page).evaluate((node, fraction) => {
+        let target = node.parentElement!;
+        while (!/(auto|scroll)/.test(getComputedStyle(target).overflowY))
+          target = target.parentElement!;
+        target.scrollTop = (target.scrollHeight - target.clientHeight) * fraction;
+      }, fraction);
+    await scroller(0.5);
+    await expect(card(250)).toBeInViewport();
+    await expect(card(25)).toBeFocused();
+    expect(await elements()).toBeLessThanOrEqual(1500);
+
+    // A far card opens its thread; Back draws it again and focuses it.
+    await card(250).click();
+    await expect(view(page)).toHaveAttribute('data-view', 'discussion');
+    await commentsRegion(page)
+      .getByRole('button', { name: 'Back to comments', exact: true })
+      .click();
+    await expect(card(250)).toBeFocused();
+    await oneStop();
+    expect(await elements()).toBeLessThanOrEqual(1500);
+  });
+
+test('the drawn cards follow the list when Comments is left and shown again', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(fixturePage);
+  await run(page, 'mount', { history: 'thread', creator: true });
+  await run(page, 'scaleThreads', 500);
+  await commentsAction(page).click();
+  const cardsInView = () =>
+    list(page)
+      .locator('li[aria-posinset]')
+      .evaluateAll((rows) =>
+        rows
+          .filter((row) => {
+            const box = row.getBoundingClientRect();
+            return box.bottom > 0 && box.top < innerHeight;
+          })
+          .map((row) => Number(row.getAttribute('aria-posinset'))),
+      );
+  await expect.poll(async () => (await cardsInView()).length).toBeGreaterThan(3);
+  await chatAction(page).click();
+  await expect(list(page)).toBeHidden();
+  await commentsAction(page).click();
+  await expect(list(page)).toBeVisible();
+  await expect.poll(async () => (await cardsInView()).length).toBeGreaterThan(3);
 });
