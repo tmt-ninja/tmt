@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -225,14 +226,26 @@ func TestAnEndedBuiltInMemberStartsAgainInItsTerminal(t *testing.T) {
 	})
 	run("a suspended agent goes on, and a silent supervisor is named", func(t *testing.T, w *restartWorld) {
 		first := w.startBuiltIn("worker")
-		supervisor, launcher, _ := w.builtInProcesses()
-		w.system("/bin/kill", "-STOP", "--", "-"+launcher)
-		w.say(first, "typed while suspended")
-		w.until("the person is told", func() bool {
-			// The view that follows moves the message into the history.
-			return strings.Contains(w.server.Run("capture-pane", "-p", "-J", "-S", "-", "-t", first), "worker was suspended; it was continued")
-		})
-		w.until("the agent read it", func() bool { return w.prompts("typed while suspended") == 1 })
+		supervisor, _, agent := w.builtInProcesses()
+		if agent == "" {
+			t.Fatal("the agent's process was not found")
+		}
+		// An agent answers Ctrl-Z with SIGTSTP to its group, or stops only
+		// itself. It can happen again after a continue.
+		for i, stop := range [][]string{{"-TSTP", "--", "-" + agent}, {"-STOP", "--", agent}, {"-TSTP", "--", "-" + agent}} {
+			text := fmt.Sprintf("typed while suspended %d", i)
+			w.system("/bin/kill", stop...)
+			w.until("the agent is suspended", func() bool {
+				return strings.HasPrefix(w.system("/bin/ps", "-o", "stat=", "-p", agent), "T")
+			})
+			w.say(first, text)
+			w.until("the agent read it", func() bool { return w.prompts(text) == 1 })
+			w.until("the person is told", func() bool {
+				// The view that follows moves the message into the history.
+				screen := w.server.Run("capture-pane", "-p", "-J", "-S", "-", "-t", first)
+				return strings.Count(screen, "worker was suspended; it was continued") > i
+			})
+		}
 
 		w.server.Run("send-keys", "-t", first, "C-\\")
 		w.shows(first, "Detached from worker")
