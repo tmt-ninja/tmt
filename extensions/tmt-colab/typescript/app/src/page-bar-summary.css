@@ -78,7 +78,9 @@
   .tmt-ui-topbar-title-current .colab-work-number {
     display: none;
   }
-  /* The page's own head row has its icon; beside the tabs button the name takes the room (#8814). */
+}
+/* The page's own head row has its icon; beside a phone's tabs button the name takes the room (#8814). */
+@media (max-width: 900px) {
   .colab-topbar-identity[data-tabs] .page-icon-bar {
     display: none;
   }

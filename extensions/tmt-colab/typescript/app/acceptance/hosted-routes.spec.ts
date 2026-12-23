@@ -719,16 +719,17 @@ test('hosted routes start below the pill and scroll behind it without clipping o
                   const main = document.querySelector('.tmt-ui-shell-main')!;
                   const content = selector ? main.querySelector(selector)! : main;
                   const scroller = selector ? content : document.scrollingElement!;
-                  // The empty bar: the first place past the pill where nothing stands (#8814).
+                  // The empty bar: the first place past the pill where nothing stands, nor the room
+                  // for a finger around it (#8814).
                   const taken = [
                     ...document.querySelectorAll(
-                      '.tmt-ui-shell-bar :is(.tmt-ui-document-tabs > *, .tmt-ui-topbar-title-current, .tmt-ui-topbar-controls *)',
+                      '.tmt-ui-shell-bar :is(.tmt-ui-document-tabs > *, .tmt-ui-topbar-title :is(button, .tmt-ui-topbar-title-current), .tmt-ui-topbar-controls *)',
                     ),
                   ]
                     .map((node) => node.getBoundingClientRect())
                     .filter((box) => box.width);
                   let x = button.getBoundingClientRect().right + 40;
-                  while (taken.some((box) => x > box.left - 4 && x < box.right + 4)) x += 1;
+                  while (taken.some((box) => x > box.left - 8 && x < box.right + 8)) x += 1;
                   const hit = document.elementFromPoint(x, 20);
                   return {
                     xInViewport: x < innerWidth,
@@ -797,6 +798,8 @@ test('hosted routes start below the pill and scroll behind it without clipping o
                 'title',
                 'A long Colab page heading that must leave room beside the pill',
               );
+              // The page's head has the icon; the bar's room is the name's.
+              await expect(bar.locator('.page-icon-bar:visible')).toHaveCount(0);
               await title.hover();
               expect(await title.evaluate((node) => node.matches(':hover'))).toBe(true);
               await pill.click();
