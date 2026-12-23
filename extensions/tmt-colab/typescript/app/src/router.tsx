@@ -2481,7 +2481,11 @@ function OpenPage({
   }, [blockPage, setSelectionMode]);
   // The Annotate control shows for a selection when no window is open.
   const annotationControl =
-    !annotation && !!snapshot.binding?.ask && !selectionMode && !liveError && state === 'ready';
+    !annotation &&
+    !!snapshot.binding?.discussion &&
+    !selectionMode &&
+    !liveError &&
+    state === 'ready';
   // Counts sources the open frame applied in place (#5022): what the page draws over the frame is
   // placed again for each, as it is when a fresh frame becomes ready.
   const [contentRevision, setContentRevision] = useState(0);
