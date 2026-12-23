@@ -772,7 +772,7 @@ subtree beneath browser mounts. There is no browser revocation route.
 
 ### The owner's browser on another machine (#8762)
 
-The serve accepts this device class, but nothing can reach it yet: the network entry of Remote has no route to Colab.
+The serve accepts this device class, but in a released build nothing can reach it: the network entry of Remote then has no route to Colab.
 
 A device context is a **remote owner** if Remote reports a network origin, a member with role `owner` and kind
 `person`, a `browser`, and `confirmed: true`. Remote sets `confirmed` only for a device whose key the owner approved with

@@ -88,6 +88,27 @@ export function resolvePageStoreColab(env = process.env): string {
   return file;
 }
 
+/** Remote whose network entry opens Colab for the owner, and the `tailscale serve` stand-in in
+ * front of it (#8762). Neither is in a package. A missing one fails with the build command. */
+export function resolveNetworkColab(env = process.env): { remote: string; proxy: string } {
+  const directory = env.TMT_ACCEPTANCE_BIN_DIR ?? path.join(repository, 'go/bin');
+  const remote = path.join(directory, 'tmt-remote-unpackaged-network-colab');
+  const proxy = path.join(directory, 'examples', 'serve-proxy-fixture');
+  for (const [file, command] of [
+    [
+      remote,
+      'go build -trimpath -tags nativecompat,networkcolab -o bin/tmt-remote-unpackaged-network-colab ./cmd/tmt-remote',
+    ],
+    [
+      proxy,
+      'go build -trimpath -o bin/examples/serve-proxy-fixture ./test/fixtures/serve-proxy-fixture',
+    ],
+  ] as const)
+    if (!path.isAbsolute(file) || !fs.existsSync(file))
+      throw new Error(`Missing ${file}. Build with: cd go && CGO_ENABLED=0 ${command}`);
+  return { remote, proxy };
+}
+
 /** Core's Go interpreted-provider fixture, packaged under examples/ alongside the CLI.
  * A missing one fails with the build command, never a skip. */
 export function resolveProviderFixture(env = process.env): string {
@@ -162,12 +183,14 @@ export class AcceptanceWorld {
       caseIdentity?: { case: string; worker: number };
       tmuxExecutable?: string;
       pageStore?: boolean;
+      networkColab?: boolean;
     } = {},
   ) {
     this.built = binaries === undefined;
     this.binaries = binaries ?? {
       ...resolveBinaries(),
       ...(options.pageStore ? { colab: resolvePageStoreColab() } : {}),
+      ...(options.networkColab ? { remote: resolveNetworkColab().remote } : {}),
     };
     this.caseIdentity = options.caseIdentity ?? { case: 'direct world', worker: -1 };
     this.closerBoundMs = options.closerBoundMs ?? CLOSER_BOUND_MS;
