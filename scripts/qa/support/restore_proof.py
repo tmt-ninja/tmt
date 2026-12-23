@@ -93,6 +93,7 @@ class World:
         os.chmod(self.guard, 0o600)
         for name in ('claude', 'codex'):
             shutil.copy(world.fake_binary(), self.bin + '/' + name)
+        world.stubs(self.bin, self.home)
         os.symlink(TMUX, self.bin + '/tmux')
         subprocess.run(['git', 'init', '-q', self.work], check=True)
         self.env = {'HOME': self.home, 'TMT_HOME': self.home + '/tmt', 'PATH': self.bin + ':/usr/bin:/bin:/usr/sbin:/sbin',
@@ -184,6 +185,12 @@ class World:
         self.check_pane(lambda line: self.run('/bin/sh', '-c', line), False)
         pane = self.open_pane()
         self.check_pane(lambda line: self.type(pane, line), True)
+        path = self.root + '/programs'
+        self.type(pane, f'{{ {world.RESOLVE}; }} >{path}.new 2>&1; mv {path}.new {path}')
+        until('a pane to name its programs', lambda: os.path.exists(path), 10)
+        wrong = world.strangers(open(path).read(), self.bin)
+        if wrong:
+            raise Broken(f'a pane reaches programs of the person: {wrong}')
 
     def open_pane(self):
         """A shell pane the way people arrange them: two sessions, windows and splits."""

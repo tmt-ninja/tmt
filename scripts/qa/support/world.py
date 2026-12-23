@@ -14,6 +14,8 @@ PRODUCTS = ('tmt', 'tmt-ops', 'tmt-digest')
 FAULTS = ('forgets', 'loses', 'doubles')  # A resumed conversation, or every third message.
 STUBS = {'open': 'echo "$@" >>"$HOME/opened"', 'osascript': 'exit 0', 'launchctl': 'exit 1',
          'pbcopy': 'cat >"$HOME/clipboard"', 'pbpaste': 'cat "$HOME/clipboard" 2>/dev/null'}
+LINUX_CLIPBOARD = ('xclip', 'xsel', 'wl-copy', 'wl-paste')  # A stub that fails, only where the computer has the program.
+PATH_AFTER = ':/usr/bin:/bin:/usr/sbin:/sbin'
 
 
 class Failed(Exception):
@@ -52,6 +54,30 @@ def fake_binary():
     return binary
 
 
+def stubs(folder, home):
+    """Puts the stand-ins first, also in a login shell: /etc/profile of macOS sorts its own folders before them."""
+    for name, body in {**STUBS, **{name: 'exit 1' for name in LINUX_CLIPBOARD if shutil.which(name)}}.items():
+        with open(f'{folder}/{name}', 'w') as stub:
+            stub.write(f'#!/bin/sh\n{body}\n')
+        os.chmod(f'{folder}/{name}', 0o755)
+    for name in ('.profile', '.zprofile'):
+        with open(f'{home}/{name}', 'w') as profile:
+            profile.write(f"PATH='{folder}{PATH_AFTER}'; export PATH\n")
+
+
+NAMES = ' '.join((*STUBS, *LINUX_CLIPBOARD))
+# Resolves the names in the shell itself and in a login shell. It never starts one of the programs.
+RESOLVE = f"for n in {NAMES}; do command -v $n; done; for s in sh bash zsh; do [ ! -x /bin/$s ] || /bin/$s -lc 'for n in {NAMES}; do command -v $n; done'; done; echo end"
+
+
+def strangers(said, folder):
+    """What is wrong in the output of RESOLVE: programs of the person, or stand-ins that nothing finds."""
+    found = said.split()
+    outside = sorted({path for path in found[:-1] if os.path.dirname(path) != folder})
+    missing = [name for name in STUBS if f'{folder}/{name}' not in found]
+    return outside + missing + ([] if found[-1:] == ['end'] else ['no complete answer'])
+
+
 class World:
     def __init__(self, binaries, old=None):
         # Short: a socket path has room for about 100 characters.
@@ -71,10 +97,7 @@ class World:
         os.chmod(self.guard, 0o600)
         for name in ('claude', 'codex', 'recorder'):
             shutil.copy(fake_binary(), f'{self.bin}/{name}')
-        for name, body in STUBS.items():
-            with open(f'{self.bin}/{name}', 'w') as stub:
-                stub.write(f'#!/bin/sh\n{body}\n')
-            os.chmod(f'{self.bin}/{name}', 0o755)
+        stubs(self.bin, self.home)
         if not TMUX:
             raise NotTested('tmux is not installed')
         os.symlink(TMUX, self.bin + '/tmux')
@@ -82,7 +105,7 @@ class World:
         subprocess.run(['git', 'init', '-q', self.work], check=True)
         self.env = {
             'HOME': self.home, 'TMT_HOME': self.home + '/tmt', 'TMPDIR': self.root, 'TMUX_TMPDIR': self.root,
-            'PATH': self.bin + ':/usr/bin:/bin:/usr/sbin:/sbin', 'SHELL': '/bin/sh', 'PS1': 'SHELL> ',
+            'PATH': self.bin + PATH_AFTER, 'SHELL': '/bin/sh', 'PS1': 'SHELL> ',
             'TERM': 'xterm-256color', 'LANG': 'en_US.UTF-8', 'USER': 'qa', 'TMT_HINTS': 'off',
             'TMT_DIGEST_PRICING_URL': 'off', 'TMT_EXECUTABLE': self.bin + '/tmt', 'TMT_GO_TEST_TMUX_GUARD': self.guard}
         self.terminals, self.log = [], []
@@ -302,11 +325,16 @@ class World:
         return bool(good)
 
     def private(self):
-        """Proves that a pane cannot lead to the person's tmux server before any member starts."""
-        code, out = self.ask(self.pane(), "printf '%s\\n' \"$TMT_GO_TEST_TMUX_GUARD\" \"$TMUX_TMPDIR\" \"$TMUX\"", 10)
+        """Proves that a pane cannot lead to the person's tmux server or clipboard before any member starts."""
+        pane = self.pane()
+        code, out = self.ask(pane, "printf '%s\\n' \"$TMT_GO_TEST_TMUX_GUARD\" \"$TMUX_TMPDIR\" \"$TMUX\"", 10)
         guard, folder, server = (out.split('\n') + ['', '', ''])[:3]
         if code or guard != self.guard or folder != self.server or server.split(',')[0] != self.server + '/tmux.sock':
             raise NotTested(f'the pane is not private: {out}')
+        for where, (code, out) in (('a pane', self.ask(pane, RESOLVE, 10)), ('a program outside a pane', self.run('/bin/sh', '-c', RESOLVE))):
+            wrong = strangers(out, self.bin)
+            if wrong:
+                raise NotTested(f'{where} reaches programs of the person: {wrong}')
 
     def programs(self):
         """Command lines of the programs started from this world's own folder, by process id."""

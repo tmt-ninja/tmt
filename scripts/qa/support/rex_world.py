@@ -110,6 +110,9 @@ class RexWorld(W.World):
         if got.get('REX_SERVER') not in (None, self.url()) or got.get('HOME') != self.home or got.get('TMUX') or got.get('TMT_HOME') != self.home + '/tmt' \
                 or got.get('TMT_GO_TEST_TMUX_GUARD') != self.guard:
             raise NotTested('the Rex pane is not private:\n' + out)
+        wrong = W.strangers(self.rask(self.block('guard'), W.RESOLVE)[1], self.bin)
+        if wrong:
+            raise NotTested(f'a Rex pane reaches programs of the person: {wrong}')
         self.rex('kill', 'guard')
 
     def end_everything(self):
