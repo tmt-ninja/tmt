@@ -209,8 +209,8 @@ func refusedDeliveryText(f DeliveryFacts) string {
 	step, command := "exit the agent in its pane, then run:", "tmt resume"
 	fallbackStep := "exit the agent in its pane, then run tmt resume there"
 	if f.RecipientStartRefusal == "previous_session_live" {
-		step, command = "the old session is still running; move it with:", "tmt resume --move"
-		fallbackStep = "the old session is still running; run tmt resume --move in its bound pane"
+		step, command = "the old session is still running; go to it with:", "tmt focus"
+		fallbackStep = "the old session is still running in its bound pane"
 	}
 	if f.RecipientName != "" {
 		command += " -- " + CommandWord(f.RecipientName)

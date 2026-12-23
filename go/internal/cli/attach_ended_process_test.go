@@ -52,10 +52,9 @@ func (w *restartWorld) answers(pane, text string) {
 	w.until("the agent read "+text, func() bool { return w.prompts(text) == 1 })
 }
 
-// startBuiltIn runs a member in the built-in host and stays attached to it.
-func (w *restartWorld) startBuiltIn(name string) string {
+// endBuiltInLater ends the world's built-in member after the test.
+func (w *restartWorld) endBuiltInLater() {
 	w.t.Helper()
-	pane := w.terminal()
 	w.t.Cleanup(func() {
 		// Leave every view first. The supervisor ends the member with its terminal.
 		for view := range strings.FieldsSeq(w.server.Run("list-panes", "-a", "-F", "#{pane_id}")) {
@@ -73,6 +72,13 @@ func (w *restartWorld) startBuiltIn(name string) string {
 			supervisor, _, _ = w.builtInProcesses()
 		}
 	})
+}
+
+// startBuiltIn runs a member in the built-in host and stays attached to it.
+func (w *restartWorld) startBuiltIn(name string) string {
+	w.t.Helper()
+	pane := w.terminal()
+	w.endBuiltInLater()
 	w.say(pane, w.tmt+" run --save --host pty --effort medium "+name+" claude")
 	w.until(name+" idle", func() bool {
 		member := w.member(name)

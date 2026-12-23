@@ -194,7 +194,7 @@ exec /opt/tmt-tests/claude "$@"
       const refusal = fixture.capture(100, target);
       expect(refusal).toContain('Mover is already running in tmux pane');
       expect(refusal).toContain(source);
-      expect(refusal).toContain('tmt resume --move -- Mover');
+      expect(refusal).toContain('tmt focus -- Mover');
       expect(refusal).toContain('No new agent was launched');
       expect(durableState(fixture)).toEqual(before);
       expect(preferences(fixture)).toEqual(beforePreferences);

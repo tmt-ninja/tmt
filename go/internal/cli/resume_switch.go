@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"regexp"
 
@@ -109,21 +108,12 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 }
 
 // prepareRecordedSwitch is select_command on D's remembered record
-// (resume.rs:280-330) through check_process: the stale remedy, the resume
-// plan, the no-preset warning (run.rs:318), the channel refusal (run.rs:413)
+// (resume.rs:280-330) through check_process: the resume plan, the no-preset warning (run.rs:318), the channel refusal (run.rs:413)
 // and move_session.rs:131-140.
 func (app application) prepareRecordedSwitch(ctx context.Context, root home.Root, inv invocation, bindings bindingCLI,
 	choice *core.ResumeSnapshot, request switchRequest, name string, stderr io.Writer,
 ) (runPlan, *output.Failure) {
-	if choice.Selected.StaleAtMs != nil && !inv.has("retry") {
-		// resume.rs:297-314: the stale switch target suggests retrying that record.
-		failure := bindingFailure("RESUME_UNAVAILABLE", fmt.Sprintf(
-			"%s's remembered %s session looked gone when it was last resumed. No new agent was launched.",
-			choice.Identity.Name, choice.Selected.Driver), 1)
-		failure.Suggestion, failure.Reason = switchStaleSuggestion(request, name), "session_stale"
-		return runPlan{}, failure
-	}
-	selected, failure := resolveResumePlan(root, choice, inv.has("retry"), requestedChannelMode(inv))
+	selected, failure := resolveResumePlan(root, choice, requestedChannelMode(inv))
 	if failure != nil {
 		return runPlan{}, failure
 	}

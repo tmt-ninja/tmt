@@ -47,7 +47,7 @@ type BindingRepo interface {
 	// ReadSessionLearning observes only the newest unexpired launch's diagnostic.
 	ReadSessionLearning(bindingID core.BindingID, nowMs uint64) (*core.SessionLearningDisplay, error)
 	// VerifyResume belongs to the same write transaction as the binding change.
-	VerifyResume(expected core.ResumeSnapshot, plan core.ResumePlan) error
+	VerifyResume(expected core.ResumeSnapshot) error
 	// ReconcileResume runs after attachment preflight in a write transaction.
 	// A nil expected snapshot represents an explicit valid name with no identity.
 	ReconcileResume(expected *core.ResumeSnapshot) (*core.ResumeSnapshot, []core.PurgedResumeSession, error)

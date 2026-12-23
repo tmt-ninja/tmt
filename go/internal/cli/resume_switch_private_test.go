@@ -65,7 +65,7 @@ func TestResumeDriverSwitchMatchesNative(t *testing.T) {
 	// move_session.rs:131-140: a same-pane switch refuses while the recorded
 	// runtime is alive (check_process), whichever session it recorded.
 	if got := results["go"]["alive"]; !strings.HasPrefix(got, "status=5 "+presetWarning) ||
-		!strings.Contains(got, "The recorded agent is still attached to pane") || !strings.Contains(got, "resume --move -- Worker") ||
+		!strings.Contains(got, "Worker's agent still runs") || !strings.Contains(got, "check -- Worker") ||
 		!strings.HasSuffix(got, " resumed=none handoff=false preferred=codex retained=claude") {
 		t.Fatalf("Go resume --driver over a live runtime = %s", got)
 	}

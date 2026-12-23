@@ -221,6 +221,11 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 			return moveLaunchFailure(failure, name, effectNotLaunched)
 		}
 	}
+	if resume && !inv.has("move") && !inv.has("driver") {
+		if failure := app.runningElsewhere(ctx, root, name); failure != nil {
+			return publish(stdout, stderr, failure, false)
+		}
+	}
 	executable, err := os.Executable()
 	if err != nil {
 		return publish(stdout, stderr, wrap(bindingFailure("PTY_LAUNCH_FAILED", "No member was launched: the Core executable could not be located.", 1)), false)
@@ -231,6 +236,18 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 	}
 	args := ptyLaunchArguments(inv, resume, name)
 	started, err := app.launchBuiltIn(ctx, root, executable, args, name, name, dir, resume && !inv.has("new"), stderr)
+	out, _ := stdout.(*os.File)
+	diagnostics, _ := stderr.(*os.File)
+	// A person who attaches sees the agent itself.
+	attach := clistyle.DetectInteraction(false, app.stdin, out, diagnostics).View() == clistyle.Interactive
+	if err == nil && !attach {
+		if exited := app.watchStart(ctx, root, started); exited != nil {
+			err = exited
+		}
+	}
+	if exited := launchExited(err); exited != nil && resume {
+		return publish(stdout, stderr, resumeEnded(name, exited), false)
+	}
 	if err != nil {
 		return reportPTYLaunchError(stdout, stderr, err, name, wrap)
 	}
@@ -239,9 +256,7 @@ func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv i
 	}
 	// Native pty.rs diagnostic() names tmt as the source of each warning.
 	_ = warn(stderr, fmt.Sprintf("%s: started %s on host pty (%s)", flavor.Binary, started.Name, started.Pane))
-	out, _ := stdout.(*os.File)
-	diagnostics, _ := stderr.(*os.File)
-	if clistyle.DetectInteraction(false, app.stdin, out, diagnostics).View() == clistyle.Interactive {
+	if attach {
 		entry, failure := app.attachTarget(ctx, root, string(started.IdentityID), &started)
 		if failure != nil {
 			return publish(stdout, stderr, failure, false)
@@ -307,7 +322,7 @@ func (app application) endedInBuiltIn(ctx context.Context, root home.Root, name 
 	if err != nil || binding == nil {
 		return false
 	}
-	state, err := pty.ReadTerminalState(ctx, root, *identity, *binding)
+	state, err := app.settledTerminal(ctx, root, *identity, *binding)
 	return err == nil && (state.Ended != nil || state.Shell)
 }
 
@@ -322,7 +337,7 @@ func (app application) startKeptPTYLaunch(ctx context.Context, root home.Root, e
 	if previous == nil {
 		return empty, false, nil
 	}
-	state, stateErr := pty.ReadTerminalState(ctx, root, *identity, *previous)
+	state, stateErr := app.settledTerminal(ctx, root, *identity, *previous)
 	switch {
 	case pty.TerminalSilent(stateErr):
 		return empty, true, &keptTerminalBusy{Message: silentText(string(identity.Name), *previous),
@@ -399,13 +414,8 @@ func reportPTYLaunchError(stdout, stderr io.Writer, err error, name string, wrap
 		failure.Suggestion = busy.Next + ": " + command
 		return publish(stdout, stderr, wrap(failure), false)
 	}
-	var exited *pty.LaunchExited
-	if errors.As(err, &exited) {
-		value := int(exited.Status.Value)
-		code, outcome := min(max(value, 0), 255), fmt.Sprintf("exit status %d", value)
-		if exited.Status.Kind == ptyprotocol.ExitSignal {
-			code, outcome = min(max(128+value, 1), 255), fmt.Sprintf("signal %d", value)
-		}
+	if exited := launchExited(err); exited != nil {
+		code, outcome := launchOutcome(exited)
 		message := "The requested command ended during startup (" + outcome + ")."
 		if tail := strings.TrimSpace(exited.Output); tail != "" {
 			message += "\n" + tail

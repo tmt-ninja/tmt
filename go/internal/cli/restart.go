@@ -644,8 +644,8 @@ func restartArguments(operation core.MemberOperation, builtin, elsewhere bool) [
 	case elsewhere:
 		args = append(args, "--move")
 	}
-	// A launch that ended at once leaves its session marked as gone. The
-	// restart is the user's request to try that session again.
+	// A conversation without a turn has no transcript yet. Its agent ran a
+	// moment ago, so its driver decides, not the transcript check.
 	if !operation.Fresh {
 		args = append(args, "--retry")
 	}

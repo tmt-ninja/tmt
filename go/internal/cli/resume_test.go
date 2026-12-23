@@ -127,7 +127,7 @@ func TestResumeUsesExactSnapshotThroughPrivateBinding(t *testing.T) {
 	if err := os.MkdirAll(sessions, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, diagnostic := run(1, "resume", "Worker"); !strings.Contains(diagnostic, "remembered codex session is gone or expired") || len(launches) != 0 {
+	if _, diagnostic := run(1, "resume", "Worker"); !strings.Contains(diagnostic, "Worker was not started: codex no longer has its conversation "+session) || len(launches) != 0 {
 		t.Fatalf("missing direct session reached binding or lost its reason: %q", diagnostic)
 	}
 	if got := server.Run("show-options", "-sqv", tmux.ServerIDOption); got != "" {
@@ -172,9 +172,11 @@ func TestResumeUsesExactSnapshotThroughPrivateBinding(t *testing.T) {
 	launches = nil
 	change(`UPDATE identity_session_preferences SET channel=0 WHERE identity_id=?`, id)
 	change(`UPDATE identity_session_preferences SET stale_at_ms=2000 WHERE identity_id=?`, id)
-	if _, diagnostic := run(1, "resume", "Worker"); !strings.Contains(diagnostic, "session looked gone") || len(launches) != 0 {
-		t.Fatalf("stale resume was launched or misreported: %q", diagnostic)
+	// A start that failed before is tried again without an option (#8902).
+	if _, diagnostic := run(17, "resume", "Worker"); len(launches) != 1 {
+		t.Fatalf("resume after a failed start: %q", diagnostic)
 	}
+	launches = nil
 	change(`UPDATE identity_session_preferences SET stale_at_ms=NULL WHERE identity_id=?`, id)
 	// Native run.rs:312-319: a resumed session without a launch preset warns.
 	noPreset := "warning: " + flavor.Binary + ": no launch preset is associated with this session; using its registered driver command\n"
@@ -564,7 +566,6 @@ func TestResumeRejectsPlanMismatchBeforeBinding(t *testing.T) {
 		name                      string
 		verification, expectation core.ResumePlan
 	}{
-		{"retry", core.ResumePlan{Retry: true}, core.ResumePlan{}},
 		{"legacy versus plain", core.ResumePlan{}, core.ResumePlan{Channel: &plain}},
 		{"plain versus required", core.ResumePlan{Channel: &plain}, core.ResumePlan{Channel: &required}},
 	} {
@@ -728,7 +729,7 @@ func TestResumePresenceOnlyRefusesDirectMissingOrUnreadableSessions(t *testing.T
 			return
 		}
 		if failure == nil || failure.Code != "RESUME_UNAVAILABLE" || failure.Reason != reason || failure.Status != 1 ||
-			!strings.Contains(failure.Message, "Start fresh from its notes: "+flavor.Binary+" resume --new -- 'Resume Worker'") {
+			strings.Contains(failure.Message, "resume --new -- 'Resume Worker'") != (reason == "session_missing") {
 			t.Fatalf("presence refusal = %+v, want %s", failure, reason)
 		}
 	}

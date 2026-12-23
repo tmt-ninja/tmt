@@ -120,13 +120,13 @@ func (app application) runResumeMove(ctx context.Context, root home.Root, inv in
 		return fail(failure)
 	}
 	name = string(snapshot.Identity.Name)
-	if failure := moveSelectFailure(snapshot, inv.has("retry")); failure != nil {
+	if failure := moveSelectFailure(snapshot); failure != nil {
 		return fail(failure)
 	}
 	if failure := target.builtinDriverRefusal(snapshot.Selected.Driver); failure != nil {
 		return fail(failure)
 	}
-	selected, failure := resolveResumePlan(root, snapshot, inv.has("retry"), requestedChannelMode(inv))
+	selected, failure := resolveResumePlan(root, snapshot, requestedChannelMode(inv))
 	if failure != nil {
 		return fail(failure)
 	}
@@ -174,22 +174,14 @@ func (app application) runResumeMove(ctx context.Context, root home.Root, inv in
 	return app.launch(ctx, root, store, entry, plan, stdout, stderr)
 }
 
-// moveSelectFailure is native select_command for a move: a remembered
-// session is required, and a stale one needs --retry (resume.rs:274-325).
-func moveSelectFailure(snapshot *core.ResumeSnapshot, retry bool) *output.Failure {
-	name := string(snapshot.Identity.Name)
-	session := snapshot.Selected
-	switch {
-	case session == nil:
-		return resumeOutputFailure(&core.RequestFailure{Code: "RESUME_UNAVAILABLE", Status: 1, Reason: "no_remembered_session",
-			Message: fmt.Sprintf("%s has no remembered session to resume. Start fresh with: tmt run %s", name, name)})
-	case session.StaleAtMs != nil && !retry:
-		return resumeOutputFailure(&core.RequestFailure{Code: "RESUME_UNAVAILABLE", Status: 1, Reason: "session_stale",
-			Message: fmt.Sprintf("%s's remembered %s session looked gone when it was last resumed. "+
-				"Forget it with: tmt resume --forget %s; try it once more with: tmt resume --retry %s. "+
-				"Start fresh from its notes: tmt resume --new -- %s", name, session.Driver, name, name, core.CommandWord(name))})
+// moveSelectFailure refuses a move of a member without a remembered session.
+func moveSelectFailure(snapshot *core.ResumeSnapshot) *output.Failure {
+	if snapshot.Selected != nil {
+		return nil
 	}
-	return nil
+	name := string(snapshot.Identity.Name)
+	return resumeOutputFailure(&core.RequestFailure{Code: "RESUME_UNAVAILABLE", Status: 1, Reason: "no_remembered_session",
+		Message: fmt.Sprintf("%s has no remembered session to resume. Start fresh with: tmt run %s", name, name)})
 }
 
 // moveRefusal is native binding_error::refusal.
