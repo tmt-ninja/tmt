@@ -9,7 +9,8 @@ of these ways: the tmux server is killed; everything ends as in a reboot; the sa
 restore typed twice; a team of the older release is upgraded while it runs and ends later
 (upgrade), or within seconds (upgradesoon), or ends first and is upgraded before anything else runs (coldupgrade);
 a person types `tmt ls` before the restore, after a reboot (rebootls) or a reboot and an upgrade (coldls), or opens the board first (coldboard);
-the older release already lost members in its own restore and ran on before the upgrade (lostbefore); or a new member
+the older release already lost members in its own restore and ran on before the upgrade (lostbefore); a reboot of a computer so busy that each call of
+tmux takes longer (busy, busier); or a new member
 starts on the restarted tmux server first, where it gets the pane ID of an old one (reuse). Then it
 types `tmt workspace restore` once in a new pane as a person would, and compares every member by identity id and provider session with what its own agent recorded before.
 The truth comes from the fake agents and the store, never from a snapshot or a count.
@@ -30,7 +31,8 @@ import argparse, concurrent.futures, json, os, re, shlex, shutil, signal, sqlite
 
 import world  # The fake agent, beside this file.
 TMUX = shutil.which('tmux') or '/opt/homebrew/bin/tmux'
-KINDS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'detached', 'rebootls', 'coldls', 'coldboard', 'lostbefore')
+KINDS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'detached', 'rebootls', 'coldls', 'coldboard', 'lostbefore', 'busy', 'busier')
+BUSY = {'busy': .3, 'busier': .6}  # Seconds that each tmux call of TMT takes longer (#8948).
 EXTRA = ('stores', 'nested', 'nestedrun', 'nestedname')  # Ways a member's pane is taken over; see takeover().
 # name, host, provider, first binary, how it was started, talks after its start
 TEAM = [
@@ -506,6 +508,11 @@ def one(kind, number, args):
         if kind.startswith('cold'):
             world.install(args.new)
             result['unsaved'] = None  # Reading it here would already touch the store.
+        if kind in BUSY:
+            os.unlink(world.bin + '/tmux')
+            with open(world.bin + '/tmux', 'w') as f:
+                f.write(f'#!/bin/sh\nsleep {BUSY[kind]}\nexec {TMUX} "$@"\n')
+            os.chmod(world.bin + '/tmux', 0o755)
         if kind == 'reuse':
             old = {m['name']: m['pane'] for m in expected.values()}
             world.tmux('new-session', '-d', '-s', 'fresh', '-x', '200', '-y', '60', '/bin/sh')

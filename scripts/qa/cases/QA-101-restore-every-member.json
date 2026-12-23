@@ -116,6 +116,16 @@
       "what": "the older release lost members in its own restore, ran on and saved again; then the upgrade, one restore, and the command that it names for the rest"
     },
     {
+      "name": "busy",
+      "runs": 5,
+      "what": "a reboot, and each tmux call takes 0.3 s longer, as on a busy computer (#8948)"
+    },
+    {
+      "name": "busier",
+      "runs": 5,
+      "what": "the same with 0.6 s"
+    },
+    {
       "name": "stores",
       "runs": 3,
       "what": "another TMT data folder is used in a member's pane"
