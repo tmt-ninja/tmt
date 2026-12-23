@@ -88,6 +88,26 @@ func resetCaptureAttempt(t *testing.T, directory string) {
 	}
 }
 
+// logCaptureTiming says where a capture's time went when its report is not the
+// expected one (#8695): a report of "deadline" alone cannot tell which part of
+// the product's 200 ms budget ran long. The attempt stamp is written just
+// before the host read. The commands include the unchanged capture's, so a
+// single list-panes (and a negative time) means the budget ran out before this
+// capture's read began.
+func (w *restoreWorld) logCaptureTiming(t *testing.T, start time.Time, directory, trace string) {
+	t.Helper()
+	elapsed := time.Since(start)
+	since := func(path string) string {
+		info, err := os.Stat(path)
+		if err != nil {
+			return err.Error()
+		}
+		return info.ModTime().Sub(start).String()
+	}
+	t.Logf("capture call took %s; attempt stamped at +%s; last tmux command started at +%s; tmux commands: %q",
+		elapsed, since(filepath.Join(directory, "capture-attempt.json")), since(trace), traceCommands(w.readFile(trace)))
+}
+
 // recoveryFile is one recovery file's name, bytes, mtime and file identity
 // (os.SameFile compares the inode, so a rename-over rewrite is caught).
 type recoveryFile struct {
@@ -187,9 +207,14 @@ func TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoReco
 
 		// The positive control: the same api path acquires and publishes.
 		resetCaptureAttempt(t, directory)
+		start := time.Now()
 		published, err := w.captureStage(deadline, meter, true, 4*time.Second, w.captureAPI)
 		if err != nil {
+			w.logCaptureTiming(t, start, directory, trace)
 			t.Fatal(err)
+		}
+		if fmt.Sprint(published["published"]) != "1" {
+			w.logCaptureTiming(t, start, directory, trace)
 		}
 		jsonEqual(t, "changed report", published, map[string]any{"attempted": 1, "published": 1, "skipped": 0})
 		changed := w.readFile(w.snapshotPath())
