@@ -510,7 +510,16 @@ func TestWorkspaceRestoreBringsAWholeTeamBackHoweverOftenItIsAsked(t *testing.T)
 			return w.publishedSince(saved)
 		})
 		team.fullest()
+	})
+}
 
+// One session is lost, or a member runs somewhere else, in a team that was
+// brought back before.
+func TestWorkspaceRestoreBringsBackOneLostSessionOfARestoredTeam(t *testing.T) {
+	withScaleTeam(t, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
+		before := team.place()
+		team.crash()
+		team.restore(0)
 		team.closeSession("core")
 		lost := team.restore(0)
 		team.requirePlace("after one lost session", before)

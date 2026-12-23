@@ -33,6 +33,7 @@ func TestMissingMembersAreNeverSilent(t *testing.T) {
 		row("Rex", func(r *bindingPresence) { r.binding, r.resume = bound("rex", "running"), resume }),
 		row("Renamed", func(r *bindingPresence) { r.binding, r.resume = bound("tmux", "running"), resume }),
 		row("Left", func(r *bindingPresence) { r.resume = resume }),
+		row("Stale", func(r *bindingPresence) { r.resume = &bindingResumeDocument{StaleAtMs: new(uint64(1))} }),
 		row("Unlearned", func(r *bindingPresence) { r.driverSupport = "full" }),
 		row("Person", func(*bindingPresence) {}),
 	}
@@ -55,13 +56,13 @@ func TestMissingMembersAreNeverSilent(t *testing.T) {
 		"Failed failed: resume -- Failed", "Fresh needs_you: resume --new -- Fresh",
 		"Contested conflict: If Contested is still in pane %7, run in it: name --save Contested. If not, run in it: unbind",
 		"Gone identity_missing: -", "Rex host_not_saved: resume -- Rex", "Renamed not_in_snapshot: resume -- Renamed",
-		"Left no_pane: resume -- Left", "Unlearned no_session: resume --new -- Unlearned",
+		"Left no_pane: resume -- Left", "Stale no_pane: resume --retry -- Stale", "Unlearned no_session: resume --new -- Unlearned",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("missing:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	// A failed start names one command, the one that works.
-	retry := "cd /w && tmt resume --new -- Failed"
+	retry := "cd /w && tmt resume --retry -- Failed"
 	saved, _ = found.missingMembers(rows, map[string]memberOutcome{"Failed": {"failed", "failed (its conversation could not be opened; " + retry + ")", &retry}})
 	if line := saved[0].line(); strings.Count(line, "resume") != 1 || *saved[0].NextStep != retry {
 		t.Fatalf("a failed start names more than one command: %s", line)

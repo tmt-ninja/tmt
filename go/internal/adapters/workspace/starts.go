@@ -161,9 +161,12 @@ func (m startedMember) failure(remembered *core.ResumeSession) startResult {
 	if m.answered || !m.since.IsZero() {
 		why = "it did not stay running"
 	}
+	instead := ""
 	if remembered != nil && remembered.StaleAtMs != nil {
-		why, flag = "its conversation could not be opened", "--new"
+		// A busy computer can cause this too, so the conversation comes first.
+		why, flag = "its conversation could not be opened", "--retry"
+		instead = "; if that fails too, " + m.retry("--new") + " starts a new conversation"
 	}
 	retry := m.retry(flag)
-	return startResult{Status: "failed", Message: "failed (" + why + "; " + m.look + "; " + retry + ")", Retry: &retry}
+	return startResult{Status: "failed", Message: "failed (" + why + "; " + m.look + "; " + retry + instead + ")", Retry: &retry}
 }

@@ -79,8 +79,8 @@ func TestAStartCountsOnlyWhenItsAgentStaysAlive(t *testing.T) {
 func TestAFailedStartNamesTheCommandThatWorks(t *testing.T) {
 	member := startedMember{look: "its pane shows why", retry: func(flag string) string { return "tmt resume " + flag }}
 	stale := uint64(1)
-	if got := member.failure(&core.ResumeSession{StaleAtMs: &stale}); got.Status != "failed" || *got.Retry != "tmt resume --new" ||
-		!strings.Contains(got.Message, "conversation could not be opened") {
+	if got := member.failure(&core.ResumeSession{StaleAtMs: &stale}); got.Status != "failed" || *got.Retry != "tmt resume --retry" ||
+		!strings.Contains(got.Message, "conversation could not be opened; its pane shows why; tmt resume --retry; if that fails too, tmt resume --new starts a new conversation") {
 		t.Errorf("a lost conversation: %+v", got)
 	}
 	if got := member.failure(nil); *got.Retry != "tmt resume " || !strings.Contains(got.Message, "it did not start") {
