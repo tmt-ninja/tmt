@@ -125,9 +125,10 @@ func (b bindingCLI) bindExternal(ctx context.Context, target guardedExternalTarg
 	if failure := recheck(); failure != nil {
 		return bindingEntry{}, false, false, failure
 	}
+	selected.destination = core.EndpointKey{Host: server.Host, ServerID: server.ID, PaneID: pane}
 	if fence.marker != nil && selected.reconcileSavedName {
 		held := core.PaneObservation{ID: pane, PID: fence.process.PID, Marker: fence.marker}
-		if failure := b.refuseHeldPane(ctx, core.EndpointKey{Host: server.Host, ServerID: server.ID, PaneID: pane}, server, held, false, false); failure != nil {
+		if failure := b.refuseHeldPane(ctx, selected.destination, server, held, false, false); failure != nil {
 			return bindingEntry{}, false, false, failure
 		}
 	}

@@ -59,6 +59,9 @@ type bindingSelection struct {
 	moving *core.ProcessIncarnation
 	// Named bind callers opt in to pre-bind temporary lifetime transitions.
 	reconcileTemporaryName bool
+	// destination is the pane being bound: a member's contested binding gives
+	// way only to a new one in the same pane.
+	destination core.EndpointKey
 }
 
 type orphanBindingRecovery struct {
@@ -375,6 +378,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 		return bindingEntry{}, bindingUnverified()
 	}
 	key := core.EndpointKey{Host: "tmux", ServerID: probe.Server.ID, PaneID: ref.PaneID}
+	selected.destination = key
 	if entry, found, failure := b.reuseAutomatic(ctx, key, probe, selected); failure != nil || found {
 		// Native name_auto_identity is its own path, with no creation.
 		created = false
@@ -618,6 +622,16 @@ func (b bindingCLI) refuseHeldPane(ctx context.Context, key core.EndpointKey, se
 	failure := bindingFailure("PANE_ALREADY_BOUND", fmt.Sprintf(
 		"Pane %s belongs to '%s' of another TMT data directory, and its process still runs. Nothing was changed.", pane.ID, marker.Name), 5)
 	failure.Suggestion = "Use another pane. To take this one over, run in it: " + flavor.Binary + " name <name>"
+	return failure
+}
+
+// bindingContested refuses to bind a member elsewhere while the process of its
+// recorded pane still runs: it could be started twice.
+func bindingContested(identity core.Identity, binding core.Binding) *output.Failure {
+	failure := bindingFailure("NAME_ALREADY_ACTIVE", fmt.Sprintf(
+		"%s is recorded in pane %s, whose process still runs, though the pane lost its mark. Nothing was changed.", identity.Name, binding.PaneID), 5)
+	failure.Suggestion = fmt.Sprintf("Run in pane %s: %s. If %s is not there any more, close that pane and run this command again.",
+		binding.PaneID, newBindingConflict(identity, binding).NextStep, identity.Name)
 	return failure
 }
 
@@ -944,7 +958,10 @@ func (b bindingCLI) reconcilePriorEntry(ctx context.Context, selection bindingSe
 			return err
 		}
 		if state == core.BindingMarkerMismatch {
-			// Someone binds this name now, so the unproved binding gives way.
+			if prior.binding.EndpointKey() != selection.destination {
+				return bindingContested(*prior.identity, *prior.binding)
+			}
+			// The same pane is bound again, so the unproved binding gives way.
 			detached, err := tx.Bindings().Detach(*prior.binding, b.now())
 			if err != nil {
 				return err

@@ -1018,7 +1018,7 @@ func checkAgyExternalRebind(t *testing.T, ctx context.Context, db *sql.DB, world
 		{name: "inconclusive prior", stage: "external-hook-alone", remembered: true, registered: true, previous: "unknown"},
 		{name: "conditional refusal", stage: "external-hook-alone", remembered: true, registered: true, refused: true},
 		{name: "lost prior and conditional refusal", stage: "external-hook-alone", remembered: true, registered: true, previous: "lost", refused: true},
-		{name: "marker mismatch and conditional refusal", stage: "external-hook-alone", remembered: true, registered: true, previous: "marker mismatch", refused: true},
+		{name: "marker mismatch", stage: "external-hook-alone", remembered: true, registered: true, previous: "marker mismatch"},
 		{name: "proved lost prior", stage: "external-hook-nearer", remembered: true, registered: true, previous: "lost", admit: true},
 		{name: "no prior", stage: "external-hook-alone", remembered: true, registered: true, admit: true},
 	} {
@@ -1100,7 +1100,7 @@ func checkAgyExternalRebind(t *testing.T, ctx context.Context, db *sql.DB, world
 				}
 			} else {
 				wantPane := ""
-				if scenario.previous == "active" || scenario.previous == "unknown" {
+				if scenario.previous == "active" || scenario.previous == "unknown" || scenario.previous == "marker mismatch" {
 					wantPane = "fake-2"
 					touched := "0"
 					if scenario.previous == "active" {

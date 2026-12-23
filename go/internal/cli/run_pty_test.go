@@ -735,7 +735,6 @@ func TestNamedPTYRunReconcilesTemporaryNameMatchesNative(t *testing.T) {
 		name                 string
 		lost, save, occupied bool
 	}{
-		{name: "marker mismatch"},
 		{name: "lost temporary replacement", lost: true},
 		{name: "lost saved replacement", lost: true, save: true},
 		{name: "occupied temporary", occupied: true},

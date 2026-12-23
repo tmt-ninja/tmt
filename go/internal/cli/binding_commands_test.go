@@ -607,7 +607,7 @@ func TestAnotherStoreNeverMakesAMemberDisappear(t *testing.T) {
 		row := rows[0].(map[string]any)
 		conflict, _ := row["conflict"].(map[string]any)
 		if row["id"] != id || (row["presence"] == "active") == contested || (conflict != nil) != contested ||
-			contested && (conflict["pane"] != pane || conflict["nextStep"] != "tmt name --save Owner") {
+			contested && (conflict["pane"] != pane || conflict["nextStep"] != flavor.Binary+" name --save Owner") {
 			t.Fatalf("%s: the first store lists %v", label, row)
 		}
 	}
@@ -622,7 +622,7 @@ func TestAnotherStoreNeverMakesAMemberDisappear(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, failure := other.bind(t.Context(), claim.pane, claim, bindingSelection{name: name}); failure == nil || failure.Code != "PANE_ALREADY_BOUND" ||
-		!strings.Contains(failure.Message, "'Owner'") || !strings.Contains(failure.Suggestion, "tmt name <name>") {
+		!strings.Contains(failure.Message, "'Owner'") || !strings.Contains(failure.Suggestion, flavor.Binary+" name <name>") {
 		t.Fatalf("run in a held pane = %+v", failure)
 	}
 	if report := second("add", pane, "Thief"); report.ExitStatus() != 5 {
@@ -637,6 +637,12 @@ func TestAnotherStoreNeverMakesAMemberDisappear(t *testing.T) {
 		t.Fatalf("name inside the pane = %+v", report.JSON())
 	}
 	owner("taken over", true)
+	// Its process still runs there, so the member is not started elsewhere.
+	elsewhere := strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}", "/bin/sleep", "60"))
+	if report := first("add", elsewhere, "Owner"); report.ExitStatus() != 5 || !strings.Contains(fmt.Sprint(bindingTestJSON(t, report)), "NAME_ALREADY_ACTIVE") {
+		t.Fatalf("a contested member moved: %+v", report.JSON())
+	}
+	owner("after a move elsewhere", true)
 	if report := second("unbind"); report.ExitStatus() != 0 {
 		t.Fatalf("unbind = %+v", report.JSON())
 	}
