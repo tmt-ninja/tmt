@@ -214,3 +214,25 @@ func TestCallerUnobservedRequiresExactSuccessfulInventory(t *testing.T) {
 		})
 	}
 }
+
+// Someone starts another terminal host from inside a tmux pane. Its panes are
+// not that tmux pane, though the pane is among their ancestors (#8844).
+func TestCallerInsideANestedHostIsNotInTheOuterPane(t *testing.T) {
+	names := map[int]string{70: "tmt", 69: "sh", 65: "rex", 61: "zsh", 60: "tmux"}
+	for _, tc := range []struct {
+		name     string
+		ancestry []int
+		pane     int
+		want     bool
+	}{
+		{"directly in the pane", []int{70, 69, 61, 60, 1}, 61, false},
+		{"below another host", []int{70, 69, 65, 61, 60, 1}, 61, true},
+		{"the pane runs the other host itself", []int{70, 69, 65, 60, 1}, 65, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := nestedHost(tc.ancestry, tc.pane, func(pid int) string { return names[pid] }); got != tc.want {
+				t.Fatalf("nested = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}

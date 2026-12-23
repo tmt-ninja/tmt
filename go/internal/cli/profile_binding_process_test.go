@@ -107,7 +107,9 @@ func TestUnverifiedRoleProcess(t *testing.T) {
 		metadata := caller.changeBindingID(server, "different-binding")
 		caller.preflightError(1, "IDENTITY_REQUIRED", "role", "clear")
 		requireJSONEqual(t, "role", w.jsonCommand("role", "show", "--identity", "Alice"), original)
-		w.requireEmptyTables("bindings")
+		if bound := w.storedRows("SELECT id FROM bindings"); len(bound) != 1 {
+			t.Fatalf("a foreign mark ended the binding: %v", bound)
+		}
 		requireJSONEqual(t, "profiles", w.storedRows(query), profiles)
 		requireJSONEqual(t, "pane", jsonValue(t, []byte(caller.paneMarker(server, caller.env["TMUX_PANE"]))), metadata)
 	})

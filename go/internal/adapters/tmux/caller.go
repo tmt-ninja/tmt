@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 var errCaller = errors.New("caller pane evidence is unavailable")
@@ -112,6 +114,9 @@ func (c Client) discoverCaller(ctx context.Context, socket string, serverPID uin
 		if err != nil {
 			return PaneSnapshot{}, false, err
 		}
+		if socket == "" && paneID == "" && nestedHost(ancestry, int(selected.panePID), executableName) {
+			return PaneSnapshot{}, false, errNestedHost
+		}
 	}
 
 	if socket == "" {
@@ -137,6 +142,36 @@ func (c Client) discoverCaller(ctx context.Context, socket string, serverPID uin
 		Process:       core.ProcessIncarnation{PID: selected.panePID, StartIdentity: paneStart},
 		Marker:        bindingMarker(selected.marker),
 	}, false, nil
+}
+
+// errNestedHost: the caller sits in a pane of another terminal host that was
+// started from the tmux pane. That tmux pane is not the caller's.
+var errNestedHost = errors.New("another terminal host runs between the caller and the tmux pane")
+
+// terminalHosts are the executables of the hosts TMT ships a driver for.
+var terminalHosts = []string{"tmux", "rex", "herdr"}
+
+// nestedHost walks from the caller up to the pane's own process, included.
+func nestedHost(ancestry []int, panePID int, name func(int) string) bool {
+	for _, pid := range ancestry {
+		if slices.Contains(terminalHosts, name(pid)) {
+			return true
+		}
+		if pid == panePID {
+			return false
+		}
+	}
+	return false
+}
+
+func executableName(pid int) string {
+	argv, status := sys.ProcessArgv(pid)
+	if status != sys.ArgsRead || len(argv) == 0 {
+		return ""
+	}
+	// tmux rewrites its title to "tmux: server" on some systems.
+	name, _, _ := strings.Cut(filepath.Base(argv[0]), ":")
+	return name
 }
 
 func selectCallerPane(text, socket string, serverPID uint64, paneID string, ancestry []int) (callerPane, error) {

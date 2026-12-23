@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -343,6 +344,19 @@ esac
 		}
 		// Listing can detach a binding. Keep the database state on either
 		// side of ls if the occupied-pane lookup aborts the transcript.
+		// While the process it names still runs there, the pane is somebody's.
+		lines = append(lines, "add held: "+run("add", "fx2", "Claimed", "--json"))
+		held, err := os.ReadFile(filepath.Join(state, "marker"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		gone := regexp.MustCompile(`"panePid":\d+`).ReplaceAll(held, []byte(`"panePid":1`))
+		if bytes.Equal(gone, held) {
+			t.Fatalf("marker without a pane process: %s", held)
+		}
+		if err := os.WriteFile(filepath.Join(state, "marker"), gone, 0600); err != nil {
+			t.Fatal(err)
+		}
 		lines = append(lines, "add orphan: "+run("add", "fx2", "Claimed", "--json"))
 		afterAdd := identities()
 		lines = append(lines, "ls orphan: "+run("ls", "fx2", "--json"),
@@ -379,6 +393,7 @@ esac
 		`add unknown: status=1 {"error":{"code":"RECONCILIATION_FAILED"`,
 		"identities unknown: other(retired=true,bound=false),renamed(retired=false,bound=true),renamed(retired=true,bound=false),renamed(retired=true,bound=false)\n",
 		`add owned marker: status=1 {"error":{"code":"RECONCILIATION_FAILED"`,
+		`add held: status=5 {"error":{"code":"PANE_ALREADY_BOUND"`,
 		`add orphan: status=0 {"bound":true,"id":"<uuid>","name":"Claimed","pane":"fixture_2","lifetime":"temporary"`,
 		`ls orphan: status=0 {"target":"fx2","identity":{"id":"<uuid>","name":"Claimed"`,
 		"marker orphan names Claimed: true",

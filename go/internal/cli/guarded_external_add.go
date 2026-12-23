@@ -125,6 +125,12 @@ func (b bindingCLI) bindExternal(ctx context.Context, target guardedExternalTarg
 	if failure := recheck(); failure != nil {
 		return bindingEntry{}, false, false, failure
 	}
+	if fence.marker != nil && selected.reconcileSavedName {
+		held := core.PaneObservation{ID: pane, PID: fence.process.PID, Marker: fence.marker}
+		if failure := b.refuseHeldPane(ctx, core.EndpointKey{Host: server.Host, ServerID: server.ID, PaneID: pane}, server, held, false, false); failure != nil {
+			return bindingEntry{}, false, false, failure
+		}
+	}
 	// Native bind_with_origin: reconcile_before_bind for a plain add's name
 	// (guarded add never sets reconcileSavedName).
 	selected, err = b.reconcileNamedBeforeBind(ctx, selected)

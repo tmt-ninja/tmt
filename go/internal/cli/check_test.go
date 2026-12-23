@@ -1027,8 +1027,8 @@ func TestDirectCheckBoundSelectorMatchesNative(t *testing.T) {
 							t.Errorf("active binding was not touched: %s", value)
 						}
 					} else if tc.stale {
-						if value != "detached" {
-							t.Errorf("stale binding was not detached: %s", value)
+						if value != "2100" {
+							t.Errorf("a binding without its mark was changed: %s", value)
 						}
 						var saved int
 						if err := db.QueryRowContext(t.Context(), "SELECT count(*) FROM identities WHERE canonical_name='worker' AND retired_at_ms IS NULL").Scan(&saved); err != nil || saved != 1 {

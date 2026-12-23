@@ -393,6 +393,9 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 			return bindingEntry{}, bindingUnverified()
 		}
 	}
+	if failure := b.refuseHeldPane(ctx, key, probe.Server, *pane, caller.pane == ref, selected.renameAuto); failure != nil {
+		return bindingEntry{}, failure
+	}
 	if snapshot := selected.rememberedStart; snapshot != nil && snapshot.PriorBinding != nil {
 		selected.rememberedStart, err = b.reconcilePriorBinding(ctx, selected, snapshot, b.probePriorBinding(ctx, b.root, *snapshot.PriorBinding))
 		if err != nil {
@@ -583,6 +586,39 @@ func (b bindingCLI) readAutomaticBinding(ctx context.Context, key core.EndpointK
 		return nil
 	})
 	return automatic, bindingRejected(err)
+}
+
+// refuseHeldPane protects a pane that a member of another TMT store holds: its
+// marker names a binding this store never had, and the process it names still
+// runs there. The pane may be taken back from inside, by a member this store
+// records in it or by a person who names it there. It answers before anything
+// is written, so a refusal leaves nothing half done.
+func (b bindingCLI) refuseHeldPane(ctx context.Context, key core.EndpointKey, server core.ServerEvidence,
+	pane core.PaneObservation, inside, named bool,
+) *output.Failure {
+	marker := pane.Marker
+	if marker == nil || inside && named || marker.PanePID != pane.PID || !validOrphanMarker(*marker, server) {
+		return nil
+	}
+	var known bool
+	if err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		if known, err = tx.Bindings().BindingExists(marker.BindingID); err != nil || known || !inside {
+			return err
+		}
+		recorded, err := tx.Bindings().FindByEndpoint(key)
+		known = recorded != nil
+		return err
+	}); err != nil {
+		return bindingRejected(err)
+	}
+	if known {
+		return nil
+	}
+	failure := bindingFailure("PANE_ALREADY_BOUND", fmt.Sprintf(
+		"Pane %s belongs to '%s' of another TMT data directory, and its process still runs. Nothing was changed.", pane.ID, marker.Name), 5)
+	failure.Suggestion = "Use another pane. To take this one over, run in it: " + flavor.Binary + " name <name>"
+	return failure
 }
 
 // orphanRecovery is native observe_for_binding's orphan_marker
@@ -906,6 +942,18 @@ func (b bindingCLI) reconcilePriorEntry(ctx context.Context, selection bindingSe
 	err := b.store.Write(ctx, func(tx ports.StoreTx) error {
 		if err := verifyBindingLaunchSelection(tx, selection); err != nil {
 			return err
+		}
+		if state == core.BindingMarkerMismatch {
+			// Someone binds this name now, so the unproved binding gives way.
+			detached, err := tx.Bindings().Detach(*prior.binding, b.now())
+			if err != nil {
+				return err
+			}
+			if !detached {
+				return bindingUnverified()
+			}
+			successor = bindingEntry{identity: prior.identity}
+			return nil
 		}
 		result, err := reconcileBindingEntry(tx, prior, state, b.now())
 		if err != nil {
