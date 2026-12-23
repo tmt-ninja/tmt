@@ -29,12 +29,12 @@ const turning = (thread: Locator) =>
           }),
       ).size,
   );
-/** The dialog around `node` has finished sliding in: a box read mid-slide moves between two reads
-    of one test. Endless animations (the busy marks) are left to run. */
+/** The dialog or side panel around `node` has finished sliding in: a box read mid-slide moves
+    between two reads of one test. Endless animations (the busy marks) are left to run. */
 const arrived = (node: Locator) =>
   node.evaluate((element) =>
     Promise.all(
-      (element.closest('dialog') ?? element)
+      (element.closest('dialog, .tmt-side-panel') ?? element)
         .getAnimations({ subtree: true })
         .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
         .map((animation) => animation.finished),
