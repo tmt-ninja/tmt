@@ -8,7 +8,7 @@ Each run builds a private team in its own world (HOME, store, tmux socket), brea
 of these ways: the tmux server is killed; everything ends as in a reboot; the same twice, with
 restore typed twice; a team of the older release is upgraded while it runs and ends later
 (upgrade), or within seconds (upgradesoon), or ends first and is upgraded before anything else runs (coldupgrade);
-a person types `tmt ls` before the restore, after a reboot (rebootls) or a reboot and an upgrade (coldls); or a new member
+a person types `tmt ls` before the restore, after a reboot (rebootls) or a reboot and an upgrade (coldls), or opens the board first (coldboard); or a new member
 starts on the restarted tmux server first, where it gets the pane ID of an old one (reuse). Then it
 types `tmt workspace restore` once in a new pane as a person would, and compares every member by identity id and provider session with what its own agent recorded before.
 The truth comes from the fake agents and the store, never from a snapshot or a count.
@@ -29,7 +29,7 @@ import argparse, concurrent.futures, json, os, re, shlex, shutil, signal, sqlite
 
 import world  # The fake agent, beside this file.
 TMUX = shutil.which('tmux') or '/opt/homebrew/bin/tmux'
-KINDS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'detached', 'rebootls', 'coldls')
+KINDS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'detached', 'rebootls', 'coldls', 'coldboard')
 EXTRA = ('stores', 'nested', 'nestedrun', 'nestedname')  # Ways a member's pane is taken over; see takeover().
 # name, host, provider, first binary, how it was started, talks after its start
 TEAM = [
@@ -469,7 +469,7 @@ def one(kind, number, args):
             lost = [{'member': f, 'host': 'tmux', 'provider': '', 'why': '', 'named': True} for f in faults]
             result.update(members=2, unsaved=[], lost=lost, said=said[-6000:])
             return result
-        expected = world.build('upgrade' in kind or kind == 'coldls')
+        expected = world.build('upgrade' in kind or kind.startswith('cold'))
         result['members'] = len(expected) + len(world.unrecorded)
         if kind in ('upgrade', 'upgradesoon'):
             world.install(args.new)
@@ -489,7 +489,7 @@ def one(kind, number, args):
             time.sleep(32)  # Hooks save the workspace at most once in 30 seconds.
             world.run('tmt', 'talk', 'ClaudeRun', 'after the detach', '--detach')
             time.sleep(world.settle)
-        if kind not in ('coldupgrade', 'coldls'):
+        if not kind.startswith('cold'):
             result['unsaved'] = world.saved(expected)
         if kind == 'ending':  # The old agents end only when the restore has reached them.
             with open(world.home + '/slowend', 'w') as f:
@@ -499,7 +499,7 @@ def one(kind, number, args):
             world.holding = result['old_alive'] = len(world.agents()) - sum(m['host'] == 'pty' for m in expected.values())
             if world.holding < 1:
                 raise Broken('not tested: no old agent was alive after its server')
-        if kind in ('coldupgrade', 'coldls'):
+        if kind.startswith('cold'):
             world.install(args.new)
             result['unsaved'] = None  # Reading it here would already touch the store.
         if kind == 'reuse':
@@ -517,6 +517,16 @@ def one(kind, number, args):
             pane = world.tmux('new-session', '-d', '-s', '0', '-x', '200', '-y', '60', '-P', '-F', '#{pane_id}', '/bin/sh')
             world.type(pane, f'tmt ls; echo $? > {world.root}/listed')
             until('the list', lambda: world.finished(f'{world.root}/listed'))
+        if kind == 'coldboard':  # The person opens the board first, and types the restore in another window.
+            for name in ('tmt-ops', 'tmt-digest'):
+                shutil.copy(f'{os.path.dirname(args.new)}/{name}', f'{world.bin}/{name}')
+            pane = world.tmux('new-session', '-d', '-s', '0', '-x', '200', '-y', '60', '-P', '-F', '#{pane_id}', '/bin/sh')
+            world.type(pane, 'tmt ops ui')
+            try:
+                until('the board', lambda: 'Common pool' in world.screen(pane) or 'ClaudeRun' in world.screen(pane))
+            except Broken as error:
+                raise Broken(f'{error}; it shows:\n{world.screen(pane).strip()[-600:]}')
+            time.sleep(8)
         said = world.restore()
         if args.builtin:
             said += world.restore('--host pty')
