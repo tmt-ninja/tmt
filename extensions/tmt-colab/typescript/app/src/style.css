@@ -794,6 +794,21 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   display: block;
   font-size: 24px;
 }
+.page-opening-tools {
+  display: contents;
+}
+.page-opening-panel {
+  display: none;
+  place-items: center;
+  height: 100%;
+  font-size: 24px;
+  color: var(--tmt-ui-color-secondary);
+}
+@media (max-width: 760px) {
+  .page-opening-panel {
+    display: grid;
+  }
+}
 /* About > Layout: the heading, its value and, for a canvas page, the clamped reason; the drawer's
  * section rhythm is in about-drawer.css. */
 .page-layout-value {

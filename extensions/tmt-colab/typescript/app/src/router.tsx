@@ -89,19 +89,20 @@ import {
   type PageHint,
 } from './reading-link.js';
 import {
-  ArrowUpRight,
   Archive,
   ArrowLeft,
+  ArrowUpRight,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
   CopyPlus,
+  Ellipsis,
+  Library,
   ListChecks,
   MessageCircle,
   MessageSquarePlus,
   MessagesSquare,
   MousePointer2,
-  Library,
   X,
 } from 'lucide-react';
 import { moreButtonRect, PageHeaderActions, type PageHeaderAction } from './page-header-actions.js';
@@ -247,7 +248,6 @@ import { BrowserDrawer } from '@tmt/browser-ui/react';
 import {
   BrowserSidePanel,
   BrowserSideRail,
-  useSideRoom,
   type BrowserSideRailItem,
 } from '@tmt/browser-ui/side-rail';
 import { AgentStatusPanel } from './agent-status-panel.js';
@@ -290,6 +290,20 @@ import { useTaskCheckbox } from './use-task-checkbox.js';
 import { usePageRenderer, useMockupMount, useBlockSources } from './use-page-renderer.js';
 
 /** The control belongs to trusted chrome; only mode is projected into author content. */
+/** What each page tool looks like, on the page's rail and on the one that holds its place. */
+const pageTools = {
+  chat: { shortLabel: text.chat, icon: <MessageCircle /> },
+  comments: { shortLabel: text.comments, icon: <MessagesSquare /> },
+  select: { shortLabel: text.selectionModeShort, icon: <MousePointer2 /> },
+  tidy: { shortLabel: text.tidyChecklists, icon: <ListChecks /> },
+  resources: { shortLabel: text.resources.tab, icon: <Library /> },
+};
+type PageTool = keyof typeof pageTools;
+/** The tools of the page last on screen. The opening frame draws the same ones (#8815). */
+const LastPageTools = createContext<{ current: readonly PageTool[] }>({
+  current: ['chat', 'comments', 'resources'],
+});
+
 /** The page's tools in the shell's side rail (#7026): Chat, Comments, Selection and Tidy to-dos, in
  * that order, top to bottom on a wide window and left to right in a phone's bottom bar. */
 function PageFloatingActions({
@@ -321,7 +335,8 @@ function PageFloatingActions({
   /** A hosted page's own box, which makes room for the rail (#7064). */
   scope?(): HTMLElement | null;
   /** The rail mounts with the page view, so its place (a phone's bar reserve) is final before the
-   * router restores the scroll; Chat and Comments wait, disabled, until the page can use them. */
+   * router restores the scroll. Its panels open while the page's content is still drawn, so a switch
+   * of pages never greys the openers; they are disabled once the page cannot be used. */
   usable: boolean;
   enabled: boolean;
   panel: PageHeaderAction | null;
@@ -353,7 +368,7 @@ function PageFloatingActions({
 }) {
   // Chat and Comments each open in one action, and opening either leaves Selection mode (#6725).
   // A selection's thread window opens in Comments (#7026), so both stay on the rail throughout.
-  const items: BrowserSideRailItem[] = [
+  const items: (BrowserSideRailItem & { id: PageTool })[] = [
     {
       id: 'chat',
       label: [
@@ -363,8 +378,7 @@ function PageFloatingActions({
       ]
         .filter(Boolean)
         .join(' · '),
-      shortLabel: text.chat,
-      icon: <MessageCircle />,
+      ...pageTools.chat,
       ...(chatProblems ? { count: chatProblems } : {}),
       attention: chatUnread,
       controls: panelId,
@@ -379,8 +393,7 @@ function PageFloatingActions({
       id: 'comments',
       // No open thread draws no number: the name still says (0) (#6731).
       label: `${text.comments}${comments === undefined ? '' : ` (${comments})`}${unseen ? ` · ${text.threadUnseen}` : ''}`,
-      shortLabel: text.comments,
-      icon: <MessagesSquare />,
+      ...pageTools.comments,
       count: comments,
       attention: unseen,
       controls: panelId,
@@ -398,8 +411,7 @@ function PageFloatingActions({
     items.push({
       id: 'select',
       label: text.selectionMode,
-      shortLabel: text.selectionModeShort,
-      icon: <MousePointer2 />,
+      ...pageTools.select,
       pressed: enabled,
       ariaKeyShortcuts: enabled ? 'c Escape' : 'c',
       onActivate: (event) => {
@@ -411,7 +423,7 @@ function PageFloatingActions({
       id: 'tidy',
       label: text.tidyChecklists,
       help: text.tidyChecklistsHelp,
-      icon: <ListChecks />,
+      ...pageTools.tidy,
       controls: panelId,
       expanded: panel === 'tidy',
       disabled: !usable,
@@ -423,8 +435,7 @@ function PageFloatingActions({
   items.push({
     id: 'resources',
     label: `${text.resources.tab}${resources.count === undefined ? '' : ` (${resources.count})`}`,
-    shortLabel: text.resources.tab,
-    icon: <Library />,
+    ...pageTools.resources,
     count: resources.count,
     controls: resources.panelId,
     expanded: panel === 'resources',
@@ -433,6 +444,10 @@ function PageFloatingActions({
     onActivate: (event) => {
       if (event.isTrusted) resources.toggle();
     },
+  });
+  const last = useContext(LastPageTools);
+  useLayoutEffect(() => {
+    last.current = items.map((item) => item.id);
   });
   return (
     <BrowserSideRail
@@ -1175,9 +1190,6 @@ function PageFrame() {
     opening(true);
     return () => opening(false);
   }, [opening]);
-  // The page's rail and the panel the window keeps open come with it: their room stays (#8815).
-  const [node, setNode] = useState<HTMLElement | null>(null);
-  useSideRoom(node, windowPanel() !== null);
   const pageId = useParams({ strict: false }).pageId;
   // The list the space home last loaded, which the quick switcher also shows at once.
   const listed = new SwitcherSourceStore(transport, space).initial();
@@ -1186,7 +1198,7 @@ function PageFrame() {
   useEffect(() => markOpen(openMarks.frame, openMarks.start), []);
   return (
     // The opening frame has no head row: it keeps the bar's offset until the page draws (#7305).
-    <div ref={setNode} data-page-frame="" aria-busy="true" data-shell-head-none>
+    <div data-page-frame="" aria-busy="true" data-shell-head-none>
       <ColabHeader
         page
         pageRoute
@@ -1199,6 +1211,82 @@ function PageFrame() {
           <BusyMark />
         </span>
       </div>
+      <OpeningTools />
+    </div>
+  );
+}
+const nothing = () => {};
+/** The rail and the open panel of a page on its way, in their places and without its content: a
+ * switch of pages moves and empties nothing around the page (#8815). Only a picture: no one can
+ * reach it, and the page brings the real ones. */
+function OpeningTools() {
+  const id = useId();
+  const tools = useContext(LastPageTools).current;
+  const panel = windowPanel();
+  const waiting = {
+    body: (
+      // A phone's panel covers the frame's own mark.
+      <div className="page-opening-panel">
+        <BusyMark />
+      </div>
+    ),
+  };
+  const chrome = {
+    id: `${id}-panel`,
+    aboveRail: true,
+    open: true,
+    closeLabel: text.discussionClose,
+    onDismiss: nothing,
+  };
+  return (
+    <div className="page-opening-tools" inert aria-hidden="true">
+      <BrowserSideRail
+        label={text.pageTools}
+        items={tools.map((tool) => ({
+          id: tool,
+          label: pageTools[tool].shortLabel,
+          ...pageTools[tool],
+          ...(tool === 'select' ? {} : { controls: chrome.id, expanded: panel === tool }),
+          onActivate: nothing,
+        }))}
+        end={
+          <BrowserIconAction
+            type="button"
+            variant="text"
+            label={text.more}
+            icon={
+              <>
+                <Ellipsis />
+                <span className="tmt-side-rail-label">{text.more}</span>
+              </>
+            }
+            onActivate={nothing}
+          />
+        }
+      />
+      {panel === 'resources' ? (
+        <BrowserSidePanel {...chrome} label={text.resources.tab} region={waiting} />
+      ) : (
+        panel && (
+          <BrowserSidePanel
+            {...chrome}
+            label={text.tidy.panel}
+            tabs={[
+              { id: 'chat', label: text.chat },
+              { id: 'comments', label: text.comments },
+              ...(tools.includes('tidy') ? [{ id: 'tidy', label: text.tidy.tab }] : []),
+            ].map((tab) => ({
+              ...tab,
+              tabId: `${id}-${tab.id}`,
+              panelId: `${id}-${tab.id}-panel`,
+            }))}
+            current={panel}
+            onTab={nothing}
+          >
+            {() => waiting}
+          </BrowserSidePanel>
+        )
+      )}
     </div>
   );
 }
@@ -1412,6 +1500,7 @@ function Shell() {
   // loading: they switch with the new content, never over the old one (#5911). While a slow page
   // draws its opening frame, that frame is the screen.
   const [opening, setOpening] = useState(false);
+  const lastPageTools = useRef<readonly PageTool[]>(['chat', 'comments', 'resources']);
   const pathname = useRouterState({
     select: (state) =>
       opening ? state.location.pathname : (state.resolvedLocation ?? state.location).pathname,
@@ -1460,7 +1549,9 @@ function Shell() {
           )}
           <main className={isPage ? 'page-main' : undefined}>
             <OpeningFrame.Provider value={setOpening}>
-              <Outlet />
+              <LastPageTools.Provider value={lastPageTools}>
+                <Outlet />
+              </LastPageTools.Provider>
             </OpeningFrame.Provider>
           </main>
           {/* The sample notice belongs to the local preview's sample pages only, never to a
@@ -4846,7 +4937,7 @@ function OpenPage({
         }
         panelId={sidePanelId}
         scope={environment.toolsScope}
-        usable={canSelect || (state === 'ready' && !liveError)}
+        usable={canSelect || (!liveError && (state === 'ready' || state === 'loading'))}
         enabled={selectionMode}
         panel={panel === 'reference' ? null : panel}
         toggle={() => {

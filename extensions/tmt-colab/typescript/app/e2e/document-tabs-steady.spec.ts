@@ -257,6 +257,78 @@ test('an open panel keeps the tabs where they are from page to page (#8815)', as
   }
 });
 
+for (const [width, wait] of [
+  [1440, 0],
+  [1440, 1500],
+  [980, 1500],
+  [390, 1500],
+] as const)
+  test(`an open panel and the page tools stay on screen at ${width} while a page loads for ${wait} ms (#8815)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'comments'));
+    await mount(page, at(8), { wait });
+    const view = page.locator('#tabs-fixture');
+    const panel = view.locator('.tmt-side-panel:not([hidden])');
+    const opener = view.locator('.tmt-side-rail [data-id="comments"] button');
+    await expect(panel).toBeVisible();
+    await expect(opener).toBeEnabled();
+    // Every frame: where the panel and the tools are, and how their buttons look.
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      Object.assign(window, { sideSeen: seen });
+      const place = (node: Element | null) => {
+        if (!node) return 'absent';
+        const { left, top, width, height } = node.getBoundingClientRect();
+        return [left, top, width, height].map(Math.round).join(' ');
+      };
+      const read = () => {
+        const root = document.getElementById('tabs-fixture')!;
+        const look = ['chat', 'comments', 'resources'].map((id) => {
+          const button = root.querySelector(`.tmt-side-rail [data-id="${id}"] button`);
+          if (!button) return `${id} absent`;
+          const { color, backgroundColor, opacity } = getComputedStyle(button);
+          return `${id} ${color} ${backgroundColor} ${opacity}`;
+        });
+        const line = [
+          `panel ${place(root.querySelector('.tmt-side-panel:not([hidden])'))}`,
+          `rail ${place(root.querySelector('.tmt-side-rail'))}`,
+          ...look,
+        ].join(' | ');
+        if (seen.at(-1) !== line) seen.push(line);
+        requestAnimationFrame(read);
+      };
+      read();
+    });
+    if (width === 390) {
+      // The sheet covers the page, never the button that lists the tabs.
+      await view.getByRole('button', { name: '8 tabs' }).click();
+      await page
+        .getByRole('dialog', { name: '8 tabs' })
+        .getByRole('button', { name: TITLES[3], exact: true })
+        .click();
+    } else if (width === 980) {
+      await page.getByRole('button', { name: /^\d+ more tabs/ }).click();
+      await page
+        .getByRole('list', { name: /more tabs/ })
+        .getByRole('button', { name: TITLES[3], exact: true })
+        .click();
+    } else await tab(page, 3).click();
+    if (wait) {
+      await expect(view.locator('[data-page-frame]')).toBeVisible();
+      await reviewScreenshot(page, `8815-panel-while-loading-${width}.png`);
+      // The picture of the tools is not a control.
+      await expect(view.getByRole('complementary', { name: 'Page panel' })).toHaveCount(0);
+    }
+    await expect(view.locator('[data-block-id]').first()).toBeAttached();
+    await expect(opener).toBeEnabled();
+    const seen = await page.evaluate(() => (window as unknown as { sideSeen: string[] }).sideSeen);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).not.toContain('absent');
+  });
+
 for (const width of [1440, 980])
   test(`a panel that opens, turns round and closes keeps one bar of tabs at ${width} (#8815)`, async ({
     page,

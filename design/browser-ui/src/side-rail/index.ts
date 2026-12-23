@@ -1,7 +1,6 @@
 export {
   BrowserSidePanel,
   BrowserSideRail,
-  useSideRoom,
   type BrowserSidePanelDismissReason,
   type BrowserSidePanelProps,
   type BrowserSidePanelRegion,
