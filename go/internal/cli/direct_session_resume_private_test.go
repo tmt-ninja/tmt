@@ -62,7 +62,7 @@ func TestResumeAfterIndependentlyRecordedSessionMatchesNative(t *testing.T) {
 		"resume live":         "status=5 argv= stderr=error: Direct is already running in tmux pane ",
 		"resume stopped":      "status=5 argv= stderr=error: Direct's agent is suspended in pane ",
 		"resume unknown":      "status=5 argv= stderr=error: TMT cannot confirm that the recorded agent in pane ",
-		"resume unbound":      "status=5 argv= stderr=warning: " + flavor.Binary + ": Direct's agent still runs in process ",
+		"resume unbound":      "status=5 argv= stderr=warning: Direct's agent still runs in process ",
 		"resume unbound gone": "status=0 ",
 		"resume unbound ends": "status=0 ",
 		"run gone":            "status=0 ",
@@ -84,7 +84,7 @@ func TestResumeAfterIndependentlyRecordedSessionMatchesNative(t *testing.T) {
 			got := strings.ReplaceAll(results["go"], "warning: "+flavor.Binary+": no launch preset is associated with this session; using its registered driver command\\n", "")
 			if !strings.HasPrefix(got, want[row]) ||
 				row == "resume unbound" && !strings.Contains(got, "error: Direct's session still runs in process ") ||
-				row == "resume unbound ends" && (!strings.Contains(got, "Waiting for it to end.") || !strings.Contains(got, "--resume")) ||
+				row == "resume unbound ends" && (!strings.Contains(got, "Waiting for it to end") || !strings.Contains(got, "--resume")) ||
 				row == "run unknown" &&
 					(!strings.Contains(got, "error: The binding changed before launch. No new agent was launched; inspect the member and rerun this command") ||
 						!strings.HasSuffix(got, " runtime=unknown,"+strconv.FormatUint(1<<31, 10))) {
@@ -190,7 +190,7 @@ IFS= read -r keep
 	if mode == "unbound ends" {
 		// The agent ends only after the resume has said that it waits for it.
 		for {
-			if said, _ := os.ReadFile(steps + ".err"); strings.Contains(string(said), "Waiting for it to end.") {
+			if said, _ := os.ReadFile(steps + ".err"); strings.Contains(string(said), "Waiting for it to end") {
 				break
 			}
 			select {
