@@ -1,7 +1,7 @@
 """QA-101: one restore brings back every member. The proof itself is support/restore_proof.py."""
 import argparse, os, signal, subprocess, sys, tempfile
 
-VARIANTS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'detached', 'stores', 'nested', 'nestedrun', 'nestedname')
+VARIANTS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'detached', 'rebootls', 'coldls', 'stores', 'nested', 'nestedrun', 'nestedname')
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('variant', choices=VARIANTS)

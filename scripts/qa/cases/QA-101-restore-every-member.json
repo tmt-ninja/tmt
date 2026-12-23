@@ -96,6 +96,16 @@
       "what": "a person ended one member and took it off its pane before the last save: it stays away, and restore says so"
     },
     {
+      "name": "rebootls",
+      "runs": 20,
+      "what": "a reboot; the person types `tmt ls` first"
+    },
+    {
+      "name": "coldls",
+      "runs": 20,
+      "what": "a reboot, then an upgrade; the person types `tmt ls` first"
+    },
+    {
       "name": "stores",
       "runs": 3,
       "what": "another TMT data folder is used in a member's pane"
