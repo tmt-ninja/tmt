@@ -114,7 +114,7 @@ func (c Client) discoverCaller(ctx context.Context, socket string, serverPID uin
 		if err != nil {
 			return PaneSnapshot{}, false, err
 		}
-		if socket == "" && paneID == "" && nestedHost(ancestry, int(selected.panePID), executableName) {
+		if socket == "" && paneID == "" && nestedHost(ancestry, int(selected.panePID), processArgv) {
 			return PaneSnapshot{}, false, errNestedHost
 		}
 	}
@@ -148,13 +148,13 @@ func (c Client) discoverCaller(ctx context.Context, socket string, serverPID uin
 // started from the tmux pane. That tmux pane is not the caller's.
 var errNestedHost = errors.New("another terminal host runs between the caller and the tmux pane")
 
-// terminalHosts are the executables of the hosts TMT ships a driver for.
-var terminalHosts = []string{"tmux", "rex", "herdr"}
+// terminalHosts give the programs in them a terminal of their own.
+var terminalHosts = []string{"tmux", "rex", "herdr", "screen", "zellij", "script"}
 
 // nestedHost walks from the caller up to the pane's own process, included.
-func nestedHost(ancestry []int, panePID int, name func(int) string) bool {
+func nestedHost(ancestry []int, panePID int, argv func(int) []string) bool {
 	for _, pid := range ancestry {
-		if slices.Contains(terminalHosts, name(pid)) {
+		if terminalHost(argv(pid)) {
 			return true
 		}
 		if pid == panePID {
@@ -164,14 +164,18 @@ func nestedHost(ancestry []int, panePID int, name func(int) string) bool {
 	return false
 }
 
-func executableName(pid int) string {
-	argv, status := sys.ProcessArgv(pid)
-	if status != sys.ArgsRead || len(argv) == 0 {
-		return ""
+func terminalHost(argv []string) bool {
+	if len(argv) == 0 {
+		return false
 	}
 	// tmux rewrites its title to "tmux: server" on some systems.
 	name, _, _ := strings.Cut(filepath.Base(argv[0]), ":")
-	return name
+	return slices.Contains(terminalHosts, name) || len(argv) > 1 && argv[1] == "__pty-serve"
+}
+
+func processArgv(pid int) []string {
+	argv, _ := sys.ProcessArgv(pid)
+	return argv
 }
 
 func selectCallerPane(text, socket string, serverPID uint64, paneID string, ancestry []int) (callerPane, error) {
