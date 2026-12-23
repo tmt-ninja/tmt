@@ -2,8 +2,9 @@
 // own turns: it reports its hooks, answers a handoff, resumes a session and
 // ends on TERM. A file <name>-<mode> in TMT_FAKE_AGENT/mode changes it:
 // stubborn ignores TERM, die exits at start, login waits for a key before its
-// session starts, silent leaves a handoff unanswered. Every start and end is a
-// line in TMT_FAKE_AGENT/log.jsonl.
+// session starts, silent leaves a handoff unanswered, still leaves the prompt
+// it was started with alone. Every start and end is a line in
+// TMT_FAKE_AGENT/log.jsonl.
 package main
 
 import (
@@ -241,7 +242,7 @@ func (a *agent) run(args []string) error {
 			return err
 		}
 	}
-	if a.prompt != "" {
+	if a.prompt != "" && !a.is("still") {
 		if err := a.turn(a.prompt); err != nil {
 			return err
 		}

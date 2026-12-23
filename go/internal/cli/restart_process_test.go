@@ -324,6 +324,27 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			t.Fatalf("answered: %+v operation %+v", member, member.Operation)
 		}
 	})
+	run("a start is ready before its first turn", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		w.mode("claude-still", true)
+		w.run(0, "restart", "--new", "--", "worker")
+		if member := w.settled("worker", "done", "failed", "needs_you"); member.Operation.State != "done" {
+			t.Fatalf("new conversation: %+v", member.Operation)
+		}
+		if member := w.restart("worker", "--driver", "codex"); member.Operation.State != "done" {
+			t.Fatalf("codex: %+v", member.Operation)
+		}
+		// The remembered conversation alone is no sign of a start.
+		w.mode("claude-login", true)
+		w.run(0, "restart", "--driver", "claude", "--", "worker")
+		if member := w.settled("worker", "needs_you", "failed", "done"); member.Operation.State != "needs_you" {
+			t.Fatalf("login: %+v", member.Operation)
+		}
+		w.say(pane, "")
+		if member := w.settled("worker", "done", "failed"); member.Operation.State != "done" || member.RunningDriver != "claude" {
+			t.Fatalf("answered: %+v operation %+v", member, member.Operation)
+		}
+	})
 	run("an unanswered handoff is asked once and does not hold it", func(t *testing.T, w *restartWorld) {
 		pane := w.start("worker", "claude")
 		w.mode("claude-silent", true)

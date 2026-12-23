@@ -151,12 +151,12 @@ func settledOperation(ctx context.Context, view restartView) *memberOperationDoc
 	unclaimed := operation.Worker == nil && uint64(wallClock{}.NowMs()) < operation.SinceMs+uint64(restartLaunchWithin.Milliseconds())
 	switch {
 	case operation.Working() && !unclaimed && !processAlive(ctx, operation.Worker):
-		if operation.State == core.OperationStarting && view.replaced() && view.reported() {
+		if operation.State == core.OperationStarting && view.replaced() && view.ready() {
 			settle(core.OperationDone, "")
 		} else {
 			settle(core.OperationFailed, "The restart was interrupted.")
 		}
-	case operation.State == core.OperationNeedsYou && view.replaced() && view.reported():
+	case operation.State == core.OperationNeedsYou && view.replaced() && view.ready():
 		settle(core.OperationDone, "")
 	case operation.State == core.OperationNeedsYou && (view.binding == nil || !processAlive(ctx, view.binding.Session.Runtime)):
 		settle(core.OperationFailed, string(operation.Driver)+" ended before it was ready.")

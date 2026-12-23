@@ -158,6 +158,21 @@ func (v restartView) reported() bool {
 		v.display.Activity.Runtime == *v.binding.Session.Runtime
 }
 
+// ready: the new agent has reported itself. A start with a handoff prompt is
+// ready before the turn of that prompt reports: Claude's own start hook takes
+// the pending mark off the session that the launch left.
+func (v restartView) ready() bool {
+	if v.reported() {
+		return true
+	}
+	if v.operation == nil || v.operation.Driver != core.DriverClaude || v.binding == nil {
+		return false
+	}
+	session, selected := v.binding.Session.ProviderSessionID, v.resume.Selected
+	return session != nil && selected != nil && selected.Driver == core.DriverClaude &&
+		selected.ProviderSession == *session && selected.PendingAtMs == nil
+}
+
 func processAlive(ctx context.Context, recorded *core.ProcessIncarnation) bool {
 	if recorded == nil {
 		return false
@@ -638,7 +653,7 @@ func (w restartWorker) watch(ctx context.Context) *output.Failure {
 			case !running && launchedAt.IsZero() && time.Since(started) > restartLaunchWithin:
 				return bindingFailure("LAUNCH_FAILED", "No new agent was started.", 1)
 			}
-			if running && view.reported() ||
+			if running && view.ready() ||
 				running && !reportsStart(*view.operation) && time.Since(launchedAt) > restartSettled && processAlive(ctx, view.binding.Session.Runtime) {
 				_ = w.advance(ctx, func(o *core.MemberOperation) { o.State, o.Reason = core.OperationDone, "" })
 				return nil
