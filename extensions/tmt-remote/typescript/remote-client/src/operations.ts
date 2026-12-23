@@ -91,6 +91,8 @@ export interface RemoteAgent {
   activity?: { state: 'working' | 'idle' | 'unknown' | 'ended'; sinceMs: number | null };
   /** Owner wall clock at the Core read; compare sinceMs with this, not the viewer clock. */
   observedAtMs?: number;
+  /** Core marks this identity as a person, not an agent; absent from an older Remote or Core. */
+  person?: true;
 }
 export interface RemoteOperations {
   /** The operations this grant may call: Remote lists owner-only ones for the owner's browser. */
@@ -453,6 +455,7 @@ function agents(value: unknown): RemoteAgent[] {
       observedAtMs >= 0
         ? { observedAtMs }
         : {}),
+      ...(row.person === true ? { person: true } : {}),
     };
   });
 }

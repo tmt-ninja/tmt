@@ -225,8 +225,7 @@ func (o *Operations) observe(permit *session.Permit, request readRequest) (jsont
 	return nil, invalid()
 }
 
-// agents projects tmt list to the agents this grant may reach, never the
-// person Core marks.
+// agents projects tmt list to the identities this grant may reach.
 func (o *Operations) agents(permit *session.Permit) (jsontext.Value, error) {
 	value, err := o.core.Agents(o.stop)
 	if err != nil {
@@ -253,7 +252,7 @@ func (o *Operations) agents(permit *session.Permit) (jsontext.Value, error) {
 		if !idOK {
 			return nil, invalid()
 		}
-		if !permit.Authority.PermitsAgent(id) || get("person").Kind() == 't' {
+		if !permit.Authority.PermitsAgent(id) {
 			continue
 		}
 		name, nameOK := text(get("name"))
@@ -265,6 +264,9 @@ func (o *Operations) agents(permit *session.Permit) (jsontext.Value, error) {
 		projected.set("id", raw(id))
 		projected.set("name", raw(name))
 		projected.set("presence", raw(presence))
+		if get("person").Kind() == 't' {
+			projected.set("person", raw(true))
+		}
 		if delivery, ok := parsed.get("delivery"); ok {
 			projected.set("delivery", delivery)
 		}

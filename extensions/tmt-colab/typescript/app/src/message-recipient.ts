@@ -10,6 +10,10 @@ export function recipientMatches(reference: RecipientKey, candidate: RecipientKe
     (reference.machine === undefined || reference.machine === candidate.machine)
   );
 }
+/** The rows an ask list offers (#7122): all but the people Core marks. Only the ask lists use it. The
+ * page's Owner and Creator may be a person, and a recipient already chosen stays. */
+export const askable = <T extends { person?: true }>(directory: readonly T[]): T[] =>
+  directory.filter((row) => !row.person);
 export const MESSAGE_RECIPIENT_LIMIT = 8;
 export function recipientId(key: RecipientKey) {
   return `${key.machine}:${key.agent}`;

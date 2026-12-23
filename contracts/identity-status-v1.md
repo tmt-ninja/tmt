@@ -124,8 +124,8 @@ Only the stored entry decides: a name, a missing binding or offline presence mar
 one, and an agent that shares the person's name stays unmarked. The mark is
 descriptive; it grants no authority and changes neither which rows the list has nor
 who can be sent to or answered. Consumers that offer agents to ask leave marked
-rows out. Named or direct-pane inspection, storage-only `identity ls` and human
-`ls` do not show it.
+rows out of that offer. Named or direct-pane inspection, storage-only `identity ls`
+and human `ls` do not show it.
 
 ## Plain program
 

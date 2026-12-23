@@ -120,6 +120,15 @@ async function fixture(
   };
 }
 
+it("passes Core's mark of a person on with the destination and leaves an agent unmarked", async () => {
+  const f = await fixture();
+  const [agent] = await f.remote.listAgents();
+  f.remote.listAgents = async () => [agent, { ...agent, id: id(7), person: true }];
+  const rows = await f.ask.destinations();
+  expect(rows.map((row) => row.person)).toEqual([undefined, true]);
+  f.ask.close();
+});
+
 it('captures parent inputs before asynchronous admission and only explicit Send publishes/dispatches once', async () => {
   const f = await fixture();
   expect(f.remote.sends).toEqual([]);

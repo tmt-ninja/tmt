@@ -239,6 +239,22 @@ it('opens archived pages through the same verified mounted read binding', async 
   setup.pages = [{ pageId: 'page', sharing: 'private' }];
 });
 
+it("offers the person to the page's Owner and New page fields", async () => {
+  setup.register.mockReset().mockResolvedValueOnce(setup.first);
+  setup.remote.mockReset().mockResolvedValue({
+    listAgents: async () => [
+      { id: 'agent', name: 'Ada', presence: 'active' },
+      { id: 'person', name: 'Ada-user', presence: 'offline', person: true },
+    ],
+  });
+  const mounted = await mountedTransport();
+  expect(await mounted.transport.management!.agents!()).toEqual([
+    { id: 'agent', name: 'Ada' },
+    { id: 'person', name: 'Ada-user' },
+  ]);
+  mounted.close();
+});
+
 it('replaces a verified mounted session once for concurrent reconnects and creates Remote before sync', async () => {
   setup.events.length = 0;
   setup.register.mockReset().mockResolvedValueOnce(setup.first);

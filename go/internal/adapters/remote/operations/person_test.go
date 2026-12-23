@@ -5,6 +5,7 @@ package operations
 import (
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,8 +22,9 @@ import (
 )
 
 // A real Core creates the person on the browser's first send. The agent list
-// then still offers exactly the agents, one of which has the person's name.
-func TestAgentsListLeavesOutThePersonAfterAFirstSend(t *testing.T) {
+// then keeps every row and marks the person alone, never the agent that has the
+// person's name.
+func TestAgentsListMarksThePersonAfterAFirstSend(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	tmt, err := clitest.CachedBuild(ctx, "../../../../cmd/tmt")
@@ -60,48 +62,52 @@ func TestAgentsListLeavesOutThePersonAfterAFirstSend(t *testing.T) {
 		door := newOwnerDoor(t, doorOptions{kind: "browser", store: store})
 		operations := New(core.Serving(invoke.LaunchOptions{Lifetime: lease}), never, 65536, nil)
 		session := door.open()
-		offered := func(sequence int) {
+		listed := func(sequence int, want ...string) {
 			t.Helper()
-			var names []string
+			var rows []string
 			for _, row := range door.append(operations, door.wire(session, sequence, "agents.list", []byte("{}")))["identities"].([]any) {
-				names = append(names, path(row, "name").(string))
+				entry := path(row, "name").(string)
 				if has(row.(map[string]any), "person") {
-					t.Fatalf("Core's mark was forwarded: %v", row)
+					entry += fmt.Sprintf(" person=%v", path(row, "person"))
 				}
+				rows = append(rows, entry)
 			}
-			if !slices.Equal(names, []string{"Ada", "Reviewer"}) {
-				t.Errorf("offered agents = %q", names)
+			if !slices.Equal(rows, want) {
+				t.Errorf("listed = %q, want %q", rows, want)
 			}
 		}
-		offered(1)
+		listed(1, "Ada", "Reviewer")
 		sent := door.append(operations, door.sendWire(session, 2, remoteprotocol.NewID(), reviewer, "first send"))
 		if sent["state"] != "accepted" || path(sent, "identity", "name") != "Ada-user" {
 			t.Fatalf("first send = %v", sent)
 		}
-		offered(3)
+		listed(3, "Ada", "Ada-user person=true", "Reviewer")
 		run(nil, "rename", "Ada-user", "Grace")
-		offered(4)
+		listed(4, "Ada", "Grace person=true", "Reviewer")
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// Only Core's exact mark leaves a row out. A list without it, from an older
-// Core, stays whole, and an explicit grant of the person does not offer them.
-func TestAgentsListLeavesOutOnlyMarkedRows(t *testing.T) {
-	marked, plain := remoteprotocol.NewID(), remoteprotocol.NewID()
+// Only Core's exact mark is forwarded, and the grant alone decides which rows
+// are listed: a marked identity outside it stays out.
+func TestAgentsListForwardsOnlyTheExactMarkWithinTheGrant(t *testing.T) {
+	marked, plain, ungranted := remoteprotocol.NewID(), remoteprotocol.NewID(), remoteprotocol.NewID()
 	door := newOwnerDoor(t, doorOptions{agents: sortedIDs(marked, plain)})
 	session := door.open()
-	for index, row := range []struct {
-		mark    string
-		offered int
-	}{{"", 2}, {`,"person":false`, 2}, {`,"person":null`, 2}, {`,"person":"true"`, 2}, {`,"person":true`, 1}} {
+	for index, mark := range []string{"", `,"person":false`, `,"person":null`, `,"person":"true"`, `,"person":true`} {
 		core := newCoreFixture(t)
-		core.write("agents", `{"identities":[{"id":"`+marked+`","name":"Ada","presence":"offline"`+row.mark+`},{"id":"`+plain+`","name":"Ada","presence":"active"}]}`)
+		core.write("agents", `{"identities":[{"id":"`+marked+`","name":"Ada","presence":"offline"`+mark+`},{"id":"`+plain+`","name":"Ada","presence":"active"},{"id":"`+ungranted+`","name":"Eve","presence":"offline","person":true}]}`)
 		rows := door.append(core.operations(), door.wire(session, index+1, "agents.list", []byte("{}")))["identities"].([]any)
-		if len(rows) != row.offered || path(rows[len(rows)-1], "id") != plain {
-			t.Fatalf("mark %q: %v", row.mark, rows)
+		if len(rows) != 2 || path(rows[0], "id") != marked || path(rows[1], "id") != plain {
+			t.Fatalf("mark %q: %v", mark, rows)
+		}
+		if first := rows[0].(map[string]any); has(first, "person") != (mark == `,"person":true`) || has(first, "person") && first["person"] != true {
+			t.Errorf("mark %q forwarded as %v", mark, first)
+		}
+		if has(rows[1].(map[string]any), "person") {
+			t.Errorf("mark %q reached the agent: %v", mark, rows[1])
 		}
 	}
 }

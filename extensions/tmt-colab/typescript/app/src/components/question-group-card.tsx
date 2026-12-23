@@ -10,7 +10,7 @@ import type { ComposerConnectionPresentation } from '../router.js';
 import { AttachButton } from '../attachment-tray.js';
 import type { AskBinding, PageAsk } from '../ask-panel.js';
 import { CommentSendFailures } from '../comment-send-failures.js';
-import { recipientId, MESSAGE_RECIPIENT_LIMIT } from '../message-recipient.js';
+import { askable, recipientId, MESSAGE_RECIPIENT_LIMIT } from '../message-recipient.js';
 import { answerOf, draftOf, type Question, type QuestionGroup } from '../questions.js';
 import type { CommentContext, ThreadBinding } from '../thread-store.js';
 import { conversationAsks } from '../thread-store.js';
@@ -278,7 +278,7 @@ export function QuestionGroupCard({
       />
     );
   }
-  const options = (agents ?? [])
+  const options = askable(agents ?? [])
     .filter((agent) => agent.agentName.toLowerCase().includes(query.toLowerCase()))
     .map((agent) => ({
       id: recipientId(agent),

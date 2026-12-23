@@ -8727,7 +8727,8 @@ function agents(value) {
 				state: activity.state,
 				sinceMs: activity.sinceMs
 			} } : {},
-			...typeof observedAtMs === "number" && Number.isSafeInteger(observedAtMs) && observedAtMs >= 0 ? { observedAtMs } : {}
+			...typeof observedAtMs === "number" && Number.isSafeInteger(observedAtMs) && observedAtMs >= 0 ? { observedAtMs } : {},
+			...row.person === true ? { person: true } : {}
 		};
 	});
 }
