@@ -230,11 +230,20 @@ func TestBindingReconciliationProcess(t *testing.T) {
 			mismatched["globalIdentity"].(map[string]any)["bindingId"] = "different-binding"
 			encoded, _ := json.Marshal(mismatched)
 			server.Run("set-option", "-p", "-t", pane, w.agentOption(), string(encoded))
-			requireSubset(t, caller.jsonCommand("ls", "Uncertain"), map[string]any{"presence": "offline", "pane": nil})
-			after := w.durableIdentityState()
-			requireJSONEqual(t, "identities", after["identities"], before["identities"])
-			if len(after["bindings"].([]map[string]any)) != 0 {
-				t.Fatalf("bindings %v", after["bindings"])
+			requireSubset(t, caller.jsonCommand("ls", "Uncertain"), map[string]any{"presence": "unknown", "pane": nil,
+				"conflict": map[string]any{"pane": pane, "nextStep": filepath.Base(w.executable) + " name Uncertain"}})
+			requireJSONEqual(t, "state", w.durableIdentityState(), before)
+			// The pane may belong to somebody else: a talk types nothing there.
+			w.createIdentity("Sender")
+			screen := server.Run("capture-pane", "-p", "-t", pane)
+			for _, target := range []string{"Uncertain", pane} {
+				message := caller.preflightError(1, "RECONCILIATION_FAILED", "talk", "--identity", "Sender", target, "hello")
+				if !strings.Contains(message, "Nothing was sent") {
+					t.Fatalf("talk to %s: %q", target, message)
+				}
+			}
+			if after := server.Run("capture-pane", "-p", "-t", pane); after != screen {
+				t.Fatalf("a talk typed into a contested pane: %q", after)
 			}
 			requireJSONEqual(t, "marker", w.markerObject(server, pane), mismatched)
 		})

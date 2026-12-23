@@ -450,6 +450,7 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 	if failure != nil {
 		return bindingEntry{}, failure
 	}
+	selected.destination = core.EndpointKey{Host: server.Host, ServerID: server.ID, PaneID: evidence.PaneID}
 	// A resume --new (freshResume) reconciles the prior binding like a resume:
 	// native fresh binds through bind_existing_identity (reconcile_before_bind).
 	prior := &selected.resume

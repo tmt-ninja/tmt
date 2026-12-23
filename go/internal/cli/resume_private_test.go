@@ -591,7 +591,7 @@ IFS= read -r keep
 	}
 	const old = core.BindingID("44444444-4444-4444-8444-444444444444")
 	drift := scenario == "name drift" || scenario == "binding drift"
-	seedBinding(previous, old, worker, scenario == "active" || scenario == "auto collision" || drift, scenario == "unknown")
+	seedBinding(previous, old, worker, scenario == "active" || scenario == "promote" || scenario == "auto collision" || drift, scenario == "unknown")
 	if drift {
 		store, err := storage.Open(ctx, root)
 		if err != nil {
@@ -682,8 +682,8 @@ IFS= read -r keep
 				t.Fatalf("%s prior pane: %+v, %v", action, prior, err)
 			}
 			marker := prior.Panes[0].Marker
-			if scenario == "active" && (marker == nil || marker.BindingID != old || marker.IdentityID != worker.ID) ||
-				scenario != "active" && marker != nil {
+			owned := scenario == "active" || scenario == "promote"
+			if owned && (marker == nil || marker.BindingID != old || marker.IdentityID != worker.ID) || !owned && marker != nil {
 				t.Fatalf("%s changed the prior marker: %+v", action, marker)
 			}
 		}
@@ -742,7 +742,7 @@ IFS= read -r keep
 			t.Fatalf("refused destination launched provider: status=%q, argv=%q (%v)", status, argv, argvErr)
 		}
 		want := map[string]string{
-			"active": "touched", "lost": "detached", "marker mismatch": "detached", "unknown": "unchanged",
+			"active": "touched", "lost": "detached", "marker mismatch": "unchanged", "unknown": "unchanged",
 			"auto collision": "unchanged", "auto unverified": "unchanged",
 		}[scenario]
 		got := read(`SELECT COALESCE((SELECT CASE WHEN last_verified_at='2100' THEN 'unchanged' ELSE 'touched' END
@@ -806,10 +806,12 @@ func checkTemporaryNameRows(t *testing.T, read func(string, ...any) string, oldI
 	switch scenario {
 	case "active":
 		wantBinding = "touched"
+	case "marker mismatch":
+		wantCode, wantBinding = "NAME_ALREADY_ACTIVE", "unchanged"
 	case "unknown":
 		wantStatus, wantCode, wantBinding = "1", "RECONCILIATION_FAILED", "unchanged"
 	case "promote":
-		wantLifetime = "saved"
+		wantLifetime, wantBinding = "saved", "touched"
 	}
 	checkTemporaryNameOutcome(t, status, raw, human, wantStatus, wantCode, "")
 	if active != oldID || oldLifetime != wantLifetime ||
@@ -829,6 +831,12 @@ func checkTemporaryNameOutcome(t *testing.T, status string, raw []byte, human bo
 		lines := map[string]string{
 			"PANE_ALREADY_BOUND":    "error: Pane is already bound to another name\n",
 			"RECONCILIATION_FAILED": "error: Could not verify the identity binding. No successful binding change is claimed\n",
+		}
+		if wantCode == "NAME_ALREADY_ACTIVE" {
+			if !strings.HasPrefix(string(raw), "error: Worker is recorded in pane %") || !strings.Contains(string(raw), "name Worker") {
+				t.Fatalf("contested run stderr=%q", raw)
+			}
+			return
 		}
 		if wantCode != "" && string(raw) != lines[wantCode] {
 			t.Fatalf("temporary run stderr=%q, want %q", raw, lines[wantCode])

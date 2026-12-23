@@ -262,6 +262,11 @@ Other Core writes can also invalidate a cursor.
   `runningDriver` and `hue`) for tmux, built-in and approved external hosts.
   Core observes hosts without touching or detaching bindings or retiring
   identities. The normal CLI remains responsible for reconciliation.
+  `conflict` (`pane`, `nextStep`) is present, with `presence: unknown`, while the
+  recorded process still runs in the recorded pane but the pane no longer carries
+  the member's mark: another TMT data directory took it, or it was cleared. The
+  binding stays until the pane is lost or a person ends it; `nextStep`, run in that
+  pane, settles it.
 - `board.config` reads the current `config show --json` fields `paths.global`,
   `resolved.theme`, `resolved.user.name`, `sources.user.name` and `themeError`
   (null or an object with `key` and `message`). Ops owns its separate settings.

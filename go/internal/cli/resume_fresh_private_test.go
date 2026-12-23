@@ -70,9 +70,8 @@ func TestResumeFreshMatchesNative(t *testing.T) {
 		"fresh":         {"fresh=0 ", "pane=A", "resumed=false", "model=first-m", handoff},
 		"provider-file": {"fresh=0 ", "pane=A", "resumed=false", "model=first-m", handoff},
 		"model":         {"fresh=0 ", "pane=A", "resumed=false", "model=override-m", handoff},
-		// Without the pre-bind reconcile Go refuses this row ("Could not
-		// verify the identity binding") and keeps the old binding in pane A.
-		"foreign":   {"fresh=0 ", "pane=B binding=new rows=1", "launched=true", handoff},
+		// Pane A still runs, so Worker is not started a second time (#8844).
+		"foreign":   {"fresh=5 ", "whose process still runs, though the pane lost its mark. Nothing was changed", "unbind", "pane=A binding=same rows=1", "launched=false"},
 		"lost":      {"fresh=0 ", "pane=B binding=new", "resumed=false", "model=first-m", handoff},
 		"unknown":   {"fresh=3 ", "The identity to start fresh does not exist; no agent was launched", "launched=false"},
 		"no-driver": {"fresh=1 ", "Worker has no remembered driver to start fresh.", "launched=false"},
@@ -212,8 +211,8 @@ IFS= read -r keep
 		release("b")
 	case "foreign":
 		// Pane A lives on, but its marker now names another identity: the
-		// pre-bind reconcile detaches Worker's saved binding there before the
-		// fresh start binds in pane B (private server only).
+		// binding there stays, and the fresh start in pane B is refused
+		// (private server only).
 		send(paneA.PaneID, "exit")
 		poll("pane A run exit", exists(steps+".a"))
 		marker := strings.TrimSpace(server.Run("show-options", "-q", "-p", "-t", paneA.PaneID, "-v", option))

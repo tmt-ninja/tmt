@@ -1018,7 +1018,7 @@ func checkAgyExternalRebind(t *testing.T, ctx context.Context, db *sql.DB, world
 		{name: "inconclusive prior", stage: "external-hook-alone", remembered: true, registered: true, previous: "unknown"},
 		{name: "conditional refusal", stage: "external-hook-alone", remembered: true, registered: true, refused: true},
 		{name: "lost prior and conditional refusal", stage: "external-hook-alone", remembered: true, registered: true, previous: "lost", refused: true},
-		{name: "marker mismatch and conditional refusal", stage: "external-hook-alone", remembered: true, registered: true, previous: "marker mismatch", refused: true},
+		{name: "marker mismatch", stage: "external-hook-alone", remembered: true, registered: true, previous: "marker mismatch"},
 		{name: "proved lost prior", stage: "external-hook-nearer", remembered: true, registered: true, previous: "lost", admit: true},
 		{name: "no prior", stage: "external-hook-alone", remembered: true, registered: true, admit: true},
 	} {
@@ -1100,7 +1100,7 @@ func checkAgyExternalRebind(t *testing.T, ctx context.Context, db *sql.DB, world
 				}
 			} else {
 				wantPane := ""
-				if scenario.previous == "active" || scenario.previous == "unknown" {
+				if scenario.previous == "active" || scenario.previous == "unknown" || scenario.previous == "marker mismatch" {
 					wantPane = "fake-2"
 					touched := "0"
 					if scenario.previous == "active" {
@@ -3126,6 +3126,13 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			t.Logf("pane:\n%s", server.Run("capture-pane", "-p", "-t", pane))
 			raw, _ := os.ReadFile(diagnostics)
 			t.Logf("diagnostics: %s", raw)
+			for _, suffix := range []string{"-elapsed", "-stderr"} {
+				paths, _ := filepath.Glob(filepath.Join(fixture, "*"+suffix))
+				for _, path := range paths {
+					raw, _ := os.ReadFile(path)
+					t.Logf("hook %s: %q", filepath.Base(path), raw)
+				}
+			}
 		}
 	})
 	read := func(name string) string {

@@ -134,6 +134,10 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   exact stale binding ID, or this binding's own ID. An orphan marker is reclaimable
   only when no active binding or live or unverified reservation owns its ID, whichever
   process wrote it: a pane respawned in place keeps its marker but not its process.
+  The mark of a member this store does not know is no orphan while the process it names runs
+  in the pane; only `name` run in that pane, or a member recorded there, may replace it.
+  A missing or foreign marker on the recorded, still running pane keeps the binding: the member
+  is listed `unknown` with `conflict`, and is not bound in another pane until it is settled.
   Publication and verification run without a SQLite writer; conditional activation or
   compensation never retires a committed identity or replays an uncertain effect.
   A detached publisher conditionally clears only its own marker. External drivers

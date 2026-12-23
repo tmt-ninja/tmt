@@ -571,6 +571,15 @@ func runAgyDigestFixture(dir, executable string) error {
 		var err error
 		var diagnostic bytes.Buffer
 		splitOutput := os.Getenv("TMT_GO_AGY_SPLIT_HOOK_OUTPUT") == "1"
+		managed := os.Getenv("TMT_GO_AGY_MANAGED_SCOPE") != "" && !splitOutput
+		if managed {
+			// A failed test shows why a hook gave an empty answer.
+			if command.Env == nil {
+				command.Env = os.Environ()
+			}
+			command.Env = append(command.Env, "TMT_HOOK_DEBUG=1")
+			command.Stderr = &diagnostic
+		}
 		started := time.Now()
 		if splitOutput {
 			if kind == "adopt-first" && command.Env == nil {
@@ -588,7 +597,7 @@ func runAgyDigestFixture(dir, executable string) error {
 			return fmt.Errorf("fake Antigravity callback: %w: %s", err, output)
 		}
 		path := filepath.Join(dir, stage)
-		if splitOutput {
+		if splitOutput || managed {
 			if err := os.WriteFile(path+"-elapsed", []byte(time.Since(started).String()), 0600); err != nil {
 				return err
 			}

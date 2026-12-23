@@ -166,6 +166,22 @@ type bindingPresence struct {
 	runningDriver *core.DriverName
 	driverSupport string
 	operation     *memberOperationDocument
+	conflict      *bindingConflictDocument
+}
+
+// bindingConflictDocument names the pane that TMT recorded for a member and
+// that no longer proves it, and the command that settles it there.
+type bindingConflictDocument struct {
+	Pane     string `json:"pane"`
+	NextStep string `json:"nextStep"`
+}
+
+func newBindingConflict(identity core.Identity, binding core.Binding) *bindingConflictDocument {
+	save := ""
+	if identity.Lifetime == core.LifetimeSaved {
+		save = "--save "
+	}
+	return &bindingConflictDocument{Pane: binding.PaneID, NextStep: flavor.Binary + " name " + save + core.CommandWord(string(identity.Name))}
 }
 
 func (b bindingCLI) presence(ctx context.Context, entry bindingEntry) bindingPresence {
@@ -204,6 +220,8 @@ func listedBindingPresence(entry bindingEntry, state core.BindingEvidence, pane 
 		row.driver, row.address = &driver, &address
 		row.program = binding.Session.PlainProgram
 	case core.BindingEndpointLost:
+	case core.BindingMarkerMismatch:
+		row.presence, row.conflict = "unknown", newBindingConflict(*entry.identity, *binding)
 	default:
 		row.presence = "unknown"
 	}
@@ -382,13 +400,15 @@ type bindingListDocument struct {
 	Driver        *string                `json:"driver"`
 	// Operation is what Core is doing to this member, absent when nothing.
 	Operation *memberOperationDocument `json:"operation,omitempty"`
+	// Conflict is set while the recorded pane does not prove the member.
+	Conflict *bindingConflictDocument `json:"conflict,omitempty"`
 }
 
 func (p bindingPresence) listed() bindingListDocument {
 	row := bindingListDocument{
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
 		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
-		Operation: p.operation,
+		Operation: p.operation, Conflict: p.conflict,
 	}
 	if row.RunningDriver != nil {
 		row.Hue, _ = core.BuiltinDriverHue(string(*row.RunningDriver))
@@ -641,7 +661,12 @@ func reconcileBindingEntry(tx ports.StoreTx, current bindingEntry, state core.Bi
 		if changed && err == nil {
 			return reconciledBinding{}, nil
 		}
-	case state == core.BindingEndpointLost || state == core.BindingMarkerMismatch:
+	case state == core.BindingMarkerMismatch:
+		// The recorded process still runs in the recorded pane. A mark that is
+		// gone, or that another TMT store wrote, is no proof that the member
+		// left: only a lost pane or a person's command ends the binding.
+		return reconciledBinding{entry: current, state: state}, nil
+	case state == core.BindingEndpointLost:
 		changed, err = bindings.Detach(*current.binding, now)
 		if changed && err == nil {
 			current.binding = nil
@@ -752,7 +777,7 @@ func (mode listMode) listedBinding(tx ports.StoreTx, prior, current bindingEntry
 	if row.state == core.BindingEndpointLost && row.entry.identity.Lifetime == core.LifetimeTemporary {
 		return reconciledBinding{}, nil
 	}
-	if row.state == core.BindingEndpointLost || row.state == core.BindingMarkerMismatch {
+	if row.state == core.BindingEndpointLost {
 		row.entry.binding = nil
 	}
 	return row, nil
@@ -1129,8 +1154,19 @@ func (r bindingListReport) Human(w io.Writer) error {
 		if err := row.session.Learning.writeWarning(w, term, row.identity.Name); err != nil {
 			return err
 		}
+		if err := row.conflict.writeWarning(w, term, row.identity.Name); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+func (c *bindingConflictDocument) writeWarning(w io.Writer, term clistyle.Terminal, name core.Name) error {
+	if c == nil {
+		return nil
+	}
+	return clistyle.WriteWarning(w, term, fmt.Sprintf("Pane %s runs on, but no longer carries the mark of %s: another TMT data directory took it, or it was cleared. %s stays recorded there.",
+		c.Pane, name, name), "If it is still "+string(name)+"'s pane, run in it: "+c.NextStep+". If not, run in it: "+flavor.Binary+" unbind")
 }
 
 func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
@@ -1206,14 +1242,15 @@ func (b bindingCLI) listTarget(ctx context.Context, target, socket string) outpu
 	}
 	row := rows[0]
 	return bindingReport{document: struct {
-		Target   string                 `json:"target"`
-		Identity identityDocument       `json:"identity"`
-		Presence string                 `json:"presence"`
-		Pane     *bindingPaneDocument   `json:"pane"`
-		Session  bindingSessionDocument `json:"session"`
-		Address  *string                `json:"address"`
-		Driver   *string                `json:"driver"`
-	}{target, identityJSON(row.identity), row.presence, row.pane, row.session, row.address, row.driver},
+		Target   string                   `json:"target"`
+		Identity identityDocument         `json:"identity"`
+		Presence string                   `json:"presence"`
+		Pane     *bindingPaneDocument     `json:"pane"`
+		Session  bindingSessionDocument   `json:"session"`
+		Address  *string                  `json:"address"`
+		Driver   *string                  `json:"driver"`
+		Conflict *bindingConflictDocument `json:"conflict,omitempty"`
+	}{target, identityJSON(row.identity), row.presence, row.pane, row.session, row.address, row.driver, row.conflict},
 		render: row.writeDetail}
 }
 
@@ -1250,6 +1287,9 @@ func (p bindingPresence) writeDetail(w io.Writer) error {
 	}
 	term := outputTerminal(w)
 	if err := clistyle.WriteDetail(w, term, string(p.identity.Name), fields); err != nil {
+		return err
+	}
+	if err := p.conflict.writeWarning(w, term, p.identity.Name); err != nil {
 		return err
 	}
 	return p.session.Learning.writeWarning(w, term, "")

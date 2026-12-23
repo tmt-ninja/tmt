@@ -75,9 +75,8 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 		{name: "listed pane is another process", lifetime: core.LifetimeSaved, listed: &core.PaneObservation{ID: "%9", PID: 999},
 			code: "NAME_NOT_FOUND", message: "Identity 'worker' is not active.", status: 3, present: true},
 		{name: "listed pane has no marker", lifetime: core.LifetimeTemporary, listed: &core.PaneObservation{ID: "%9", PID: 433},
-			// A missing marker detaches and never retires, also a temporary
-			// identity (reconcile :142-149).
-			code: "NAME_NOT_FOUND", message: "Identity 'worker' is not active.", status: 3, present: true},
+			// A missing marker proves no end, so the binding stays (#8844).
+			code: "NAME_NOT_FOUND", message: "Identity 'worker' is not active.", status: 3, present: true, bound: true},
 		// Rows that cannot be read. Native parse_snapshot (tmux/evidence.rs
 		// server :71-97, rows :105-160) refuses with a sentence of its own,
 		// whatever became of the recorded server process, and
@@ -294,6 +293,9 @@ func TestCheckOfAMemberWhosePaneIsGoneReconcilesLikeNative(t *testing.T) {
 			wantSuggestion := ""
 			if tc.restore {
 				wantSuggestion = "Restore access to the tmux server at '" + server.Socket + "' and retry this command."
+			}
+			if tc.listed != nil && tc.bound {
+				wantSuggestion = contestedNextStep(member, binding)
 			}
 			if failure.Suggestion != wantSuggestion {
 				t.Errorf("suggestion = %q, want %q", failure.Suggestion, wantSuggestion)

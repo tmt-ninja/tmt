@@ -89,7 +89,8 @@ func (b bindingCLI) bindRememberedPane(ctx context.Context, root home.Root, clai
 ) *core.EndpointProbe {
 	if old := candidate.PriorBinding; old != nil {
 		var err error
-		selection := bindingSelection{id: candidate.Identity.ID, rememberedStart: candidate}
+		selection := bindingSelection{id: candidate.Identity.ID, rememberedStart: candidate,
+			destination: core.EndpointKey{Host: claim.server.Host, ServerID: claim.server.ID, PaneID: claim.pane.PaneID}}
 		candidate, err = b.reconcilePriorBinding(ctx, selection, candidate, b.probePriorBinding(ctx, root, *old))
 		if err != nil || candidate.PriorBinding != nil {
 			return nil

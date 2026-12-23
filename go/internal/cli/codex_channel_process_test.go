@@ -604,7 +604,7 @@ func TestCodexChannelProcess(t *testing.T) {
 			})
 			c.quit(plain)
 			c.server.Run("set-option", "-p", "-u", "-t", plain.pane, w.agentOption())
-			c.base.withPane(plain.pane).run("ls", "--json")
+			c.base.withPane(plain.pane).jsonCommand("unbind")
 			raw := traced.run("talk", plain.pane, "# raw baseline", "--detach", "--no-preamble", "--json")
 			if raw.ExitCode != 0 || !strings.Contains(string(raw.Stderr), warning) {
 				t.Fatalf("raw talk %+v stderr %q", raw, raw.Stderr)
@@ -891,7 +891,7 @@ func TestCodexChannelProcess(t *testing.T) {
 			c := w.newCodexChannelWorld()
 			old, file, original := c.retainedUnknown("Window")
 			c.server.Run("set-option", "-p", "-u", "-t", old.pane, w.agentOption())
-			c.base.withPane(old.pane).run("ls", "--json")
+			c.base.withPane(old.pane).jsonCommand("unbind")
 			if rows := w.rows("SELECT id FROM bindings WHERE id = " + sqlText(original["bindingId"].(string))); len(rows) != 0 {
 				t.Fatalf("binding kept %v", rows)
 			}
@@ -1051,7 +1051,7 @@ func TestCodexChannelProcess(t *testing.T) {
 				t.Fatalf("expected surviving foreground and record: %v", err)
 			}
 			c.server.Run("set-option", "-p", "-u", "-t", worker.pane, w.agentOption())
-			c.base.withPane(worker.pane).run("ls", "--json")
+			c.base.withPane(worker.pane).jsonCommand("unbind")
 			if rows := w.rows("SELECT id FROM bindings WHERE id = " + sqlText(record["bindingId"].(string))); len(rows) != 0 {
 				t.Fatalf("binding kept %v", rows)
 			}
