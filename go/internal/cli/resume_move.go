@@ -344,6 +344,16 @@ func movableProcess(ctx context.Context, observer runtime.Observer, session core
 	return observer.MainInPane(ctx, expected.PID, int(old.PanePID), string(session.Driver))
 }
 
+// sameMoveServer reports whether the destination is still the server that the
+// move first observed. A server that TMT has not used has no ID until the first
+// member binds there, so another member may give it one in between.
+func sameMoveServer(first, now core.ServerEvidence) bool {
+	if first.ID == "" {
+		first.ID = now.ID
+	}
+	return first == now
+}
+
 // requestMoveStop is native verified_stop::request with the move's own
 // recheck: under the binding writer, the captured entry and preferences, the
 // still-unbound destination with the same pane process, the source evidence
@@ -367,19 +377,19 @@ func requestMoveStop(ctx context.Context, bindings bindingCLI, store ports.Store
 			current.Fence != captured.Fence {
 			return moveRefusal("IDENTITY_CONFLICT", "A binding or its session preferences changed before the stop.")
 		}
-		key := core.EndpointKey{Host: server.Host, ServerID: server.ID, PaneID: target.ID}
+		const changed = "The source or destination ownership changed before the stop."
+		observed, now, err := destination.probe(ctx)
+		if err != nil || !sameMoveServer(server, observed) || now == nil || now.ID != target.ID || now.PID != target.PID || now.Marker != nil ||
+			!reflect.DeepEqual(now.Incarnation, target.Incarnation) {
+			return moveRefusal("RUNTIME_CONFLICT", changed)
+		}
+		key := core.EndpointKey{Host: observed.Host, ServerID: observed.ID, PaneID: target.ID}
 		occupant, err := tx.Bindings().FindByEndpoint(key)
 		if err != nil {
 			return err
 		}
 		if occupant != nil {
 			return moveRefusal("IDENTITY_CONFLICT", "A binding or its session preferences changed before the stop.")
-		}
-		const changed = "The source or destination ownership changed before the stop."
-		observed, now, err := destination.probe(ctx)
-		if err != nil || observed != server || now == nil || now.ID != target.ID || now.PID != target.PID || now.Marker != nil ||
-			!reflect.DeepEqual(now.Incarnation, target.Incarnation) {
-			return moveRefusal("RUNTIME_CONFLICT", changed)
 		}
 		old, err := bindings.probeMoveSource(ctx, source.old)
 		if err != nil {
