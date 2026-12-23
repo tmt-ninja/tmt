@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -96,7 +97,13 @@ func (w *restartWorld) leave(state string) {
 			return
 		}
 	}
-	w.t.Errorf("the agents did not end\nlog %+v\n%s", w.records(), w.screens())
+	kept := ""
+	logs, _ := filepath.Glob(filepath.Join(state, "hook-flush-*.log"))
+	for _, path := range logs {
+		text, _ := os.ReadFile(path)
+		kept += fmt.Sprintf("%s: %q\n", filepath.Base(path), text)
+	}
+	w.t.Errorf("the agents did not end\nflusher logs:\n%slog %+v\n%s", kept, w.records(), w.screens())
 }
 
 func (w *restartWorld) run(status int, args ...string) string {
