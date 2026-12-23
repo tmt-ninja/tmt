@@ -777,7 +777,7 @@ func TestDirectCheckReportsPermissionDeniedOnPrivateSocket(t *testing.T) {
 		}},
 	}
 	report := app.checkDirect(t.Context(), home.Root{}, target, 2, nil)
-	const message = "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred"
+	const message = "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation. No pane input occurred"
 	var stdout, stderr bytes.Buffer
 	if status := publish(&stdout, &stderr, report, true); status != 1 ||
 		stdout.String() != `{"error":{"code":"TMUX_PERMISSION_DENIED","message":"`+message+`."}}`+"\n" || stderr.Len() != 0 {

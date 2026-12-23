@@ -657,7 +657,7 @@ func TestTalkReportsTransportSocketDenialBeforeInput(t *testing.T) {
 	if err := os.Chmod(socket, 0); err != nil {
 		t.Fatal(err)
 	}
-	const message = "TMT cannot access the tmux socket. An agent sandbox may be blocking it: allow the socket or use the provider's escalation to inspect the retained request. No message was sent; inspect before retrying."
+	const message = "TMT cannot access the tmux socket. An agent sandbox may be blocking it: use the provider's escalation to inspect the retained request. No message was sent; inspect before retrying."
 	pane := ports.PaneRef{Server: socket, PaneID: "%1"}
 	for _, tc := range []struct {
 		name, deniedPath          string

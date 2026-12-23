@@ -52,7 +52,7 @@ func TestChannelByNameReportsATmuxErrorAsNative(t *testing.T) {
 		// Native recipient_failure (target.rs :171-197): a denied socket is
 		// its own document, with no server to restore.
 		{name: "the socket refuses this user", denied: true,
-			code: "TMUX_PERMISSION_DENIED", message: "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred.", status: 1, bound: true},
+			code: "TMUX_PERMISSION_DENIED", message: "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation. No pane input occurred.", status: 1, bound: true},
 		// The control: a snapshot that answers without the pane is the loss.
 		{name: "the pane is gone", list: "",
 			code: "NAME_NOT_FOUND", message: "Identity 'worker' is not active.", status: 3},

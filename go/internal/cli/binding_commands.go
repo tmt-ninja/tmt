@@ -266,7 +266,7 @@ func bindingFailure(code, message string, status int) *output.Failure {
 }
 
 func tmuxSocketPermissionFailure() *output.Failure {
-	return bindingFailure("TMUX_PERMISSION_DENIED", "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred.", 1)
+	return bindingFailure("TMUX_PERMISSION_DENIED", "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation. No pane input occurred.", 1)
 }
 
 func bindingRejected(err error) *output.Failure {
