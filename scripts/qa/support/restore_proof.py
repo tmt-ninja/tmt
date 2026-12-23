@@ -626,6 +626,8 @@ def main():
                 print(f'{r["kind"]:11}#{r["run"]:<3} lost {len(r["lost"])}/{r["members"]} {r["seconds"]}s '
                       + '; '.join(f'{l["member"]} ({l["host"]} {l["why"]}{"" if l["named"] else ", SILENT"})' for l in r['lost'])
                       + (f' | not in a snapshot: {", ".join(r["unsaved"])}' if r['unsaved'] else ''), flush=True)
+                if r['lost']:  # The details below are in a temporary folder of the case.
+                    print('what the restore said:\n    ' + r['said'].replace('\n', '\n    '), flush=True)
     broken = [r for r in results if 'broken' in r]
     print(f'\n{"situation":12}{"finished":>10}{"clean":>7}{"members lost":>14}{"silently":>10}{"broken":>8}')
     for k in kinds:
