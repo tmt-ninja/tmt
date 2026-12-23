@@ -23,6 +23,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import {
+  asUser,
   loginName,
   parseWholeStdout,
   runCli,
@@ -205,7 +206,7 @@ async function reminderFixture(sandbox: Sandbox) {
   installSquad(sandbox);
   // Fixture setup is not part of the hook's deliberately short deadlines.
   const lead = await identity(sandbox, 'Sol', 30_000);
-  expect((await squad(sandbox, ['init', 'product', '--me', 'Sol'])).status).toBe(0);
+  expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Sol'])).status).toBe(0);
   expect((await squad(sandbox, ['lead', 'Sol'])).status).toBe(0);
   const config = path.join(sandbox.globalDir, 'ops.toml');
   writeFileSync(
@@ -426,7 +427,7 @@ o = "run touch ${marker}"
       installSquad(sandbox);
       await identity(sandbox, 'settings-owner');
       await identity(sandbox, 'settings-worker');
-      await squad(sandbox, ['init', 'product', '--me', 'settings-owner']);
+      await squad(asUser(sandbox), ['init', 'product', '--me', 'settings-owner']);
       await squad(sandbox, ['add', 'settings-worker', '--squad', 'product']);
       await squad(sandbox, [
         'set',
@@ -680,7 +681,7 @@ o = "run touch ${marker}"
         expect(empty.body.sections).toEqual([{ title: null, rows: [] }]);
       }
       for (const name of ['Ben', 'Sol', 'worker']) await identity(sandbox, name);
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       expect((await squad(sandbox, ['lead', 'Sol', '--squad', 'product'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'worker', '--squad', 'product'])).status).toBe(0);
       expect((await squad(sandbox, ['init', 'quiet'])).status).toBe(0);
@@ -745,7 +746,7 @@ o = "run touch ${marker}"
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
       await identity(sandbox, 'Ben');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       const toml = path.join(sandbox.globalDir, 'ops.toml');
       writeFileSync(toml, 'me = "Ben"\n');
       expect((await squad(sandbox, ['ls', '--squad', 'product'])).body.squad.layout).toBe('team');
@@ -769,7 +770,7 @@ o = "run touch ${marker}"
     await withSandbox(async (sandbox) => {
       const bin = installSquad(sandbox);
       for (const name of ['Ben', 'Sol', 'linked', 'unlinked']) await identity(sandbox, name);
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       expect((await squad(sandbox, ['lead', 'Sol'])).status).toBe(0);
       const toml = path.join(sandbox.globalDir, 'ops.toml');
       writeFileSync(toml, 'me = "Ben"\n');
@@ -875,7 +876,7 @@ o = "run touch ${marker}"
       installSquad(sandbox);
       const lead = await identity(sandbox, 'Sol');
       const member = await identity(sandbox, 'Rin');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Sol'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Sol'])).status).toBe(0);
       expect((await squad(sandbox, ['lead', 'Sol'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'Rin'])).status).toBe(0);
       const config = path.join(sandbox.globalDir, 'ops.toml');
@@ -1090,7 +1091,7 @@ o = "run touch ${marker}"
         ['add', 'Rin'],
         ['set', 'Rin', 'task=review tokens', 'state=working'],
       ])
-        expect((await squad(sandbox, args)).status).toBe(0);
+        expect((await squad(asUser(sandbox), args)).status).toBe(0);
       const toml = path.join(sandbox.globalDir, 'ops.toml');
       writeFileSync(toml, `${readOpsConfig(toml)}\n[squad.product]\nlayout = "crew"\n`);
       const original = readOpsConfig(toml);
@@ -1154,7 +1155,7 @@ o = "run touch ${marker}"
       });
       expect(stale.body.squad.notesStaleness.state).toBe('stale');
       // A public config-writing command is unrelated to observed content age.
-      expect((await squad(sandbox, ['me', 'Sol'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['me', 'Sol'])).status).toBe(0);
       const afterMe = await listing();
       expect(afterMe.body.sections[0].rows[0].staleness.unchangedSinceMs).toBe(since);
       expect(afterMe.body.squad.notesStaleness.unchangedSinceMs).toBe(since);
@@ -1547,14 +1548,17 @@ o = "run touch ${marker}"
           }
         ).user.name;
       const you = async () => (await squad(sandbox, ['status'])).body.you;
-      expect((await squad(sandbox, ['init', 'product', '--me', 'ada'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'ada'])).status).toBe(0);
       expect(await userName()).toBe('ada');
       expect(await you()).toEqual({ id: ada, name: 'ada', source: 'recorded' });
 
       // Hooks off: user.name keeps the old name until the user sets the new one.
-      expect((await runCli(sandbox, ['rename', 'ada', 'ada-2', '--json'])).status).toBe(0);
+      expect((await runCli(asUser(sandbox), ['rename', 'ada', 'ada-2', '--json'])).status).toBe(0);
       expect(await userName()).toBe('ada');
-      expect((await squad(sandbox, ['me', 'ada-2'])).body.me).toEqual({ id: ada, name: 'ada-2' });
+      expect((await squad(asUser(sandbox), ['me', 'ada-2'])).body.me).toEqual({
+        id: ada,
+        name: 'ada-2',
+      });
       expect(await userName()).toBe('ada-2');
       expect(await you()).toEqual({ id: ada, name: 'ada-2', source: 'recorded' });
 
@@ -1564,7 +1568,9 @@ o = "run touch ${marker}"
       const enabled = await runCli(sandbox, ['extension', 'hooks', 'enable', 'ops', '--json']);
       expect(enabled.status, enabled.stdout + enabled.stderr).toBe(0);
       expect(realpathSync(path.join(bin, 'tmt-ops'))).toBe(realpathSync(squadExecutable));
-      expect((await runCli(sandbox, ['rename', 'ada-2', 'ada-3', '--json'])).status).toBe(0);
+      expect((await runCli(asUser(sandbox), ['rename', 'ada-2', 'ada-3', '--json'])).status).toBe(
+        0
+      );
       expect(await userName()).toBe('ada-3');
       expect(await you()).toEqual({ id: ada, name: 'ada-3', source: 'recorded' });
 
@@ -1583,7 +1589,7 @@ o = "run touch ${marker}"
       const user = '# mine\n[squad.product]\nlayout = "crew" # keep\n';
       // The UUID decides, as it did when ops.toml owned the user: the stale name is ignored.
       writeFileSync(squadToml, `me = "stale"\nme_id = "${ben}"\n${user}`);
-      const shown = await squad(sandbox, ['me']);
+      const shown = await squad(asUser(sandbox), ['me']);
       expect(shown.body).toMatchObject({
         action: 'show',
         me: { id: ben, name: 'Ben' },
@@ -1607,9 +1613,9 @@ o = "run touch ${marker}"
       // A name Core already has wins over an older record.
       writeFileSync(squadToml, `me = "Ben"\nme_id = "${ben}"\n${user}`);
       expect(
-        (await runCli(sandbox, ['config', 'set', 'user.name', 'Sol', '--global'])).status
+        (await runCli(asUser(sandbox), ['config', 'set', 'user.name', 'Sol', '--global'])).status
       ).toBe(0);
-      expect((await squad(sandbox, ['me'])).body.me.name).toBe('Sol');
+      expect((await squad(asUser(sandbox), ['me'])).body.me.name).toBe('Sol');
       expect(readOpsConfig(squadToml)).toBe(user);
     });
   });
@@ -1637,18 +1643,18 @@ o = "run touch ${marker}"
       expect(await userName()).toBe('default');
 
       // A bad --me or squad name changes nothing.
-      const invalid = await squad(sandbox, ['init', 'docs', '--me', '%1']);
+      const invalid = await squad(asUser(sandbox), ['init', 'docs', '--me', '%1']);
       expect(invalid.status).toBe(1);
-      expect((await squad(sandbox, ['init', 'Product', '--me', 'Ben'])).body.error.code).toBe(
-        'SQUAD_NAME_INVALID'
-      );
+      expect(
+        (await squad(asUser(sandbox), ['init', 'Product', '--me', 'Ben'])).body.error.code
+      ).toBe('SQUAD_NAME_INVALID');
       expect(observe(sandbox).rooms.map((room) => room.name)).toEqual([
         'squad-product',
         'squad-reviews',
       ]);
       expect(await userName()).toBe('default');
 
-      const recorded = await squad(sandbox, ['init', 'product', '--me', 'Ben']);
+      const recorded = await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
       expect(recorded).toMatchObject({ status: 0, body: { created: false, me: 'Ben' } });
       expect(await userName()).toBe('global');
       expect(existsSync(squadToml)).toBe(false);
@@ -1679,7 +1685,7 @@ o = "run touch ${marker}"
       expect((await runCli(sandbox, ['ops', 'sq', 'status'])).stdout).not.toContain('◆ needs');
 
       // Setting the name is tmt config set user.name; an existing saved identity is adopted.
-      const set = await squad(sandbox, ['me', 'Ben']);
+      const set = await squad(asUser(sandbox), ['me', 'Ben']);
       expect(set.body).toMatchObject({
         action: 'set',
         me: { id: ben, name: 'Ben' },
@@ -1696,7 +1702,7 @@ o = "run touch ${marker}"
       expect(await metadata(ben)).toEqual({ user: 'true' });
       const sol = await identity(sandbox, 'Sol');
       expect(await metadata(sol), 'only the user is marked').toEqual({});
-      const bad = await squad(sandbox, ['me', '%1']);
+      const bad = await squad(asUser(sandbox), ['me', '%1']);
       expect(bad).toMatchObject({ status: 1, body: { error: { code: 'ERROR' } } });
       expect((await squad(sandbox, ['me'])).body.me).toEqual({ id: ben, name: 'Ben' });
 
@@ -1713,7 +1719,7 @@ o = "run touch ${marker}"
       await squad(sandbox, ['init', 'product']);
       await squad(sandbox, ['lead', 'Sol']);
       await squad(sandbox, ['add', 'auth-fix']);
-      await squad(sandbox, ['me', 'Ben']);
+      await squad(asUser(sandbox), ['me', 'Ben']);
       const help = await runCli(sandbox, ['ops', 'sq', '--help']);
       expect(help.status).toBe(0);
 
@@ -2066,7 +2072,7 @@ o = "run touch ${marker}"
       installSquad(sandbox);
       for (const name of ['Ben', 'Sol', 'Rin', 'auth-fix', 'docs-sweep'])
         await identity(sandbox, name);
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       await runCli(sandbox, ['identity', 'meta', 'set', 'team', 'core', '--identity', 'auth-fix']);
 
       expect((await squad(sandbox, ['lead', 'Sol'])).body.lead.name).toBe('Sol');
@@ -2221,7 +2227,7 @@ o = "run touch ${marker}"
       const ids: Record<string, string> = {};
       for (const name of ['Ben', 'Sol', 'Rin', 'External'])
         ids[name] = await identity(sandbox, name);
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       expect((await squad(sandbox, ['init', 'reviews'])).status).toBe(0);
       const initial = await runCli(sandbox, [
         'orch',
@@ -2291,7 +2297,7 @@ o = "run touch ${marker}"
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
       for (const name of ['Ben', 'Sol', 'Rin']) await identity(sandbox, name);
-      await squad(sandbox, ['init', 'product', '--me', 'Ben']);
+      await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
       await squad(sandbox, ['lead', 'Sol']);
       await squad(sandbox, ['set', 'Sol', 'role=lead', 'task=Review']);
       const before = observe(sandbox);
@@ -2351,7 +2357,7 @@ o = "run touch ${marker}"
       const ids: Record<string, string> = {};
       for (const name of ['Ben', 'Sol', 'Rin', 'coder', 'outsider'])
         ids[name] = await identity(sandbox, name);
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       const text = (args: string[]) => runCli(sandbox, ['ops', 'sq', ...args]);
 
       expectLeadTextPreview(await text(['lead', 'Sol']), '✓ Sol leads squad product\n', [ids.Sol]);
@@ -2389,7 +2395,7 @@ o = "run touch ${marker}"
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
       for (const name of ['Ben', 'auth-fix']) await identity(sandbox, name);
-      await squad(sandbox, ['init', 'product', '--me', 'Ben']);
+      await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
       const legacyConfig = path.join(sandbox.globalDir, 'ops.toml');
       writeFileSync(
         legacyConfig,
@@ -2581,7 +2587,7 @@ o = "run touch ${marker}"
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
       for (const name of ['Ben', 'worker']) await identity(sandbox, name);
-      await squad(sandbox, ['init', 'product', '--me', 'Ben']);
+      await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
       await squad(sandbox, ['init', 'reviews']);
       writeFileSync(
         path.join(sandbox.globalDir, 'ops.toml'),
@@ -2616,7 +2622,7 @@ o = "run touch ${marker}"
       for (const name of ['Ben', 'exact', 'pattern', 'working', 'unknown']) {
         await identity(sandbox, name);
       }
-      await squad(sandbox, ['init', 'product', '--me', 'Ben']);
+      await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
       const legacyConfig = path.join(sandbox.globalDir, 'ops.toml');
       writeFileSync(
         legacyConfig,
@@ -2684,7 +2690,7 @@ sort = 9
       for (const name of ['Ben', 'Sol', 'auth-fix', 'docs-sweep', 'perf-cache']) {
         await identity(sandbox, name);
       }
-      await squad(sandbox, ['init', 'product', '--me', 'Ben']);
+      await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
       await squad(sandbox, ['lead', 'Sol']);
       await squad(sandbox, ['add', 'auth-fix', 'docs-sweep', 'perf-cache']);
       await squad(sandbox, ['set', 'auth-fix', 'state=blocked', 'pending=approve the plan']);
@@ -2763,7 +2769,7 @@ sort = ["-name"]
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
       for (const name of ['Ben', 'a-work', 'b-review', 'c-parked']) await identity(sandbox, name);
-      await squad(sandbox, ['init', 'product', '--me', 'Ben']);
+      await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
       await squad(sandbox, ['add', 'a-work', 'b-review', 'c-parked']);
       await squad(sandbox, ['set', 'b-review', 'state=review']);
       await squad(sandbox, ['set', 'c-parked', 'state=parked']);
@@ -2787,7 +2793,7 @@ sort = ["-name"]
     await withSandbox(async (sandbox) => {
       const bin = installSquad(sandbox);
       for (const name of ['Ben', 'Sol', 'auth-fix', 'Rin']) await identity(sandbox, name);
-      await squad(sandbox, ['init', 'product', '--me', 'Ben']);
+      await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
       await squad(sandbox, ['lead', 'Sol']);
       await squad(sandbox, ['add', 'auth-fix']);
       const task = 'rotate; $(touch pwned) `id` "quoted" *.rs';
@@ -2874,7 +2880,7 @@ sort = ["-name"]
       const ids: Record<string, string> = {};
       for (const name of ['Ben', 'Sol', 'auth-fix', 'docs'])
         ids[name] = await identity(sandbox, name);
-      await squad(sandbox, ['init', 'product', '--me', 'Ben']);
+      await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
       const legacyConfig = path.join(sandbox.globalDir, 'ops.toml');
       writeFileSync(
         legacyConfig,
@@ -3247,7 +3253,7 @@ sort = ["-name"]
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
       await identity(sandbox, 'Ben');
-      await squad(sandbox, ['init', 'product', '--me', 'Ben']);
+      await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
       // A stable launcher on PATH that resolves to the tmt under test.
       const launcherDir = path.join(sandbox.root, 'launcher');
       mkdirSync(launcherDir);
@@ -3340,7 +3346,7 @@ sort = ["-name"]
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
       await identity(sandbox, 'Ben');
-      await squad(sandbox, ['init', 'product', '--me', 'Ben']);
+      await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
       const dotfiles = path.join(sandbox.root, 'dotfiles');
       mkdirSync(dotfiles);
       const tmuxConfig = path.join(dotfiles, 'tmux.conf');
@@ -3380,7 +3386,7 @@ describe('Ops state database', () => {
     installSquad(sandbox);
     await identity(sandbox, 'Ben');
     await identity(sandbox, 'worker');
-    expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+    expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
     expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
   }
 
@@ -3389,7 +3395,7 @@ describe('Ops state database', () => {
       installSquad(sandbox);
       await identity(sandbox, 'Owner');
       const worker = await identity(sandbox, 'worker');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Owner'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Owner'])).status).toBe(0);
       expect(
         (await runCli(sandbox, ['room', 'join', 'squad-product', '--identity', 'worker', '--json']))
           .status
@@ -3580,7 +3586,7 @@ describe('Squad cron clock', () => {
       const user = await identity(sandbox, 'Ben');
       const lead = await identity(sandbox, 'Sol');
       const worker = await identity(sandbox, 'worker');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       expect((await squad(sandbox, ['lead', 'Sol'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
       const root = parseWholeStdout(
@@ -3690,7 +3696,7 @@ describe('WP2 squad workspace services', () => {
       installSquad(sandbox);
       await identity(sandbox, 'Ben');
       const worker = await identity(sandbox, 'worker');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
       expect((await squad(sandbox, ['set', 'worker', 'state=working'])).status).toBe(0);
       const originalRoom = parseWholeStdout(
@@ -3754,7 +3760,7 @@ describe('WP2 squad workspace services', () => {
       installSquad(sandbox);
       await identity(sandbox, 'Ben');
       const worker = await identity(sandbox, 'worker');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
       expect(
         (
@@ -3810,7 +3816,7 @@ describe('Squad cron management', () => {
       const lead = await identity(sandbox, 'Sol');
       const worker = await identity(sandbox, 'worker');
       const reviewer = await identity(sandbox, 'reviewer');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       expect((await squad(sandbox, ['lead', 'Sol'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'worker', 'reviewer'])).status).toBe(0);
       const announcements = () => {
@@ -3944,7 +3950,7 @@ describe('Squad cron management', () => {
       await identity(sandbox, 'Ben');
       const lead = await identity(sandbox, 'Sol');
       const worker = await identity(sandbox, 'worker');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       expect((await squad(sandbox, ['lead', 'Sol'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
       const added = await cronAsBen(sandbox, [
@@ -4021,7 +4027,7 @@ describe('Squad checklist native commands', () => {
     installSquad(sandbox);
     await identity(sandbox, 'Ben');
     const worker = await identity(sandbox, 'worker');
-    expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+    expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
     expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
     const room = parseWholeStdout(
       await runCli(sandbox, ['room', 'show', 'squad-product', '--json'])
@@ -4676,7 +4682,7 @@ describe('Squad digest policies', () => {
       const owner = await identity(sandbox, 'Owner');
       const lead = await identity(sandbox, 'Lead');
       const worker = await identity(sandbox, 'worker');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Owner'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Owner'])).status).toBe(0);
       expect((await squad(sandbox, ['lead', 'Lead'])).status).toBe(0);
       expect(
         (await runCli(sandbox, ['room', 'join', 'squad-product', '--identity', 'worker', '--json']))
@@ -4953,7 +4959,7 @@ describe('member session foreground handoff', () => {
         const bin = installSquad(sandbox, 'hosted');
         await identity(sandbox, 'Ben');
         const recipient = await identity(sandbox, 'worker');
-        expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+        expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
         expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
         // Pin the appearance, as in the composer PTY fixture: this peer tests
         // handoff rather than terminal background discovery.
@@ -5062,7 +5068,7 @@ describe('composer terminal input', () => {
         installSquad(sandbox, 'hosted');
         const sender = await identity(sandbox, 'Ben');
         const recipient = await identity(sandbox, 'worker');
-        expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+        expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
         expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
         expect(
           (await runCli(sandbox, ['config', 'set', '--global', 'theme.base', 'tmt', '--json']))
@@ -5149,7 +5155,7 @@ describe('Ops return keys in private hosts', () => {
         await identity(sandbox, 'Ben');
         const bound = await runCli(sandbox, ['add', worker, 'runner', '--json']);
         expect(bound.status, bound.stderr).toBe(0);
-        expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+        expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
         expect((await squad(sandbox, ['add', 'runner'])).status).toBe(0);
         const config = path.join(sandbox.globalDir, 'ops.toml');
         writeFileSync(config, readOpsConfig(config) + '\n[tmux]\nback = "G"\n');
@@ -5292,7 +5298,7 @@ command = ${JSON.stringify(invocation)}
           const driver = path.join(path.dirname(sandbox.cli.executable), 'tmt-driver-herdr');
           expect((await runCli(sandbox, ['driver', 'install', driver, '--yes'])).status).toBe(0);
           await identity(sandbox, 'Ben');
-          expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+          expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
           const opsConfig = path.join(sandbox.globalDir, 'ops.toml');
           writeFileSync(opsConfig, readOpsConfig(opsConfig) + '\n[herdr]\nback = "G"\n');
           const board = reply('workspace', 'create', '--label', 'board', '--focus').root_pane;
@@ -5486,7 +5492,7 @@ describe('large board responsiveness', () => {
         if (theme === 'NO_COLOR') sandbox.env.NO_COLOR = '1';
         await identity(sandbox, 'Ben');
         const worker = await identity(sandbox, 'worker');
-        expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+        expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
         expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
         const copied = path.join(sandbox.root, 'selected.txt');
         const fail = path.join(sandbox.root, 'fail-copy');
@@ -5775,7 +5781,7 @@ describe('large board responsiveness', () => {
       const { tmux } = scratch;
       await identity(sandbox, 'Ben');
       const worker = await identity(sandbox, 'worker');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
       const sent = await runCli(sandbox, [
         'talk',
@@ -6002,7 +6008,7 @@ describe('large board responsiveness', () => {
       const { tmux } = scratch;
       await identity(sandbox, 'Ben');
       await identity(sandbox, 'worker');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
       const text = 'Please look at the retry loop before Friday';
       const sent = await runCli(sandbox, [
@@ -6098,7 +6104,7 @@ describe('large board responsiveness', () => {
       const { tmux } = scratch;
       await identity(sandbox, 'Ben');
       await identity(sandbox, 'worker');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
       const sent = await runCli(sandbox, [
         'talk',
@@ -6237,7 +6243,7 @@ describe('large board responsiveness', () => {
       sandbox.env.NO_COLOR = '1';
       const { tmux } = scratch;
       await identity(sandbox, 'Ben');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       tmux([
         'new-session',
         '-d',
@@ -6439,7 +6445,7 @@ describe('large board responsiveness', () => {
       const { tmux } = scratch;
       await identity(sandbox, 'Ben');
       await identity(sandbox, 'worker');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
       tmux([
         'new-session',
@@ -6533,7 +6539,7 @@ describe('large board responsiveness', () => {
       sandbox.env.NO_COLOR = '1';
       const { tmux } = scratch;
       await identity(sandbox, 'Ben');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       const directory = path.join(sandbox.env.XDG_CACHE_HOME!, 'tmt-ops', 'board');
       mkdirSync(path.join(directory, 'views'), { recursive: true });
       const defaultFile = path.join(directory, 'view.json');
@@ -6714,7 +6720,7 @@ describe('large board responsiveness', () => {
       sandbox.env.NO_COLOR = '1';
       const { tmux } = scratch;
       expect((await runCli(sandbox, ['identity', 'create', 'Ben', '--json'])).status).toBe(0);
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       tmux([
         'new-session',
         '-d',
@@ -6772,7 +6778,7 @@ describe('large board responsiveness', () => {
       sandbox.env.NO_COLOR = '1';
       const { tmux } = scratch;
       expect((await runCli(sandbox, ['identity', 'create', 'Ben', '--json'])).status).toBe(0);
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       // Measure is available as an authored action without a default shortcut.
       const toml = path.join(sandbox.globalDir, 'ops.toml');
       writeFileSync(toml, `${readOpsConfig(toml)}\n[bind]\nM = "pane-measure"\n`);
@@ -6952,7 +6958,7 @@ describe('send now chip', () => {
       sandbox.env.TERM = 'xterm-256color';
       await identity(sandbox, 'Ben');
       await identity(sandbox, 'worker');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
       // worker has no live pane, so Core reports the message as not sent and sendable now.
       const sent = await runCli(sandbox, [
@@ -7054,7 +7060,7 @@ describe('close and delete through Core', () => {
         sandbox.env.NO_COLOR = '1';
         const ben = await identity(sandbox, 'Ben');
         const worker = await identity(sandbox, 'worker');
-        expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+        expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
         expect((await squad(sandbox, ['add', 'worker'])).status).toBe(0);
         const api = async (operation: string, input: object) => {
           const result = await runCli(sandbox, ['api'], {
@@ -7287,7 +7293,7 @@ describe('workspace snapshots in the real board', () => {
       installSquad(sandbox);
       sandbox.env.TERM = 'xterm-256color';
       await identity(sandbox, 'Ben');
-      expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+      expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
       const scratch = startPrivateTmux(sandbox, 'snapshots');
       const { tmux } = scratch;
       let serverPid: number | undefined;
@@ -7516,7 +7522,7 @@ describe('Ops API process-cost probe', () => {
         sandbox.env.TERM = 'xterm-256color';
         sandbox.env.NO_COLOR = '1';
         await identity(sandbox, 'Ben');
-        expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+        expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
         for (let index = 0; index < 8; index++) {
           const name = `probe-member-${index}`;
           await identity(sandbox, name);
@@ -7668,7 +7674,7 @@ describe('Ops selected conversation latency probe', () => {
         sandbox.env.TERM = 'xterm-256color';
         sandbox.env.NO_COLOR = '1';
         await identity(sandbox, 'Ben');
-        expect((await squad(sandbox, ['init', 'product', '--me', 'Ben'])).status).toBe(0);
+        expect((await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben'])).status).toBe(0);
         for (let i = 0; i < 6; i++) {
           const member = `probe-member-${i}`;
           await identity(sandbox, member);

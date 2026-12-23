@@ -44,6 +44,34 @@ esac`)
 	}
 }
 
+// Only the user may record who they are. An agent's command goes on and leaves
+// the legacy name for the user's next one.
+func TestMigrateMeLeavesTheNameToTheUser(t *testing.T) {
+	for _, refused := range []string{"identity:meta", "config:set"} {
+		path := filepath.Join(t.TempDir(), "ops.toml")
+		os.WriteFile(path, []byte("me = \"ben\"\n"), 0o600)
+		config, err := ReadConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		core := fakeTMT(t, `if [ "$1:$2:$3" != identity:meta:list ] && [ "$1:$2" = `+refused+` ]; then
+  printf '%s\n' '{"error":{"code":"HUMAN_REQUIRED","message":"Only the user."}}'; exit 5
+fi
+case "$1:$2" in
+  config:show) printf '{"sources":{"user":{"name":"default"}}}\n' ;;
+  identity:show) printf '{"identity":{"id":"id-ben","name":"ben"}}\n' ;;
+  identity:meta) printf '{"metadata":{}}\n' ;;
+  *) exit 2 ;;
+esac`)
+		if err := MigrateMe(core, config); err != nil {
+			t.Fatalf("%s: %+v", refused, err)
+		}
+		if body, _ := os.ReadFile(path); string(body) != "me = \"ben\"\n" {
+			t.Fatalf("%s: the name was dropped: %q", refused, body)
+		}
+	}
+}
+
 func TestConfigWriteRefusesAFileChangedSinceItWasRead(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ops.toml")

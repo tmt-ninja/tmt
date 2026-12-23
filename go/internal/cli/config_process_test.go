@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 // configWorld drives `config` through the built executable of each arm, like
@@ -401,22 +402,14 @@ func TestConfigProcessGlobalOnlySettings(t *testing.T) {
 	t.Run("user name", func(t *testing.T) {
 		forEachConfigRuntime(t, func(t *testing.T, w *configWorld) {
 			w.requireFields(w.show("config"), map[string]any{"resolved.user.name": loginForConfig(t), "sources.user.name": "default"})
-			w.ok("config", "set", "user.name", "Ben", "--global")
+			// Only the user sets it (TestOnlyTheUserDecidesWhoTheUserIs).
+			storagetest.ConfigureUserName(t, w.root, "Ben")
 			w.requireFields(w.show("config"), map[string]any{"resolved.user.name": "Ben", "sources.user.name": "global"})
-			w.requireJSON(w.config, `{"user":{"name":"Ben"}}`)
 			human := w.run("config", "show")
 			if row := humanRow(human.Stdout, "user.name"); !slices.Equal(row, []string{"user.name", "Ben", "global", "global CLI", "a name of 1 to 64 characters that is not a pane target"}) {
 				t.Fatalf("user.name row %q", row)
 			}
 			before := w.files()
-			for _, value := range []string{"", "%1", strings.Repeat("a", 65)} {
-				if result := w.run("config", "set", "user.name", value, "--global"); result.ExitCode != 1 {
-					t.Fatalf("%q accepted: %+v", value, result)
-				}
-			}
-			if result := w.run("config", "set", "user.name", "Ben"); result.ExitCode != 1 {
-				t.Fatalf("local user.name accepted: %+v", result)
-			}
 			w.refused("ERROR", "config", "rm", "user.name")
 			w.unchanged(before, "refused user.name edits")
 			w.requireFields(w.show("config"), map[string]any{"resolved.user.name": "Ben", "sources.user.name": "global"})

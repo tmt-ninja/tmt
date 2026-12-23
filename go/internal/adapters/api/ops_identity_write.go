@@ -28,6 +28,9 @@ func (s *requestSession) respondIdentityMetadataApply(ctx context.Context, raw j
 	if err != nil {
 		return nil, invalid()
 	}
+	if core.ChangesUserMark(changes) && !s.calledByPerson(ctx) {
+		return nil, &Fault{Code: core.HumanRequired, Message: core.UserMarkRefused}
+	}
 	if fault := s.open(ctx); fault != nil {
 		return nil, fault
 	}
@@ -86,6 +89,15 @@ func (s *requestSession) renameIdentity(ctx context.Context, id core.IdentityID,
 			result.set("name", current.Name)
 			return nil
 		}
+		if next.DisplayName() != current.Name {
+			metadata, err := repo.ReadMetadata(id)
+			if err != nil {
+				return err
+			}
+			if metadata[core.UserMark] == "true" && !s.calledByPerson(ctx) {
+				return &Fault{Code: core.HumanRequired, Message: core.UserNameRefused}
+			}
+		}
 		renamed, err := storage.RenameIdentity(repo, *current, next, now)
 		if err != nil {
 			return err
@@ -101,8 +113,16 @@ func (s *requestSession) renameIdentity(ctx context.Context, id core.IdentityID,
 	if errors.Is(err, storage.ErrIdentityNameTaken) {
 		return nil, &Fault{Code: "NAME_ALREADY_ACTIVE", Message: fmt.Sprintf("Another identity is already named '%s'.", next.DisplayName())}
 	}
+	var fault *Fault
+	if errors.As(err, &fault) {
+		return nil, fault
+	}
 	if err != nil {
 		return nil, unavailable()
 	}
 	return result, nil
+}
+
+func (s *requestSession) calledByPerson(ctx context.Context) bool {
+	return s.isPerson != nil && s.isPerson(ctx)
 }

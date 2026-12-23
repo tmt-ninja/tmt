@@ -1048,6 +1048,10 @@ Results use exit 0 and one typed resource:
 - `{outcome:"not-found", identityId}` means unknown or retired. It never resolves
   a display name or a same-name successor, even if that name is UUID-shaped.
 
+Renaming the identity that is marked as the user also changes `user.name`, so only
+the user can do it, from their own terminal. An agent, or a caller Core cannot tell,
+gets `HUMAN_REQUIRED` and nothing changes; `tmt mv` follows the same rule.
+
 A destination held by another active identity returns `NAME_ALREADY_ACTIVE`
 (exit 1, the ordinary API fault envelope), with no mutation. The CLI preserves its
 existing exit 5 collision and exit 3 `NAME_NOT_FOUND` behavior. Unconfirmed storage
@@ -1153,7 +1157,11 @@ identity UUID. It grants no ownership, availability or prompt authority and does
 not promote temporary identities. One key is reserved: `user` with the value `true`
 marks an identity as a person, and Digest never holds that identity's messages or
 replies ([policy and checklist](#digest-policy-and-checklist)). Any other value, or
-a retired identity, marks no one. An unknown or retired UUID is `NAME_NOT_FOUND`;
+a retired identity, marks no one. Only the user can set or remove `user`, from their
+own terminal: any other caller gets `HUMAN_REQUIRED` and none of its changes are
+applied. `tmt identity meta` and `tmt config set user.name` follow the same rule.
+This prevents accidents; it is no boundary against code that already runs as the
+user. An unknown or retired UUID is `NAME_NOT_FOUND`;
 it never falls back to a display name or a same-name successor. No originator
 fields are accepted for this operation.
 

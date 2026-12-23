@@ -78,7 +78,9 @@ type bindingCLI struct {
 	ptyCaller *pty.MemberCallerEvidence
 	// callerKind is whoami --json's caller verdict, empty otherwise.
 	callerKind string
-	now        func() uint64
+	// isPerson reports whether the user calls from their own terminal.
+	isPerson func(context.Context) bool
+	now      func() uint64
 }
 
 // runBinding is the invocation boundary for delegated binding commands.
@@ -112,6 +114,7 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 	cli := newBindingCLI(app.store, app.caller.lookup)
 	cli.root = root
 	cli.callerKind = callerKind
+	cli.isPerson = app.caller.isPerson
 	switch inv.path[0] {
 	case "add", "mv", "rm":
 		cli.targets = host.ReadExternalApprovals(root).Targets()
