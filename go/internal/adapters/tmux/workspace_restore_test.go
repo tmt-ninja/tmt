@@ -224,6 +224,44 @@ func TestWorkspaceRestoreBootstrapsOnlyAbsentPrivateSocket(t *testing.T) {
 	}
 }
 
+func TestWorkspaceRestoreStartsAServerOnlyInADirectoryOfThisUser(t *testing.T) {
+	root := t.TempDir()
+	closed, open := filepath.Join(root, "closed"), filepath.Join(root, "open")
+	for path, mode := range map[string]os.FileMode{closed: 0o700, open: 0o707} {
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link, file := filepath.Join(root, "link"), filepath.Join(root, "file")
+	if err := os.Symlink(closed, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct{ path, want string }{
+		{filepath.Join(root, "missing"), ""}, {closed, ""},
+		{open, "open is open to other users"}, {link, "link is not a real directory"}, {file, "file is not a real directory"},
+	} {
+		err := privateServerDirectory(row.path)
+		if (err == nil) != (row.want == "") || err != nil && !strings.Contains(err.Error(), row.want) {
+			t.Errorf("%s: %v, want %q", row.path, err, row.want)
+		}
+	}
+	if info, err := os.Lstat(filepath.Join(root, "missing")); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("made directory = %v, %v", info, err)
+	}
+	// Only root can give a directory away; the root directory has another owner.
+	if os.Geteuid() != 0 {
+		if err := privateServerDirectory("/"); err == nil || !strings.Contains(err.Error(), "/ belongs to another user") {
+			t.Errorf("another user's directory: %v", err)
+		}
+	}
+}
+
 func TestWorkspaceRestoreRefusesAReplacementWindowAtTheSavedIndex(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)

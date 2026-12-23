@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path/filepath"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -22,15 +24,50 @@ func (app application) workspaceCommand(ctx context.Context, root home.Root, inv
 		return failure
 	}
 	_, hostSet := inv.options["host"]
-	_, socketSet := inv.options["socket"]
+	socket, socketSet := inv.options["socket"]
+	if socketSet && socket != "" && !filepath.IsAbs(socket) {
+		// The stores are named by the absolute path, which is no reason to ask for it.
+		if absolute, err := filepath.Abs(socket); err == nil {
+			inv.options = maps.Clone(inv.options)
+			inv.options["socket"] = absolute
+		}
+	}
+	if inv.path[1] != "rm" && !inv.has("layout-only") {
+		// All of them read the members' current records from the store. A list
+		// and a save say themselves when they cannot compare them.
+		if err := storage.Upgrade(ctx, root); err != nil && (inv.path[1] == "show" || inv.path[1] == "restore") {
+			code, nothing := "WORKSPACE_PLAN_UNAVAILABLE", ""
+			if inv.path[1] == "restore" {
+				code, nothing = "WORKSPACE_RESTORE_UNAVAILABLE", " Nothing was restored."
+			}
+			return bindingFailure(code, "Could not open the TMT store: "+strings.TrimSuffix(err.Error(), ".")+"."+nothing, 1)
+		}
+	}
+	if hostSet && inv.path[1] == "restore" {
+		inv.options = maps.Clone(inv.options)
+		return app.runWorkspaceOpen(ctx, root, inv, stderr)
+	}
+	if !hostSet && !socketSet && inv.path[1] == "restore" && !inv.has("layout-only") {
+		inv.options = maps.Clone(inv.options)
+		if inv.options == nil {
+			inv.options = make(map[string]string)
+		}
+		return app.runGuidedRestore(ctx, root, inv, stderr)
+	}
+	if !hostSet && !socketSet && inv.path[1] == "restore" {
+		return app.runLayoutOnlyRestore(ctx, root, inv, stderr)
+	}
 	builtin, implicit := hostSet, false
 	if !hostSet && !socketSet {
 		selection, failure := app.externalFocusSelection(ctx, root)
 		if failure != nil {
 			return failure
 		}
-		if selection.Caller != nil {
-			return bindingFailure("WORKSPACE_HOST_UNSUPPORTED", "The selected host does not support workspace recovery; phase 1 supports tmux only.", 1)
+		if selection.Caller != nil && (inv.path[1] == "save" || inv.path[1] == "rm") {
+			host := selection.Caller.Server.Host
+			return bindingFailure("WORKSPACE_HOST_UNSUPPORTED", fmt.Sprintf(
+				"%s does not save the layout of %s, so there is no workspace of this host to %s. Nothing was changed. To %s one of the built-in host, add --host pty; for a tmux server, add --socket PATH.",
+				flavor.Binary, host, map[string]string{"save": "name", "rm": "remove"}[inv.path[1]], inv.path[1]), 1)
 		}
 		lookup := app.caller.lookup
 		if lookup == nil {
@@ -42,7 +79,7 @@ func (app application) workspaceCommand(ctx context.Context, root home.Root, inv
 		} else {
 			socket, _, _, ok := parseTmuxClaim(tmux)
 			if !ok {
-				return bindingFailure("WORKSPACE_SELECTION_REQUIRED", "Select the original tmux socket with --socket PATH.", 1)
+				return bindingFailure("WORKSPACE_SELECTION_REQUIRED", "TMUX does not name a tmux server here, so nothing was read or changed. Add --socket PATH with the server's socket, or --host pty for the built-in host.", 1)
 			}
 			inv.options = maps.Clone(inv.options)
 			if inv.options == nil {
@@ -72,11 +109,6 @@ func (app application) workspaceCommand(ctx context.Context, root home.Root, inv
 		}
 		return app.runWorkspacePreview(ctx, root, inv)
 	case "restore":
-		// Explicit --host conflicts with --layout-only in the grammar.
-		// Implicit builtin selection follows the same member restore as Rust.
-		if builtin {
-			return app.runBuiltinWorkspaceRestore(ctx, root, inv, stderr)
-		}
 		return app.runWorkspaceRestore(ctx, root, inv, stderr)
 	}
 	return nil
@@ -89,7 +121,7 @@ func workspaceValueFailure(inv invocation) *output.Failure {
 	invalid := func(value, argument, reason string) *output.Failure {
 		return bindingFailure("USAGE_ERROR", fmt.Sprintf("error: invalid value '%s' for '%s': %s\n", value, argument, reason), 1)
 	}
-	if host, ok := inv.options["host"]; ok && host != "pty" {
+	if host, ok := inv.options["host"]; ok && host != "pty" && inv.path[1] != "restore" {
 		return invalid(host, "--host <HOST>", "Expected pty.")
 	}
 	if len(inv.operands) > 0 {

@@ -303,6 +303,34 @@ func restoreFormatLiteral(value string) string {
 	return strings.ReplaceAll(value, "#", "##")
 }
 
+// privateServerDirectory makes tmux's own directory or checks the one that is
+// there, with tmux's rule for its default socket. /tmp is open to every user,
+// so somebody else could have made it first and own the server's socket.
+func privateServerDirectory(directory string) error {
+	err := os.Mkdir(directory, 0o700)
+	if err == nil || !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	info, err := os.Lstat(directory)
+	if err != nil {
+		return err
+	}
+	name := core.CommandWord(directory)
+	why, next := "", "look at it with ls -ld "+name+"; only its owner or an administrator can remove it. "+
+		"To bring the members back without tmux, run "+flavor.Binary+" workspace restore --host pty"
+	switch {
+	case !info.IsDir():
+		why = "is not a real directory"
+	case !sys.FileOwnedByEffectiveUser(info):
+		why = "belongs to another user"
+	case info.Mode().Perm()&0o007 != 0:
+		why, next = "is open to other users", "run chmod 700 "+name+" and restore again"
+	default:
+		return nil
+	}
+	return fmt.Errorf("no tmux server was started and nothing was opened, because %s %s, and whoever controls it controls the server; %s", directory, why, next)
+}
+
 func (h *WorkspaceRestoreHost) CreateSession(ctx context.Context, name, title, cwd string, width, height uint64, bootstrap bool) (RestoredTarget, error) {
 	args := []string{"new-session", "-d", "-P", "-F", restoreCreatedFormat, "-s", name, "-n", restoreFormatLiteral(title),
 		"-x", strconv.FormatUint(width, 10), "-y", strconv.FormatUint(height, 10), "-c", restoreFormatLiteral(cwd)}
@@ -319,6 +347,13 @@ func (h *WorkspaceRestoreHost) CreateSession(ctx context.Context, name, title, c
 		for i := range args {
 			if strings.HasSuffix(args[i], ";") {
 				args[i] = strings.TrimSuffix(args[i], ";") + "\\;"
+			}
+		}
+		// A restart empties /tmp, and tmux makes its own directory only for the
+		// default socket, not for one named by path.
+		if directory := filepath.Dir(h.socket); filepath.Base(directory) == fmt.Sprintf("tmux-%d", os.Getuid()) {
+			if err := privateServerDirectory(directory); err != nil {
+				return RestoredTarget{}, err
 			}
 		}
 		body, err = h.client.run(ctx, h.socket, 1024*1024, nil, args...)
@@ -557,6 +592,13 @@ func (h *WorkspaceRestoreHost) StartRevival(ctx context.Context, target Restored
 		started.process.PID = int(pid)
 	}
 	return started, nil
+}
+
+// Holds says that a binding is for this pane of this server. A new server
+// hands out the pane IDs of the old one again, so the processes decide.
+func (h *WorkspaceRestoreHost) Holds(target RestoredTarget, binding core.Binding) bool {
+	return binding.Server.Host == "tmux" && binding.Server.PID == uint64(h.server.PID) &&
+		binding.PaneID == target.Pane && binding.PanePID == uint64(target.process.PID)
 }
 
 // StartEnded reports that a started pane's command has ended: its process is

@@ -107,6 +107,11 @@ pane ID and pane process, and a marker that no other member of this store owns. 
 a release that does not know it ignores it. A restore offers such a member like any other, and `resume` still
 refuses one that runs.
 
+An older release could save the pane of a running member without a name. When a snapshot is read, such a pane, unless it
+holds a recorded command, gets the one member whose binding names the same server ID, server process and pane ID, with
+`unverified` as `pane_unnamed`, and the restore screen names these members before the question. The file, its digest and the consent for a smaller snapshot do not change. `unbind` deletes
+the binding, so a member that a person took out of its pane is not brought back this way.
+
 ## Retention and shrink protection
 
 Retain the union of the last 5 distinct publications, the fullest generation of each
@@ -144,7 +149,7 @@ snapshot a plain restore opens on their host. `unsaved` names each one it does n
 and `reason` (`not_in_snapshot`, `no_snapshot`, `snapshot_unreadable`, `host_not_saved`). It is absent when nobody is
 missing; `unsavedUnknown` says why the comparison failed. Invalid recognized documents fail rather than appearing
 usable. No list or preview captures, initializes or repairs storage; like every
-command that opens the TMT store, `show` and `restore` first bring an older store to
+command that opens the TMT store, they first bring an older store to
 the running version, so a restore may be the first command after an upgrade. If the
 store cannot be opened, nothing is restored and the answer says why.
 
@@ -155,7 +160,8 @@ under its current name.
 bounded document and its digest once. An explicit generation must exist in the
 committed index; it never falls back to another generation. Without a selector,
 choose the newest agent-bearing generation, preferring the protected baseline
-when the newer choice is a shrink. If no generation has agent annotations,
+when the newer choice is a shrink. When the file of that choice cannot be read, the
+next readable generation with agents stands in for it and a restore without options says so. If no generation has agent annotations,
 full automatic restore refuses with `WORKSPACE_NO_AGENT_GENERATION`; a user may
 choose layout-only recovery explicitly. Legacy and manually named snapshots
 retain their existing decoding and name semantics.
@@ -212,9 +218,10 @@ publishes the baseline plus the new members instead, so a member started after a
 on purpose leaves the baseline: a derived document without it becomes the protected generation,
 so the default restore never brings it back.
 
-`tmt workspace ls|show|save|rm|restore --host pty` select this store, exclusive with `--socket`.
-Without either, a caller inside tmux keeps its server's socket and a caller on an external host is
-refused as before; a caller on the built-in host, or in no tmux server at all, selects this store.
+`tmt workspace ls|show|save|rm --host pty` select this store, exclusive with `--socket`; `restore --host pty`
+opens in this host and [prefers this store](#opening-a-snapshot-in-another-host).
+Without either, a caller inside tmux keeps its server's socket; any other caller selects this store. On an external
+host `save` and `rm` are refused instead, because TMT does not save that host's layout. A relative `--socket` is resolved.
 When that implicit selection finds no built-in snapshot while tmux stores exist (for example a tmux
 user in a plain terminal after their server ended), the selected store does not change: `ls`
 reports its empty list, and the other commands fail with `WORKSPACE_SNAPSHOT_NOT_FOUND` (exit 3).
@@ -228,7 +235,8 @@ document has no `socket`. `show --host pty` reports each member with its current
 restore does, including smaller-than-protected consent, and then handles members one at a time
 in recorded order. At each member's turn it rereads only that member: its identity by UUID,
 whether it runs now on whatever host it is bound to (a member resumed elsewhere counts as
-running), its folder and its remembered session, within its own second of the overall budget.
+running), its folder and its remembered session, within three seconds of the overall budget; a read that meets another
+member's write is taken again.
 The preview grants nothing. A member already
 running is `skipped` (`live`) and never stopped, signalled or rebound. A member whose agent
 ended on a terminal the built-in host kept is `skipped` (`ended`, "ended, not restored") with the
@@ -241,14 +249,79 @@ in time are reported, never dropped, so a rerun finishes the rest and skips what
 
 Each member reports `status` and `reason`: `started` (`resume_requested`, `fresh`), `skipped`
 (`live`, `ended`), `needs_you` (`budget`, `identity_missing`, `folder_missing`, `no_remembered_session`,
-`stale`, `unchecked`) or `failed` (`start_failed` with the start's output `tail`, or `unconfirmed`
+`stale`, `unchecked`) or `failed` (`start_failed` with the start's output `tail`, `ended` when its agent did not stay
+running, or `unconfirmed`
 when the start did not answer in time and may still be starting). Every `needs_you` with a
-manual fix and every `start_failed` carries the exact `retry` command; an `unconfirmed` member
+manual fix and every `start_failed` and `ended` carries the exact `retry` command; an `unconfirmed` member
 has none, so a duplicate start is never invited. Human output prints one progress line per
 member as it goes; `--json` prints one document at the end. The document is also written to the
 private `<global_dir>/restore-last-pty.json`, replaced each run. The exit status is 1 only when a
 start failed. An explicitly selected snapshot becomes the recovery choice only when no start
-failed and every member was reached. `--layout-only` does not apply to the built-in host.
+failed and every member was reached. `--layout-only` does not apply to the built-in host:
+a snapshot of it is refused with the command that starts its members.
+
+## A restore without options
+
+`tmt workspace restore` brings back everybody, each on the host and in the place where they were.
+
+- **What it opens:** for the built-in host and for each tmux server the snapshot that this host's own restore would
+  choose. A member that several of them hold starts once, from the newest one, and never when it already runs on any host;
+  its pane in the older snapshot stays a plain shell. One host that is refused does not stop the others.
+- **At a terminal** the screen first lists, for each host, how many members will start, already run or cannot start and why,
+  the age of the snapshot, a fuller snapshot of the same store, and known members that no listed snapshot holds. Then it asks one question.
+  Enter, the first answer, is everybody where they were. The other answers are everybody in one usable host, and another saved
+  workspace, which shows the nine most useful ones with the most complete one of the store saved last marked, and asks the same
+  question for it. Seeing the counts is the consent for a smaller snapshot. `q` or the end of input opens nothing and returns
+  `WORKSPACE_RESTORE_DECLINED`. Tmux servers saved more than seven days ago are only named with their command.
+- **With `--json` or without a terminal** nothing is asked. Of the tmux servers only the caller's own opens, or else the one
+  saved last; every other one is named with its command, because nobody saw the list. A snapshot that needs consent is refused
+  for its host alone. With a selector the snapshot opens on the host that saved it.
+- **At the end** the members are observed as `tmt ls` does. Each member of an opened snapshot that does not run is named with the
+  reason and the command that brings it back, then each other known member that runs nowhere: those recorded in a pane, and
+  those that are in no pane. Those in no pane are named and not started,
+  because a person may have taken them out of it.
+
+The JSON document is that of the caller's tmux server, else of the built-in host, else of the newest snapshot, unchanged, with
+two more fields. `others` holds the document of each other host, or `{host, socket?, status, ...}` with `status`
+`failed` and `error`, or `not_opened` and `nextStep`. `missing` holds `{identityId, name, host, reason, message, nextStep}`
+for each member that does not run; `host` is null for a member in no pane, and `nextStep` is null only when nothing can bring the
+member back. `reason` is the status of its restore row, `not_running`, `not_opened`, `unconfirmed`, `conflict`,
+`identity_missing`, `not_in_snapshot`, `server_not_opened`, `host_not_saved`, `no_pane` or `no_session`. `missingUnknown` says why nobody could be
+observed. The exit status is 1 when any host was refused or restored in part.
+
+## Opening a snapshot in another host
+
+`tmt workspace restore --host tmux|rex|herdr|pty [SNAPSHOT] [--socket PATH] [--expect DIGEST]` opens a
+snapshot in the named host, whichever host saved it. The documents do not change and nothing is
+converted or stored for it. Where the named host saved the snapshot itself, this is the ordinary restore
+above or below. `--host` is where to open, and `--socket` is which tmux server's snapshots to read.
+Without `--socket` a selector is looked up in every store. With no selector the caller's tmux server wins,
+then the only one that has a store; `--host pty` prefers the built-in store. Of several candidates
+a person at a terminal picks one from the list of a [restore without options](#a-restore-without-options); otherwise they are refused with
+`WORKSPACE_SELECTION_REQUIRED` and the exact command for each. A host that is not running, has no
+approved driver or publishes no [launch template](driver-protocol-v1.md#launch-templates) is refused with
+`WORKSPACE_HOST_UNSUPPORTED`, which names the cause and the exact command for each host that can open one. Nothing is opened then.
+
+- **One tab for each pane.** The caller's side of the launch template opens every saved pane in a session
+  of the saved name, in the saved order and folder. Splits, sizes and window names are not
+  recreated; saved rectangles and layouts are never read, so bad ones cannot fail the open.
+- **Members** start through ordinary `tmt resume` in their new pane, and TMT commands with their
+  recorded arguments. The folder, name and conversation rules are those of a full restore.
+- **A member that runs anywhere stays there** and is `skipped`. The open never stops or moves one.
+- **Opening again adds what is missing.** `restore-opened-<host>.json` in the data directory (private, version 1)
+  records which saved pane became which pane on one host server incarnation. A plain pane or
+  command whose pane still exists is `skipped`; a member whose pane exists but that does not run is
+  `needs_you` with the exact command. The record is no authority over a pane and a new server
+  incarnation starts it afresh, as does a record that cannot be read: a plain pane may then open twice.
+- **On the built-in host** only members start, one at a time, as in its own restore; `notOpened`
+  counts the plain shells and commands left out.
+
+The document is `{version, host, from: {host, socket?}, name, generation, digest, status, panes, failures,
+report}`. Each pane has `recorded`, `native`, `name`, `session`, `status` and `message`. `status` is
+`started` ([seen running](#restore-authority) in its new pane), `unconfirmed` (not seen within 30 seconds),
+`relaunched`, `opened`, `skipped`, `needs_you` or `failed`. A failed or unconfirmed pane, or one not attempted because the host
+stopped answering, makes the result `partial` with exit 1. The same document replaces
+`restore-last-<host>.json`. An open never changes which generation is protected.
 
 ## Restore authority
 
@@ -312,9 +385,15 @@ A member whose recorded binding holds a live agent, on any host, is `skipped` an
 new agent pane. In a session that is already open, a member that does not run is started
 in the pane an earlier restore started it in, only while that pane's shell waits at its
 prompt with no child process; otherwise it is `needs_you` with the exact command. After
-the starts, restore reads each member's own binding for at most 30 seconds together:
-`started` means it runs in its pane, `failed` that its command ended, and `unconfirmed`
-that neither was seen in time. A failed start makes the restore partial. When none of the
+the starts, restore reads each member's own binding for at most 30 seconds together, on every
+host: `started` means that the binding is for the new pane on the running server and that the
+recorded agent process lived there for 3 seconds, `failed` that its command or agent ended, and
+`unconfirmed` that neither was seen in time, for example because an older agent of the member has
+not ended yet. The command alone never counts as a start. A failed or unconfirmed start makes the
+restore partial, with exit 1. A failed start whose conversation could not be opened names
+`tmt resume --retry` first; `--new` follows as the way to a new conversation. Restore starts a
+server in `tmux-<uid>` only when it made that directory or finds a real one that belongs to this
+user and is closed to other users; otherwise it opens nothing there and says why. When none of the
 saved members exist in this data directory, a full restore opens nothing and returns
 `WORKSPACE_MEMBERS_UNKNOWN`; `--layout-only` still opens the windows. A pane is revived when its
 window is in a session restored whole, even if another session failed; a pane whose

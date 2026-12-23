@@ -264,3 +264,29 @@ func TestWorkspaceCaptureRequiresExactForegroundCommandMarker(t *testing.T) {
 		}
 	}
 }
+
+// Only the binding for this one run of the server names a pane that was saved
+// without a name, and two members for one pane name nobody.
+func TestMembersOfServerNeedTheSameServerAndPane(t *testing.T) {
+	id := "server"
+	server := SnapshotServer{Socket: "/tmp/s", ID: &id, Process: core.ProcessIncarnation{PID: 7}}
+	row := func(name, pane string, change func(*core.Binding)) storage.WorkspaceIdentity {
+		binding := core.Binding{IdentityID: core.IdentityID(name), PaneID: pane,
+			Server: core.ServerEvidence{Host: "tmux", ID: id, Socket: "/tmp/s", PID: 7}}
+		if change != nil {
+			change(&binding)
+		}
+		return storage.WorkspaceIdentity{Identity: core.Identity{ID: core.IdentityID(name)}, Binding: &binding}
+	}
+	got := membersOfServer(server, []storage.WorkspaceIdentity{
+		row("here", "%1", nil), row("one", "%2", nil), row("two", "%2", nil),
+		row("restarted", "%3", func(b *core.Binding) { b.Server.ID = "other" }),
+		row("process", "%4", func(b *core.Binding) { b.Server.PID = 8 }),
+		row("socket", "%5", func(b *core.Binding) { b.Server.Socket = "/tmp/o" }),
+		row("host", "%6", func(b *core.Binding) { b.Server.Host = "pty" }),
+		{Identity: core.Identity{ID: "unbound"}},
+	})
+	if len(got) != 2 || len(got["%1"]) != 1 || len(got["%2"]) != 2 {
+		t.Fatalf("members by pane = %+v", got)
+	}
+}

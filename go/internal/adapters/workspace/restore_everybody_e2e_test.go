@@ -1,0 +1,170 @@
+package workspace
+
+import (
+	"database/sql"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+)
+
+// restoredEverybody is the part of a plain restore's document read here.
+type restoredEverybody struct {
+	Status  string
+	Members []restoredMember
+	Others  []struct {
+		Status  string
+		Revival []restoredMember
+	}
+	Missing []struct {
+		Name, Reason string
+		Host         *string
+		NextStep     string
+	}
+}
+
+func (r restoredEverybody) started() (names []string) {
+	rows := slices.Clone(r.Members)
+	for _, other := range r.Others {
+		rows = append(rows, other.Revival...)
+	}
+	for _, row := range rows {
+		if row.Status == "started" {
+			names = append(names, row.Name)
+		}
+	}
+	return names
+}
+
+// Members of one team run on two hosts and the computer restarts (#8844). One
+// plain restore brings each one back where they were, names the member that no
+// open workspace held, and starts nobody twice when it is asked again.
+func TestOnePlainRestoreBringsEveryMemberBackOnEveryHost(t *testing.T) {
+	withScaleTeamIn(t, shortWorld, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
+		moved, closed := team.members[:3], team.members[scaleMembers-1]
+		builtin := slices.Clone(moved)
+		defer func() {
+			w.stop() // The check for leftovers wants the tmux half gone too.
+			w.stopAll(builtin)
+		}()
+		// The save follows a member's first own report, so it has settled too.
+		saved := func(names ...string) {
+			t.Helper()
+			w.waitFor(20*time.Second, strings.Join(names, ", ")+" to be saved on the built-in host", func() bool {
+				res := w.run(restoreRun{outside: true}, "workspace", "show", "--host", "pty", "--json")
+				return res.ExitCode == 0 && !slices.ContainsFunc(names, func(name string) bool { return !strings.Contains(string(res.Stdout), `"`+name+`"`) })
+			})
+		}
+		for _, name := range moved {
+			w.requireOK(w.run(restoreRun{outside: true, limit: 30 * time.Second}, "resume", "--move", "--host", "pty", "--", name), "resume "+name)
+		}
+		team.closeSession("tui")
+		team.settleSnapshot()
+		saved(moved...)
+		w.reboot()
+
+		check := func(round string, starts int) {
+			t.Helper()
+			var restored restoredEverybody
+			w.requireOK(w.runJSON(restoreRun{outside: true, limit: 90 * time.Second}, &restored, "workspace", "restore"), round)
+			w.adoptServer()
+			if started := restored.started(); len(started) != starts {
+				t.Fatalf("%s started %d members, want %d: %v", round, len(started), starts, started)
+			}
+			if len(restored.Missing) != 1 || restored.Missing[0].Name != closed || !strings.HasSuffix(restored.Missing[0].NextStep, " resume -- "+closed) {
+				t.Fatalf("%s: missing = %+v, want only %s", round, restored.Missing, closed)
+			}
+			if tmux, builtin := len(team.live()), team.onBuiltin(); tmux != scaleMembers-len(moved)-1 || !slices.Equal(builtin, moved) {
+				t.Fatalf("%s: %d members run in tmux and %v on the built-in host", round, tmux, builtin)
+			}
+		}
+		check("the first plain restore", scaleMembers-1)
+		check("the second plain restore", 0)
+		// The command it names brings the last one back.
+		w.requireOK(w.run(restoreRun{outside: true, limit: 30 * time.Second}, "resume", "--host", "pty", "--", closed), "the named command")
+		builtin = append(builtin, closed)
+		saved(closed)
+		if running := team.onBuiltin(); !slices.Equal(running, builtin) {
+			t.Fatalf("on the built-in host run %v, want %v", running, builtin)
+		}
+
+		// What the built-in host saved opens in tmux too: one member that was
+		// stopped starts there, and the others stay where they run.
+		var shown struct{ Generation string }
+		w.requireOK(w.runJSON(restoreRun{outside: true}, &shown, "workspace", "show", "--host", "pty"), "the built-in workspace")
+		w.requireOK(w.run(restoreRun{outside: true, limit: 30 * time.Second}, "stop", "--close", moved[0]), "stop one member")
+		var opened openedTeam
+		w.requireOK(w.runJSON(restoreRun{pane: w.tmuxTrim("display-message", "-p", "#{pane_id}"), limit: 60 * time.Second}, &opened,
+			"workspace", "restore", "--host", "tmux", shown.Generation), "open the built-in workspace in tmux")
+		statuses := map[string]string{}
+		for _, pane := range opened.Panes {
+			statuses[pane.Name] = pane.Status
+		}
+		if len(statuses) != len(builtin) || statuses[moved[0]] != "started" || statuses[moved[1]] != "skipped" || statuses[closed] != "skipped" {
+			t.Fatalf("the built-in workspace in tmux: %v", statuses)
+		}
+		builtin = builtin[1:]
+		if running := team.onBuiltin(); !slices.Equal(running, builtin) {
+			t.Fatalf("on the built-in host run %v, want %v", running, builtin)
+		}
+	})
+}
+
+// onBuiltin lists the members that run on the built-in host.
+func (s *scaleTeam) onBuiltin() (names []string) {
+	s.w.t.Helper()
+	db, err := sql.Open("sqlite", readOnlyOracleDSN(s.w.database()))
+	if err != nil {
+		s.w.t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(s.w.ctx, `SELECT i.name FROM bindings b JOIN identities i ON i.id = b.identity_id
+		WHERE b.transport = 'pty' AND b.runtime_state = 'running' ORDER BY i.name`)
+	if err != nil {
+		s.w.t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			s.w.t.Fatal(err)
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+// reboot ends this world's tmux server and then every program it started, by
+// process ID and without a farewell.
+func (w *restoreWorld) reboot() {
+	w.t.Helper()
+	w.crashServer()
+	w.waitFor(20*time.Second, "every program of this world to be gone", func() bool {
+		res, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: "/bin/ps", Args: []string{"-A", "-o", "pid=,args="},
+			Env: w.env(restoreRun{outside: true}), Timeout: 5 * time.Second, MaxOut: 4 << 20})
+		if err != nil || res.ExitCode != 0 {
+			w.t.Fatalf("list processes: exit %d, %v", res.ExitCode, err)
+		}
+		left := 0
+		for line := range strings.Lines(string(res.Stdout)) {
+			pid, args, _ := strings.Cut(strings.TrimSpace(line), " ")
+			id, err := strconv.Atoi(pid)
+			if err != nil || id == os.Getpid() || !strings.Contains(args, w.root+"/") && !strings.Contains(args, w.rt.executable) {
+				continue
+			}
+			left++
+			if program, err := os.FindProcess(id); err == nil {
+				_ = program.Kill()
+			}
+		}
+		return left == 0
+	})
+	if w.alive() {
+		w.t.Fatal("the tmux server of this world outlived its restart")
+	}
+}

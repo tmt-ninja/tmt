@@ -86,6 +86,8 @@ type BuiltinDocument struct {
 	bytes    []byte
 	entry    SnapshotEntry
 	baseline *Generation
+	// unreadable is the preferred generation, when this one stands in for it.
+	unreadable *Generation
 }
 
 func readBuiltinDocument(store *os.File, name string) (BuiltinDocument, error) {
@@ -208,7 +210,9 @@ func acquireBuiltin(root home.Root, selector, expect string) (BuiltinDocument, e
 	}
 	if catalogue != nil && catalogue.Protected != nil {
 		baseline, _ := catalogue.Find(*catalogue.Protected)
-		document.baseline = &baseline
+		if document.unreadable == nil || document.unreadable.ID != baseline.ID {
+			document.baseline = &baseline
+		}
 	}
 	return document, nil
 }
@@ -233,15 +237,18 @@ func selectBuiltin(store *os.File, selector string, generation bool) (BuiltinDoc
 		document, err := readBuiltinDocument(store, "latest.json")
 		return document, nil, err
 	}
-	entry, found := catalogue.Preferred()
+	read := func(entry Generation) (BuiltinDocument, error) {
+		return readBuiltinSelection(store, "auto-"+entry.ID[2:]+".json", catalogue, &entry)
+	}
 	if generation {
-		entry, found = catalogue.Find(selector)
+		entry, found := catalogue.Find(selector)
 		if !found {
 			return BuiltinDocument{}, nil, fs.ErrNotExist
 		}
-	} else if !found {
-		entry = catalogue.Entries[len(catalogue.Entries)-1]
+		document, err := read(entry)
+		return document, catalogue, err
 	}
-	document, err := readBuiltinSelection(store, "auto-"+entry.ID[2:]+".json", catalogue, &entry)
+	document, unreadable, err := acquireDefault(*catalogue, read)
+	document.unreadable = unreadable
 	return document, catalogue, err
 }

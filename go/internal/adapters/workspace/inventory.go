@@ -5,6 +5,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -168,8 +169,12 @@ func recordedSocket(directory *os.File, key string) string {
 	catalogue, err := readCatalogue(store)
 	var doc Document
 	if err == nil && catalogue != nil {
-		last := catalogue.Entries[len(catalogue.Entries)-1]
-		doc, err = acquireGeneration(store, "", catalogue, last)
+		// Any generation names the socket, so a bad file does not hide the server.
+		for _, entry := range slices.Backward(catalogue.Entries) {
+			if doc, err = acquireGeneration(store, "", catalogue, entry); err == nil {
+				break
+			}
+		}
 	} else if err == nil {
 		doc, err = acquireSnapshot(store, "", "latest.json")
 	}

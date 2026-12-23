@@ -16,6 +16,8 @@ import (
 type BuiltinRestoreChoice struct {
 	document        BuiltinDocument
 	RequiresConsent bool
+	// Progress, when set, hears each member's result as soon as it is known.
+	Progress func(name, message string)
 }
 
 func PrepareBuiltinRestore(root home.Root, selector, expect string) (BuiltinRestoreChoice, error) {
@@ -40,7 +42,41 @@ func (choice BuiltinRestoreChoice) Restore(ctx context.Context, root home.Root, 
 ) []BuiltinRestoreRow {
 	return choice.restoreBuiltin(ctx, fresh, func(ctx context.Context, member BuiltinMember) (BuiltinMemberPreview, error) {
 		return checkBuiltinRestoreMember(ctx, root, member, observeOtherHost)
-	}, start, nil)
+	}, start, func(_, _ int, row BuiltinRestoreRow) {
+		if choice.Progress != nil && row.Status != "started" {
+			choice.Progress(row.Name, row.Message)
+		}
+	})
+}
+
+// Confirm settles the members whose terminal answered. The terminal is
+// confirmed before its agent has shown that it can go on.
+func (choice BuiltinRestoreChoice) Confirm(ctx context.Context, root home.Root, rows []BuiltinRestoreRow) {
+	var started []startedMember
+	for i, row := range rows {
+		if row.Status == "started" {
+			started = append(started, startedMember{row: i, id: row.IdentityID, answered: true, retry: row.retryCommand,
+				here: func(binding core.Binding) bool { return binding.Server.Host == builtinStoreKey },
+				look: flavor.Binary + " attach " + core.CommandWord(row.Name) + " shows why"})
+		}
+	}
+	for index, result := range confirmStarts(ctx, root, started, func(row int, message string) {
+		if choice.Progress != nil {
+			choice.Progress(rows[row].Name, message)
+		}
+	}) {
+		row := &rows[index]
+		switch result.Status {
+		case "started":
+			if row.Reason != "fresh" {
+				row.Message = result.Message
+			}
+		case "failed":
+			row.Status, row.Reason, row.Message, row.Retry = "failed", "ended", result.Message, result.Retry
+		default:
+			row.Status, row.Reason, row.Message = "failed", "unconfirmed", result.Message
+		}
+	}
 }
 
 // AcceptBuiltinRestoreChoice advances only an explicit, successful generation
@@ -75,7 +111,9 @@ func checkBuiltinRestoreMember(ctx context.Context, root home.Root, member Built
 	id := core.IdentityID(member.Identity.ID)
 	row := BuiltinMemberPreview{IdentityID: id, Name: member.Identity.Name, Cwd: member.Cwd,
 		Harness: member.Identity.Harness, Action: "identity_missing"}
-	records, err := storage.ReadWorkspacePreview(ctx, root, []core.IdentityID{id})
+	records, err := readSettled(ctx, func(ctx context.Context) ([]storage.WorkspaceIdentity, error) {
+		return storage.ReadWorkspacePreview(ctx, root, []core.IdentityID{id})
+	})
 	if err != nil || len(records) == 0 {
 		return row, err
 	}
@@ -165,7 +203,7 @@ func restoreBuiltinMember(
 		return row
 	}
 
-	checkCtx, cancel := context.WithTimeout(ctx, time.Second)
+	checkCtx, cancel := context.WithTimeout(ctx, identityReadWithin)
 	checked, err := check(checkCtx, member)
 	cancel()
 	if err != nil {
