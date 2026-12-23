@@ -191,6 +191,12 @@ func (o *Owner) readStored(ctx context.Context, page string) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
+	return o.Fold(ctx, p)
+}
+
+// Fold decodes a snapshot the caller already took. It never follows or writes
+// back a page.
+func (o *Owner) Fold(ctx context.Context, p *colabstore.PageSnapshot) (*View, error) {
 	return o.fold(ctx, p, pageCopy{ctx, o, p})
 }
 

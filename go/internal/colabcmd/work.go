@@ -27,31 +27,118 @@ func manualState(meta object) any {
 	return "todo"
 }
 
+// pageRead is one page as a consistent read found it, or why it could not.
+type pageRead struct {
+	snapshot *colabstore.PageSnapshot
+	err      error
+}
+
+func readPage(ctx context.Context, r *colabstore.Reading, id string) pageRead {
+	snapshot, err := r.Snapshot(ctx, id)
+	return pageRead{snapshot, err}
+}
+
+func foldPage(ctx context.Context, o *page.Owner, read pageRead) (*page.View, error) {
+	if read.err != nil {
+		return nil, read.err
+	}
+	return o.Fold(ctx, read.snapshot)
+}
+
+// childReads bounds how often a page's sub-pages may change under one read.
+const childReads = 4
+
+var errChildrenMoved = errors.New("The page's sub-pages kept changing while it was read. Nothing was changed; run the command again.")
+
+// parentRead is a page and its direct sub-pages as the space was at one moment.
+type parentRead struct {
+	catalog  *colabstore.Catalog
+	id       string
+	view     *page.View
+	rows     map[string]colabstore.CatalogPage
+	children []any
+	reads    map[string]pageRead
+}
+
+// readParent takes a page and its sub-pages from one state of the space. Only a
+// decoded page names its sub-pages, so a sub-page it did not yet know of takes
+// one more read; a write to any page already known costs none.
+func readParent(ctx context.Context, o *page.Owner, selector string, list bool) (*parentRead, error) {
+	var want []string
+	for attempt := 1; ; attempt++ {
+		p := &parentRead{rows: map[string]colabstore.CatalogPage{}, reads: map[string]pageRead{}}
+		err := o.Store.Consistent(ctx, o.Key, func(r *colabstore.Reading) error {
+			var err error
+			if p.catalog, err = r.Catalog(ctx); err != nil {
+				return err
+			}
+			if p.id, err = resolvePage(p.catalog, selector); err != nil {
+				return err
+			}
+			p.reads[p.id] = readPage(ctx, r, p.id)
+			for _, child := range want {
+				p.reads[child] = readPage(ctx, r, child)
+			}
+			return ctx.Err()
+		})
+		if err != nil {
+			return nil, err
+		}
+		if p.view, err = foldPage(ctx, o, p.reads[p.id]); err != nil {
+			return nil, err
+		}
+		meta, _ := p.view.Content["meta"].(object)
+		if list && manualState(meta) == nil {
+			return nil, colabstore.ErrInvalid
+		}
+		for _, row := range p.catalog.Pages {
+			p.rows[row.ID] = row
+		}
+		p.children = []any{}
+		if work, _ := meta["work"].(object); work != nil {
+			if p.children, err = colabschema.WorkChildren(work); err != nil {
+				return nil, err
+			}
+		}
+		want = want[:0]
+		missing := false
+		for _, key := range p.children {
+			child := key.(string)
+			if _, known := p.rows[child]; !known {
+				continue
+			}
+			want = append(want, child)
+			if _, read := p.reads[child]; !read {
+				missing = true
+			}
+		}
+		if !missing {
+			return p, nil
+		}
+		if attempt == childReads {
+			return nil, errChildrenMoved
+		}
+		selector = p.id
+	}
+}
+
 // Read only direct children. Archived links stay in order but do not
 // contribute to progress. An unavailable state cannot count as done.
-func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colabstore.Catalog, id string, v *page.View, list bool) error {
+func (c *command) inspectPage(ctx context.Context, o *page.Owner, selector string, list bool) error {
+	p, err := readParent(ctx, o, selector, list)
+	if err != nil {
+		return err
+	}
+	catalog, id, v, rows, children := p.catalog, p.id, p.view, p.rows, p.children
 	meta, _ := v.Content["meta"].(object)
 	state := manualState(meta)
-	if list && state == nil {
-		return colabstore.ErrInvalid
-	}
 	epoch, head := v.ReadHead()
-	rows := map[string]colabstore.CatalogPage{}
-	for _, row := range catalog.Pages {
-		rows[row.ID] = row
-	}
+	// One read transaction gave both sides, so they differ only for a page the
+	// store cannot list: a frozen one.
 	if head.Revision != catalog.Revision || rows[id].Revision != v.Revision {
 		return colabstore.ErrConflict
 	}
 	work, _ := meta["work"].(object)
-	children := []any{}
-	if work != nil {
-		var err error
-		children, err = colabschema.WorkChildren(work)
-		if err != nil {
-			return err
-		}
-	}
 	subpages := []object{}
 	counts := map[string]int{"total": 0, "done": 0, "todo": 0, "inProgress": 0, "unknown": 0}
 	for _, key := range children {
@@ -62,7 +149,7 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 			item["workNumber"] = number
 		}
 		if known {
-			cv, err := o.Read(ctx, child)
+			cv, err := foldPage(ctx, o, p.reads[child])
 			if err == nil {
 				if cv.Revision != row.Revision {
 					return colabstore.ErrConflict
@@ -91,13 +178,6 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 		default:
 			counts["unknown"]++
 		}
-	}
-	token, err := o.Store.ListToken(ctx)
-	if err != nil {
-		return err
-	}
-	if token != catalog.Token {
-		return colabstore.ErrConflict
 	}
 	var out object
 	if list {

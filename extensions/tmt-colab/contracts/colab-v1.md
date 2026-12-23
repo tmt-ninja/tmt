@@ -4629,6 +4629,18 @@ it on the revision read after it; it prints `childPage` and `title`. If that att
 command says which page exists and the `subpage attach` command that finishes it. It never searches
 for a page to adopt, so running it again makes another page.
 
+#### Reads while the space changes
+
+`show`, `subpage ls`, `ls`, `storage`, `storage reclaim --dry-run` and `page reclaim PAGE
+--dry-run` print several parts of the space, so they take all of them from one read transaction
+of the store and decode after it ends. A write by another command or the serve meanwhile does
+not fail them, and the answer is the space as it was at one moment. `storage reclaim
+--dry-run` computes its estimate this way also while a serve runs. Only a decoded page names its
+sub-pages, so `show` and `subpage ls` take one more read when a sub-page was attached meanwhile.
+After four reads that each found another, the command ends with a message that nothing was
+changed and it can be run again. A page the store cannot list, such as a frozen one, is still
+refused.
+
 #### Browser work actions (#4051)
 
 The owner browser changes work through the sync socket's `work` frame (`operationId, action, body`),
