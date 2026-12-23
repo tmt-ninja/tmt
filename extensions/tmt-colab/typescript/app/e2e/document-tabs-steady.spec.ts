@@ -291,6 +291,7 @@ for (const [width, wait] of [
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'comments'));
     await mount(page, at(8), { wait });
+    await shown(page, 1);
     const view = page.locator('#tabs-fixture');
     const panel = view.locator('.tmt-side-panel:not([hidden])');
     const opener = view.locator('.tmt-side-rail [data-id="comments"] button');
