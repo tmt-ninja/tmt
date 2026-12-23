@@ -4372,15 +4372,15 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
   await expect(tidy).toHaveCount(0);
 });
 
-test('a long unbroken to-do wraps in the To-dos tab and leaves the others whole (#8682)', async ({
-  page,
-}) => {
-  const texts = [
-    'Short to-do',
-    'Check that this sentence wraps inside the panel. '.repeat(5).trim(),
-    `https://example.com/${'a'.repeat(160)}`,
-  ];
-  for (const width of [1440, 390]) {
+for (const width of [1440, 390])
+  test(`a long unbroken to-do wraps in the To-dos tab and leaves the others whole at ${width} (#8682)`, async ({
+    page,
+  }) => {
+    const texts = [
+      'Short to-do',
+      'Check that this sentence wraps inside the panel. '.repeat(5).trim(),
+      `https://example.com/${'a'.repeat(160)}`,
+    ];
     await page.setViewportSize({ width, height: 844 });
     await page.goto(fixturePage);
     await run(page, 'mount', { structuredOutline: true, creator: true, todoTexts: texts });
@@ -4408,8 +4408,7 @@ test('a long unbroken to-do wraps in the To-dos tab and leaves the others whole 
       return most;
     });
     expect(sideways, `${width}: sideways scroll`).toBeLessThanOrEqual(0);
-  }
-});
+  });
 
 test('the To-dos tab of a page without to-dos shows its empty state and still sends (#7157)', async ({
   page,
