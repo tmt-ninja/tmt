@@ -117,6 +117,7 @@ var migrationNames = [...]string{
 	"keep the latest failed start of a scheduled job",
 	"let the user lift the daily limits and the approval of check jobs",
 	"record when a scheduled job was last changed",
+	"remember a start whose identity text was not delivered",
 }
 
 const SchemaVersion = len(migrationNames)

@@ -311,6 +311,12 @@ func promptBudget(driver core.DriverName) (measure func(string) int, limit, marg
 	}
 }
 
+// PromptContextFits reports whether the provider keeps a prompt's context whole.
+func PromptContextFits(driver core.DriverName, text string) bool {
+	measure, limit, margin := promptBudget(driver)
+	return measure != nil && measure(text) <= limit+margin
+}
+
 func digestPromptTokens(text string) int {
 	var ascii, other int
 	for _, c := range text {

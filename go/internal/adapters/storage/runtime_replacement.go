@@ -36,7 +36,7 @@ func (r bindingRows) RecoverRuntime(identity core.Identity, expected core.Bindin
 	changed, err := affectedOne(r.exec(`UPDATE bindings
 		SET runtime_state='running', last_transition='started', runtime_pid=?, runtime_start_identity=?,
 			observed_provider_session_id=NULL, launch_owner_pid=NULL, launch_owner_start_identity=NULL,
-			runtime_start_refusal=NULL, plain_program=NULL
+			runtime_start_refusal=NULL, plain_program=NULL, start_text_owed=NULL
 		WHERE id=?`, replacement.PID, replacement.StartIdentity, expected.ID))
 	if err != nil || !changed {
 		return nil, err
