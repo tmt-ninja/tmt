@@ -513,7 +513,8 @@ Colab uses `BrowserSideRail` with a rounded, inset `BrowserSidePanel` for Chat, 
 Resources. The rail groups the tools above a short separator and More. The panel pushes the
 page from 1280 px and overlays it at 761–1279 px. At 760 px and below, a labelled bottom bar
 sits below the rounded sheet. Escape inside closes the panel. `Show in the page` scrolls and
-leaves it open.
+leaves it open. The panel slides from its edge and the page column moves with it in one movement;
+the line at the top of the window stays there ([Motion](browser-ui/README.md#motion)).
 
 ### BrowserNotifications
 

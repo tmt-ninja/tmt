@@ -1142,6 +1142,15 @@ classes over the `tmt-foundation-*` keyframes, with the animated content as the 
 child so Radix Presence can play the exit. A leaving layer (`data-state="closed"`) takes no pointer input, and the UI layer's `admitLayerDismiss` hands its Escape to the open hosted layer under it (the registry in `useLayerController`), so a second Escape inside the exit reaches the dialog at once; a modal Radix layer keeps Radix's body pointer lock until its exit has played. Hover and press on actions and tabs, the menu row tint
 and the rail slide use the same tokens. `design/gui-style.md` owns the rule.
 
+`BrowserSidePanel` slides from its edge on base: from behind the rail on a wide window, from below
+on a phone (`src/side-rail/side-motion.ts`). Where the panel pushes the page, the host's `onPush`
+measures the page, calls `apply` once to change the width and returns how far each part of the page
+has to go; the leaf moves those parts with the panel by `translate` alone, so no text wraps again
+while they move. While it runs, the scope carries `data-side-panel-moving`. A second turn starts from
+where the panel is and takes only the time of the way back. A leaving panel is `hidden` and inert at
+once and keeps its content (`data-leaving`) until it is out of sight. One panel in place of another,
+and a panel open on mount, do not move.
+
 ## Shared pieces
 
 Each piece has static classes in `browserUiClasses`, a gallery section and, where it carries

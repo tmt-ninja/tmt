@@ -3660,9 +3660,19 @@ svg.tmt-ui-tree-chevron {
   width: var(--tmt-ui-side-panel-width);
   border-radius: var(--tmt-ui-radius-menu);
   overflow: clip;
+  
+  --tmt-side-panel-away-x: calc(100% + var(--tmt-side-panel-end, 0px));
+  --tmt-side-panel-away-y: 0px;
 }
-.tmt-side-panel[hidden] {
+.tmt-side-panel[hidden]:not([data-leaving]) {
   display: none;
+}
+.tmt-side-panel[data-leaving] {
+  pointer-events: none;
+}
+
+[data-side-panel-moving] .tmt-side-rail {
+  z-index: 51;
 }
 .tmt-side-panel-grip {
   display: none;
@@ -3840,6 +3850,8 @@ svg.tmt-ui-tree-chevron {
     padding-bottom: var(--tmt-ui-side-rail-bottom);
   }
   .tmt-side-panel {
+    --tmt-side-panel-away-x: 0px;
+    --tmt-side-panel-away-y: calc(100% + var(--tmt-side-panel-phone-bottom, 0px));
     z-index: 41;
     inset: auto 10px var(--tmt-side-panel-phone-bottom, 0px);
     width: auto;
@@ -3976,6 +3988,8 @@ svg.tmt-ui-tree-chevron {
     padding-bottom: var(--tmt-ui-side-rail-bottom);
   }
   [data-tmt-ds-scope] .tmt-side-panel {
+    --tmt-side-panel-away-x: 0px;
+    --tmt-side-panel-away-y: calc(100% + var(--tmt-side-panel-phone-bottom, 0px));
     z-index: 41;
     inset: auto 10px var(--tmt-side-panel-phone-bottom, 0px);
     width: auto;
