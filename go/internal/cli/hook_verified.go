@@ -85,7 +85,8 @@ func (app *application) learnHookSession(ctx context.Context, root home.Root, pr
 		return hint, scoped
 	}
 	// A start on another host than tmux has its own single-use caller and marker
-	// proof. If that failed, a later turn still records the session (#8844).
+	// proof. If that failed, a later turn still records the session (#8844), but
+	// it only fills in what is missing: see below.
 	offTmux := app.hookOffTmux(ctx, root)
 	if offTmux && start {
 		return hint, scoped
@@ -147,6 +148,11 @@ func (app *application) learnHookSession(ctx context.Context, root home.Root, pr
 		return hint, scoped
 	}
 	state := b.Session
+	if offTmux && (state.ProviderSessionID != nil || snap.Selected != nil && snap.Selected.ProviderSession == session) {
+		// Recorded or remembered already. The event's own handler decides
+		// whether another session or a runtime may take its place.
+		return hint, scoped
+	}
 	owner := state.LaunchOwner
 	exact := state.ProviderSessionID != nil && *state.ProviderSessionID == session && state.RuntimeState == "running" && snap.Selected != nil && snap.Selected.Driver == driver && snap.Selected.ProviderSession == session
 	aligned := !scoped && owner == nil || scoped && owner != nil && hint.BindingID == b.ID && hint.IdentityID == b.IdentityID && hint.Owner == *owner
