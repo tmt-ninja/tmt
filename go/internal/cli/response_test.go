@@ -255,7 +255,7 @@ func TestReplyAndResultPostOpenStorageFailureMatchesNative(t *testing.T) {
 			err                 error
 		}{
 			{"write denied", "STORAGE_NOT_WRITABLE",
-				"TMT cannot write its data directory " + root + ". An agent sandbox may be blocking it: allow that directory or use the provider's escalation for the next authorized command. " + command.effect,
+				"TMT cannot write its data directory " + root + ". An agent sandbox may be blocking it: use the provider's escalation for the next authorized command. " + command.effect,
 				fmt.Errorf("private transaction: %w", os.ErrPermission)},
 			{"generic", "RESPONSE_ERROR", "Could not complete the response operation.", errors.New("private failure")},
 			{"typed refusal", rejected.Code, rejected.Message, errors.Join(rejected, os.ErrPermission)},

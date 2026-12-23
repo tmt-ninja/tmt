@@ -174,7 +174,7 @@ func TestDirectTalkReportsNativeTmuxFailures(t *testing.T) {
 		missingTarget = "Pane target '%7' was not found."
 		missingPane   = "Pane '%7' was not found."
 		generic       = "Could not verify the recipient's tmux endpoint."
-		permission    = "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred."
+		permission    = "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation. No pane input occurred."
 	)
 	list := func(serverID string, replace ...string) ports.Bounded {
 		row := strings.Join([]string{socket, "101", serverID, "100", pane, "102", "", "$0", "crew", "@0", "0", "0", "pane", "sh", "/tmp"}, "\t") + "\n"
