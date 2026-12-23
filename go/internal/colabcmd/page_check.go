@@ -44,7 +44,7 @@ func (c *command) pageCheck(ctx context.Context, args []string) error {
 		return fmt.Errorf("%w: Page source is over the page size cap.", colabstore.ErrCapacity)
 	}
 	if id != "" && len(report.References) > 0 {
-		err = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		err = serve.ReadAtOneMoment(ctx, c.root, c.exe, func(o *page.Owner) error {
 			v, err := o.Read(ctx, id)
 			if err != nil {
 				return err

@@ -111,7 +111,7 @@ func (c *command) open(ctx context.Context, args []string) error {
 	}
 	path := "/colab/"
 	facts := object{"pageId": nil, "opened": false, "link": nil, "paired": nil}
-	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+	err := serve.ReadAtOneMoment(ctx, c.root, c.exe, func(o *page.Owner) error {
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err

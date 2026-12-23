@@ -62,6 +62,11 @@ func ListTemplates(ctx context.Context, root, exe string) (TemplateListing, erro
 	return templateCatalog(ctx, root, exe, defaultTemplate(root), true)
 }
 
+// ListTemplatesIn is ListTemplates for a caller that already reads the space.
+func ListTemplatesIn(ctx context.Context, root string, o *page.Owner) (TemplateListing, error) {
+	return readTemplateCatalog(ctx, defaultTemplate(root), true, func(read func(*page.Owner) error) error { return read(o) })
+}
+
 var (
 	errTemplateUnknown   = errors.New("COLAB_TEMPLATE_UNKNOWN")
 	errTemplateAmbiguous = errors.New("COLAB_TEMPLATE_AMBIGUOUS")
@@ -91,7 +96,7 @@ type templateReader func(func(*page.Owner) error) error
 
 func templateCatalog(ctx context.Context, root, exe, selector string, fallback bool) (TemplateListing, error) {
 	return readTemplateCatalog(ctx, selector, fallback, func(f func(*page.Owner) error) error {
-		return ReadLocal(ctx, root, exe, f)
+		return ReadAtOneMoment(ctx, root, exe, f)
 	})
 }
 

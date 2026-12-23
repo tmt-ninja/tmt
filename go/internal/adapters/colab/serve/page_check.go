@@ -79,7 +79,12 @@ func CheckPages(ctx context.Context, root, exe string) (_ *PageCheck, err error)
 	if err != nil {
 		return nil, err
 	}
-	return inspectPages(ctx, &page.Owner{Key: key, Store: db, Decoder: dec}, nil, nil)
+	var report *PageCheck
+	err = db.AtOneMoment(ctx, func() (err error) {
+		report, err = inspectPages(ctx, &page.Owner{Key: key, Store: db, Decoder: dec}, nil, nil)
+		return err
+	})
+	return report, err
 }
 
 func pageKind(v *page.View) string {

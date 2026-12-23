@@ -1,6 +1,7 @@
 package colabcmd
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -23,6 +24,21 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
+// report prints what read finds in one state of the space. The output waits
+// until the read is over, so that a slow reader of it delays no writer.
+func (c *command) report(ctx context.Context, read func(*page.Owner) error) error {
+	out := c.out
+	var printed bytes.Buffer
+	c.out = &printed
+	err := serve.ReadAtOneMoment(ctx, c.root, c.exe, read)
+	c.out = out
+	if err != nil {
+		return err
+	}
+	_, err = printed.WriteTo(out)
+	return err
+}
+
 func newID() string {
 	var b [16]byte
 	rand.Read(b[:])
@@ -40,7 +56,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 		if !c.json || len(args) != 2 {
 			return errInputInvalid
 		}
-		return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		return c.report(ctx, func(o *page.Owner) error {
 			out, err := o.Store.DeletedPages(ctx, o.Key)
 			if err != nil {
 				return err
@@ -201,7 +217,12 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if subpages || dashboard {
 		args = args[1:]
 	}
-	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+	var door serve.Door
+	if c.json && (subpages || args[0] == "show") {
+		// Asking Remote can take seconds, so not during the read.
+		door = serve.CreationDoor(c.core, c.stop.Load)
+	}
+	return c.report(ctx, func(o *page.Owner) error {
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err
@@ -226,7 +247,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 			return c.print(object{"spaceId": catalog.Space, "pageId": id, "pageType": "shell", "title": meta["title"], "shell": meta["shell"], "epoch": epoch, "membershipHead": head, "revision": v.Revision})
 		}
 		if subpages || args[0] == "show" {
-			return c.inspectPage(ctx, o, catalog, id, v, subpages)
+			return c.inspectPage(ctx, o, catalog, id, v, door, subpages)
 		}
 		source, _ := v.Content["html"].(string)
 		if meta, _ := v.Content["meta"].(object); selection.legacy && (meta["pageType"] != "blocks" || meta["convertedAt"] == nil) {
@@ -681,7 +702,7 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 	}
 	days := expiryDays(settings)
 	cutoff := time.Now().UnixMilli() + 7*dayMS
-	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+	return c.report(ctx, func(o *page.Owner) error {
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err

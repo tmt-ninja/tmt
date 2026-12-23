@@ -90,7 +90,7 @@ func (c *command) designSystems(ctx context.Context, name string) (space *string
 	built.id, built.builtin = built.System, raw
 	built.Releases = []designRelease{{Version: built.Version, Bundle: built.Hash}}
 	systems = []designSystem{built.designSystem}
-	err = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+	err = serve.ReadAtOneMoment(ctx, c.root, c.exe, func(o *page.Owner) error {
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err

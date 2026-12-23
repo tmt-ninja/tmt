@@ -25,7 +25,7 @@ func (c *command) project(ctx context.Context, args []string) error {
 	}
 	var catalog *colabstore.Catalog
 	var settings map[string]colabstore.ProjectSettings
-	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+	err := serve.ReadAtOneMoment(ctx, c.root, c.exe, func(o *page.Owner) error {
 		var err error
 		catalog, err = o.Store.Catalog(ctx, o.Key)
 		if err == nil && list {

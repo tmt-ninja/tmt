@@ -32,6 +32,9 @@ func openColabSQLite(path string, writable bool) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !writable {
+		return sqliteopen.OpenStill(dsn)
+	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err

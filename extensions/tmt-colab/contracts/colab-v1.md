@@ -7026,6 +7026,17 @@ fall back to an offline writer after an IPC send. The owner runner alone signs,
 mutates and records replay outcomes. Read commands MUST NOT initialize missing
 state, change journal mode or migrate schemas.
 
+**A read command reports one state of `space.db`** (#8753): the one at the moment its read began, whatever others
+write meanwhile. That covers `show`, the lists, `page read`, `threads`, `export`, `storage` and every `--dry-run`. A
+change beside it is therefore never an error of a read, and what a read does refuse is so in that one state.
+
+- With a serve nobody waits. Without one, a command that writes waits until the read is over, and is refused after
+  five seconds. The read ends before its output is printed, so a slow reader of the output holds up nobody.
+- A read that cannot begin within those five seconds changes nothing and says that it is safe to run again.
+- What does not come from `space.db` is as it is when asked: links and pairing from Remote, presence from Core, and
+  from the serve the sizes and bytes of attachments.
+- A write command is still refused when the state it was prepared from has changed.
+
 Command names precede operands, following the shared CLI style audit (the lead's
 #1307 decision replaces the positional-first #1111 sketch):
 

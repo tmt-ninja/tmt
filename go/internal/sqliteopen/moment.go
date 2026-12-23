@@ -28,15 +28,19 @@ func Hold(ctx context.Context, path string) (_ *Moment, err error) {
 	if m.conn, err = m.db.Conn(ctx); err != nil {
 		return nil, errors.Join(err, m.Close())
 	}
-	// A transaction takes its moment with the first read.
-	var tables int
-	if _, err = m.conn.ExecContext(ctx, "BEGIN"); err == nil {
-		err = m.conn.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&tables)
-	}
-	if err != nil {
+	if err = begin(ctx, m.conn); err != nil {
 		return nil, errors.Join(err, m.Close())
 	}
 	return m, nil
+}
+
+// begin starts a transaction, which takes its moment with the first read.
+func begin(ctx context.Context, conn *sql.Conn) error {
+	if _, err := conn.ExecContext(ctx, "BEGIN"); err != nil {
+		return err
+	}
+	var tables int
+	return conn.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&tables)
 }
 
 // Copy writes the database of that moment into the empty file at path.

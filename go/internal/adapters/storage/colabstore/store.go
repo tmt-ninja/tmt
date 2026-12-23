@@ -9,7 +9,10 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
+	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const databaseName = "space.db"
@@ -43,6 +46,21 @@ func Open(ctx context.Context, root string, warn func(error)) (*Store, error) {
 // Read opens an existing store without creating files or upgrading its schema.
 func Read(ctx context.Context, root string) (*Store, error) {
 	return openExisting(ctx, root, false)
+}
+
+// AtOneMoment runs read while everything it asks this store, opened with Read,
+// is as it was when this call began, whatever others write meanwhile.
+func (s *Store) AtOneMoment(ctx context.Context, read func() error) error {
+	return sqliteopen.During(ctx, s.db, read)
+}
+
+// ErrBusy reports a read that found no moment within the wait of busyMillis.
+var ErrBusy = errors.New("Others kept changing this Colab space, so it could not be read. Nothing was changed. It is safe to run the command again.")
+
+// Busy reports whether SQLite gave up waiting for another connection.
+func Busy(err error) bool {
+	var failure *sqlite.Error
+	return errors.As(err, &failure) && failure.Code()&0xff == sqlite3.SQLITE_BUSY
 }
 
 func openExisting(ctx context.Context, root string, writable bool) (*Store, error) {

@@ -10,6 +10,10 @@ import (
 	"modernc.org/sqlite"
 )
 
+type backuper interface {
+	NewBackup(string) (*sqlite.Backup, error)
+}
+
 // OnlineBackup copies conn's database into the new file at path through
 // SQLite's online backup API. The caller reserves path and can optionally
 // finalize the copy before closing it.
@@ -20,13 +24,11 @@ func OnlineBackup(ctx context.Context, conn *sql.Conn, path string, finish func(
 		return err
 	}
 	return conn.Raw(func(driverConn any) error {
-		backuper, ok := driverConn.(interface {
-			NewBackup(string) (*sqlite.Backup, error)
-		})
+		source, ok := driverConn.(backuper)
 		if !ok {
 			return errors.New("SQLite driver has no online backup API")
 		}
-		backup, err := backuper.NewBackup(dst)
+		backup, err := source.NewBackup(dst)
 		if err != nil {
 			return err
 		}

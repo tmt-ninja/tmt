@@ -22,6 +22,20 @@ func ReadLocal(ctx context.Context, root, exe string, read func(*page.Owner) err
 	return readLocal(ctx, root, exe, "", read)
 }
 
+// ReadAtOneMoment is ReadLocal for a command that only reports what it reads:
+// all of it is one state of the space, whatever others write meanwhile (#8753).
+// read must not wait for a person, because without a serve the writers wait for
+// it. What a write is prepared from needs no such state: the writer checks it.
+func ReadAtOneMoment(ctx context.Context, root, exe string, read func(*page.Owner) error) error {
+	err := ReadLocal(ctx, root, exe, func(o *page.Owner) error {
+		return o.Store.AtOneMoment(ctx, func() error { return read(o) })
+	})
+	if colabstore.Busy(err) {
+		return colabstore.ErrBusy
+	}
+	return err
+}
+
 // readLocal names the page that the caller is about to write, if any.
 func readLocal(ctx context.Context, root, exe, about string, read func(*page.Owner) error) error {
 	key, err := colabstore.ReadKeyring(root)

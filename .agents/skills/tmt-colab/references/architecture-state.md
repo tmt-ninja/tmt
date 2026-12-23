@@ -572,6 +572,9 @@ group and socket after stop.
   database would take `colabstore`'s place and file storage the place of Remote's attachment files. Several
   serves on one database would need a lease with a number that grows with each owner, checked by the store
   inside every write transaction, so that a serve that lost the lease cannot write (#8232).
+- **A command that only reports what it reads** goes through `serve.ReadAtOneMoment` (`command.report` when it
+  prints). Every store call in it sees one moment, so it needs no check for a change in between, and must not wait for
+  a person or for Remote. `ReadLocal` is for what prepares a write, which its writer checks (#8753).
 - **The page store is off until the owner moves all block pages.** Under the serve lock, `serve/page_move.go` backs up the space and publishes one settings marker after verification in either direction. Its rules are in `colabschema` (`delta.go`, `page_change.go`,
   `page_trash.go`), its owner in `pageowner`, its tables and key in `pagestore`; the
   [contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#the-page-store-8101) has the behavior.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -185,42 +186,47 @@ func (c *command) builtInSource(name string) (string, error) {
 }
 
 func (c *command) showTemplate(ctx context.Context, selector string) error {
-	list, err := serve.ListTemplates(ctx, c.root, c.exe)
-	if err != nil {
-		return err
-	}
-	row, err := list.Lookup(selector)
-	if err != nil {
-		return err
-	}
+	var list serve.TemplateListing
+	var row serve.TemplateRow
 	var source, short string
 	var updated *int64
-	if row.ID == "" {
+	err := serve.ReadAtOneMoment(ctx, c.root, c.exe, func(o *page.Owner) (err error) {
+		if list, err = serve.ListTemplatesIn(ctx, c.root, o); err != nil {
+			return err
+		}
+		if row, err = list.Lookup(selector); err != nil || row.ID == "" {
+			return err
+		}
+		catalog, err := o.Store.Catalog(ctx, o.Key)
+		if err != nil {
+			return err
+		}
+		short = catalog.ShortID(row.ID)
+		for _, p := range catalog.Pages {
+			if p.ID == row.ID {
+				updated = p.Updated
+				break
+			}
+		}
+		v, err := o.Read(ctx, row.ID)
+		if err != nil {
+			return err
+		}
+		mark, err := v.Template()
+		if err != nil || mark.Name != row.Name {
+			return errors.New("COLAB_TEMPLATE_UNKNOWN")
+		}
+		source = mark.Source
+		return nil
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		// Without a space there are only the built-in templates.
+		if list, err = serve.ListTemplates(ctx, c.root, c.exe); err == nil {
+			row, err = list.Lookup(selector)
+		}
+	}
+	if err == nil && row.ID == "" {
 		source, err = c.builtInSource(row.Name)
-	} else {
-		err = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-			catalog, e := o.Store.Catalog(ctx, o.Key)
-			if e != nil {
-				return e
-			}
-			short = catalog.ShortID(row.ID)
-			for _, p := range catalog.Pages {
-				if p.ID == row.ID {
-					updated = p.Updated
-					break
-				}
-			}
-			v, e := o.Read(ctx, row.ID)
-			if e != nil {
-				return e
-			}
-			mark, e := v.Template()
-			if e != nil || mark.Name != row.Name {
-				return errors.New("COLAB_TEMPLATE_UNKNOWN")
-			}
-			source = mark.Source
-			return nil
-		})
 	}
 	if err != nil {
 		return err

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
 	"modernc.org/sqlite"
 )
 
@@ -405,5 +406,36 @@ func TestMidMigrationFailureRetainsSnapshotAndOlderCopies(t *testing.T) {
 		if err := db.QueryRowContext(t.Context(), "SELECT count(*) FROM sqlite_schema WHERE name='project_pins'").Scan(&count); err != nil || count != 0 {
 			t.Fatalf("partial migration in %s: %v", file, err)
 		}
+	}
+}
+
+// Only a wait that SQLite gave up is a busy space. A conflict in what was read
+// stays one.
+func TestBusyIsNoConflict(t *testing.T) {
+	path := filepath.Join(t.TempDir(), databaseName)
+	writer, err := sql.Open("sqlite", "file:"+path+"?_txlock=exclusive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Exec("CREATE TABLE proof(value INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sqliteopen.OpenStill("file:" + path + "?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Store{db: db}
+	defer s.Close()
+	if err := s.AtOneMoment(t.Context(), func() error { return ErrConflict }); err != ErrConflict || Busy(err) {
+		t.Fatal(err)
+	}
+	tx, err := writer.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := s.AtOneMoment(t.Context(), func() error { t.Error("read a locked space"); return nil }); !Busy(err) {
+		t.Fatal(err)
 	}
 }

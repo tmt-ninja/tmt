@@ -29,7 +29,7 @@ func manualState(meta object) any {
 
 // Read only direct children. Archived links stay in order but do not
 // contribute to progress. An unavailable state cannot count as done.
-func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colabstore.Catalog, id string, v *page.View, list bool) error {
+func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colabstore.Catalog, id string, v *page.View, door serve.Door, list bool) error {
 	meta, _ := v.Content["meta"].(object)
 	state := manualState(meta)
 	if list && state == nil {
@@ -92,13 +92,6 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 			counts["unknown"]++
 		}
 	}
-	token, err := o.Store.ListToken(ctx)
-	if err != nil {
-		return err
-	}
-	if token != catalog.Token {
-		return colabstore.ErrConflict
-	}
 	var out object
 	if list {
 		stage := "in-progress"
@@ -160,7 +153,6 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 	}
 	path := "/colab/p/" + catalog.ShortID(id)
 	out["path"], out["link"], out["shortLink"], out["paired"], out["next"] = path, nil, nil, nil, []string{}
-	door := serve.CreationDoor(c.core, c.stop.Load)
 	if door.Origin != "" {
 		out["link"], out["shortLink"] = door.Origin+path, door.Origin+path
 		if door.Devices != nil {

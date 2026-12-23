@@ -40,7 +40,7 @@ func (c *command) export(ctx context.Context, selector string, args []string) er
 	}
 	var id string
 	var view *page.View
-	err = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+	err = serve.ReadAtOneMoment(ctx, c.root, c.exe, func(o *page.Owner) error {
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err

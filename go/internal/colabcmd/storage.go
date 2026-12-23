@@ -119,21 +119,29 @@ func measuredSize(n *int64) string {
 }
 
 func (c *command) cleanSpace(ctx context.Context, dry bool) error {
-	var ids []string
-	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-		catalog, err := o.Store.Catalog(ctx, o.Key)
+	var rows []serve.CleanupPage
+	var err error
+	if dry {
+		if rows, err = serve.PreviewSpace(ctx, c.root, c.exe); rows == nil {
+			return err
+		}
+	} else {
+		var ids []string
+		err = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+			catalog, err := o.Store.Catalog(ctx, o.Key)
+			if err != nil {
+				return err
+			}
+			for _, p := range catalog.Pages {
+				ids = append(ids, p.ID)
+			}
+			return nil
+		})
 		if err != nil {
 			return err
 		}
-		for _, p := range catalog.Pages {
-			ids = append(ids, p.ID)
-		}
-		return nil
-	})
-	if err != nil {
-		return err
+		rows, err = serve.Cleanup(ctx, c.root, c.exe, ids)
 	}
-	rows, err := serve.Cleanup(ctx, c.root, c.exe, ids, dry)
 	report, err := spaceSummary(rows, dry, err)
 	if err != nil {
 		return err
@@ -200,7 +208,7 @@ func (c *command) cleanPage(ctx context.Context, selector string) error {
 	if err != nil {
 		return err
 	}
-	rows, err := serve.Cleanup(ctx, c.root, c.exe, []string{id}, false)
+	rows, err := serve.Cleanup(ctx, c.root, c.exe, []string{id})
 	if err != nil {
 		return err
 	}
