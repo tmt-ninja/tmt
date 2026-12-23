@@ -2,12 +2,12 @@
   "schemaVersion": 1,
   "product": "driver-herdr",
   "channel": "alpha",
-  "version": "0.1.0-alpha.54",
-  "tag": "tmt-driver-herdr-v0.1.0-alpha.54",
-  "sequence": 27,
+  "version": "0.1.0-alpha.55",
+  "tag": "tmt-driver-herdr-v0.1.0-alpha.55",
+  "sequence": 28,
   "record": {
-    "url": "https://github.com/tmt-ninja/tmt/releases/download/tmt-driver-herdr-v0.1.0-alpha.54/tmt-release-record.json",
+    "url": "https://github.com/tmt-ninja/tmt/releases/download/tmt-driver-herdr-v0.1.0-alpha.55/tmt-release-record.json",
     "size": 1397,
-    "sha256": "ce23623410e9dfdbf8f9ebf1f466d05e9cd853d5cc0ba3c33aa31bc5f8aa7e0e"
+    "sha256": "9d682d29d224722b3d289ebf39f3d48a3a76677ff692a48b20f160f320738bc1"
   }
 }
