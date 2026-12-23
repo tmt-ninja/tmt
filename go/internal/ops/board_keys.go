@@ -133,6 +133,7 @@ func (a *boardApp) frameKey(key tui.KeyEvent) bool {
 		}
 		return true
 	}
+	a.notice = nil
 	if menu := a.terminal.menu; menu != nil {
 		rows := a.menuEntries(*menu)
 		step := func(by int) {

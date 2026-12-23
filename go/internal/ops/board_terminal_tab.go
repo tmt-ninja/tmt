@@ -196,8 +196,8 @@ type terminalTab struct {
 	// repaint: the last answer needs a frame although Core gave the same one
 	// before; the stream opens with the frame.
 	repaint bool
-	// acting: Core is starting or continuing the framed program.
-	acting bool
+	// acting is the member whose program Core is starting or continuing.
+	acting string
 	held   *heldInput
 	// gather collects input instead of sending it.
 	gather *[]byte

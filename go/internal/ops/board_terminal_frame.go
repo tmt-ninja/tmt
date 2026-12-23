@@ -196,7 +196,10 @@ func (a *boardApp) jumpToTerminal(row *Object) bool {
 }
 
 // openMemberFrame fills the board with identity's terminal.
-func (a *boardApp) openMemberFrame(identity string) { a.terminal.openFrame(identity) }
+func (a *boardApp) openMemberFrame(identity string) {
+	a.notice = nil
+	a.terminal.openFrame(identity)
+}
 
 func (a *boardApp) closeMemberFrame() {
 	kept := a.terminal.held != nil
@@ -419,15 +422,17 @@ func (a *boardApp) frameAct(hit frameHit) bool {
 // shows its progress and why Core refused it, so a dismissed one returns.
 func (a *boardApp) frameCall(progress, operation string, input any, within time.Duration) {
 	t := &a.terminal
-	if t.acting {
+	identity, _ := t.framedIdentity()
+	if t.acting == identity {
 		return
 	}
-	identity, _ := t.framedIdentity()
-	t.acting, t.dismissed = true, nil
+	t.acting, t.dismissed = identity, nil
 	a.submit(progress, func(core *Core) func(*boardApp) {
 		_, err := core.APIWithin(operation, input, within)
 		return func(a *boardApp) {
-			a.terminal.acting, a.notice = false, nil
+			if a.notice = nil; a.terminal.acting == identity {
+				a.terminal.acting = ""
+			}
 			if err != nil {
 				a.notice = &boardNotice{text: a.noticeNames(singleLine(err.Message)), failed: true}
 			}
@@ -506,6 +511,10 @@ func (a *boardApp) renderMemberFrame(buffer *tui.Buffer) {
 	}
 	if view != nil && view.condition.ended() {
 		frameSay(buffer, tui.NewRect(screenArea.X, screenArea.Bottom()-1, screenArea.Width, 1), streamOver(view.condition)+" ⏎ tries again.", look)
+	}
+	if !hasNotice && a.notice != nil && a.notice.text != "" {
+		// What a header or menu choice does, until the next key.
+		notice, hasNotice = a.notice.text, true
 	}
 	if hasNotice {
 		row := tui.NewRect(screenArea.X, screenArea.Bottom()-1, screenArea.Width, 1)

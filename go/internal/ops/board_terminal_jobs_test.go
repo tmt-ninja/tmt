@@ -75,7 +75,8 @@ esac`)
 	for _, code := range []tui.KeyCode{tui.CharKey('h'), tui.CharKey('i'), {Kind: tui.KeyEnter}} {
 		b.Input(tui.KeyInputEvent(code, tui.KeyModNone))
 	}
-	for _, ch := range []byte("hi\r") {
+	// x was typed before the first screen: it comes first, once.
+	for _, ch := range []byte("xhi\r") {
 		if m := next(); m.Tag != ptyprotocol.ClientInput || string(m.Data) != string(ch) {
 			t.Fatalf("unexpected input %+v", m)
 		}
