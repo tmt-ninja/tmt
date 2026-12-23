@@ -2,9 +2,12 @@ package workspace
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestWorkspacePublicationPreservesProtectedGenerationAcrossRepeatedShrink(t *testing.T) {
@@ -144,5 +147,42 @@ func TestWorkspaceRestoreAcceptanceRespectsConcurrentGenerationChoice(t *testing
 	current, err = ReadCatalogue(root, socket)
 	if err != nil || current.Protected == nil || *current.Protected != old.Entries[1].ID {
 		t.Fatalf("accepted restore did not change protected generation: %+v, %v", current, err)
+	}
+}
+
+// The members that a restore started capture the workspace themselves, so the
+// lock is often held when the restore records its choice.
+func TestWorkspaceRestoreAcceptanceWaitsForACaptureInFlight(t *testing.T) {
+	root, socket, _ := namedFixture(t)
+	snapshot, err := DecodeSnapshot(snapshotFixture(t, socket, 1, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if published, err := PublishRecorded(root, snapshot); err != nil || !published {
+		t.Fatalf("publication = %t, %v", published, err)
+	}
+	catalogue, err := ReadCatalogue(root, socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture, err := openPublicationStore(root, socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Millisecond)
+	defer cancel()
+	if _, err := waitPublicationKey(ctx, root, digestHex([]byte(socket))); !errors.Is(err, ErrSnapshotBusy) {
+		t.Fatalf("a lock that stays held = %v", err)
+	}
+	released := make(chan struct{})
+	go func() {
+		defer close(released)
+		time.Sleep(60 * time.Millisecond)
+		capture.close()
+	}()
+	accepted, err := AcceptRestoredGeneration(root, socket, catalogue.Entries[0].ID, catalogue.Protected)
+	<-released
+	if err != nil || !accepted {
+		t.Fatalf("the choice of a restore was not recorded: %t, %v", accepted, err)
 	}
 }
