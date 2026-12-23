@@ -364,6 +364,11 @@ Foreground admission consumes a matching early event and remembers its session
 in the same transaction. A matching intervening End stays ended. A concurrent
 binding or preference change wins over a stale observation.
 An admitted start commits the session before optional context work.
+A start that was lost is repaired on every host: any later turn, from the same
+verified main provider, records the missing session. Until then the human listing
+says that the session is not recorded yet and that neither a restore nor
+`tmt resume` can continue it. The caller proof of a built-in member ends at its
+supervisor; the launcher above it exits after the start and is not read.
 
 For a recognized Codex npm launcher, the driver may select its unique immediate
 native child within the existing foreground observation budget. The native and

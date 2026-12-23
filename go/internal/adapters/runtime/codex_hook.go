@@ -281,7 +281,7 @@ func (o Observer) ObserveCodexDigestHost(ctx context.Context, caller int) (Codex
 	if err != nil {
 		return CodexDigestHostEvidence{}, err
 	}
-	chain, err := table.chain(caller, true)
+	chain, err := table.chain(caller, true, 0)
 	if err != nil {
 		return CodexDigestHostEvidence{}, err
 	}

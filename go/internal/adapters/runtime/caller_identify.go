@@ -61,7 +61,7 @@ func (o Observer) IdentifyCaller(ctx context.Context, caller int, markers Caller
 	if err != nil {
 		return RecognizedCaller{}, false, ancestryFailure(ctx, err)
 	}
-	chain, err := table.chain(caller, true)
+	chain, err := table.chain(caller, true, 0)
 	if err != nil {
 		return RecognizedCaller{}, false, ancestryFailure(ctx, err)
 	}
