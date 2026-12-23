@@ -2210,8 +2210,9 @@ browser. They hold no key of the page: the serve sends them its content, and sig
 
 **The grant** is a row in `pages.db`: Remote's member, the page, the invitation, its end, and when the person was
 invited, joined and was removed. The name is sealed with the page's key. There is one live grant in a
-space. A removed one never comes back; who is invited again is another member. A backup or any
-other copy of the store has no grants, so a restored hub is closed to guests.
+space. A removed one never comes back; who is invited again is another member. A backup and
+any other copy that tmt makes have no grants, so a restored hub is closed to guests. A plain copy of the data folder,
+such as a snapshot of its volume, keeps them.
 
 **What the owner does** are management requests with no revision, signed by the owner's device:
 

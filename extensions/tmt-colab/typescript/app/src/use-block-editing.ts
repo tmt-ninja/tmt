@@ -10,6 +10,7 @@ import {
   type TableRowAction,
   type TextMark,
   tableColumns,
+  type EntryType,
 } from './block-model.js';
 import { filterInsert, insertType, opensInsert, type InsertEntry } from './block-insert.js';
 import { BlockHistory, RUN_PAUSE_MS } from './block-history.js';
@@ -233,17 +234,37 @@ export function blockMenuActions(
   return [...actions, ...topic, ...HEADING_MENU_ACTIONS.filter((action) => action !== current)];
 }
 
-/** The blocks that a guest only moves (#8764), as the serve's `guestMoves` names them: HTML runs in
- * everyone's page, and a question or a work item is a decision. A topic is a ticket and an assigned
- * to-do is someone's work: a guest edits their text, but does not set, copy or delete them. */
-const GUEST_MOVES: ReadonlySet<string> = new Set(['mockup', 'question', 'work-bundle']);
+export type GuestMay = 'move' | 'edit';
+/** What a guest may do with each type of block (#8764), as the serve's `guestEdits` says: HTML runs in
+ * everyone's page, and a question or a work item is a decision. */
+const GUEST_MAY: Readonly<Record<EntryType, GuestMay>> = {
+  paragraph: 'edit',
+  quote: 'edit',
+  divider: 'edit',
+  heading: 'edit',
+  list: 'edit',
+  todo: 'edit',
+  table: 'edit',
+  row: 'edit',
+  card: 'edit',
+  callout: 'edit',
+  code: 'edit',
+  image: 'edit',
+  'page-view': 'edit',
+  chart: 'edit',
+  diagram: 'edit',
+  mockup: 'move',
+  question: 'move',
+  'work-bundle': 'move',
+};
+/** A topic is a ticket and an assigned to-do is someone's work: a guest edits their text, but does
+ * not set, copy or delete them. */
 const given = (props?: Readonly<Record<string, unknown>>) =>
   props?.topic === true || !!props?.assignee;
-export type GuestMay = 'move' | 'edit';
 /** What a guest may do with a whole block: only move it when it is, or holds, one of those. */
 export function guestMay(tree: BlockTree, id: string): GuestMay {
   const block = tree.get(id);
-  return GUEST_MOVES.has(block?.type ?? '') ||
+  return (block && GUEST_MAY[block.type] === 'move') ||
     given(block?.props) ||
     tree.children(id).some((child) => guestMay(tree, child.id) === 'move')
     ? 'move'
@@ -2392,7 +2413,7 @@ export function useBlockEditing(
         guest &&
         ops.some(
           (op) =>
-            ('type' in op && GUEST_MOVES.has(op.type)) ||
+            ('type' in op && GUEST_MAY[op.type] === 'move') ||
             (op.op === 'insert' && given(op.props)) ||
             (op.op === 'delete' && guestMay(treeRef.current, op.id) === 'move'),
         );
