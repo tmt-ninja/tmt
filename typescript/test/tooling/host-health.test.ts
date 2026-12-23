@@ -28,7 +28,11 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 /** Runs the gate with fake system commands; `later` answers from the second reading on. */
-function gate(mode: string | string[], first: Partial<Readings> = {}, later: Partial<Readings> = first) {
+function gate(
+  mode: string | string[],
+  first: Partial<Readings> = {},
+  later: Partial<Readings> = first
+) {
   for (const [set, readings] of [
     ['first', { ...HEALTHY, ...first }],
     ['later', { ...HEALTHY, ...later }],
