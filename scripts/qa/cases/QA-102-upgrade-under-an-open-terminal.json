@@ -33,7 +33,7 @@
     "passes_on": [
       "#8861"
     ],
-    "by": "qa-claude, one run per side"
+    "by": "qa-claude, 3 runs on a build of the fix"
   },
   "needs": {
     "platform": [

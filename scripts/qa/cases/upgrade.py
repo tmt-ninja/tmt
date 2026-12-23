@@ -31,6 +31,7 @@ def keys(w):
     w.check(w.received(pid) == b'please fix', 'control: typed text arrives before the new version', w.received(pid))
     w.touch_ops()
     time.sleep(6)  # Long enough for a board without keys to notice the version and reload.
+    w.check('reload waiting' in board.lines()[0], 'the header says that a new version waits', board.lines()[0])
     for key in ' the menu now':
         board.send(key, .15)
     time.sleep(1)
