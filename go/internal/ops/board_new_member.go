@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -310,6 +311,11 @@ func (a *boardApp) finishedNewMemberLoad(loaded *launchLoaded, err *SquadError) 
 func (a *boardApp) newMemberClose() {
 	c := a.newMember
 	if c == nil {
+		return
+	}
+	if c.edit != nil && c.stage == memberStageForm && c.edit.unchanged(c) {
+		// Nothing to keep: the next Edit reads its own target afresh.
+		a.newMember = nil
 		return
 	}
 	running := ""
@@ -856,4 +862,29 @@ func (a *boardApp) paintMemberForm(buffer *tui.Buffer, c *newMemberForm, content
 			tui.PaintLeft(buffer, area, tui.StyledLine(line, look.role(clistyle.RoleDim)))
 		}
 	}
+}
+
+// reopenHint names the key that reopens a hidden dialog or its result.
+func (a *boardApp) reopenHint(action, preferred, what, reach string) string {
+	keys := a.bindings()
+	key := ""
+	if bound, ok := keys[preferred]; ok && uiIs(bound, action) {
+		key = preferred
+	} else {
+		events := make([]string, 0, len(keys))
+		for event := range keys {
+			events = append(events, event)
+		}
+		sort.Strings(events)
+		for _, event := range events {
+			if uiIs(keys[event], action) {
+				key = event
+				break
+			}
+		}
+	}
+	if key == "" {
+		return reach + " reopens " + what + " or its result."
+	}
+	return keyLabel(key) + " reopens " + what + " or its result."
 }

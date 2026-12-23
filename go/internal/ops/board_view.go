@@ -331,7 +331,7 @@ func (a *boardApp) renderBoardOverlays(buffer *tui.Buffer, body tui.Rect) {
 	a.renderTerminalKeys(buffer, body)
 	a.renderStandalone(buffer, body)
 	a.renderHelp(buffer, body)
-	a.renderSwitchTool(buffer, body)
+	a.renderRestartBatch(buffer, body)
 	a.renderIdleEditor(buffer, body)
 	a.renderNewMember(buffer, body)
 	a.renderMemberSession(buffer, body)

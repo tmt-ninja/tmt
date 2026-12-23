@@ -99,7 +99,7 @@ func (app application) runResumeMove(ctx context.Context, root home.Root, inv in
 	}
 	effect := effectNotLaunched
 	fail := func(report *output.Failure) int {
-		return publish(stdout, stderr, moveLaunchFailure(report, name, effect), false)
+		return app.refuseLaunch(stdout, stderr, moveLaunchFailure(report, name, effect))
 	}
 	snapshot, failure := readResumeSnapshot(ctx, store, selection, false)
 	if failure != nil {
@@ -194,9 +194,6 @@ func moveRefusal(code, reason string) *output.Failure {
 func (app application) moveBinding(ctx context.Context, bindings bindingCLI, store ports.Store, target moveTarget,
 	captured core.ResumeSnapshot, effect *launchEffect, handoff func(core.Binding) *output.Failure,
 ) (*core.ProcessIncarnation, *output.Failure) {
-	if captured.Selected == nil {
-		return nil, moveRefusal("RESUME_UNAVAILABLE", "There is no remembered session to move.")
-	}
 	refreshed, failure := readResumeSnapshot(ctx, store, identitySelection{explicit: new(string(captured.Identity.ID))}, false)
 	if failure != nil {
 		return nil, failure
@@ -280,7 +277,7 @@ func proveMoveSource(ctx context.Context, bindings bindingCLI, snapshot core.Res
 		return moveSource{}, moveRefusal("RUNTIME_CONFLICT", "The old binding's ownership could not be verified.")
 	}
 	session := snapshot.Selected
-	if old.Session.Runtime == nil || old.Session.ProviderSessionID == nil || *old.Session.ProviderSessionID != session.ProviderSession ||
+	if old.Session.Runtime == nil || session != nil && (old.Session.ProviderSessionID == nil || *old.Session.ProviderSessionID != session.ProviderSession) ||
 		old.Session.Runtime.PID == 0 || old.Session.Runtime.PID > math.MaxInt32 {
 		return moveSource{}, moveRefusal("RESUME_UNAVAILABLE", "The old binding has no exact recorded agent session.")
 	}
@@ -293,6 +290,9 @@ func proveMoveSource(ctx context.Context, bindings bindingCLI, snapshot core.Res
 	source := moveSource{old: old, expected: expected, evidence: evidence}
 	switch observed.Match(expected) {
 	case runtime.Alive:
+		if session == nil {
+			return moveSource{}, moveRefusal("RESUME_UNAVAILABLE", "There is no remembered session to move.")
+		}
 		if old.Session.Runtime.PID == old.PanePID {
 			return moveSource{}, moveRefusal("RUNTIME_CONFLICT", "The agent is the pane process; stopping it would close the pane.")
 		}
@@ -419,7 +419,12 @@ func sameMovedAttachment(current *core.Binding, old core.Binding) bool {
 // the reported model are unchanged.
 func sameMovedSession(after *core.ResumeSnapshot, before core.ResumeSnapshot) bool {
 	a, b := after.Selected, before.Selected
-	return a != nil && b != nil && a.Driver == b.Driver && a.Mode == b.Mode && a.ProviderSession == b.ProviderSession &&
+	if a == nil || b == nil {
+		// An agent that ended before it had a session, such as a tool that
+		// never came up, leaves only the preferred driver.
+		return a == nil && b == nil && reflect.DeepEqual(after.PreferredDriver, before.PreferredDriver)
+	}
+	return a.Driver == b.Driver && a.Mode == b.Mode && a.ProviderSession == b.ProviderSession &&
 		reflect.DeepEqual(a.Channel, b.Channel) && reflect.DeepEqual(after.PreferredDriver, before.PreferredDriver) &&
 		reflect.DeepEqual(after.ResumeModel, before.ResumeModel)
 }

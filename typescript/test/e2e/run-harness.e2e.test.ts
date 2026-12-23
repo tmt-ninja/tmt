@@ -587,7 +587,11 @@ exec /opt/tmt-tests/claude "$@"
           preferences(fixture).find((row) => row.identity_id === id)?.provider_session_id
         ).toBe(session);
         const shownCleared = await fixture.runCli(['resume', '--show', 'Preset']);
-        expect(JSON.parse(shownCleared.stdout)).toEqual({ identity: 'Preset', launch: null });
+        expect(JSON.parse(shownCleared.stdout)).toEqual({
+          identity: 'Preset',
+          launch: null,
+          remembered: ['claude'],
+        });
         // Clearing preferences preserves exact-session resume via the named driver.
         const named = path.join(fixture.wrapperDir, 'claude');
         writeExecutable(

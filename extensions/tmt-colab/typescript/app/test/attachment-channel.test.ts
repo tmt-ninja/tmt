@@ -338,7 +338,7 @@ it('uses only explicit HTTP capability absence to select authenticated legacy ra
       }),
     );
     fetch.mockResolvedValueOnce(new Response(null, { status: 404 }));
-    await expect(open(reader(mint))).rejects.toThrow('changed');
+    await expect(open(reader(mint))).rejects.toThrow('unavailable');
     expect(mint.mock.calls.map(([request]) => request.method)).toEqual(['httpread', 'httpread']);
 
     const malformed = vi.fn<AttachmentObjectCall>(async () => ({ ok: { result: 'read' } }));

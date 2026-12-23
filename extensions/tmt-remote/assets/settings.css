@@ -18,7 +18,7 @@
   padding: 12px 0;
   border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
 }
-.settings-page #access-notice:not([data-tone='waiting']):has(#read-only[hidden]) {
+.settings-page #access-notice:has(#read-only[hidden]) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -31,7 +31,7 @@
 .settings-page #access-notice:has(#read-only[hidden]) .tmt-ui-notice-mark {
   margin: 0;
 }
-.settings-page #access-notice:not([data-tone='waiting']):has(#read-only[hidden]) #refresh {
+.settings-page #access-notice:has(#read-only[hidden]) #refresh {
   margin-left: auto;
 }
 .settings-page #access-notice #controls-reason,
@@ -41,49 +41,27 @@
 .settings-page .tmt-ui-notice-mark p {
   margin: 0;
 }
-/* Reserve the read-only notice, including its command, from the first HTML
-   paint through access confirmation. The device row and one-person roster
-   can grow past these estimates for longer names and larger lists. */
-.settings-page {
-  --access-room: 264px;
-  --browser-name-room: 234px;
-  --people-room: 249px;
-  --people-facts-room: 3.1em;
+/* Access decides which notice shows and which controls apply, so their places are unknown until
+   it is read: meanwhile only the line saying so draws, and the rest is laid out once, in place
+   (#8745). Hiding it by visibility would still move it from its first place. */
+.settings-page[data-access='checking'] > :is([data-view='settings'], [data-view='my-devices']),
+.settings-page[data-access='checking'] #access-notice > :not(.tmt-ui-notice-mark),
+[data-people-access='checking'] > :not([role='status']:first-child) {
+  display: none;
 }
-@media (max-width: 760px) {
-  .settings-page {
-    --access-room: 322px;
-    --browser-name-room: 333px;
-    --people-room: 302px;
-    --people-facts-room: 4.6em;
+/* People's own read follows that one, and its list ends above the notice. Until then the notice has
+   no box, only its live region, which speaks either way. */
+[data-remote-view='members']
+  #management:is([data-access='checking'], [data-access='live']:has([data-people-access='checking']))
+  #access-notice {
+  &,
+  > .tmt-ui-notice-mark {
+    display: contents;
   }
-}
-.settings-page #access-notice[data-tone='waiting'] {
-  box-sizing: border-box;
-  min-block-size: var(--access-room);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-}
-.settings-page #access-notice[data-tone='waiting']:has(#read-only[hidden]) {
-  padding-block-start: 35px;
-}
-.settings-page #access-notice[data-tone='waiting'] #refresh {
-  margin-block-start: auto;
-  margin-inline-start: 0;
-}
-.settings-page #access-notice[data-tone='waiting'] #controls-reason {
-  flex-basis: auto;
-}
-.settings-page [aria-labelledby='browser-name-heading']:has(#current-browser-name:empty) {
-  box-sizing: border-box;
-  min-block-size: var(--browser-name-room);
-}
-.settings-page #people {
-  min-block-size: var(--people-room);
-}
-#people-content:has(.people-list-footer[hidden]) > [role='status']:first-child {
-  margin-block-end: var(--people-facts-room);
+  > :not(.tmt-ui-notice-mark),
+  > .tmt-ui-notice-mark > :not(#access-announcement) {
+    display: none;
+  }
 }
 .settings-section-body:has(> .settings-fields) {
   display: grid;
@@ -154,7 +132,7 @@
   .settings-title {
     font-size: 22px;
   }
-  .settings-page #access-notice:not([data-tone='waiting']):has(#read-only[hidden]) #refresh {
+  .settings-page #access-notice:has(#read-only[hidden]) #refresh {
     margin-left: 0;
   }
   .settings-section-body:has(> .settings-fields) {

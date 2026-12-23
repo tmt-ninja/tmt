@@ -4,7 +4,7 @@ import "github.com/tmt-ninja/tmt/go/internal/tui"
 
 // openHelp opens the panel unless another dialog is open.
 func (a *boardApp) openHelp(settings bool) {
-	if a.help == nil && (a.modal || a.newMember != nil && a.newMember.shown || a.switchTool != nil && a.switchTool.shown || a.confirm != nil || a.form != nil && a.form.shown) {
+	if a.help == nil && (a.modal || a.newMember != nil && a.newMember.shown || a.restartBatch != nil || a.confirm != nil || a.form != nil && a.form.shown) {
 		return
 	}
 	a.help = newBoardHelp(settings)

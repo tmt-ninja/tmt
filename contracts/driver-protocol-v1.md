@@ -873,8 +873,22 @@ initial-message and channel rules. It replays the launch preset associated with
 the old session (executable, isolated provider profile, settings, environment keys), keeps that preset under
 `resume.driver.<harness>`, and clears no record before launch: the new session's
 start hook replaces the remembered session, so a failed or unconfirmed start keeps
-it for `--retry`. `--new` conflicts with `--retry`, `--move`, `--driver`, `--show`,
-`--forget` and `--forget-launch`.
+it for `--retry`. `--new` conflicts with `--retry`, `--move`, `--show`, `--forget` and
+`--forget-launch`. With `--driver` it is a switch that starts that driver's new session.
+
+#### Restart in place
+
+`tmt restart <identity>` runs these same paths for a member anywhere, with the same
+checks, one handoff request and one TERM. A detached worker records the
+[member operation](identity-status-v1.md#member-operation), takes the machine's one
+operation turn, asks for the handoff when the conversation will change, and stops the old
+agent. The launcher that ran that agent sees it end, claims the operation and runs the
+ordinary `tmt resume` in its place, so the pane, folder and environment stay. The worker
+never types into a pane. When no launcher is left, the built-in host relaunches the
+member's own terminal, a host with a launch template opens a pane, and any other host
+fails with the command to run. Model or effort given to a restart is kept in the
+session's launch preset; `tmt resume --model` stays one-off. A restart also tries again a
+session that looked gone, since each one is an explicit request.
 
 #### `usage`
 

@@ -160,6 +160,7 @@ type bindingPresence struct {
 	resume        *bindingResumeDocument
 	runningDriver *core.DriverName
 	driverSupport string
+	operation     *memberOperationDocument
 	person        bool
 }
 
@@ -375,6 +376,8 @@ type bindingListDocument struct {
 	PlainProgram  *string                `json:"plainProgram,omitempty"`
 	Address       *string                `json:"address"`
 	Driver        *string                `json:"driver"`
+	// Operation is what Core is doing to this member, absent when nothing.
+	Operation *memberOperationDocument `json:"operation,omitempty"`
 	// True only for the stored reserved user=true entry, else absent.
 	Person bool `json:"person,omitzero"`
 }
@@ -382,7 +385,8 @@ type bindingListDocument struct {
 func (p bindingPresence) listed() bindingListDocument {
 	row := bindingListDocument{
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
-		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport, Person: p.person,
+		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
+		Operation: p.operation, Person: p.person,
 	}
 	if row.RunningDriver != nil {
 		row.Hue, _ = core.BuiltinDriverHue(string(*row.RunningDriver))
@@ -722,6 +726,7 @@ type listedBinding struct {
 	display   *core.RuntimeDisplay
 	learning  *core.SessionLearningDisplay
 	preferred *core.DriverName
+	operation *core.MemberOperation
 }
 
 type listMode uint8
@@ -823,8 +828,11 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 	var people []core.Identity
 	now := b.now()
 	err = prepare(ctx, func(tx ports.StoreTx) error {
+		operations, err := readOperations(tx)
+		if err != nil {
+			return bindingFailure("IDENTITY_ERROR", "Could not read member operations.", 1)
+		}
 		if withSupport {
-			var err error
 			people, err = tx.Identities().ListMatchingMetadata([]core.MetadataFilter{{Key: "user", Value: new("true")}})
 			if err != nil {
 				return err
@@ -868,6 +876,9 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 				return rememberedDisplayFailure()
 			}
 			listed := listedBinding{reconciledBinding: row, display: display}
+			if operation, ok := operations[row.entry.identity.ID]; ok {
+				listed.operation = &operation
+			}
 			if row.state == core.BindingActive {
 				listed.learning, err = readBindingLearning(tx.Bindings(), row.entry.binding, now)
 				if err != nil {
@@ -918,6 +929,8 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		}
 		if withSupport {
 			row.driverSupport = listingDriverSupport(row, entry.display, entry.preferred)
+			row.operation = settledOperation(ctx, restartView{identity: *entry.entry.identity, binding: entry.entry.binding,
+				display: entry.display, operation: entry.operation})
 			row.person = slices.ContainsFunc(people, func(person core.Identity) bool { return person.ID == row.identity.ID })
 		}
 		rows = append(rows, row)

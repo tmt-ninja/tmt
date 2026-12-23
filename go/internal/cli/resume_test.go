@@ -201,7 +201,10 @@ func TestResumeUsesExactSnapshotThroughPrivateBinding(t *testing.T) {
     "effort": null,
     "env": {},
     "associated": true
-  }
+  },
+  "remembered": [
+    "claude"
+  ]
 }
 `
 	if out, diagnostic := run(0, "resume", "--show", "Worker"); out != preset || diagnostic != "" {
@@ -380,7 +383,8 @@ func TestResumeNamedPresetAndForgetWithoutAHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	run(0, "Forgot Worker's launch preset.\n", "", "resume", "--forget-launch", "Worker")
-	run(0, empty, "", "resume", "--show", "Worker")
+	const remembered = "{\n  \"identity\": \"Worker\",\n  \"launch\": null,\n  \"remembered\": [\n    \"claude\"\n  ]\n}\n"
+	run(0, remembered, "", "resume", "--show", "Worker")
 	var savedSession string
 	if err := db.QueryRowContext(t.Context(), `SELECT provider_session_id FROM identity_session_preferences WHERE identity_id=?`, id).Scan(&savedSession); err != nil || savedSession != session {
 		t.Fatalf("forget-launch changed the remembered session: %q, %v", savedSession, err)

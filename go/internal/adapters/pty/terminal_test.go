@@ -403,6 +403,15 @@ func TestAttachPassesScreenSwitchesAndKeepsTheOuterHistory(t *testing.T) {
 			t.Fatalf("cut %d: leaving was not seen: %+v", cut, modes)
 		}
 	}
+	for sent, want := range map[string]string{
+		"a\x1b[03Jb": "ab", "a\x1b[?3Jb": "ab", "a\x1b[?003Jb": "ab", "a\x1b[3;1Jb": "ab",
+		"\x1b[J\x1b[0J\x1b[13J\x1b[30J\x1b[?2J\x1b[3K": "\x1b[J\x1b[0J\x1b[13J\x1b[30J\x1b[?2J\x1b[3K",
+	} {
+		var modes screenSwitches
+		if got := string(modes.filter([]byte(sent))); got != want {
+			t.Errorf("%q passed %q, want %q", sent, got, want)
+		}
+	}
 	var modes screenSwitches
 	if got := string(modes.filter([]byte("a\x1bcb"))); strings.Contains(got, "\x1bc") || !modes.reset {
 		t.Fatalf("a full reset reached the outer terminal: %q, %+v", got, modes)

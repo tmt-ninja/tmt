@@ -21,7 +21,7 @@ func (e *memberEdit) act(c *newMemberForm, current bool, index int) (editAct, bo
 		return 0, false
 	}
 	switch buttons[index].Label {
-	case "Save", "Copy command":
+	case "Save", "Save and restart", "Restart":
 		return editSave, true
 	case "Discard":
 		return editDiscard, true
@@ -40,6 +40,7 @@ func (a *boardApp) memberEditKey(key tui.KeyEvent) {
 	c := a.newMember
 	e := c.edit
 	current := e.currentError(a) == ""
+	defer func() { e.settle(&c.draft) }()
 	if c.list != nil {
 		a.memberEditListKey(key)
 		return
@@ -63,8 +64,8 @@ func (a *boardApp) memberEditKey(key tui.KeyEvent) {
 	// A kept multi-field plan always goes to its Save button for explicit review.
 	if nameEnter && !renameEnter && c.loaded != nil {
 		if plan, problem := e.plan(&c.draft, c.loaded); problem == "" && !plan.empty() {
-			for index, button := range buttons {
-				if button.Label == "Save" || button.Label == "Copy command" {
+			for index := range buttons {
+				if act, ok := e.act(c, current, index); ok && act == editSave {
 					e.dialog.Focus = tui.Focus{Kind: tui.FocusButtons, Index: index}
 					return
 				}
@@ -142,9 +143,10 @@ func (a *boardApp) memberEditKey(key tui.KeyEvent) {
 			e.enabled = !e.enabled
 		case field.kind == "hidden" && (horizontal || entering):
 			e.hidden = !e.hidden
-		case field.kind == "more" && (key.Code.Kind == tui.KeyRight || entering):
-			// Expanding keeps the focus on this row, which becomes Effort.
-			e.more = true
+		case field.kind == "context" && (horizontal || entering):
+			e.cycleContext(&c.draft)
+		case field.kind == "more" && (horizontal || entering):
+			e.more = !e.more
 		}
 		return
 	}
@@ -174,15 +176,14 @@ func (a *boardApp) memberEditChoose(index int, current bool) {
 	switch {
 	case problem != "":
 		c.notice = &problem
-	case plan.empty():
+	case plan.empty() && !e.restartable(c):
 	case a.workspace.Selected == nil || *a.workspace.Selected != plan.target.selected():
 		text := "The selected target changed. Reopen and review before saving."
 		c.notice = &text
-	case plan.runtime != nil && plan.runtime.outer == nil:
-		text := "Copy-only runtime command. Nothing changed; other edits remain unsaved."
-		c.notice = &text
-		a.copyJob(plan.runtime.copy(), copyDestination)
 	default:
+		if plan.empty() {
+			plan.runtime = e.restart(e.initial[slotTool])
+		}
 		c.stage = memberStageLaunching
 		a.applyMemberEdit(plan)
 	}

@@ -121,7 +121,7 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 			_, _ = io.WriteString(stderr, "Waiting for the agent to stop…\n")
 		}
 	}
-	report, _ := app.verifiedStop(ctx, root, binder, inv.has("close"), *identity, binding, resume, waiting)
+	report, _ := app.verifiedStop(ctx, root, binder, inv.has("close"), *identity, binding, resume, waiting, false)
 	if ended, ok := report.(stopReport); ok && ended.Pane == "kept" {
 		return stopRefusal("PANE_NOT_CLOSED", ended.PaneReason)
 	}
@@ -147,6 +147,8 @@ type stopAPIFence struct {
 	// waiting announces the first wait for the agent to exit (native
 	// stop_command.rs, human output only).
 	waiting func()
+	// once sends one TERM and nothing else, as a restart may.
+	once bool
 }
 
 func (app application) stopBoundIdentity(ctx context.Context, closePane bool, identity core.Identity,
@@ -473,6 +475,9 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 	// supervisor proves it for each key (#7252). Other hosts, and an older
 	// supervisor, start at TERM.
 	keys := stopGracefulQuit(fence.resume.Selected.Driver)
+	if fence.once {
+		keys = nil
+	}
 	tmuxQuit := keys != nil && binding.Server.Host == "tmux" && app.tmux != nil
 	builtinQuit := false
 	if keys != nil && binding.Server.Host == "pty" {
@@ -565,7 +570,7 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 		switch err := stopper.WaitExit(ctx, expected, phase.allowance); {
 		case err == nil:
 			return nil
-		case errors.Is(err, verifiedstop.ErrTimedOut) && phase.signal == verifiedstop.Term:
+		case errors.Is(err, verifiedstop.ErrTimedOut) && phase.signal == verifiedstop.Term && !fence.once:
 		default:
 			return stopAtPhase(stopProcessRefusal(err), phase.name)
 		}
