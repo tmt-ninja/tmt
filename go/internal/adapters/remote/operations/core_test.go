@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,16 +119,10 @@ func TestOutputDeadlineInterruptionAndReaping(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "timed out") || time.Since(started) >= 3*time.Second {
 		t.Fatalf("expected timeout, got %v after %v", err, time.Since(started))
 	}
-	client, root := scriptCore(t, "echo $$ > pid; sleep 30 & echo $! > child; wait")
-	var stop atomic.Bool
-	go func() {
-		deadline := time.Now().Add(2 * time.Second)
-		for !exists(filepath.Join(root, "child")) && time.Now().Before(deadline) {
-			time.Sleep(5 * time.Millisecond)
-		}
-		stop.Store(true)
-	}()
-	if _, err := client.Capabilities(stop.Load); err == nil {
+	// The rename makes the number visible only when it is complete.
+	client, root := scriptCore(t, "echo $$ > pid; sleep 30 & echo $! > child.new; mv child.new child; wait")
+	childRuns := func() bool { return exists(filepath.Join(root, "child")) }
+	if _, err := client.Capabilities(childRuns); err == nil {
 		t.Fatal("an interrupted call answered")
 	}
 	for _, name := range []string{"pid", "child"} {
