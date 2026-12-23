@@ -80,8 +80,6 @@ func captureTmuxCaller(ctx context.Context, root home.Root, socket, pane string,
 }
 
 func captureTmuxEvent(ctx context.Context, root home.Root, socket string, commandAt *uint64, observe func(context.Context) (Snapshot, error)) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, CaptureBudget)
-	defer cancel()
 	enabled, intervalMs, err := config.WorkspaceCapturePolicy(root)
 	if err != nil || !enabled || commandAt != nil && intervalMs == 0 {
 		return false, err
@@ -93,39 +91,102 @@ func captureTmuxEvent(ctx context.Context, root home.Root, socket string, comman
 	if err := ensureWorkspaceStore(root, key); err != nil {
 		return false, err
 	}
-	store, err := openPublicationKey(root, key)
-	if errors.Is(err, ErrSnapshotBusy) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	defer store.close()
-	previous, catalogue, err := store.previous(socket)
-	if err != nil {
-		return false, err
-	}
-	// Native command_refresh_due uses a strict interval and refuses clock
-	// rollback. A command without a previous snapshot is immediately due.
-	if commandAt != nil && previous != nil {
-		last := previous.Snapshot.CapturedAtMs
-		if *commandAt < last || *commandAt-last <= intervalMs {
-			return false, nil
+	return captureRounds(ctx, root, key, commandAt == nil, func(ctx context.Context, store *publicationStore, due bool) (bool, error) {
+		previous, catalogue, err := store.previous(socket)
+		if err != nil {
+			return false, err
+		}
+		// Native command_refresh_due uses a strict interval and refuses clock
+		// rollback. A command without a previous snapshot is immediately due.
+		if commandAt != nil && previous != nil && !due {
+			last := previous.Snapshot.CapturedAtMs
+			if *commandAt < last || *commandAt-last <= intervalMs {
+				return false, nil
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		// The lock, the previous document and the due decision come first: the
+		// budget bounds only the observation, so a slow disk never spends it.
+		ctx, cancel := context.WithTimeout(ctx, CaptureBudget)
+		defer cancel()
+		snapshot, err := observe(ctx)
+		if err != nil {
+			return false, err
+		}
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		return store.commitCapture(snapshot, previous, catalogue)
+	})
+}
+
+// captureMissedFile says that an event found the publication lock held, so
+// the capture in flight may not show what that event changed.
+const captureMissedFile = "capture-missed"
+
+// maxCaptureRounds bounds one process that captures for the events it held off.
+const maxCaptureRounds = 5
+
+// captureRounds runs one capture under the publication lock and never waits
+// for it. An event that finds the lock held leaves a mark, and the holder
+// captures again once it has let go: the event looks at the lock after it
+// marked, and the holder at the mark after it unlocked, so one of them always
+// takes the event's own state.
+func captureRounds(ctx context.Context, root home.Root, key string, event bool,
+	round func(ctx context.Context, store *publicationStore, due bool) (bool, error),
+) (published bool, err error) {
+	missed := filepath.Join(root.Dir, "workspace", key, captureMissedFile)
+	for again := range maxCaptureRounds {
+		store, err := openPublicationKey(root, key)
+		if errors.Is(err, ErrSnapshotBusy) && event {
+			if err := markCaptureMissed(root, key); err != nil {
+				return published, err
+			}
+			store, err = openPublicationKey(root, key)
+		}
+		if errors.Is(err, ErrSnapshotBusy) {
+			return published, nil
+		}
+		if err != nil {
+			return published, err
+		}
+		// A mark also makes a coalesced capture due at once.
+		due := store.takeMissed() || again > 0
+		changed, err := round(ctx, store, due)
+		store.close()
+		published = published || changed
+		if err != nil {
+			if event {
+				// Left for the next capture: what changed is not saved yet. One
+				// that only answers a mark does not put it back, or every hook on
+				// a busy host would observe again at once.
+				_ = markCaptureMissed(root, key)
+			}
+			return published, err
+		}
+		if _, err := os.Lstat(missed); err != nil || ctx.Err() != nil {
+			return published, nil
 		}
 	}
-	// As native publish_gated: the lock, the previous document and the due
-	// decision come first; the budget bounds only the capture.
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	snapshot, err := observe(ctx)
+	return published, nil
+}
+
+// takeMissed clears the mark before the capture that answers it.
+func (s *publicationStore) takeMissed() bool { return s.root.Remove(captureMissedFile) == nil }
+
+func markCaptureMissed(root home.Root, key string) error {
+	directory, err := openStoreKey(root, key)
 	if err != nil {
-		return false, err
+		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return false, err
+	defer directory.Close()
+	file, err := sys.OpenEntryNoFollow(directory, captureMissedFile, os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
 	}
-	return store.commitCapture(snapshot, previous, catalogue)
+	return file.Close()
 }
 
 // PrepareDispatchMarker remembers a foreground extension across exec. Its
@@ -226,7 +287,7 @@ func (r *CaptureReport) count(reason string, attempted bool) {
 	r.Reasons[reason]++
 }
 
-func captureRecordedStore(ctx context.Context, root home.Root, key string, nowMs uint64, capture CaptureSocket) (bool, string) {
+func captureRecordedStore(ctx context.Context, root home.Root, key string, nowMs uint64, capture CaptureSocket) (attempted bool, reason string) {
 	store, err := openPublicationKey(root, key)
 	if errors.Is(err, ErrSnapshotBusy) {
 		return false, "busy"
@@ -234,7 +295,13 @@ func captureRecordedStore(ctx context.Context, root home.Root, key string, nowMs
 	if err != nil {
 		return false, "refused"
 	}
-	defer store.close()
+	missed := store.takeMissed()
+	defer func() {
+		if missed && !attempted {
+			_ = markCaptureMissed(root, key)
+		}
+		store.close()
+	}()
 	previous, catalogue, err := store.previous("")
 	if err != nil || previous == nil {
 		return false, "refused"
@@ -246,7 +313,7 @@ func captureRecordedStore(ctx context.Context, root home.Root, key string, nowMs
 	if ctx.Err() != nil {
 		return false, "deadline"
 	}
-	admitted, err := store.admitCapture(server.Process, nowMs)
+	admitted, err := store.admitCapture(server.Process, nowMs, missed)
 	if err != nil {
 		return false, "refused"
 	}
@@ -299,7 +366,8 @@ type captureAttempt struct {
 	AttemptedMs *uint64 `json:"attemptedAtMs"`
 }
 
-func (s *publicationStore) admitCapture(process core.ProcessIncarnation, nowMs uint64) (bool, error) {
+// admitCapture coalesces attempts on one incarnation; a missed event is due at once.
+func (s *publicationStore) admitCapture(process core.ProcessIncarnation, nowMs uint64, due bool) (bool, error) {
 	data, err := readBoundedWorkspaceFile(s.directory, captureAttemptFile, 2048, errCaptureAttempt)
 	if err == nil {
 		var previous captureAttempt
@@ -309,7 +377,7 @@ func (s *publicationStore) admitCapture(process core.ProcessIncarnation, nowMs u
 			!validSnapshotProcess(core.ProcessIncarnation{PID: previous.PID, StartIdentity: previous.Start}) {
 			return false, errCaptureAttempt
 		}
-		if previous.PID == process.PID && previous.Start == process.StartIdentity &&
+		if !due && previous.PID == process.PID && previous.Start == process.StartIdentity &&
 			nowMs >= *previous.AttemptedMs && nowMs-*previous.AttemptedMs < capturePeriodMs {
 			return false, nil
 		}

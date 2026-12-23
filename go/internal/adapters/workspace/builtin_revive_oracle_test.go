@@ -427,8 +427,8 @@ func verifyTmuxRevival(t *testing.T, executable, envHome string, fake []byte) {
 	// again until the usage sampler's first tick.
 	waitRunningBadge(t, ctx, server, *first.Revival[0].Native)
 	repeat := run()
-	if len(repeat.Revival) != 2 || repeat.Revival[0].Message != "skipped (existing session)" ||
-		repeat.Revival[1].Message != "skipped (existing session)" || len(repeat.Panes) != 0 {
+	if len(repeat.Revival) != 2 || repeat.Revival[0].Message != "skipped (already running)" ||
+		repeat.Revival[1].Message != "skipped (already running)" || len(repeat.Panes) != 0 {
 		t.Fatalf("repeat tmux restore: %+v", repeat)
 	}
 	after, err := os.Stat(proof)

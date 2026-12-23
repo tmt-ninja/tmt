@@ -598,36 +598,19 @@ func (b bindingCLI) paneDetails(ctx context.Context, ref ports.PaneRef) *ports.P
 	return nil
 }
 
-// recordedProbe may prove an endpoint lost from a complete list and a verified
-// snapshot of the same socket. An unreachable socket alone proves nothing.
+// recordedProbe reads the recorded pane against its recorded server. Another
+// server on the same socket, a complete list without the pane, or a gone
+// server process proves the endpoint lost, whatever runs in a pane that has
+// the same ID now. An unreachable socket alone proves nothing.
 func (b bindingCLI) recordedProbe(ctx context.Context, recorded core.Binding) core.EndpointProbe {
 	if b.host == nil || recorded.Server.Host != "tmux" {
 		return core.EndpointProbe{}
 	}
-	ref := ports.PaneRef{Server: recorded.Server.Socket, PaneID: recorded.PaneID}
-	probe, err := b.host.ProbeBinding(ctx, ref)
-	if err == nil && bindingPane(probe, ref) != nil {
-		return probe
+	probe, err := b.host.ProbeBindings(ctx, recorded.Server, []string{recorded.PaneID})
+	if err != nil {
+		return core.EndpointProbe{}
 	}
-	panes, err := b.host.Panes(ctx, ref.Server)
-	if err == nil && len(panes) > 0 {
-		for _, pane := range panes {
-			if pane.Pane == ref {
-				return core.EndpointProbe{}
-			}
-		}
-		other, err := b.host.ProbeBinding(ctx, panes[0].Pane)
-		if err == nil && bindingPane(other, panes[0].Pane) != nil {
-			return other
-		}
-	}
-	if b.process != nil {
-		server, err := b.process(ctx, int(recorded.Server.PID))
-		if err == nil && server.State == runtime.Gone {
-			return core.EndpointProbe{State: core.EndpointProbeDead}
-		}
-	}
-	return core.EndpointProbe{}
+	return probe
 }
 
 type bindingEntry struct {

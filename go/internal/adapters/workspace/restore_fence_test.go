@@ -11,6 +11,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
@@ -52,13 +53,13 @@ func restoreFenceWord(value string) string {
 }
 
 // restoreFenceDocument saves one session with one 80x24 window split 20|59,
-// which a plain half split never produces. The capture time is part of the
-// restored-session marker, so each case on one server needs its own.
+// which a plain half split never produces. The saved server is part of the
+// restored-session marker, so each case names its own.
 func restoreFenceDocument(socket, session, cwd string, capturedAtMs uint64) Document {
 	layout := layoutWithChecksum("80x24,0,0{20x24,0,0,1,59x24,21,0,2}")
 	return Document{Snapshot: Snapshot{
 		CapturedAtMs: capturedAtMs,
-		Server:       SnapshotServer{Socket: socket},
+		Server:       SnapshotServer{Socket: socket, Process: core.ProcessIncarnation{PID: capturedAtMs, StartIdentity: "earlier"}},
 		Sessions:     []SnapshotSession{{ID: "$1", Name: session, Windows: []SnapshotLink{{Index: 0, Window: "@1", Active: true}}}},
 		Windows: []SnapshotWindow{{ID: "@1", Name: "fenced", Layout: layout, VisibleLayout: layout,
 			Width: 80, Height: 24, ActivePane: "%1"}},
@@ -140,7 +141,7 @@ func TestWorkspaceRestoreReadsTheLiveLayoutThroughItsFenceBeforeApplyingIt(t *te
 				layoutAfterBreak = lines("display-message", "-p", "-t", window, "#{window_layout}")[0]
 			}
 		}
-		result, err := prepared.Restore(t.Context(), tmux.Client{Path: path, Process: runner}, home.Root{}, false, "")
+		result, err := prepared.Restore(t.Context(), tmux.Client{Path: path, Process: runner}, home.Root{}, false, "", nil)
 		if err != nil {
 			t.Fatalf("%s: %v", test.session, err)
 		}

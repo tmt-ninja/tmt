@@ -171,15 +171,15 @@ func TestWorkspaceRestoreRefusalsSayNativeSentences(t *testing.T) {
 			t.Fatal(err)
 		}
 		asked := tmux.calls
-		require(t, host.StartRevival(t.Context(), target, "/tmp", []string{"only"}), agent)
-		require(t, host.StartRevival(t.Context(), target, "/tmp", []string{"agent", "nul\x00byte"}), agent)
+		require(t, start(host, target, []string{"only"}...), agent)
+		require(t, start(host, target, []string{"agent", "nul\x00byte"}...), agent)
 		if tmux.calls != asked {
 			t.Fatalf("an unusable agent command asked tmux %d times", tmux.calls-asked)
 		}
 		// Native looks at the terminal before the default shell: a pane with
 		// both faults says the pane changed.
 		tmux.answers = []string{row("/dev/null", "relative-shell")}
-		require(t, host.StartRevival(t.Context(), target, "/tmp", []string{"agent", "run"}), pane)
+		require(t, start(host, target, []string{"agent", "run"}...), pane)
 	})
 
 	// Native gone_or_late (:389-395): once the deadline has passed, a
@@ -217,7 +217,7 @@ func TestWorkspaceRestoreRefusalsSayNativeSentences(t *testing.T) {
 	t.Run("session list", func(t *testing.T) {
 		live := func(session int, index string) string {
 			return row(self, "22", fmt.Sprintf("$%d", session), fmt.Sprintf("s%d", session), fmt.Sprintf("@%d", session), index,
-				fmt.Sprintf("%%%d", session), self, "", "", "")
+				fmt.Sprintf("%%%d", session), self, "", "", "", "")
 		}
 		host, tmux, err := begin(t)
 		if err != nil {
@@ -231,7 +231,7 @@ func TestWorkspaceRestoreRefusalsSayNativeSentences(t *testing.T) {
 		// session with a bad index stop the restore before any planning.
 		bad := func(session int, pane int, agent, marker string) string {
 			return row(self, "22", fmt.Sprintf("$%d", session), fmt.Sprintf("s%d", session), fmt.Sprintf("@%d", session), "first",
-				fmt.Sprintf("%%%d", pane), self, agent, "", marker)
+				fmt.Sprintf("%%%d", pane), self, agent, "", marker, "")
 		}
 		for name, rows := range map[string]string{
 			"restored":  bad(1, 1, "", "7/$1"),
@@ -259,4 +259,9 @@ func TestWorkspaceRestoreRefusalsSayNativeSentences(t *testing.T) {
 			t.Fatalf("1025 sessions = %v, want %q", err, unexpected("the session list"))
 		}
 	})
+}
+
+func start(host *WorkspaceRestoreHost, target RestoredTarget, argv ...string) error {
+	_, err := host.StartRevival(context.Background(), target, "fixture/%1", "/tmp", argv)
+	return err
 }

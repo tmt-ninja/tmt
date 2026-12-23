@@ -491,7 +491,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			if selected := a.workspace.Selected; selected != nil && !view.home.workspace.Roster.contains(*selected) {
 				a.workspace.Selected = nil
 			}
-			a.pruneMemberPlacement()
+			a.saveLanding()
 			if a.workspace.Selected == nil {
 				rows := a.rows()
 				// The editor can commit before the first roster arrives.
