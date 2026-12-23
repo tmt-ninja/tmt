@@ -22,23 +22,6 @@ const timerManagerBudget = 15 * time.Second
 
 type TimerManager func(context.Context, string, []string) error
 
-type TimerStatus struct {
-	SchemaVersion uint8         `json:"schemaVersion"`
-	Action        string        `json:"action"`
-	Label         string        `json:"label"`
-	Files         string        `json:"files"`
-	ManagerState  string        `json:"managerState"`
-	Installed     *TimerPreview `json:"installedPlan"`
-}
-
-type TimerChange struct {
-	SchemaVersion uint8  `json:"schemaVersion"`
-	Action        string `json:"action"`
-	Label         string `json:"label"`
-	Complete      bool   `json:"complete"`
-}
-
-var errTimerUnowned = errors.New("no owned timer file proves removal authority")
 var errTimerChanged = errors.New("timer file differs from its owned plan")
 
 func readTimerFile(open func() (*os.File, error)) (string, bool, error) {
@@ -71,8 +54,8 @@ func timerOwned(info fs.FileInfo) bool {
 	return sys.FileOwnedByEffectiveUser(info) && info.Mode().Perm()&022 == 0
 }
 
-func (p TimerPlan) retained() (*TimerPlan, error) {
-	var retained *TimerPlan
+func (p timerPlan) retained() (*timerPlan, error) {
+	var retained *timerPlan
 	for _, file := range p.files {
 		content, exists, err := readTimerFile(func() (*os.File, error) { return sys.OpenReadOnlyNoFollow(file.Path) })
 		if err != nil {
@@ -126,89 +109,54 @@ func decodeTimerManifest(body string) (timerManifest, error) {
 	return timerManifest{}, errTimerChanged
 }
 
-func (p TimerPlan) ForRemoval() (TimerPlan, error) {
+// RemoveOldTimer removes the minute timer that earlier releases installed for
+// launchd or systemd, and returns its first file. It returns "" when there is
+// none. A file that a person changed is an error, and nothing is removed.
+func RemoveOldTimer(ctx context.Context, root home.Root, userHome string, lookup home.Env, manager TimerManager) (string, error) {
+	plan, err := discoverTimer(root, userHome, lookup)
+	if err != nil {
+		return "", err
+	}
+	return plan.remove(ctx, manager)
+}
+
+func (p timerPlan) remove(ctx context.Context, manager TimerManager) (string, error) {
+	path := p.files[0].Path
 	old, err := p.retained()
 	if err != nil {
-		return TimerPlan{}, err
+		return path, err
 	}
 	if old == nil {
-		return TimerPlan{}, errTimerUnowned
+		return "", nil
 	}
-	return *old, nil
-}
-
-func (p TimerPlan) Status(ctx context.Context, manager TimerManager) (TimerStatus, error) {
-	old, err := p.retained()
-	if err != nil {
-		return TimerStatus{}, err
-	}
-	report := TimerStatus{SchemaVersion: 1, Action: "timer.status", Label: p.label, Files: "absent", ManagerState: "unconfirmed"}
-	if old != nil {
-		report.Files = "owned"
-		report.Installed = new(old.Preview())
-	}
-	ctx, cancel := context.WithTimeout(ctx, timerManagerBudget)
-	defer cancel()
-	if p.command(ctx, manager, []string{"print", p.guiLabel()}, []string{"is-active", p.label + ".timer"}) == nil {
-		report.ManagerState = "registered"
-	}
-	return report, nil
-}
-
-func (p TimerPlan) Apply(ctx context.Context, install bool, manager TimerManager) (TimerChange, error) {
 	lockDir, err := openDirectory(home.Root{Dir: p.manifest.Root}, true)
 	if err != nil {
-		return TimerChange{}, err
+		return path, err
 	}
 	defer lockDir.close()
 	lock, err := lockDir.open("timer.lock", os.O_CREATE|os.O_RDWR)
 	if err != nil {
-		return TimerChange{}, err
+		return path, err
 	}
 	defer lock.Close()
 	acquired, err := sys.TryLockExclusive(lock)
 	if err != nil {
-		return TimerChange{}, err
+		return path, err
 	}
 	if !acquired {
-		return TimerChange{}, errors.New("another timer mutation holds the lock")
-	}
-	old, err := p.retained()
-	if err != nil {
-		return TimerChange{}, err
-	}
-	if old != nil && old.manifest != p.manifest {
-		return TimerChange{}, errors.New("the retained timer plan differs from the reviewed plan")
-	}
-	if !install && old == nil {
-		return TimerChange{}, errTimerUnowned
+		return path, errors.New("another timer mutation holds the lock")
 	}
 	ctx, cancel := context.WithTimeout(ctx, timerManagerBudget)
 	defer cancel()
-	if install {
-		if err := os.MkdirAll(p.manifest.Directory, 0700); err != nil {
-			return TimerChange{}, err
-		}
-	}
-	dir, err := p.openTimerDirectory()
+	dir, err := old.openTimerDirectory()
 	if err != nil {
-		return TimerChange{}, err
+		return path, err
 	}
 	defer dir.Close()
-	action := "timer.remove"
-	if install {
-		action = "timer.install"
-		err = p.installTimer(ctx, dir, manager)
-	} else {
-		err = p.removeTimer(ctx, dir, manager)
-	}
-	if err != nil {
-		return TimerChange{}, err
-	}
-	return TimerChange{SchemaVersion: 1, Action: action, Label: p.label, Complete: true}, nil
+	return path, old.removeTimer(ctx, dir, manager)
 }
 
-func (p TimerPlan) openTimerDirectory() (*os.File, error) {
+func (p timerPlan) openTimerDirectory() (*os.File, error) {
 	before, err := os.Lstat(p.manifest.Directory)
 	if err != nil {
 		return nil, err
@@ -228,37 +176,7 @@ func (p TimerPlan) openTimerDirectory() (*os.File, error) {
 	return dir, nil
 }
 
-func (p TimerPlan) installTimer(ctx context.Context, dir *os.File, manager TimerManager) error {
-	for _, file := range p.files {
-		name := filepath.Base(file.Path)
-		out, err := sys.OpenEntryNoFollow(dir, name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if errors.Is(err, fs.ErrExist) {
-			current, exists, readErr := readTimerFile(func() (*os.File, error) { return sys.OpenEntryNoFollow(dir, name, os.O_RDONLY, 0) })
-			if readErr != nil || !exists || current != file.Contents {
-				return errors.Join(errTimerChanged, readErr)
-			}
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		_, writeErr := io.WriteString(out, file.Contents)
-		if err := errors.Join(writeErr, out.Sync(), out.Close()); err != nil {
-			return err
-		}
-	}
-	if err := dir.Sync(); err != nil {
-		return err
-	}
-	if p.manifest.Platform == "systemd" {
-		if err := p.command(ctx, manager, nil, []string{"daemon-reload"}); err != nil {
-			return err
-		}
-	}
-	return p.command(ctx, manager, []string{"bootstrap", p.guiDomain(), p.files[0].Path}, []string{"enable", "--now", p.label + ".timer"})
-}
-
-func (p TimerPlan) removeTimer(ctx context.Context, dir *os.File, manager TimerManager) error {
+func (p timerPlan) removeTimer(ctx context.Context, dir *os.File, manager TimerManager) error {
 	if err := p.command(ctx, manager, []string{"bootout", p.guiLabel()}, []string{"disable", "--now", p.label + ".timer"}); err != nil {
 		return err
 	}
@@ -292,10 +210,9 @@ func (p TimerPlan) removeTimer(ctx context.Context, dir *os.File, manager TimerM
 	return nil
 }
 
-func (p TimerPlan) guiDomain() string { return fmt.Sprintf("gui/%d", p.manifest.UID) }
-func (p TimerPlan) guiLabel() string  { return p.guiDomain() + "/" + p.label }
+func (p timerPlan) guiLabel() string { return fmt.Sprintf("gui/%d/%s", p.manifest.UID, p.label) }
 
-func (p TimerPlan) command(ctx context.Context, manager TimerManager, launchd, systemd []string) error {
+func (p timerPlan) command(ctx context.Context, manager TimerManager, launchd, systemd []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

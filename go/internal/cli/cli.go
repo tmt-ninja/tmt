@@ -442,9 +442,6 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case tick.BackgroundCommand:
 		return app.runBackgroundClock(ctx, root)
 	case "tick":
-		if len(invocation.path) >= 2 && invocation.path[1] == "timer" {
-			return app.runTickTimer(ctx, root, userHome, invocation, stdout, stderr)
-		}
 		if len(invocation.path) == 2 && invocation.path[1] == "status" {
 			return runTickStatus(root, invocation, stdout, stderr)
 		}

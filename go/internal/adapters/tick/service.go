@@ -164,6 +164,10 @@ func StopService(root home.Root, now uint64) error {
 // EndBackgroundClock asks the running background clock to end without a
 // person's stop, so the next use starts the current build.
 func EndBackgroundClock(root home.Root) error {
+	// Without a record there is nothing to end, and nothing to create.
+	if record, err := ReadService(root); err != nil || record.Background == "" {
+		return err
+	}
 	_, err := ChangeService(root, func(r *ServiceRecord) bool {
 		if r.Background == "" || r.EndToken == r.Background {
 			return false

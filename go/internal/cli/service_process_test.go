@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -293,6 +294,75 @@ func TestBackgroundClockStartsOnceAndStaysStopped(t *testing.T) {
 	}
 	if again := w.service("start"); again.State != "running" || len(w.processes()) != 1 {
 		t.Fatalf("second start = %+v, clocks %v", again, w.processes())
+	}
+
+	// The end of an installation is not a person's stop.
+	endClockForUninstall(w.root)
+	if status := w.service("status"); status.State != "stopped" || status.StoppedAtMs != nil {
+		t.Fatalf("after an uninstall = %+v", status)
+	}
+}
+
+func TestUpgradeMovesToTheBackgroundClock(t *testing.T) {
+	world := t.TempDir()
+	t.Setenv("HOME", world)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
+	root := home.Root{Dir: filepath.Join(world, "state")}
+	app := application{timerManager: func(context.Context, string, []string) error {
+		t.Error("a timer that TMT does not own reached the manager")
+		return nil
+	}}
+	if row := app.moveToBackgroundClock(root); row != nil {
+		t.Fatalf("without a timer = %+v", row)
+	}
+	if _, err := os.Lstat(root.Dir); !os.IsNotExist(err) {
+		t.Fatalf("an upgrade without a clock created state: %v", err)
+	}
+
+	stamp := sha256.Sum256([]byte(root.Dir))
+	path := filepath.Join(world, "Library", "LaunchAgents", fmt.Sprintf("io.tmt.tick.%x.plist", stamp[:12]))
+	if runtime.GOOS == "linux" {
+		path = filepath.Join(world, "config", "systemd", "user", fmt.Sprintf("io.tmt.tick.%x.service", stamp[:12]))
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("a person's own file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	row := app.moveToBackgroundClock(root)
+	if row == nil || row.Status != "skipped" || row.SettingsPath != path {
+		t.Fatalf("a changed timer = %+v", row)
+	}
+	if body, err := os.ReadFile(path); err != nil || string(body) != "a person's own file" {
+		t.Fatalf("a changed timer was touched: %q, %v", body, err)
+	}
+	// Every release must be able to read and print the row.
+	raw, err := json.Marshal(install.IntegrationRefreshReport{Integrations: []install.IntegrationRefreshRow{*row}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, ok := parseIntegrationRefresh(raw)
+	if hints := upgradeIntegrationHints(&report); !ok || len(hints) != 1 || !strings.Contains(hints[0], "minute timer") {
+		t.Fatalf("report = %s, hints %v", raw, hints)
+	}
+
+	now := uint64(time.Now().UnixMilli())
+	lease, err := tick.Acquire(root, "run", "older-build", nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
+	status, err := tick.Status(root, now)
+	if err != nil || status.Holder == nil {
+		t.Fatalf("lease = %+v, %v", status, err)
+	}
+	if _, err := tick.ChangeService(root, func(r *tick.ServiceRecord) bool { r.Background = status.Holder.Token; return true }); err != nil {
+		t.Fatal(err)
+	}
+	app.moveToBackgroundClock(root)
+	if record, err := tick.ReadService(root); err != nil || record.EndToken != status.Holder.Token || record.StoppedAtMs != nil {
+		t.Fatalf("a clock of another build = %+v, %v", record, err)
 	}
 }
 

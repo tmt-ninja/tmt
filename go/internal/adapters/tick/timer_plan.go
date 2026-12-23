@@ -13,7 +13,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
@@ -32,40 +31,21 @@ type timerManifest struct {
 	Path       string `json:"path"`
 }
 
-type TimerPlan struct {
+type timerPlan struct {
 	manifest timerManifest
-	files    []TimerFile
+	files    []timerFile
 	label    string
 }
 
-type TimerFile struct {
-	Path     string `json:"path"`
-	Contents string `json:"contents"`
+type timerFile struct {
+	Path     string
+	Contents string
 }
 
-type TimerPreview struct {
-	SchemaVersion   uint8       `json:"schemaVersion"`
-	Action          string      `json:"action"`
-	Label           string      `json:"label"`
-	Manager         string      `json:"manager"`
-	Scope           string      `json:"scope"`
-	Command         []string    `json:"command"`
-	DataRoot        string      `json:"dataRoot"`
-	Files           []TimerFile `json:"files"`
-	RequiresConsent bool        `json:"requiresConsent"`
-	IdleAlerts      bool        `json:"idleAlerts"`
-}
-
-func DiscoverTimer(root home.Root, executable, userHome string, lookup home.Env) (TimerPlan, error) {
-	executable, err := install.TimerExecutable(executable)
-	if err != nil {
-		return TimerPlan{}, err
-	}
-	path, ok := lookup("PATH")
-	if !ok {
-		return TimerPlan{}, errors.New("timer installation needs a UTF-8 PATH")
-	}
-	m := timerManifest{Version: 1, UID: os.Geteuid(), Root: root.Dir, Home: userHome, Executable: executable, Path: path}
+// discoverTimer names the timer files of root. Program and PATH are those of
+// the reader: a retained file is compared with the ones it was made from.
+func discoverTimer(root home.Root, userHome string, lookup home.Env) (timerPlan, error) {
+	m := timerManifest{Version: 1, UID: os.Geteuid(), Root: root.Dir, Home: userHome, Executable: filepath.Join(userHome, flavor.Binary)}
 	switch runtime.GOOS {
 	case "darwin":
 		m.Platform, m.Directory = "launchd", filepath.Join(userHome, "Library", "LaunchAgents")
@@ -76,34 +56,34 @@ func DiscoverTimer(root home.Root, executable, userHome string, lookup home.Env)
 		}
 		m.Platform, m.Directory = "systemd", filepath.Join(config, "systemd", "user")
 	default:
-		return TimerPlan{}, errors.New("user timers require macOS or Linux")
+		return timerPlan{}, errors.New("user timers require macOS or Linux")
 	}
 	return makeTimerPlan(m)
 }
 
-func makeTimerPlan(m timerManifest) (TimerPlan, error) {
+func makeTimerPlan(m timerManifest) (timerPlan, error) {
 	if m.Version != 1 || m.UID < 0 || uint64(m.UID) > 1<<32-1 ||
 		m.Platform != "launchd" && m.Platform != "systemd" || !timerText(m.Path, 32768) {
-		return TimerPlan{}, errors.New("invalid retained timer manifest")
+		return timerPlan{}, errors.New("invalid retained timer manifest")
 	}
 	for _, path := range []string{m.Root, m.Home, m.Directory, m.Executable} {
 		if !filepath.IsAbs(path) || !timerText(path, 16384) {
-			return TimerPlan{}, errors.New("timer paths must be absolute UTF-8 paths without control characters")
+			return timerPlan{}, errors.New("timer paths must be absolute UTF-8 paths without control characters")
 		}
 	}
 	data, err := json.Marshal(m)
 	if err != nil {
-		return TimerPlan{}, err
+		return timerPlan{}, err
 	}
 	stamp := sha256.Sum256([]byte(m.Root))
 	label := fmt.Sprintf("io.tmt.tick.%x", stamp[:12])
 	files := renderTimerFiles(m, label, base64.StdEncoding.EncodeToString(data))
 	for _, file := range files {
 		if len(file.Contents) > timerFileLimit {
-			return TimerPlan{}, errors.New("generated timer files exceed the 128 KiB ownership-read bound")
+			return timerPlan{}, errors.New("generated timer files exceed the 128 KiB ownership-read bound")
 		}
 	}
-	return TimerPlan{manifest: m, files: files, label: label}, nil
+	return timerPlan{manifest: m, files: files, label: label}, nil
 }
 
 func timerText(s string, limit int) bool {
@@ -113,7 +93,7 @@ func timerText(s string, limit int) bool {
 var timerXML = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\"", "&quot;", "'", "&apos;")
 var timerSystemd = strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "%", "%%")
 
-func renderTimerFiles(m timerManifest, label, encoded string) []TimerFile {
+func renderTimerFiles(m timerManifest, label, encoded string) []timerFile {
 	if m.Platform == "launchd" {
 		const body = `<?xml version="1.0" encoding="UTF-8"?>
 <!-- %s%s -->
@@ -127,7 +107,7 @@ func renderTimerFiles(m timerManifest, label, encoded string) []TimerFile {
 <key>ExitTimeOut</key><integer>15</integer>
 </dict></plist>
 `
-		return []TimerFile{{filepath.Join(m.Directory, label+".plist"), fmt.Sprintf(body,
+		return []timerFile{{filepath.Join(m.Directory, label+".plist"), fmt.Sprintf(body,
 			timerTag, encoded, label, timerXML.Replace(m.Executable), flavor.EnvHome, timerXML.Replace(m.Root),
 			timerXML.Replace(m.Home), timerXML.Replace(m.Path), timerXML.Replace(m.Home))}}
 	}
@@ -155,15 +135,9 @@ Unit=%s.service
 WantedBy=timers.target
 `
 	quote := func(value string) string { return "\"" + timerSystemd.Replace(value) + "\"" }
-	return []TimerFile{
+	return []timerFile{
 		{filepath.Join(m.Directory, label+".service"), fmt.Sprintf(service, timerTag, encoded,
 			quote(m.Executable), quote(flavor.EnvHome+"="+m.Root), quote("HOME="+m.Home), quote("PATH="+m.Path), quote(m.Home))},
 		{filepath.Join(m.Directory, label+".timer"), fmt.Sprintf(timer, timerTag, encoded, label)},
 	}
-}
-
-func (p TimerPlan) Preview() TimerPreview {
-	return TimerPreview{SchemaVersion: 1, Action: "timer.preview", Label: p.label, Manager: p.manifest.Platform, Scope: "user",
-		Command: []string{p.manifest.Executable, "tick", "--json"}, DataRoot: p.manifest.Root,
-		Files: append([]TimerFile(nil), p.files...), RequiresConsent: true}
 }

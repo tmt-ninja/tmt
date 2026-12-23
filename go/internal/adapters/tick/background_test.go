@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -104,6 +105,50 @@ func TestAnEndingClockStartsNoMoreWork(t *testing.T) {
 	}
 	if ok, err := work.run(t.Context(), true, func(MinuteReport) error { return nil }); err != nil || !ok || passes != 1 {
 		t.Fatalf("run = %t, %v after %d passes", ok, err, passes)
+	}
+}
+
+func TestIdleScanSkipsTheFirstMinuteAndALongGap(t *testing.T) {
+	const minute = uint64(60_000)
+	at := func(n uint64) clockReading {
+		return clockReading{wallMs: n * minute, elapsed: time.Duration(n) * time.Minute}
+	}
+	var scans []uint64
+	clock := &scriptedClock{at: at(100)}
+	// Each minute's work moves the clock to the next reading.
+	next := []clockReading{at(101), at(106), at(112), at(113)}
+	var done atomic.Bool
+	work := clockWork{
+		time: clock, lease: &recordedClockLease{}, executable: "/fixture/tmt", ending: done.Load,
+		idleScan:           func() bool { scans = append(scans, clock.at.wallMs/minute); return true },
+		cleanupUnconfirmed: func(error) bool { return false },
+		runner: clockProcessFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+			if !slices.Equal(spec.Args, []string{"ops", "squad", "cron", "idle-scan", "--json"}) || spec.Timeout >= 20*time.Second {
+				t.Errorf("unexpected child %+v", spec)
+			}
+			return ports.Bounded{Stdout: []byte("{}")}, nil
+		}),
+		jobPass: func(context.Context, *Window, ports.Process, uint64, func() bool) (JobPassReport, error) {
+			if len(next) == 0 {
+				done.Store(true)
+				return JobPassReport{Complete: true}, nil
+			}
+			// The wait after this pass ends the minute at the next reading.
+			clock.steps, next = next[:1:1], next[1:]
+			return JobPassReport{Complete: true}, nil
+		},
+	}
+	var reports []MinuteReport
+	if _, err := work.run(t.Context(), true, func(report MinuteReport) error { reports = append(reports, report); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(scans, []uint64{101, 106, 113}) || len(reports) != 5 {
+		t.Fatalf("scans at %v in %d minutes", scans, len(reports))
+	}
+	for i, report := range reports {
+		if scanned := report.IdleScan != nil; scanned != (i == 1 || i == 2 || i == 4) || scanned && report.IdleScan.State != "completed" {
+			t.Fatalf("minute %d reports %+v", i, report.IdleScan)
+		}
 	}
 }
 

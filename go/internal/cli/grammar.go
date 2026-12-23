@@ -340,7 +340,6 @@ func registerPublicGrammar() {
 		optionSpec{name: "complete"})
 	registerOrchGrammar()
 	registerEvaluatorGrammar()
-	registerTickTimerGrammar()
 	registerWorkspaceGrammar()
 	for _, name := range []string{
 		"team",
