@@ -129,8 +129,8 @@ tty and foreground-group agreement when the direct terminal query is unavailable
 ## Restore preview
 
 `tmt workspace show [<name>] [--socket PATH] [--json]` reads the exact selected socket's
-snapshot without capture, publication, database initialization, reconciliation or
-provider observation. Outside the original tmux environment, select its absolute
+snapshot without capture, publication, reconciliation or provider observation; like
+a restore, it first brings an older store to the running version. Outside the original tmux environment, select its absolute
 socket path explicitly; no default server or snapshot-directory search occurs.
 Malformed, unsupported, oversized or symlinked snapshots are refused unchanged.
 
@@ -227,9 +227,8 @@ refused session never holds back the others. A member of an already open session
 not run is started only in its own pane from an earlier restore (`@tmt.workspace-pane`),
 proven idle by `IdlePane`. Shared panes and repeated identities start at most once.
 
-Restore checks the snapshot name still names its original unretired UUID before
-starting resume. Renamed, replaced, missing, stale and sessionless identities need
-the user; no fresh conversation or automatic retry is substituted. Resume retains
+Restore finds a saved member by its unretired UUID and starts it under its current
+name. Replaced, missing, stale and sessionless identities need the user; no fresh conversation or automatic retry is substituted. Resume retains
 its own binding, live-agent, session, preset and channel admission rules. Current
 durable coordinates take precedence over snapshot conversation annotations.
 

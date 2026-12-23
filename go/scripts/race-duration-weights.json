@@ -783,7 +783,7 @@
     "TestWorkspaceRefreshSkipsSnapshotFilesystemEffectsOutsideASelectedPane": 0.53,
     "TestWorkspaceRestoreLayoutOnlyUsesPrivateSocketAndReportsRepeat": 0.26,
     "TestWorkspaceRestorePreflightRequiresExactShrinkConsentWithoutHostEffects": 0.01,
-    "TestWorkspaceRestoreReportsUnreadableIdentitiesLikeNative": 0.67,
+    "TestWorkspaceRestoreOfAnUnusableStoreOpensNothing": 0.67,
     "TestWorkspaceRestoreRevivesPrivateExternalCommand": 0.2,
     "TestWorkspaceShowRefusesAbsentMalformedOrSymlinkedSnapshotsWithoutInitializingOrRepairingThem": 0.18,
     "TestWorkspaceShowRetainsTopologyAndLiteralExtensionArgvWithoutCreatingStoragePublishingOrInvokingTmuxProviders": 0.18,

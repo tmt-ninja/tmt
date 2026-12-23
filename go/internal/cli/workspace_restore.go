@@ -231,7 +231,7 @@ func (app application) runWorkspaceRestore(ctx context.Context, root home.Root, 
 	}
 	if errors.Is(err, workspace.ErrRestoreIdentities) {
 		// Native reports this read before reaching the host, without a report.
-		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", workspace.ErrRestoreIdentities.Error(), 1)
+		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error()+". Nothing was restored.", 1)
 	}
 	if err != nil {
 		failure := bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", "Could not restore workspace layout: "+err.Error(), 1)

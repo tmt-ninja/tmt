@@ -1819,7 +1819,8 @@ func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleC
 			t.Fatal(err)
 		}
 		// workspace-snapshot.e2e.test.ts:1258-1266, verbatim.
-		for _, name := range labels[:5] {
+		// "Renamed Agent" and "No Session" have no conversation, so only one agent starts.
+		for _, name := range labels[:4] {
 			var stale any
 			if name == "Stale Agent" {
 				stale = 1
@@ -1939,7 +1940,7 @@ func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleC
 				statuses = append(statuses, [2]string{fmt.Sprint(pane["name"]), fmt.Sprint(pane["status"])})
 			}
 			want := [][2]string{{"Exact Agent", "started"}, {"Stale Agent", "needs_you"}, {"Missing Agent", "needs_you"},
-				{"Replaced Agent", "needs_you"}, {"Renamed Agent", "needs_you"}, {"No Session", "needs_you"},
+				{"Replaced Agent", "needs_you"}, {"New Agent Name", "needs_you"}, {"No Session", "needs_you"},
 				{"workspace-board", "relaunched"}, {panes[7]["id"].(string), "skipped"}}
 			if !slices.Equal(statuses, want) {
 				t.Fatalf("revival = %v, want %v", statuses, want)

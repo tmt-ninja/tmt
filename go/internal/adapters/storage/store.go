@@ -92,6 +92,20 @@ func storagePhase(phase string) {
 	}
 }
 
+// Upgrade brings an existing store to this version's schema, as every command
+// that opens it does. A command that otherwise only reads runs it first, or it
+// fails when it is the first one after an upgrade. A missing store stays so.
+func Upgrade(ctx context.Context, root home.Root) error {
+	if _, err := os.Stat(root.Database); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	store, err := Open(ctx, root)
+	if err != nil {
+		return err
+	}
+	return store.Close()
+}
+
 func Open(ctx context.Context, root home.Root) (*Storage, error) {
 	storagePhase("open")
 	if !filepath.IsAbs(root.Dir) || !home.IsDatabaseOf(root.Dir, root.Database) {
