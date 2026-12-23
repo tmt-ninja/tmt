@@ -18,7 +18,8 @@ a focused test or an incremental build; a longer one is stopped with exit 76, so
 run it with `--heavy`. Waiters are served in order, for up to 30 minutes by
 default. Exit 75 means no place came in time and the command did not run; it is
 not a test result. A call below a command that holds a place passes through. No
-new place is given while a browser run waits for the host to calm down.
+new place is given while a browser run waits for the host to calm down; after 10
+minutes of that the heavy line gets a turn of up to 10 minutes.
 
 `scripts/browser-slot.sh --two-places <reason>` returns every seat to places 1 and
 2 alone, with `--quick` queueing as `--heavy`, until `--all-places` or a restart of
@@ -35,8 +36,9 @@ scripts/browser-slot.sh --identity <self> --tests <n> --minutes <m> -- <playwrig
 ```
 
 Run it from the worktree under test, as one retained background task, and end the
-turn; it waits in line, applies the host-health gate (keeping the place for up to 10
-minutes while the host is busy) and checks for leftovers. It
+turn; it waits in line, applies the host-health gate (keeping the place while the
+host is busy, through up to three waits of 10 minutes with a heavy turn between
+them) and checks for leftovers. It
 wakes the seat the same way [CI wake](development.md#waiting-on-ci-and-the-merge-queue) does.
 Ask tmt-gui-lead first for a run over 6 minutes or a repeat of a failed run on
 an unchanged tree, and name where the OK was given in `--lead-ok`. A refusal or

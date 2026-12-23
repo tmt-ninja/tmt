@@ -29,18 +29,21 @@ which is what zsh's `zsystem flock` takes, so a script using it counts the same 
 
 Browser runs are first come, first served. Every waiter holds a kernel lock on its
 own numbered ticket, so a holder that dies frees its place at once; there is no
-timeout. The holder runs the host-health gate, keeping its place and asking again for up to
-10 minutes while the host is busy, looks for other browsers right before the
-command, and keeps the slot closed while anything its run started is still alive.
+timeout. The holder runs the host-health gate, keeping its place and asking again
+while the host is busy, looks for other browsers right before the command, and
+keeps the slot closed while anything its run started is still alive.
 While it waits at that gate no heavy or quick place is given out: the running jobs
 end, the host calms down, the browser runs, and the line goes on in its order.
+After 10 minutes without passing, the lines get a turn of up to 10 minutes, which
+ends early when nothing waits; then the browser run holds them back again. It is
+refused after the third such 10 minutes. It asks the gate during the turns too.
 
 Exit codes: the command's own; 2 usage or needs the GUI lead's OK; 3 refused
 before the command started; 70 the run left processes behind.
 
 The gate is this repository's host-health.sh; TMT_HOST_HEALTH names another for tests.
 TMT_HEAVY_SLOT_DIR, TMT_BROWSER_SLOT_DIR, TMT_BROWSER_SLOT_PS,
-TMT_BROWSER_SLOT_POLL, TMT_BROWSER_SLOT_GATE_WAIT, TMT_HEAVY_EXTRA_SETTLE,
+TMT_BROWSER_SLOT_POLL, TMT_BROWSER_SLOT_GATE_WAIT, TMT_BROWSER_SLOT_TURN, TMT_HEAVY_EXTRA_SETTLE,
 TMT_QUICK_SECONDS, TMT_HOST_READING (a file holding "<load1> <cores> <pressure level>")
 and TMT exist for isolated tests: another directory is another queue.
 """
@@ -62,6 +65,8 @@ from pathlib import Path
 
 LEAD_MINUTES = 6
 GATE_WAIT_SECONDS = 600
+HEAVY_TURN_SECONDS = 600
+GATE_ROUNDS = 3
 GATE_POLL_SECONDS = 60
 MARKER = "TMT_BROWSER_SLOT_RUN"
 GATE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "host-health.sh")
@@ -359,11 +364,23 @@ def browser_waits(root):
         return not locked(handle)
 
 
+def jobs_wait():
+    """Whether a heavy or quick job stands in line."""
+    for line in ("queue", "quick-queue"):
+        queue = queue_dir(heavy_dir() / line)
+        with mutex(queue):
+            if queued(queue):
+                return True
+    return False
+
+
 def gate():
     script = os.environ.get("TMT_HOST_HEALTH") or GATE
     if not os.access(script, os.X_OK):
         raise Refused(f"no executable host-health gate at {script}; check TMT_HOST_HEALTH")
-    deadline = time.time() + float(os.environ.get("TMT_BROWSER_SLOT_GATE_WAIT", GATE_WAIT_SECONDS))
+    hold = float(os.environ.get("TMT_BROWSER_SLOT_GATE_WAIT", GATE_WAIT_SECONDS))
+    turn = float(os.environ.get("TMT_BROWSER_SLOT_TURN", HEAVY_TURN_SECONDS))
+    rounds, turning, until = 1, False, time.time() + hold
     waiting = None
     try:
         while True:
@@ -372,9 +389,19 @@ def gate():
             if result.returncode == 0:
                 break
             # 1 is the gate's WAIT; anything else is a broken gate and will not clear.
-            if result.returncode != 1 or time.time() >= deadline:
+            over = time.time() >= until
+            if result.returncode != 1 or (over and not turning and rounds == GATE_ROUNDS):
                 raise Refused(f"the host-health gate refused: {verdict}")
-            waiting = waiting or hold_back_heavy()
+            if turning and (over or not jobs_wait()):
+                rounds, turning, until = rounds + 1, False, time.time() + hold
+            elif over and not turning:
+                turning, until = True, time.time() + turn
+                say(f"not calm yet: the heavy line gets a turn (round {rounds} of {GATE_ROUNDS})")
+            if not turning:
+                waiting = waiting or hold_back_heavy()
+            elif waiting:
+                waiting.close()
+                waiting = None
             say(f"host busy, keeping the place: {verdict}")
             time.sleep(poll(GATE_POLL_SECONDS))
     finally:
@@ -872,6 +899,8 @@ def main():
             raise Refused(f"another browser is running:\n{describe(others)}")
         started = time.time()
         record["before"] = standing_doors(rows, tree)
+        load = host_reading()[0]
+        entry["load1"] = None if load is None else round(load, 1)
         code, found = run_command(root, record)
         entry["result"] = "passed" if code == 0 else f"failed ({code})"
         if found:

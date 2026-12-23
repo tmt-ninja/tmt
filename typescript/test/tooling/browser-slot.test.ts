@@ -124,6 +124,7 @@ beforeEach(() => {
     TMT_HEAVY_SLOT_DIR: path.join(root, 'heavy'),
     TMT_BROWSER_SLOT_PS: path.join(root, 'ps'),
     TMT_BROWSER_SLOT_GATE_WAIT: '0',
+    TMT_BROWSER_SLOT_TURN: '0',
     TMT_BROWSER_SLOT_POLL: '0',
     // No room for an extra place unless a test says so: the real host's load stays out.
     TMT_HOST_READING: path.join(root, 'reading'),
@@ -532,6 +533,56 @@ describe('heavy slots', () => {
       { place: null, exit: 75, load1: 9 },
     ]);
     expect(jobs()).toHaveLength(4);
+  });
+
+  /** A browser run at a busy gate; only it gets the faked process list. */
+  const atGate = (seat: string) => {
+    executable('busy', '');
+    env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');
+    const run = held(seat);
+    delete env.TMT_BROWSER_SLOT_PS;
+    return run;
+  };
+
+  it('gives the heavy line a turn when the gate does not pass, then holds it back again', async () => {
+    env.TMT_BROWSER_SLOT_GATE_WAIT = '2';
+    env.TMT_BROWSER_SLOT_TURN = '600';
+    const web = atGate('web');
+    await web.saw('host busy, keeping the place');
+    const a = heavyHeld('a');
+    await a.saw('a browser run waits for a calm host');
+    await web.saw('the heavy line gets a turn (round 1 of 3)');
+    await a.saw('started');
+    // Nothing waits any more, so the turn ends long before its 600 s.
+    await web.saw('the heavy line gets a turn (round 2 of 3)');
+    rmSync(path.join(root, 'busy'));
+    await web.saw('started');
+    expect(await finish(web)).toBe(0);
+    expect(await finish(a)).toBe(0);
+  });
+
+  it('refuses a browser run after the third wait, and logs no run', async () => {
+    env.TMT_BROWSER_SLOT_GATE_WAIT = '0';
+    const two = await twoHeld();
+    const waiter = heavyHeld('waiter');
+    await waiter.saw('no heavy place free');
+    // The line never empties: each turn ends on its own time.
+    env.TMT_BROWSER_SLOT_TURN = '0.2';
+    const web = atGate('web');
+    expect(await web.exit, web.out()).toBe(3);
+    expect(web.out().match(/gets a turn/g)).toHaveLength(2);
+    expect(web.out()).toContain('the host-health gate refused');
+    waiter.child.kill('SIGKILL');
+    for (const run of two) expect(await finish(run)).toBe(0);
+  });
+
+  it('writes the load at the start of a browser run into its log', async () => {
+    reading(4.46, 1);
+    env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');
+    const run = slot('a', ['true']);
+    expect(await run.exit, run.out()).toBe(0);
+    const log = readFileSync(path.join(root, 'state', 'runs.log'), 'utf8');
+    expect(JSON.parse(log.trim())).toMatchObject({ result: 'passed', load1: 4.5 });
   });
 
   it('shows holders and waiters of both kinds', async () => {
