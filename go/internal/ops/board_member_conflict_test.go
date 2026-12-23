@@ -34,6 +34,9 @@ func TestAMemberWhosePaneLostItsMarkNeedsYou(t *testing.T) {
 	if got := strings.Count(screen, "Run in pane %4: "+conflictStep); got != 2 {
 		t.Fatalf("the next step is shown %d times, want the row's line and the header:\n%s", got, screen)
 	}
+	if strings.Contains(screen, "z open") {
+		t.Fatalf("the row offers to open a pane the board cannot reach:\n%s", screen)
+	}
 	agent := app.references.agents[id]
 	agent.parameters = agent.parameters.Clone().Set("presence", "active")
 	agent.parameters.Remove("conflict")
@@ -117,7 +120,7 @@ func TestAConflictOffersItsNextStepAndNoSecondAgent(t *testing.T) {
 	// The jump key names the pane and the command instead of "unavailable".
 	app.notice = nil
 	app.perform(mustParseAction("jump"))
-	if app.notice == nil || !strings.Contains(app.notice.text, "%4") || !strings.Contains(app.notice.text, conflictStep) {
+	if app.notice == nil || !strings.HasPrefix(app.notice.text, "Run in pane %4: "+conflictStep) {
 		t.Fatalf("%+v", app.notice)
 	}
 }

@@ -154,7 +154,7 @@ func (a *boardApp) memberOpenHint(target OpsTarget) *tui.Line {
 		return nil
 	}
 	row := snapshot.Rows[target]
-	if presence, _ := Str(row.Get("presence")); presence != "active" {
+	if presence, _ := Str(row.Get("presence")); presence != "active" || a.conflictOf(target.Identity) != nil {
 		return nil
 	}
 	host, _ := Str(Path(row, "pane", "location", "host"))

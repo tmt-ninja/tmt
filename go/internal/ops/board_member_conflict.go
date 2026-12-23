@@ -31,9 +31,10 @@ func (c *memberConflict) step() string {
 	return "Run in pane " + c.pane + ": " + singleLine(c.nextStep)
 }
 
-// refusal answers a key or a form that would reach or start the member.
+// refusal answers a key or a form that would reach or start the member. The
+// command comes first: a narrow bottom line cuts the end.
 func (c *memberConflict) refusal() string {
-	return "Still runs in pane " + c.pane + ", which lost its mark. " + c.step()
+	return c.step() + " · it still runs there, without its mark"
 }
 
 // conflictLine is the reason with the next step, for the member's header.

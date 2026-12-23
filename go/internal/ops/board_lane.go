@@ -77,19 +77,20 @@ func (a *boardApp) TakeJobs() []LaneJob {
 	}
 	jobs := a.track(a.jobs)
 	a.jobs = nil
-	// The loop paints a placeholder while the person waits on a job.
-	for _, job := range jobs {
-		if job.progress != "" {
-			a.notice = &boardNotice{text: job.progress}
-		}
-	}
 	return jobs
 }
 
 // track counts each job in flight until its result is applied, which a
-// reload waits for (lane.rs in_flight).
+// reload waits for (lane.rs in_flight). The loop paints a job's progress while
+// the person waits on it, and the job's end takes it away: its result may show
+// somewhere else, such as in an open form.
 func (a *boardApp) track(jobs []LaneJob) []LaneJob {
 	for i, job := range jobs {
+		var progress *boardNotice
+		if job.progress != "" {
+			progress = &boardNotice{text: job.progress}
+			a.notice = progress
+		}
 		work := job.work
 		if work == nil {
 			continue
@@ -99,6 +100,9 @@ func (a *boardApp) track(jobs []LaneJob) []LaneJob {
 			apply := work(core)
 			return func(a *boardApp) {
 				a.inFlight = max(a.inFlight-1, 0)
+				if progress != nil && a.notice == progress {
+					a.notice = nil
+				}
 				if apply != nil {
 					apply(a)
 				}
