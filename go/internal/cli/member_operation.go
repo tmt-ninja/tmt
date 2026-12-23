@@ -13,6 +13,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -166,6 +167,9 @@ func settledOperation(ctx context.Context, view restartView) *memberOperationDoc
 // The member whose session just ended its turn may still read as working: its
 // report is published after this, and the worker waits for it.
 func (app application) continueWaitingOperations(ctx context.Context, root home.Root, ended string) {
+	if app.store == nil && !storage.HasWaitingMemberOperation(ctx, root) {
+		return
+	}
 	app, closeStore, failure := app.openRestartStore(ctx, root)
 	if failure != nil {
 		return

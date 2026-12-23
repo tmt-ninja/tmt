@@ -27,7 +27,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
-	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // A restart replaces a member's agent in the member's own place. `tmt restart`
@@ -392,7 +391,8 @@ func (w restartWorker) run(ctx context.Context) *output.Failure {
 	if err := w.advance(ctx, func(o *core.MemberOperation) { o.State = core.OperationQueued }); err != nil {
 		return nil
 	}
-	release, err := w.turn(ctx)
+	// Members are replaced one after another on this machine.
+	release, err := process.WaitTurn(ctx, filepath.Join(w.root.Dir, "member-operation.lock"), restartPoll)
 	if err != nil {
 		return bindingFailure("OPERATION_NOT_STARTED", "The restart could not wait for its turn; nothing was stopped.", 1)
 	}
@@ -402,27 +402,6 @@ func (w restartWorker) run(ctx context.Context) *output.Failure {
 		return failure
 	}
 	return w.watch(ctx)
-}
-
-// turn serializes the members that are being replaced on this machine.
-func (w restartWorker) turn(ctx context.Context) (func(), error) {
-	file, err := os.OpenFile(filepath.Join(w.root.Dir, "member-operation.lock"), os.O_RDWR|os.O_CREATE, 0600)
-	if err != nil {
-		return nil, err
-	}
-	for ctx.Err() == nil {
-		held, err := sys.TryLockExclusive(file)
-		if err != nil {
-			_ = file.Close()
-			return nil, err
-		}
-		if held {
-			return func() { _ = file.Close() }, nil
-		}
-		waitForTalkTimer(ctx, restartPoll)
-	}
-	_ = file.Close()
-	return nil, ctx.Err()
 }
 
 // replace asks for the handoff, stops the old agent once and starts the new
@@ -627,6 +606,11 @@ func restartArguments(operation core.MemberOperation, builtin, elsewhere bool) [
 		}
 	case elsewhere:
 		args = append(args, "--move")
+	}
+	// A launch that ended at once leaves its session marked as gone. The
+	// restart is the user's request to try that session again.
+	if !operation.Fresh {
+		args = append(args, "--retry")
 	}
 	for _, option := range [][2]string{{"--model", operation.Model}, {"--effort", operation.Effort}} {
 		if option[1] != "" {
