@@ -164,6 +164,7 @@ function fixture({
             : {
                 pull_request: {
                   url: `https://api.github.com/repos/pj-tmt/tmt/pulls/${row.number}`,
+                  merged_at: row.merged_at ?? null,
                 },
               }),
           ...row,
@@ -353,6 +354,25 @@ describe('prepared Infra tick evidence', () => {
     expect(repeated.anomalies.some((item) => item.kind === 'newly observed failed run')).toBe(
       false
     );
+  });
+  it('reads tracked runs from one created listing and only an unlisted one by itself', () => {
+    const before = { created_at: '2026-10-17T23:00:00Z' };
+    const old = run(4, { created_at: '2026-09-01T00:00:00Z' });
+    const api = fixture({ runs: [run(2, before), run(3, before)], tracked: [old] });
+    const report = collectInfraTick(api, {
+      ...options,
+      previous: {
+        schema: 1,
+        until: options.since,
+        failedDraftIds: [],
+        failedRunAttempts: [],
+        activeRunIds: [2, 3, 4],
+      },
+    });
+    expect(report.trackedCompletions.map((row: any) => row.run)).toEqual([2, 3, 4]);
+    expect(api.calls.filter((url) => /\/actions\/runs\/\d+$/.test(url))).toEqual([
+      `repos/${options.repository}/actions/runs/4`,
+    ]);
   });
   it('reports a job stranded in a settled terminal run and refuses a fresh or foreign one', () => {
     const queuedJob = {
@@ -741,7 +761,7 @@ describe('prepared Infra tick evidence', () => {
     expect(report.repeated).toHaveLength(1);
     expect(report.repeated[0].occurrences).toHaveLength(2);
   });
-  it('exhausts open history and hydrates closed candidates before selecting interval merges', () => {
+  it('exhausts open history and hydrates only the closed candidates merged in the interval', () => {
     const old = new Date(Date.parse(options.since) - 1000).toISOString();
     const api = fixture({
       open: [
@@ -756,7 +776,9 @@ describe('prepared Infra tick evidence', () => {
     });
     const report = collectInfraTick(api, options);
     expect(report.reviewEvidence.map((row) => row.pr)).toEqual([1, 101]);
-    expect(api.calls.filter((call) => /\/pulls\/(?:101|102)$/.test(call))).toHaveLength(2);
+    expect(api.calls.filter((call) => /\/pulls\/(?:101|102)$/.test(call))).toEqual([
+      `repos/${options.repository}/pulls/101`,
+    ]);
     expect(api.calls.some((call) => call.includes('state=open') && call.endsWith('page=2'))).toBe(
       true
     );
@@ -1872,7 +1894,7 @@ else if(endpoint.includes('/actions/runs?')){
  return JSON.stringify({total_count:jobs.length,jobs});
 } else if(/\\/actions\\/runs\\/\\d+$/.test(endpoint))return JSON.stringify(run(Number(endpoint.split('/').at(-1))));
 else if(endpoint.includes('/actions/jobs/')&&endpoint.endsWith('/logs'))return 'test sampled_failure ... FAILED';
-else if(endpoint.includes('/issues?state=closed'))return JSON.stringify(mode==='hydration-budget'?Array.from({length:30},(_,i)=>({id:1000+i,number:1000+i,node_id:'PR_'+(1000+i),updated_at:until,pull_request:{url:'https://api.github.com/repos/pj-tmt/tmt/pulls/'+(1000+i)}})):[]);
+else if(endpoint.includes('/issues?state=closed'))return JSON.stringify(mode==='hydration-budget'?Array.from({length:30},(_,i)=>({id:1000+i,number:1000+i,node_id:'PR_'+(1000+i),updated_at:until,pull_request:{url:'https://api.github.com/repos/pj-tmt/tmt/pulls/'+(1000+i),merged_at:until}})):[]);
 else if(endpoint.includes('/pulls?')){
  const q=new URL('https://api.github.com/'+endpoint).searchParams, page=Number(q.get('page'));
  const rows=q.get('state')==='open'?Array.from({length:count},(_,i)=>({id:i+1,number:i+1,node_id:'PR_'+(i+1),updated_at:until,head:{sha}})):[];
@@ -1920,7 +1942,7 @@ if (require.main === module) {
               'split-budget',
             ].includes(mode)
               ? []
-              : Array.from({ length: 32 }, (_, i) => i + 1),
+              : Array.from({ length: mode === 'tracked-budget' ? 90 : 32 }, (_, i) => i + 1),
           });
     writeFileSync(cursorFile, cursor);
     const map = path.join(directory, 'review-map.json');
@@ -1937,7 +1959,13 @@ if (require.main === module) {
     const jobBudget = mode === 'failed-job-budget' || mode === 'split-budget';
     const failedCount = mode === 'sampled-logs' ? 10 : jobBudget ? 90 : 0;
     const runs = Array.from(
-      { length: mode.startsWith('live-pages-') ? 101 : failedCount || 32 },
+      {
+        length: mode.startsWith('live-pages-')
+          ? 101
+          : mode === 'tracked-budget'
+            ? 90
+            : failedCount || 32,
+      },
       (_, i) => ({
         id: i + 1,
         head_sha: SHA,
@@ -2009,6 +2037,20 @@ if (require.main === module) {
       cleanup: () => rmSync(directory, { recursive: true, force: true }),
     };
   }
+  it('names no split when the refused reads do not depend on the interval', () => {
+    const test = volume(0, 'tracked-budget');
+    try {
+      const result = test.invoke();
+      expect(result.status, result.stdout + result.stderr).toBe(1);
+      expect(test.currentCursor()).toBe(test.cursor);
+      expect(test.report().windowSplit).toBeUndefined();
+      expect(test.report().anomalies[0].stage).toBe('run evidence');
+      expect(result.stdout).toContain('A shorter --until would not help');
+      expect(result.stdout).not.toContain('with --until');
+    } finally {
+      test.cleanup();
+    }
+  });
   it('names a live backoff deadline without a split hint or cursor advance', () => {
     const test = volume(0, 'live-backoff-deadline');
     try {
@@ -2216,7 +2258,7 @@ if (require.main === module) {
       }
     }
   );
-  it.each([20, 30])('completes a %i-PR, 50-call non-review window in one invocation', (count) => {
+  it.each([20, 30])('completes a %i-PR non-review window in one invocation', (count) => {
     const test = volume(count);
     try {
       const result = test.invoke();
@@ -2224,7 +2266,8 @@ if (require.main === module) {
       expect(test.report()).toMatchObject({
         complete: true,
         until: options.until,
-        evidence: { requests: 51, reviewQueries: 1, reviewPoints: 1 },
+        // One of these finds none of this fixture's tracked runs: the created listing.
+        evidence: { requests: 52, reviewQueries: 1, reviewPoints: 1 },
       });
       expect(
         test.report().reviewEvidence.map((row: any) => ({
@@ -2267,7 +2310,7 @@ if (require.main === module) {
     try {
       const result = test.invoke();
       expect(result.status, result.stdout + result.stderr).toBe(0);
-      expect(test.report()).toMatchObject({ complete: true, evidence: { requests: 55 } });
+      expect(test.report()).toMatchObject({ complete: true, evidence: { requests: 56 } });
       const reads = test
         .calls()
         .filter((row) => /\/(?:pulls|issues)\/\d+/.test(row.endpoint ?? ''));
@@ -2300,7 +2343,7 @@ if (require.main === module) {
             : { stage: 'PR review', prCount: 20 }
         );
       if (mode === 'hydration-budget') {
-        expect(test.report().evidence.requests).toBe(50);
+        expect(test.report().evidence.requests).toBe(51);
         expect(test.calls().some((row) => /\/pulls\/\d+$/.test(row.endpoint ?? ''))).toBe(false);
         expect(test.calls().some((row) => row.endpoint === 'graphql:InfraTickReviews')).toBe(false);
       }
@@ -2700,7 +2743,26 @@ describe('PR discovery membership and hydration boundaries', () => {
       api.calls
         .filter((url) => /\/pulls\/\d+$/.test(url))
         .map((url) => Number(url.split('/').at(-1)))
-    ).toEqual([1, 3, 5, 6]);
+    ).toEqual([1, 5]);
+  });
+  it('reads only the merges inside the interval, so a shorter interval costs less', () => {
+    const middle = new Date(
+      (Date.parse(options.since) + Date.parse(options.until)) / 2
+    ).toISOString();
+    const closed = [
+      { ...pr(1), state: 'closed', merged_at: options.since },
+      { ...pr(2), state: 'closed', merged_at: options.until },
+      { ...pr(3), state: 'closed', merged_at: null },
+    ];
+    const hydrated = (until: string) => {
+      const api = fixture({ closed, files: [{ filename: '.github/ci.yml' }] });
+      expect(collectInfraTick(api, { ...options, until }).complete).toBe(true);
+      return api.calls
+        .filter((url) => /\/pulls\/\d+$/.test(url))
+        .map((url) => url.split('/').at(-1));
+    };
+    expect(hydrated(options.until)).toEqual(['1', '2']);
+    expect(hydrated(middle)).toEqual(['1']);
   });
   it.each([76, 77])(
     'reserves all H reads plus the review batch with %i calls already spent',
