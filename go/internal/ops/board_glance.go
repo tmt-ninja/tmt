@@ -379,9 +379,7 @@ func (a *boardApp) glancePaste(text string) bool {
 	if _, menu := a.glanceMember(); menu == nil || !a.glance.editing || a.input != nil {
 		return false
 	}
-	if !strings.ContainsFunc(text, unicode.IsControl) {
-		a.glance.text.Insert(text, formOtherLimit)
-	}
+	a.glance.text.Insert(pastedLine(text), formOtherLimit)
 	return true
 }
 

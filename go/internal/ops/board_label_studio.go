@@ -356,9 +356,7 @@ func (a *boardApp) labelText(text string) {
 	s := a.labelStudio
 	switch s.field {
 	case labelName:
-		if !hasControl(text, "") {
-			s.name.Insert(sanitize(text), 256)
-		}
+		s.name.Insert(pastedLine(text), 256)
 	case labelSymbol:
 		text = strings.TrimSpace(text)
 		// A terminal may send an emoji's variation, tone or second flag half
