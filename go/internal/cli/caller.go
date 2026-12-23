@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -133,6 +134,18 @@ func (s callerSelector) callerEvidence(ctx context.Context, pid int, budget time
 		return callerAgent, nil
 	}
 	return callerHuman, chain
+}
+
+// isPerson reports whether the user calls from their own terminal. Doubt is no.
+func (s callerSelector) isPerson(ctx context.Context) bool {
+	return s.callerKind(ctx, os.Getpid(), time.Second) == callerHuman
+}
+
+// userOnly refuses a change of who the user is, with the command for them.
+func userOnly(message, command string) *output.Failure {
+	failure := bindingFailure(core.HumanRequired, message, 5)
+	failure.Suggestion = "The user can run: " + flavor.Binary + " " + command
+	return failure
 }
 
 // mayPromptUpgrade mirrors native preview::can_prompt_upgrade: only an

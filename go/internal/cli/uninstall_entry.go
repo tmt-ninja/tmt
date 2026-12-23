@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -56,6 +58,7 @@ func (app application) runUninstall(ctx context.Context, inv invocation, root ho
 			return 0
 		}
 	}
+	endClockForUninstall(root)
 	result, err := plan.Apply(ctx)
 	if err != nil {
 		return fail("UNINSTALL_ERROR", fmt.Sprintf("Uninstall stopped after removing %d item(s): %s", len(result.Removed), err),
@@ -63,6 +66,24 @@ func (app application) runUninstall(ctx context.Context, inv invocation, root ho
 	}
 	report.removed, report.deleted, report.done = result.Removed, result.Deleted, true
 	return publish(stdout, stderr, report, inv.json)
+}
+
+// endClockForUninstall asks a background clock to end and gives it the time
+// its work in progress may take. A clock that is still there after that ends by
+// itself once its home or its record is gone.
+func endClockForUninstall(root home.Root) {
+	if tick.EndBackgroundClock(root) != nil {
+		return
+	}
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		status, err := tick.Status(root, uint64(time.Now().UnixMilli()))
+		if err != nil || status.State != "running" {
+			return
+		}
+		if record, err := tick.ReadService(root); err != nil || status.Holder == nil || record.Background != status.Holder.Token {
+			return
+		}
+	}
 }
 
 func previewUninstall(w io.Writer, plan install.NativeUninstallPlan, userHome string, purge bool) error {

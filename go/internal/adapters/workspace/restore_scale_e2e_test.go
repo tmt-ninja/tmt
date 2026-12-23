@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func main() {
@@ -54,6 +56,9 @@ func main() {
 	out, err := hook.CombinedOutput()
 	fmt.Printf("fake claude %s %s hook=%v %s\n", source, session, err, out)
 	<-stop
+	if _, err := os.Stat(self + ".slow"); err == nil {
+		time.Sleep(1500 * time.Millisecond)
+	}
 }
 `
 
@@ -248,6 +253,43 @@ func (r restoredTeam) statuses() map[string]int {
 	return counts
 }
 
+// closeSession closes one session and waits until every member in it has ended.
+// live is not enough for that: it loses a member with its pane, while the agent
+// may still run and its owner has still to write the end.
+func (s *scaleTeam) closeSession(name string) {
+	s.w.t.Helper()
+	db, err := sql.Open("sqlite", readOnlyOracleDSN(s.w.database()))
+	if err != nil {
+		s.w.t.Fatal(err)
+	}
+	defer db.Close()
+	var pids []string
+	for member, place := range s.live() {
+		if !strings.HasPrefix(place, name+"|") {
+			continue
+		}
+		var agent, owner int
+		if err := db.QueryRowContext(s.w.ctx, `SELECT b.runtime_pid, b.launch_owner_pid FROM bindings b
+			JOIN identities i ON i.id = b.identity_id WHERE i.name = ?`, member).Scan(&agent, &owner); err != nil {
+			s.w.t.Fatalf("processes of %s: %v", member, err)
+		}
+		pids = append(pids, strconv.Itoa(agent), strconv.Itoa(owner))
+	}
+	if len(pids) == 0 {
+		s.w.t.Fatalf("no member runs in %q", name)
+	}
+	s.w.tmux("kill-session", "-t", "="+name)
+	s.w.waitFor(10*time.Second, "every member of the closed session to end", func() bool {
+		// ps exits 1 when it finds none of them.
+		res, err := clitest.RunSpec(s.w.ctx, ports.ProcessSpec{Path: "/bin/ps", Args: []string{"-o", "pid=", "-p", strings.Join(pids, ",")},
+			Env: s.w.env(restoreRun{outside: true}), Timeout: 5 * time.Second, MaxOut: 1 << 20})
+		if err != nil || res.ExitCode > 1 || len(res.Stderr) != 0 {
+			s.w.t.Fatalf("list processes: exit %d, %v: %s", res.ExitCode, err, res.Stderr)
+		}
+		return len(strings.TrimSpace(string(res.Stdout))) == 0
+	})
+}
+
 func (s *scaleTeam) crash() {
 	s.w.crashServer()
 	s.w.waitFor(3*time.Second, "the server to be gone", func() bool { return !s.w.alive() })
@@ -380,6 +422,14 @@ func TestWorkspaceRestoreBringsAWholeTeamBackHoweverOftenItIsAsked(t *testing.T)
 	withScaleTeam(t, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
 		before := team.place()
 		team.crash()
+		// A member renamed after the last save comes back under its new name.
+		last := scaleMembers - 1
+		old, renamed := team.members[last], team.members[last]+"-renamed"
+		w.requireOK(w.run(restoreRun{outside: true}, "mv", old, renamed), "rename a saved member")
+		team.members[last] = renamed
+		before.Members[renamed] = before.Members[old]
+		delete(before.Members, old)
+		before.Squads = strings.ReplaceAll(before.Squads, old, renamed)
 		first := team.restore(0)
 		team.requirePlace("after the crash", before)
 		if got := first.statuses(); got["started"] != scaleMembers || got["relaunched"] != 1 {
@@ -408,8 +458,7 @@ func TestWorkspaceRestoreBringsAWholeTeamBackHoweverOftenItIsAsked(t *testing.T)
 		})
 		team.fullest()
 
-		w.tmux("kill-session", "-t", "=core")
-		w.waitFor(10*time.Second, "the closed session's members to end", func() bool { return len(team.live()) < scaleMembers })
+		team.closeSession("core")
 		lost := team.restore(0)
 		team.requirePlace("after one lost session", before)
 		for _, session := range lost.Sessions {
@@ -420,16 +469,30 @@ func TestWorkspaceRestoreBringsAWholeTeamBackHoweverOftenItIsAsked(t *testing.T)
 
 		// A member that a person started somewhere else meanwhile stays there.
 		// Its start saves a workspace without the closed session, so the
-		// fullest one is chosen from the list.
+		// fullest one is chosen from the list. An agent needs a moment to end
+		// after its pane is gone, and nobody waits for it (#8875).
+		slow := filepath.Join(w.wrapperDir, "claude.slow")
+		if err := os.WriteFile(slow, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
 		w.tmux("kill-session", "-t", "=core")
-		w.waitFor(10*time.Second, "the closed session's members to end", func() bool { return len(team.live()) < scaleMembers })
-		w.tmux("new-window", "-d", "-t", "=misc:", "-n", "elsewhere", "-e", "PATH="+w.paneEnv, shellWord(w.rt.executable)+" resume member-08")
+		// Asked twice at once, only one of the two starts; the window of the
+		// other closes with its refusal.
+		for range 2 {
+			w.tmux("new-window", "-d", "-t", "=misc:", "-n", "elsewhere", "-e", "PATH="+w.paneEnv, shellWord(w.rt.executable)+" resume member-08")
+		}
 		w.waitFor(10*time.Second, "the member to run elsewhere", func() bool { return strings.Contains(team.live()["member-08"], "|elsewhere|") })
+		w.waitFor(10*time.Second, "the second resume to refuse", func() bool {
+			return strings.Count(w.tmuxTrim("list-windows", "-t", "=misc:", "-F", "#{window_name}"), "elsewhere") == 1
+		})
 		moved := team.restore(0, team.fullest())
 		index := slices.IndexFunc(moved.Revival, func(row restoredMember) bool { return row.Name == "member-08" })
 		if index < 0 || moved.Revival[index].Message != "skipped (already running)" ||
 			!strings.Contains(team.live()["member-08"], "|elsewhere|") || len(team.live()) != scaleMembers {
 			t.Fatalf("restore beside a moved member = %+v, members %v", moved.Revival, team.live())
+		}
+		if err := os.Remove(slow); err != nil {
+			t.Fatal(err)
 		}
 	})
 }

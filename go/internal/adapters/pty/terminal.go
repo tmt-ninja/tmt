@@ -28,6 +28,22 @@ var errTerminalProtocol = errors.New("unexpected built-in terminal frame")
 
 const terminalBudget = 3 * time.Second
 
+const startingReason = "a relaunched launcher has not bound yet"
+
+// TerminalStarting reports that a terminal could not be opened because a
+// program is being started in it and has not bound yet.
+func TerminalStarting(err error) bool {
+	var failure *HostFailure
+	return errors.As(err, &failure) && failure.Reason == startingReason
+}
+
+// TerminalSilent reports that a supervisor did not answer within its time.
+func TerminalSilent(err error) bool {
+	var failure *HostFailure
+	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &failure) &&
+		(errors.Is(failure.IO, context.DeadlineExceeded) || errors.Is(failure.IO, os.ErrDeadlineExceeded))
+}
+
 // TerminalConnection is a single authenticated supervisor connection.
 type TerminalConnection struct {
 	socket  *net.UnixConn
@@ -39,6 +55,12 @@ type TerminalConnection struct {
 // accepts only the exact member socket under the resolved Go root.
 func OpenTerminal(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (*TerminalConnection, error) {
 	return openTerminal(ctx, root, identity, binding, false)
+}
+
+// OpenTerminalState is OpenTerminal with the supervisor's own answer to
+// whether the program runs, is suspended or has ended, or a shell runs there.
+func OpenTerminalState(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (*TerminalConnection, TerminalState, error) {
+	return openTerminalState(ctx, root, identity, binding, false, process.Runner{})
 }
 
 func openTerminal(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, runningOnly bool) (*TerminalConnection, error) {
@@ -257,6 +279,10 @@ func (c *TerminalConnection) withDeadline(ctx context.Context, operation func() 
 	if !stop() || ctx.Err() != nil {
 		return ctx.Err()
 	}
+	// The socket can time out a moment before ctx does.
+	if err != nil && !deadline.IsZero() && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
 	return err
 }
 
@@ -272,6 +298,9 @@ func privateTerminalPath(path string, kind os.FileMode) bool {
 }
 
 func verifyTerminal(ctx context.Context, identity core.Identity, binding core.Binding, state ptyprotocol.ControlReply, runner ports.Process) (core.EndpointProbe, error) {
+	if state.Relaunching {
+		return core.EndpointProbe{}, hostEvidence(startingReason)
+	}
 	if state.Marker == nil || uint64(state.PanePID) != binding.PanePID ||
 		state.Ended == nil && !state.Shell && binding.PaneIncarnation == nil {
 		return core.EndpointProbe{}, ErrTerminalUnverified
@@ -305,7 +334,7 @@ func snapshotFromState(ctx context.Context, binding core.Binding, state ptyproto
 	// Native lets the launcher itself, the pane process, observe its own
 	// pane to bind; no reader here is that process.
 	if state.Relaunching {
-		return core.EndpointProbe{}, hostEvidence("a relaunched launcher has not bound yet")
+		return core.EndpointProbe{}, hostEvidence(startingReason)
 	}
 	pids := []int{int(state.SupervisorPID)}
 	running := state.Ended == nil && !state.Shell

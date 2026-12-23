@@ -43,7 +43,10 @@ func (s *Server) dispatch(ctx context.Context, d document) (any, error) {
 	cfg := s.cfg
 	switch op := d.text("op"); op {
 	case "network.invite":
-		if cfg.Invites == nil || !d.only("op", "input") {
+		if cfg.Invites == nil {
+			return nil, noNetworkEntry()
+		}
+		if !d.only("op", "input") {
 			return nil, invalid()
 		}
 		var input remotestore.InviteRequest
@@ -52,7 +55,10 @@ func (s *Server) dispatch(ctx context.Context, d document) (any, error) {
 		}
 		return cfg.Invites.Issue(ctx, nil, input)
 	case "network.confirm":
-		if cfg.Invites == nil || !d.only("op", "inviteId", "words") {
+		if cfg.Invites == nil {
+			return nil, noNetworkEntry()
+		}
+		if !d.only("op", "inviteId", "words") {
 			return nil, invalid()
 		}
 		if err := cfg.Invites.Confirm(ctx, d.text("inviteId"), d.text("words")); err != nil {

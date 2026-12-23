@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"reflect"
 	"strings"
 	"testing"
@@ -67,7 +68,7 @@ func TestBoardRoomsAndInboxMatchCLIWithoutAcknowledging(t *testing.T) {
 func TestBoardSessionMatchesCLIWithoutChangingRecords(t *testing.T) {
 	runCLIWorlds(t, false, func(t *testing.T, w *cliProcessWorld) {
 		w.createdIdentity("Board Ada")
-		w.jsonCommand("config", "set", "user.name", "Board Ada", "--global")
+		storagetest.RecordUser(t, w.root, "Board Ada")
 		listed := w.jsonCommand("ls")
 		shown := w.jsonCommand("config", "show")
 		flow := w.jsonCommand("x", "flow", "--since", "1h", "--bucket", "30m")

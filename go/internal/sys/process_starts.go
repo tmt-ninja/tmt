@@ -24,6 +24,10 @@ type ProcessStart struct {
 	// Terminal is the device of the process's controlling terminal, or zero
 	// when it has none or the source did not report it.
 	Terminal uint64
+	// Exiting marks a Linux process whose main thread has ended (State Z) while
+	// other threads remain. The kernel still names it as its children's parent;
+	// a zombie with no thread left has none.
+	Exiting bool
 }
 
 // SameStart reports whether two reads of one PID saw the same start. Ticks

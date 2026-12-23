@@ -260,6 +260,9 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 		}
 		defer clear(w.Seed[:])
 		publication, e = freeze(o, v, w)
+		if errors.Is(e, colabmodel.ErrInvalid) && v.Archived() {
+			return page.ErrArchived
+		}
 		if e == nil && publication == nil {
 			out.Status = "unchanged"
 			out.Revision = v.Revision

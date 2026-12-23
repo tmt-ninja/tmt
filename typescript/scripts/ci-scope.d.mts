@@ -313,3 +313,10 @@ export function notifyMainFullFailure(
   request: MainVerificationRequest,
   options?: { sleep?: (milliseconds: number) => void }
 ): { readonly created: boolean; readonly commentId: number };
+export const COLAB_CORE_ONLY_GO: readonly string[];
+export function isColabCoreOnlyGo(path: string): boolean;
+export function selectColabSmoke(
+  paths: readonly string[],
+  map?: unknown,
+  tmtSources?: () => unknown
+): boolean;

@@ -22,7 +22,8 @@ type RelaunchRefused struct{ Reason string }
 func (e *RelaunchRefused) Error() string { return e.Reason }
 
 // RelaunchTerminal submits one launch on the exact retained terminal. An
-// inferred missing socket is insufficient to authorize independent launch.
+// inferred missing socket is insufficient to authorize independent launch. A
+// LaunchNotStarted error means that no launch request was sent.
 func RelaunchTerminal(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding,
 	kind ptyprotocol.RelaunchKind, program []string) (MemberLaunchResult, error) {
 	var result MemberLaunchResult
@@ -48,9 +49,10 @@ func RelaunchTerminal(ctx context.Context, root home.Root, identity core.Identit
 	}
 	member, err := OpenTerminal(check, root, identity, binding)
 	if err != nil {
-		return result, err
+		return result, &LaunchNotStarted{Cause: err}
 	}
 	defer member.Close()
+	requested := false
 	err = member.withDeadline(check, func() error {
 		caps, err := member.control(ptyprotocol.Control{Tag: ptyprotocol.ControlCapabilities})
 		if err != nil {
@@ -62,6 +64,7 @@ func RelaunchTerminal(ctx context.Context, root home.Root, identity core.Identit
 		if !caps.CapRelaunch {
 			return ErrTerminalRelaunchUnsupported
 		}
+		requested = true
 		reply, err := member.control(ptyprotocol.Control{Tag: ptyprotocol.ControlRelaunch, RelaunchKind: kind, Program: program})
 		if err != nil {
 			return err
@@ -74,6 +77,9 @@ func RelaunchTerminal(ctx context.Context, root home.Root, identity core.Identit
 		}
 		return nil
 	})
+	if err != nil && !requested {
+		return result, &LaunchNotStarted{Cause: err}
+	}
 	if err != nil || kind == ptyprotocol.RelaunchShell {
 		return result, err
 	}

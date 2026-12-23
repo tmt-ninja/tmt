@@ -4,6 +4,7 @@ import { BearerArtifact } from './bearer-artifact.js';
 import { localTime } from './expiry.js';
 import { text } from './strings.js';
 import { RetentionHint } from './retention-hint.js';
+import { GuestSection } from './guest-share.js';
 import { StorageSection } from './storage-section.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNotificationModalPresence } from './reply-notification-context.js';
@@ -297,6 +298,7 @@ export function ShareDialog({
                 <p>Later joins receive the current key and up to 63 earlier keys.</p>
               )}
             </details>
+            {port.guests && <GuestSection port={port.guests} pageId={pageId} />}
             {port.storage && <StorageSection port={port.storage} pageId={pageId} title={title} />}
             <section aria-label="Page lifecycle">
               <h3>Retention and lifecycle</h3>

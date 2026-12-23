@@ -49,7 +49,7 @@ func TestResumeAfterIndependentlyRecordedSessionMatchesNative(t *testing.T) {
 	// Native resume answers the recorded process first in preflight_attached
 	// (run_command/resume.rs:26-64, check_process :66-89), then rechecks it
 	// at launch in can_admit (run.rs:548-566): gone resumes, live and stopped
-	// refuse as still attached, unknown refuses as unconfirmed. A fresh run
+	// refuse (a live one as already running), unknown refuses as unconfirmed. A fresh run
 	// has only can_admit (run.rs:548-605): live and stopped refuse, gone
 	// launches, and unknown fences the row to unknown and warns that
 	// delivery is off; the Claude launch's exact-row intent then refuses the
@@ -57,7 +57,7 @@ func TestResumeAfterIndependentlyRecordedSessionMatchesNative(t *testing.T) {
 	const attached = "status=5 argv= stderr=error: An agent is still attached to this pane (possibly suspended). Resume it with fg or exit it first"
 	want := map[string]string{
 		"resume gone":    "status=0 ",
-		"resume live":    "status=5 argv= stderr=error: The recorded agent is still attached to pane ",
+		"resume live":    "status=5 argv= stderr=error: Direct is already running in tmux pane ",
 		"resume stopped": "status=5 argv= stderr=error: The recorded agent is still attached to pane ",
 		"resume unknown": "status=5 argv= stderr=error: TMT cannot confirm that the recorded agent in pane ",
 		"run gone":       "status=0 ",

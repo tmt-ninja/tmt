@@ -77,6 +77,8 @@ import {
   selectBrowserUi,
   selectWireContracts,
   selectColabServed,
+  selectColabSmoke,
+  COLAB_CORE_ONLY_GO,
   selectColabAcceptance,
   selectsColabFull,
   componentMap,
@@ -3652,6 +3654,7 @@ describe('CI diff and command integration', () => {
         colab_component_specs: '',
         colab_served: 'false',
         colab_acceptance: 'false',
+        colab_smoke: 'false',
         colab_chrome: 'false',
         colab_container: 'false',
         colab_power_cut: 'false',
@@ -5188,7 +5191,7 @@ describe('required CI gate', () => {
       'utf8'
     );
     expect(reporter).toContain(
-      "if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'"
+      "if: (github.event_name == 'schedule' || github.event_name == 'workflow_run') && github.ref == 'refs/heads/main'"
     );
     expect(reporter).toContain('concurrency: scheduled-failure-${{ github.workflow }}');
     expect(reporter).toContain('<!-- nightly-go-race -->');
@@ -5225,29 +5228,41 @@ describe('required CI gate', () => {
   it('shares the Go test cache but permits only the main push race job to save it', () => {
     const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
     const go = readFileSync(new URL('../../../.github/workflows/go.yml', import.meta.url), 'utf8');
-    for (const workflow of [ci, go]) {
-      const restore = workflow.split(' - &go-cache-restore\n')[1]!.split('\n      - ')[0]!;
+    const hosted = readFileSync(
+      new URL('../../../.github/workflows/hosted-test.yml', import.meta.url),
+      'utf8'
+    );
+    const prefix =
+      "go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}";
+    for (const [workflow, anchor] of [
+      [ci, 'go-cache-restore'],
+      [go, 'go-cache-restore'],
+      [hosted, 'go-cache'],
+    ]) {
+      const restore = workflow!.split(` - &${anchor}\n`)[1]!.split('\n      - ')[0]!;
       expect(restore).toContain('uses: actions/cache/restore@v4');
-      expect(restore).toContain(
-        "key: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}"
-      );
-      expect(restore).not.toContain('restore-keys');
-      expect(workflow).toContain('      - *go-cache-restore');
+      // A saved exact key would pin every job to that day's sources; the prefix takes the newest.
+      expect(restore).toContain(`key: ${prefix}-newest\n`);
+      expect(restore).toContain(`restore-keys: ${prefix}`);
+      expect(workflow).toContain(`      - *${anchor}`);
     }
     const writer = ci.split('\n  go-race:\n')[1]!.split('\n  unit-tests:')[0]!;
-    expect(writer).toContain(
-      "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-primary-key != '' && steps.go-cache.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4"
-    );
+    expect(writer).toContain(`PREFIX: ${prefix}\n`);
+    expect(writer).toContain('run: echo "key=$PREFIX-$(date -u +%F)" >> "$GITHUB_OUTPUT"');
+    expect(writer).toContain('lookup-only: true');
+    const unsaved =
+      "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-today.outcome == 'success' && steps.go-today.outputs.cache-hit != 'true'\n";
+    expect(writer).toContain(`${unsaved}        uses: actions/cache/save@v4`);
     // The shards compile without cgo, so the saved cache must hold their packages too.
-    const saves = writer.split("steps.go-cache.outputs.cache-hit != 'true'\n");
+    const saves = writer.split(unsaved);
     expect(saves).toHaveLength(3);
     expect(saves[1]).toContain(
       "env:\n          CGO_ENABLED: '0'\n        run: go list -export -deps -test -tags nativecompat ./... > /dev/null\n"
     );
     expect(saves[1]).toContain('name: Save Go modules and build cache');
-    const key = 'key: ${{ steps.go-cache.outputs.cache-primary-key }}';
-    expect(writer).toContain(key);
-    expect(ci.split(key)).toHaveLength(2);
+    const key = 'key: ${{ steps.go-day.outputs.key }}';
+    expect(writer.split(key)).toHaveLength(3);
+    expect(ci.split(key)).toHaveLength(3);
     expect(go).not.toContain(key);
   });
 
@@ -6145,8 +6160,33 @@ describe('required CI gate', () => {
     expect(app).toMatch(/^ {4}concurrency:\n {6}group: colab-browser-app-/m);
     expect(app).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
     expect(app).toContain(
-      "if: github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')"
+      "if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (!inputs.release_cut || inputs.component_specs)) || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')"
     );
+    // The component specs run every day, on demand and for selected PRs, never for an alpha cut.
+    const runsApp = new Function(
+      'github',
+      'inputs',
+      'needs',
+      `return (${app.match(/^ {4}if: (.+)$/m)![1]})`
+    ) as (github: object, inputs: object, needs: object) => boolean;
+    const selected = (value: string) => ({ changes: { outputs: { colab_app: value } } });
+    const dispatch = { event_name: 'workflow_dispatch', event: {} };
+    const cut = { release_cut: 'a'.repeat(40) };
+    for (const schedule of ['23 5 * * 1', '37 2 * * 0,2-6'])
+      expect(runsApp({ event_name: 'schedule', event: { schedule } }, {}, selected('false'))).toBe(
+        true
+      );
+    expect(runsApp(dispatch, {}, selected('false'))).toBe(true);
+    expect(runsApp(dispatch, cut, selected('false'))).toBe(false);
+    expect(runsApp(dispatch, { ...cut, component_specs: true }, selected('false'))).toBe(true);
+    const pull = { event_name: 'pull_request', event: { action: 'synchronize' } };
+    expect(runsApp(pull, {}, selected('true'))).toBe(true);
+    expect(runsApp(pull, {}, selected('false'))).toBe(false);
+    // One cron or the other fires on every day of the week.
+    expect([...workflow.matchAll(/cron: '\d+ \d+ \* \* ([\d,-]+)'/g)].map((m) => m[1])).toEqual([
+      '1',
+      '0,2-6',
+    ]);
     expect(app).toContain('permissions:\n      contents: read');
     expect(app).toContain('pnpm --filter @tmt/colab-app --fail-if-no-match test:browser');
     expect(app).toContain('uses: ./.github/actions/install-chromium-deps');
@@ -6448,7 +6488,8 @@ describe('required CI gate', () => {
     // Eight shards run the one single-worker suite (#2827): each builds its own world from the
     // once-built executables, keeps its own concurrency group and evidence, and none cancels another.
     expect(acceptance).toContain('fail-fast: false');
-    expect(acceptance).toContain('shard: [1, 2, 3, 4, 5, 6, 7, 8]');
+    // All eight unless the Core-only selection asks for the one smoke job (#8829).
+    expect(acceptance).toContain(`|| '[1, 2, 3, 4, 5, 6, 7, 8]') }}`);
     expect(acceptance).toContain(
       'shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 8)"'
     );
@@ -6488,10 +6529,11 @@ describe('required CI gate', () => {
       'pnpm --filter @tmt/colab-app --fail-if-no-match test:stress --workers=1'
     );
     expect(stress).not.toMatch(/issues: write|upload-artifact|test:acceptance|cache\/save/);
-    const report = job('report-stress');
-    expect(report).toContain('needs: [colab-binaries, colab-stress]');
+    const report = job('report-scheduled');
+    expect(report).toContain('needs: [colab-binaries, colab-stress, colab-app]');
     expect(report).toContain(
-      "if: failure() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'"
+      "!cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' &&\n" +
+        "      (contains(needs.*.result, 'failure') || needs.colab-app.result != 'success')\n"
     );
     expect(report).toContain('permissions:\n      issues: write');
     expect(report).toContain('uses: ./.github/workflows/report-scheduled-failure.yml');
@@ -7490,5 +7532,87 @@ describe('Colab acceptance Go sources', () => {
     const { selected, evidence } = select('go/scripts/race-duration-weights.json', sources);
     expect(selected).toBe('true');
     expect(evidence).toContain('Go tmt build closure unreadable (keeping acceptance selected)');
+  });
+});
+
+describe('Colab smoke group for a Core-only PR (#8829)', () => {
+  const none = () => null;
+  const core = 'go/internal/cli/talk.go';
+  const workflow = readFileSync(
+    new URL('../../../.github/workflows/colab-browser.yml', import.meta.url),
+    'utf8'
+  );
+
+  it('holds the Core-only list', () => {
+    expect(
+      createHash('sha256').update(COLAB_CORE_ONLY_GO.join('\n')).digest('hex'),
+      'Adding a directory moves seven shards off its PRs: update this digest only with that decision.'
+    ).toBe('439b06b37cbf3b584bf402732c241cb1e888d16fb896b928519676cf0bb993db');
+    for (const root of COLAB_CORE_ONLY_GO) {
+      expect(existsSync(new URL(`../../../${root}`, import.meta.url)), root).toBe(true);
+      expect(root).not.toMatch(/colab|remote|digest|storage|sqlite|extstate|extobjects|extserve/);
+    }
+  });
+
+  it.each([[core], [core, 'go/internal/core/digest.go'], [core, 'AGENTS.md']])(
+    'runs smoke for %j',
+    (...paths) => {
+      expect(selectColabSmoke(paths, undefined, none)).toBe(true);
+    }
+  );
+
+  it.each([
+    'go/internal/colabmodel/page.go',
+    'go/internal/colabcmd/serve_test.go',
+    'go/internal/remotecmd/run.go',
+    'go/cmd/tmt-digest/main.go',
+    'go/internal/adapters/storage/open.go',
+    'go/internal/extstate/store.go',
+    'go/internal/adapters/extserve/frame.go',
+    'go/internal/newpackage/new.go',
+    'go/internal/cli/help_native.json',
+    'go/internal/adapters/skills/guides/tmt/SKILL.md',
+    'go/go.mod',
+    'go/go.sum',
+    'design/tokens/colors.css',
+    'design/browser-ui/README.md',
+    'extensions/tmt-colab/typescript/app/src/main.tsx',
+    'extensions/tmt-remote/contracts/pairing.md',
+    '.github/workflows/colab-browser.yml',
+    '.github/actions/apt-install/action.yml',
+    'an/unknown/file',
+  ])('runs all eight when %s is beside a Core file', (other) => {
+    expect(selectColabSmoke([core, other], undefined, none)).toBe(false);
+    expect(selectColabSmoke([other], undefined, none)).toBe(false);
+  });
+
+  it('runs eight under the label and on every dispatch or schedule', () => {
+    const job = workflow.split('\n  colab-acceptance:\n')[1].split('\n  colab-stress:\n')[0];
+    const expression = job.match(/shard: \$\{\{ fromJSON\((.+)\) \}\}/)![1];
+    const matrix = (smoke: string, action: string | undefined, labels: string[]) =>
+      JSON.parse(
+        new Function(
+          'needs',
+          'github',
+          'contains',
+          `return ${expression.replace('github.event.pull_request.labels.*.name', 'github.labels')}`
+        )(
+          { changes: { outputs: { colab_smoke: smoke } } },
+          { event: { action }, labels },
+          (list: string[], item: string) => list.includes(item)
+        )
+      ) as unknown[];
+    const all = [1, 2, 3, 4, 5, 6, 7, 8];
+    for (const action of ['opened', 'synchronize', 'reopened'])
+      expect(matrix('true', action, [])).toEqual(['smoke']);
+    expect(matrix('true', 'opened', ['colab-acceptance'])).toEqual(['smoke']);
+    for (const action of ['synchronize', 'reopened', 'labeled'])
+      expect(matrix('true', action, ['colab-acceptance'])).toEqual(all);
+    expect(matrix('false', 'synchronize', [])).toEqual(all);
+    expect(matrix('false', undefined, [])).toEqual(all);
+    // The label's run is admitted for a smoke head, in both jobs.
+    const admitted =
+      "needs.changes.outputs.colab_acceptance != 'true' || needs.changes.outputs.colab_smoke == 'true'";
+    expect(workflow.split(admitted)).toHaveLength(3);
   });
 });

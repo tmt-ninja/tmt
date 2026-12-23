@@ -25,7 +25,11 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
-var loginFailed = remoteprotocol.NewError("REMOTE_LOGIN_FAILED", "Could not verify network enrolment. Use the HTTPS join address without its fragment and supply the invitation on stdin or in TMT_REMOTE_INVITE.")
+var loginFailed = remoteprotocol.NewError("REMOTE_LOGIN_FAILED", "This device was not enrolled or signed in, because the other side did not confirm it. If the invitation was used or is older than its time, ask the owner for a new one, then run tmt remote login <address>/join again.")
+
+func loginInput(why string) error {
+	return remoteprotocol.NewError("REMOTE_LOGIN_FAILED", "This device was not enrolled: "+why+". Run tmt remote login <address>/join and give the part after # of the invitation on standard input or in TMT_REMOTE_INVITE.")
+}
 
 func networkCommand(args []string) bool {
 	return args[0] == "login" || args[0] == "rotate" || len(args) > 1 && (args[0] == "members" && (args[1] == "invite" || args[1] == "confirm") || args[0] == "agents" && args[1] == "create")
@@ -39,25 +43,25 @@ func runNetwork(args []string, out, stderr *os.File) error {
 		var address, secret string
 		if args[0] == "login" {
 			if len(args) != 2 {
-				return loginFailed
+				return loginInput("the command takes one address")
 			}
 			address = strings.TrimSuffix(args[1], "/join")
 			if !validNetworkAddress(address) {
-				return loginFailed
+				return loginInput("the address is not the HTTPS address of an invitation, without the part after #")
 			}
 			secret, _ = invoke.LookupEnv("TMT_REMOTE_INVITE")
 			if secret == "" {
 				line, err := bufio.NewReader(io.LimitReader(os.Stdin, 129)).ReadBytes(10)
 				if err != nil && err != io.EOF || len(line) > 128 {
-					return loginFailed
+					return loginInput("the invitation on standard input could not be read")
 				}
 				secret = strings.TrimSpace(string(line))
 			}
 			if _, err := remoteprotocol.ParsePairingCode(secret); err != nil {
-				return loginFailed
+				return loginInput("the invitation is missing or incomplete")
 			}
 		} else if len(args) != 1 {
-			return loginFailed
+			return inputError("Nothing was changed: run tmt remote rotate without other words.")
 		}
 		root, err := discoveryRoot()
 		if err != nil {
@@ -75,12 +79,14 @@ func runNetwork(args []string, out, stderr *os.File) error {
 	request := map[string]any{}
 	if args[1] == "confirm" {
 		if len(args) != 7 || !remoteprotocol.ValidRemoteID(args[2]) {
-			return invalidMember()
+			return inputError("No device was confirmed. Run tmt remote members confirm <invite-id> <four words>: the ID that the invitation printed and the four words that the device shows.")
 		}
 		request = map[string]any{"op": "network.confirm", "inviteId": args[2], "words": strings.Join(args[3:], " ")}
 	} else {
 		var in remotestore.InviteRequest
+		usage := inputError("Nobody was invited. Run tmt remote members invite <name> [--role owner|user] [--confirm].")
 		if args[0] == "agents" {
+			usage = inputError("No agent was invited. Run tmt remote agents create <name> [--owner <member-id>] [--confirm].")
 			in.Owner = "@owner"
 		}
 		for i := 2; i < len(args); i++ {
@@ -89,26 +95,26 @@ func runNetwork(args []string, out, stderr *os.File) error {
 				flag := args[i]
 				i++
 				if i == len(args) {
-					return invalidMember()
+					return usage
 				}
 				if flag == "--role" && args[0] == "members" && in.Role == "" {
 					in.Role = args[i]
 				} else if flag == "--owner" && args[0] == "agents" && remoteprotocol.ValidRemoteID(args[i]) {
 					in.Owner = args[i]
 				} else {
-					return invalidMember()
+					return usage
 				}
 			case "--confirm":
 				in.Confirm = true
 			default:
 				if strings.HasPrefix(args[i], "-") || in.Name != "" {
-					return invalidMember()
+					return usage
 				}
 				in.Name = args[i]
 			}
 		}
 		if !remoteprotocol.ValidDeviceName(in.Name) {
-			return invalidMember()
+			return usage
 		}
 		request = map[string]any{"op": "network.invite", "input": in}
 	}
@@ -117,7 +123,7 @@ func runNetwork(args []string, out, stderr *os.File) error {
 		return err
 	}
 	if reply == nil {
-		return inputError("Start the network door first.")
+		return remoteprotocol.NewError("REMOTE_NOT_RUNNING", "Nothing was changed, because Remote is not running. "+control.NetworkStart)
 	}
 	return writeJSON(out, reply)
 }
@@ -258,7 +264,7 @@ func login(ctx context.Context, raw []byte, save func([]byte) error, address, se
 	if address == "" {
 		old := file.Current
 		if old == nil {
-			return loginFailed
+			return remoteprotocol.NewError("REMOTE_LOGIN_FAILED", "No key was replaced, because this device is not enrolled anywhere. Ask an owner for an invitation, then run tmt remote login <address>/join.")
 		}
 		session, err := old.open(ctx)
 		if err != nil {
@@ -275,7 +281,7 @@ func login(ctx context.Context, raw []byte, save func([]byte) error, address, se
 		}
 		address, secret = old.Address, code
 	} else if file.Current != nil {
-		return inputError("A device is already enrolled. Use rotate to replace its key.")
+		return inputError("Nothing was changed, because this device is already enrolled at " + file.Current.Address + ". To replace its key there, run tmt remote rotate.")
 	}
 	d := &deviceKey{transport: transport, Address: address, Seed: make([]byte, ed25519.SeedSize)}
 	rand.Read(d.Seed)

@@ -21,6 +21,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 // TestAPIRepliedRequestAnswersMatchNativeBytes pairs the request answers
@@ -631,13 +632,10 @@ func TestOrchJobSendLiveMatchesNativeBytes(t *testing.T) {
 			}
 		}
 		// The sender is the recorded user, who may send the peer's job.
-		for _, setup := range [][]string{{"identity", "create", "Operator"},
-			{"identity", "meta", "set", "user", "true", "--identity", "Operator"},
-			{"config", "set", "user.name", "Operator", "--global"}} {
-			if res := w.run(w.outside, nil, setup...); res.ExitCode != 0 {
-				t.Fatalf("%s %v: %d %s %s", w.rt.name, setup, res.ExitCode, res.Stdout, res.Stderr)
-			}
+		if res := w.run(w.outside, nil, "identity", "create", "Operator"); res.ExitCode != 0 {
+			t.Fatalf("%s create Operator: %d %s %s", w.rt.name, res.ExitCode, res.Stdout, res.Stderr)
 		}
+		storagetest.RecordUser(t, w.root, "Operator")
 		step("add", "orch", "job", "add", "--file", job, "--identity", "Operator", "--yes", "--json")
 		args := []string{"orch", "job", "send", "j1", "--identity", "Operator", "--yes", "--operation-id", operation, "--json"}
 		run := func(label string, created bool) orchestration.JobRunView {

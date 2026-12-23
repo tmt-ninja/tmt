@@ -119,9 +119,12 @@ func requiresOriginator(operation string) bool {
 
 // Server serves local API requests against the invocation's resolved data root.
 type Server struct {
-	Board      BoardReads
-	JobActor   JobActorResolver
-	RuleActor  func(context.Context, *storage.Storage, bool) storage.RuleActor
+	Board     BoardReads
+	Service   ServiceActions
+	JobActor  JobActorResolver
+	RuleActor func(context.Context, *storage.Storage, bool) storage.RuleActor
+	// IsPerson reports whether the user calls from their own terminal.
+	IsPerson   func(context.Context) bool
 	Root       home.Root
 	ExecuteJob JobExecution
 	// ResolveEvaluators decides who judges a check job that is saved.
@@ -141,9 +144,11 @@ type Server struct {
 
 type requestSession struct {
 	board     BoardReads
+	service   ServiceActions
 	jobActor  JobActorResolver
 	flow      boardFlowSnapshot
 	ruleActor func(context.Context, *storage.Storage, bool) storage.RuleActor
+	isPerson  func(context.Context) bool
 	// discover is set while the session has no root yet (Server.Discover).
 	discover          func() (Server, bool)
 	root              home.Root
@@ -173,8 +178,8 @@ func (s Server) newRequestSession() requestSession {
 
 // bind gives the session the server's root and its root-bound executions.
 func (s *requestSession) bind(server Server) {
-	s.ruleActor = server.RuleActor
-	s.board, s.jobActor = server.Board, server.JobActor
+	s.ruleActor, s.isPerson = server.RuleActor, server.IsPerson
+	s.board, s.service, s.jobActor = server.Board, server.Service, server.JobActor
 	s.discover, s.root, s.executeJob, s.captureWorkspace = nil, server.Root, server.ExecuteJob, server.CaptureWorkspace
 	s.resolveUserName, s.dispatchDelivery, s.sendNow, s.identityAction = server.ResolveUserName, server.DispatchDelivery,
 		server.SendNow, server.IdentityAction
@@ -444,6 +449,12 @@ func (s *requestSession) respondContext(ctx context.Context, body []byte) (Sessi
 			return encodeFault(fault)
 		}
 		value = limits
+	case boardService, serviceStart, serviceStop, serviceEnsure, serviceDuty:
+		result, fault := s.respondService(ctx, request)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
 	case boardFlow, boardMembers, boardConfig, boardRooms, boardInbox:
 		result, fault := s.respondBoard(ctx, request, now)
 		if fault != nil {
@@ -813,12 +824,12 @@ func (s *requestSession) open(ctx context.Context) *Fault {
 // sandbox) when there is one, else the generic sandbox explanation.
 func storageNotWritable(dir string) *Fault {
 	const effect = "No API operation was performed."
-	if refusal, refused := codex.StorageRefusal(invoke.LookupEnv, dir, "api"); refused {
+	if refusal, refused := codex.StorageRefusal(invoke.LookupEnv, dir, "api", nil); refused {
 		return &Fault{Code: "STORAGE_NOT_WRITABLE", Reason: refusal.Reason, Fix: refusal.Fix,
 			Message: refusal.Why + " " + effect}
 	}
 	return &Fault{Code: "STORAGE_NOT_WRITABLE", Message: fmt.Sprintf(
-		"TMT cannot write its data directory %s. An agent sandbox may be blocking it: allow that directory or use the provider's escalation for the next authorized command. %s", dir, effect)}
+		"TMT cannot write its data directory %s. An agent sandbox may be blocking it: use the provider's escalation for the next authorized command. %s", dir, effect)}
 }
 
 func (s *requestSession) checkSchema(ctx context.Context) *Fault {
@@ -877,6 +888,7 @@ var nativeOperationOrder = []string{
 	"identity.remove", "user.identity", "user.person", "consumption.history", "consumption.changes",
 	"consumption.retired", "consumption.limits", "drivers.models", "extensions.uses",
 	boardFlow, boardMembers, boardConfig, boardRooms, boardInbox, opsWorkingRead,
+	boardService, serviceStart, serviceStop, serviceEnsure, serviceDuty,
 }
 
 func supportedOperations() []string {

@@ -2,7 +2,7 @@
 
 `board::cronboard` owns board-side acquisition, projection, controllers, forms,
 modal list painting and scoped hints. It reaches jobs through `cron_service`, manual
-sends through `cron_clock::send_now`, and clock status through public Core `tick.status` on the same worker.
+sends through `cron_clock::send_now`, and clock state through public Core `board.service` on the same worker.
 [data-and-state.md](data-and-state.md#cron) owns storage, actor/revision admission,
 dispatch and the independent clock lifecycle. The shipped Squad skill owns
 [board job controls](../../../../extensions/tmt-ops/skills/tmt-ops/references/cron.md#cron-on-the-board).
@@ -66,11 +66,19 @@ job rows; the retired squad-tab jobs half owns no focus, geometry or controls.
 
 ## Clock lease
 
-The worker observes Core's public `tick.status` and maps its holder to the existing
-Running/NoClock/Unknown projection. Core owns the shared kernel lock and the foreground
-`tick run` child; Ops never replaces a live owner based on its version or advisory expiry.
-Closing the board cancels and joins only its owned Core child. A competing clock leaves
-scheduling with that owner while the independent Ops idle-alert worker stays active.
+`clock_service.go` reads Core's [background clock](../../../../contracts/orchestration-v1.md#background-clock)
+and owns its header notice, details, Start, Stop and the idle duty. The first read of a board
+is `service.duty`, which also asks Core to start its clock; every later one is `board.service`,
+repeated each second while the clock starts or stops. A read that a Start or Stop overtook is
+dropped, and a failed read shows no state. A Core without these operations is asked once; then
+`tick.status` supplies the Running/NoClock/Unknown projection.
+
+`cronState.runsClock` is the one rule for a board's own clock: a Core without a background clock,
+or manual mode with no stop and no background holder. The clock gate carries it to the worker,
+whose `ClockLoop.Allowed` ends the Core child and the idle duty when it turns false. Core owns the
+shared kernel lock and the foreground `tick run` child; Ops never replaces a live owner based on
+its version or advisory expiry. Closing the board cancels and joins only its owned Core child and
+never stops the background clock.
 
 `digestStatusFromSource` in `board_labels.go` reads the optional `tick` from
 `tmt digest status`. A present tick requires `lastAtMs` to be a nonnegative
@@ -82,8 +90,9 @@ when the timestamp is absent.
 
 ## Idle alert scan
 
-`idle_alert::Watch::advance` runs in `cron_clock::serve` independently of the shared Core
-clock and remains active when another owner wins scheduling.
+Core's clock runs `IdleScan`, one scan as `tmt ops squad cron idle-scan --json`, and owns when it
+is due. `idle_alert::Watch::advance` runs the same scan in the clock loop of a manual board and
+`cron run`. Every writer of an idle alert calls `idleDutyNotice` afterwards.
 `Watch::due` allows one scan a minute. A clock's first look, a look after more than five minutes
 without a tick and a look after the clock moved back only record the time, so members are judged a
 minute after a wake, never at it. A scan re-reads `ops.toml` (settings change while a clock runs),

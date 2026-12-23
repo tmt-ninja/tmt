@@ -78,7 +78,9 @@ type bindingCLI struct {
 	ptyCaller *pty.MemberCallerEvidence
 	// callerKind is whoami --json's caller verdict, empty otherwise.
 	callerKind string
-	now        func() uint64
+	// isPerson reports whether the user calls from their own terminal.
+	isPerson func(context.Context) bool
+	now      func() uint64
 }
 
 // runBinding is the invocation boundary for delegated binding commands.
@@ -112,6 +114,7 @@ func (app application) runBinding(ctx context.Context, root home.Root, inv invoc
 	cli := newBindingCLI(app.store, app.caller.lookup)
 	cli.root = root
 	cli.callerKind = callerKind
+	cli.isPerson = app.caller.isPerson
 	switch inv.path[0] {
 	case "add", "mv", "rm":
 		cli.targets = host.ReadExternalApprovals(root).Targets()
@@ -266,7 +269,7 @@ func bindingFailure(code, message string, status int) *output.Failure {
 }
 
 func tmuxSocketPermissionFailure() *output.Failure {
-	return bindingFailure("TMUX_PERMISSION_DENIED", "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred.", 1)
+	return bindingFailure("TMUX_PERMISSION_DENIED", "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation. No pane input occurred.", 1)
 }
 
 func bindingRejected(err error) *output.Failure {
@@ -671,6 +674,23 @@ func (b bindingCLI) clearMarker(ctx context.Context, binding core.Binding, ident
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	return b.host.ClearBinding(cleanup, binding, identity)
+}
+
+// clearHostMarker is native conditional_clear on the binding's own host: tmux,
+// a built-in member through its supervisor, any other through its driver.
+func (b bindingCLI) clearHostMarker(ctx context.Context, binding core.Binding, identity core.Identity) (bool, error) {
+	if binding.Server.Host == "tmux" {
+		if b.host == nil {
+			return false, nil
+		}
+		return b.clearMarker(ctx, binding, identity)
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if binding.Server.Host == "pty" {
+		return pty.ClearMemberBinding(cleanup, b.root, identity, binding)
+	}
+	return false, host.ClearExternalBinding(cleanup, b.root, process.Runner{}, binding)
 }
 
 // writeCreatedIdentityHint is native skill_reminder::present for a bind that

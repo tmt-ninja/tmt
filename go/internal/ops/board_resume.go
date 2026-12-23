@@ -277,15 +277,52 @@ func (a *boardApp) restorePending() {
 	}
 }
 
-// reloadBlocked: replacing the process now would lose something open or
-// awaited (app/carry.rs reload_blocked).
-func (a *boardApp) reloadBlocked() bool {
-	return a.rowTool != nil || a.view == nil || a.loading || a.pendingResume != nil || a.inFlight > 0 || a.input != nil || a.form != nil ||
-		a.searching || a.modal || a.settings != nil || a.panels != nil || a.themePicker != nil || a.quotaDetails != nil || a.help != nil || a.menu != nil ||
-		a.labelDraft != nil || a.moving != nil || a.namePrompt != nil || a.confirm != nil || a.terminalKeys != nil ||
-		a.recovery != nil && (a.recovery.active || a.recovery.pending != "" || a.recovery.unknown != nil) ||
-		a.newMember != nil || a.restartBatch != nil || a.idleEditor != nil || a.memberSession != nil
+// reloadBusy: the board waits for an answer that only this process can take.
+func (a *boardApp) reloadBusy() bool {
+	return a.view == nil || a.loading || a.pendingResume != nil || a.inFlight > 0 ||
+		a.recovery != nil && a.recovery.pending != ""
 }
 
-// reloadWaiting: a reload is due and something open holds it back.
-func (a *boardApp) reloadWaiting() bool { return a.reload.pending() && a.reloadBlocked() }
+// reloadBlocked: replacing the process now would lose something held or
+// awaited (app/carry.rs reload_blocked).
+func (a *boardApp) reloadBlocked() bool {
+	held := a.held()
+	return a.reloadBusy() || held.terminal || held.open || len(held.unsent) > 0 && !a.reload.now
+}
+
+// reloadWaiting says that a due reload is held back, and what lets it go;
+// "" when nothing holds it.
+func (a *boardApp) reloadWaiting() string {
+	if !a.reload.pending() || !a.reloadBlocked() {
+		return ""
+	}
+	switch held := a.held(); {
+	case held.terminal:
+		return reloadWaiting + " · leave the terminal"
+	case held.open:
+		return reloadWaiting + " · finish or Esc"
+	case len(held.unsent) > 0 && a.goToAvailable():
+		return reloadWaiting + " · unsent text · ^P Reload now"
+	case len(held.unsent) > 0:
+		return reloadWaiting + " · unsent text"
+	}
+	return reloadWaiting
+}
+
+// reloadNow is Go to's Reload now: it asks once when text would be lost.
+func (a *boardApp) reloadNow() {
+	unsent := a.unsent()
+	if len(unsent) == 0 {
+		a.reload.now = true
+		return
+	}
+	lines := []string{"The new tmt-ops starts without these:"}
+	for i, name := range unsent {
+		if i == 5 && len(unsent) > 6 {
+			lines = append(lines, "  and "+itoa(len(unsent)-i)+" more")
+			break
+		}
+		lines = append(lines, "  "+name)
+	}
+	a.confirmWith("Reload the board now?", lines, "Reload now", false, func(a *boardApp) { a.reload.now = true })
+}

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
 import { ownerOf, parseComponentMap } from '../../scripts/ci-scope.mjs';
 import {
+  COLAB_CUT_JOBS,
   COLAB_MAX_ATTEMPT,
   COLAB_WAIT_MS,
   EARLY_GATES,
@@ -621,12 +622,70 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     ...fields,
   });
 
+  const green = (names: readonly string[] = COLAB_CUT_JOBS) =>
+    names.map((name) => ({ name, conclusion: 'success' }));
+  const readJobs = () => green();
+
+  it('requires every job a cut runs, and not the component specs', () => {
+    const judge = (jobs: { name: string; conclusion: string | null }[]) =>
+      checkColabRun({ runs: [run()], sha, readJobs: () => jobs });
+    expect(COLAB_CUT_JOBS).toHaveLength(12);
+    expect(judge(green()).ok).toBe(true);
+    // An alpha cut skips the component specs; a cut started under the old rule ran them.
+    expect(
+      judge([...green(), { name: 'Colab app component specs', conclusion: 'skipped' }]).ok
+    ).toBe(true);
+    expect(
+      judge([
+        ...green(),
+        { name: 'Colab app component specs (Chromium, shard 1/14)', conclusion: 'success' },
+      ]).ok
+    ).toBe(true);
+    for (const name of COLAB_CUT_JOBS) {
+      const others = green().filter((job) => job.name !== name);
+      expect(judge(others).reason, name).toContain(`has no job "${name}"`);
+      for (const conclusion of ['skipped', 'failure', 'cancelled', null])
+        expect(judge([...others, { name, conclusion }])).toEqual({
+          ok: false,
+          reason: `https://github.test/runs/1 (attempt 1) job "${name}" concluded ${conclusion}`,
+        });
+      expect(judge([...green(), { name, conclusion: 'success' }]).reason).toContain('repeats job');
+    }
+  });
+
+  it('names the jobs as colab-browser.yml does', () => {
+    const workflow = readFileSync(
+      new URL('../../../.github/workflows/colab-browser.yml', import.meta.url),
+      'utf8'
+    );
+    const [interop, ...rest] = COLAB_CUT_JOBS.filter((name) => !name.includes('acceptance'));
+    expect(interop).toBe('Select affected Colab browser checks');
+    expect(workflow).toContain(`name: ${interop}\n`);
+    for (const name of rest.filter((name) => !name.startsWith('Colab browser (')))
+      expect(workflow).toContain(`name: ${name}\n`);
+    // A dispatch takes the non-PR side of this expression.
+    expect(workflow).toContain(
+      "name: Colab browser (${{ github.event_name == 'pull_request' && 'Chromium' || 'Chromium, Firefox; WebKitGTK refusal' }})"
+    );
+    expect(COLAB_CUT_JOBS).toContain('Colab browser (Chromium, Firefox; WebKitGTK refusal)');
+    // A dispatch never selects the smoke group, so a cut's matrix is the eight shards.
+    expect(workflow).toContain(
+      "name: Colab real-binary ${{ matrix.shard == 'smoke' && 'smoke (Chromium)' || format('acceptance (Chromium, shard {0}/8)', matrix.shard) }}"
+    );
+    expect(workflow).toContain("colab_smoke: ${{ steps.scope.outputs.colab_smoke || 'false' }}");
+    expect(workflow).toContain("|| '[1, 2, 3, 4, 5, 6, 7, 8]') }}");
+  });
+
   it('passes only a release-dispatched colab-browser.yml run of the release commit on attempt 1 or 2', () => {
     expect(COLAB_MAX_ATTEMPT).toBe(2);
-    expect(checkColabRun({ runs: [run({ head_sha: 'b'.repeat(40) })], sha }).ok).toBe(true);
-    expect(checkColabRun({ runs: [run()], sha }).ok).toBe(true);
-    expect(checkColabRun({ runs: [run({ run_attempt: 2 })], sha }).ok).toBe(true);
-    expect(checkColabRun({ runs: [run({ run_attempt: 3 })], sha })).toMatchObject({ ok: false });
+    expect(checkColabRun({ readJobs, runs: [run({ head_sha: 'b'.repeat(40) })], sha }).ok).toBe(
+      true
+    );
+    expect(checkColabRun({ readJobs, runs: [run()], sha }).ok).toBe(true);
+    expect(checkColabRun({ readJobs, runs: [run({ run_attempt: 2 })], sha }).ok).toBe(true);
+    expect(checkColabRun({ readJobs, runs: [run({ run_attempt: 3 })], sha })).toMatchObject({
+      ok: false,
+    });
     for (const other of [
       { head_sha: '' },
       { display_title: `Colab release cut ${sha}` },
@@ -638,24 +697,49 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
       { head_branch: 'feature' },
       { path: '.github/workflows/ci.yml' },
     ]) {
-      expect(checkColabRun({ runs: [run(other)], sha }), JSON.stringify(other)).toEqual({
+      expect(checkColabRun({ readJobs, runs: [run(other)], sha }), JSON.stringify(other)).toEqual({
         ok: false,
         reason: `no release-dispatched Colab browser run exists for ${sha.slice(0, 8)}`,
       });
     }
     for (const conclusion of ['failure', 'cancelled', 'timed_out', 'skipped', null]) {
-      expect(checkColabRun({ runs: [run({ conclusion })], sha })).toEqual({
+      expect(checkColabRun({ readJobs, runs: [run({ conclusion })], sha })).toEqual({
         ok: false,
         reason: `https://github.test/runs/1 (attempt 1) concluded ${conclusion}`,
       });
     }
     // The newest run decides, whatever an older one concluded.
-    expect(checkColabRun({ runs: [run({ id: 2, conclusion: 'failure' }), run()], sha }).ok).toBe(
-      false
-    );
-    expect(checkColabRun({ runs: [run({ id: 2, status: 'queued' }), run()], sha })).toMatchObject({
+    expect(
+      checkColabRun({ readJobs, runs: [run({ id: 2, conclusion: 'failure' }), run()], sha }).ok
+    ).toBe(false);
+    expect(
+      checkColabRun({ readJobs, runs: [run({ id: 2, status: 'queued' }), run()], sha })
+    ).toMatchObject({
       pending: true,
     });
+  });
+
+  it('holds the release while a newer full run of any commit is red (#8829)', () => {
+    const other = (id: number, fields: Record<string, unknown> = {}) =>
+      run({
+        id,
+        display_title: `Colab pinned release cut ${'b'.repeat(40)}`,
+        html_url: `https://github.test/runs/${id}`,
+        ...fields,
+      });
+    const judge = (...runs: ReturnType<typeof run>[]) => checkColabRun({ readJobs, runs, sha });
+    expect(judge(run({ id: 2 }), other(3, { conclusion: 'failure' }))).toEqual({
+      ok: false,
+      reason:
+        'https://github.test/runs/1 (attempt 1) passed, but a later full run is red: https://github.test/runs/3',
+    });
+    // A later green run clears it; an older red one, a cancelled or an unfinished one hold nothing.
+    expect(judge(run({ id: 2 }), other(3, { conclusion: 'failure' }), other(4)).ok).toBe(true);
+    expect(judge(run({ id: 2 }), other(1, { conclusion: 'failure' })).ok).toBe(true);
+    expect(judge(run({ id: 2 }), other(3, { conclusion: 'cancelled' })).ok).toBe(true);
+    expect(judge(run({ id: 2 }), other(3, { status: 'in_progress', conclusion: null })).ok).toBe(
+      true
+    );
   });
 
   it('waits for a run still going until its deadline, and treats lookup errors as still going', () => {
@@ -675,6 +759,7 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     let reads = 0;
     const outcome = waitForColabRun({
       read: () => answers[reads++](),
+      readJobs,
       sha,
       deadline: 10 * 60_000,
       now: () => clock,
@@ -685,6 +770,7 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     clock = 0;
     const late = waitForColabRun({
       read: () => [run({ status: 'in_progress', conclusion: null })],
+      readJobs,
       sha,
       deadline: 150_000,
       now: () => clock,
@@ -703,6 +789,7 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
           missingReads++;
           return [];
         },
+        readJobs,
         sha,
         deadline: Infinity,
         now: () => 0,
@@ -732,6 +819,7 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
         reads++;
         return runs;
       },
+      readJobs,
       sha,
       deadline: COLAB_WAIT_MS,
       now: () => 40 * 60_000,

@@ -407,9 +407,9 @@ owns current definitions, admission, run evidence and the shared clock; Ops is a
   composition and rollback gate. Ops neither renews that lock nor preempts another owner.
   Continuous UIs reoffer ownership on the next minute after a refusal or joined end,
   backing off consecutive failures to at most one attempt per five minutes. Slot receipts
-  fence repeated work; unconfirmed cleanup remains fatal. Public `tick.status` supplies
-  the unchanged Running/NoClock/Unknown board projection.
-- **Idle alerts.** The cancellable Ops worker runs `idle_alert::Watch` independently of
-  Core clock competition and without lease-renew callbacks. Its config, readiness rule and
-  deterministic episode IDs are unchanged. A timer-only Core clock runs no Ops idle alerts.
+  fence repeated work; unconfirmed cleanup remains fatal. A board runs this feed only in
+  manual mode or with an older Core; see [Clock lease](board-cron.md#clock-lease).
+- **Idle alerts.** Core's clock runs the one-shot scan while the `idle-scan` duty is active.
+  The cancellable Ops worker runs `idle_alert::Watch` beside its own feed, without
+  lease-renew callbacks. Both use the same config, readiness rule and episode IDs.
   Board refresh, painting, tab selection and usage generations own no process lifetime or I/O.

@@ -3,6 +3,7 @@ package colabcmd
 import (
 	"errors"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
 	"os"
 	"path/filepath"
 	"testing"
@@ -33,7 +34,9 @@ func TestALocalRequestWithNoServeIsUnavailable(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "colab"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	c := &command{root: root}
+	c := &command{root: root, start: func(serveOptions) (object, error) {
+		return nil, extserve.NewStartupError("COLAB_ALREADY_SERVING", "Another serve holds the lock.")
+	}}
 	if err := c.post(t.Context(), "/local/none", map[string]any{}, nil); !errors.Is(err, serve.ErrNotServing) {
 		t.Fatal(err)
 	}

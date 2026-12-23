@@ -924,13 +924,24 @@ describe('question authoring (#6194)', () => {
     expect(
       questionRefusal(edited, [{ op: 'props', id: 'q', set: { description: ' ' }, unset: [] }]),
     ).toBe('description-kept');
-    // A copy asks again: of a question from before descriptions it would ask without one.
+    // A copy of a question from before descriptions gets its title as an edit, which the serve
+    // takes; a new question with a title and no description it does not (#8835).
     const copy = (record: typeof old) =>
       questionRefusal(
         new BlockTree([record]),
         duplicateBlock(new BlockTree([record]), 'q', () => 'copy'),
       );
-    expect(copy(old)).toBe('undescribed');
+    expect(copy(old)).toBeUndefined();
+    const copied = duplicateBlock(new BlockTree([old]), 'q', () => 'copy');
+    expect(copied).toMatchObject([
+      { op: 'insert', id: 'copy', type: 'question', props: { kind: 'single' } },
+      { op: 'text', id: 'copy', set: 'Ship it?', base: '' },
+    ]);
+    expect(copied[0]).not.toHaveProperty('text');
+    expect(applyOps([old], copied).find(({ id }) => id === 'copy')?.text).toBe('Ship it?');
+    expect(
+      questionRefusal(new BlockTree([old]), [{ ...copied[0], text: 'Ship it?' } as BlockOp]),
+    ).toBe('undescribed');
     expect(copy(described)).toBeUndefined();
     // A copy of a question asked again starts over at its first round (#7452).
     const asked = question({

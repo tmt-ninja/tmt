@@ -5,6 +5,8 @@ package sys
 import (
 	"errors"
 	"os"
+	"os/exec"
+	"os/signal"
 	"strings"
 	"syscall"
 
@@ -136,4 +138,38 @@ func PTYLeadsForeground(master *os.File, pid int) bool {
 	}
 	active, err := PTYForegroundGroup(master)
 	return err == nil && active == group
+}
+
+// StartInForeground starts cmd in a process group of its own and makes that
+// the terminal's foreground, as a shell does with a job. The caller must lead
+// the terminal's session. A program can then suspend itself: the kernel drops
+// that request for a group that has no parent in its session. release gives
+// the terminal back to the caller once the child has ended. Without such a
+// terminal, cmd starts in the caller's group.
+func StartInForeground(cmd *exec.Cmd, tty *os.File) (release func(), err error) {
+	own := unix.Getpgrp()
+	if group, err := PTYForegroundGroup(tty); err != nil || group != own || own != os.Getpid() {
+		return func() {}, cmd.Start()
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return func() {}, err
+	}
+	// A child that already used the terminal was stopped for it. Continue it.
+	pid := cmd.Process.Pid
+	if err := setForeground(tty, pid); err == nil {
+		_ = unix.Kill(-pid, unix.SIGCONT)
+	}
+	return func() {
+		// From the background this change raises SIGTTOU, which would stop us.
+		signal.Ignore(unix.SIGTTOU)
+		defer signal.Reset(unix.SIGTTOU)
+		_ = setForeground(tty, own)
+	}, nil
+}
+
+func setForeground(tty *os.File, group int) error {
+	return controlFile(tty, func(fd int) error {
+		return unix.IoctlSetPointerInt(fd, unix.TIOCSPGRP, group)
+	})
 }

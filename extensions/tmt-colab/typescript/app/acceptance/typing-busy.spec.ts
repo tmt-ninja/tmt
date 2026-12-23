@@ -14,8 +14,8 @@ test.afterEach(disposeActiveWorlds);
 
 interface Probe {
   commits: number;
-  keys: { latency: number; commits: number }[];
-  long: number[];
+  keys: { at: number; latency: number; commits: number }[];
+  long: { at: number; ms: number }[];
 }
 /** Counts React commits through the DevTools hook React calls when one is present, each Chat key's
  * time to the next frame, and long tasks. Installed before the app loads. */
@@ -42,14 +42,19 @@ const install = () => {
       const commits = probe.commits;
       requestAnimationFrame(() =>
         setTimeout(() =>
-          probe.keys.push({ latency: performance.now() - at, commits: probe.commits - commits }),
+          probe.keys.push({
+            at,
+            latency: performance.now() - at,
+            commits: probe.commits - commits,
+          }),
         ),
       );
     },
     true,
   );
   new PerformanceObserver((list) => {
-    for (const entry of list.getEntries()) probe.long.push(entry.duration);
+    for (const { startTime, duration } of list.getEntries())
+      probe.long.push({ at: startTime, ms: duration });
   }).observe({ type: 'longtask' });
 };
 
@@ -95,6 +100,14 @@ async function typeMeasured(page: Page, label: string, busy?: () => void) {
   const probe = await read();
   const latencies = probe.keys.map((key) => key.latency);
   const commits = probe.keys.map((key) => key.commits);
+  // Each long task's start, from the first key, and duration: a failure names what ran then (#8238).
+  // The background writes are released at key 10.
+  const from = probe.keys[0]!.at;
+  const longTasks = {
+    releasedAt: busy && Math.round(probe.keys[10]!.at - from),
+    lastKeyAt: Math.round(probe.keys.at(-1)!.at - from),
+    tasks: probe.long.map(({ at, ms }) => ({ at: Math.round(at - from), ms: Math.round(ms) })),
+  };
   test.info().annotations.push({
     type: 'colab-typing',
     description: JSON.stringify({
@@ -104,11 +117,15 @@ async function typeMeasured(page: Page, label: string, busy?: () => void) {
       commitsP50: quantile(commits, 0.5),
       commitsMax: Math.max(...commits),
       longTasks: probe.long.length,
-      longMs: Math.round(probe.long.reduce((sum, value) => sum + value, 0)),
+      long: longTasks,
+      longMs: Math.round(probe.long.reduce((sum, value) => sum + value.ms, 0)),
     }),
   });
   expect(quantile(commits, 0.5)).toBeLessThanOrEqual(1);
-  expect(probe.long.length).toBeLessThanOrEqual(2);
+  expect(
+    probe.long.length,
+    `long tasks, ms from the first key: ${JSON.stringify(longTasks)}`,
+  ).toBeLessThanOrEqual(2);
   expect(await input.innerText()).toBe(typed);
   // Use real editing keys: fill selects the DOM before Lexical admits its selection.
   await input.press('ControlOrMeta+A');

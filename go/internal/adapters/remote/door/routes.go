@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +21,23 @@ import (
 
 // AttemptsPerMinute bounds unauthenticated /r/ attempts.
 const AttemptsPerMinute = 20
+
+// Where each peer has an address of its own, these keep one of them from
+// using up what all share.
+const (
+	SocketsPerPeer           = 8
+	AttemptsPerPeerPerMinute = 5
+)
+
+// peerOf is one peer of a direct binding: an IPv4 address or an IPv6 /64.
+func peerOf(address netip.Addr) netip.Addr {
+	address = address.Unmap().WithZone("")
+	if address.Is4() {
+		return address
+	}
+	prefix, _ := address.Prefix(64)
+	return prefix.Addr()
+}
 
 // Operations are the binding routes under the route prefix; declarations may
 // not shadow them.
@@ -38,7 +57,9 @@ type Routes struct {
 
 	mu       sync.Mutex
 	attempts int
-	reset    time.Time
+	// peers counts the attempts of each peer; nil when peers share an address.
+	peers map[netip.Addr]int
+	reset time.Time
 }
 
 // NewRoutes takes the Core-advertised decoded input bound and the machine's
@@ -70,12 +91,25 @@ func (r *Routes) suffix(path string) string {
 	return suffix
 }
 
-func (r *Routes) attempt() bool {
+func (r *Routes) attempt(req *http.Request) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
 	if !now.Before(r.reset) {
 		r.attempts, r.reset = 0, now.Add(time.Minute)
+		clear(r.peers)
+	}
+	// Above the shared bound no peer is recorded, so the map stays small.
+	if r.peers != nil && r.attempts < AttemptsPerMinute {
+		address, err := netip.ParseAddrPort(req.RemoteAddr)
+		if err != nil {
+			return false
+		}
+		peer := peerOf(address.Addr())
+		if r.peers[peer] >= AttemptsPerPeerPerMinute {
+			return false
+		}
+		r.peers[peer]++
 	}
 	r.attempts++
 	return r.attempts <= AttemptsPerMinute
@@ -97,7 +131,7 @@ func (r *Routes) Admit(req *http.Request) (int, *Reply) {
 		return 0, Empty(400)
 	}
 	if suffix == "/pair" {
-		if !r.attempt() {
+		if !r.attempt(req) {
 			return 0, Empty(429)
 		}
 		return remoteprotocol.PairBodyBytes, nil
@@ -140,7 +174,7 @@ func (r *Routes) Serve(ctx context.Context, req *http.Request, body []byte) *Rep
 		return Empty(404)
 	}
 	if err != nil {
-		if r.attempt() {
+		if r.attempt(req) {
 			return Empty(404)
 		}
 		return Empty(429)
@@ -226,7 +260,11 @@ func pairingWire(body []byte) ([]byte, bool) {
 }
 
 // WithInvites selects network enrolment without opening a local offer.
-func (r *Routes) WithInvites(n *pairing.Invites) { r.pairing = n; r.invites = n }
+func (r *Routes) WithInvites(n *pairing.Invites) *Routes { r.pairing, r.invites = n, n; return r }
+
+// WithPeerLimit bounds each peer's attempts. Behind a proxy all peers have the
+// proxy's address, so only the proxy can tell them apart.
+func (r *Routes) WithPeerLimit() { r.peers = make(map[netip.Addr]int) }
 
 func (r *Routes) networkRequest(ctx context.Context, origin *string, msg remoteprotocol.SignedMessage) ([]byte, string, error) {
 	p, refusal := r.sessions.AdmitMessage(ctx, session.Append, origin, msg)
@@ -251,11 +289,15 @@ func (r *Routes) networkRequest(ctx context.Context, origin *string, msg remotep
 			return issueErr
 		})
 	case "network.status":
-		id, role, kind, e := r.invites.Store.Principal(ctx, p.Grant)
+		member, e := r.invites.Store.Principal(ctx, p.Grant)
 		err = e
-		answer = map[string]any{"memberId": id, "memberRole": role, "kind": kind, "origins": []string{r.invites.Origin}}
+		answer = map[string]any{"memberId": member.ID, "memberRole": member.Role, "kind": member.Kind, "origins": []string{r.invites.Origin}}
 	default:
 		return nil, "", session.ErrClosed
+	}
+	var limit *remoteprotocol.Error
+	if errors.As(err, &limit) && limit.Code == remotestore.MemberLimit {
+		answer, err = map[string]any{"error": map[string]string{"code": limit.Code, "message": limit.Message}}, nil
 	}
 	if err != nil {
 		return nil, "", err

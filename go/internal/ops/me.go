@@ -142,14 +142,23 @@ func MigrateMe(core *Core, config *Config) *SquadError {
 		}
 		if recorded != nil {
 			if err := markAsPerson(core, recorded.ID); err != nil {
-				return err
+				return leaveToUser(err)
 			}
 			if err := setName(core, recorded.Name); err != nil {
-				return err
+				return leaveToUser(err)
 			}
 		}
 	}
 	return config.ClearMe()
+}
+
+// leaveToUser keeps the legacy name in the file when an agent runs the command:
+// only the user may record it, and their next command does.
+func leaveToUser(err *SquadError) *SquadError {
+	if err.Code == "HUMAN_REQUIRED" {
+		return nil
+	}
+	return err
 }
 
 func setName(core *Core, name string) *SquadError {

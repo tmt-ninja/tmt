@@ -93,8 +93,11 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	// run_observed, which starts the built-in host for a caller in no host
 	// with no --host (run_command.rs:270-279). Only the executable itself
 	// may start the built-in host (processEntry).
-	if !builtin && external == nil && inv.options["host"] == "" && len(inv.operands) > 0 &&
-		app.processEntry && app.callerOutsideAnyHost(root) {
+	// From inside any host, a member that ended in its built-in terminal is
+	// started again there too: that terminal is still its own.
+	if !builtin && inv.options["host"] == "" && len(inv.operands) > 0 && app.processEntry &&
+		(external == nil && app.callerOutsideAnyHost(root) ||
+			!inv.has("move") && !inv.has("driver") && app.endedInBuiltIn(ctx, root, inv.operands[0])) {
 		return app.startPTYLaunch(ctx, root, inv, true, inv.operands[0], stdout, stderr)
 	}
 
@@ -211,6 +214,11 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		entry, failure = bindings.bindPTY(ctx, root, *member, plan.binding)
 	}
 	if failure != nil {
+		if failure.Code == "NAME_ALREADY_ACTIVE" && failure.Suggestion == "" {
+			// The agent ended but its pane is still open and still the member's.
+			failure.Suggestion = "Resume it in that pane, or move it here with: " + flavor.Binary + " resume --move -- " +
+				core.CommandWord(string(snapshot.Identity.Name))
+		}
 		return fail(resumeOutputFailure(failure))
 	}
 	return app.launch(ctx, root, store, entry, plan, stdout, stderr)
@@ -437,17 +445,9 @@ func (b bindingCLI) tmuxDestinationVerified(ctx context.Context, claim callerCla
 func (b bindingCLI) reconcileResumeAfterDestinationCheck(ctx context.Context, selection identitySelection,
 	stderr io.Writer, verified func() bool,
 ) (*core.ResumeSnapshot, *output.Failure) {
-	snapshot, failure := readResumeSnapshot(ctx, b.store, selection, true)
+	snapshot, failure := b.readEndedResumeSnapshot(ctx, selection, stderr)
 	if failure != nil {
 		return nil, failure
-	}
-	if snapshot != nil && snapshot.Selected != nil && snapshot.PriorBinding != nil {
-		session := snapshot.PriorBinding.Session.ProviderSessionID
-		if session != nil && *session == snapshot.Selected.ProviderSession {
-			if failure := preflightResume(ctx, b.process, *snapshot); failure != nil {
-				return nil, failure
-			}
-		}
 	}
 	// Never let a stale destination claim trigger global cleanup.
 	if !verified() {
@@ -526,7 +526,7 @@ func unboundResumeCaller(tx ports.StoreTx) error {
 }
 
 func resumeConflict() *output.Failure {
-	return bindingFailure("RUNTIME_CONFLICT", "The identity changed before resume. No new agent was launched; check the old pane and retry.", 5)
+	return bindingFailure("RUNTIME_CONFLICT", storage.ResumeChanged, 5)
 }
 
 func resumeStoreFailure() *output.Failure {
@@ -561,9 +561,9 @@ func resumeAdmissionFailure(err error) *output.Failure {
 	switch {
 	case errors.As(err, &typed) && typed != nil:
 		report := resumeOutputFailure(typed)
-		report.Message = strings.ReplaceAll(report.Message,
-			"No new agent was launched; check the old pane and retry.",
-			"The foreground command started. Inspect its pane before retrying.")
+		if report.Message == storage.ResumeChanged {
+			report.Message = "Another command changed this member after the foreground command started. Inspect its pane before retrying."
+		}
 		return report
 	case err == nil || errors.Is(err, errHookLaunchChanged):
 		return bindingFailure("RUNTIME_CONFLICT", "Resume evidence changed after the foreground command started. Inspect its pane before retrying.", 5)
@@ -635,7 +635,27 @@ func preflightResume(ctx context.Context, observe func(context.Context, int) (ru
 	}
 	message := fmt.Sprintf("%s No new agent was launched. Check the old pane and exit the agent, or move it with: "+flavor.Binary+" resume --move -- %s",
 		reason, core.CommandWord(string(snapshot.Identity.Name)))
-	return bindingFailure("RUNTIME_CONFLICT", message, 5)
+	failure := bindingFailure("RUNTIME_CONFLICT", message, 5)
+	if observed.State == runtime.Alive {
+		failure.Reason = agentAlive
+	}
+	return failure
+}
+
+// agentAlive is preflightResume's reason when the exact recorded agent runs.
+const agentAlive = "agent_alive"
+
+// alreadyRunning is resume's own answer for a member whose agent runs, here or
+// on another host, so a caller that brings members back can skip it. Any other
+// refusal is unchanged.
+func alreadyRunning(failure *output.Failure, snapshot core.ResumeSnapshot) *output.Failure {
+	if failure == nil || failure.Reason != agentAlive {
+		return failure
+	}
+	name, binding := core.CommandWord(string(snapshot.Identity.Name)), snapshot.PriorBinding
+	return bindingFailure("ALREADY_RUNNING", fmt.Sprintf(
+		"%s is already running in %s pane %s. No new agent was launched. Go to it with: %s focus %s; or move it here with: %s resume --move -- %s",
+		snapshot.Identity.Name, binding.Server.Host, binding.PaneID, flavor.Binary, name, flavor.Binary, name), 5)
 }
 
 func resumeSessionPresenceFailure(ctx context.Context, snapshot *core.ResumeSnapshot, retry bool,

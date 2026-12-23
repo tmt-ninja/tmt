@@ -24,7 +24,9 @@ vi.mock('../src/components/conversation-turn.js', async (importOriginal) => {
 });
 const { ChatPanel, CHAT_TURN_BATCH } = await import('../src/chat-panel.js');
 
-const TURNS = 1000;
+// Six batches: enough to show that every batch costs the same. A thousand turns, as in the browser's
+// perf baseline, took most of the test's time limit in CI (#8825).
+const TURNS = 6 * CHAT_TURN_BATCH;
 const unused = async () => {
   throw new Error('The scale fixture must not write or dispatch');
 };
@@ -40,7 +42,7 @@ const discussion: ThreadBinding = {
   updateThread: unused,
 };
 
-/** Another person's Chat of a thousand turns, as the perf baseline's `scrollHistory(1000)`. */
+/** Another person's Chat, with the turns of the perf baseline's `scrollHistory`. */
 function history(): ThreadView {
   const at = String(1791946800000);
   const writer = id(7);
@@ -123,7 +125,7 @@ test('loading older Chat turns builds only the new turns, ten elements each, and
     const added = turns().length - before.turns;
     batches.push({ elements: (elements() - before.elements) / added, drawn: drawn.turns / added });
   }
-  // 19 batches of 50 reach turn 1. Each draws its own turns once, at ten elements apiece: the
+  // The batches reach turn 1. Each draws its own turns once, at ten elements apiece: the
   // exchange that keeps the turn's place when an Ask record arrives, the article, the shared
   // bubble's message, bubble, byline, separator, time and body, the markdown body and its paragraph.
   expect(batches).toEqual(

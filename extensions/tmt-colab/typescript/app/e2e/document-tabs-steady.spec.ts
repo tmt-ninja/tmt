@@ -39,6 +39,9 @@ interface Frame {
   /** Each drawn tab's left edge and width, or the phone's one button. */
   boxes: Record<string, [number, number]>;
   chosen?: string;
+  /** The open side panel's left edge, and whether it is on its way. */
+  panel?: number;
+  sliding: boolean;
 }
 type Recording = Window & { tabFrames: Frame[] };
 
@@ -73,6 +76,11 @@ async function mount(page: Page, url: string, options: object = {}, unread?: str
               return [node.dataset.documentTab ?? 'button', [left, width]];
             }),
           ),
+          // While the opening frame is up React keeps the old page in the document, not drawn.
+          panel: [...view.querySelectorAll('.tmt-side-panel:not([hidden])')]
+            .find((node) => node.checkVisibility())
+            ?.getBoundingClientRect().left,
+          sliding: !!view.querySelector('[data-side-panel-moving], .tmt-side-panel[data-leaving]'),
           chosen: drawn.find((node) => node.ariaSelected === 'true')?.dataset.documentTab,
         };
         recording.tabFrames.push(frame);
@@ -240,22 +248,35 @@ test('pages with 131 threads move nothing either (#8815)', async ({ page }) => {
   }
 });
 
-test('an open panel keeps the tabs where they are from page to page (#8815)', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  // The window opens every page with the panel its reader keeps open.
-  await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'comments'));
-  await mount(page, at(8), { wait: 600 });
-  await shown(page, 1);
-  const panel = page.locator('#tabs-fixture').getByRole('complementary', { name: 'Page panel' });
-  await expect(panel).toBeVisible();
-  await frames(page);
-  for (const n of [3, 1]) {
-    await tab(page, n).click();
-    await shown(page, n);
+for (const wait of [0, 600])
+  test(`an open panel and the tabs stand still from page to page, load ${wait} ms (#8815)`, async ({
+    page,
+  }) => {
+    // The panel's own movement (#8816) is for opening and closing it, so it is on here.
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // The window opens every page with the panel its reader keeps open.
+    await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'comments'));
+    // The room beside a panel is small: both pages stand first.
+    const url = `/colab/pages/${id(1)}?tabs=-,${[3, 10, 5, 11].map(id).join(',')}`;
+    await mount(page, url, { wait, large: true });
+    await shown(page, 1);
+    const panel = page.locator('#tabs-fixture').getByRole('complementary', { name: 'Page panel' });
     await expect(panel).toBeVisible();
-    steady(await frames(page), `to page ${n}`);
-  }
-});
+    await frames(page);
+    for (const n of [3, 1]) {
+      await tab(page, n).click();
+      await shown(page, n);
+      await expect(panel).toBeVisible();
+      await page.waitForTimeout(400);
+      const all = await frames(page);
+      steady(all, `to page ${n}`);
+      expect(all.filter((frame) => frame.sliding)).toEqual([]);
+      const edges = all.flatMap((frame) => frame.panel ?? []);
+      expect(edges.length).toBeGreaterThan(2);
+      expect(Math.max(...edges) - Math.min(...edges)).toBeLessThanOrEqual(0.5);
+    }
+  });
 
 for (const [width, wait] of [
   [1440, 0],

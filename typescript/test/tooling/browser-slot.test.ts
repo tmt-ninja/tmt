@@ -94,6 +94,9 @@ esac`
   );
   executable(path.join('mac', 'ioreg'), `echo '      "HIDIdleTime" = ${now.idleSeconds}000000000'`);
 };
+/** The host's load and memory pressure level, faked, on a host of 8 cores. */
+const reading = (load: number, level: number) =>
+  writeFileSync(path.join(root, 'reading'), `${load} 8 ${level}`);
 const executable = (file: string, body: string) =>
   writeExecutable(path.join(root, file), `#!/bin/sh\n${body}\n`, 0o755);
 
@@ -121,8 +124,13 @@ beforeEach(() => {
     TMT_HEAVY_SLOT_DIR: path.join(root, 'heavy'),
     TMT_BROWSER_SLOT_PS: path.join(root, 'ps'),
     TMT_BROWSER_SLOT_GATE_WAIT: '0',
+    TMT_BROWSER_SLOT_TURN: '0',
     TMT_BROWSER_SLOT_POLL: '0',
+    // No room for an extra place unless a test says so: the real host's load stays out.
+    TMT_HOST_READING: path.join(root, 'reading'),
   };
+  // Full, but not above the load at which a failed browser run may be repeated.
+  reading(8, 1);
 });
 
 afterEach(async () => {
@@ -215,7 +223,7 @@ describe('heavy slots', () => {
     const b = heavyHeld('b');
     await b.saw('started');
     const c = heavyHeld('c');
-    await c.saw('both heavy places busy');
+    await c.saw('no heavy place free');
     const d = heavyHeld('d');
     await d.saw('waiting, 1 ahead');
     expect(order()).toEqual(['start a', 'start b']);
@@ -234,7 +242,7 @@ describe('heavy slots', () => {
     const b = heavyHeld('b');
     await b.saw('started');
     const c = heavyHeld('c');
-    await c.saw('both heavy places busy');
+    await c.saw('no heavy place free');
     a.child.kill('SIGKILL');
     await c.saw('started');
     expect(await finish(c)).toBe(0);
@@ -248,7 +256,7 @@ describe('heavy slots', () => {
     const alone = heavyHeld('c', ['--wait-min', '0']);
     expect(await alone.exit, alone.out()).toBe(75);
     const head = heavyHeld('head');
-    await head.saw('both heavy places busy');
+    await head.saw('no heavy place free');
     const behind = heavyHeld('d', ['--wait-min', '0']);
     expect(await behind.exit, behind.out()).toBe(75);
     expect(order()).toEqual(['start a', 'start b']);
@@ -295,7 +303,7 @@ describe('heavy slots', () => {
     await a.saw('started');
     expect(a.out()).toContain('got heavy place 2');
     const b = heavyHeld('b');
-    await b.saw('both heavy places busy');
+    await b.saw('no heavy place free');
     // The other way round: the outside script cannot take a place held here.
     expect(await outside('2').exit).toBe(75);
     expect(order()).toEqual(['start a']);
@@ -311,6 +319,273 @@ describe('heavy slots', () => {
     expect(nest.out()).not.toContain('got heavy place');
   });
 
+  it('gives no new place while a browser run waits at the host gate', async () => {
+    env.TMT_BROWSER_SLOT_GATE_WAIT = '600';
+    executable('busy', '');
+    /** Holds the browser slot and waits at the gate; only it gets the faked process list. */
+    const waiting = async (seat: string) => {
+      env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');
+      const run = held(seat);
+      delete env.TMT_BROWSER_SLOT_PS;
+      await run.saw('host busy, keeping the place');
+      return run;
+    };
+    const running = heavyHeld('running');
+    await running.saw('started');
+
+    const killed = await waiting('killed');
+    const a = heavyHeld('a');
+    await a.saw('a browser run waits for a calm host');
+    const b = heavyHeld('b');
+    await b.saw('waiting, 1 ahead');
+    // A place is free, the running job goes on, and a caller's own deadline still counts.
+    const late = heavyHeld('late', ['--wait-min', '0']);
+    expect(await late.exit, late.out()).toBe(75);
+    expect(order()).toEqual(['start running']);
+    const status = start('status', script, ['--status']);
+    expect(await status.exit).toBe(0);
+    expect(status.out()).toContain('heavy 2: free');
+    expect(status.out()).toContain('heavy: no new place while a browser run waits');
+    // A killed holder holds nothing back.
+    killed.child.kill('SIGKILL');
+    await a.saw('started');
+    expect(order()).toEqual(['start running', 'start a']);
+    expect(await finish(a)).toBe(0);
+    await b.saw('started');
+    expect(await finish(b)).toBe(0);
+
+    // Nor does one that the gate let through, while its command runs.
+    const web = await waiting('web');
+    const c = heavyHeld('c');
+    await c.saw('a browser run waits for a calm host');
+    rmSync(path.join(root, 'busy'));
+    await web.saw('started');
+    await c.saw('started');
+    expect(await finish(c)).toBe(0);
+    expect(await finish(web)).toBe(0);
+    expect(await finish(running)).toBe(0);
+  });
+
+  const jobs = () =>
+    readFileSync(path.join(root, 'heavy', 'jobs.log'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+
+  const twoHeld = async () => {
+    const runs = [heavyHeld('a'), heavyHeld('b')];
+    for (const run of runs) await run.saw('started');
+    return runs;
+  };
+
+  it.each([
+    ['load1 at the number of cores', 8, 1],
+    ['memory pressure that is not normal', 1, 2],
+  ])('gives no extra place with %s', async (_name, load, level) => {
+    env.TMT_HEAVY_EXTRA_SETTLE = '0';
+    reading(load, level);
+    const two = await twoHeld();
+    const full = heavy('full', ['true'], ['--wait-min', '0']);
+    expect(await full.exit, full.out()).toBe(75);
+    for (const run of two) expect(await finish(run)).toBe(0);
+  });
+
+  it('gives places 3 and 4 while the host has room, and no fifth', async () => {
+    env.TMT_HEAVY_EXTRA_SETTLE = '0';
+    reading(7.9, 1);
+    const two = await twoHeld();
+    const c = heavyHeld('c');
+    await c.saw('got heavy place 3');
+    const d = heavyHeld('d');
+    await d.saw('got heavy place 4');
+    const e = heavy('e', ['true'], ['--wait-min', '0']);
+    expect(await e.exit, e.out()).toBe(75);
+    for (const run of [...two, c, d]) expect(await finish(run)).toBe(0);
+  });
+
+  it('passes a call below the holder of an extra place', async () => {
+    reading(1, 1);
+    const two = await twoHeld();
+    const nest = heavy('n', [script, '--heavy', '--wait-min', '0', '--', 'echo', 'nested ran']);
+    expect(await nest.exit, nest.out()).toBe(0);
+    expect(nest.out()).toContain('got heavy place 3');
+    expect(nest.out()).toContain('nested ran');
+    expect(nest.out().match(/got heavy place/g)).toHaveLength(1);
+    for (const run of two) expect(await finish(run)).toBe(0);
+  });
+
+  it('gives one extra place and then waits for the load to show it', async () => {
+    reading(1, 1);
+    env.TMT_HEAVY_EXTRA_SETTLE = '600';
+    const a = heavyHeld('a');
+    await a.saw('started');
+    const b = heavyHeld('b');
+    await b.saw('started');
+    const c = heavyHeld('c');
+    await c.saw('got heavy place 3');
+    const d = heavy('d', ['true'], ['--wait-min', '0']);
+    expect(await d.exit, d.out()).toBe(75);
+    for (const run of [a, b, c]) expect(await finish(run)).toBe(0);
+  });
+
+  const quickHeld = (seat: string) =>
+    start(seat, script, ['--quick', '--', ...HELD, seat, path.join(root, 'order')]);
+
+  it('gives quick jobs one place of their own, in their own line', async () => {
+    const a = heavyHeld('a');
+    await a.saw('started');
+    const b = heavyHeld('b');
+    await b.saw('started');
+    const first = quickHeld('first');
+    await first.saw('got the quick place');
+    await first.saw('started');
+    const second = quickHeld('second');
+    await second.saw('no quick place free');
+    const status = start('status', script, ['--status']);
+    expect(await status.exit).toBe(0);
+    expect(status.out()).toContain(`quick holds: pid ${first.child.pid} ${root}`);
+    expect(status.out()).toContain(`quick waits: pid ${second.child.pid} ${root}`);
+    expect(await finish(first)).toBe(0);
+    await second.saw('started');
+    expect(await finish(second)).toBe(0);
+    for (const run of [a, b]) expect(await finish(run)).toBe(0);
+  });
+
+  it('stops the whole group of a quick job that runs too long', async () => {
+    env.TMT_QUICK_SECONDS = '1';
+    const pidFile = path.join(root, 'pid');
+    // The grandchild ignores TERM, so only the group's KILL ends it.
+    const run = start('slow', script, [
+      '--quick',
+      '--',
+      'sh',
+      '-c',
+      `sh -c 'trap "" TERM; echo $$ >"$1"; exec sleep 600' stubborn "$1" & wait`,
+      'slow',
+      pidFile,
+    ]);
+    expect(await run.exit, run.out()).toBe(76);
+    expect(run.out()).toContain('too long for --quick: run it with --heavy');
+    const pid = Number(readFileSync(pidFile, 'utf8'));
+    strays.push(pid);
+    // Its pipes are closed, so it is dead; init may not have reaped it yet.
+    const state = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+    expect(state.stdout.trim()).toMatch(/^(Z.*)?$/);
+    expect(jobs()).toMatchObject([{ place: 'quick', exit: 76 }]);
+    const next = start('next', script, ['--quick', '--wait-min', '0', '--', 'true']);
+    expect(await next.exit, next.out()).toBe(0);
+  });
+
+  it('starts no quick job while a browser run waits at the host gate', async () => {
+    env.TMT_BROWSER_SLOT_GATE_WAIT = '600';
+    executable('busy', '');
+    env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');
+    const web = held('web');
+    delete env.TMT_BROWSER_SLOT_PS;
+    await web.saw('host busy, keeping the place');
+    const quick = start('quick', script, ['--quick', '--wait-min', '0', '--', 'echo', 'ran']);
+    expect(await quick.exit, quick.out()).toBe(75);
+    rmSync(path.join(root, 'busy'));
+    await web.saw('started');
+    expect(await finish(web)).toBe(0);
+  });
+
+  it('goes back to places 1 and 2 alone on the switch, and forth again', async () => {
+    env.TMT_HEAVY_EXTRA_SETTLE = '0';
+    reading(1, 1);
+    const set = (args: string[]) => start('switch', script, args).exit;
+    const two = await twoHeld();
+    const quick = quickHeld('first');
+    await quick.saw('got the quick place');
+    const waiter = quickHeld('second');
+    await waiter.saw('no quick place free');
+    expect(await set(['--two-places', 'trial stopped'])).toBe(0);
+    // A waiter for the quick place is told at once; its command did not run.
+    expect(await waiter.exit, waiter.out()).toBe(75);
+    expect(waiter.out()).toContain('switched off while waiting');
+    // No extra place, and --quick queues for places 1 and 2 as a heavy job.
+    const extra = heavy('extra', ['true'], ['--wait-min', '0']);
+    expect(await extra.exit, extra.out()).toBe(75);
+    const asHeavy = start('asHeavy', script, ['--quick', '--wait-min', '0', '--', 'true']);
+    expect(await asHeavy.exit, asHeavy.out()).toBe(75);
+    expect(asHeavy.out()).toContain('--quick runs as a heavy job');
+    const status = start('status', script, ['--status']);
+    expect(await status.exit).toBe(0);
+    expect(status.out()).toContain('only places 1 and 2 are given: trial stopped');
+    expect(await set(['--all-places'])).toBe(0);
+    const third = heavy('third', ['true'], ['--wait-min', '0']);
+    expect(await third.exit, third.out()).toBe(0);
+    expect(third.out()).toContain('got heavy place 3');
+    for (const run of [...two, quick]) expect(await finish(run)).toBe(0);
+  });
+
+  it('logs each job with its place, times, exit code and load at the start', async () => {
+    reading(3.26, 1);
+    expect(await heavy('a', ['sh', '-c', 'exit 9']).exit).toBe(9);
+    const b = heavyHeld('b');
+    await b.saw('started');
+    const c = heavyHeld('c');
+    await c.saw('started');
+    reading(9, 1);
+    expect(await heavy('d', ['true'], ['--wait-min', '0']).exit).toBe(75);
+    for (const run of [b, c]) await finish(run);
+    expect(jobs().slice(0, 2)).toMatchObject([
+      { place: '1', waitedSeconds: 0, ranSeconds: 0, exit: 9, load1: 3.3 },
+      { place: null, exit: 75, load1: 9 },
+    ]);
+    expect(jobs()).toHaveLength(4);
+  });
+
+  /** A browser run at a busy gate; only it gets the faked process list. */
+  const atGate = (seat: string) => {
+    executable('busy', '');
+    env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');
+    const run = held(seat);
+    delete env.TMT_BROWSER_SLOT_PS;
+    return run;
+  };
+
+  it('gives the heavy line a turn when the gate does not pass, then holds it back again', async () => {
+    env.TMT_BROWSER_SLOT_GATE_WAIT = '2';
+    env.TMT_BROWSER_SLOT_TURN = '600';
+    const web = atGate('web');
+    await web.saw('host busy, keeping the place');
+    const a = heavyHeld('a');
+    await a.saw('a browser run waits for a calm host');
+    await web.saw('the heavy line gets a turn (round 1 of 3)');
+    await a.saw('started');
+    // Nothing waits any more, so the turn ends long before its 600 s.
+    await web.saw('the heavy line gets a turn (round 2 of 3)');
+    rmSync(path.join(root, 'busy'));
+    await web.saw('started');
+    expect(await finish(web)).toBe(0);
+    expect(await finish(a)).toBe(0);
+  });
+
+  it('refuses a browser run after the third wait, and logs no run', async () => {
+    env.TMT_BROWSER_SLOT_GATE_WAIT = '0';
+    const two = await twoHeld();
+    const waiter = heavyHeld('waiter');
+    await waiter.saw('no heavy place free');
+    // The line never empties: each turn ends on its own time.
+    env.TMT_BROWSER_SLOT_TURN = '0.2';
+    const web = atGate('web');
+    expect(await web.exit, web.out()).toBe(3);
+    expect(web.out().match(/gets a turn/g)).toHaveLength(2);
+    expect(web.out()).toContain('the host-health gate refused');
+    waiter.child.kill('SIGKILL');
+    for (const run of two) expect(await finish(run)).toBe(0);
+  });
+
+  it('writes the load at the start of a browser run into its log', async () => {
+    reading(4.46, 1);
+    env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');
+    const run = slot('a', ['true']);
+    expect(await run.exit, run.out()).toBe(0);
+    const log = readFileSync(path.join(root, 'state', 'runs.log'), 'utf8');
+    expect(JSON.parse(log.trim())).toMatchObject({ result: 'passed', load1: 4.5 });
+  });
+
   it('shows holders and waiters of both kinds', async () => {
     // Only the browser run gets the faked list: the host's browsers stay out of it.
     env.TMT_BROWSER_SLOT_PS = path.join(root, 'ps');
@@ -322,7 +597,7 @@ describe('heavy slots', () => {
     const b = heavyHeld('b');
     await b.saw('started');
     const c = heavyHeld('c');
-    await c.saw('both heavy places busy');
+    await c.saw('no heavy place free');
     const status = start('status', script, ['--status']);
     expect(await status.exit).toBe(0);
     expect(status.out()).toContain(`holds: web pid ${browser.child.pid}`);
@@ -506,6 +781,25 @@ describe('browser slot', () => {
     expect(await repeat.exit).toBe(2);
     expect(repeat.out()).toContain('repeat of a failed run');
     expect(await slot('a', ['false'], ['--lead-ok', 'talk']).exit).toBe(1);
+  });
+
+  it('asks the gate for a calm host only with --calm', async () => {
+    executable('gate', `echo "$*" >>"${root}/asked"`);
+    expect(await slot('a', ['true']).exit).toBe(0);
+    expect(await slot('a', ['true'], ['--calm']).exit).toBe(0);
+    expect(readFileSync(path.join(root, 'asked'), 'utf8')).toBe('--gate\n--gate --calm\n');
+  });
+
+  it('lets one repeat of a run that failed above load 8 through, and no second', async () => {
+    reading(8, 1);
+    expect(await slot('a', ['false']).exit).toBe(1);
+    expect(await slot('a', ['false']).exit).toBe(2);
+    reading(8.5, 1);
+    expect(await slot('b', ['sh', '-c', 'exit 1']).exit).toBe(1);
+    const again = slot('b', ['sh', '-c', 'exit 1']);
+    expect(await again.exit, again.out()).toBe(1);
+    expect(again.out()).toContain('start load 8.5');
+    expect(await slot('b', ['sh', '-c', 'exit 1']).exit).toBe(2);
   });
 
   it('messages a Codex seat once with the result, and a Claude seat not at all', async () => {

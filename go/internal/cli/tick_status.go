@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	jsonv2 "encoding/json/v2"
 	"io"
 
@@ -12,6 +13,7 @@ import (
 
 type clockReport struct {
 	value  any
+	title  string // "Clock" when empty
 	fields []clistyle.DetailField
 }
 
@@ -22,7 +24,7 @@ func (r clockReport) write(w io.Writer, asJSON bool) error {
 	if asJSON {
 		err = output.EncodeJSON(w, r.value, "")
 	} else {
-		err = clistyle.WriteDetail(w, outputTerminal(w), "Clock", r.fields)
+		err = clistyle.WriteDetail(w, outputTerminal(w), cmp.Or(r.title, "Clock"), r.fields)
 	}
 	if err == nil {
 		if buffered, ok := w.(interface{ Flush() error }); ok {

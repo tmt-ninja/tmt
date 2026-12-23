@@ -74,6 +74,9 @@ type SnapshotIdentity struct {
 	Session  *string `json:"session"`
 	Mode     *string `json:"mode"`
 	Channel  *bool   `json:"channel"`
+	// Unverified says what the pane could not prove when this member was saved
+	// from the record alone. A release that does not know it ignores it.
+	Unverified *string `json:"unverified,omitempty"`
 }
 
 type SnapshotCommand struct {
@@ -187,8 +190,13 @@ func validSnapshotProcess(process core.ProcessIncarnation) bool {
 
 func (d *snapshotDecoder) identity(value jsontext.Value) SnapshotIdentity {
 	obj := d.object(value)
+	var unverified *string
+	if reason, found := obj["unverified"]; found {
+		unverified = snapshotNullable(reason, d.text)
+	}
 	return SnapshotIdentity{
-		ID: d.text(obj["id"]), Name: d.text(obj["name"]), Lifetime: d.text(obj["lifetime"]), Binding: d.text(obj["binding"]),
+		Unverified: unverified,
+		ID:         d.text(obj["id"]), Name: d.text(obj["name"]), Lifetime: d.text(obj["lifetime"]), Binding: d.text(obj["binding"]),
 		Harness: snapshotNullable(obj["harness"], d.text), Session: snapshotNullable(obj["session"], d.text),
 		Mode: snapshotNullable(obj["mode"], d.text), Channel: snapshotNullable(obj["channel"], d.boolean),
 	}

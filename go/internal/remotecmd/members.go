@@ -30,7 +30,9 @@ func (f fields) number(k string) (uint64, bool) {
 	ok := f[k].Kind() == '0' && json.Unmarshal(f[k], &n) == nil
 	return n, ok
 }
-func invalidMember() error { return inputError("Invalid member command input or result.") }
+func invalidMember() error {
+	return inputError("Remote gave an answer that this command cannot read. Look at tmt remote members before you run it again.")
+}
 
 func (c command) memberRead() map[string]any {
 	switch c.action {

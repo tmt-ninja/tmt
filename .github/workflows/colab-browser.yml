@@ -2,7 +2,8 @@ name: Colab browser verification
 run-name: ${{ inputs.release_cut && format('Colab pinned release cut {0}', inputs.release_cut) || '' }}
 
 # Advisory evidence for L1 acceptance and the app component specs; never part of the required CI aggregates.
-# Release cuts dispatch the Linux suite for the exact cut SHA, isolated by run ID.
+# Release cuts dispatch the Linux suite for the exact cut SHA, isolated by run ID. An alpha cut runs
+# the real flows only; the app component specs run on pull requests and once a day.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
@@ -16,6 +17,11 @@ on:
         description: Exact main commit requested by the release cut
         required: false
         type: string
+      component_specs:
+        description: Also run the app component specs for this release cut (a cut with a non-alpha version)
+        required: false
+        default: false
+        type: boolean
 
 permissions: {}
 
@@ -38,6 +44,7 @@ jobs:
       colab_component_shards: ${{ steps.shards.outputs.matrix }}
       colab_served: ${{ steps.scope.outputs.colab_served || 'false' }}
       colab_acceptance: ${{ steps.scope.outputs.colab_acceptance || 'false' }}
+      colab_smoke: ${{ steps.scope.outputs.colab_smoke || 'false' }}
     steps:
       - name: Verify the dispatched release commit
         if: inputs.release_cut != ''
@@ -278,7 +285,8 @@ jobs:
     concurrency:
       group: colab-browser-app-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}-${{ matrix.shard }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    if: github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')
+    # One of the two crons fires each day, so every day runs all shards on main.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (!inputs.release_cut || inputs.component_specs)) || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Whole files are balanced by measured duration (#3618), using the acceptance helper.
@@ -286,7 +294,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Cuts, schedules and whole-suite PRs run all fourteen; a PR that names specs runs fewer.
+        # Daily runs, dispatches and whole-suite PRs run all fourteen; a PR that names specs runs fewer.
         shard: ${{ fromJSON(needs.changes.outputs.colab_component_shards || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]') }}
     permissions:
       contents: read
@@ -358,7 +366,8 @@ jobs:
        (needs.changes.outputs.colab_acceptance == 'true' ||
         (github.event.action != 'opened' && contains(github.event.pull_request.labels.*.name, 'colab-acceptance')))) ||
       (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
-       github.event.label.name == 'colab-acceptance' && needs.changes.outputs.colab_acceptance != 'true'))
+       github.event.label.name == 'colab-acceptance' &&
+       (needs.changes.outputs.colab_acceptance != 'true' || needs.changes.outputs.colab_smoke == 'true')))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -502,7 +511,7 @@ jobs:
           retention-days: 7
 
   colab-acceptance:
-    name: Colab real-binary acceptance (Chromium, shard ${{ matrix.shard }}/8)
+    name: Colab real-binary ${{ matrix.shard == 'smoke' && 'smoke (Chromium)' || format('acceptance (Chromium, shard {0}/8)', matrix.shard) }}
     needs: [changes, colab-binaries]
     if: >-
       !cancelled() && needs.colab-binaries.result == 'success' && (
@@ -511,10 +520,11 @@ jobs:
        (needs.changes.outputs.colab_acceptance == 'true' ||
         (github.event.action != 'opened' && contains(github.event.pull_request.labels.*.name, 'colab-acceptance')))) ||
       (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
-       github.event.label.name == 'colab-acceptance' && needs.changes.outputs.colab_acceptance != 'true'))
-    # Each head is tested once (#3054). A PR whose diff selects acceptance runs on `opened`,
-    # `synchronize` and `reopened`, and adding the label then starts nothing. Otherwise the label
-    # admits it: `labeled` starts the wave (a PR created with the label gets `opened` and
+       github.event.label.name == 'colab-acceptance' &&
+       (needs.changes.outputs.colab_acceptance != 'true' || needs.changes.outputs.colab_smoke == 'true')))
+    # Each head is tested once (#3054). A PR whose diff selects all eight runs on `opened`,
+    # `synchronize` and `reopened`, and adding the label then starts nothing. Otherwise, a smoke
+    # head included, the label admits the eight: `labeled` starts the wave (a PR created with the label gets `opened` and
     # `labeled` for the same head, and only `labeled` runs), and later heads run on `synchronize`.
     concurrency:
       group: colab-acceptance-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}-${{ matrix.shard }}
@@ -527,7 +537,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        # A Core-only PR runs the smoke group. The label asks for all eight: its `labeled` run and
+        # every later head, while the `opened` run stays on smoke so a labelled PR never runs eight twice.
+        shard: ${{ fromJSON(needs.changes.outputs.colab_smoke == 'true' && github.event.action != 'labeled' && (github.event.action == 'opened' || !contains(github.event.pull_request.labels.*.name, 'colab-acceptance')) && '["smoke"]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
     permissions:
       contents: read
     env:
@@ -574,13 +586,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 8)"
-          read -r -a files <<< "$shard_files"
+          filter=()
+          if [ "${{ matrix.shard }}" = smoke ]; then
+            smoke="$(node scripts/colab-acceptance-shards.mjs smoke)"
+            { read -r -a files; IFS= read -r pattern; } <<< "$smoke"
+            filter=(--grep "$pattern")
+          else
+            shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 8)"
+            read -r -a files <<< "$shard_files"
+          fi
           if [ "${#files[@]}" -eq 0 ]; then
-            echo "Shard ${{ matrix.shard }} of 8 has no spec files; refusing to run the whole suite." >&2
+            echo "Shard ${{ matrix.shard }} has no spec files; refusing to run the whole suite." >&2
             exit 1
           fi
-          node scripts/colab-acceptance-run.mjs ${{ matrix.shard }} pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list,json --output "$RUNNER_TEMP/colab-acceptance-private/traces" "${files[@]}"
+          node scripts/colab-acceptance-run.mjs ${{ matrix.shard }} pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list,json --output "$RUNNER_TEMP/colab-acceptance-private/traces" ${filter[@]+"${filter[@]}"} "${files[@]}"
       - name: Retain only test outcomes without credentials or trace payloads
         if: always()
         shell: bash
@@ -631,9 +650,12 @@ jobs:
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match test:stress --workers=1 --output "$RUNNER_TEMP/colab-stress-private"
 
-  report-stress:
-    needs: [colab-binaries, colab-stress]
-    if: failure() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+  # The daily run's stress and component specs. A component job that did not run counts as failed.
+  report-scheduled:
+    needs: [colab-binaries, colab-stress, colab-app]
+    if: >-
+      !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' &&
+      (contains(needs.*.result, 'failure') || needs.colab-app.result != 'success')
     permissions:
       issues: write
     uses: ./.github/workflows/report-scheduled-failure.yml

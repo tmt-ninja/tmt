@@ -212,6 +212,13 @@ func (app application) finishAPIStop(ctx context.Context, closePane bool, stoppe
 ) output.Report {
 	if binding.Server.Host == "pty" {
 		_, _ = workspace.ForgetBuiltinMember(ctx, fence.root, identity.ID, uint64(wallClock{}.NowMs()))
+		// The supervisor may still report the program the stop just ended, while
+		// its launcher exits. Whatever comes next, a close here or a later
+		// remove, reads that report: answer only once it is settled, waited for
+		// within native STOP_ALLOWANCE (3 s).
+		settle, cancel := context.WithTimeout(ctx, 3*time.Second)
+		pty.SettleEndedProgram(settle, fence.root, binding)
+		cancel()
 	}
 	if !closePane {
 		return stopped
@@ -221,12 +228,6 @@ func (app application) finishAPIStop(ctx context.Context, closePane bool, stoppe
 		return stopped
 	}
 	if binding.Server.Host == "pty" {
-		// Native verified_stop: the supervisor may still report the program
-		// the stop just ended; the close reads the settled report, waited
-		// for within STOP_ALLOWANCE (3 s).
-		settle, cancel := context.WithTimeout(ctx, 3*time.Second)
-		pty.SettleEndedProgram(settle, fence.root, binding)
-		cancel()
 		expected := endedCloseBinding(binding)
 		err := app.store.Write(ctx, func(tx ports.StoreTx) error {
 			allowed, err := tx.Bindings().CanClosePane(expected, uint64(wallClock{}.NowMs()))

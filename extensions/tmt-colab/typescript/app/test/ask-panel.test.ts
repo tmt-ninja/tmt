@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { AskPanel, type PageAsk } from '../src/ask-panel.js';
 import { ConversationPresentation } from '../src/components/conversation-presentation.js';
+import { text } from '../src/strings.js';
 import { id } from './ask-fixtures.js';
 
 afterEach(() => {
@@ -12,7 +13,7 @@ afterEach(() => {
 // The page spec still checks the visible mark, live replacement and absence of a resend.
 // Pin the actual words independently of the string catalog used by the mounted Chat.
 for (const [reason, copy] of [
-  ['REMOTE_SCOPE_DENIED', 'Your Remote permission does not allow this ask.'],
+  ['REMOTE_SCOPE_DENIED', text.askScopeDenied],
   ['REMOTE_INPUT_INVALID', 'Remote rejected this message. Write a new message.'],
   ['REMOTE_RATE_LIMITED', 'Remote is busy. Try again later.'],
   [

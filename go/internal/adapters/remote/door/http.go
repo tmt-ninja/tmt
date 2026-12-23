@@ -153,6 +153,7 @@ func (d *Door) Run(ctx context.Context, handler Handler) error {
 	var (
 		mu       sync.Mutex
 		retained = map[*net.TCPConn]struct{}{}
+		held     = map[netip.Addr]int{}
 		workers  sync.WaitGroup
 		slots    = make(chan struct{}, Sockets)
 		refusals = make(chan struct{}, 2*QueuedRefusals)
@@ -194,14 +195,38 @@ func (d *Door) Run(ctx context.Context, handler Handler) error {
 			conn.Close()
 			break
 		}
-		if !d.allows(conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr()) {
+		peer := conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr()
+		if !d.allows(peer) {
 			conn.Close()
 			continue
+		}
+		release := func() {}
+		if d.tlsConfig != nil {
+			// Behind a proxy or on loopback all peers have one address.
+			peer = peerOf(peer)
+			mu.Lock()
+			full := held[peer] >= SocketsPerPeer
+			if !full {
+				held[peer]++
+			}
+			mu.Unlock()
+			if full {
+				conn.Close()
+				continue
+			}
+			release = func() {
+				mu.Lock()
+				defer mu.Unlock()
+				if held[peer]--; held[peer] == 0 {
+					delete(held, peer)
+				}
+			}
 		}
 		retain(conn)
 		select {
 		case slots <- struct{}{}:
 		default:
+			release()
 			if d.tlsConfig != nil {
 				forget(conn)
 				conn.Close()
@@ -224,6 +249,7 @@ func (d *Door) Run(ctx context.Context, handler Handler) error {
 			continue
 		}
 		workers.Add(1)
+		freeSlot := func() { release(); <-slots }
 		go func() {
 			defer workers.Done()
 			defer forget(conn)
@@ -232,14 +258,14 @@ func (d *Door) Run(ctx context.Context, handler Handler) error {
 			if d.tlsConfig != nil {
 				secure := tls.Server(conn, d.tlsConfig)
 				if secure.SetDeadline(time.Now().Add(Acquisition)) != nil || secure.HandshakeContext(serving) != nil || secure.SetDeadline(time.Time{}) != nil {
-					<-slots
+					freeSlot()
 					return
 				}
 				transport = secure
 			}
-			w := d.serve(serving, transport, handler, func() { <-slots })
+			w := d.serve(serving, transport, handler, freeSlot)
 			if !w.hijacked {
-				<-slots
+				freeSlot()
 			}
 		}()
 	}

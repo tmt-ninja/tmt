@@ -574,3 +574,54 @@ func psOutput(home string, args ...string) (string, error) {
 	}
 	return string(res.Stdout), nil
 }
+
+// TestResumeMoveBetweenEveryHost moves one running member through tmux, an
+// external host and the built-in host, in both directions of each pair. Every
+// move stops the old agent, resumes the same conversation and leaves one
+// binding; the old agent's own launch then ends.
+func TestResumeMoveBetweenEveryHost(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
+	defer cancel()
+	bin, err := os.MkdirTemp("/tmp", "g2-mv-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(bin) })
+	launcher := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
+	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
+	const here, member = "resume --move Member", "resume --host pty --move Member"
+	// Each command runs in the pane that the member does not hold. The first
+	// move enters a tmux server that TMT has not used before.
+	moves := []struct{ tag, argv, host string }{
+		{"tmux", here, "tmux"}, {"herdr", member, "pty"}, {"tmux", here, "tmux"},
+		{"herdr", here, "herdr"}, {"tmux", member, "pty"}, {"herdr", here, "herdr"},
+	}
+	plan := []herdrStep{{tag: "herdr", argv: "run --save -- Member claude", steps: []string{"startup"}, running: true}}
+	for i, move := range moves {
+		step := herdrStep{tag: move.tag, argv: move.argv, steps: []string{"startup"}, running: i < len(moves)-1}
+		if move.host == "pty" {
+			step.steps = nil
+		}
+		plan = append(plan, step)
+	}
+	var got []string
+	for _, line := range herdrResumeOutcome(t, ctx, launcher, flavor.EnvHome, bin, plan) {
+		t.Log(line)
+		if strings.HasPrefix(line, "resume ") {
+			got = append(got, line)
+		}
+	}
+	if len(got) != len(moves) {
+		t.Fatalf("%d of %d moves reported: %q", len(got), len(moves), got)
+	}
+	for i, move := range moves {
+		status := "running"
+		if i == len(moves)-1 {
+			status = "0"
+		}
+		if want := move.argv + " -> " + status + " resumed=true bound=" + move.host + "/Member/"; !strings.HasPrefix(got[i], want) {
+			t.Fatalf("move %d = %q, want %q", i, got[i], want)
+		}
+	}
+}

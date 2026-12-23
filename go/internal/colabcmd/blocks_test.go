@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
@@ -396,6 +397,10 @@ func testLocalCommand(t *testing.T) (*command, func(...string) object) {
 	}
 	var buf bytes.Buffer
 	c := command{root: root, exe: exe, core: "/nonexistent/tmt", out: &buf, json: true}
+	// exe is this test binary: a background start would run the tests again.
+	c.start = func(serveOptions) (object, error) {
+		return nil, extserve.NewStartupError("COLAB_START_FAILED", "A test starts no background serve.")
+	}
 	run := func(args ...string) object {
 		t.Helper()
 		buf.Reset()

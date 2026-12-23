@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -83,8 +84,11 @@ func (app *application) learnHookSession(ctx context.Context, root home.Root, pr
 	if session == "" {
 		return hint, scoped
 	}
-	// Non-tmux hosts have their own single-use caller and marker proof.
-	if app.startingHookOffTmux(ctx, root) {
+	// A start on another host than tmux has its own single-use caller and marker
+	// proof. If that failed, a later turn still records the session (#8844), but
+	// it only fills in what is missing: see below.
+	offTmux := app.hookOffTmux(ctx, root)
+	if offTmux && start {
 		return hint, scoped
 	}
 	store := app.store
@@ -96,7 +100,14 @@ func (app *application) learnHookSession(ctx context.Context, root home.Root, pr
 		defer s.Close()
 		store = s
 	}
-	claim, probe, failure, _ := app.caller.observeHookCaller(ctx)
+	var claim callerClaim
+	var probe core.EndpointProbe
+	var failure *output.Failure
+	if offTmux {
+		claim, probe, failure, _ = app.observeVerifiedHookCaller(ctx, root)
+	} else {
+		claim, probe, failure, _ = app.caller.observeHookCaller(ctx)
+	}
 	if failure != nil || probe.State != core.EndpointProbeLive || len(probe.Panes) != 1 || probe.Panes[0].Marker == nil {
 		return hint, scoped
 	}
@@ -137,6 +148,11 @@ func (app *application) learnHookSession(ctx context.Context, root home.Root, pr
 		return hint, scoped
 	}
 	state := b.Session
+	if offTmux && (state.ProviderSessionID != nil || snap.Selected != nil && snap.Selected.ProviderSession == session) {
+		// Recorded or remembered already. The event's own handler decides
+		// whether another session or a runtime may take its place.
+		return hint, scoped
+	}
 	owner := state.LaunchOwner
 	exact := state.ProviderSessionID != nil && *state.ProviderSessionID == session && state.RuntimeState == "running" && snap.Selected != nil && snap.Selected.Driver == driver && snap.Selected.ProviderSession == session
 	aligned := !scoped && owner == nil || scoped && owner != nil && hint.BindingID == b.ID && hint.IdentityID == b.IdentityID && hint.Owner == *owner

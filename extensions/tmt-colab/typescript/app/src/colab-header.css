@@ -357,6 +357,10 @@ button.colab-work-number:focus-visible {
     min-width: 0;
     overflow: hidden;
   }
+  /* A reader's sub-pages list hangs from its chip, below the line. */
+  .colab-topbar-chips:has(.work-body-transition[data-open='true']) {
+    overflow: visible;
+  }
   /* The first line is never empty, so the first chip leaves it too when it is too wide. */
   .colab-topbar-chips::before {
     height: 100%;

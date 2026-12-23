@@ -173,6 +173,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// endpoint below requires a complete Remote device context.
 	if r.Method == "GET" && !private && name != "/sync" && !strings.HasPrefix(name, "/api/") && r.Header.Get("Upgrade") == "" {
 		raw := r.Header.Get("Tmt-Device-Context")
+		if s.isGuest(raw) {
+			s.app.serveGuest(w, r)
+			return
+		}
 		var hint struct {
 			Owner bool    `json:"owner"`
 			ID    *string `json:"deviceId"`
@@ -199,7 +203,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.guestRequest(w, r, device, key)
 			return
 		}
-		if _, err := device.Key(); err != nil {
+		if _, err := device.PageKey(); err != nil || device.RemoteOwner() && !remoteOwnerRoute(r.Method, name) {
 			deny(w, 403)
 			return
 		}

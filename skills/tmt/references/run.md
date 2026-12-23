@@ -75,9 +75,9 @@ with no arguments; without one, supply an explicit command.
 
 Outside tmux, Herdr and Rex, `tmt run` and named `tmt resume` create a built-in-host
 member. They report the actual name, host and pane after managed startup is
-confirmed. A fresh `tmt run` from an interactive terminal then attaches to the
-member; `tmt resume`, or a run whose stdin or stdout is not a terminal or whose
-`TERM` is `dumb`, returns after confirmation and leaves it in the background.
+confirmed. From an interactive terminal both then attach to the member. When stdin or
+stdout is not a terminal or `TERM` is `dumb`, they return after confirmation and leave
+it in the background.
 Closing this terminal leaves it running; `tmt ls`, `talk`, `reply`, `check`,
 `unbind` and `rm` use the same identity and exchange contracts.
 `check` reads only the current screen, with no scrollback. Use
@@ -89,8 +89,8 @@ scrollback), then follows live output. Ctrl-\
 detaches and leaves the member running; Ctrl-C goes to the program. `attach -d`
 takes sole use and disconnects other viewers. Terminal sizes above 1000 columns
 or rows are clamped; another viewer's resize never resizes your physical window.
-After a program exits, attachment restores your terminal and prints its resume
-command. A lost connection does not prove the program ended; inspect `tmt ls --json`
+After a program exits, attachment restores your terminal and offers to resume it there,
+start a new conversation or leave. A lost connection does not prove the program ended; inspect `tmt ls --json`
 and `tmt check <name>` first. Once a saved member is offline after supervisor loss,
 `tmt resume <name>` starts its recorded session in a new terminal; it never resends
 old requests. `tmt stop --close <name>` stops the verified agent and waits for its
@@ -148,8 +148,10 @@ Herdr the reason names the command to run in its pane.
 
 To move a member to this pane on the same computer, use `tmt resume <name> --move`.
 TMT verifies the old agent, sends it one TERM, and waits up to three seconds before
-moving the binding and resuming that exact session here. TMT never closes either
-pane; the identity and its notes, role and requests stay the same. A pane process
+moving the binding and resuming that exact session here. The two panes can be in
+different hosts (tmux, Herdr, Rex or built-in). TMT never closes either pane, except
+that a built-in terminal ends with the agent it ran; the identity and its notes, role
+and requests stay the same. A pane process
 or an unverified/shared agent cannot be stopped this way. TMT never stops a
 shared Codex channel server. If the old agent does not exit, nothing new starts and the
 binding stays put. Exit the old agent in its pane, then rerun the exact command

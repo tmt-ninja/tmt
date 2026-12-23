@@ -1098,10 +1098,6 @@ func (b bindingCLI) publishReservedBinding(ctx context.Context, identity core.Id
 	result, failure := b.activatePublishedBinding(ctx, identity, reservation, old, selected)
 	if failure != nil {
 		b.compensatePublication(ctx, reservation, identity, true, endpoint)
-	} else if selected.moving != nil && old != nil {
-		// Native publish_reserved: after activation the old pane's unchanged
-		// marker is orphaned; clearing it is best effort.
-		_, _ = endpoint.clear(ctx, *old, identity)
 	}
 	return result, failure
 }
@@ -1149,6 +1145,20 @@ func (b bindingCLI) activatePublishedBinding(ctx context.Context, identity core.
 	})
 	if err != nil {
 		return bindingEntry{}, bindingRejected(err)
+	}
+	if selected.moving != nil && old != nil {
+		// The pane that the member left still names it. Its own host clears
+		// that marker, best effort, so the pane can take a member again.
+		left := pty.MemberObservation{}
+		if old.Server.Host == "pty" {
+			left, _ = pty.ObserveMemberState(ctx, b.root, identity, *old)
+		}
+		_, _ = b.clearHostMarker(ctx, *old, identity)
+		// No command could reach the built-in terminal any more, so it ends
+		// with the agent it ran. A shell that a person opened there stays.
+		if left.State == pty.MemberEnded || left.State == pty.MemberRunning {
+			_ = pty.CloseRemovedMember(ctx, b.root, *old)
+		}
 	}
 	return result, nil
 }
@@ -1296,7 +1306,7 @@ func (b bindingCLI) reuseBinding(ctx context.Context, observed bindingEntry, sel
 			return bindingUnverified()
 		}
 		if rename {
-			identity, err = renameBindingIdentity(tx, *identity, selected.name, now)
+			identity, err = b.renameIdentity(ctx, tx, *identity, selected.name, now)
 			if err != nil {
 				return err
 			}
@@ -1319,7 +1329,18 @@ func bindingNameTaken(name core.Name) *output.Failure {
 	return bindingFailure("NAME_ALREADY_ACTIVE", fmt.Sprintf("Another identity is already named '%s'.", name), 5)
 }
 
-func renameBindingIdentity(tx ports.StoreTx, current core.Identity, name core.ValidatedName, now uint64) (*core.Identity, error) {
+// renameIdentity also decides whose name it is: user.name follows a rename of
+// the user's own identity.
+func (b bindingCLI) renameIdentity(ctx context.Context, tx ports.StoreTx, current core.Identity, name core.ValidatedName, now uint64) (*core.Identity, error) {
+	if name.DisplayName() != current.Name {
+		metadata, err := tx.Identities().ReadMetadata(current.ID)
+		if err != nil {
+			return nil, err
+		}
+		if metadata[core.UserMark] == "true" && (b.isPerson == nil || !b.isPerson(ctx)) {
+			return nil, userOnly(core.UserNameRefused, "mv "+string(current.Name)+" NAME")
+		}
+	}
 	renamed, err := storage.RenameIdentity(tx.Identities(), current, name, now)
 	if errors.Is(err, storage.ErrIdentityNameTaken) {
 		return nil, bindingNameTaken(name.DisplayName())
@@ -1346,7 +1367,7 @@ func (b bindingCLI) rename(ctx context.Context, selector, change string, enabled
 		if entry.identity == nil {
 			return identityMissing(selector)
 		}
-		renamed, err = renameBindingIdentity(tx, *entry.identity, name, b.now())
+		renamed, err = b.renameIdentity(ctx, tx, *entry.identity, name, b.now())
 		return err
 	})
 	if err != nil {
@@ -1534,20 +1555,7 @@ func (b bindingCLI) retireIdentity(ctx context.Context, identity core.Identity, 
 		return err
 	}
 	if active {
-		clear := b.clearMarker
-		if binding.Server.Host != "tmux" {
-			// Native conditional_clear on the binding's own host: a built-in
-			// member through its supervisor, any other through its driver.
-			clear = func(ctx context.Context, binding core.Binding, identity core.Identity) (bool, error) {
-				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-				defer cancel()
-				if binding.Server.Host == "pty" {
-					return pty.ClearMemberBinding(cleanup, b.root, identity, binding)
-				}
-				return false, host.ClearExternalBinding(cleanup, b.root, process.Runner{}, binding)
-			}
-		}
-		if _, err := clear(ctx, *binding, identity); markerClearCleanupFailed(err) {
+		if _, err := b.clearHostMarker(ctx, *binding, identity); markerClearCleanupFailed(err) {
 			return bindingFailure("CLEANUP_ERROR", "Could not clean up command resources. Effects may already have occurred.", 1)
 		}
 	}

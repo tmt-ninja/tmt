@@ -47,6 +47,7 @@ func TestCoreSubprocessRefusesDefaultsAndUnprovedPaths(t *testing.T) {
 		{"untrusted Gemini home", append(append([]string(nil), valid...), "GEMINI_CLI_HOME=/no-provider-home")},
 		{"untrusted Pi home", append(append([]string(nil), valid...), "PI_CODING_AGENT_DIR="+link)},
 		{"untrusted path", append(append([]string(nil), valid...), "PATH=relative:/bin")},
+		{"untrusted state", append(append([]string(nil), valid...), "XDG_STATE_HOME=/no-core-test-state")},
 		{"untrusted XDG", append(append([]string(nil), valid...), "XDG_CONFIG_HOME=/no-core-test-config")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

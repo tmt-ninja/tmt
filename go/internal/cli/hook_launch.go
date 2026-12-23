@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -301,7 +302,7 @@ func hookLaunchConflict(expectation *core.ResumeExpectation, childStarted bool) 
 	if expectation == nil {
 		return errHookLaunchChanged
 	}
-	message := "The identity changed before resume. No new agent was launched; check the old pane and retry."
+	message := storage.ResumeChanged
 	if childStarted {
 		message = "The identity changed during resume. Inspect the pane before retrying."
 	}

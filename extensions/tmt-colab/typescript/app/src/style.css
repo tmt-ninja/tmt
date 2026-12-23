@@ -2719,6 +2719,52 @@ p.question-history,
   padding: var(--tmt-ui-notice-padding);
   border: var(--tmt-ui-notice-border-width) solid var(--tmt-ui-surface-rule);
 }
+/* The person a page is shared with (#8764). */
+.guest-invite {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 12px;
+}
+.management-dialog-body .guest-invite label {
+  flex: 1 1 180px;
+  margin: 0;
+}
+.management-dialog-body .guest-invite button,
+.management-dialog-body .guest-person button {
+  margin: 0;
+}
+.guest-role {
+  padding: 9px 0;
+  color: var(--tmt-ui-color-secondary);
+  font: 12px/1.4 var(--tmt-ui-font-body);
+}
+.guest-person {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.guest-who {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: 13px/1.5 var(--tmt-ui-font-body);
+}
+.guest-who span {
+  color: var(--tmt-ui-color-secondary);
+  font-size: 12px;
+}
+.guest-confirm {
+  margin-top: 12px;
+  font: 13px/1.5 var(--tmt-ui-font-body);
+}
+.guest-share .bearer {
+  margin-top: 12px;
+}
+.management-dialog-body .guest-sees {
+  margin: 14px 0 0;
+}
 
 /* A diagram block (#6746): the drawn flowchart at most its own width, the source a disclosure away,
    numbered as an editor numbers it; a source the page does not draw shows why above the source. */

@@ -420,10 +420,9 @@ func TestWorkspaceRestoreRevivesPrivateExternalCommand(t *testing.T) {
 	}
 }
 
-// Native workspace_restore_command.rs::identities reads the saved panes'
-// current identities before reaching the host; a failed read names that read
-// and writes no restore report.
-func TestWorkspaceRestoreReportsUnreadableIdentitiesLikeNative(t *testing.T) {
+// A store that this version cannot open stops a restore before it reaches the
+// host: the answer names the cause, and no restore report is written.
+func TestWorkspaceRestoreOfAnUnusableStoreOpensNothing(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	binary := filepath.Join(t.TempDir(), flavor.Binary)
@@ -495,7 +494,9 @@ func TestWorkspaceRestoreReportsUnreadableIdentitiesLikeNative(t *testing.T) {
 			}
 			if res.ExitCode != 1 || json.Unmarshal(res.Stdout, &failure) != nil ||
 				failure.Error.Code != "WORKSPACE_RESTORE_UNAVAILABLE" ||
-				failure.Error.Message != "Could not read current workspace identities." {
+				!strings.HasPrefix(failure.Error.Message, "Could not open the TMT store: ") ||
+				!strings.Contains(failure.Error.Message, "is newer than supported version") ||
+				!strings.HasSuffix(failure.Error.Message, ". Nothing was restored.") {
 				t.Fatalf("restore exit=%d stdout=%q stderr=%q", res.ExitCode, res.Stdout, res.Stderr)
 			}
 			if _, err := os.Stat(filepath.Join(root.Dir, "restore-last.json")); !errors.Is(err, fs.ErrNotExist) {

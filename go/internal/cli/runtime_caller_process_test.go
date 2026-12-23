@@ -30,8 +30,8 @@ func underCodexRuntime(t *testing.T, w *cliProcessWorld, mode string) *cliProces
 	return &under
 }
 
-// Ported: explains capture and approval when the Codex command sandbox
-// refuses writes.
+// Ported: explains restart and approval when the Codex command sandbox refuses
+// writes and a spoofed Codex environment cannot prove capture.
 func TestRuntimeCallerProcessCodexSandboxRefusal(t *testing.T) {
 	t.Parallel()
 	forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
@@ -55,7 +55,8 @@ func TestRuntimeCallerProcessCodexSandboxRefusal(t *testing.T) {
 		}
 		denied := func(args ...string) map[string]any {
 			t.Helper()
-			result, err := w.start(w.sandbox, map[string]string{w.rootKey(): root, "CODEX_SANDBOX": "fixture"}, nil, append([]string{"--json"}, args...)...)
+			result, err := w.start(w.sandbox, map[string]string{w.rootKey(): root, "CODEX_SANDBOX": "fixture",
+				"CODEX_THREAD_ID": "dbe69285-6405-4f2b-a643-755b742f5a8e", "TMT_AGENT": "1"}, nil, append([]string{"--json"}, args...)...)
 			if err != nil || result.ExitCode != 1 || len(result.Stderr) != 0 {
 				t.Fatalf("%q: %v %+v", args, err, result)
 			}
@@ -63,7 +64,7 @@ func TestRuntimeCallerProcessCodexSandboxRefusal(t *testing.T) {
 		}
 		expect(denied("reply", "req_12345678-0000-4000-8000-000000000000", "--receipt", "v2_AAAAAAAAAAAAAAAAAAAAAA", "--message", "private"),
 			"This Codex sandbox does not let commands write TMT data, so "+program+" reply cannot save.",
-			"You do not need it: TMT records your final message in this turn as your reply.")
+			"Exit Codex and restart it with "+program+" run <name> codex.")
 		expect(denied("talk", "Member", "private", "--detach"),
 			"This Codex sandbox blocks writes to TMT data at "+root+", so "+program+" talk did not run.",
 			"Approve running it outside the sandbox when Codex asks; if your policy does not allow that, this command is not available in this Codex.")

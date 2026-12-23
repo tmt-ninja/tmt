@@ -625,12 +625,20 @@ func (a *boardApp) settingsEvent(event tui.Event) {
 	input := o.key(event.Key)
 	switch input.kind {
 	case settingsSave:
+		name := o.editing.name
 		if o.save() {
 			a.refreshWanted = true
+			if strings.HasPrefix(name, "idle_alert.") {
+				a.tellIdleDuty(o.config.idleDuty())
+			}
 		}
 	case settingsReset:
+		name := o.selectedKey()
 		if o.reset() {
 			a.refreshWanted = true
+			if strings.HasPrefix(name, "idle_alert.") {
+				a.tellIdleDuty(o.config.idleDuty())
+			}
 		}
 	case settingsClose:
 		a.settings, a.refreshWanted = nil, true

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
@@ -17,15 +18,36 @@ import (
 )
 
 type RunOptions struct {
-	Executable       string
-	Build            string
-	Foreground       bool
+	Executable string
+	// Extensions is the folder where this installation has its extensions.
+	Extensions string
+	Build      string
+	Foreground bool
+	// Background is a clock that TMT started by itself: it proves what it needs,
+	// obeys the service record and ends without work. It implies Foreground.
+	Background       bool
 	WorkspaceCapture bool
 	SendTimer        TimerSend
 	Checks           func(*storage.Storage) CheckLane
 }
 
 var errClockStorage = errors.New("Clock storage is unavailable.")
+
+// RunBackground is the whole life of a clock that TMT started by itself. It
+// records its own failure, because nobody reads its output.
+func RunBackground(ctx context.Context, root home.Root, options RunOptions) error {
+	options.Foreground, options.Background = true, true
+	_, err := Run(ctx, root, options, func(MinuteReport) error { return nil })
+	fault := backgroundFault(err, uint64(time.Now().UnixMilli()))
+	if fault == nil {
+		return nil
+	}
+	// A record must not bring back a home that was removed.
+	if _, gone := os.Stat(filepath.Join(root.Dir, dirName)); gone != nil {
+		return err
+	}
+	return errors.Join(err, failService(root, *fault))
+}
 
 // Run owns one clock lifetime. Component children finish before storage and
 // the clock lease are closed. Only the foreground caller supplies cancellation.
@@ -56,11 +78,20 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 		return false, errors.Join(errClockStorage, err)
 	}
 	closeStore = store.Close
-	digest, err := extcmd.Resolve("digest", os.Getenv("PATH"))
+	var ending func() bool
+	if options.Background {
+		watched, watch, err := beginBackground(ctx, root, store, lease.holder.Token, options.Executable)
+		if err != nil {
+			return false, err
+		}
+		defer watch.stop()
+		ctx, ending = watched, watch.end.Load
+	}
+	env := childEnv(root)
+	extensionEnv, err := extcmd.Environment(root)
 	if err != nil {
 		return false, err
 	}
-	env := childEnv(root)
 	jobs := ScheduledJobs{
 		Storage: store, Lease: lease, SchemaVersion: uint64(storage.SchemaVersion),
 		Executable: options.Executable, Env: env,
@@ -70,8 +101,12 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 	timerLease := *lease
 	work := clockWork{
 		time: clock, lease: lease, leaseToken: lease.holder.Token, executable: options.Executable,
-		env: env, runner: runner, digestInstalled: digest != "", workspaceCapture: options.WorkspaceCapture,
-		cleanupUnconfirmed: cleanupUnconfirmed,
+		env: env, runner: runner, extensions: options.Extensions, extensionEnv: extensionEnv, workspaceCapture: options.WorkspaceCapture,
+		cleanupUnconfirmed: cleanupUnconfirmed, ending: ending,
+		idleScan: func() bool {
+			record, err := ReadService(root)
+			return err == nil && slices.Contains(record.Duties, DutyIdleScan)
+		},
 		timerPass: func(ctx context.Context, now uint64, within func() bool) error {
 			return runTimers(ctx, root, store, now, within, timerLease.Verify, options.SendTimer)
 		},

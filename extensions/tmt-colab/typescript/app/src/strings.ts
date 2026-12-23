@@ -32,6 +32,52 @@ const waitingOnPr = 'Waiting on a PR';
 export const FAILED_MARK = '✕';
 
 export const text = {
+  /** One person on one shared page (#8764): the share dialog's section and the guest's own view. */
+  guest: {
+    heading: 'People',
+    name: 'Name',
+    role: 'Can edit',
+    invite: 'Create invite link',
+    inviting: 'Creating…',
+    sees: 'They see this page and its comments. They cannot talk to your agents.',
+    linkOnce:
+      'Send this link to them. It works once, for 24 hours, and is shown only here and only now.',
+    linkFor: (name: string) => `Invite link for ${name}`,
+    invited: (when: string) => `Not opened yet. The link ends ${when}.`,
+    expired: 'The link ended before it was opened.',
+    joined: 'Can edit and comment',
+    cancel: 'Cancel invite',
+    remove: 'Remove…',
+    removeTitle: (name: string) => `Remove ${name}?`,
+    removeBody:
+      'They lose this page at once, on every device. What they wrote stays. What they already read or copied cannot be taken back.',
+    removeConfirm: 'Remove',
+    keep: 'Keep',
+    cleaning: 'Access has ended. The clean-up of their sign-in is still running.',
+    otherPage: 'One person can be a guest at a time, and someone already is on another page.',
+    blocksOnly: 'Only a page made of blocks can be shared with a person.',
+    failed: 'That did not work, and nothing changed. Try again.',
+    unknown: 'The answer did not arrive. Check who is listed before you try again.',
+    unread: 'The people on this page could not be loaded.',
+    again: 'Try again',
+    noFiles: 'Files cannot be added on a page shared with you, so none was.',
+    moveOnly: 'You can move this block, but not copy or delete it.',
+    refused: 'Only the page’s owner can change that, so nothing changed.',
+    question: 'Only the page’s owner answers this.',
+    questionAnswered: 'Answered by the page’s owner',
+    listClosed: 'Only the page’s owner sees this list.',
+    opening: 'Opening shared page…',
+    openingBody: 'Checking your access and loading the page.',
+    caption: 'Shared with you',
+    reconnecting: 'Reconnecting…',
+    ended: 'Your access has ended',
+    endedBody: 'The owner removed your access to this page, or it ran out.',
+    unsent: 'Not sent. Copy anything you want to keep:',
+    openFailed: 'The page could not be opened',
+    openFailedBody: 'Check your connection, then try again.',
+    comments: (count: number) => (count ? `Comments (${count})` : 'Comments'),
+    commentSend: 'Send comment',
+  },
   updatedJustNow: 'Updated just now',
   /** An agent's lock on blocks of the page (#8722). */
   blockLock: {
@@ -75,7 +121,12 @@ export const text = {
     creator: 'Creator',
     noCreator: 'No creator',
     ownerOnly: 'Only the page owner can change this here',
-    unavailable: 'Page metadata unavailable',
+    unavailable:
+      'The page’s details could not be read or changed. Reload the page, then try again.',
+    stale: 'The page changed first, so nothing was changed. Try again.',
+    notReached: 'The change did not reach the page, so nothing was changed. Try again.',
+    unknown: 'This change may not have been saved. Reload the page to check before you try again.',
+    questionUnchanged: 'The question was not changed. Reload the page, then try again.',
     verifying: 'Verifying question answers…',
     noRegistry: 'This page has no question registry.',
     empty: 'No registered questions.',
@@ -202,7 +253,7 @@ export const text = {
     notApplied: 'Your last change was not applied.',
     unknown:
       'Your last change may not have been saved. Reload the page to check before you make it again.',
-    failed: 'Your last change was not saved.',
+    failed: 'Your last change was not saved. Reload the page, then make it again.',
     held: 'The page is reconnecting, so that change was not made. What you type is kept; try it again once the page is back.',
     kept: 'This page cannot take edits now. What you typed is kept on this device.',
     saving: 'Saving your change…',
@@ -227,7 +278,8 @@ export const text = {
     'too-large': (name: string) => `${name} is larger than 8 MiB, so it was not added.`,
     unreadable: (name: string) => `${name} could not be read, so it was not added.`,
     noPlace: 'Files cannot go inside that block. Select another block and add again.',
-    unavailable: 'Files cannot be added to this page right now, so nothing was added.',
+    unavailable:
+      'Files cannot be added to this page now, so nothing was added. Reload the page, then try again.',
     pick: 'Choose an image or file',
   },
   blockLink: {
@@ -487,8 +539,8 @@ export const text = {
     empty: 'No links or files from Chat and Comments yet.',
     loading: 'Reading resources…',
     noMatch: 'No resources match this search.',
-    readFailed: 'Could not read resources.',
-    saveFailed: 'Could not save this change.',
+    readFailed: 'The resources could not be read. Reload the page to try again.',
+    saveFailed: 'This change was not saved. Try again.',
     copyFailed: 'Could not copy the link.',
     stale: 'This resource changed. Open the action again to read the latest version.',
     capacity: 'Resource metadata is full or the title is too long.',
@@ -537,7 +589,7 @@ export const text = {
     panel: 'Page panel',
     sending: 'Sending in Chat…',
     unsent: 'Chat holds an unsent message. Send or clear it first.',
-    unavailable: 'Sending is not available on this page right now.',
+    unavailable: 'Sending is not available on this page now. Reload the page to try again.',
   },
   selecting: 'Selecting',
   selectionModeHint: 'Click an element or select text to comment · Esc or C to stop',
@@ -676,7 +728,7 @@ export const text = {
     putBack: 'Put back',
     putBackNamed: (opening: string) => `Put back: ${opening}`,
     isBack: 'The block is back.',
-    notBack: 'The block could not be put back.',
+    notBack: 'The block was not put back. Reload the page, then try again.',
     /** Today 14:20, Yesterday 18:10, or Dec 16, 09:30. */
     time: (at: number, now: number) => {
       const day = new Date(at).toDateString();
@@ -736,7 +788,7 @@ export const text = {
   filesTooMany: (name: string) => `${name} was not added. Add up to 16 files at a time.`,
   filesFull: 'A page holds up to 128 files. Remove one to add more.',
   filesResealing: 'Securing after a key change. Still available.',
-  filesRemoveFailed: 'Could not remove this file.',
+  filesRemoveFailed: 'This file was not removed. Try again.',
   filesBlocked: {
     unknown: 'Files were not added. Check or remove the unconfirmed upload.',
     refused: 'Files were not added. Remove the refused file or try again.',
@@ -749,12 +801,11 @@ export const text = {
   attachmentPreview: 'Preview',
   attachmentHidePreview: 'Hide preview',
   attachmentOpening: 'Opening…',
-  attachmentUnavailable: 'This file is unavailable.',
   attachmentReason: {
     denied: 'You can no longer open this file.',
     'not-found': 'This file is no longer on this page.',
     changed: 'The page changed while opening this file. Try again.',
-    unavailable: 'This file is unavailable.',
+    unavailable: 'This file could not be opened. Try again.',
   },
   attachmentSize: humanSize,
   savedDrafts: 'Saved drafts',
@@ -821,7 +872,7 @@ export const text = {
   threadResolveAllConfirm: (count: number) => `Resolve ${count} open comments?`,
   threadResolveAllCommit: 'Resolve all',
   threadResolveAllFailed: (count: number) =>
-    `${count} ${count === 1 ? 'comment' : 'comments'} could not be resolved.`,
+    `${count} ${count === 1 ? 'comment' : 'comments'} could not be resolved. Try again.`,
   threadReopen: 'Reopen',
   threadResolving: 'Resolving…',
   threadReopening: 'Reopening…',
@@ -976,11 +1027,12 @@ export const text = {
   askNotDelivered: 'Not delivered',
   askPrepareStage: 'Preparation',
   askAdmissionStage: 'Admission',
-  askPrepareFailed: 'Could not prepare the message.',
-  askAdmissionFailed: 'Send stopped before delivery.',
-  askDirectoryFailed: 'Lookup failed.',
-  askRecipientMissing: 'Recipient unavailable.',
-  askRetryCancelled: 'Retry stopped before sending.',
+  askPrepareFailed: 'The message could not be prepared, so nothing was sent. Try again.',
+  askAdmissionFailed: 'Your machine did not take the message, so it was not delivered. Try again.',
+  askDirectoryFailed: 'The list of agents could not be read, so nothing was sent. Try again.',
+  askRecipientMissing:
+    'This agent is not available now, so nothing was sent. Start the agent, or ask another one.',
+  askRetryCancelled: 'The page changed first, so nothing was sent. Ask again.',
   askUnconfirmed: 'Delivery unconfirmed',
   askTrackingAbandoned: 'Tracking abandoned',
   askResultUnavailable: 'Result unavailable',
@@ -1003,9 +1055,11 @@ export const text = {
   askExpiredState: 'This ask expired before delivery.',
   askDispatching: 'Sending to your machine…',
   askObservationUnavailable: 'Could not observe agent results. Check again to resume.',
-  askOperationFailed: 'This send failed.',
-  askFinalUnavailable: 'The agent result is unavailable.',
-  askScopeDenied: 'Your Remote permission does not allow this ask.',
+  askOperationFailed:
+    'The message could not be delivered. Check that the agent is running, then ask again.',
+  askFinalUnavailable: 'The agent’s answer could not be read. Reload the page to try again.',
+  askScopeDenied:
+    'This browser may not send to agents, so nothing was sent. Ask the owner to turn sending on for you in Remote settings.',
   askTalkNotEnabled: (device: string) =>
     `This browser can read pages but cannot send to agents. Ask the owner to enable sending for your member in Remote settings, or on the machine that runs Remote: tmt remote members sending <member-id> on. Find the member with tmt remote members and tmt remote members machines <member-id> (browser ID: ${device}).`,
   askInputInvalid: 'Remote rejected this message. Write a new message.',
@@ -1027,7 +1081,7 @@ export const text = {
   askEscaped: 'Show hidden characters',
   askAdaptation:
     "Terminal delivery may escape '!' characters; the agent still receives the exact text above.",
-  askUnavailable: 'Agent sending is unavailable for this page.',
+  askUnavailable: 'This page cannot send to agents now. Reload the page to try again.',
   askSend: 'Send',
   askRecipientPrefix: '{agent} · ',
   askClose: 'Close preview',
@@ -1066,7 +1120,8 @@ export const text = {
   askHeld: 'Waiting for approval on your machine.',
   askAccepted: 'Accepted; awaiting the agent’s reply.',
   askUncertain: 'Delivery is uncertain. The work may have been delivered. Do not resend.',
-  askRefused: 'The send was refused.',
+  askRefused:
+    'Your machine refused this message and gave no reason. Look at the agent’s work before you send it again.',
   askCancelled: 'The send was cancelled.',
   export: 'Export page',
   download: 'Download',
@@ -1401,6 +1456,20 @@ export const text = {
     stale:
       'The page changed before the save. This checkbox was not saved. The page shows the latest saved state.',
   },
+  /** Why a save was refused, where the serve's own text is not for a person. */
+  saveRefusals: {
+    COLAB_INVALID:
+      'The page did not accept it. Reload the page and make the change again. If that fails too, ask an agent to make it.',
+    COLAB_BLOCK_NOT_FOUND:
+      'That block was deleted meanwhile. Reload the page to see it as it is now.',
+    COLAB_CAPACITY:
+      'The page has no room for it. Delete what the page no longer needs, or continue in a new page.',
+    COLAB_DENIED:
+      'This browser may not change the page now. Reload the page. If that does not help, pair this browser again.',
+    COLAB_PAGE_INACTIVE:
+      'The page is archived or deleted. An archived page can be restored from Archived.',
+    COLAB_UNAVAILABLE: 'Colab could not take it. Try again in a moment.',
+  },
   editFailed:
     'The edit was not saved. Reopen the page to review the latest source before trying again.',
   saveTooLarge: (size: number, limit: number) =>
@@ -1661,7 +1730,7 @@ export const text = {
         notAllowed: 'Not allowed',
         cancelled: 'Not sent: try again',
       },
-      recipientsFailed: 'Could not load recipients.',
+      recipientsFailed: 'The agents could not be read, so nothing was sent. Try again.',
       loadFailed: 'Could not load the project order.',
       conflict: 'The order changed on another device. Review it and try again.',
       removed: (title: string) => `${title} removed from Next.`,
@@ -1669,7 +1738,7 @@ export const text = {
       saveFailed: 'Could not save the project order. Try again.',
       assignFailed: (title: string) => `Could not assign ${title}.`,
       drag: (title: string) => `Drag ${title}`,
-      agentsFailed: 'Could not load agents.',
+      agentsFailed: 'The agents could not be read. Try again.',
       assign: 'Assign',
       reassign: 'Reassign',
       assignItem: (title: string) => `Assign ${title}`,
@@ -1881,8 +1950,8 @@ export const text = {
     pinFailures: {
       DENIED: 'This device is not allowed to pin pages. Reopen your paired session.',
       EXPIRED: 'The request expired. Try again.',
-      INVALID: 'The owner refused this pin. An archived page cannot be pinned.',
-      UNAVAILABLE: 'The owner cannot do this now. Nothing was changed.',
+      INVALID: 'An archived page cannot be pinned, so nothing was changed. Restore the page first.',
+      UNAVAILABLE: 'Your machine cannot do this now. Nothing was changed. Try again in a moment.',
       UNKNOWN: 'The result is unknown: the pin may have changed. Reload the list to see.',
     },
     archiveItem: 'Archive…',
@@ -1912,14 +1981,16 @@ export const text = {
     awaiting: (title: string) =>
       `“${title}”: your machine accepted the change, but it is not confirmed yet. Open Manage page to check again.`,
     operationFailures: {
-      INVALID: 'Your machine refused the change.',
+      INVALID:
+        'Your machine did not accept the change, so nothing was changed. Reload the list, then try again.',
       DENIED: 'This device is not allowed to manage pages. Reopen your paired session.',
       EXPIRED: 'The request expired. Try again.',
       STALE_HEAD: 'The space changed. Try again.',
       CONFLICT:
         'The change conflicts with what your machine stores. Try again after the list reloads.',
-      CAPACITY: 'Your machine reached a capacity limit. Nothing was changed.',
-      UNAVAILABLE: 'Your machine cannot do this now. Nothing was changed.',
+      CAPACITY:
+        'This would go over a limit of your machine, so nothing was changed. Delete pages you no longer need, then try again.',
+      UNAVAILABLE: 'Your machine cannot do this now. Nothing was changed. Try again in a moment.',
       UNKNOWN: 'The result is unknown: the change may have been made. Reload the list to see.',
     },
     progress: (updated: number, total: number) => `Updated ${updated} of ${total} pages.`,
@@ -1935,10 +2006,12 @@ export const text = {
     },
     pageFull: 'A page is in at most 8 projects.',
     failures: {
-      CAPACITY: 'A page or this space reached its project limit.',
-      DENIED: 'This device is not allowed to change projects.',
+      CAPACITY:
+        'Projects were not saved: the page or this space has as many as it can hold. Remove one first.',
+      DENIED: 'This device is not allowed to change projects. Reopen your paired session.',
       EXPIRED: 'The request expired. Try again.',
-      INVALID: 'Projects were not saved: your machine refused the change.',
+      INVALID:
+        'Projects were not saved: your machine did not accept them. Reload the list, then try again.',
       UNKNOWN: 'Projects were not saved. Check the connection and try again.',
     },
   },
@@ -1996,7 +2069,7 @@ export const text = {
       string
     >,
     loading: 'Reading templates…',
-    loadFailed: 'Templates could not be read.',
+    loadFailed: 'Templates could not be read. Close this and try again.',
     retry: 'Retry',
     none: 'No templates match.',
     emptySpace: 'No templates saved in this space yet. Choose TMT to see built-in templates.',
@@ -2165,7 +2238,7 @@ export const text = {
     change: 'Change page icon',
     remove: 'Remove icon',
     changed: 'The page changed on another device. Choose the icon once more.',
-    failed: 'The icon could not be saved.',
+    failed: 'The icon was not saved. Try again.',
   },
   /** Work assignment and projects under the title (#7678). */
   pageMeta: {
@@ -2201,7 +2274,7 @@ export const text = {
     oneLine: 'A title is one line of text.',
     tooLong: 'That title is too long.',
     changed: 'The page changed on another device. Its title is shown again; rename it once more.',
-    failed: 'The title could not be saved.',
+    failed: 'The title was not saved. Try again.',
   },
   conversion: {
     title: 'Convert to a structured page?',
@@ -2212,8 +2285,8 @@ export const text = {
       `The page shows its old HTML and layout again. Switching back removes the ${count} ${count === 1 ? 'block' : 'blocks'} written since conversion. Its questions and their answers stay with the page.`,
     revert: 'Switch back',
     failed: 'Page conversion failed',
-    readFailed: 'Unable to read the current page.',
-    changeFailed: 'Unable to change this page.',
+    readFailed: 'The page could not be read. Reload it, then try again.',
+    changeFailed: 'The page was not changed. Reload it, then try again.',
     changed: 'The page changed. Open the confirmation again and check the block count.',
   },
   sourceSave: 'Save',

@@ -120,7 +120,12 @@ func (p *peer) changePage(ctx context.Context, f frame) error {
 	if err != nil {
 		return err
 	}
-	_, err = p.joined.page.Change(ctx, p.joined.sub, c, p.server.attribution())
+	if p.device.RemoteOwner() {
+		err = remoteOwnerChange(c)
+	}
+	if err == nil {
+		_, err = p.joined.page.Change(ctx, p.joined.sub, c, p.server.attribution())
+	}
 	if err == nil {
 		return nil
 	}

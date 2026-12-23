@@ -423,7 +423,7 @@ func (c *command) reclaim(ctx context.Context, selector string, args []string) e
 		if discard && !yes && len(args) == 1 {
 			return errors.New("COLAB_CONFIRMATION_REQUIRED")
 		}
-		return errors.New("invalid Colab command")
+		return errUsage
 	}
 	var id string
 	if err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {

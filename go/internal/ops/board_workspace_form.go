@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -43,6 +44,10 @@ const (
 
 // draftKey is a draft's sender and recipient identities.
 type draftKey struct{ sender, recipient string }
+
+func (k draftKey) compare(other draftKey) int {
+	return cmp.Or(cmp.Compare(k.recipient, other.recipient), cmp.Compare(k.sender, other.sender))
+}
 
 type workspaceKind int
 

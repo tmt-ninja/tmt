@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -50,11 +51,21 @@ func (app application) workspaceCommand(ctx context.Context, root home.Root, inv
 			inv.options["socket"] = socket
 		}
 	}
+	if inv.path[1] == "show" || inv.path[1] == "restore" && !inv.has("layout-only") {
+		// Both read the members' current records from the store.
+		if err := storage.Upgrade(ctx, root); err != nil {
+			code, nothing := "WORKSPACE_PLAN_UNAVAILABLE", ""
+			if inv.path[1] == "restore" {
+				code, nothing = "WORKSPACE_RESTORE_UNAVAILABLE", " Nothing was restored."
+			}
+			return bindingFailure(code, "Could not open the TMT store: "+strings.TrimSuffix(err.Error(), ".")+"."+nothing, 1)
+		}
+	}
 	switch inv.path[1] {
 	case "ls":
-		return runWorkspaceInventory(root, inv, builtin, implicit)
+		return runWorkspaceInventory(ctx, root, inv, builtin, implicit)
 	case "save", "rm":
-		return runWorkspaceNamed(root, inv, builtin)
+		return runWorkspaceNamed(ctx, root, inv, builtin)
 	case "show":
 		if builtin {
 			return runBuiltinWorkspacePreview(ctx, root, inv, implicit)

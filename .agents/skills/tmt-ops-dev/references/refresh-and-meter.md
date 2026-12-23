@@ -172,7 +172,8 @@ then `exit.view_state` and `exit.acknowledgments` follow.
 Use one binary/profile, terminal size and starting data/cache per comparison, with
 three fresh UI processes on HOME and a representative squad. Record rows, all runs
 and ranges alongside stage durations; do not use timings as CI thresholds. The UI
-starts an automatic cron clock. A safe copied-data measurement holds the copy's
+asks Core for its background clock: set `service.mode manual` in the copy and stop
+the copy's clock first. A safe copied-data measurement holds the copy's
 `ops/cron/clock.lock` exclusive flock until UI exit, uses private roots and a private
 tmux server, and disables executable providers/hooks in the copy. It must verify
 no lease publication, sends or owned process leaks. Label copied-data measurements

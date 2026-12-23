@@ -1,0 +1,171 @@
+package colabcmd
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+)
+
+// noPages answers a command that needs a page in a space that has none yet.
+const noPages = "There are no Colab pages here yet. Create one with tmt colab page create --title TITLE."
+
+// lostKey answers a space that has pages and lost the key that opens them.
+const lostKey = "The key of this space is gone (colab/owner.key in the TMT data folder), so its pages cannot be opened. Nothing was changed. Put the file back from a backup, and create no page before that."
+
+// moved answers a write that met a newer page or space than it had read.
+const moved = "The page or the space changed after it was read, so the command was not done. Read it again, then run the command again."
+
+// refusals says, for each code that is returned without a text of its own, what
+// did not happen, why, and the next step. PAGE becomes the page the command named.
+var refusals = map[string]string{
+	"COLAB_AGENT_TAKEN":                  "Another page is already the Work page of this agent. Find it with tmt colab ls --work --json, and take the agent off it with tmt colab page set ID --clear-agent.",
+	"COLAB_ATTACHMENT_NOT_FOUND":         "The page has no such file now. tmt colab show PAGE --json lists its attachments.",
+	"COLAB_ATTACHMENT_SLOTS_FULL":        "Too many file uploads are unfinished, so this file was not added. See them with tmt colab attachment pending, and give one up with tmt colab attachment cancel SLOT.",
+	"COLAB_BLOCK_NOT_FOUND":              "The page has no such block, or it is deleted. tmt colab block ls PAGE --json lists the blocks.",
+	"COLAB_CAPACITY":                     "This would go over a size or number limit, so it was not done. tmt colab show PAGE --json shows how full the page is.",
+	"COLAB_CONFIRMATION_REQUIRED":        "This needs your confirmation, so it was not done. Run the same command again with --yes.",
+	"COLAB_CONFLICT":                     moved,
+	"COLAB_DENIED":                       "Colab on this machine did not allow this, so nothing was changed. This happens while Colab stops, or when the page takes no changes now. Run the command again in a moment. If it is refused again, tell the person who runs this machine.",
+	"COLAB_DESIGN_RELEASE_INVALID":       "This release of the design system is damaged and was not used. tmt colab design ls lists the releases; choose another one.",
+	"COLAB_DESIGN_RELEASE_NOT_FOUND":     "The design system has no such release. tmt colab design ls lists the released versions.",
+	"COLAB_DESIGN_SYSTEM_NOT_FOUND":      "There is no design system with this name. tmt colab design ls lists them.",
+	"COLAB_IDENTITIES_UNAVAILABLE":       "The list of agents could not be read, so nothing was changed. Check that tmt ls works, then run the command again.",
+	"COLAB_IDENTITY_REQUIRED":            "TMT cannot tell which agent runs this command, so nobody could be named on the page and nothing was changed. Run it in the agent's own pane. For blocks, you can also add --as NAME.",
+	"COLAB_IDENTITY_UNKNOWN":             "TMT has no agent with this name or ID, so nothing was changed. tmt ls lists the agents.",
+	"COLAB_IDENTITY_UNVERIFIED":          "The agent could not be checked, so nothing was changed. Check that tmt ls works, then run the command again.",
+	"COLAB_LINK_REFUSED":                 "The page cannot go there, so nothing was changed. A page cannot be its own sub-page, go under one of its own sub-pages, or be under two pages. tmt colab show PAGE --json shows its place.",
+	"COLAB_NO_HISTORY":                   "The page has no earlier content to remove. Nothing was changed.",
+	"COLAB_LOCK_HELD":                    "Another agent holds this lock, so it was not given up. Wait until that agent is done. If it is gone, add --stale; TMT counts an agent as present while its pane is open.",
+	"COLAB_NOT_STRUCTURED":               "This page has no blocks: it is an HTML page or a dashboard. Read an HTML page with tmt colab page read PAGE, and change it with tmt colab page patch PAGE.",
+	"COLAB_OUTCOME_UNKNOWN":              "Colab could not confirm the result: the change may or may not have been made. Check with tmt colab show PAGE --json before you run the command again.",
+	"COLAB_PAGE_AMBIGUOUS":               "More than one page fits this name. Use the full page ID from tmt colab ls --json.",
+	"COLAB_PAGE_ARCHIVED":                "This page is archived, so it cannot be changed. Bring it back first with tmt colab unarchive PAGE.",
+	"COLAB_PAGE_DELETED":                 "This page is deleted and cannot be brought back. tmt colab ls lists the pages there are.",
+	"COLAB_PAGE_INACTIVE":                "This page is archived or deleted, so it cannot be changed. An archived page comes back with tmt colab unarchive PAGE.",
+	"COLAB_PAGE_NOT_FOUND":               "This space has no such page. Use a work number such as W-12, or at least the first 8 characters of the page ID. tmt colab ls lists the pages, and tmt colab ls --archived the archived ones.",
+	"COLAB_PAGE_READ_ONLY":               "The page needs a new key before it can change, and Colab could not make one, so nothing was changed. Run the command again in a moment. If it is refused again, tell the person who runs this machine.",
+	"COLAB_PROJECT_NOT_FOUND":            "There is no project with this name. tmt colab project ls lists them, and tmt colab project create NAME makes one.",
+	"COLAB_PROJECT_PREFIX_ISSUED":        "Pages already have numbers with the present prefix, so it cannot change. Nothing was changed. Create another project to use another prefix.",
+	"COLAB_QUESTION_AGENT_MISMATCH":      "A question in the page source names another agent than the page has registered, so nothing was written. See the registered agents with tmt colab question ls PAGE.",
+	"COLAB_QUESTION_AGENT_UNKNOWN":       "TMT has no agent with this name or ID, so nothing was changed. tmt ls lists the agents.",
+	"COLAB_QUESTION_UNREGISTERED":        "The page source has a question that is not registered, so nothing was written. Create the page without the question, register it with tmt colab question add, then add it to the page.",
+	"COLAB_READ_RANGE":                   "The page does not have these lines. Read it whole with tmt colab page read PAGE.",
+	"COLAB_READ_TOO_LARGE":               "This part of the page is too long to print. Ask for fewer lines with --lines FIRST:LAST, or write the page to a file with --out FILE.",
+	"COLAB_SPACE_FULL":                   "The space holds as many pages as it can, archived ones included, so nothing was created. Delete a page you no longer need with tmt colab delete PAGE --yes.",
+	"COLAB_SPACE_USED_UP":                "The space has no room for another change, so this one was not made. See what takes the room with tmt colab storage.",
+	"COLAB_STALE_BASE":                   moved,
+	"COLAB_STATE_MISSING":                "The page has no such conversation or file now. tmt colab threads PAGE lists the conversations, and tmt colab show PAGE --json the files.",
+	"COLAB_STREAM_GAP":                   moved,
+	"COLAB_STRUCTURED_PAGE":              "This is a page of blocks; only an HTML page has a layout to choose. Nothing was changed.",
+	"COLAB_TEAM_TAKEN":                   "Another page is already the Work page of this team. Find it with tmt colab ls --work --json, and take the team off it with tmt colab page set ID --clear-team.",
+	"COLAB_TEMPLATE_AMBIGUOUS":           "More than one template has this name. Use the page ID from tmt colab template ls --json.",
+	"COLAB_TEMPLATE_BUILT_IN":            "This template comes with Colab and cannot be removed. To start pages from another one, run tmt colab template default NAME.",
+	"COLAB_TEMPLATE_CHANGED":             "The template changed while the page was being made, so no page was created. Run the command again.",
+	"COLAB_TEMPLATE_DESCRIPTION_INVALID": "The template was not saved: its description must be one line of text, and shorter. Change --description.",
+	"COLAB_TEMPLATE_NAME_INVALID":        "The template was not saved: use 1 to 40 lowercase letters, digits and hyphens for --name.",
+	"COLAB_TEMPLATE_NAME_RESERVED":       "The template was not saved: a template that comes with Colab has this name. Choose another --name.",
+	"COLAB_TEMPLATE_NAME_TAKEN":          "The template was not saved: another page is the template with this name. Choose another --name, or run tmt colab template remove NAME first.",
+	"COLAB_TEMPLATE_NEEDS_LAYOUT":        "The template was not saved: its page has no layout yet. Set one with tmt colab page layout PAGE column.",
+	"COLAB_TEMPLATE_UNKNOWN":             "There is no template with this name. tmt colab template ls lists them.",
+	"COLAB_TEMPLATE_UNREADABLE":          "The template page could not be read, so nothing was done. Open the page and check its content, or choose another template from tmt colab template ls.",
+	"COLAB_TEMPLATE_UNSUPPORTED":         "Only an HTML page can be a template, so nothing was saved. Make one with tmt colab page create --html --reason TEXT --title TITLE.",
+	"COLAB_THREAD_INACTIVE":              "This conversation was changed or removed, so nothing was changed. tmt colab threads PAGE lists the conversations.",
+	"COLAB_THREAD_NOT_FOUND":             "The page has no such conversation. tmt colab threads PAGE lists them with their IDs.",
+	"COLAB_UNAVAILABLE":                  "Colab is not running, or it did not answer, so this was not done. Start it with tmt colab serve, then run the command again.",
+	"COLAB_WORK_ITEM_NOT_FOUND":          "The project has no such page in its order. tmt colab work order show PROJECT lists them.",
+}
+
+// refusalText is what a person or an agent reads for a refused command. A text
+// that says it already is kept, without the code that is printed before it.
+func (c *command) refusalText(args []string, code string, err error, text string) string {
+	for strings.HasPrefix(text, code+": ") {
+		text = strings.TrimPrefix(text, code+": ")
+	}
+	for _, vague := range []error{colabstore.ErrInvalid, colabstore.ErrCapacity} {
+		text = strings.TrimPrefix(text, vague.Error()+": ")
+	}
+	args = withoutJSON(args)
+	if c.newSpace(err) {
+		return noPages
+	}
+	if missingKey(err) {
+		return lostKey
+	}
+	if said, ok := refusals[text]; ok {
+		return strings.ReplaceAll(said, "PAGE", pageOperand(args))
+	}
+	switch text {
+	case errInputInvalid.Error(), colabstore.ErrInvalid.Error(), colabmodel.ErrInvalid.Error(), colabschema.ErrInvalid.Error(), errUsage.Error():
+		return "The command was not done: an argument is missing or wrong, or it does not fit this page. " + usageText(args)
+	case colabstore.ErrConflict.Error(), serve.ErrStaleBase.Error(), colabstore.ErrStaleEpoch.Error():
+		return moved
+	case colabstore.ErrCapacity.Error():
+		return strings.ReplaceAll(refusals["COLAB_CAPACITY"], "PAGE", pageOperand(args))
+	case colabstore.ErrDenied.Error():
+		return strings.ReplaceAll(refusals["COLAB_DENIED"], "PAGE", pageOperand(args))
+	case serve.ErrUnavailable.Error():
+		return refusals["COLAB_UNAVAILABLE"]
+	}
+	var said *worded
+	if errors.As(err, &said) {
+		return strings.ReplaceAll(text, " PAGE", " "+pageOperand(args))
+	}
+	var block *colabschema.BlockRefused
+	if errors.As(err, &block) && code == "COLAB_INPUT_INVALID" && len(args) > 1 && args[1] != "batch" {
+		return text + " " + usageText(args)
+	}
+	return text
+}
+
+// ownCode is the code a text starts with, for an error that only carries it there.
+func ownCode(text string) string {
+	code, _, found := strings.Cut(text, ": ")
+	if found && codedRefusal.MatchString(code) {
+		return code
+	}
+	return ""
+}
+
+// errUsage refuses arguments that no form of the command takes.
+var errUsage = errors.New("invalid Colab command")
+
+// says gives a refusal its own text, and keeps what it is for callers.
+func says(cause error, format string, values ...any) error {
+	return &worded{cause, fmt.Sprintf(format, values...)}
+}
+
+type worded struct {
+	cause error
+	text  string
+}
+
+func (e *worded) Error() string { return e.text }
+func (e *worded) Unwrap() error { return e.cause }
+
+// missingKey reports a space without its owner key.
+func missingKey(err error) bool {
+	var missing *fs.PathError
+	return errors.As(err, &missing) && errors.Is(missing, fs.ErrNotExist) && missing.Path == "owner.key"
+}
+
+// newSpace reports that a read failed because nothing was stored here yet:
+// there is no key and no database, so none of them is lost.
+func (c *command) newSpace(err error) bool {
+	if !missingKey(err) && err != fs.ErrNotExist {
+		return false
+	}
+	for _, name := range []string{"owner.key", "space.db"} {
+		if _, err := os.Lstat(filepath.Join(c.root, "colab", name)); !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+	}
+	return true
+}

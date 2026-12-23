@@ -1,8 +1,8 @@
 # Digest tick contract v1
 
-`tmt digest tick` is the shared entry point for Ops, launchd and cron. Invoke it
-once a minute after installing the optional Digest extension. Installation does
-not schedule the tick; the Ops board clock or an external scheduler invokes it.
+`tmt digest tick` is the shared entry point for every clock. While Digest is on, Core's
+[background clock](../../../contracts/orchestration-v1.md#background-clock) runs it once
+a minute. In manual mode an open Ops board, `tmt tick run` or a scheduler does.
 
 The process discovers Core's public `storage.root`, takes a nonblocking exclusive
 lock at `<dataRoot>/digest/tick.lock`, and holds it through the run. Another tick

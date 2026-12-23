@@ -74,5 +74,5 @@ func restoreServerAccess(server core.ServerEvidence) string {
 
 // tmuxSocketDenied is native binding_error.rs socket_failure.
 func tmuxSocketDenied() *output.Failure {
-	return bindingFailure("TMUX_PERMISSION_DENIED", "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation, or allow the socket. No pane input occurred.", 1)
+	return bindingFailure("TMUX_PERMISSION_DENIED", "TMT cannot access the tmux socket. An agent sandbox may be blocking it: rerun this same command with the provider's escalation. No pane input occurred.", 1)
 }

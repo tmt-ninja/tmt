@@ -45,7 +45,7 @@ func rootDiscoveryFailure(path []string, failure *output.Failure) *output.Failur
 		// profile_command.rs:141-142: the kind's error code.
 		code := map[string]string{"role": "ROLE_ERROR", "preamble": "PREAMBLE_ERROR"}[path[0]]
 		return bindingFailure(code, "Could not discover profile storage.", 1)
-	case "tick":
+	case "tick", "service":
 		// tick_command.rs:75-76 (status) and :98-101 (every other operation).
 		return &output.Failure{Code: "CONFIG_ERROR", Message: "Could not resolve clock paths.", Status: 1}
 	case "orch":

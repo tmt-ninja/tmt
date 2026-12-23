@@ -13,6 +13,7 @@ import (
 type topBarAttention struct {
 	online string
 	ascii  bool
+	clock  *clockNotice
 }
 
 func (a topBarAttention) line(look Look, words bool) tui.Line {
@@ -24,7 +25,19 @@ func (a topBarAttention) line(look Look, words bool) tui.Line {
 	if words {
 		suffix = " online"
 	}
-	return tui.StyledLine(mark+" "+a.online+suffix, look.role(clistyle.RoleMuted))
+	online := tui.StyledSpan(mark+" "+a.online+suffix, look.role(clistyle.RoleMuted))
+	if a.clock == nil {
+		return tui.LineFromSpans(online)
+	}
+	return tui.LineFromSpans(tui.StyledSpan(a.clock.label(a.ascii), look.role(a.clock.role)), tui.RawSpan("  "), online)
+}
+
+func (c *clockNotice) label(ascii bool) string {
+	mark := c.mark
+	if ascii {
+		mark = map[string]string{"○": "o", "✕": "x", "◆": "*", "⠹": "~"}[mark]
+	}
+	return mark + " " + c.text
 }
 
 // topBarObservations is held limits and the selected member's context use.
@@ -81,6 +94,7 @@ type topBarPainted struct {
 	control  *tui.Rect
 	controls int
 	driver   *tui.Rect
+	clock    *tui.Rect
 }
 
 type topBarNamed int
@@ -237,6 +251,10 @@ func paintTopBar(buffer *tui.Buffer, area tui.Rect, caption topBarCaption, atten
 				driverRect = &rect
 			}
 			painted := topBarPainted{control: control, driver: driverRect}
+			if attention != nil && attention.clock != nil && right.Width() <= int(area.Width) {
+				rect := tui.NewRect(area.Right()-uint16(right.Width()), area.Y, uint16(clistyle.DisplayWidth(attention.clock.label(attention.ascii))), 1)
+				painted.clock = &rect
+			}
 			if control != nil {
 				painted.controls = count
 			}

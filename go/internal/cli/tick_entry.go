@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
@@ -37,8 +39,41 @@ func (app application) runTick(ctx context.Context, root home.Root, inv invocati
 	}
 	ctx, stop := interrupt.NotifyTermination(ctx)
 	defer stop()
-	complete, err := tick.Run(ctx, root, tick.RunOptions{
-		Executable: executable, Build: Version, Foreground: len(inv.path) == 2,
+	options := app.clockOptions(root, executable)
+	options.Foreground = len(inv.path) == 2
+	complete, err := tick.Run(ctx, root, options, func(report tick.MinuteReport) error {
+		fields := []clistyle.DetailField{
+			{Label: "accepted", Value: strconv.FormatUint(report.Jobs.Accepted, 10)},
+			{Label: "recovered", Value: strconv.FormatUint(report.Jobs.Recovered, 10)},
+			{Label: "held", Value: strconv.FormatUint(report.Jobs.Held, 10)},
+			{Label: "checks", Value: fmt.Sprintf("%d ok, %d alert, %d error, %d deferred",
+				report.Checks.OK, report.Checks.Alerts, report.Checks.Errors, report.Checks.Deferred)},
+			{Label: "complete", Value: strconv.FormatBool(report.Complete)},
+			{Label: "Digest", Value: report.Digest.Text()},
+		}
+		if report.IdleScan != nil {
+			fields = append(fields, clistyle.DetailField{Label: "idle scan", Value: report.IdleScan.Text()})
+		}
+		return (clockReport{value: report, fields: fields}).write(stdout, inv.json)
+	})
+	if err != nil {
+		return publishTickFailure(stdout, stderr, inv.json, err)
+	}
+	if !complete {
+		return 1
+	}
+	return 0
+}
+
+// clockOptions is what every clock runs, however it was started.
+func (app application) clockOptions(root home.Root, executable string) tick.RunOptions {
+	// A release folder has only its own program; extensions are beside the launcher.
+	launcher := executable
+	if installed, err := install.InspectNativeInstallation(executable); err == nil {
+		launcher = installed.Launcher()
+	}
+	return tick.RunOptions{
+		Executable: executable, Extensions: filepath.Dir(launcher), Build: Version,
 		WorkspaceCapture: api.SupportsOperation("workspace.capture"),
 		Checks:           func(store *storage.Storage) tick.CheckLane { return app.checkRuns(root, store) },
 		SendTimer: func(ctx context.Context, store *storage.Storage, timer storage.DigestTimer) (core.DispatchAcceptance, error) {
@@ -54,23 +89,5 @@ func (app application) runTick(ctx context.Context, root home.Root, inv invocati
 			}
 			return item.Acceptance, err
 		},
-	}, func(report tick.MinuteReport) error {
-		fields := []clistyle.DetailField{
-			{Label: "accepted", Value: strconv.FormatUint(report.Jobs.Accepted, 10)},
-			{Label: "recovered", Value: strconv.FormatUint(report.Jobs.Recovered, 10)},
-			{Label: "held", Value: strconv.FormatUint(report.Jobs.Held, 10)},
-			{Label: "checks", Value: fmt.Sprintf("%d ok, %d alert, %d error, %d deferred",
-				report.Checks.OK, report.Checks.Alerts, report.Checks.Errors, report.Checks.Deferred)},
-			{Label: "complete", Value: strconv.FormatBool(report.Complete)},
-			{Label: "Digest", Value: report.Digest.State},
-		}
-		return (clockReport{value: report, fields: fields}).write(stdout, inv.json)
-	})
-	if err != nil {
-		return publishTickFailure(stdout, stderr, inv.json, err)
 	}
-	if !complete {
-		return 1
-	}
-	return 0
 }

@@ -85,7 +85,7 @@ func (c *TerminalConnection) observeCaller(ctx context.Context, id, socket strin
 		return nil, ErrTerminalUnverified
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
-	chain, err := observer.CallerAncestry(ctx, processID)
+	chain, err := observer.CallerAncestryTo(ctx, processID, int(first.SupervisorPID))
 	if err != nil {
 		return nil, err
 	}

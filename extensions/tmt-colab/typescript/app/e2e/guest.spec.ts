@@ -1,0 +1,303 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { GuestFixture } from '../test/guest-browser.js';
+import { reviewScreenshot } from './captures.js';
+import { servePageRuntime } from './page-runtime.js';
+
+/** One guest on one shared page (#8764): the owner's share dialog, and what the guest sees. */
+declare global {
+  interface Window {
+    guestPage: GuestFixture;
+    guestCalls: string[];
+    guestJoins(): void;
+  }
+}
+const at = (n: number) => `40000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const [INTRO, TODO, HTML, CARD, VIEW, BUNDLE, LINK, QUESTION, LAST, ANSWERED, OWN] = [
+  2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 14,
+].map(at) as [string, ...string[]];
+const LOOKS = [1440, 390].flatMap((width) =>
+  (['light', 'dark'] as const).map((theme) => ({ width, theme })),
+);
+async function open(page: Page, url: string, { width = 1440, theme = 'light' } = {}) {
+  await page.setViewportSize({ width, height: 900 });
+  await page.addInitScript((value) => localStorage.setItem('tmt-ui-theme', value), theme);
+  await page.goto(url);
+  await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+}
+const share = (page: Page, state: string, look = {}) =>
+  open(page, `/test/command-browser.html?share-copy&guest=${state}`, look);
+const guest = (page: Page, query = '', look = {}) =>
+  open(page, `/test/guest-browser.html?${query}`, look);
+const people = (page: Page) => page.getByRole('region', { name: 'People' });
+const block = (page: Page, id: string) => page.locator(`[data-block-id="${id}"]`);
+const fits = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+/** Selects a block and opens its menu from the keyboard. */
+async function menu(page: Page, id: string) {
+  await block(page, id).hover();
+  await page.locator('[data-grip]').first().click();
+  return page.getByRole('menu', { name: 'Block actions' });
+}
+
+// A block with HTML draws in a frame that takes the built runtime.
+test.beforeEach(({ page }) => servePageRuntime(page));
+
+test.describe('share dialog', () => {
+  test('invites, cancels and invites again', async ({ page }) => {
+    await share(page, 'empty');
+    const section = people(page);
+    await expect(section).toContainText('They cannot talk to your agents.');
+    await expect(section.getByRole('button', { name: 'Create invite link' })).toBeDisabled();
+    await section.getByLabel('Name').fill('  Sam  ');
+    await section.getByRole('button', { name: 'Create invite link' }).click();
+    await expect(section.getByText('Not opened yet.')).toBeVisible();
+    await expect(section.getByRole('textbox', { name: 'Share link' })).toHaveValue(/\/join#k{43}$/);
+    await section.getByRole('button', { name: 'Cancel invite' }).click();
+    await expect(section.getByLabel('Name')).toHaveValue('');
+    await expect(section.getByRole('textbox', { name: 'Share link' })).toHaveCount(0);
+    expect(await page.evaluate(() => window.guestCalls)).toEqual(['invite Sam', 'remove']);
+  });
+
+  test('asks before it removes someone who joined', async ({ page }) => {
+    await share(page, 'joined');
+    const section = people(page);
+    await section.getByRole('button', { name: 'Remove…' }).click();
+    await section.getByRole('button', { name: 'Keep' }).click();
+    expect(await page.evaluate(() => window.guestCalls)).toEqual([]);
+    await section.getByRole('button', { name: 'Remove…' }).click();
+    await section.getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect(section.getByText('Sam')).toHaveCount(0);
+    await expect(section.getByRole('status')).toHaveText(
+      'Access has ended. The clean-up of their sign-in is still running.',
+    );
+  });
+
+  test('a lost answer shows who is listed, and a refusal says nothing changed', async ({
+    page,
+  }) => {
+    await share(page, 'lost');
+    await people(page).getByLabel('Name').fill('Sam');
+    await people(page).getByRole('button', { name: 'Create invite link' }).click();
+    await expect(people(page).getByRole('alert')).toContainText('Check who is listed');
+    await expect(people(page).getByText('Not opened yet.')).toBeVisible();
+    await share(page, 'refused');
+    await people(page).getByLabel('Name').fill('Sam');
+    await people(page).getByRole('button', { name: 'Create invite link' }).click();
+    await expect(people(page).getByRole('alert')).toContainText('nothing changed');
+    await expect(people(page).getByLabel('Name')).toHaveValue('Sam');
+  });
+
+  test('a space without guests has no such section', async ({ page }) => {
+    await open(page, '/test/command-browser.html?share-copy');
+    await expect(page.getByRole('heading', { name: 'Sharing', exact: true })).toBeVisible();
+    await expect(people(page)).toHaveCount(0);
+  });
+});
+
+test.describe('guest page', () => {
+  test('edits the page and sees the owner’s change', async ({ page }) => {
+    await guest(page);
+    await block(page, INTRO).getByText('The new sign-up flow').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Thanks.');
+    await expect
+      .poll(() => page.evaluate((id) => window.guestPage.text(id), INTRO))
+      .toContain('Thanks.');
+    await page.evaluate(
+      (id) => window.guestPage.owner([{ op: 'props', id, set: { checked: true }, unset: [] }]),
+      TODO,
+    );
+    await expect(block(page, TODO).getByRole('checkbox')).toBeChecked();
+  });
+
+  test('offers only moving for a block with HTML, and says so for a key', async ({ page }) => {
+    await guest(page, 'html');
+    for (const id of [HTML, CARD]) {
+      const actions = await menu(page, id);
+      await expect(actions.getByRole('menuitem', { name: /^Move up/ })).toBeVisible();
+      await expect(actions.getByRole('menuitem', { name: /^Move down/ })).toBeVisible();
+      await expect(actions.getByRole('menuitem', { name: /^Delete/ })).toHaveCount(0);
+      await expect(actions.getByRole('menuitem', { name: /^Duplicate/ })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Delete');
+      await expect(
+        page.getByText('You can move this block, but not copy or delete it.'),
+      ).toBeVisible();
+      expect(await page.evaluate((one) => window.guestPage.deleted(one), id)).toBe(false);
+    }
+    expect(await page.evaluate(() => window.guestPage.sent.length)).toBe(0);
+    await (await menu(page, HTML)).getByRole('menuitem', { name: /^Move down/ }).click();
+    await expect.poll(() => page.evaluate(() => window.guestPage.sent[0]?.[0]?.op)).toBe('move');
+  });
+
+  test('deletes a text block and brings it back', async ({ page }) => {
+    await guest(page);
+    await (await menu(page, LAST)).getByRole('menuitem', { name: /^Delete/ }).click();
+    await expect(block(page, LAST)).toHaveCount(0);
+    await page.getByRole('button', { name: /^Undo/ }).click();
+    await expect(block(page, LAST)).toContainText('Numbers follow on Friday.');
+  });
+
+  test('a paste with a file keeps its text and says the file was not added', async ({ page }) => {
+    await guest(page);
+    await block(page, LAST).getByText('Numbers follow').click();
+    await page.keyboard.press('End');
+    await page.evaluate(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['x'], 'a.png', { type: 'image/png' }));
+      data.setData('text/plain', ' Pasted words.');
+      document.activeElement!.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+    await expect(page.getByText('Files cannot be added on a page shared with you')).toBeVisible();
+    await expect
+      .poll(() => page.evaluate((id) => window.guestPage.text(id), LAST))
+      .toBe('Numbers follow on Friday. Pasted words.');
+  });
+
+  test('a block that names another page shows only what it stores', async ({ page }) => {
+    const asked: string[] = [];
+    page.on('request', (request) => {
+      if (/\/api\//.test(request.url())) asked.push(request.url());
+    });
+    await guest(page, 'others');
+    await expect(block(page, VIEW)).toContainText('Open work');
+    await expect(block(page, VIEW)).toContainText('Only the page’s owner sees this list.');
+    await expect(block(page, BUNDLE)).toBeVisible();
+    await expect(block(page, LINK)).toContainText('See the plan');
+    await reviewScreenshot(page, 'guest-other-pages.png');
+    expect(asked).toEqual([]);
+  });
+
+  test('a block with HTML in the space’s own design says that the design is not shared', async ({
+    page,
+  }) => {
+    await guest(page, 'others');
+    await block(page, OWN).scrollIntoViewIfNeeded();
+    await expect(block(page, OWN).frameLocator('iframe').getByRole('alert')).toHaveText(
+      'This page uses a design system that is not included in the share.',
+    );
+  });
+
+  test('a question and a work item only move, and no new question is offered', async ({ page }) => {
+    await guest(page, 'others');
+    for (const id of [QUESTION, BUNDLE]) {
+      const actions = await menu(page, id);
+      await expect(actions.getByRole('menuitem', { name: /^Move up/ })).toBeVisible();
+      for (const name of [/^Delete/, /^Duplicate/, /^Edit question/])
+        await expect(actions.getByRole('menuitem', { name })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+    }
+    await expect(block(page, QUESTION)).toContainText('Ship on Friday?');
+    await expect(block(page, QUESTION)).toContainText('Only the page’s owner answers this.');
+    await expect(block(page, QUESTION).getByRole('listitem')).toHaveText(['Yes', 'No']);
+    await expect(block(page, ANSWERED)).toContainText('Answered by the page’s owner');
+    await expect(block(page, ANSWERED).locator('.guest-question-answer')).toHaveText('Sam');
+    for (const id of [QUESTION, ANSWERED])
+      await expect(
+        block(page, id).locator('input, textarea, [contenteditable="true"]'),
+      ).toHaveCount(0);
+    await block(page, LAST).getByText('Numbers follow').click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('/');
+    await expect(page.locator('#block-insert-heading')).toBeVisible();
+    await expect(page.locator('#block-insert-question')).toHaveCount(0);
+  });
+
+  test('comments on a block, and answers in a thread', async ({ page }) => {
+    await guest(page, 'comments');
+    await page.getByRole('button', { name: 'Comments (1)' }).click();
+    await page.getByRole('button', { name: /a tenth of visitors/ }).click();
+    await expect(page.getByText('I would write 10%.')).toBeVisible();
+    await page.getByRole('combobox', { name: 'Message' }).fill('Or “one in ten”.');
+    await page.getByRole('button', { name: 'Send comment' }).click();
+    await expect(page.getByTestId('comment-entry')).toHaveCount(3);
+    await (await menu(page, LAST)).getByRole('menuitem', { name: /^Comment/ }).click();
+    await page.getByRole('combobox', { name: 'Message' }).fill('Which Friday?');
+    await page.getByRole('button', { name: 'Send comment' }).click();
+    await expect(page.getByTestId('comment-entry')).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Comments (2)' })).toBeVisible();
+  });
+
+  test('a comment that was not sent stays in its field', async ({ page }) => {
+    await guest(page, 'comments');
+    await page.getByRole('button', { name: 'Comments (1)' }).click();
+    await page.getByRole('button', { name: /a tenth of visitors/ }).click();
+    await page.evaluate(() => window.guestPage.refuse(true));
+    const field = page.getByRole('combobox', { name: 'Message' });
+    await field.fill('Keep these words');
+    await page.getByRole('button', { name: 'Send comment' }).click();
+    await expect(page.locator('.guest-composer').getByRole('alert')).toBeVisible();
+    await expect(field).toHaveText('Keep these words');
+  });
+
+  test('after removal the page is gone and unsent text is there to copy', async ({ page }) => {
+    await guest(page, 'comments');
+    await page.getByRole('button', { name: 'Comments (1)' }).click();
+    await page.getByRole('button', { name: /a tenth of visitors/ }).click();
+    await page.getByRole('combobox', { name: 'Message' }).fill('An unsent comment');
+    await page.evaluate(() => window.guestPage.hold(true));
+    await block(page, LAST).getByText('Numbers follow').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Unsent words.');
+    await page.evaluate(() => window.guestPage.remove());
+    await expect(
+      page.getByRole('heading', { name: 'Your access has ended' }).first(),
+    ).toBeVisible();
+    await expect(page.locator('.guest-unsent pre')).toHaveText([
+      'Numbers follow on Friday. Unsent words.',
+      'An unsent comment',
+    ]);
+    await expect(page.getByText('The new sign-up flow')).toHaveCount(0);
+    await expect(page.getByText('Product weekly')).toHaveCount(0);
+  });
+});
+
+for (const look of LOOKS) {
+  const name = `${look.width}-${look.theme}`;
+  test(`captures at ${name}`, async ({ page }) => {
+    test.setTimeout(90_000);
+    for (const state of ['empty', 'invited', 'joined', 'cleaning', 'unread', 'other-page']) {
+      await share(page, state, look);
+      await expect(people(page)).toBeVisible();
+      await expect(people(page).locator('p, form').first()).toBeVisible();
+      expect(await fits(page)).toBe(true);
+      await reviewScreenshot(page, `share-${state}-${name}.png`);
+    }
+    await share(page, 'empty', look);
+    await people(page).getByLabel('Name').fill('Sam');
+    await people(page).getByRole('button', { name: 'Create invite link' }).click();
+    await expect(people(page).getByRole('textbox', { name: 'Share link' })).toBeVisible();
+    await reviewScreenshot(page, `share-link-${name}.png`);
+    await share(page, 'joined', look);
+    await people(page).getByRole('button', { name: 'Remove…' }).click();
+    await reviewScreenshot(page, `share-remove-${name}.png`);
+
+    await guest(page, 'comments&html', look);
+    const html = block(page, HTML).frameLocator('iframe');
+    await expect(html.getByText('Sketch')).toBeVisible();
+    await expect(html.getByRole('alert')).toHaveCount(0);
+    expect(await fits(page)).toBe(true);
+    await reviewScreenshot(page, `guest-page-${name}.png`);
+    await page.getByRole('button', { name: 'Comments (1)' }).click();
+    await reviewScreenshot(page, `guest-comments-${name}.png`);
+    await page.getByRole('button', { name: /a tenth of visitors/ }).click();
+    await expect(page.getByText('I would write 10%.')).toBeVisible();
+    await reviewScreenshot(page, `guest-thread-${name}.png`);
+    await guest(page, 'others', look);
+    await block(page, ANSWERED).scrollIntoViewIfNeeded();
+    expect(await fits(page)).toBe(true);
+    await reviewScreenshot(page, `guest-question-${name}.png`);
+    await guest(page, '', look);
+    await page.evaluate(() => window.guestPage.held(true));
+    await expect(page.getByText('Reconnecting…')).toBeVisible();
+    await reviewScreenshot(page, `guest-reconnecting-${name}.png`);
+    for (const state of ['opening', 'ended', 'failed']) {
+      await guest(page, `state=${state}`, look);
+      await expect(page.locator('.notice-card')).toBeVisible();
+      await reviewScreenshot(page, `guest-${state}-${name}.png`);
+    }
+  });
+}

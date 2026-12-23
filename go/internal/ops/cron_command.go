@@ -251,6 +251,8 @@ func cronText(document any, term clistyle.Terminal) string {
 		clistyle.WriteSuccess(&b, term, "Stopped clock")
 	case "tick":
 		clistyle.WriteDetail(&b, term, "cron tick", []clistyle.DetailField{{Label: "accepted", Value: Encode(Path(document, "accepted"))}})
+	case "idle-scan":
+		clistyle.WriteDetail(&b, term, "cron idle-scan", []clistyle.DetailField{{Label: "alerts", Value: Encode(Path(document, "accepted"))}})
 	case "clock":
 		clock := Path(document, "clock")
 		state, ok := Str(Path(clock, "state"))
@@ -370,6 +372,10 @@ func (a *app) runCron(sub *Matches) int {
 			if err != nil {
 				return Outcome{}, err
 			}
+			return Outcome{document, document.Get("complete") != false}, nil
+		}
+		if action == "idle-scan" {
+			document := IdleScan(core, config.Path(), time.Now().UnixMilli(), time.Local)
 			return Outcome{document, document.Get("complete") != false}, nil
 		}
 		return runCronCommand(core, sub)

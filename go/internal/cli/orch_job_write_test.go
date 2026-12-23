@@ -58,8 +58,7 @@ func TestJobWriteCLIRequiresConsentAndPreservesJobLifecycle(t *testing.T) {
 	}
 	const message = "  standup\x00雪\r\n"
 	run(0, "identity", "create", "Ben")
-	run(0, "identity", "meta", "set", "user", "true", "--identity", "Ben")
-	run(0, "config", "set", "user.name", "Ben", "--global")
+	storagetest.RecordUser(t, root, "Ben")
 	owner := run(0, "identity", "create", "Worker")["identity"].(map[string]any)["id"]
 	other := run(0, "identity", "create", "Day-1")["identity"].(map[string]any)["id"]
 	db, err := sql.Open("sqlite", filepath.Join(root, home.DatabaseName))

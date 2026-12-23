@@ -16,6 +16,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/config"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -55,6 +56,7 @@ var configShowOrder = []struct{ path, key string }{
 	{"workspace.snapshotEnabled", "workspace.snapshotEnabled"}, {"workspace.snapshotIntervalMs", "workspace.snapshotIntervalMs"},
 	{"notifications.replyBatchWindowMs", "notifications.replyBatchWindowMs"}, {"notifications.typingQuietMs", "notifications.typingQuietMs"},
 	{"ui.paneBadge", "ui.paneBadge"}, {"user.name", "user.name"},
+	{"service.mode", "service.mode"},
 }
 
 // JSON is native Report::Show json: resolved, sources, paths, themeError, in
@@ -193,7 +195,7 @@ func readConfigShow(files config.Files) (configShow, error) {
 		paths: map[string]string{"global": files.Path(config.Global), "local": files.Path(config.Local)}}, nil
 }
 
-func runConfig(ctx context.Context, root home.Root, inv invocation) output.Report {
+func (app application) runConfig(ctx context.Context, root home.Root, inv invocation) output.Report {
 	files, err := configFiles(root)
 	if err != nil {
 		return configFileFailure(err)
@@ -207,6 +209,9 @@ func runConfig(ctx context.Context, root home.Root, inv invocation) output.Repor
 	}
 	switch inv.path[1] {
 	case "set":
+		if inv.operands[0] == "user.name" && !app.caller.isPerson(ctx) {
+			return userOnly(core.UserNameRefused, "config set user.name NAME --global")
+		}
 		return setConfig(ctx, files, inv.operands[0], inv.operands[1], inv.has("global"))
 	case "rm":
 		return clearConfig(ctx, files, inv.operands)

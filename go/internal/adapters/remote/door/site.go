@@ -67,6 +67,9 @@ func (s *Site) extra(path string) string {
 }
 func (s *Site) ExtraAppRoute(path string) bool { return s.Routes.invites == nil && s.extra(path) != "" }
 func (s *Site) extension(path string) (string, string, bool) {
+	if s.Routes.invites != nil {
+		return "", "", false // The network entry has no route to an extension.
+	}
 	if name, base, ok := s.Mounts.ExtensionOf(path); ok {
 		return name, base, true
 	}
@@ -84,7 +87,7 @@ func (s *Site) Admit(r *http.Request) (int, *Reply) {
 				return 0, Empty(403)
 			}
 			return 0, nil
-		case "/sdk/pair.js", "/sdk/remote-v1.js", "/sdk/pages.css":
+		case "/sdk/pair.js", "/sdk/remote-v1.js", "/sdk/pages.css", "/sdk/mount":
 			return s.Pages.admit(r)
 		case s.Mounts.Base() + "-/shell":
 		default:

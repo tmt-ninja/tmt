@@ -38,8 +38,14 @@ func (p *Proc) StepClock(seconds int64) {
 // Process writes or replaces one process record.
 func (p *Proc) Process(pid, parent int, state byte, ticks uint64) {
 	p.t.Helper()
+	p.Threads(pid, parent, state, ticks, 1)
+}
+
+// Threads is Process with a thread count.
+func (p *Proc) Threads(pid, parent int, state byte, ticks uint64, threads int) {
+	p.t.Helper()
 	p.write(filepath.Join(strconv.Itoa(pid), "stat"),
-		fmt.Sprintf("%d (fixture) %c %d 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 %d 0 0\n", pid, state, parent, ticks))
+		fmt.Sprintf("%d (fixture) %c %d 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 %d 0 %d 0 0\n", pid, state, parent, threads, ticks))
 }
 
 func (p *Proc) write(name, body string) {

@@ -53,6 +53,9 @@ func (r workspacePreviewReport) Human(w io.Writer) error {
 				if planned.Identity != nil {
 					fmt.Fprintf(&text, " (%q)", planned.Identity.Name)
 				}
+				if pane.Identity != nil && pane.Identity.Unverified != nil {
+					text.WriteString(" (saved from TMT's record; the pane did not prove it)")
+				}
 				text.WriteByte('\n')
 				if pane.Command != nil {
 					text.WriteString("        argv: [")

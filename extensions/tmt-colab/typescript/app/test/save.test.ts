@@ -5,6 +5,7 @@ import {
   canSendAgain,
   conflictAt,
   resendStale,
+  changeMessage,
   saveMessage,
   saveResult,
   admitsSubpageBatch,
@@ -195,6 +196,26 @@ it('the conflict sentence names one edit or several, quoting the first', () => {
 it('a page that kept moving while its hunks were evaluated is still the stale-base sentence', () => {
   expect(saveMessage(new SaveRefused('COLAB_STALE_BASE', 'Moved.'))).toBe(text.saveStale);
   expect(saveMessage(new SaveRefused('COLAB_PATCH_CONFLICT', 'No match.'))).toBe('No match.');
+  // The serve's own sentence stays; a text without a reason, or for the CLI, is not shown (#8835).
+  const refused = (code: string, message: string) => saveMessage(new SaveRefused(code, message));
+  expect(refused('COLAB_INVALID', 'Invalid page source or input.')).toBe(
+    text.saveRefusals.COLAB_INVALID,
+  );
+  expect(
+    refused(
+      'COLAB_BLOCK_NOT_FOUND',
+      'Operation 1 (text a) was refused: the page has no block a. Nothing was written.',
+    ),
+  ).toBe(text.saveRefusals.COLAB_BLOCK_NOT_FOUND);
+  expect(refused('COLAB_CAPACITY', '')).toBe(text.saveRefusals.COLAB_CAPACITY);
+  expect(refused('constructor', '')).toBe(text.saveRefusals.COLAB_INVALID);
+  // A change made with one click has no draft, so its sentences name none.
+  expect(changeMessage(new SaveRefused('COLAB_STALE_BASE', 'Moved.'))).toBe(text.metadata.stale);
+  expect(changeMessage(new SaveNotApplied('op'))).toBe(text.metadata.notReached);
+  expect(changeMessage(new SaveOutcomeUnknown('op'))).toBe(text.metadata.unknown);
+  expect(changeMessage(new Error('Page metadata editing unavailable'))).toBe(
+    text.metadata.unavailable,
+  );
 });
 
 it('a refusal that names hunks which no longer fit is the conflict the first one anchors', () => {

@@ -109,6 +109,12 @@ func (a *app) runConfig(sub *Matches) int {
 		if err != nil {
 			return Outcome{}, err
 		}
+		if key, _ := sub.Sub.Value("key"); sub.Sub.Command.Spec.Name == "set" && strings.HasPrefix(key, "idle_alert.") {
+			if notice := idleDutyNotice(core, config.idleDuty()); notice != "" {
+				notices, _ := document.Get("notices").([]any)
+				document.Set("notices", append(notices, notice))
+			}
+		}
 		return done(document), nil
 	}()
 	return a.finishOutcome(outcome, err, func(term clistyle.Terminal) string {

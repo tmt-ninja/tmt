@@ -104,7 +104,7 @@ func (c *command) blockTypes() error {
 
 func decodeInput(s string) (any, error) {
 	if !jsontext.Value(s).IsValid() {
-		return nil, colabstore.ErrInvalid
+		return nil, says(colabstore.ErrInvalid, "The input is not valid JSON, so nothing was changed. Check its quotes and brackets.")
 	}
 	d := json.NewDecoder(strings.NewReader(s))
 	d.UseNumber()
@@ -175,7 +175,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 		}
 		ops, ok := v.([]any)
 		if !ok || len(ops) == 0 || len(ops) > 256 {
-			return nil, colabstore.ErrInvalid
+			return nil, says(colabstore.ErrInvalid, "A batch file is a JSON list of 1 to 256 operations, so nothing was changed. tmt colab skill blocks shows them.")
 		}
 		return ops, nil
 	}
@@ -183,8 +183,11 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 	switch verb {
 	case "insert":
 	case "table", "move", "delete", "restore", "text", "retype", "reask", "props":
-		if len(args) == 0 || !colabmodel.ValidGeneratedID(args[0]) && !isReference(args[0]) {
+		if len(args) == 0 {
 			return nil, colabstore.ErrInvalid
+		}
+		if !colabmodel.ValidGeneratedID(args[0]) && !isReference(args[0]) {
+			return nil, noBlock(args[0])
 		}
 		op["id"] = args[0]
 		args = args[1:]
@@ -339,7 +342,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 	case "insert":
 		kind, _ := op["type"].(string)
 		if !colabschema.InsertableBlock(kind) {
-			return nil, errInputInvalid
+			return nil, says(errInputInvalid, "No block was inserted: --type is one of %s. tmt colab block types shows what each one takes.", strings.Join(blockTypeNames(), ", "))
 		}
 	case "retype":
 		switch op["type"] {
@@ -447,7 +450,7 @@ func (c *command) block(ctx context.Context, args []string) error {
 			}
 			blocks, ok := v.Content["blocks"].(object)
 			if !ok {
-				return colabstore.ErrInvalid
+				return errNotStructured
 			}
 			if verb == "ls" {
 				meta, _ := v.Content["meta"].(object)
@@ -481,7 +484,7 @@ func (c *command) block(ctx context.Context, args []string) error {
 			}
 			b, ok := blocks[key].(object)
 			if !ok {
-				return colabstore.ErrInvalid
+				return noBlock(args[2])
 			}
 			shown := maps.Clone(b)
 			text, _ := shown["text"].(object)
@@ -543,6 +546,21 @@ func (c *command) block(ctx context.Context, args []string) error {
 		}
 	}
 	return c.structured(ctx, id, "", "blocks", "block.batch", object{"ops": ops}, object{"blockIds": []string{}})
+}
+
+var errNotStructured = errors.New("COLAB_NOT_STRUCTURED")
+
+// noBlock refuses a word that names no block of the page.
+func noBlock(name string) error {
+	return says(errors.New("COLAB_BLOCK_NOT_FOUND"), "The page has no block %q, so nothing was changed. tmt colab block ls PAGE --json lists the blocks with their IDs.", name)
+}
+
+func blockTypeNames() []string {
+	var names []string
+	for _, spec := range colabschema.BlockCatalog() {
+		names = append(names, spec.Name)
+	}
+	return names
 }
 
 func isReference(value string) bool {

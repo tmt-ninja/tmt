@@ -6,8 +6,9 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readReleaseSourceAtRef } from './release-source-at-ref.mjs';
 import { componentOfProduct, releasePolicy } from './native-release-policy.mjs';
-import { isColabCutRun } from './publication-gates.mjs';
+import { COLAB_MAX_ATTEMPT, isColabCutRun } from './publication-gates.mjs';
 import { retryReleaseRead, unreadableAnswer } from './release-read-retry.mjs';
+import { isAlphaVersion } from './release-versions.mjs';
 import { planReleaseCuts } from './release-cut.mjs';
 import { createReleaseReader, readCutMetadata } from './release-cut-read.mjs';
 import { runPackedCommand } from './packed-command.mjs';
@@ -40,9 +41,9 @@ export function createCutClient(
   let requests = 0;
   let reconciliationReads = 0;
   // MEASURED incident: 67 s to first draft, then ~28 s/row. MODELED six-row
-  // provision with dispatch and readback: 67 + 2*5.6 + 6*28 = 246.2 s,
-  // 83.8 s margin, 30 s read-only reserve = 360 s.
-  // Normal six-row REST work <= 2 + 60 + 1 + 3 + 6*5 = 96; reserve three of 180 calls.
+  // provision with the earlier-run lookup, dispatch and readback: 67 + 3*5.6 + 6*28 = 251.8 s,
+  // 78.2 s margin, 30 s read-only reserve = 360 s.
+  // Normal six-row REST work <= 2 + 60 + 2 + 3 + 6*5 = 97; reserve three of 180 calls.
   const deadline = Date.now() + 360_000;
   const command = (executable, args, options, reconciliation = false) => {
     const stage = reconciliation ? 'reconciliation' : 'normal';
@@ -156,12 +157,27 @@ export function createCutClient(
         throw new Error(`Draft create unanswered (${unreadable}); no draft ${tag} exists.`);
       return found;
     },
-    dispatchColab: (cut) => {
+    dispatchColab: (cut, { componentSpecs = false } = {}) => {
       if (!SHA.test(cut)) throw new Error('Colab dispatch requires the captured main SHA.');
       // Avoid starting a doomed browser run if main moved during planning.
       if (isPush) {
         const head = main();
         if (head !== cut) return supersedingPush(head);
+      }
+      // A batch run (colab-batch.mjs) or an earlier cut may already prove this commit. Component
+      // specs are not part of it, so a cut that needs them runs its own.
+      if (!componentSpecs) {
+        const [earlier] = api(
+          'actions/workflows/colab-browser.yml/runs?branch=main&event=workflow_dispatch&per_page=30'
+        )
+          .workflow_runs.filter((run) => isColabCutRun(run, cut))
+          .sort((left, right) => right.id - left.id);
+        if (
+          earlier &&
+          (earlier.status !== 'completed' ||
+            (earlier.conclusion === 'success' && earlier.run_attempt <= COLAB_MAX_ATTEMPT))
+        )
+          return earlier.id;
       }
       // Main supplies the workflow. The release_cut input pins every browser checkout.
       const id = api('actions/workflows/colab-browser.yml/dispatches', 'POST', [
@@ -169,6 +185,7 @@ export function createCutClient(
         'ref=main',
         '-f',
         `inputs[release_cut]=${cut}`,
+        ...(componentSpecs ? ['-f', 'inputs[component_specs]=true'] : []),
         '-F',
         'return_run_details=true',
       ])?.workflow_run_id;
@@ -355,13 +372,15 @@ export async function runReleaseCuts({
   // One browser proof per captured SHA, shared by every proposed product.
   // A dry or unchanged cut must not start any workflow.
   let colabRunId;
-  if (
-    live &&
-    plan.components.some(
-      (row) => row.status === 'proposed' && (!product || product === row.product)
-    )
-  ) {
-    const dispatch = await timed('dispatch-colab', () => client.dispatchColab(cut));
+  const proposed = plan.components.filter(
+    (row) => row.status === 'proposed' && (!product || product === row.product)
+  );
+  if (live && proposed.length) {
+    // An alpha cut proves the real flows only; any other version keeps the component specs too.
+    const componentSpecs = proposed.some((row) => !isAlphaVersion(row.version));
+    const dispatch = await timed('dispatch-colab', () =>
+      client.dispatchColab(cut, { componentSpecs })
+    );
     if (typeof dispatch !== 'number') {
       git(['fetch', '--quiet', '--no-tags', 'origin', 'main']);
       if (git(['rev-parse', '--verify', 'refs/remotes/origin/main']) !== dispatch.head)

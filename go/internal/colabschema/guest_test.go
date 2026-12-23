@@ -48,6 +48,24 @@ func TestAGuestAddsNoFile(t *testing.T) {
 	}
 }
 
+// A new block type lands in one of the two lists here, by someone's decision.
+func TestEveryBlockTypeSaysWhatAGuestMayDo(t *testing.T) {
+	onlyMoves := map[string]bool{"mockup": true, "question": true, "work-bundle": true}
+	for kind := range blockTypes {
+		if guestEdits[kind] == onlyMoves[kind] {
+			t.Errorf("%q: may a guest edit it (guestEdits), or only move it (this test)?", kind)
+		}
+	}
+	for kind := range guestEdits {
+		if _, ok := blockTypes[kind]; !ok && kind != "row" {
+			t.Errorf("%q is no block type", kind)
+		}
+	}
+	if !guestOnlyMoves(fieldsMap{"type": "new"}) {
+		t.Error("a guest edits a block that nobody decided on")
+	}
+}
+
 func TestAGuestGivesNoWorkToAnyone(t *testing.T) {
 	block := func(kind, text string, props map[string]any) map[string]any {
 		return map[string]any{"type": kind, "parent": "root", "pos": "m", "props": props, "text": map[string]any{"s": text}}

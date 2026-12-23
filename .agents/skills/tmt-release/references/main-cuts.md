@@ -216,8 +216,8 @@ The live coordinator shares 180 requests / 360 seconds, reserving the last three
 reads / 30 seconds for dispatch reconciliation (normal work stops at 177 calls /
 330 seconds). MEASURED in #4098: 67 seconds to the first draft, then 29/28/28/27
 seconds between drafts; total step wall 181 seconds. MODELED six-row provision:
-67 + 2×5.6 for browser dispatch and readback + 6×28 = 246.2 seconds, plus
-83.8 seconds margin and 30 seconds read-back reserve.
+67 + 3×5.6 for the earlier-run lookup, browser dispatch and readback + 6×28 = 251.8 seconds, plus
+78.2 seconds margin and 30 seconds read-back reserve.
 These are sizing inputs, not measured planner time or a demonstrated speedup.
 Structured stderr lines report command/phase durations and every row outcome; no
 wall-time saving is claimed until a real cut emits those timings. Create and
@@ -355,11 +355,14 @@ publication remains newer than every published release of its product), `migrati
 `.github/components.json`, also has no more entries than at the product's last published
 release, while an alpha publishes new entries and the gate's summary only reports them),
 `colab` (the newest release-dispatched Colab browser run for the draft SHA passed on attempt one
-or two) and
+or two, and every [job a cut runs](ci-selection.md#advisory-browser-selection) is there and
+succeeded, and no newer
+[full run of main](ci-selection.md#batch-runs-on-main) is red) and
 `upgrade` (three-host installation and real-archive acceptance, including CLI adapter
 state migration under #575; the first release of a product has nothing to upgrade from).
 A live cut with proposed products dispatches one shared Linux browser run on main
-before drafting. Both returned-ID readback and publication require the exact
+before drafting; a cut without component specs reuses a
+running or green (attempt one or two) full run of its commit instead. Both returned-ID readback and publication require the exact
 `Colab pinned release cut <draft SHA>` title, workflow path, dispatch event and main
 branch. The run's `head_sha` identifies the workflow revision. When it differs,
 the workflow verifies that the cut is its ancestor. Every release build and test
