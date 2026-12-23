@@ -90,7 +90,7 @@ func TestWorkspaceRevivalRequiresCurrentIdentityAndUsableDirectory(t *testing.T)
 	}{
 		{"exact", PreviewRecord{Identity: identity, Remembered: &remembered}, dir, "resume started"},
 		{"same name wrong UUID", PreviewRecord{Identity: core.Identity{ID: "replacement", Name: "Reviewed"}, Remembered: &remembered}, dir, "needs you (original identity is missing)"},
-		{"renamed", PreviewRecord{Identity: core.Identity{ID: "exact", Name: "Renamed"}, Remembered: &remembered}, dir, "needs you (identity name changed; resume it explicitly)"},
+		{"renamed", PreviewRecord{Identity: core.Identity{ID: "exact", Name: "Renamed"}, Remembered: &remembered}, dir, "resume started"},
 		{"no remembered conversation", PreviewRecord{Identity: identity}, dir, "needs you (no remembered conversation)"},
 		{"stale", PreviewRecord{Identity: identity, Remembered: &stale}, dir, "needs you (stale conversation; tmt resume --retry -- Reviewed)"},
 		{"missing cwd", PreviewRecord{Identity: identity, Remembered: &remembered}, filepath.Join(dir, "missing"), "needs you (directory " + core.CommandWord(filepath.Join(dir, "missing")) + " is missing; recreate it, then tmt resume -- Reviewed)"},
@@ -99,8 +99,8 @@ func TestWorkspaceRevivalRequiresCurrentIdentityAndUsableDirectory(t *testing.T)
 			snapshot.Panes[0].Cwd = tc.cwd
 			row := prepareRevival(snapshot, []PreviewRecord{tc.record}, "/fixture/tmt")[0]
 			var argv []string
-			if tc.name == "exact" {
-				argv = []string{"/fixture/tmt", "resume", "--", "Reviewed"}
+			if tc.message == "resume started" {
+				argv = []string{"/fixture/tmt", "resume", "--", string(tc.record.Identity.Name)}
 			}
 			if row.Message != tc.message || !slices.Equal(row.argv, argv) {
 				t.Fatalf("revival = %+v, want %q and %v", row, tc.message, argv)

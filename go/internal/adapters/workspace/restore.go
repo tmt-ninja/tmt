@@ -67,7 +67,7 @@ func (r PreparedLayout) Document() Document { return r.document }
 
 // ErrRestoreIdentities marks a failed read of the saved panes' current
 // identities, before any host work (native workspace_restore_command.rs::identities).
-var ErrRestoreIdentities = errors.New("Could not read current workspace identities.")
+var ErrRestoreIdentities = errors.New("Could not read current workspace identities")
 
 // ErrRestoreMembersUnknown refuses a full restore of members this data
 // directory has never held: it would only open empty shells.
@@ -412,6 +412,10 @@ func prepareRevival(snapshot Snapshot, records []PreviewRecord, executable strin
 		case saved.Command != nil:
 			name = saved.Command.Argv[1]
 		}
+		// The saved ID names the member; it may have been renamed since.
+		if saved.Command == nil && plan.Identity != nil {
+			name = string(plan.Identity.Name)
+		}
 		row := preparedRevival{
 			RestoreOmission: RestoreOmission{Recorded: saved.ID, Name: name, Status: "skipped", Message: "skipped (ordinary shell)"},
 			saved:           saved, floating: plan.Action == "floating",
@@ -424,8 +428,6 @@ func prepareRevival(snapshot Snapshot, records []PreviewRecord, executable strin
 			} else if saved.Identity != nil {
 				row.needsYou("floating pane is not restored; tmt resume -- " + core.CommandWord(name))
 			}
-		case saved.Command == nil && plan.Identity != nil && core.NormalizeName(string(plan.Identity.Name)) != core.NormalizeName(name):
-			row.needsYou("identity name changed; resume it explicitly")
 		case plan.Action == "resumable" || plan.Action == "relaunch_command":
 			row.prepareCommand(executable)
 		case plan.Action == "identity_missing":
@@ -618,8 +620,9 @@ func (r *restoreApplication) revivePane(ctx context.Context, root home.Root, row
 			row.Status, row.Message = "skipped", "skipped (identity already selected)"
 			return target, false
 		}
-		if unread != nil || names[id] != string(core.NormalizeName(row.saved.Identity.Name)) {
-			row.needsYou("identity changed or could not be checked")
+		if unread != nil || names[id] != string(core.NormalizeName(row.Name)) {
+			// resume starts by name, so the name must still be this member's.
+			row.needsYou("its name changed or could not be checked just now; run the restore again")
 			return target, false
 		}
 		attempted[id] = true

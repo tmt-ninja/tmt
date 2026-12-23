@@ -143,7 +143,13 @@ generation selector. `ls` and `save` also compare the members of all hosts that 
 snapshot a plain restore opens on their host. `unsaved` names each one it does not hold: `name`, `host`, `resumable`
 and `reason` (`not_in_snapshot`, `no_snapshot`, `snapshot_unreadable`, `host_not_saved`). It is absent when nobody is
 missing; `unsavedUnknown` says why the comparison failed. Invalid recognized documents fail rather than appearing
-usable. No list or preview captures, initializes or repairs storage.
+usable. No list or preview captures, initializes or repairs storage; like every
+command that opens the TMT store, `show` and `restore` first bring an older store to
+the running version, so a restore may be the first command after an upgrade. If the
+store cannot be opened, nothing is restored and the answer says why.
+
+A saved member is found by its identity ID. After a rename it is shown and started
+under its current name.
 
 `show [<name-or-generation>]` and `restore [<name-or-generation>]` acquire one
 bounded document and its digest once. An explicit generation must exist in the

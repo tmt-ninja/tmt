@@ -1250,3 +1250,29 @@ func TestBoundedReadRestoresWriterBusyTimeout(t *testing.T) {
 		}
 	}
 }
+
+// A restore may be the first command after an upgrade (#8844).
+func TestUpgradeLetsAReaderOfThisVersionReadAnOlderStore(t *testing.T) {
+	parallelStorageFixture(t)
+	read := func(root home.Root) error {
+		_, err := ReadWorkspacePreview(t.Context(), root, []core.IdentityID{"member"})
+		return err
+	}
+	root := previousSchemaRoot(t)
+	if err := read(root); err == nil {
+		t.Fatal("the older store was readable already, so this proves nothing")
+	}
+	if err := Upgrade(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	if err := read(root); err != nil {
+		t.Fatalf("after the upgrade: %v", err)
+	}
+	missing := testRoot(t)
+	if err := Upgrade(t.Context(), missing); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(missing.Database); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a missing store was created: %v", err)
+	}
+}

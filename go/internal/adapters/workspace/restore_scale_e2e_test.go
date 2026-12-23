@@ -418,6 +418,14 @@ func TestWorkspaceRestoreBringsAWholeTeamBackHoweverOftenItIsAsked(t *testing.T)
 	withScaleTeam(t, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
 		before := team.place()
 		team.crash()
+		// A member renamed after the last save comes back under its new name.
+		last := scaleMembers - 1
+		old, renamed := team.members[last], team.members[last]+"-renamed"
+		w.requireOK(w.run(restoreRun{outside: true}, "mv", old, renamed), "rename a saved member")
+		team.members[last] = renamed
+		before.Members[renamed] = before.Members[old]
+		delete(before.Members, old)
+		before.Squads = strings.ReplaceAll(before.Squads, old, renamed)
 		first := team.restore(0)
 		team.requirePlace("after the crash", before)
 		if got := first.statuses(); got["started"] != scaleMembers || got["relaunched"] != 1 {

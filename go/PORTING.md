@@ -733,10 +733,8 @@ sockets); the native-root switch is one lead-owned change in `internal/home`.
       for the exact running badge on the revived pane, on both runtimes, before the repeat.
       On tmux nothing reads storage after that write until the usage sampler's 5 s tick
       (native naming is off for tmux). No bound changed. The same trace found a parity
-      gap: like native workspace_restore_command.rs::identities, a failed read now
-      reports "Could not read current workspace identities." with no restore report.
-      Paired native/Go in TestWorkspaceRestoreReportsUnreadableIdentitiesLikeNative
-      (newer schema).
+      gap: a store that cannot be opened or read stops the restore before the host, with
+      the cause and no restore report (TestWorkspaceRestoreOfAnUnusableStoreOpensNothing).
     (5c) Landed (go-2, 12-02): `resume --new` on tmux (`resume_fresh.go`
     runResumeFresh) and inside a built-in member (runFreshPTYResume, same
     preparation) follow native run.rs fresh with resume.rs fresh_command:
