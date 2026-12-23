@@ -23,6 +23,8 @@ type Document struct {
 	Baseline             *Generation
 	Protected            bool
 	RequiresConfirmation bool
+	// Unreadable is the preferred generation, when this one stands in for it.
+	Unreadable *Generation
 }
 
 // Acquire reads the index and selected document under one directory descriptor.
@@ -62,16 +64,18 @@ func Acquire(root home.Root, socket, selector, expect string) (Document, error) 
 	}
 	var document Document
 	if catalogue != nil {
-		selected, found := catalogue.Preferred()
+		read := func(entry Generation) (Document, error) { return acquireGeneration(store, socket, catalogue, entry) }
 		if selector != "" {
-			selected, found = catalogue.Find(selector)
+			selected, found := catalogue.Find(selector)
 			if !found {
 				return Document{}, fs.ErrNotExist
 			}
-		} else if !found {
-			selected = catalogue.Entries[len(catalogue.Entries)-1]
+			document, err = read(selected)
+		} else {
+			var unreadable *Generation
+			document, unreadable, err = acquireDefault(*catalogue, read)
+			document.Unreadable = unreadable
 		}
-		document, err = acquireGeneration(store, socket, catalogue, selected)
 	} else if selector != "" {
 		return Document{}, fs.ErrNotExist
 	} else {
@@ -123,7 +127,7 @@ func setBaseline(document *Document, catalogue *Catalogue, confirmed bool) {
 		return
 	}
 	protected, found := catalogue.Find(*catalogue.Protected)
-	if found {
+	if found && (document.Unreadable == nil || document.Unreadable.ID != protected.ID) {
 		document.Baseline = &protected
 		document.RequiresConfirmation = !confirmed && (len(document.Snapshot.Panes) < int(protected.Panes) ||
 			document.Snapshot.agentCount() < int(protected.Agents))

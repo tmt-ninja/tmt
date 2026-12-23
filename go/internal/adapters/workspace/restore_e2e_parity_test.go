@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -72,12 +73,14 @@ type restoreWorld struct {
 	serverPID   int
 	incarnation string
 	pane        string
+	rex         string // a private Rex server commands may use
 }
 
 type restoreRun struct {
 	outside bool
 	locale  string
 	pane    string // caller pane; empty is fixture.pane
+	limit   time.Duration
 }
 
 // withRestoreWorld is withRestoreFixture: after the case, it records the
@@ -86,12 +89,29 @@ type restoreRun struct {
 // and the socket gone.
 func withRestoreWorld(t *testing.T, test func(t *testing.T, w *restoreWorld)) {
 	t.Helper()
+	withRestoreWorldIn(t, func(t *testing.T) string { return t.TempDir() }, test)
+}
+
+// shortWorld keeps the sockets of built-in members within the length macOS
+// allows, which the usual temporary directory does not.
+func shortWorld(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "tmtws-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+func withRestoreWorldIn(t *testing.T, directory func(*testing.T) string, test func(t *testing.T, w *restoreWorld)) {
+	t.Helper()
 	for _, rt := range restoreRuntimes(t) {
 		t.Run(rt.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
 			// tmux reports physical paths; macOS temp dirs sit behind /var.
-			root, err := filepath.EvalSymlinks(t.TempDir())
+			root, err := filepath.EvalSymlinks(directory(t))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -237,6 +257,9 @@ func (w *restoreWorld) env(opts restoreRun) []string {
 	if opts.locale != "" {
 		env = append(env, "LC_ALL="+opts.locale)
 	}
+	if w.rex != "" {
+		env = append(env, "REX_SERVER="+w.rex)
+	}
 	if !opts.outside {
 		pane := opts.pane
 		if pane == "" {
@@ -252,7 +275,7 @@ func (w *restoreWorld) env(opts restoreRun) []string {
 func (w *restoreWorld) run(opts restoreRun, args ...string) ports.Bounded {
 	w.t.Helper()
 	res, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.rt.executable, Args: args, Dir: w.workspace,
-		Env: w.env(opts), Timeout: 20 * time.Second, MaxOut: 4 << 20})
+		Env: w.env(opts), Timeout: cmp.Or(opts.limit, 20*time.Second), MaxOut: 4 << 20})
 	if err != nil {
 		w.t.Fatalf("%v: %v", args, err)
 	}

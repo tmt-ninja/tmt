@@ -321,6 +321,13 @@ func (h *WorkspaceRestoreHost) CreateSession(ctx context.Context, name, title, c
 				args[i] = strings.TrimSuffix(args[i], ";") + "\\;"
 			}
 		}
+		// A restart empties /tmp, and tmux makes its own directory only for the
+		// default socket, not for one named by path.
+		if directory := filepath.Dir(h.socket); filepath.Base(directory) == fmt.Sprintf("tmux-%d", os.Getuid()) {
+			if err := os.Mkdir(directory, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+				return RestoredTarget{}, err
+			}
+		}
 		body, err = h.client.run(ctx, h.socket, 1024*1024, nil, args...)
 	} else {
 		body, err = h.guarded(ctx, nil, nil, args...)
@@ -557,6 +564,13 @@ func (h *WorkspaceRestoreHost) StartRevival(ctx context.Context, target Restored
 		started.process.PID = int(pid)
 	}
 	return started, nil
+}
+
+// Holds says that a binding is for this pane of this server. A new server
+// hands out the pane IDs of the old one again, so the processes decide.
+func (h *WorkspaceRestoreHost) Holds(target RestoredTarget, binding core.Binding) bool {
+	return binding.Server.Host == "tmux" && binding.Server.PID == uint64(h.server.PID) &&
+		binding.PaneID == target.Pane && binding.PanePID == uint64(target.process.PID)
 }
 
 // StartEnded reports that a started pane's command has ended: its process is

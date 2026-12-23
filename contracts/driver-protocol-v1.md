@@ -155,8 +155,9 @@ The request is `{}`. The answer:
   `#{pane_id}`. A caller fills each placeholder as exactly one argument and runs
   the argv directly: `{session}` is a session name, `{command}` one command line
   for the new pane's shell. A driver without the field publishes no template, and
-  [`tmt host templates`](#launch-templates) reports `null` for it. Core never runs
-  a template; the caller that expands it does.
+  [`tmt host templates`](#launch-templates) reports `null` for it. The caller
+  that expands a template runs it; in Core only
+  [opening a snapshot in another host](workspace-v1.md#opening-a-snapshot-in-another-host) does.
 - **`stateDir`:** optional boolean. `true` asks core for a private
   [state directory](#state-directory). A driver whose host can store a marker on the
   pane leaves it out.

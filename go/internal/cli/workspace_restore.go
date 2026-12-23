@@ -12,7 +12,6 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
-	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -49,6 +48,10 @@ func (app application) prepareWorkspaceRestore(root home.Root, inv invocation, s
 			return workspace.PreparedLayout{}, failure
 		}
 	}
+	return prepareSavedLayout(document)
+}
+
+func prepareSavedLayout(document workspace.Document) (workspace.PreparedLayout, *output.Failure) {
 	prepared, err := workspace.PrepareLayout(document)
 	if err != nil {
 		return workspace.PreparedLayout{}, bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE",
@@ -73,6 +76,10 @@ func (app application) confirmSmallerWorkspace(inv invocation, document workspac
 		selector, panes, agents, baseline.ID, baseline.Panes, baseline.Agents, flavor.Binary, selector, document.Digest,
 		strings.ReplaceAll(socket, "'", "'\\''"), layoutFlag,
 	)
+	if host, named := inv.options["host"]; named {
+		retry = fmt.Sprintf("Selected %s has %d panes and %d agents; protected %s has %d panes and %d agents. Nothing was restored. To choose the smaller workspace explicitly, run %s workspace restore %s --expect %s --host %s.",
+			selector, panes, agents, baseline.ID, baseline.Panes, baseline.Agents, flavor.Binary, selector, document.Digest, host)
+	}
 	diagnostic, terminal := stderr.(*os.File)
 	if inv.json || app.stdin == nil || !terminal ||
 		clistyle.DetectInteraction(false, app.stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
@@ -102,6 +109,10 @@ type workspaceRestoreReport struct {
 	Report *string `json:"report"`
 	// printed is the document settle wrote, as it is printed.
 	printed *restoreDocument
+	// told is set when each started member was already printed as it started.
+	told bool
+	// named are the members that the end of a restore of everybody names.
+	named map[string]bool
 }
 
 // restoreDocument is native's restore document in its written order
@@ -188,6 +199,9 @@ func (r workspaceRestoreReport) Human(w io.Writer) error {
 		}
 	}
 	for _, pane := range r.Revival {
+		if r.named[pane.Name] || r.told && (pane.Status == "started" || pane.Status == "skipped") {
+			continue
+		}
 		fmt.Fprintf(&text, "  %q: %s\n", pane.Name, pane.Message)
 	}
 	for _, failure := range r.Failures {
@@ -205,6 +219,10 @@ func (app application) runWorkspaceRestore(ctx context.Context, root home.Root, 
 	if failure != nil {
 		return failure
 	}
+	return app.restorePrepared(ctx, root, inv, prepared)
+}
+
+func (app application) restorePrepared(ctx context.Context, root home.Root, inv invocation, prepared workspace.PreparedLayout) output.Report {
 	if app.tmux == nil {
 		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", "The selected host does not support layout restoration.", 1)
 	}
@@ -221,13 +239,9 @@ func (app application) runWorkspaceRestore(ctx context.Context, root home.Root, 
 		}
 	}
 	document := prepared.Document()
-	result, err := prepared.Restore(ctx, client, root, len(inv.operands) > 0, executable,
-		func(ctx context.Context, identity core.Identity, binding core.Binding) (bool, error) {
-			return app.observeWorkspaceRestoreBinding(ctx, root, identity, binding)
-		})
+	result, err := prepared.Restore(ctx, client, root, len(inv.operands) > 0, executable, app.memberRunning(root))
 	if errors.Is(err, workspace.ErrRestoreMembersUnknown) {
-		return bindingFailure("WORKSPACE_MEMBERS_UNKNOWN", "None of the saved members exist here, so nothing was restored. "+
-			"The snapshot may come from another computer or data directory. To open only its windows, add --layout-only.", 1)
+		return workspaceMembersUnknown()
 	}
 	if errors.Is(err, workspace.ErrRestoreIdentities) {
 		// Native reports this read before reaching the host, without a report.
@@ -242,7 +256,7 @@ func (app application) runWorkspaceRestore(ctx context.Context, root home.Root, 
 	}
 	report := workspaceRestoreReport{
 		Version: 1, Socket: document.Snapshot.Server.Socket, Digest: document.Digest, LayoutOnly: inv.has("layout-only"),
-		Status: "completed", LayoutRestoreResult: result,
+		Status: "completed", LayoutRestoreResult: result, told: prepared.Progress != nil,
 	}
 	if len(inv.operands) > 0 {
 		report.Name = &inv.operands[0]

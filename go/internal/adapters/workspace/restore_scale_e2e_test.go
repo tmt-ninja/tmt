@@ -23,6 +23,7 @@ import (
 const restoreScaleClaudeSource = `package main
 
 import (
+	"bufio"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -55,6 +56,14 @@ func main() {
 	hook.Stdin = strings.NewReader(string(body))
 	out, err := hook.CombinedOutput()
 	fmt.Printf("fake claude %s %s hook=%v %s\n", source, session, err, out)
+	// Like the real program, it ends when a stop types /exit.
+	go func() {
+		for lines := bufio.NewScanner(os.Stdin); lines.Scan(); {
+			if strings.HasSuffix(lines.Text(), "/exit") {
+				stop <- syscall.SIGTERM
+			}
+		}
+	}()
 	<-stop
 	if _, err := os.Stat(self + ".slow"); err == nil {
 		time.Sleep(1500 * time.Millisecond)
@@ -256,6 +265,44 @@ func (r restoredTeam) statuses() map[string]int {
 // closeSession closes one session and waits until every member in it has ended.
 // live is not enough for that: it loses a member with its pane, while the agent
 // may still run and its owner has still to write the end.
+// conversations is what the store would resume for each member.
+func (s *scaleTeam) conversations() map[string]string {
+	s.w.t.Helper()
+	db, err := sql.Open("sqlite", readOnlyOracleDSN(s.w.database()))
+	if err != nil {
+		s.w.t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(s.w.ctx, `SELECT i.name, p.provider_session_id || CASE WHEN p.stale_at_ms IS NULL THEN '' ELSE ' stale' END
+		FROM identity_session_preferences p JOIN identities i ON i.id = p.identity_id WHERE p.provider_session_id IS NOT NULL`)
+	if err != nil {
+		s.w.t.Fatal(err)
+	}
+	defer rows.Close()
+	result := make(map[string]string)
+	for rows.Next() {
+		var name, conversation string
+		if err := rows.Scan(&name, &conversation); err != nil {
+			s.w.t.Fatal(err)
+		}
+		result[name] = conversation
+	}
+	return result
+}
+
+func (s *scaleTeam) pendingResumes() (pending int) {
+	s.w.t.Helper()
+	db, err := sql.Open("sqlite", readOnlyOracleDSN(s.w.database()))
+	if err != nil {
+		s.w.t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.QueryRowContext(s.w.ctx, "SELECT count(*) FROM identity_session_preferences WHERE resume_pending_at_ms IS NOT NULL").Scan(&pending); err != nil {
+		s.w.t.Fatal(err)
+	}
+	return pending
+}
+
 func (s *scaleTeam) closeSession(name string) {
 	s.w.t.Helper()
 	db, err := sql.Open("sqlite", readOnlyOracleDSN(s.w.database()))
@@ -402,7 +449,13 @@ func (s *scaleTeam) squads() string {
 }
 
 func withScaleTeam(t *testing.T, test func(t *testing.T, w *restoreWorld, team *scaleTeam)) {
-	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+	t.Helper()
+	withScaleTeamIn(t, func(t *testing.T) string { return t.TempDir() }, test)
+}
+
+func withScaleTeamIn(t *testing.T, directory func(*testing.T) string, test func(t *testing.T, w *restoreWorld, team *scaleTeam)) {
+	t.Helper()
+	withRestoreWorldIn(t, directory, func(t *testing.T, w *restoreWorld) {
 		team := newScaleTeam(t, w)
 		team.settleSnapshot()
 		defer func() {
@@ -528,6 +581,71 @@ func TestWorkspaceRestoreReportsMembersThatDidNotStartAndStartsThemNextTime(t *t
 	})
 }
 
+// A person who closes a session while its members still start loses no
+// conversation, whichever saved workspace is opened next: a save names the
+// member, and its conversation comes from the member's own record.
+func TestWorkspaceRestoreKeepsTheConversationsOfASessionClosedWhileItStarts(t *testing.T) {
+	withScaleTeam(t, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
+		before, conversations := team.place(), team.conversations()
+		if len(conversations) != scaleMembers {
+			t.Fatalf("%d members have a conversation, want %d", len(conversations), scaleMembers)
+		}
+		team.crash()
+		// The agents take a moment before they report their conversation.
+		claude, started := filepath.Join(w.wrapperDir, "claude"), filepath.Join(w.root, "starting-")
+		program, err := os.ReadFile(claude)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.install(claude, "claude.quick", w.rt.executable)
+		slow := "#!/bin/sh\n: > '" + started + "'$$\nsleep 3\nexec '" + claude + ".quick' \"$@\"\n"
+		if err := os.WriteFile(claude, []byte(slow), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		type outcome struct {
+			res ports.Bounded
+			err error
+		}
+		restored := make(chan outcome, 1)
+		restore := ports.ProcessSpec{Path: w.rt.executable, Args: []string{"workspace", "restore", "--socket", w.socket, "--json"},
+			Dir: w.workspace, Env: w.env(restoreRun{outside: true}), Timeout: 60 * time.Second, MaxOut: 4 << 20}
+		go func() {
+			res, err := clitest.RunSpec(w.ctx, restore)
+			restored <- outcome{res, err}
+		}()
+		w.waitFor(30*time.Second, "every agent to be started", func() bool {
+			found, err := filepath.Glob(started + "*")
+			return err == nil && len(found) == scaleMembers
+		})
+		w.adoptServer()
+		// A resume stays pending until its agent reports the conversation.
+		if pending := team.pendingResumes(); pending != scaleMembers {
+			t.Fatalf("%d of %d resumes are pending, so this closes nothing early", pending, scaleMembers)
+		}
+		w.tmux("kill-session", "-t", "=core")
+		if got := <-restored; got.err != nil || got.res.ExitCode != 1 {
+			t.Fatalf("restore of a session that was closed meanwhile: %v, exit %d: %s%s", got.err, got.res.ExitCode, got.res.Stdout, got.res.Stderr)
+		}
+		if err := os.WriteFile(claude, program, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if got := team.conversations(); !maps.Equal(got, conversations) {
+			t.Fatalf("conversations after the early close = %v, want %v", got, conversations)
+		}
+		// The latest save was taken while the session was closing or gone.
+		saved := time.Now()
+		w.waitFor(10*time.Second, "a workspace to be saved after the close", func() bool {
+			team.event()
+			return w.publishedSince(saved)
+		})
+		team.restore(0, team.fullest())
+		team.requirePlace("after a session closed while it started", before)
+		if got := team.conversations(); !maps.Equal(got, conversations) {
+			t.Fatalf("conversations after the second restore = %v, want %v", got, conversations)
+		}
+	})
+}
+
 // A computer that starts tmux by itself has a session named 0 before anyone
 // asks for the old workspace.
 func TestWorkspaceRestoreBringsAWholeTeamBackBesideAFreshDefaultSession(t *testing.T) {
@@ -568,6 +686,10 @@ func (s *scaleTeam) event() {
 // holds the whole team: one event's capture is advisory and may be skipped.
 func (s *scaleTeam) settleSnapshot() {
 	s.w.t.Helper()
+	boards := 0 // Closing its session ends the board too.
+	if slices.Contains(strings.Fields(s.w.tmux("list-panes", "-a", "-F", "#{pane_id}")), s.board) {
+		boards = 1
+	}
 	for attempt := 0; ; attempt++ {
 		if _, err := os.Stat(s.w.snapshotPath()); err == nil {
 			agents, commands := 0, 0
@@ -579,7 +701,7 @@ func (s *scaleTeam) settleSnapshot() {
 					commands++
 				}
 			}
-			if agents == len(s.live()) && commands == 1 {
+			if agents == len(s.live()) && commands == boards {
 				return
 			}
 			s.w.t.Logf("snapshot after event %d holds %d agents and %d commands", attempt, agents, commands)

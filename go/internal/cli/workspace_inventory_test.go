@@ -38,10 +38,10 @@ func TestWorkspaceExplicitInventoryDoesNotCreateRoot(t *testing.T) {
 	if out.String() != "Workspace snapshots on "+socket+":\n" {
 		t.Fatalf("native empty inventory text: %q", out.String())
 	}
-	out = call(1, "workspace", "ls", "--socket", "relative.sock", "--json")
+	out = call(1, "workspace", "ls", "--socket", "", "--json")
 	var failure struct{ Error struct{ Code string } }
 	if err := json.Unmarshal(out.Bytes(), &failure); err != nil || failure.Error.Code != "USAGE_ERROR" {
-		t.Fatalf("relative socket refusal: %s, %v", out, err)
+		t.Fatalf("empty socket refusal: %s, %v", out, err)
 	}
 	for _, test := range []struct {
 		selector []string

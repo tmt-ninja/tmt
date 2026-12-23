@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -59,7 +58,11 @@ type RestoreOmission struct {
 	Name     string  `json:"name"`
 	Status   string  `json:"status"`
 	Message  string  `json:"message"`
+	retry    *string
 }
+
+// RetryCommand starts a member whose start failed. The message names it too.
+func (r RestoreOmission) RetryCommand() *string { return r.retry }
 
 func (r LayoutRestoreResult) Partial() bool { return len(r.Failures) != 0 || r.revivalFailed }
 
@@ -122,7 +125,8 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 		return LayoutRestoreResult{}, err
 	}
 	state := restoreApplication{
-		host: host, snapshot: snapshot, owned: make(map[string]tmux.RestoredTarget),
+		progress: r.Progress,
+		host:     host, snapshot: snapshot, owned: make(map[string]tmux.RestoredTarget),
 		windows: make(map[string]restoreWindow, len(r.windows)),
 		result: LayoutRestoreResult{Sessions: []RestoreSessionResult{}, Windows: []RestoreCoordinate{},
 			Panes: []RestoreCoordinate{}, Fallbacks: []RestoreFallback{}, Failures: []string{}},
@@ -180,7 +184,7 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 			expected = &r.document.Baseline.ID
 		}
 		if _, err := AcceptRestoredGeneration(root, snapshot.Server.Socket, r.document.Generation.ID, expected); err != nil {
-			state.result.Failures = append(state.result.Failures, "Restored, but tmt could not record this as the recovery choice: "+err.Error()+". Check tmt workspace ls before restoring again.")
+			state.result.Failures = append(state.result.Failures, "Restored, but tmt could not record this as the recovery choice: "+strings.TrimSuffix(err.Error(), ".")+". Check tmt workspace ls before restoring again.")
 		}
 	}
 	return state.result, nil
@@ -213,6 +217,7 @@ type restoreApplication struct {
 	owned    map[string]tmux.RestoredTarget
 	idle     map[string]bool
 	targets  map[string]tmux.RestoredTarget
+	progress func(name, message string)
 	result   LayoutRestoreResult
 }
 
@@ -489,16 +494,8 @@ func skipRunningMembers(ctx context.Context, rows []preparedRevival, records []P
 	}
 }
 
-// startedMember is one start whose result is still to be read.
-type startedMember struct {
-	row    int
-	id     core.IdentityID
-	target tmux.RestoredTarget
-	retry  string
-}
-
 func (r *restoreApplication) revive(ctx context.Context, root home.Root, rows []preparedRevival) {
-	r.orderAsShown(rows)
+	orderAsShown(r.snapshot, rows)
 	names, err := r.currentNames(ctx, root)
 	attempted := make(map[core.IdentityID]bool)
 	var started []startedMember
@@ -506,7 +503,8 @@ func (r *restoreApplication) revive(ctx context.Context, root home.Root, rows []
 		if !row.floating {
 			if target, ok := r.revivePane(ctx, root, &row, names, err, attempted); ok && row.saved.Command == nil {
 				started = append(started, startedMember{row: len(r.result.Revival), id: core.IdentityID(row.saved.Identity.ID),
-					target: target, retry: row.retry()})
+					here:  func(binding core.Binding) bool { return r.host.Holds(target, binding) },
+					ended: func() bool { return r.host.StartEnded(target) }, look: "its pane shows why", retry: row.retry})
 			}
 		}
 		r.result.Revival = append(r.result.Revival, row.RestoreOmission)
@@ -516,13 +514,13 @@ func (r *restoreApplication) revive(ctx context.Context, root home.Root, rows []
 
 // orderAsShown lists panes as the person sees them: by session, window and
 // position, not by tmux ID.
-func (r *restoreApplication) orderAsShown(rows []preparedRevival) {
+func orderAsShown(snapshot Snapshot, rows []preparedRevival) {
 	type place struct {
 		session, window int
 		pane            uint64
 	}
 	places := make(map[string]place)
-	for _, session := range r.snapshot.Sessions {
+	for _, session := range snapshot.Sessions {
 		number, _ := strconv.Atoi(strings.TrimPrefix(session.ID, "$"))
 		for index, link := range session.Windows {
 			if at, seen := places[link.Window]; !seen || number < at.session {
@@ -540,9 +538,6 @@ func (r *restoreApplication) orderAsShown(rows []preparedRevival) {
 const (
 	// identityReadWithin bounds reading the store while members write to it.
 	identityReadWithin = 3 * time.Second
-	// startConfirmWithin bounds waiting for every started member together.
-	startConfirmWithin = 30 * time.Second
-	startConfirmPoll   = 200 * time.Millisecond
 )
 
 // readSettled takes a store read again when it met a write: members write
@@ -582,8 +577,11 @@ func pause(ctx context.Context, wait time.Duration) bool {
 	}
 }
 
-func (r *preparedRevival) retry() string {
-	return "cd " + core.CommandWord(r.saved.Cwd) + " && tmt resume -- " + core.CommandWord(r.Name)
+func (r *preparedRevival) retry(flag string) string {
+	if flag != "" {
+		flag += " "
+	}
+	return "cd " + core.CommandWord(r.saved.Cwd) + " && tmt resume " + flag + "-- " + core.CommandWord(r.Name)
 }
 
 func (r *restoreApplication) revivePane(ctx context.Context, root home.Root, row *preparedRevival, names map[core.IdentityID]string,
@@ -600,7 +598,7 @@ func (r *restoreApplication) revivePane(ctx context.Context, root home.Root, row
 		// The session is open. Start the member where an earlier restore could
 		// not, if nobody has used that pane since.
 		if target, mapped = r.host.IdlePane(ctx, marker); !mapped {
-			row.needsYou("its session is open, but it is not running; " + row.retry())
+			row.needsYou("its session is open, but it is not running; " + row.retry(""))
 			return target, false
 		}
 	}
@@ -639,48 +637,17 @@ func (r *restoreApplication) revivePane(ctx context.Context, root home.Root, row
 	return started, true
 }
 
-// confirmStarts reads each started member's own record until it runs in its
-// pane, its command has ended, or the time is up. Asking for a start is not a
-// result: a missing provider otherwise reports success for a whole team.
+// confirmStarts settles every row whose start was asked for.
 func (r *restoreApplication) confirmStarts(ctx context.Context, root home.Root, started []startedMember) {
-	if len(started) == 0 {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, startConfirmWithin)
-	defer cancel()
-	ids := make([]core.IdentityID, 0, len(started))
-	for _, member := range started {
-		ids = append(ids, member.id)
-	}
-	for {
-		running := make(map[core.IdentityID]string)
-		// A read that met a write is taken again with the next round.
-		records, err := storage.ReadWorkspacePreview(ctx, root, ids)
-		for _, record := range records {
-			if binding := record.Binding; binding != nil && binding.Session.RuntimeState == "running" &&
-				binding.Server.Socket == r.snapshot.Server.Socket {
-				running[record.Identity.ID] = binding.PaneID
-			}
+	results := confirmStarts(ctx, root, started, func(row int, message string) {
+		if r.progress != nil {
+			r.progress(r.result.Revival[row].Name, message)
 		}
-		waiting := false
-		for _, member := range started {
-			row := &r.result.Revival[member.row]
-			switch {
-			case err == nil && running[member.id] == member.target.Pane:
-				row.Status, row.Message = "started", "resumed"
-			case r.host.StartEnded(member.target):
-				row.Status, row.Message = "failed", "failed (it did not start; its pane shows why; "+member.retry+")"
-			default:
-				row.Status, row.Message = "unconfirmed", "still starting (not confirmed yet; check tmt ls)"
-				waiting = true
-			}
-		}
-		if !waiting || !pause(ctx, startConfirmPoll) {
-			break
-		}
-	}
-	for _, member := range started {
-		if r.result.Revival[member.row].Status == "failed" {
+	})
+	for index, result := range results {
+		row := &r.result.Revival[index]
+		row.Status, row.Message, row.retry = result.Status, result.Message, result.Retry
+		if result.Status != "started" {
 			r.result.revivalFailed = true
 		}
 	}

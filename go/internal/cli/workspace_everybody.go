@@ -1,0 +1,760 @@
+package cli
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+// askedServerAge bounds the tmux servers a person is offered. An older one is
+// named with its command.
+const askedServerAge = 7 * 24 * time.Hour
+
+// restorePart is one snapshot of a restore: what one host saved.
+type restorePart struct {
+	source  workspace.Source
+	members []workspace.SourceMember
+	// elsewhere is the same snapshot for another host, where the pane of a
+	// member that a newer snapshot opens would only be an empty tab.
+	elsewhere workspace.Source
+	// fuller is a snapshot of the same store that holds more members.
+	fuller *savedChoice
+	// failure is why this part cannot open; it never stops the others.
+	failure *output.Failure
+}
+
+func (p restorePart) origin() string { return hostOrigin(p.source.Host, p.source.Socket) }
+
+func hostOrigin(host, socket string) string {
+	switch host {
+	case "pty":
+		return "built-in"
+	case "tmux":
+		return "tmux " + socket
+	}
+	return host
+}
+
+func (p restorePart) savedAt() uint64 { return p.source.Document.Snapshot.CapturedAtMs }
+
+// everybody is what a restore without options opens: for the built-in host and
+// for each tmux server the snapshot that its own restore would take.
+type everybody struct {
+	parts []restorePart
+	// later are saved tmux servers that this restore only names.
+	later []restorePart
+	// noAgents says that a snapshot was found but none holds a member.
+	noAgents bool
+}
+
+// findEverybody reads every store. Each member belongs to the newest snapshot
+// that holds it, so nobody is started twice.
+func (app application) findEverybody(root home.Root, asked bool) everybody {
+	var found everybody
+	var servers []restorePart
+	for _, socket := range workspace.RecordedSockets(root) {
+		part := restorePart{source: workspace.Source{Host: "tmux", Socket: socket}}
+		document, err := workspace.Acquire(root, socket, "", "")
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			part.failure = workspaceSnapshotFailure(err, "WORKSPACE_RESTORE_UNAVAILABLE", false)
+		}
+		part.source.Document = document
+		servers = append(servers, part)
+	}
+	newest := func(a, b restorePart) int { return cmp.Compare(b.savedAt(), a.savedAt()) }
+	slices.SortStableFunc(servers, newest)
+	main := 0
+	if own := app.ownTmuxSocket(); own != "" {
+		main = max(0, slices.IndexFunc(servers, func(part restorePart) bool { return part.source.Socket == own }))
+	}
+	now := wallClock{}.NowMs()
+	for i, part := range servers {
+		recent := now-int64(part.savedAt()) < askedServerAge.Milliseconds()
+		if i == main || asked && (recent || part.failure != nil) {
+			found.parts = append(found.parts, part)
+		} else if len(part.source.Members()) != 0 {
+			found.later = append(found.later, part)
+		}
+	}
+	builtin, err := workspace.AcquireBuiltinSource(root, "", "")
+	if err == nil {
+		found.parts = append(found.parts, restorePart{source: builtin})
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		found.parts = append(found.parts, restorePart{source: workspace.Source{Host: "pty"},
+			failure: workspaceSnapshotFailure(err, "WORKSPACE_RESTORE_UNAVAILABLE", false)})
+	}
+	slices.SortStableFunc(found.parts, newest)
+
+	choices, _ := savedChoices(root)
+	claimed := make(map[string]bool)
+	kept := found.parts[:0]
+	for _, part := range found.parts {
+		if part.failure != nil {
+			kept = append(kept, part)
+			continue
+		}
+		saved := len(part.source.Members())
+		part.elsewhere = part.source.Without(claimed, false)
+		part.source = part.source.Without(claimed, part.source.Host == "tmux")
+		if part.members = part.source.Members(); len(part.members) == 0 {
+			found.noAgents = found.noAgents || saved == 0
+			continue
+		}
+		for _, member := range part.members {
+			claimed[member.ID] = true
+		}
+		for _, choice := range choices {
+			if choice.fullest && choice.host == part.source.Host && choice.socket == part.source.Socket && choice.entry.Agents > saved {
+				part.fuller = &choice
+			}
+		}
+		kept = append(kept, part)
+	}
+	found.parts = kept
+	return found
+}
+
+// ownTmuxSocket is the server the caller's pane is in, or nothing.
+func (app application) ownTmuxSocket() string {
+	lookup := app.caller.lookup
+	if lookup == nil {
+		lookup = invoke.LookupEnv
+	}
+	claim, _ := lookup("TMUX")
+	socket, _, _, _ := parseTmuxClaim(claim)
+	return socket
+}
+
+// missingMember is a member that TMT knows and that does not run.
+type missingMember struct {
+	IdentityID core.IdentityID `json:"identityId"`
+	Name       string          `json:"name"`
+	// Host is where the member was saved or recorded, nil without a pane.
+	Host     *string `json:"host"`
+	Reason   string  `json:"reason"`
+	Message  string  `json:"message"`
+	NextStep *string `json:"nextStep"`
+}
+
+// memberOutcome is what a restore reported for one member.
+type memberOutcome struct {
+	status, message string
+	retry           *string
+}
+
+func memberOutcomes(report output.Report, into map[string]memberOutcome) {
+	switch report := report.(type) {
+	case workspaceRestoreReport:
+		for _, row := range report.Revival {
+			into[row.Name] = memberOutcome{row.Status, row.Message, row.RetryCommand()}
+		}
+	case workspaceOpenReport:
+		for _, row := range report.Panes {
+			into[row.Name] = memberOutcome{row.Status, row.Message, row.RetryCommand()}
+		}
+	case builtinRestoreReport:
+		for _, row := range report.Members {
+			into[row.Name] = memberOutcome{row.Status, row.Message, row.Retry}
+		}
+	}
+}
+
+// presentMembers observes every member as tmt ls does, and changes nothing.
+func (app application) presentMembers(ctx context.Context, root home.Root) (rows []bindingPresence, failure error) {
+	if _, err := os.Stat(root.Database); app.store == nil && errors.Is(err, fs.ErrNotExist) {
+		return nil, nil // Nobody was ever recorded here, and a restore creates no store.
+	}
+	cli := newBindingCLI(app.store, app.caller.lookup)
+	cli.root = root
+	report := withIdentityStoreError(ctx, root, cli.store, cli.openIdentityFailure, func(store ports.Store) output.Report {
+		cli.store = store
+		_, entries, err := cli.readListEntries(ctx, invocation{})
+		if err == nil {
+			rows, err = cli.listRows(ctx, invocation{}, nil, entries, listBoardSnapshot)
+		}
+		failure = err
+		return nil
+	})
+	if failed, ok := report.(*output.Failure); ok && failure == nil {
+		failure = failed
+	}
+	return rows, failure
+}
+
+func memberRuns(row bindingPresence) bool {
+	return row.presence == "active" && (row.binding.Session.RuntimeState != "ended" || row.program != nil)
+}
+
+// missingMembers compares the snapshots with the members that run now. The
+// others are members that no opened snapshot holds.
+func (e everybody) missingMembers(rows []bindingPresence, outcomes map[string]memberOutcome) (saved, others []missingMember) {
+	current := make(map[string]bindingPresence, len(rows))
+	for _, row := range rows {
+		current[string(row.identity.ID)] = row
+	}
+	held := make(map[string]bool)
+	for _, part := range e.parts {
+		for _, member := range part.members {
+			held[member.ID] = true
+			host := part.source.Host
+			row, exists := current[member.ID]
+			if !exists {
+				saved = append(saved, missingMember{IdentityID: core.IdentityID(member.ID), Name: member.Name, Host: &host,
+					Reason: "identity_missing", Message: "it was removed from " + flavor.Binary + " after it was saved"})
+				continue
+			}
+			if memberRuns(row) {
+				continue
+			}
+			missing := newMissingMember(row)
+			missing.Host = &host
+			if row.conflict == nil {
+				outcome, told := outcomes[missing.Name]
+				switch {
+				case told && outcome.status == "started":
+					missing.Reason, missing.Message = "unconfirmed", "it was started, but does not run now"
+				case told:
+					missing.Reason, missing.Message = outcome.status, outcome.message
+				case part.failure != nil:
+					missing.Reason, missing.Message = "not_opened", "its snapshot did not open"
+				}
+				if outcome.retry != nil {
+					missing.NextStep = outcome.retry
+				}
+				if member.Unverified {
+					missing.Message += "; it was saved from its record alone, as its pane could not prove it"
+				}
+			}
+			saved = append(saved, missing)
+		}
+	}
+	servers := make(map[string]bool)
+	for _, part := range e.later {
+		servers[part.source.Socket] = true
+	}
+	for _, row := range rows {
+		if held[string(row.identity.ID)] || memberRuns(row) {
+			continue
+		}
+		missing := newMissingMember(row)
+		switch binding := row.binding; {
+		case row.conflict != nil:
+		case binding == nil:
+			if row.identity.Lifetime != core.LifetimeSaved || row.resume == nil && row.driverSupport == "" {
+				continue // No agent of this identity ever ran.
+			}
+			missing.Reason, missing.Message = "no_pane", "it was in no pane when the workspace was saved"
+			if row.resume == nil {
+				missing.Reason, missing.Message = "no_session", "it was in no pane, and no conversation was recorded for it"
+			}
+		case binding.Session.RuntimeState == "ended" && row.presence == "active":
+			continue // Its agent ended in a pane that is still open.
+		case binding.Server.Host == "tmux" && servers[binding.Server.Socket]:
+			missing.Reason, missing.Message = "server_not_opened", "its tmux server was not opened"
+		case binding.Server.Host == "tmux" || binding.Server.Host == "pty":
+			missing.Reason, missing.Message = "not_in_snapshot", "it is not in the snapshot"
+		default:
+			missing.Reason, missing.Message = "host_not_saved", flavor.Binary+" does not save members of this host"
+		}
+		others = append(others, missing)
+	}
+	// A pane first, then the most recent members.
+	updated := func(member missingMember) string { return current[string(member.IdentityID)].identity.UpdatedAt }
+	slices.SortStableFunc(others, func(a, b missingMember) int {
+		if (a.Host == nil) != (b.Host == nil) {
+			if a.Host != nil {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(updated(b), updated(a))
+	})
+	return saved, others
+}
+
+// newMissingMember names the command that brings the member back by itself.
+func newMissingMember(row bindingPresence) missingMember {
+	missing := missingMember{IdentityID: row.identity.ID, Name: string(row.identity.Name), Reason: "not_running", Message: "it does not run"}
+	if row.binding != nil {
+		missing.Host = &row.binding.Server.Host
+	}
+	if row.conflict != nil {
+		missing.Reason = "conflict"
+		missing.Message = "its process still runs in its pane, but the pane's mark is gone or not its own, so it was not started a second time"
+		next := contestedNextStep(*row.identity, *row.binding)
+		missing.NextStep = &next
+		return missing
+	}
+	flag := ""
+	switch {
+	case row.resume == nil:
+		flag = "--new "
+	case row.resume.StaleAtMs != nil:
+		flag = "--retry "
+	}
+	next := flavor.Binary + " resume " + flag + "-- " + core.CommandWord(missing.Name)
+	missing.NextStep = &next
+	return missing
+}
+
+func (m missingMember) line() string {
+	where := "no pane"
+	if m.Host != nil {
+		where = hostOrigin(*m.Host, "")
+	}
+	line := fmt.Sprintf("  %s (%s): %s", clistyle.Escape(m.Name), strings.TrimSpace(where), clistyle.Escape(m.Message))
+	switch {
+	case m.NextStep == nil || strings.Contains(m.Message, *m.NextStep):
+	case m.Reason == "conflict":
+		line += ". " + clistyle.Escape(*m.NextStep)
+	default:
+		line += "; run " + clistyle.Escape(*m.NextStep)
+	}
+	return line + "\n"
+}
+
+// namedOthers bounds the names on one line; the JSON document holds them all.
+const namedOthers = 10
+
+// othersText names each member with a recorded pane, and the rest in one line.
+func othersText(others []missingMember) string {
+	var text strings.Builder
+	idle := make(map[string][]string)
+	for _, member := range others {
+		if member.Host != nil {
+			text.WriteString(member.line())
+		} else {
+			idle[member.Reason] = append(idle[member.Reason], clistyle.Escape(member.Name))
+		}
+	}
+	for _, kind := range []struct{ reason, text, next string }{
+		{"no_pane", "In no pane when the workspace was saved", "To bring one back, run " + flavor.Binary + " resume <name>"},
+		{"no_session", "In no pane, and without a recorded conversation", "To start one anew, run " + flavor.Binary + " resume --new <name>"},
+	} {
+		names, more := idle[kind.reason], ""
+		if len(names) == 0 {
+			continue
+		}
+		if len(names) > namedOthers {
+			more = fmt.Sprintf(" and %d more, all in %s ls", len(names)-namedOthers, flavor.Binary)
+		}
+		fmt.Fprintf(&text, "  %s: %s%s. %s\n", kind.text, strings.Join(names[:min(len(names), namedOthers)], ", "), more, kind.next)
+	}
+	return text.String()
+}
+
+func (e everybody) laterText() string {
+	var text strings.Builder
+	for _, part := range e.later {
+		fmt.Fprintf(&text, "  Not opened: %s, %s, saved %s; run %s\n", part.origin(), counted(len(part.source.Members()), "member", "members"),
+			savedAge(part.savedAt()), laterCommand(part))
+	}
+	return text.String()
+}
+
+func laterCommand(part restorePart) string {
+	return flavor.Binary + " workspace restore --socket " + core.CommandWord(part.source.Socket)
+}
+
+func savedAge(at uint64) string {
+	return clistyle.RelativeTime(time.Duration(max(0, wallClock{}.NowMs()-int64(at))) * time.Millisecond)
+}
+
+func (p restorePart) fullerText() string {
+	if p.fuller == nil {
+		return ""
+	}
+	return fmt.Sprintf("a fuller workspace has %s, saved %s", counted(p.fuller.entry.Agents, "member", "members"), savedAge(p.fuller.entry.CapturedAtMs))
+}
+
+func (p restorePart) unreadableText() string {
+	if p.source.Document.Unreadable == nil {
+		return ""
+	}
+	return "the workspace saved " + savedAge(p.source.Document.Unreadable.CapturedAtMs) + " cannot be read, so this is the next one"
+}
+
+// everybodyReport is the result of every part, and who is still missing.
+type everybodyReport struct {
+	parts   []restorePart
+	reports []output.Report
+	found   everybody
+	saved   []missingMember
+	others  []missingMember
+	// unchecked says why nobody could be compared with the snapshots.
+	unchecked string
+	// primary is the part whose document a script has always read.
+	primary int
+}
+
+func (r everybodyReport) HumanStream() output.Stream { return output.Stdout }
+
+func (r everybodyReport) ExitStatus() int {
+	status := 0
+	for _, report := range r.reports {
+		status = max(status, report.ExitStatus())
+	}
+	for _, member := range r.saved {
+		if member.Reason == "unconfirmed" || member.Reason == "failed" {
+			status = 1 // It ended after its own restore had seen it.
+		}
+	}
+	return min(status, 1)
+}
+
+func (r everybodyReport) Human(w io.Writer) error {
+	var text strings.Builder
+	for i, report := range r.reports {
+		if failure, failed := report.(*output.Failure); failed {
+			fmt.Fprintf(&text, "%s was not restored: %s\n", r.parts[i].origin(), clistyle.Escape(failure.Message))
+			if failure.Suggestion != "" {
+				fmt.Fprintf(&text, "  %s\n", clistyle.Escape(failure.Suggestion))
+			}
+			continue
+		}
+		if err := report.Human(&text); err != nil {
+			return err
+		}
+		for _, note := range []string{r.parts[i].unreadableText(), r.parts[i].fullerText()} {
+			if note != "" {
+				fmt.Fprintf(&text, "  %s: %s\n", r.parts[i].origin(), note)
+			}
+		}
+	}
+	text.WriteString(r.found.laterText())
+	total := 0
+	for _, part := range r.parts {
+		total += len(part.members)
+	}
+	switch {
+	case r.unchecked != "":
+		fmt.Fprintf(&text, "Could not check who runs now: %s. Run %s ls.\n", clistyle.Escape(strings.TrimRight(r.unchecked, ".")), flavor.Binary)
+	case len(r.saved) == 0:
+		fmt.Fprintf(&text, "Every saved member runs (%d).\n", total)
+	default:
+		fmt.Fprintf(&text, "Not running, %d of %d saved members:\n", len(r.saved), total)
+		for _, member := range r.saved {
+			text.WriteString(member.line())
+		}
+	}
+	if others := othersText(r.others); others != "" {
+		text.WriteString("Also not running:\n" + others)
+	}
+	_, err := io.WriteString(w, text.String())
+	return err
+}
+
+// notOpenedDocument is a saved tmux server that this restore only names.
+type notOpenedDocument struct {
+	Host     string `json:"host"`
+	Socket   string `json:"socket"`
+	Status   string `json:"status"`
+	Members  int    `json:"members"`
+	NextStep string `json:"nextStep"`
+}
+
+// JSON is the document of one host as it always was, with two more fields.
+func (r everybodyReport) JSON() any {
+	others := []any{}
+	for i, report := range r.reports {
+		if i == r.primary {
+			continue
+		}
+		if failure, failed := report.(*output.Failure); failed {
+			others = append(others, struct {
+				openSource
+				Status string `json:"status"`
+				Error  struct {
+					Code    string `json:"code"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}{openSource{r.parts[i].source.Host, r.parts[i].source.Socket}, "failed", struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			}{failure.Code, failure.Message}})
+			continue
+		}
+		others = append(others, report.JSON())
+	}
+	for _, part := range r.found.later {
+		others = append(others, notOpenedDocument{part.source.Host, part.source.Socket, "not_opened", len(part.source.Members()), laterCommand(part)})
+	}
+	missing := append(append([]missingMember{}, r.saved...), r.others...)
+	return joinedDocument{r.reports[r.primary].JSON(), others, missing, r.unchecked}
+}
+
+// joinedDocument appends members to a finished document, in its own order.
+type joinedDocument struct {
+	first     any
+	others    []any
+	missing   []missingMember
+	unchecked string
+}
+
+func (d joinedDocument) MarshalJSON() ([]byte, error) {
+	first, err := restoreJSON(d.first)
+	if err != nil {
+		return nil, err
+	}
+	more, err := restoreJSON(struct {
+		Others    []any           `json:"others"`
+		Missing   []missingMember `json:"missing"`
+		Unchecked string          `json:"missingUnknown,omitempty"`
+	}{d.others, d.missing, d.unchecked})
+	if err != nil {
+		return nil, err
+	}
+	return append(append(first[:len(first)-1], ','), more[1:]...), nil
+}
+
+// restoreEverybody opens each part in its own host, or all of them in target.
+// One part that is refused does not stop the others.
+func (app application) restoreEverybody(ctx context.Context, root home.Root, inv invocation, found everybody, target *templateHost, progress func(name, message string)) output.Report {
+	report := everybodyReport{parts: found.parts, found: found}
+	outcomes := make(map[string]memberOutcome)
+	own := app.ownTmuxSocket()
+	report.primary = slices.IndexFunc(found.parts, func(part restorePart) bool { return own != "" && part.source.Socket == own })
+	if report.primary < 0 {
+		report.primary = max(0, slices.IndexFunc(found.parts, func(part restorePart) bool { return part.source.Host == "pty" }))
+	}
+	for _, part := range found.parts {
+		result := app.restorePart(ctx, root, inv, part, target, progress)
+		memberOutcomes(result, outcomes)
+		report.reports = append(report.reports, result)
+	}
+	rows, err := app.presentMembers(ctx, root)
+	if err != nil {
+		report.unchecked = err.Error()
+	} else {
+		report.saved, report.others = found.missingMembers(rows, outcomes)
+	}
+	named := make(map[string]bool)
+	for _, member := range report.saved {
+		named[member.Name] = true
+	}
+	for i, result := range report.reports {
+		switch result := result.(type) {
+		case workspaceRestoreReport:
+			result.named = named
+			report.reports[i] = result
+		case workspaceOpenReport:
+			result.named = named
+			report.reports[i] = result
+		case builtinRestoreReport:
+			result.named = named
+			report.reports[i] = result
+		}
+	}
+	return report
+}
+
+func (app application) restorePart(ctx context.Context, root home.Root, inv invocation, part restorePart, target *templateHost, progress func(name, message string)) output.Report {
+	if part.failure != nil {
+		return part.failure
+	}
+	source, host := part.source, templateHost{name: part.source.Host, socket: part.source.Socket, root: root}
+	if target != nil {
+		if host = *target; host.name != source.Host {
+			source = part.elsewhere
+		}
+	}
+	source.Progress = progress
+	inv.operands = nil
+	inv.options = maps.Clone(inv.options)
+	if part.source.Document.RequiresConfirmation {
+		// Nobody saw the counts. The refusal names the exact command.
+		inv.json = true
+		if source.Host == "pty" {
+			inv.options["host"] = source.Host
+		}
+		selector := ""
+		if source.Name != nil {
+			selector = *source.Name
+		}
+		return app.confirmSmallerWorkspace(inv, source.Document, selector, source.Socket, io.Discard)
+	}
+	return app.openSource(ctx, root, inv, source, host)
+}
+
+// nothingToRestore names the members that TMT still knows, so that an empty
+// store does not read as if they were gone.
+func (app application) nothingToRestore(ctx context.Context, root home.Root, found everybody) *output.Failure {
+	failure := snapshotMissing("")
+	if found.noAgents {
+		failure = bindingFailure("WORKSPACE_NO_AGENT_GENERATION",
+			"No saved workspace records any agents. Nothing was restored. To restore only the layout, pick one from "+flavor.Binary+
+				" workspace ls and run "+flavor.Binary+" workspace restore g:<generation> --layout-only.", 1)
+	}
+	var known strings.Builder
+	known.WriteString(found.laterText())
+	if rows, err := app.presentMembers(ctx, root); err == nil {
+		_, others := found.missingMembers(rows, nil)
+		known.WriteString(othersText(others))
+	}
+	if known.Len() != 0 {
+		failure.Message += "\n" + strings.TrimSuffix(known.String(), "\n")
+	}
+	return failure
+}
+
+// describe shows what a restore of these parts will do, before the question.
+func (app application) describe(ctx context.Context, root home.Root, out io.Writer, found *everybody) {
+	fmt.Fprintln(out, "Saved members:")
+	for i := range found.parts {
+		part := &found.parts[i]
+		var plan workspace.Plan
+		if part.failure == nil {
+			var err error
+			plan, err = part.source.Plan(ctx, root, app.memberRunning(root))
+			if errors.Is(err, workspace.ErrRestoreMembersUnknown) {
+				part.failure = workspaceMembersUnknown()
+			} else if err != nil {
+				part.failure = bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error(), 1)
+			}
+		}
+		if part.failure != nil {
+			fmt.Fprintf(out, "  %s: cannot open: %s\n", part.origin(), clistyle.Escape(part.failure.Message))
+			continue
+		}
+		fmt.Fprintf(out, "  %s, saved %s: %s will start", part.origin(), savedAge(part.savedAt()), counted(plan.Resume, "member", "members"))
+		if plan.Running != 0 {
+			fmt.Fprintf(out, ", %d already running", plan.Running)
+		}
+		if plan.NeedYou != 0 {
+			fmt.Fprintf(out, ", %d cannot start", plan.NeedYou)
+		}
+		if plan.Others != 0 {
+			fmt.Fprintf(out, ", with %s", counted(plan.Others, "plain shell or TMT command", "plain shells and TMT commands"))
+		}
+		fmt.Fprintln(out)
+		notes := append([]string{part.unreadableText(), part.fullerText()}, plan.Waiting...)
+		for _, member := range part.members {
+			if member.Unverified {
+				notes = append(notes, member.Name+": saved from its record alone, as its pane could not prove it")
+			}
+		}
+		for _, note := range notes {
+			if note != "" {
+				fmt.Fprintf(out, "    %s\n", clistyle.Escape(note))
+			}
+		}
+	}
+	fmt.Fprint(out, found.laterText())
+	if rows, err := app.presentMembers(ctx, root); err == nil {
+		if _, others := found.missingMembers(rows, nil); len(others) != 0 {
+			fmt.Fprint(out, "Not in these snapshots:\n"+othersText(others))
+		}
+	}
+}
+
+// runGuidedRestore is a restore without options. A person sees who will start
+// and answers one question, where Enter brings everybody back to where they
+// were. Without a terminal that is what happens.
+func (app application) runGuidedRestore(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) output.Report {
+	ask, interactive := app.guideFor(inv, stderr)
+	chosen := inv.selector() != "" || inv.has("expect")
+	var found everybody
+	one := func(source workspace.Source) everybody {
+		return everybody{parts: []restorePart{{source: source, elsewhere: source, members: source.Members()}}}
+	}
+	switch {
+	case chosen && interactive:
+		source, failure := app.guidedSource(ask, root, inv, restoreDeclined())
+		if failure != nil {
+			return failure
+		}
+		found = one(source)
+	case chosen:
+		source, failure := app.restoreSource(root, inv)
+		if failure != nil {
+			return failure
+		}
+		inv.options["host"] = source.Host
+		return app.runWorkspaceOpen(ctx, root, inv, stderr)
+	default:
+		if found = app.findEverybody(root, interactive); len(found.parts) == 0 {
+			return app.nothingToRestore(ctx, root, found)
+		}
+	}
+	if !interactive {
+		return app.restoreEverybody(ctx, root, inv, found, nil, nil)
+	}
+	hosts, caller, _, failure := app.restoreHosts(ctx, root)
+	if failure != nil {
+		return failure
+	}
+	for {
+		app.describe(ctx, root, stderr, &found)
+		target, another, err := ask.place(found, hosts, caller, !chosen)
+		if err != nil {
+			return restoreDeclined()
+		}
+		if !another {
+			fmt.Fprintln(stderr)
+			// The person saw what each part holds, and chose.
+			for i := range found.parts {
+				found.parts[i].source.Document.RequiresConfirmation = false
+			}
+			return app.restoreEverybody(ctx, root, inv, found, target,
+				func(name, message string) { fmt.Fprintf(stderr, "  %s: %s\n", name, message) })
+		}
+		source, failure := app.guidedSource(ask, root, inv, restoreDeclined())
+		if failure != nil {
+			return failure
+		}
+		found, chosen = one(source), true
+		fmt.Fprintln(stderr)
+	}
+}
+
+// place asks the one question: where to open. No target means that everybody
+// goes back to where they were.
+func (g guide) place(found everybody, hosts []templateHost, caller string, pick bool) (target *templateHost, another bool, _ error) {
+	fmt.Fprintln(g.out, "\nOpen:")
+	fmt.Fprintln(g.out, "  1  everybody, each where they were")
+	for i, host := range hosts {
+		note := ""
+		if host.name == caller {
+			note = "  (you are here)"
+		}
+		if host.name != "pty" && slices.ContainsFunc(found.parts, func(part restorePart) bool { return part.source.Host != host.name }) {
+			note += "  (one tab for each member or pane of another host)"
+		}
+		fmt.Fprintf(g.out, "  %d  everybody in %s%s\n", i+2, hostLabel(host.name), note)
+	}
+	count := len(hosts) + 1
+	if pick {
+		count++
+		fmt.Fprintf(g.out, "  %d  another saved workspace\n", count)
+	}
+	picked, err := g.choose("Which one?", count, 0)
+	switch {
+	case err != nil:
+		return nil, false, err
+	case picked == 0:
+		return nil, false, nil
+	case picked <= len(hosts):
+		return &hosts[picked-1], false, nil
+	}
+	return nil, true, nil
+}

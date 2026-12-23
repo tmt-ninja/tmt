@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -63,6 +64,43 @@ func (c Catalogue) Preferred() (Generation, bool) {
 		return entry, true
 	}
 	return Generation{}, false
+}
+
+// defaults are the generations a choice without a selector may use, in order:
+// the preferred one, then every other one with agents, newest first. A bad file
+// must not hide the good ones that were kept beside it.
+func (c Catalogue) defaults() []Generation {
+	first, found := c.Preferred()
+	if !found {
+		return c.Entries[len(c.Entries)-1:]
+	}
+	result := []Generation{first}
+	for _, entry := range slices.Backward(c.Entries) {
+		if entry.Agents != 0 && entry.ID != first.ID {
+			result = append(result, entry)
+		}
+	}
+	return result
+}
+
+// acquireDefault reads the first readable default, and names the preferred one
+// when that is another. With none it answers why the preferred one failed.
+func acquireDefault[D any](c Catalogue, read func(Generation) (D, error)) (document D, unreadable *Generation, _ error) {
+	entries := c.defaults()
+	var first error
+	for i, entry := range entries {
+		found, err := read(entry)
+		if err == nil {
+			if i != 0 {
+				unreadable = &entries[0]
+			}
+			return found, unreadable, nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return document, nil, first
 }
 
 // ReadCatalogue acquires the committed index for an exact socket. Only an
