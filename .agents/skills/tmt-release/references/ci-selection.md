@@ -206,6 +206,13 @@ the disabled Go adapter tests. Component scope requires shard 1 when
 `scopedChecks.e2eFiles` names files and none for
 an explicit empty list (the harness would read it as every file). Without
 native selection, no shards are required.
+The `developer-tooling` rule names member tools outside every product build. A diff whose
+only selected paths are its own gets native scope `tooling`: the Linux runtime builds, the
+retained tooling and shell/release tests, and the Go architecture guard in the latter job,
+which walks `scripts`, `typescript/scripts` and `.github`. No Go suite, E2E, process, packed
+or Colab browser job runs. Beside a full-scope or unmapped path the scope stays full. A path
+joins the rule only while `ci-scope.test.ts` finds no reader of it outside those jobs.
+
 A component scope applies only when every native path it changes matches a map rule; an
 unmapped path keeps full scope. Its required `scopedChecks.unitTests` keeps the Linux
 runtime builds and Unit tests when true; a missing or non-boolean value rejects the map.
@@ -431,7 +438,9 @@ Stop and report if the served step exceeds 90 seconds or the job 15 minutes
 Real-binary acceptance runs on release cuts, weekly/manual runs and selected PRs.
 A PR selects it through the build closure of the Go programs the executables job builds and the
 acceptance roots in `ci-scope.mjs`. The closure comes from an offline `go list`; one that does not
-resolve every package of this repository keeps acceptance selected. Go module files, the workspace manifest and unknown paths
+resolve every package of this repository keeps acceptance selected. Extension contract Markdown
+under `contracts/` and the Design leaf's two READMEs do not select it: no executable embeds them
+and no acceptance spec reads them; skill Markdown is embedded and does. Go module files, the workspace manifest and unknown paths
 select every Colab browser job. Inside `.github/`, `contracts/`, `scripts/`, `typescript/scripts/` and
 `typescript/test/`, only `colabSharedInputs` paths do that (#8028): the workflow, the local
 actions and workflows it uses, the scripts they run with their relative imports, and files Colab

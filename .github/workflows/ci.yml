@@ -972,6 +972,17 @@ jobs:
           overwrite: true
           retention-days: 3
           if-no-files-found: warn
+      # A tooling-only change runs no Go suite, but the architecture guard walks scripts,
+      # typescript/scripts and .github for build lines and rehearsal markers.
+      - name: Set up Go for the architecture guard
+        if: needs.changes.outputs.native_scope == 'tooling'
+        uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      - name: Run the Go architecture guard for a tooling-only change
+        if: needs.changes.outputs.native_scope == 'tooling'
+        working-directory: go
+        run: env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 ./internal/archtest
 
   # The shipped Go CLI's own suites (#6938).
   go-checks:
@@ -1236,6 +1247,7 @@ jobs:
             full:true) checks=success; tests=success ;;
             ops:true) checks=skipped; tests=success ;;
             ops:false) checks=skipped; tests=skipped ;;
+            tooling:false) checks=skipped; tests=skipped ;;
             *) echo "::error::Unexpected Go selection $SCOPE:$GO_SELECTED"; exit 1 ;;
           esac
           test "$GO_CHECKS" = "$checks" && test "$GO_TESTS" = "$tests" && test "$GO_RACE" = "$tests" || {

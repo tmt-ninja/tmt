@@ -65,7 +65,7 @@ export interface ComponentMap {
   readonly rules: readonly {
     readonly id: string;
     readonly why: string;
-    readonly consumers: readonly 'native'[];
+    readonly consumers: readonly ('native' | 'tooling')[];
     readonly globs: readonly string[];
     readonly patterns: readonly RegExp[];
   }[];
@@ -77,6 +77,8 @@ export interface CiSelectionRow extends CiAreas {
   readonly owner: string;
   readonly rule: string;
   readonly why: string;
+  /** Set on a path whose rule selects the tooling tests alone. */
+  readonly tooling?: boolean;
 }
 
 export interface CiSelection {
@@ -236,9 +238,15 @@ export function nativeGatePasses(
   scope: string,
   results: NativeJobResults,
   macos: string,
-  map?: ComponentMap
+  map?: ComponentMap,
+  dockerE2e?: string
 ): boolean;
-export function e2eGatePasses(scope: string, results: E2eShardResults, map?: ComponentMap): boolean;
+export function e2eGatePasses(
+  scope: string,
+  results: E2eShardResults,
+  map?: ComponentMap,
+  dockerE2e?: string
+): boolean;
 export function processGatePasses(
   scope: string,
   results: readonly string[],

@@ -357,6 +357,31 @@
       ]
     },
     {
+      "id": "developer-tooling",
+      "consumers": ["tooling"],
+      "why": "Developer and member tools outside every product build: only Code quality, the retained tooling and shell/release tests and the Go architecture guard (it walks scripts, typescript/scripts and .github) read them (guarded by ci-scope.test.ts).",
+      "paths": [
+        "scripts/browser-slot.py",
+        "scripts/browser-slot.sh",
+        "scripts/dev-cleanup.py",
+        "scripts/host-health.sh",
+        "scripts/hooks/codex-wait-guard.mjs",
+        "scripts/hosted-test.sh",
+        ".github/workflows/hosted-test.yml",
+        "typescript/scripts/hosted-test.mjs",
+        "typescript/scripts/hosted-test.d.mts",
+        "typescript/scripts/ci-failure-watch.mjs",
+        "typescript/scripts/ci-failure-watch.d.mts",
+        "typescript/test/tooling/browser-slot.test.ts",
+        "typescript/test/tooling/dev-cleanup.test.ts",
+        "typescript/test/tooling/host-health.test.ts",
+        "typescript/test/tooling/codex-wait-guard.test.ts",
+        "typescript/test/tooling/hosted-test.test.ts",
+        "typescript/test/tooling/ci-failure-watch.test.ts",
+        "typescript/test/tooling/host-tmux-guard.test.ts"
+      ]
+    },
+    {
       "id": "native-tests",
       "consumers": ["native"],
       "why": "Test suites and E2E scenarios retain native coverage.",

@@ -224,6 +224,14 @@ describe('hosted test dispatch', () => {
 describe('hosted test selection', () => {
   const select = (paths: string[]) => selectTests(paths, () => packages);
 
+  it('runs the tooling tests for a tooling-only path without any Go package', () => {
+    expect(select(['scripts/browser-slot.sh'])).toMatchObject({ go: [], ts: ['all'] });
+    expect(select(['typescript/test/tooling/host-health.test.ts'])).toMatchObject({
+      go: [],
+      ts: ['test/tooling/host-health.test.ts'],
+    });
+  });
+
   it('follows importers and always runs the architecture guard', () => {
     expect(affectedPackages(['go/internal/a/testdata/x.json'], packages)).toEqual([
       './internal/a',

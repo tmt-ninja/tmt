@@ -100,17 +100,19 @@ const UNCOVERED = [
   [/^extensions\/[^/]+\/.*\.(?:ts|tsx|css)$/, 'extension browser and package tests'],
 ];
 
-/** The CI selector decides which changed paths are native; this maps them onto the two jobs. */
+/** The CI selector decides which changed paths have tests; this maps them onto the two jobs. */
 export function selectTests(paths, readPackages, exists = () => true) {
-  const native = explainCiSelection(paths)
-    .filter((row) => row.native)
-    .map((row) => row.path);
+  const rows = explainCiSelection(paths).filter((row) => row.native || row.tooling);
+  const selected = rows.map((row) => row.path);
   const uncovered = UNCOVERED.filter(([pattern]) => paths.some((path) => pattern.test(path))).map(
     ([, label]) => label
   );
-  const goPaths = native.filter((path) => path.startsWith('go/'));
-  const other = native.filter((path) => !path.startsWith('go/') && !TOOLING_ONLY.test(path));
-  const tsPaths = native.filter((path) => !path.startsWith('go/'));
+  const goPaths = selected.filter((path) => path.startsWith('go/'));
+  // A tooling-only path never needs a Go run, wherever it lives.
+  const other = rows
+    .filter((row) => row.native && !row.path.startsWith('go/') && !TOOLING_ONLY.test(row.path))
+    .map((row) => row.path);
+  const tsPaths = selected.filter((path) => !path.startsWith('go/'));
   let go = [];
   if (other.length > 0) go = ['./...'];
   else if (goPaths.length > 0) go = affectedPackages(goPaths, readPackages());

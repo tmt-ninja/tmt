@@ -27,6 +27,10 @@ import {
 const COMPONENT_MAP = new URL('../../.github/components.json', import.meta.url);
 const REPOSITORY = fileURLToPath(new URL('../../', import.meta.url));
 
+const TOOLING_SCOPE = 'tooling';
+/** What a component-map rule may select. */
+const CONSUMERS = ['native', TOOLING_SCOPE];
+
 /**
  * `**` matches any path (newlines included: git paths may contain them), `*` and `?`
  * stay inside one directory; everything else is literal.
@@ -427,7 +431,7 @@ export function parseComponentMap(text, { historical = false } = {}) {
     ids.add(rule.id);
     if (
       !Array.isArray(rule.consumers) ||
-      rule.consumers.some((consumer) => consumer !== 'native')
+      rule.consumers.some((consumer) => !CONSUMERS.includes(consumer))
     ) {
       throw new Error(`Rule ${rule.id} names an unknown consumer.`);
     }
@@ -542,6 +546,7 @@ export function explainCiSelection(paths, map = componentMap()) {
       rule: rule?.id ?? 'unmapped',
       why: rule?.why ?? 'Unmapped input retains full native verification.',
       native: rule ? rule.consumers.includes('native') : true,
+      ...(rule?.consumers.includes(TOOLING_SCOPE) && { tooling: true }),
     };
   });
 }
@@ -923,6 +928,12 @@ const COLAB_ACCEPTANCE_ROOTS = [
 // The component map rule for Colab documents that no served page or executable reads.
 const COLAB_DOCS_RULE = 'colab-qa-docs';
 const COLAB_ACCEPTANCE_EXCLUDES = ['extensions/tmt-remote/typescript/browser-addon'];
+// Prose inside those roots that no executable embeds and no served page or acceptance spec reads:
+// extension contracts and two Design leaf documents. Skills stay selected: the binary embeds them.
+const COLAB_ACCEPTANCE_PROSE = [
+  /^extensions\/tmt-(?:colab|digest|remote)\/contracts\/[^/]+\.md$/,
+  /^design\/browser-ui\/(?:docs\/tui\/)?README\.md$/,
+];
 
 // Shared CI and tooling trees (#8028). Here a path selects the whole suite only when a Colab job
 // reads it (colabSharedInputs); the rest of these trees is CI, release and native tooling that
@@ -1256,6 +1267,7 @@ export function selectColabAcceptance(paths, map = componentMap(), tmtSources = 
       selectsColabFull(path, map) ||
       (COLAB_ACCEPTANCE_ROOTS.some((root) => within(root, path)) &&
         !COLAB_ACCEPTANCE_EXCLUDES.some((root) => within(root, path)) &&
+        !COLAB_ACCEPTANCE_PROSE.some((pattern) => pattern.test(path)) &&
         explainCiSelection([path], map)[0].rule !== COLAB_DOCS_RULE) ||
       (within('go', path) && inGoTmt(path))
   );
@@ -1676,18 +1688,24 @@ export function selectDockerE2e(
 
 /**
  * How much of the native work a change needs. `none`: nothing native is selected.
+ * `tooling`: only paths a `tooling` rule names, which run the tooling unit tests with their
+ * Linux runtime builds and no Go suite, E2E, process or packed job.
  * A component name (only `ops` declares `scopedChecks`): every path that selects
  * native work is owned by that component, which cannot affect the others, so it
  * runs its own checks. `full`: anything else, and an empty diff, fails closed.
  */
 export function selectNativeScope(paths, map = componentMap()) {
   if (paths.length === 0) return 'full';
-  const native = explainCiSelection(paths, map).filter((row) => row.native);
-  if (native.length === 0) return 'none';
+  const rows = explainCiSelection(paths, map);
+  const tooling = rows.some((row) => row.tooling);
+  const native = rows.filter((row) => row.native);
+  if (native.length === 0) return tooling ? TOOLING_SCOPE : 'none';
   const owner = native[0].owner;
   const component = map.components.find(({ name }) => name === owner);
   // A path no rule maps keeps full native verification, even inside a scoped component.
+  // A component scope that skips the tooling tests cannot carry a tooling path with it.
   return component?.scopedChecks &&
+    (!tooling || component.scopedChecks.unitTests) &&
     native.every((row) => row.owner === owner && row.rule !== 'unmapped')
     ? owner
     : 'full';
@@ -1695,6 +1713,7 @@ export function selectNativeScope(paths, map = componentMap()) {
 
 /** The tests a scoped component runs, for the workflow to pass on as word lists. */
 export function scopedChecks(scope, map = componentMap()) {
+  if (scope === TOOLING_SCOPE) return { nativeTests: [], e2eFiles: [], unitTests: true };
   const checks = map.components.find(({ name }) => name === scope)?.scopedChecks;
   return {
     nativeTests: checks?.nativeTests ?? [],
@@ -1728,7 +1747,7 @@ export function renderSelectionEvidence({
       .slice(0, EVIDENCE_ROWS)
       .map(
         (row) =>
-          `| \`${row.path}\` | ${row.owner} | ${row.rule} | ${row.native ? 'native' : 'nothing'} |`
+          `| \`${row.path}\` | ${row.owner} | ${row.rule} | ${row.native ? 'native' : row.tooling ? 'tooling tests' : 'nothing'} |`
       ),
   ];
   if (rows.length > EVIDENCE_ROWS) {
@@ -1747,6 +1766,14 @@ export function ciGatePasses(selected, results) {
   if (!['true', 'false'].includes(selected) || results.length === 0) return false;
   const expected = selected === 'true' ? 'success' : 'skipped';
   return results.every((result) => result === expected);
+}
+
+/** A scope that runs its own `scopedChecks` instead of everything or nothing. */
+function isScoped(scope, map) {
+  return (
+    scope === TOOLING_SCOPE ||
+    map.components.some((component) => component.name === scope && component.scopedChecks)
+  );
 }
 
 const NATIVE_JOBS = [
@@ -2121,9 +2148,7 @@ function expectedNativeResults(scope, map, macos = 'true') {
     };
   }
   if (scope === 'none') return Object.fromEntries(NATIVE_JOBS.map((job) => [job, 'skipped']));
-  if (!map.components.some((component) => component.name === scope && component.scopedChecks)) {
-    return undefined;
-  }
+  if (!isScoped(scope, map)) return undefined;
   const checks = scopedChecks(scope, map);
   const unitTests = checks.unitTests ? 'success' : 'skipped';
   return {
@@ -2169,7 +2194,7 @@ export function processGatePasses(scope, results, map = componentMap()) {
   let expected;
   if (scope === 'full') expected = ['success', 'success', 'success', 'success'];
   else if (scope === 'none') expected = ['skipped', 'skipped', 'skipped', 'skipped'];
-  else if (map.components.some((component) => component.name === scope && component.scopedChecks)) {
+  else if (isScoped(scope, map)) {
     const selected = scopedChecks(scope, map).nativeTests.length > 0 ? 'success' : 'skipped';
     expected = [selected, selected, 'skipped', 'skipped'];
   } else return false;
