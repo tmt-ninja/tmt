@@ -88,7 +88,7 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 		handoff := func(old core.Binding) *output.Failure {
 			return app.requestHandoff(ctx, root, store, choice.Identity, old, nil)
 		}
-		if moving, failure = app.moveBinding(ctx, root, bindings, store, target, *remembered, &effect, handoff); failure != nil {
+		if moving, failure = app.moveBinding(ctx, bindings, store, target, *remembered, &effect, handoff); failure != nil {
 			return fail(failure)
 		}
 	}
