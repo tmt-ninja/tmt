@@ -25,6 +25,7 @@ export async function settingsPage(
     if (!found) throw new Error(`Settings page lacks #${id}.`);
     return found as T;
   }
+  const root = element('management');
   const opening = element<HTMLButtonElement>('opening');
   const mode = element<HTMLButtonElement>('limit-mode');
   const custom = element<HTMLInputElement>('limit-custom');
@@ -274,7 +275,11 @@ export async function settingsPage(
   function render(): void {
     if (signal?.aborted) return;
     if (people && page.access === 'lost' && people.access !== 'lost') people.invalidateAccess(true);
-    else if (people && page.access !== 'live' && ['checking', 'live'].includes(people.access))
+    else if (
+      people &&
+      page.access === 'unconfirmed' &&
+      ['checking', 'live'].includes(people.access)
+    )
       people.invalidateAccess();
     peopleView?.render();
     registryState(
@@ -295,6 +300,7 @@ export async function settingsPage(
       if (!page.writable || !target || targetSignature(target) !== confirmation.signature)
         cancelConfirmation();
     }
+    root.dataset.access = page.access;
     const capacity = capacityCopy(page.accessRefusal);
     const access =
       capacity ??
@@ -927,6 +933,7 @@ export async function settingsPage(
       ['REMOTE_DEVICE_REVOKED', 'REMOTE_GRANT_EXPIRED'].includes(error.code);
     if (report) registryState(verifiedEnded ? 'Access ended' : 'Unconfirmed');
     refresh.disabled = true;
+    root.dataset.access = 'unconfirmed';
     element('access-notice').dataset.tone = 'blocked';
     element('controls-reason').textContent =
       capacity ?? 'Current access is unavailable. Use the local CLI.';
