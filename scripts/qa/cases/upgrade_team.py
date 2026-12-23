@@ -31,7 +31,7 @@ def talk(w, name, text):
     w.check(code == 0, f'a message to {name} is accepted', f'exit {code}: {out}')
 
 
-def team(busy):
+def team(busy, seconds=60):
     def case(w):
         if not w.old:
             raise NotTested('needs --old: a folder with an older release')
@@ -60,7 +60,7 @@ def team(busy):
         for name in TEAM:
             talk(w, name, f'after {name}')
         for name in TEAM:
-            w.check(once(w, f'after {name}', 60), f'{name} gets the message sent after the upgrade, once', f'{w.deliveries(f"after {name}")}\n{w.tmt("inbox", "--identity", name)[1]}')
+            w.check(once(w, f'after {name}', max(1, at + seconds - time.time())), f'{name} gets the message sent after the upgrade, once and within {seconds} s', f'{w.deliveries(f"after {name}")}\n{w.tmt("inbox", "--identity", name)[1]}')
         for name in busy:
             w.check(once(w, f'waiting {name}', 60), f'{name} gets the message that waited over the upgrade, once', f'{w.deliveries(f"waiting {name}")}\n{w.tmt("inbox", "--identity", name)[1]}')
         now = {name: w.agent(name) for name in TEAM}
@@ -76,4 +76,4 @@ def team(busy):
 
 
 if __name__ == '__main__':
-    main({'idle': team(()), 'busy': team(('claude-tmux', 'codex-pty'))}, __doc__)
+    main({'idle': team(()), 'busy': team(('claude-tmux', 'codex-pty')), 'prompt': team((), 15)}, __doc__)
