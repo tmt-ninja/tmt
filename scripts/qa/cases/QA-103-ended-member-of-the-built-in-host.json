@@ -29,9 +29,8 @@
       "6b4e544c32"
     ],
     "passes_on": [
-      "#8854 for attach, resume and suspended-group",
-      "#8859 for the board",
-      "no build yet for suspended and suspended-itself"
+      "#8854 (db1b3cb18d) for attach, resume and suspended",
+      "#8859 for the board"
     ],
     "by": "qa-claude; the three ways to suspend are from qa-claude-2"
   },

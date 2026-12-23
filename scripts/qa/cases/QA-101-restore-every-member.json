@@ -32,7 +32,7 @@
       "6b4e544c32"
     ],
     "passes_on": [],
-    "by": "core-rex, 3 runs of each situation on #8844; no build passes yet: #8879 brings back every tmux member in `ending`, and built-in members are lost without #8866"
+    "by": "core-rex, 3 runs of each situation on #8844; main 3241ed7d47 with #8857, #8860, #8866 and #8879 passes `ending` 20 of 20; the other situations wait"
   },
   "needs": {
     "platform": [

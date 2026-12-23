@@ -31,7 +31,7 @@
       "6b4e544c32"
     ],
     "passes_on": [
-      "#8861"
+      "#8861, before its merge"
     ],
     "by": "qa-claude, 3 runs on a build of the fix"
   },
