@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { chatAction } from '../test/page-actions.js';
 
 // One agent lock is one region with one name (#8818), read in every animation frame.
 const fixture = '/test/ask-page-browser.tsx';
@@ -255,3 +256,103 @@ for (const [width, theme] of [
     // Only the batch itself moves blocks; no mark ever counts as moved.
     expect(shifts.filter((row) => row.layer || row.phase !== 'batch')).toEqual([]);
   });
+
+for (const [width, theme] of [
+  [1440, 'dark'],
+  [390, 'light'],
+] as const)
+  test(`a block changed before its lock leaves its own mark for the region's at ${width} in ${theme}`, async ({
+    page,
+  }, info) => {
+    await open(page, width, theme);
+    const own = page.locator(`[data-block-id="${id(2)}"][data-recent-update]`);
+    // The marks of the page's first blocks have gone, so the one below is this change's.
+    await expect(page.locator('[data-recent-update]')).toHaveCount(0, { timeout: 15_000 });
+    const { read } = await watch(page);
+    const changed = workPage();
+    changed[id(2)]!.text = text('Changed without a lock.');
+    await run(page, 'setBlocks', changed);
+    await expect(own).toBeVisible();
+    await page.screenshot({ path: info.outputPath('1-own-mark.png') });
+    await run(page, 'setEditLocks', [lock([id(2), id(3)])]);
+    await expect(frames(page)).toHaveCount(1);
+    await expect(own).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('2-locked.png') });
+    const again = structuredClone(changed);
+    again[id(3)]!.text = text('Changed under the lock.');
+    await run(page, 'setBlocks', again);
+    await run(page, 'setEditLocks', [lock([id(2), id(3)], { revision: '2', released: true })]);
+    await expect(frames(page).first()).toHaveAttribute('data-updated', 'true');
+    await expect(frames(page)).toHaveCount(0);
+    const { seen } = await read();
+    expect(seen.some((row) => row.own)).toBe(true);
+    expect(seen.filter((row) => row.frames.length && row.own)).toEqual([]);
+  });
+
+for (const theme of ['light', 'dark'] as const)
+  test(`the open outline names the sections two agents are in, in their colours, in ${theme}`, async ({
+    page,
+  }, info) => {
+    await open(page, 1440, theme);
+    await run(page, 'setEditLocks', [
+      lock([id(2)]),
+      lock([id(9), id(12)], { agent: 2, name: 'gui-codex' }),
+    ]);
+    await expect(frames(page)).toHaveCount(2);
+    await page.locator('.page-outline-strip').hover();
+    const dots = page.locator('.page-outline-list .page-outline-agent');
+    // Section 1 holds both agents, section 11 the second one only.
+    await expect(dots).toHaveCount(2);
+    await expect(dots.first()).toBeVisible();
+    // The list's own fade ends before its colours are read.
+    await page.locator('.page-outline-float').evaluate(async (node) => {
+      const fades = node
+        .getAnimations({ subtree: true })
+        .filter((one) => one instanceof CSSTransition);
+      await Promise.all(fades.map((one) => one.finished.catch(() => {})));
+    });
+    const marks = (await page.evaluate(() => ({
+      dots: [...document.querySelectorAll('.page-outline-list .page-outline-agent')].map((dot) => [
+        dot.closest('button')!.innerText.replace(/\s+/g, ' ').trim(),
+        [...new Set(getComputedStyle(dot).backgroundImage.match(/(rgb|color)\([^)]+\)/g))],
+      ]),
+      frames: [...document.querySelectorAll('.block-lock-dot')].map(
+        (dot) => getComputedStyle(dot).backgroundColor,
+      ),
+    }))) as { dots: [string, string[]][]; frames: string[] };
+    await page.screenshot({ path: info.outputPath('outline.png') });
+    expect(marks.dots.map(([title]) => title)).toEqual([
+      expect.stringContaining('Section 1'),
+      expect.stringContaining('Section 11'),
+    ]);
+    expect(new Set(marks.frames).size).toBe(2);
+    expect(new Set(marks.dots[0]![1])).toEqual(new Set(marks.frames));
+    expect(marks.dots[1]![1]).toHaveLength(1);
+    expect(marks.frames).toContain(marks.dots[1]![1][0]);
+  });
+
+test('a region stays around its blocks while the side panel opens, turns round and closes', async ({
+  page,
+}, info) => {
+  await open(page, 1440);
+  await run(page, 'setEditLocks', [lock(top45)]);
+  await expect(frames(page)).toHaveCount(1);
+  const { read } = await watch(page);
+  const settle = () => expect(page.locator('[data-side-panel-moving]')).toHaveCount(0);
+  const panel = page.locator('.tmt-side-panel[aria-label="Page panel"]');
+  await chatAction(page).click();
+  await expect(panel).toBeVisible();
+  await settle();
+  await page.screenshot({ path: info.outputPath('open.png') });
+  await chatAction(page).click();
+  await chatAction(page).click();
+  await settle();
+  await expect(panel).toBeVisible();
+  await chatAction(page).click();
+  await settle();
+  await expect(panel).toBeHidden();
+  const { seen } = await read();
+  expect(seen.filter((row) => row.frames.length !== 1)).toEqual([]);
+  expect(seen.filter((row) => row.outside)).toEqual([]);
+  expect(Math.max(...seen.map((row) => row.names['gui-claude'] ?? 0))).toBe(1);
+});

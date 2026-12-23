@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { commentsAction } from '../test/page-actions.js';
 import { backToPageList } from '../test/home-list.js';
 import { reviewScreenshot } from './captures.js';
 
@@ -254,6 +255,63 @@ test('an open panel keeps the tabs where they are from page to page (#8815)', as
     await expect(panel).toBeVisible();
     steady(await frames(page), `to page ${n}`);
   }
+});
+
+for (const width of [1440, 980])
+  test(`a panel that opens, turns round and closes keeps one bar of tabs at ${width} (#8815)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await mount(page, at(8));
+    await shown(page, 1);
+    const view = page.locator('#tabs-fixture');
+    const comments = commentsAction(view);
+    const panel = view.locator('.tmt-side-panel[aria-label="Page panel"]');
+    const settle = () => expect(page.locator('[data-side-panel-moving]')).toHaveCount(0);
+    await settle();
+    const before = (await frames(page)).at(-1)!;
+    await comments.click();
+    await expect(panel).toBeVisible();
+    await comments.click();
+    await comments.click();
+    await settle();
+    await expect(panel).toBeVisible();
+    await comments.click();
+    await settle();
+    await expect(panel).toBeHidden();
+    const seen = await frames(page);
+    // The bar gives the panel its room, so its tabs can be fewer for a while: never a second bar,
+    // and none is drawn past the one before it.
+    expect(seen.filter((frame) => frame.bars !== 1)).toEqual([]);
+    for (const frame of seen) {
+      const boxes = Object.values(frame.boxes).sort((a, b) => a[0] - b[0]);
+      for (const [n, [left]] of boxes.entries())
+        if (n) expect(left).toBeGreaterThanOrEqual(boxes[n - 1]![0] + boxes[n - 1]![1]);
+    }
+    expect(seen.at(-1)!.boxes).toEqual(before.boxes);
+    expect(seen.at(-1)!.chosen).toBe(before.chosen);
+  });
+
+test('the chosen tab turns a mark in place of its own while its page loads (#8815)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await mount(page, at(4), { wait: 2000 });
+  await shown(page, 1);
+  const title = tab(page, 3).locator('.tmt-ui-document-tab-title');
+  const place = await title.boundingBox();
+  await tab(page, 3).click();
+  const mark = tab(page, 3).locator('.tmt-ui-document-tab-sync');
+  await expect(mark).toBeVisible();
+  const turn = () => mark.evaluate((node) => getComputedStyle(node).rotate);
+  const from = await turn();
+  await expect.poll(turn).not.toBe(from);
+  expect(await title.boundingBox()).toEqual(place);
+  await shown(page, 3);
+  await expect(mark).toHaveCount(0);
+  expect(await title.boundingBox()).toEqual(place);
 });
 
 for (const [width, theme] of [
