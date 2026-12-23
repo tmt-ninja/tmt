@@ -127,7 +127,7 @@ func TestEmbeddedGuidance(t *testing.T) {
 }
 
 // Walk the real command tree so a new command cannot silently escape the
-// frozen pages. Completion is the only hidden shell entry.
+// frozen pages. Only completion and the clock's idle scan are hidden.
 func TestOpsCommandExamplesAndHiddenEntries(t *testing.T) {
 	root := Grammar(Version)
 	var hidden []string
@@ -163,7 +163,7 @@ func TestOpsCommandExamplesAndHiddenEntries(t *testing.T) {
 		}
 	}
 	walk(root)
-	if !slices.Equal(hidden, []string{"tmt ops __complete"}) {
+	if !slices.Equal(hidden, []string{"tmt ops squad cron idle-scan", "tmt ops __complete"}) {
 		t.Errorf("unexpected hidden commands %q", hidden)
 	}
 }

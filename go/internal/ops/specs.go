@@ -327,6 +327,15 @@ var specCronClock = CommandSpec{
 	},
 }
 
+var specCronIdleScan = CommandSpec{
+	Name:    "idle-scan",
+	Summary: "Look once for members idle past their squad's alert and tell the lead",
+	Details: "Core's background clock runs this every minute while an idle alert is on. An alert that was already sent is not sent again.",
+	Examples: []clistyle.Example{
+		{Command: "tmt ops squad cron idle-scan --json", Note: "Run one scan"},
+	},
+}
+
 var specConfigShow = CommandSpec{
 	Name:    "show",
 	Summary: "Show effective board settings and where they come from",

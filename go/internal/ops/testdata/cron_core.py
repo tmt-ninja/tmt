@@ -231,6 +231,13 @@ if a[0]=='api':
   if op=='orchestration.write' and i['phase']=='apply' and m.get('loseJobApplyResponse'):
    m['loseJobApplyResponse']=False;save(m);print('interrupted');sys.exit(0)
  elif op=='tick.status':out=m.get('clockStatus',{'schemaVersion':1,'state':'stopped','holder':None})
+ elif m.get('service') and op in ['board.service','service.start','service.stop','service.ensure','service.duty']:
+  s=m['service']
+  if op=='service.duty': m['duty']=i['active']
+  if op=='service.stop': s.update(state='stopped_by_user',holder=None,stoppedAtMs=1791599990000)
+  if op=='service.start': s.update(state='starting',stoppedAtMs=None)
+  out=s
+ elif op=='board.config' and m.get('service'): out={'paths':{'global':str(p/'config.toml')}}
  elif op=='dispatch.create':
   assert not locked, 'dispatch ran under jobs lock'
   if m.get('dispatchRefusal'): save(m); fail(m['dispatchRefusal'])

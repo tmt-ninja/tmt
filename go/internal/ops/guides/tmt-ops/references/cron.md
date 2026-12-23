@@ -16,9 +16,20 @@ remain unknown after a failed read. Clicking a complete count freezes its room
 and owner UUIDs; the list filters to that exact scope. Its title names the scope
 even when empty; a removed room is not treated as all rooms. A selected member
 prefills its owner when creating a job. Common pool does not invent a room; choose a real squad for a new job. Read failures
-retain prior jobs and their reason. `no clock` means due slots are not sent;
-`clock: checking…` is the first read. A running clock shows its holder's
-`session:window` when available, otherwise its pane ID.
+retain prior jobs and their reason.
+
+The list's last line names the clock: `clock: pid 812 · 2h ago` for a running one, or its
+state. `c` opens the details: state, process, last beat, last error and mode, with one
+action. Start runs it at once. Stop asks once and names what ends: jobs, idle alerts,
+Digest, workspace snapshots and checks. A stop holds until somebody starts the clock
+again, and an agent does not start a clock that a person stopped. The header names the
+clock only when it needs attention; a click on it opens the same details:
+
+- `○ clock stopped`: a person stopped it.
+- `✕ clock failed`: the last start or run ended with an error; the details have it.
+- `◆ clock unconfirmed`: it holds its lock but did not report lately.
+- `⠹ clock starting`: a start began and has not reported.
+- `◆ no clock`: work is scheduled and nothing runs it.
 
 The focused list owns Enter (open the job's squad), `n` new, `e` expand/collapse, `E` edit, `p`
 pause/resume, `x` send now, `o` reassign and `d` delete after confirmation. The delete
@@ -78,11 +89,15 @@ change, the lead; reassignment notifies
 old/new owners, and the actor's own notice is suppressed. A committed change can
 report notification warnings. Owner retirement pauses the job as no owner and
 notifies the lead; each management invocation handles at most 16 pending hooks.
-An open board offers an owned foreground Core clock independently of refresh.
+Core's clock runs in the background (`tmt service status`). A board that opens asks Core
+to start it when work needs it, and closing the board does not stop it. With
+`service.mode manual` an open board runs the clock itself until it closes, unless a
+background clock runs or a person stopped it; so does a board with an older `tmt` that
+has no background clock.
 Outside a board, `tmt ops sq cron run` forwards to `tmt tick run` in the current pane;
 `clock` reads the shared holder's pane, PID and start age. Core's kernel lock keeps one
-owner until shutdown. Close the owning board or stop its `run` with Ctrl-C to release it.
-A competing board keeps its idle-alert worker and reoffers clock ownership on the
+owner until shutdown. Stop a `run` with Ctrl-C to release it.
+A competing board in manual mode keeps its idle-alert worker and reoffers clock ownership on the
 next minute after a refusal or joined child exit. Repeated failures back off to at
 most one attempt per five minutes; unconfirmed cleanup stops the worker.
 Startup and restart begin at now; a running clock admits slots since its previous
@@ -90,8 +105,8 @@ observation, capped at five minutes. `tick` forwards to one finite `tmt tick` mi
 observing sub-minute slots until the minute ends, with a 60-second initial window.
 Absent-clock history and clock rollback are never replayed. Scheduled messages are
 anonymous Automation requests; the same room/job/slot operation is accepted once.
-Core also composes Digest and workspace capture. Ops keeps the
-[idle-alert scan](idle-alerts.md) in its independent worker.
+Core also composes Digest, workspace capture and the
+[idle-alert scan](idle-alerts.md).
 
 `tmt ops sq cron send product c1` sends once now using the user or explicit
 user/lead actor. It can send a paused job with a current owner and changes no

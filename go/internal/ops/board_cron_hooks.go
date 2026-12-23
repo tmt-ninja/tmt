@@ -14,25 +14,57 @@ import (
 // cronReadJobs are the read-lane jobs cron asks for after a frame.
 func (a *boardApp) cronReadJobs() []LaneJob {
 	s := &a.cron
+	change := s.serviceChange
+	if !s.reading && !s.due && s.service.settling(a.nowMS) && a.nowMS >= s.serviceReadMS+1000 {
+		s.reading = true
+		return []LaneJob{{work: func(core *Core) func(*boardApp) {
+			service, err := callClockService(core, "board.service", Obj())
+			return func(a *boardApp) { a.cron.reading = false; a.clockRead(change, service, err) }
+		}}}
+	}
 	if s.reading || s.writing || a.snapshot() == nil || (!s.due && (s.cron != nil || s.failure != nil)) {
 		return nil
 	}
 	s.reading, s.due = true, false
+	first, none := s.service == nil, s.noService
 	return []LaneJob{{work: func(core *Core) func(*boardApp) {
-		read, failure := readBoardCron(core, int64(nowMS()))
+		var service *clockService
+		var clockErr *SquadError
+		switch {
+		case none:
+		case first:
+			service, clockErr = openClockService(core)
+		default:
+			service, clockErr = callClockService(core, "board.service", Obj())
+		}
+		old := none || clockUnsupported(clockErr)
+		read, failure := readBoardCron(core, int64(nowMS()), old)
 		return func(a *boardApp) {
 			a.cron.reading = false
+			if !none {
+				a.clockRead(change, service, clockErr)
+			}
 			// A write or newer view invalidated the in-flight read.
 			if a.cron.writing || a.cron.due {
 				return
 			}
 			a.cron.replace(read, failure)
+			a.cron.syncClock()
 			a.cron.reconcileList()
 		}
 	}}}
 }
 
-func readBoardCron(core *Core, now int64) (*boardCron, string) {
+// clockRead drops a read that a Start or Stop overtook.
+func (a *boardApp) clockRead(change uint64, service *clockService, err *SquadError) {
+	if a.cron.serviceChange == change {
+		a.cron.serviceRead(service, err, nowMS())
+	}
+}
+
+// readBoardCron reads the clock by tick.status only for a Core without a
+// background clock; otherwise board.service has it.
+func readBoardCron(core *Core, now int64, tickClock bool) (*boardCron, string) {
 	jobs, _, err := ListCronJobs(core, nil, now)
 	if err != nil {
 		return nil, err.Message
@@ -50,7 +82,10 @@ func readBoardCron(core *Core, now int64) (*boardCron, string) {
 			read.zones[name], _ = time.LoadLocation(name)
 		}
 	}
-	status := clockStatus(core)
+	status := Obj()
+	if tickClock {
+		status = clockStatus(core)
+	}
 	switch status.Get("state") {
 	case "no clock":
 		read.clock.kind = clockNone

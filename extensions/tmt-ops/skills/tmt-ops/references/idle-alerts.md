@@ -49,9 +49,10 @@ start, so a retry, a restart or a second clock cannot duplicate it. When a retry
 differs, Core refuses it as a changed intent and the clock treats that as already accepted.
 Nothing about delivery is stored; the notice is in the lead's inbox.
 
-The scan needs an Ops worker: an open board or `tmt ops sq cron run` in a pane.
-It stays active when another Core clock holds scheduling. A Core-only timer runs jobs,
-Digest and capture without Ops idle alerts.
+Core's background clock runs the scan each minute while some squad's alert is on, with no
+board open. Ops tells Core when an alert is saved and when a board opens, so after editing
+`ops.toml` by hand open a board once. A board in manual mode and `tmt ops sq cron run` scan
+too; two scans in the same minute send one alert.
 
 In Agents, the selected squad's detail pane shows `Idle alert  ◷ 30m` when enabled
 or `Idle alert  ○ off` when disabled; Common pool has no setting. Click the control

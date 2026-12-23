@@ -82,12 +82,18 @@ func (s cronSummary) count(scope cronCountScope) (cronCount, bool) {
 
 type cronState struct {
 	due, reading, writing bool
-	list                  *cronList
-	draft                 *cronDraft
-	cron                  *boardCron
-	failure               *string
-	reads                 uint32
-	counts                cronSummary
+	// service is the last clock state Core answered with; stale marks a
+	// failed read after it and noService a Core without a background clock.
+	service          *clockService
+	stale, noService bool
+	serviceReadMS    uint64
+	serviceChange    uint64
+	list             *cronList
+	draft            *cronDraft
+	cron             *boardCron
+	failure          *string
+	reads            uint32
+	counts           cronSummary
 }
 
 // replace admits a read; a failed one keeps the previous jobs beside its reason.
@@ -119,6 +125,41 @@ func (s *cronState) replace(cron *boardCron, failure string) {
 		}
 	}
 	s.counts, s.cron, s.failure, s.reads = summary, cron, nil, s.reads+1
+}
+
+// serviceRead admits one read or change of Core's background clock.
+func (s *cronState) serviceRead(service *clockService, err *SquadError, now uint64) {
+	s.serviceReadMS = now
+	s.noService = clockUnsupported(err)
+	s.stale = err != nil
+	if err == nil {
+		s.service = service
+	}
+	s.syncClock()
+}
+
+// syncClock is the jobs' view of the same clock.
+func (s *cronState) syncClock() {
+	if s.cron == nil || s.noService {
+		return
+	}
+	s.cron.clock = cronClock{}
+	if s.stale || s.service == nil {
+		return
+	}
+	switch s.service.state {
+	case "running":
+		s.cron.clock = cronClock{kind: clockRunning, holder: clockHolder{pid: s.service.pid, sinceMS: s.service.sinceMS}}
+	case "unconfirmed":
+	default:
+		s.cron.clock.kind = clockNone
+	}
+}
+
+// runsClock: an older Core leaves the clock to open boards. Until the first
+// read nothing is known, so nothing starts.
+func (s *cronState) runsClock() bool {
+	return s.noService || s.service != nil && s.service.allowsBoardClock()
 }
 
 func (c *boardCron) jobsIn(room *string) []*JobView {
@@ -224,7 +265,9 @@ func (a *boardApp) projectTimers(room *string, title, query string) timersModel 
 	if !stale {
 		switch cron.clock.kind {
 		case clockNone:
-			if a.cron.reads <= 1 {
+			if a.cron.service.settling(a.nowMS) {
+				note += " · clock starting"
+			} else if a.cron.service == nil && a.cron.reads <= 1 {
 				note += " · checking"
 			} else {
 				note += " · no clock"

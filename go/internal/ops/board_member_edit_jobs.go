@@ -341,6 +341,9 @@ func applyEdit(core *Core, plan *editPlan, config *Config, preset *launchPreset,
 			return stop()
 		}
 		lines = append(lines, "✓ Applied · Idle alert")
+		if notice := idleDutyNotice(core, config.idleDuty()); notice != "" {
+			lines = append(lines, notice)
+		}
 	}
 	if runtime := plan.runtime; runtime != nil {
 		if err := editIdentityCurrent(core, target, name); err != nil {

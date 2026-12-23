@@ -23,13 +23,13 @@ type worker struct {
 }
 
 func startWorker(core *ops.Core, config *ops.Config, foreground, continuous bool, now func() int64,
-	spawn func(*ops.Core, bool) (ops.ClockFeed, *ops.SquadError), ready func() bool) *worker {
+	spawn func(*ops.Core, bool) (ops.ClockFeed, *ops.SquadError), ready, allowed func() bool) *worker {
 	w := &worker{stop: make(chan struct{}), finished: make(chan struct{})}
 	reader := core.Cancellable(w.cancelled.Load)
 	go func() {
 		defer close(w.finished)
 		document, err := ops.ServeClock(reader, config, ops.ClockLoop{
-			Foreground: foreground, Continuous: continuous, Cancelled: w.cancelled.Load, Now: now, Spawn: spawn, Zone: time.Local, Ready: ready,
+			Foreground: foreground, Continuous: continuous, Cancelled: w.cancelled.Load, Now: now, Spawn: spawn, Zone: time.Local, Ready: ready, Allowed: allowed,
 			Wait: func() bool {
 				select {
 				case <-w.stop:
@@ -61,7 +61,8 @@ func wallClock() int64 { return time.Now().UnixMilli() }
 // boardClockNow is the board clock worker's time; tests speed it up.
 var boardClockNow = wallClock
 
-// startBoardClock is the clock every open board runs in the background
+// startBoardClock is the clock an open board runs in manual mode and with a
+// Core that has no background clock
 // (board/mod.rs ClockWorker::spawn(core, config, false)): it competes for
 // Core's clock slot and runs the idle-alert duty each beat, independent of
 // refresh, tab or repaint. Without it idle alerts and cron hooks ran only
@@ -74,7 +75,7 @@ func startBoardClock(core *ops.Core, config *ops.Config, gate *clockGate) *worke
 		gate.spawned.Store(started.UnixNano())
 		return feed, err
 	}
-	return startWorker(core, config, false, true, boardClockNow, spawn, gate.ready)
+	return startWorker(core, config, false, true, boardClockNow, spawn, gate.ready, gate.allowed.Load)
 }
 
 // inputQuiet is how long after a key the board clock keeps waiting: Core's
@@ -85,6 +86,7 @@ const inputQuiet = 2 * time.Second
 // key arrived for inputQuiet. The input loop writes it; the clock reads it.
 type clockGate struct {
 	fresh   atomic.Bool
+	allowed atomic.Bool  // the last read lets a board run the clock
 	input   atomic.Int64 // wall-clock UnixNano of the last key
 	spawned atomic.Int64 // UnixNano of the last Core clock child start, until traced
 }
@@ -95,10 +97,11 @@ func (g *clockGate) takeSpawned() (time.Time, bool) {
 	return time.Unix(0, at), at != 0
 }
 
-func (g *clockGate) drawn(fresh bool) {
+func (g *clockGate) drawn(fresh, allowed bool) {
 	if fresh {
 		g.fresh.Store(true)
 	}
+	g.allowed.Store(allowed)
 }
 
 func (g *clockGate) typed(at time.Time) { g.input.Store(at.UnixNano()) }
@@ -113,7 +116,7 @@ func Clock(core *ops.Core, config *ops.Config, continuous bool) (*ops.Object, *o
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, sys.StopSignals()...)
 	defer signal.Stop(signals)
-	w := startWorker(core, config, true, continuous, wallClock, spawnFeed, nil)
+	w := startWorker(core, config, true, continuous, wallClock, spawnFeed, nil, nil)
 	select {
 	case <-signals:
 	case <-w.finished:
