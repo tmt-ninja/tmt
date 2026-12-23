@@ -91,7 +91,7 @@ class World:
         self.env = {'HOME': self.home, 'TMT_HOME': self.home + '/tmt', 'PATH': self.bin + ':/usr/bin:/bin:/usr/sbin:/sbin',
                     'SHELL': '/bin/sh', 'TERM': 'xterm-256color', 'LANG': 'en_US.UTF-8', 'TMPDIR': self.root, 'TMT_HINTS': 'off',
                     'TMUX_TMPDIR': self.root, 'TMT_GO_TEST_TMUX_GUARD': self.guard}
-        self.pane, self.count, self.unrecorded = {}, 0, []
+        self.pane, self.count, self.unrecorded, self.waited, self.holding = {}, 0, [], 0, 0
 
     def install(self, binary):
         """Replace the installed tmt in place, as an upgrade does."""
@@ -295,6 +295,9 @@ class World:
         rows = [l.strip().split(None, 1) for l in out.splitlines()]
         return [int(r[0]) for r in rows if len(r) == 2 and r[1].startswith(prefix)]
 
+    def finished(self, done):
+        return os.path.exists(done) and open(done).read().strip()
+
     def restore(self, *options):
         """A person opens a terminal, starts tmux, and types the command once."""
         if self.run(TMUX, '-S', self.sock, 'list-sessions')[0]:
@@ -304,8 +307,15 @@ class World:
         self.count += 1
         done = f'{self.root}/restore-{self.count}'
         self.type(pane, f'tmt workspace restore {" ".join(options)}; echo $? > {done}')
-        answered = False
+        answered, held, began = False, os.path.exists(self.home + '/slowend') and not os.path.exists(self.home + '/letend'), time.time()
         for _ in range(900):
+            if held:
+                panes = self.tmux('list-panes', '-a', '-F', '#{pane_id}').split()
+                self.waited = max(self.waited, sum('is still ending. Waiting for it' in self.screen(p) for p in panes))
+                began = time.time() if not self.waited else began
+                if self.waited >= self.holding or time.time() - began > 4 or self.finished(done):
+                    open(self.home + '/letend', 'w').close()
+                    held = False
             if os.path.exists(done) and open(done).read().strip():
                 break
             if not answered and 'Restore this smaller workspace' in self.screen(pane):
@@ -461,10 +471,14 @@ def one(kind, number, args):
             time.sleep(world.settle)
         if kind != 'coldupgrade':
             result['unsaved'] = world.saved(expected)
-        if kind == 'ending':  # The agents need a moment to end, and the restore does not wait for them.
+        if kind == 'ending':  # The old agents end only when the restore has reached them.
             with open(world.home + '/slowend', 'w') as f:
-                f.write('6s')
+                f.write('hold')
         world.kill_tmux() if kind in ('kill', 'ending', 'reuse') else world.kill_all()
+        if kind == 'ending':
+            world.holding = result['old_alive'] = len(world.agents()) - sum(m['host'] == 'pty' for m in expected.values())
+            if world.holding < 1:
+                raise Broken('not tested: no old agent was alive after its server')
         if kind == 'coldupgrade':
             world.install(args.new)
             result['unsaved'] = None  # Reading it here would already touch the store.
@@ -483,11 +497,6 @@ def one(kind, number, args):
         if args.builtin:
             said += world.restore('--host pty')
         lost = world.judge(expected, said)
-        if kind == 'ending':  # On a slow host the old agents may be gone before the restore meets them.
-            panes = world.tmux('list-panes', '-a', '-F', '#{pane_id}').split()
-            result['waited'] = sum('still ending. Waiting for it' in ' '.join(world.screen(p).split()) for p in panes)
-            if not result['waited'] and not lost:
-                raise Broken('not tested: no old agent was still ending when the restore reached it')
         if kind == 'twice':
             result['first'] = lost
             said2 = world.restore()             # Asked again at once.
@@ -502,6 +511,8 @@ def one(kind, number, args):
                 for l in losses:
                     seen.setdefault(l['member'], dict(l, step=step))
             lost, said = list(seen.values()), said + said2 + said3
+        if kind == 'ending':
+            result['waited'] = world.waited
         lost = lost + world.unrecorded
         result.update(lost=lost, said=said[-6000:])
     except Exception as error:  # noqa: BLE001 - every fault of the proof is reported.
@@ -539,6 +550,8 @@ def main():
             r = r.result()
             results.append(r)
             json.dump(r, open(f'{out}/{r["kind"]}-{r["run"]}.json', 'w'), indent=1)
+            if 'waited' in r:
+                print(f'  {r["kind"]} #{r["run"]}: {r["old_alive"]} old agents alive at the restore, {r["waited"]} starts seen waiting')
             if 'broken' in r:
                 print(f'{r["kind"]:11}#{r["run"]:<3} BROKEN {r["broken"][:600]}', flush=True)
             else:

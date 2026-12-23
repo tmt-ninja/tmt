@@ -58,7 +58,7 @@
     {
       "name": "ending",
       "runs": 20,
-      "what": "the same, and the old agents need 6 s to end while restore already runs"
+      "what": "the same, and the old agents end only after restore has reached them"
     },
     {
       "name": "reboot",
