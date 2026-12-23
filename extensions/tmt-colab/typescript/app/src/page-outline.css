@@ -565,7 +565,7 @@
   position: relative;
 }
 .page-outline-bar[data-agent] {
-  background: var(--page-outline-agent);
+  background: var(--page-outline-agents);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--page-outline-agent) 22%, transparent);
 }
 .page-outline-agent {
@@ -575,7 +575,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--page-outline-agent);
+  background: var(--page-outline-agents);
 }
 /* The dot stands where the current row's marker is; its tint and weight still say which it is. */
 .page-outline-list button[aria-current]:has(> .page-outline-agent)::before {

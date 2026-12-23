@@ -16,19 +16,24 @@ import { sectionProgress, type OutlineSectionCount } from './section-view.js';
 import { centeredScrollTop, scrollEdgeFade } from './frame-geometry.js';
 import { topicMembers } from './topics.js';
 
-/** An agent at work in a section, or that changed it just now (#8818). */
+/** The agents at work in a section, or that changed it just now (#8818). */
 export interface OutlineAgent {
-  readonly name: string;
-  /** Its colour on the page. */
-  readonly ink: string;
+  readonly names: readonly string[];
+  /** Their colours on the page. */
+  readonly inks: readonly string[];
   readonly state: 'working' | 'updated' | 'leaving';
 }
-const agentInk = (agent?: OutlineAgent) =>
-  agent &&
-  ({
-    '--page-outline-agent':
-      agent.state === 'working' ? agent.ink : 'var(--tmt-ui-color-mark-green)',
-  } as CSSProperties);
+function agentInk(agent?: OutlineAgent): CSSProperties | undefined {
+  if (!agent) return;
+  const inks = agent.state === 'working' ? agent.inks : ['var(--tmt-ui-color-mark-green)'];
+  const share = 100 / inks.length;
+  // Equal parts, each in one agent's colour.
+  const parts = inks.map((ink, at) => `${ink} ${at * share}% ${(at + 1) * share}%`);
+  return {
+    '--page-outline-agent': inks[0],
+    '--page-outline-agents': `linear-gradient(90deg, ${parts.join(', ')})`,
+  } as CSSProperties;
+}
 
 /** A page's visible headings (structured blocks or HTML), kept in the trusted parent; the page view
  * and the shared reader (#6470) render it. */
@@ -754,8 +759,8 @@ function AgentDot({ agent }: { agent?: OutlineAgent }) {
     <span className="page-outline-agent" data-agent={agent.state} style={agentInk(agent)}>
       <span className="tmt-ui-visually-hidden">
         {agent.state === 'working'
-          ? text.blockLock.title(agent.name)
-          : `${text.updatedJustNow} · ${agent.name}`}
+          ? agent.names.map(text.blockLock.title).join(', ')
+          : `${text.updatedJustNow} · ${agent.names.join(', ')}`}
       </span>
     </span>
   );

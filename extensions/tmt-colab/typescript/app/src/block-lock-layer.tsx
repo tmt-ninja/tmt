@@ -269,11 +269,20 @@ function useSections(
       for (const block of stage.current?.querySelectorAll<HTMLElement>('[data-block-id]') ?? []) {
         const id = block.dataset.blockId!;
         if (ids.has(id)) section = id;
-        if (!section || agents.get(section)?.state === 'working') continue;
+        const held = section === undefined ? undefined : agents.get(section);
+        // Who is still at work comes before what was changed just now.
+        if (!section || held?.names.includes(holder.name)) continue;
+        if (held?.state === 'working' && state !== 'working') continue;
         let at: HTMLElement | null | undefined = block;
         while (at && !own.has(at.dataset.blockId!))
           at = at.parentElement?.closest<HTMLElement>('[data-block-id]');
-        if (at) agents.set(section, { name: holder.name, ink: INKS[tone(holder.id)]!, state });
+        if (!at) continue;
+        const beside = held?.state === state ? held : undefined;
+        agents.set(section, {
+          names: [...(beside?.names ?? []), holder.name],
+          inks: [...(beside?.inks ?? []), INKS[tone(holder.id)]!],
+          state,
+        });
       }
     }
     const next = JSON.stringify([...agents]);
