@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { freePort, run } from './harness/ask.js';
+import { annotationInput, freePort, run } from './harness/ask.js';
 import { startDoor } from './harness/browser.js';
 import { textEnd } from './harness/structured-page.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
@@ -141,6 +141,16 @@ test('the owner works on a page from another machine, until the device is remove
       await block.locator('[contenteditable="true"]').press(textEnd);
       await page.keyboard.insertText(' Today.');
       await expect.poll(stored, { timeout: 30_000 }).toBe('Ship it. Today.');
+
+      // It comments on a passage. No agent can be asked from here, so the comment only records.
+      await block.locator('[contenteditable="true"]').selectText();
+      await page.getByTestId('selection-ask').click();
+      const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
+      await (await annotationInput(dialog)).fill('Why today?');
+      await dialog.getByRole('button', { name: 'Comment', exact: true }).click();
+      await expect
+        .poll(() => JSON.stringify(colab('threads', created.pageId)), { timeout: 30_000 })
+        .toContain('Why today?');
 
       // Sharing, storage, jobs and this machine's settings are not there.
       const mount = `${prefix}/x/colab/`;
