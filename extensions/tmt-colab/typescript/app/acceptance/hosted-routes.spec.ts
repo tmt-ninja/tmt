@@ -742,6 +742,25 @@ test('hosted routes start below the pill and scroll behind it without clipping o
               .toEqual({ xInViewport: true, scroll, hitsContent: true, shellHit: false })
               .catch(async (error: unknown) => {
                 const after = await scrollGeometry().catch(() => null);
+                // What stands in the bar at the tested height, from left to right.
+                const barTakes = await page
+                  .evaluate(() => {
+                    const found: string[] = [];
+                    let last: Element | null = null;
+                    for (let x = 0; x < innerWidth; x += 2) {
+                      const hit = document.elementFromPoint(x, 20);
+                      if (hit === last) continue;
+                      last = hit;
+                      const box = hit?.getBoundingClientRect();
+                      found.push(
+                        hit?.closest('.tmt-ui-shell-bar')
+                          ? `${x} ${hit.tagName}.${hit.getAttribute('class')} ${box!.left}-${box!.right}`
+                          : `${x} content`,
+                      );
+                    }
+                    return found;
+                  })
+                  .catch(() => null);
                 console.log(
                   '#7442 hosted scroll',
                   JSON.stringify({
@@ -751,6 +770,7 @@ test('hosted routes start below the pill and scroll behind it without clipping o
                     scroll,
                     before,
                     after,
+                    barTakes,
                   }),
                 );
                 throw error;
