@@ -129,7 +129,8 @@ beforeEach(() => {
     // No room for an extra place unless a test says so: the real host's load stays out.
     TMT_HOST_READING: path.join(root, 'reading'),
   };
-  reading(99, 1);
+  // Full, but not above the load at which a failed browser run may be repeated.
+  reading(8, 1);
 });
 
 afterEach(async () => {
