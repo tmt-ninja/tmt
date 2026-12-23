@@ -371,7 +371,7 @@ describe('prepared Infra tick evidence', () => {
     });
     expect(report.trackedCompletions.map((row: any) => row.run)).toEqual([2, 3, 4]);
     expect(api.calls.filter((url) => /\/actions\/runs\/\d+$/.test(url))).toEqual([
-      'repos/pj-tmt/tmt/actions/runs/4',
+      `repos/${options.repository}/actions/runs/4`,
     ]);
   });
   it('reports a job stranded in a settled terminal run and refuses a fresh or foreign one', () => {
@@ -777,7 +777,7 @@ describe('prepared Infra tick evidence', () => {
     const report = collectInfraTick(api, options);
     expect(report.reviewEvidence.map((row) => row.pr)).toEqual([1, 101]);
     expect(api.calls.filter((call) => /\/pulls\/(?:101|102)$/.test(call))).toEqual([
-      'repos/pj-tmt/tmt/pulls/101',
+      `repos/${options.repository}/pulls/101`,
     ]);
     expect(api.calls.some((call) => call.includes('state=open') && call.endsWith('page=2'))).toBe(
       true
