@@ -704,7 +704,7 @@ of the same user can run `tmt service start` or `tmt tick run`, so a stop is a
 convention that agents follow, not a protection against them.
 
 **End.** The clock also ends after ten minutes without scheduled work, when its record
-names another clock, or when `tmt upgrade` or `tmt uninstall` asks it to. The latter
+names another clock, when its program is gone, or when `tmt upgrade` or `tmt uninstall` asks it to. The latter
 two are not a stop: the next use starts the new build.
 
 **Environment.** The clock receives a fixed list of variables, not its caller's

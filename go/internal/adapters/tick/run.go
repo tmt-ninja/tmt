@@ -78,7 +78,7 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 	closeStore = store.Close
 	var ending func() bool
 	if options.Background {
-		watched, watch, err := beginBackground(ctx, root, store, lease.holder.Token)
+		watched, watch, err := beginBackground(ctx, root, store, lease.holder.Token, options.Executable)
 		if err != nil {
 			return false, err
 		}

@@ -78,21 +78,23 @@ func findHostProgram(server core.ServerEvidence) error {
 }
 
 // backgroundWatch decides when a background clock ends: a stop, a request to
-// end, a lost record or home, or no work for a while.
+// end, a lost record, home or installation, or no work for a while.
 type backgroundWatch struct {
-	root   home.Root
-	token  string
-	needed func(context.Context) (bool, error)
-	grace  time.Duration
-	idle   time.Duration
-	end    atomic.Bool
+	root  home.Root
+	token string
+	// executable is this clock's own program; an uninstall removes it.
+	executable string
+	needed     func(context.Context) (bool, error)
+	grace      time.Duration
+	idle       time.Duration
+	end        atomic.Bool
 	// stop ends the watch and waits for it.
 	stop func()
 }
 
 // beginBackground runs the self-test, makes this the background clock and
 // watches for its end. The returned context ends with the watch's grace.
-func beginBackground(ctx context.Context, root home.Root, store *storage.Storage, token string) (context.Context, *backgroundWatch, error) {
+func beginBackground(ctx context.Context, root home.Root, store *storage.Storage, token, executable string) (context.Context, *backgroundWatch, error) {
 	if err := probeClock(ctx, store); err != nil {
 		return nil, nil, err
 	}
@@ -105,7 +107,7 @@ func beginBackground(ctx context.Context, root home.Root, store *storage.Storage
 	}
 	watched, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
-	watch := &backgroundWatch{root: root, token: token, grace: backgroundGrace, idle: backgroundIdle,
+	watch := &backgroundWatch{root: root, token: token, executable: executable, grace: backgroundGrace, idle: backgroundIdle,
 		stop: func() { cancel(); <-done },
 		needed: func(ctx context.Context) (bool, error) {
 			need, err := ReadServiceNeed(ctx, root, store)
@@ -121,6 +123,9 @@ func beginBackground(ctx context.Context, root home.Root, store *storage.Storage
 // asked reads the record. A record without this clock's token belongs to a
 // removed or replaced home; a damaged one could hide a stop.
 func (w *backgroundWatch) asked() bool {
+	if _, err := os.Stat(w.executable); errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
 	record, err := ReadService(w.root)
 	if err != nil {
 		return errors.Is(err, ErrServiceRecord)

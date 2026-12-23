@@ -34,13 +34,35 @@ func startWatch(t *testing.T, grace, idle time.Duration, needed bool) (home.Root
 	if adopted, err := adoptService(root, token); err != nil || !adopted {
 		t.Fatal(adopted, err)
 	}
-	watch := &backgroundWatch{root: root, token: token, grace: grace, idle: idle,
+	watch := &backgroundWatch{root: root, token: token, executable: fixtureProgram(t), grace: grace, idle: idle,
 		needed: func(context.Context) (bool, error) { return needed, nil }}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { defer close(done); watch.run(ctx, cancel, time.Millisecond) }()
 	t.Cleanup(func() { cancel(); <-done })
 	return root, watch, ctx
+}
+
+// fixtureProgram is a file in the place of an installed tmt.
+func fixtureProgram(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "tmt")
+	if err := os.WriteFile(path, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestBackgroundClockEndsWithItsInstallation(t *testing.T) {
+	_, watch, ctx := startWatch(t, 0, time.Hour, true)
+	if err := os.Remove(watch.executable); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the clock outlived its program")
+	}
 }
 
 func TestBackgroundClockObeysAStopAndAStartTakesItBack(t *testing.T) {
@@ -166,14 +188,14 @@ func TestBackgroundClockRunsUntilAPersonStopsIt(t *testing.T) {
 	result := make(chan error, 1)
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
-	go func() { result <- RunBackground(ctx, root, RunOptions{Executable: "/fixture/tmt", Build: "test"}) }()
+	go func() { result <- RunBackground(ctx, root, RunOptions{Executable: fixtureProgram(t), Build: "test"}) }()
 	now := func() uint64 { return uint64(time.Now().UnixMilli()) }
 	within(t, 10*time.Second, "background clock", func() bool {
 		status, err := ObserveService(root, needed, now())
 		return err == nil && status.State == "running" && status.Holder.Kind == "background"
 	})
 	// A second clock finds the first one and leaves no error.
-	if err := RunBackground(ctx, root, RunOptions{Executable: "/fixture/tmt", Build: "test"}); err != nil {
+	if err := RunBackground(ctx, root, RunOptions{Executable: fixtureProgram(t), Build: "test"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := StopService(root, now()); err != nil {
@@ -191,7 +213,7 @@ func TestBackgroundClockRunsUntilAPersonStopsIt(t *testing.T) {
 		t.Fatalf("after a stop: %+v", status)
 	}
 	// A clock that a stop overtook gives the lease back.
-	if err := RunBackground(ctx, root, RunOptions{Executable: "/fixture/tmt", Build: "test"}); err != nil {
+	if err := RunBackground(ctx, root, RunOptions{Executable: fixtureProgram(t), Build: "test"}); err != nil {
 		t.Fatal(err)
 	}
 	serviceState(t, root, needed, now(), "stopped_by_user")
@@ -254,7 +276,7 @@ func TestBackgroundClockWithoutItsHostGivesTheLeaseBack(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	if err := RunBackground(ctx, root, RunOptions{Executable: "/fixture/tmt", Build: "test"}); !errors.Is(err, errClockHost) {
+	if err := RunBackground(ctx, root, RunOptions{Executable: fixtureProgram(t), Build: "test"}); !errors.Is(err, errClockHost) {
 		t.Fatalf("run without its host = %v", err)
 	}
 	status := serviceState(t, root, needed, uint64(time.Now().UnixMilli()), "failed")
@@ -305,7 +327,7 @@ func TestBackgroundClockThatCannotWriteTheStoreGivesTheLeaseBack(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(root.Dir, 0700) })
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	if err := RunBackground(ctx, root, RunOptions{Executable: "/fixture/tmt", Build: "test"}); err == nil {
+	if err := RunBackground(ctx, root, RunOptions{Executable: fixtureProgram(t), Build: "test"}); err == nil {
 		t.Fatal("a clock ran without a writable store")
 	}
 	if status := serviceState(t, root, needed, uint64(time.Now().UnixMilli()), "failed"); status.LastError.Code != "TICK_STORAGE_UNAVAILABLE" {
