@@ -16,9 +16,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
-// hangConfirm is how long an expired heartbeat must stay the same before an
-// automatic start replaces its clock. A computer that wakes from sleep finds
-// every lease expired, and a sound clock beats again within ten seconds.
+// hangConfirm is how long an expired heartbeat must stay the same, while the
+// computer is awake, before an automatic start replaces its clock. A computer
+// that wakes finds every lease expired, and a sound clock beats again at once.
 const hangConfirm = 30_000
 
 // hangEnd is how long a hung clock gets after each signal.
@@ -37,7 +37,8 @@ type ClockProcess struct {
 type HangSight struct {
 	Token         string `json:"token"`
 	HeartbeatAtMs uint64 `json:"heartbeatAtMs"`
-	SeenAtMs      uint64 `json:"seenAtMs"`
+	// SeenAwakeMs counts only time in which the computer was awake.
+	SeenAwakeMs uint64 `json:"seenAwakeMs"`
 }
 
 func ownClockProcess(ctx context.Context, token string) *ClockProcess {
@@ -56,12 +57,13 @@ func (s ClockStatus) hung(now uint64) *Holder {
 	return nil
 }
 
-// sighted reports whether this same heartbeat was seen before, and for how long.
-func (r ServiceRecord) sighted(hung *Holder, now uint64) (since uint64, seen bool) {
-	if r.Hang == nil || r.Hang.Token != hung.Token || r.Hang.HeartbeatAtMs != hung.HeartbeatAtMs || now < r.Hang.SeenAtMs {
+// sighted reports whether this same heartbeat was seen before, and for how long
+// the computer was awake since. After its restart that time begins again.
+func (r ServiceRecord) sighted(hung *Holder, awake uint64) (since uint64, seen bool) {
+	if r.Hang == nil || r.Hang.Token != hung.Token || r.Hang.HeartbeatAtMs != hung.HeartbeatAtMs || awake < r.Hang.SeenAwakeMs {
 		return 0, false
 	}
-	return now - r.Hang.SeenAtMs, true
+	return awake - r.Hang.SeenAwakeMs, true
 }
 
 // hungError leaves a hung clock in place and says what a person can do.

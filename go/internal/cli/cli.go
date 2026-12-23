@@ -471,6 +471,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		if orchJobWriteCommand(invocation) {
 			status := app.runOrchJobWrite(ctx, root, invocation, stdout, stderr)
 			if status == 0 {
+				_ = tick.WantClock(root) // advisory, like the start
 				app.ensureClock(ctx, root, nil)
 			}
 			return status

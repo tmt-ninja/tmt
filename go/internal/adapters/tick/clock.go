@@ -1,6 +1,7 @@
 package tick
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"errors"
@@ -119,7 +120,7 @@ func (c clockWork) run(ctx context.Context, foreground bool, emit func(MinuteRep
 		return false, err
 	}
 	window.missedFrom = int64(c.missedFrom)
-	heartbeat := first.elapsed
+	beat := &heartbeat{time: c.time, lease: c.lease, last: first}
 	var previous uint64
 	for ctx.Err() == nil && !c.isEnding() {
 		start := c.time.now()
@@ -127,26 +128,22 @@ func (c clockWork) run(ctx context.Context, foreground bool, emit func(MinuteRep
 			return false, ErrInvalid
 		}
 		if !window.BeginMinute(start.wallMs) {
-			if start.elapsed-heartbeat >= heartbeatInterval {
-				if err := c.lease.Renew(start.wallMs); err != nil {
-					return false, err
-				}
-				heartbeat = start.elapsed
+			if err := beat.keep(); err != nil {
+				return false, err
 			}
 			if err := c.time.wait(ctx, start.elapsed+time.Second); err != nil && ctx.Err() == nil {
 				return false, err
 			}
 			continue
 		}
-		if err := c.lease.Renew(start.wallMs); err != nil {
+		if err := beat.renew(start); err != nil {
 			return false, err
 		}
-		heartbeat = start.elapsed
 		// Members look idle right after a start or a long gap, so that minute has
 		// no scan.
 		steady := previous != 0 && start.wallMs-previous <= idleScanGap
 		previous = start.wallMs
-		report, err := c.minute(ctx, window, start, steady, &heartbeat)
+		report, err := c.minute(ctx, window, start, steady, beat)
 		if err != nil {
 			return false, err
 		}
@@ -160,7 +157,7 @@ func (c clockWork) run(ctx context.Context, foreground bool, emit func(MinuteRep
 	return true, nil
 }
 
-func (c clockWork) minute(parent context.Context, window *Window, start clockReading, steady bool, heartbeat *time.Duration) (MinuteReport, error) {
+func (c clockWork) minute(parent context.Context, window *Window, start clockReading, steady bool, beat *heartbeat) (MinuteReport, error) {
 	remaining := uint64(minuteMillis) - start.wallMs%uint64(minuteMillis)
 	wallEnd := start.wallMs + remaining
 	end := start.elapsed + time.Duration(remaining)*time.Millisecond
@@ -225,24 +222,24 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 			checks <- err
 		}()
 	}
-	err := c.runMinuteWork(ctx, window, within, end, heartbeat, runner, &report)
+	err := c.runMinuteWork(ctx, window, within, end, beat, runner, &report)
 	if err != nil {
 		cancel()
 	}
 	if digest != nil {
-		report.Digest = <-digest
+		report.Digest = await(beat, digest, cancel)
 	}
 	if idle != nil {
-		report.IdleScan = new(<-idle)
+		report.IdleScan = new(await(beat, idle, cancel))
 	}
 	if timers != nil {
-		if timerErr := <-timers; timerErr != nil && parent.Err() == nil && report.Digest.State != "failed" {
+		if timerErr := await(beat, timers, cancel); timerErr != nil && parent.Err() == nil && report.Digest.State != "failed" {
 			report.Digest.State = "failed"
 			report.Digest.Code = "DIGEST_TIMER_FAILED"
 		}
 	}
 	if checks != nil {
-		if checkErr := <-checks; checkErr != nil && parent.Err() == nil {
+		if checkErr := await(beat, checks, cancel); checkErr != nil && parent.Err() == nil {
 			report.Checks.Complete = false
 			report.Checks.Code = jobFailureCode(checkErr)
 			if err == nil && (errors.Is(checkErr, ErrLeaseLost) || errors.Is(checkErr, errSchemaChanged)) {
@@ -253,7 +250,7 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 	if runner.cleanupFailed.Load() {
 		return report, errClockChildCleanup
 	}
-	if err != nil {
+	if err = cmp.Or(err, beat.lost); err != nil {
 		return report, err
 	}
 	report.EndedAtMs = c.time.now().wallMs
@@ -263,7 +260,7 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 	return report, nil
 }
 
-func (c clockWork) runMinuteWork(ctx context.Context, window *Window, within func() bool, until time.Duration, heartbeat *time.Duration, runner *minuteProcess, report *MinuteReport) error {
+func (c clockWork) runMinuteWork(ctx context.Context, window *Window, within func() bool, until time.Duration, beat *heartbeat, runner *minuteProcess, report *MinuteReport) error {
 	if c.workspaceCapture && ctx.Err() == nil && within() {
 		if err := c.lease.Verify(); err != nil {
 			return err
@@ -272,19 +269,11 @@ func (c clockWork) runMinuteWork(ctx context.Context, window *Window, within fun
 			[]byte(`{"version":1,"operation":"workspace.capture","input":{}}`), 5*time.Second))
 	}
 	// The pass asks before each job, so many slow ones do not look like a hang.
-	var lost error
-	beating := func() bool {
-		if at := c.time.now(); lost == nil && at.elapsed-*heartbeat >= heartbeatInterval {
-			if lost = c.lease.Renew(at.wallMs); lost == nil {
-				*heartbeat = at.elapsed
-			}
-		}
-		return lost == nil && within()
-	}
+	beating := func() bool { return beat.keep() == nil && within() }
 	for ctx.Err() == nil && beating() {
 		part, err := c.jobPass(ctx, window, runner, c.time.now().wallMs, beating)
-		if lost != nil {
-			return lost
+		if beat.lost != nil {
+			return beat.lost
 		}
 		if err != nil {
 			if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
@@ -300,7 +289,7 @@ func (c clockWork) runMinuteWork(ctx context.Context, window *Window, within fun
 			return err
 		}
 	}
-	return lost
+	return beat.lost
 }
 
 func (c clockWork) componentSpec(args []string, input []byte, timeout time.Duration) ports.ProcessSpec {

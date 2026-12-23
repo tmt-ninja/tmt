@@ -21,12 +21,12 @@ const ensureRequest = `{"version":1,"operation":"service.ensure","input":{}}`
 
 // mayReturn reports whether a clock that worked before is gone or hangs, though
 // nobody asked it to stop. It reads two small files and opens no store.
-func mayReturn(root home.Root, now uint64) bool {
+func mayReturn(root home.Root, at Moment) bool {
 	record, err := ReadService(root)
-	if err != nil || record.AtRest || !MayStart(root, now) {
+	if err != nil || record.AtRest || !MayStart(root, at) {
 		return false
 	}
-	clock, err := Status(root, now)
+	clock, err := Status(root, at.WallMs)
 	return err == nil && (record.EndedAtMs != nil || clock.Holder != nil)
 }
 
@@ -48,7 +48,7 @@ func (s Starter) watch(ctx context.Context, root home.Root, runner ports.Process
 		case <-timer.C:
 		}
 		next := every
-		if mayReturn(root, uint64(time.Now().UnixMilli())) {
+		if mayReturn(root, Now()) {
 			_, _ = runner.Run(ctx, ports.ProcessSpec{Path: s.Executable, Args: []string{"api"}, Env: s.environment(root, ""),
 				Stdin: []byte(ensureRequest), Timeout: watchCall, MaxOut: 64 << 10, MaxStderr: 8192})
 			next = again

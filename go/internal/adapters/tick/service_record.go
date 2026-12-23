@@ -80,7 +80,7 @@ func (r ServiceRecord) valid() bool {
 	return r.SchemaVersion == 1 && validServiceTime(r.StoppedAtMs) && validServiceTime(r.AttemptAtMs) &&
 		validServiceTime(r.EndedAtMs) && validServiceTime(r.JobsFromMs) && (r.Replaces == "" || core.ValidUUID(r.Replaces)) &&
 		(clock == nil || core.ValidUUID(clock.Token) && clock.PID != 0 && safeText(clock.Start, 64)) &&
-		(hang == nil || core.ValidUUID(hang.Token) && validServiceTime(&hang.HeartbeatAtMs) && validServiceTime(&hang.SeenAtMs)) &&
+		(hang == nil || core.ValidUUID(hang.Token) && validServiceTime(&hang.HeartbeatAtMs) && core.ValidJSSafeInteger(hang.SeenAwakeMs)) &&
 		(r.Background == "" || core.ValidUUID(r.Background)) && (r.EndToken == "" || core.ValidUUID(r.EndToken)) &&
 		(fault == nil || fault.Code != "" && safeText(fault.Code, 64) && safeText(fault.Message, serviceTextMax) && validServiceTime(&fault.AtMs)) &&
 		len(r.Duties) <= 16 && !slices.ContainsFunc(r.Duties, func(duty string) bool { return duty == "" || !safeText(duty, 64) })

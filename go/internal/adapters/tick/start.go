@@ -71,7 +71,8 @@ func (s Starter) spawn(root home.Root, now uint64) error {
 // MayStart is the cheap part of an automatic start: it opens no store. False
 // means that a clock runs, a person stopped it, one was just tried, a hang was
 // just seen, or the mode is manual and no person started the clock.
-func MayStart(root home.Root, now uint64) bool {
+func MayStart(root home.Root, at Moment) bool {
+	now := at.WallMs
 	record, err := ReadService(root)
 	if err != nil || record.StoppedAtMs != nil || record.attempted(now, serviceStartEvery) {
 		return false
@@ -85,7 +86,7 @@ func MayStart(root home.Root, now uint64) bool {
 		if hung == nil {
 			return false
 		}
-		if since, seen := record.sighted(hung, now); seen && since < hangConfirm {
+		if since, seen := record.sighted(hung, at.AwakeMs); seen && since < hangConfirm {
 			return false
 		}
 	}
@@ -95,12 +96,12 @@ func MayStart(root home.Root, now uint64) bool {
 
 // Ensure starts a clock when need asks for one and nothing forbids it. It does
 // not wait for the clock.
-func (s Starter) Ensure(root home.Root, need ServiceNeed, now uint64) error {
-	begun, err := BeginAutomaticStart(root, need, now)
+func (s Starter) Ensure(root home.Root, need ServiceNeed, at Moment) error {
+	begun, err := BeginAutomaticStart(root, need, at)
 	if err != nil || !begun {
 		return err
 	}
-	return s.spawn(root, now)
+	return s.spawn(root, at.WallMs)
 }
 
 // Request starts a clock because a person asked, and waits for its report.
@@ -144,6 +145,7 @@ func SetServiceDuty(root home.Root, name string, active bool) error {
 			return false
 		}
 		if active {
+			r.AtRest = false
 			r.Duties = append(r.Duties, name)
 		} else {
 			r.Duties = slices.DeleteFunc(r.Duties, func(duty string) bool { return duty == name })

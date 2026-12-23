@@ -41,7 +41,7 @@ func sandboxed() bool {
 // binaries start it: a development build must not become the user's clock. It
 // is advisory, so its caller never learns of a failure.
 func (app application) ensureClock(ctx context.Context, root home.Root, store *storage.Storage) {
-	now := uint64(time.Now().UnixMilli())
+	now := tick.Now()
 	if !app.processEntry || app.hookFlusherExecutable == "" || sandboxed() || !tick.MayStart(root, now) {
 		return
 	}

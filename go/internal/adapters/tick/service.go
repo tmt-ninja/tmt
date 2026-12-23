@@ -4,9 +4,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 const (
@@ -156,10 +158,22 @@ func (r ServiceRecord) starting(now uint64) bool {
 	return r.attempted(now, serviceStartWait) && r.Background == "" && r.LastError == nil
 }
 
+// Moment is one reading of the two clocks that a start needs.
+type Moment struct {
+	WallMs uint64
+	// AwakeMs does not advance while the computer sleeps.
+	AwakeMs uint64
+}
+
+func Now() Moment {
+	return Moment{WallMs: uint64(time.Now().UnixMilli()), AwakeMs: sys.AwakeMs()}
+}
+
 // BeginAutomaticStart claims the one start that is allowed now. The caller
 // spawns a clock only when it returns true. In manual mode a person must have
 // started the clock before. A hung clock needs a second look.
-func BeginAutomaticStart(root home.Root, need ServiceNeed, now uint64) (bool, error) {
+func BeginAutomaticStart(root home.Root, need ServiceNeed, at Moment) (bool, error) {
+	now := at.WallMs
 	if !need.Scheduled {
 		return false, rest(root)
 	}
@@ -175,9 +189,9 @@ func BeginAutomaticStart(root home.Root, need ServiceNeed, now uint64) (bool, er
 		if hung == nil {
 			return true, true
 		}
-		since, seen := r.sighted(hung, now)
+		since, seen := r.sighted(hung, at.AwakeMs)
 		if !seen {
-			r.AtRest, r.Hang = false, &HangSight{Token: hung.Token, HeartbeatAtMs: hung.HeartbeatAtMs, SeenAtMs: now}
+			r.AtRest, r.Hang = false, &HangSight{Token: hung.Token, HeartbeatAtMs: hung.HeartbeatAtMs, SeenAwakeMs: at.AwakeMs}
 		}
 		start = seen && since >= hangConfirm
 		return start, start || !seen
@@ -216,6 +230,21 @@ func BeginRequestedStart(root home.Root, mode string, now uint64) (bool, error) 
 	})
 }
 
+// WantClock follows a change that may need a clock. A clock that is about to
+// end without work would else record that nobody has to bring it back.
+func WantClock(root home.Root) error {
+	if record, err := ReadService(root); err != nil || record.Clock == nil {
+		return err
+	}
+	// The lock of the record orders this against the end of that clock.
+	_, err := ChangeService(root, func(r *ServiceRecord) bool {
+		changed := r.AtRest
+		r.AtRest = false
+		return changed
+	})
+	return err
+}
+
 // beginStart lets decide claim a start, or only change the record.
 func beginStart(root home.Root, now uint64, change func(home.Root, func(*ServiceRecord) bool) (ServiceRecord, error), decide func(*ServiceRecord, *Holder) (start, changed bool)) (bool, error) {
 	clock, err := Status(root, now)
@@ -230,6 +259,8 @@ func beginStart(root home.Root, now uint64, change func(home.Root, func(*Service
 	_, err = change(root, func(r *ServiceRecord) bool {
 		start, changed := decide(r, hung)
 		if begun = start; begun {
+			// Until the new clock works, somebody has to go on asking for it.
+			r.AtRest = false
 			r.AttemptAtMs, r.Background, r.EndToken, r.LastError, r.Hang, r.Replaces = &now, "", "", nil, nil, ""
 			if hung != nil {
 				r.Replaces = hung.Token
@@ -267,8 +298,10 @@ func beginClock(root home.Root, clock *ClockProcess, now uint64) (missedFrom uin
 }
 
 // endClock records the orderly end of the clock with token. It must not bring
-// back a home that was removed.
-func endClock(root home.Root, token string, now uint64, atRest bool) {
+// back a home that was removed. A clock that is being replaced stood still since
+// its last heartbeat. unneeded runs under the lock of the record, so a change
+// that needs a clock comes either before it or before WantClock.
+func endClock(root home.Root, token string, now, heartbeat uint64, unneeded func() bool) {
 	if _, gone := os.Stat(filepath.Join(root.Dir, dirName)); gone != nil {
 		return
 	}
@@ -276,7 +309,10 @@ func endClock(root home.Root, token string, now uint64, atRest bool) {
 		if r.Clock == nil || r.Clock.Token != token {
 			return false
 		}
-		r.EndedAtMs, r.AtRest = &now, atRest
+		if r.Replaces == token {
+			now = min(now, heartbeat)
+		}
+		r.EndedAtMs, r.AtRest = &now, unneeded != nil && unneeded()
 		return true
 	})
 }

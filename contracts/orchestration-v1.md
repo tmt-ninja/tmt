@@ -772,11 +772,15 @@ the clock back**: it returns with the next session hook, job write, board or
 - A clock that a person stopped stays stopped. In `manual` mode the clock comes back only
   if a person started it with `tmt service start` and did not stop it since.
 - A clock hangs when it holds the lock and its lease ran out. An automatic start replaces
-  it only when a second look, at least 30 seconds later, finds the same heartbeat, because
-  a computer that wakes from sleep finds every lease expired. `tmt service start` replaces
+  it only when a second look finds the same heartbeat after at least 30 seconds in which the
+  computer was awake, because a computer that wakes from sleep finds every lease expired.
+  A sound clock renews its lease within a second after a wake, also while a minute's work
+  goes on. `tmt service start` replaces
   it at once. The new clock ends the old one only as the exact recorded process, with its
   start time, and never one that beats again. Without that proof it starts nothing, and
   `lastError` has the code `SERVICE_CLOCK_HUNG` and the next step.
+- A clock that ended without scheduled work stays away until a session hook, a job write or
+  a duty needs one. From then on, a start that fails is tried again as after a crash.
 - After the gap each job and check runs **once**, for its newest missed time, not once per
   missed time. Times before a job was created or last changed, times during a stop by a
   person, and times of a paused job are not missed. This holds for every kind of clock.
@@ -813,7 +817,7 @@ deletes this state together with the data.
 | `scheduled`     | Whether work needs a clock                                                 |
 | `holder`        | Null, or `kind`, `pid`, `build`, `startedAtMs`, `heartbeatAtMs` and `leaseExpired`: true when the clock hangs and can be replaced |
 | `stoppedAtMs`   | When a person stopped it, else null                                        |
-| `endedAtMs`     | Since when no clock works, after any end; the last heartbeat after a crash. Null while the lock is held, and before the first clock |
+| `endedAtMs`     | Since when no clock works, after any end; the last heartbeat after a crash or a hang. Null while the lock is held, and before the first clock |
 | `lastError`     | Null, or `code`, `message` and `atMs` of the last failed start or run      |
 | `pathRecorded`  | Whether a person's PATH is recorded for this data folder                   |
 | `pathError`     | Only when a record exists and is not used: why                             |

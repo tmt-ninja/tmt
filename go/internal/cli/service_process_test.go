@@ -385,7 +385,7 @@ func TestACrashedOrHungClockComesBackAndRunsAMissedJobOnce(t *testing.T) {
 		if r.Hang == nil {
 			t.Fatal("the first look was not recorded")
 		}
-		r.Hang.SeenAtMs -= 60_000
+		r.Hang.SeenAwakeMs -= 60_000
 	})
 	ensure()
 	third := w.waitFor("running")
@@ -435,6 +435,28 @@ func (w *serviceWorld) shiftClock(by uint64) {
 	}
 	if err := os.WriteFile(path, body, 0600); err != nil {
 		w.Fatal(err)
+	}
+}
+
+// The clock may be about to end without work while the job is written.
+func TestAJobWriteEndsTheRestOfTheClock(t *testing.T) {
+	w := newServiceWorld(t)
+	w.addJob()
+	write := func(action string) {
+		t.Helper()
+		if result := w.run("", nil, "orch", "job", action, "j1", "--identity", "Owner", "--yes", "--json"); result.ExitCode != 0 {
+			t.Fatalf("%s: %s", action, result.Stdout)
+		}
+	}
+	write("pause")
+	now := uint64(time.Now().UnixMilli())
+	w.change(func(r *tick.ServiceRecord) {
+		r.Clock, r.EndedAtMs, r.AtRest = &tick.ClockProcess{Token: "33333333-3333-4333-8333-333333333333", PID: 1}, &now, true
+		r.AttemptAtMs = &now // the write itself starts no clock
+	})
+	write("resume")
+	if record, err := tick.ReadService(w.root); err != nil || record.AtRest {
+		t.Fatalf("record = %+v, %v", record, err)
 	}
 }
 

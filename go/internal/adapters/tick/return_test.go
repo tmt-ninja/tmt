@@ -4,6 +4,7 @@ package tick
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,7 +49,7 @@ func manualMode(t *testing.T, root home.Root) {
 func TestACrashedClockReturnsAndSaysWhenItEnded(t *testing.T) {
 	root := returnRoot(t)
 	const now = 10_000_000
-	if mayReturn(root, now) {
+	if mayReturn(root, awakeAt(now)) {
 		t.Fatal("a clock that never ran returns")
 	}
 	lease := holdClock(t, root, "run", now)
@@ -56,11 +57,11 @@ func TestACrashedClockReturnsAndSaysWhenItEnded(t *testing.T) {
 	if err := lease.Renew(now + 10_000); err != nil {
 		t.Fatal(err)
 	}
-	if status := serviceState(t, root, needed, now+11_000, "running"); status.EndedAtMs != nil || mayReturn(root, now+11_000) {
+	if status := serviceState(t, root, needed, now+11_000, "running"); status.EndedAtMs != nil || mayReturn(root, awakeAt(now+11_000)) {
 		t.Fatalf("a running clock = %+v", status)
 	}
 	crash(t, lease)
-	if status := serviceState(t, root, needed, now+12_000, "stopped"); status.EndedAtMs == nil || *status.EndedAtMs != now+10_000 || !mayReturn(root, now+12_000) {
+	if status := serviceState(t, root, needed, now+12_000, "stopped"); status.EndedAtMs == nil || *status.EndedAtMs != now+10_000 || !mayReturn(root, awakeAt(now+12_000)) {
 		t.Fatalf("after a crash = %+v", status)
 	}
 
@@ -76,17 +77,17 @@ func TestACrashedClockReturnsAndSaysWhenItEnded(t *testing.T) {
 	if from := beginClock(root, &ClockProcess{Token: next.holder.Token, PID: 1}, now+130_000); from != now+10_000-uint64(minuteMillis) {
 		t.Fatalf("missed from %d", from)
 	}
-	endClock(root, next.holder.Token, now+140_000, false)
+	endClock(root, next.holder.Token, now+140_000, now+130_000, nil)
 	if err := next.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if status := serviceState(t, root, needed, now+141_000, "stopped"); *status.EndedAtMs != now+140_000 || !mayReturn(root, now+141_000) {
+	if status := serviceState(t, root, needed, now+141_000, "stopped"); *status.EndedAtMs != now+140_000 || !mayReturn(root, awakeAt(now+141_000)) {
 		t.Fatalf("after an orderly end = %+v", status)
 	}
 
 	// Nothing is scheduled any more, so nobody asks again.
 	automaticStart(t, root, ServiceNeed{Mode: ServiceAuto}, now+142_000, false)
-	if mayReturn(root, now+142_000) {
+	if mayReturn(root, awakeAt(now+142_000)) {
 		t.Fatal("a clock without work returns")
 	}
 }
@@ -99,11 +100,11 @@ func TestAPersonsStopIsNoGap(t *testing.T) {
 	if err := StopService(root, now+1000); err != nil {
 		t.Fatal(err)
 	}
-	endClock(root, lease.holder.Token, now+2000, false)
+	endClock(root, lease.holder.Token, now+2000, now, nil)
 	if err := lease.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if mayReturn(root, now+100_000) {
+	if mayReturn(root, awakeAt(now+100_000)) {
 		t.Fatal("a stopped clock returns")
 	}
 	record, err := ReadService(root)
@@ -127,13 +128,13 @@ func TestInManualModeOnlyAPersonsClockReturns(t *testing.T) {
 	beginClock(root, &ClockProcess{Token: lease.holder.Token, PID: 1}, now)
 	crash(t, lease)
 	automaticStart(t, root, manual, now+1000, false)
-	if mayReturn(root, now+1000) {
+	if mayReturn(root, awakeAt(now+1000)) {
 		t.Fatal("a clock that no person started returns")
 	}
 	if begun, err := BeginRequestedStart(root, ServiceManual, now+2000); err != nil || !begun {
 		t.Fatal(begun, err)
 	}
-	if !mayReturn(root, now+70_000) {
+	if !mayReturn(root, awakeAt(now+70_000)) {
 		t.Fatal("a person's clock does not return")
 	}
 	automaticStart(t, root, manual, now+70_000, true)
@@ -149,7 +150,7 @@ func TestAHungClockNeedsASecondLook(t *testing.T) {
 	lease := holdClock(t, root, "run", now)
 	beginClock(root, &ClockProcess{Token: lease.holder.Token, PID: 1}, now)
 	const expired = now + leaseMillis
-	if mayReturn(root, expired-1) {
+	if mayReturn(root, awakeAt(expired-1)) {
 		t.Fatal("replaced before the lease ran out")
 	}
 	if status := serviceState(t, root, needed, expired, "unconfirmed"); !status.Holder.LeaseExpired || status.EndedAtMs != nil {
@@ -157,7 +158,7 @@ func TestAHungClockNeedsASecondLook(t *testing.T) {
 	}
 	look := func(at uint64, may, start bool) {
 		t.Helper()
-		if got := mayReturn(root, at); got != may {
+		if got := mayReturn(root, awakeAt(at)); got != may {
 			t.Fatalf("may return at %d = %t", at, got)
 		}
 		automaticStart(t, root, needed, at, start)
@@ -177,6 +178,117 @@ func TestAHungClockNeedsASecondLook(t *testing.T) {
 	// A person's start does not wait for a second look.
 	if begun, err := BeginRequestedStart(root, ServiceAuto, again+hangConfirm+serviceStartWait); err != nil || !begun {
 		t.Fatal(begun, err)
+	}
+}
+
+// A lid that opens for a moment leaves the first look behind, and the next
+// wake finds the same heartbeat hours later.
+func TestSleepIsNoSecondLookAtAHungClock(t *testing.T) {
+	root := returnRoot(t)
+	const now, hours, awake = 10_000_000, 5 * 3_600_000, 700_000
+	lease := holdClock(t, root, "run", now)
+	beginClock(root, &ClockProcess{Token: lease.holder.Token, PID: 1}, now)
+	look := func(at Moment, want bool) {
+		t.Helper()
+		if may := mayReturn(root, at); may != want {
+			t.Fatalf("may return at %+v = %t", at, may)
+		}
+		if begun, err := BeginAutomaticStart(root, needed, at); err != nil || begun != want {
+			t.Fatalf("start at %+v = %t, %v", at, begun, err)
+		}
+	}
+	automaticStart(t, root, needed, now+leaseMillis, false)
+	first := Moment{WallMs: now + leaseMillis, AwakeMs: awake}
+	if _, err := ChangeService(root, func(r *ServiceRecord) bool { r.Hang.SeenAwakeMs = first.AwakeMs; return true }); err != nil {
+		t.Fatal(err)
+	}
+	look(Moment{WallMs: first.WallMs + hours, AwakeMs: awake + 1000}, false)
+	look(Moment{WallMs: first.WallMs + hours + hangConfirm, AwakeMs: awake + hangConfirm - 1}, false)
+	look(Moment{WallMs: first.WallMs + hours + hangConfirm, AwakeMs: awake + hangConfirm}, true)
+}
+
+// restingClock is a clock that ended because nothing was scheduled.
+func restingClock(t *testing.T, now uint64) home.Root {
+	t.Helper()
+	root := returnRoot(t)
+	lease := holdClock(t, root, "run", now)
+	beginClock(root, &ClockProcess{Token: lease.holder.Token, PID: 1}, now)
+	endClock(root, lease.holder.Token, now, now, func() bool { return true })
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if mayReturn(root, awakeAt(now+1000)) {
+		t.Fatal("a clock without work returns")
+	}
+	return root
+}
+
+func TestAfterARestAFailedStartIsTriedAgain(t *testing.T) {
+	const now = 10_000_000
+	root := restingClock(t, now)
+	automaticStart(t, root, needed, now+1000, true)
+	// The new clock fails before it works.
+	if !mayReturn(root, awakeAt(now+1000+serviceStartEvery)) {
+		t.Fatal("nobody asks for the clock again")
+	}
+	automaticStart(t, root, needed, now+1000+serviceStartEvery, true)
+}
+
+func TestWorkThatComesWhileAnIdleClockEndsBringsItBack(t *testing.T) {
+	const now = 10_000_000
+	t.Run("after its end", func(t *testing.T) {
+		root := restingClock(t, now)
+		if err := WantClock(root); err != nil || !mayReturn(root, awakeAt(now+1000)) {
+			t.Fatalf("the clock stays away, %v", err)
+		}
+	})
+	t.Run("during its last look", func(t *testing.T) {
+		root := returnRoot(t)
+		lease := holdClock(t, root, "run", now)
+		beginClock(root, &ClockProcess{Token: lease.holder.Token, PID: 1}, now)
+		wanted := make(chan error, 1)
+		endClock(root, lease.holder.Token, now, now, func() bool {
+			go func() { wanted <- WantClock(root) }()
+			return true // it looked just before the job was written
+		})
+		if err := errors.Join(<-wanted, lease.Close()); err != nil || !mayReturn(root, awakeAt(now+1000)) {
+			t.Fatalf("the clock stays away, %v", err)
+		}
+	})
+	t.Run("before its last look", func(t *testing.T) {
+		watch := backgroundWatch{}
+		scheduled := false
+		watch.needed = func(context.Context) (bool, error) { return scheduled, nil }
+		if watch.unneeded() {
+			t.Fatal("a clock that ends for another reason rests")
+		}
+		watch.idled.Store(true)
+		if !watch.unneeded() {
+			t.Fatal("an idle clock does not rest")
+		}
+		if scheduled = true; watch.unneeded() {
+			t.Fatal("a clock with work rests")
+		}
+	})
+}
+
+// A hung clock can still end by itself when its replacement asks. The jobs of
+// the time in which it stood still are missed all the same.
+func TestAReplacedClockEndedWithItsLastHeartbeat(t *testing.T) {
+	root := returnRoot(t)
+	const now, stood = 10_000_000, 3_600_000
+	lease := holdClock(t, root, "run", now)
+	beginClock(root, &ClockProcess{Token: lease.holder.Token, PID: 1}, now)
+	if begun, err := BeginRequestedStart(root, ServiceAuto, now+stood); err != nil || !begun {
+		t.Fatal(begun, err)
+	}
+	endClock(root, lease.holder.Token, now+stood+100, lease.holder.HeartbeatAtMs, nil)
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next := holdClock(t, root, "run", now+stood+200)
+	if from := beginClock(root, &ClockProcess{Token: next.holder.Token, PID: 1}, now+stood+200); from != now-uint64(minuteMillis) {
+		t.Fatalf("missed from %d", from)
 	}
 }
 

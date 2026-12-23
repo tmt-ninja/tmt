@@ -101,6 +101,18 @@ func beginBackground(ctx context.Context, root home.Root, store *storage.Storage
 	return watched, watch, nil
 }
 
+// unneeded reports whether the clock ends for lack of work and still has none.
+// The watch looks only once a minute, so work can have come since.
+func (w *backgroundWatch) unneeded() bool {
+	if !w.idled.Load() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	needed, err := w.needed(ctx)
+	return err == nil && !needed
+}
+
 // asked reads the record. A record without this clock's token belongs to a
 // removed or replaced home; a damaged one could hide a stop.
 func (w *backgroundWatch) asked() bool {

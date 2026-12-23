@@ -82,18 +82,18 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 	}
 	closeStore = store.Close
 	var ending func() bool
-	atRest := func() bool { return false }
+	var unneeded func() bool
 	if options.Background {
 		watched, watch, err := beginBackground(ctx, root, store, lease.holder.Token, options.Executable)
 		if err != nil {
 			return false, err
 		}
 		defer watch.stop()
-		ctx, ending, atRest = watched, watch.end.Load, watch.idled.Load
+		ctx, ending, unneeded = watched, watch.end.Load, watch.unneeded
 	}
 	token := lease.holder.Token
 	missedFrom := beginClock(root, ownClockProcess(ctx, token), clock.now().wallMs)
-	defer func() { endClock(root, token, clock.now().wallMs, atRest()) }()
+	defer func() { endClock(root, token, clock.now().wallMs, lease.holder.HeartbeatAtMs, unneeded) }()
 	env := childEnv(root)
 	extensionEnv, err := extcmd.Environment(root)
 	if err != nil {
