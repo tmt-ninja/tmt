@@ -93,12 +93,23 @@ func (s *Server) admitGuest(ctx context.Context, d colabstore.DeviceContext, pag
 	return s.owner.Store.AdmitMember(ctx, s.owner.Key, d, page, 0, op, s.guestRole)
 }
 
+// isGuest reports whether a request for the app comes from a member of the hub's
+// network. Someone who was removed still gets it: the app tells them.
+func (s *Server) isGuest(raw string) bool {
+	var d colabstore.DeviceContext
+	if raw == "" || !s.isHub() || strict([]byte(raw), &d) != nil {
+		return false
+	}
+	_, ok := d.GuestKey()
+	return ok
+}
+
 // guestRequest answers everything that a guest's browser asks for. Whatever it
 // is not, it gets the same answer, so that nobody learns what there is.
 func (s *Server) guestRequest(w http.ResponseWriter, r *http.Request, d colabstore.DeviceContext, key [32]byte) {
 	refuse := func() { deny(w, http.StatusForbidden) }
 	file, isFile := strings.CutPrefix(r.URL.Path, guestPath+"/files/")
-	if r.Method != http.MethodGet || !s.isHub() || !(isFile && colabmodel.ValidGeneratedID(file)) && !(r.URL.Path == guestPath && offers(r, guestProtocol)) {
+	if r.Method != http.MethodGet || !s.isHub() || !(isFile && colabmodel.ValidGeneratedID(file)) && r.URL.Path != guestPath {
 		refuse()
 		return
 	}
@@ -114,7 +125,11 @@ func (s *Server) guestRequest(w http.ResponseWriter, r *http.Request, d colabsto
 		return
 	}
 	if !isFile {
-		s.guestSocket(w, r, d, g)
+		if offers(r, guestProtocol) {
+			s.guestSocket(w, r, d, g)
+		} else {
+			w.WriteHeader(http.StatusNoContent) // they have access: a socket that fails cannot say
+		}
 		return
 	}
 	data, err := s.guestFile(r.Context(), g.Page, file)
@@ -436,7 +451,7 @@ func (p *guestPeer) tellThreads() {
 		}
 		if err == nil {
 			c := v.Conversations()
-			err = p.send("threads", object{"writer": p.writer(), "threads": c.GuestThreads(), "replies": c.GuestReplies()})
+			err = p.send("threads", object{"page": p.grant.Page, "writer": p.writer(), "threads": c.GuestThreads(), "replies": c.GuestReplies()})
 		}
 		if err != nil {
 			p.end() // it comes back and gets them

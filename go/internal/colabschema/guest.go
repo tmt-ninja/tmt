@@ -10,9 +10,19 @@ import (
 // what is not on the page already stays as it is. This looks at what a change
 // did, not at the operations that did it, so no operation leads around it.
 
-// guestMoves are the blocks that a guest may move, and nothing else: HTML runs
-// in everyone's page, and a question or a work item is a decision.
-var guestMoves = map[string]bool{"mockup": true, "question": true, "work-bundle": true}
+// guestEdits are the blocks whose content is a guest's to edit. Every other one
+// they may move, and nothing else: HTML runs in everyone's page, a question or
+// a work item is a decision, and a type that is not named here is one of those
+// until someone says otherwise.
+var guestEdits = map[string]bool{
+	"paragraph": true, "quote": true, "divider": true, "heading": true, "list": true, "todo": true,
+	"table": true, "row": true, "card": true, "callout": true, "code": true, "image": true,
+	"page-view": true, "chart": true, "diagram": true,
+}
+
+func guestOnlyMoves(block fieldsMap) bool {
+	return block != nil && !guestEdits[stringOf(block["type"])]
+}
 
 func refuseGuest(id, why string) error {
 	return &BlockRefused{ID: id, Code: "COLAB_GUEST", Reason: why}
@@ -60,7 +70,7 @@ func guestBlock(id string, old, now fieldsMap, files map[string]bool) error {
 	if SameBlock(old, now) {
 		return nil
 	}
-	if guestMoves[stringOf(old["type"])] || guestMoves[stringOf(now["type"])] {
+	if guestOnlyMoves(old) || guestOnlyMoves(now) {
 		if old == nil || !reflect.DeepEqual(unplaced(old), unplaced(now)) {
 			return refuseGuest(id, "a guest only moves this block")
 		}
@@ -96,7 +106,7 @@ func guestGiven(block fieldsMap) given {
 
 // guestKeeps are the blocks that a guest does not delete.
 func guestKeeps(block fieldsMap) bool {
-	return guestMoves[stringOf(block["type"])] || guestGiven(block) != given{}
+	return guestOnlyMoves(block) || guestGiven(block) != given{}
 }
 
 func unplaced(block fieldsMap) fieldsMap {

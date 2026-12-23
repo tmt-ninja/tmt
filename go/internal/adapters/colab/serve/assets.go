@@ -175,7 +175,16 @@ func publicAsset(name string, body []byte) bool {
 	}
 	return false
 }
+
+// serveGuest gives a hub's guest the app, which opens as their view of the one
+// page. It is the same for everyone and holds nothing of the space.
+func (a *App) serveGuest(w http.ResponseWriter, r *http.Request) {
+	a.serveTo(w, r, true, `<meta name="tmt-colab-guest" content="">`)
+}
 func (a *App) serve(w http.ResponseWriter, r *http.Request, owner bool) {
+	a.serveTo(w, r, owner, "")
+}
+func (a *App) serveTo(w http.ResponseWriter, r *http.Request, owner bool, mark string) {
 	name := r.URL.Path
 	mount := r.Header.Get("Tmt-Mount")
 	meta := ""
@@ -253,7 +262,7 @@ func (a *App) serve(w http.ResponseWriter, r *http.Request, owner bool) {
 	}
 	if name == "/index.html" {
 		text := strings.ReplaceAll(string(body), "\"./assets/", "\"./assets/"+a.version+"/")
-		body = []byte(strings.ReplaceAll(text, "</head>", meta+"</head>"))
+		body = []byte(strings.ReplaceAll(text, "</head>", meta+mark+"</head>"))
 	}
 	reply(w, 200, types[path.Ext(name)], body)
 }

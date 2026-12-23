@@ -4,7 +4,7 @@ import type { PageRouting } from './page-routing.js';
 import type { MountMockup } from './structured-page.js';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ImageDownload } from './image-download.js';
-import { followedSystem, type DesignSystemSource } from './design-system.js';
+import { followedSystem, readerDesignSystem, type DesignSystemSource } from './design-system.js';
 import { mountRenderer, sourceFrameKey } from './renderer.js';
 import type {
   AnchorCheck,
@@ -393,14 +393,18 @@ export function useMockupMount(
               },
             }
           : {}),
-        designSystem: {
-          release: async (system, lock) => designSystems?.release(system, lock),
-          draft: async (system) => {
-            if (!designSystems) throw new Error('No design systems here.');
-            return designSystems.draft(system);
-          },
-          watch: (system, changed) => designSystems?.watch(system, changed) ?? (() => {}),
-        },
+        // The renderer knows this one by identity: any system but the built-in gets a notice.
+        designSystem:
+          designSystems === readerDesignSystem
+            ? designSystems
+            : {
+                release: async (system, lock) => designSystems?.release(system, lock),
+                draft: async (system) => {
+                  if (!designSystems) throw new Error('No design systems here.');
+                  return designSystems.draft(system);
+                },
+                watch: (system, changed) => designSystems?.watch(system, changed) ?? (() => {}),
+              },
       }).then(
         (frame) => {
           // A change while the frame was being created reaches it here.

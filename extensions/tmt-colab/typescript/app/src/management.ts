@@ -37,6 +37,7 @@ import {
   verifyRegistration,
   type Registration,
 } from './registration.js';
+import { GuestRefused, guestView, type GuestPort } from './guest-port.js';
 import { storagePort, type StoragePort } from './storage-usage.js';
 import { readTemplates, type TemplateListing } from './templates.js';
 
@@ -110,6 +111,8 @@ export interface OrderResult {
 
 export interface ManagementPort {
   readonly storage?: StoragePort;
+  /** One person on one page (#8764); absent on a space that takes no guests. */
+  readonly guests?: GuestPort;
   read(page: string, signal?: AbortSignal): Promise<ManagementView>;
   prepare(view: ManagementView, selection: Selection): Promise<Pending>;
   send(pending: Pending): Promise<Acknowledgment>;
@@ -536,6 +539,16 @@ function projectPages(changes: readonly ProjectChange[]) {
 }
 export class ManagementClient implements ManagementPort {
   readonly storage: StoragePort;
+  readonly guests: GuestPort = {
+    read: async (page) => guestView((await this.guest(page, 'guest.read', {})).guest),
+    invite: async (page, name) => {
+      const answer = await this.guest(page, 'guest.invite', { name });
+      requireValue(typeof answer.url === 'string' && answer.url.startsWith('https://'));
+      return { view: guestView(answer.guest), url: answer.url };
+    },
+    remove: async (page, memberId) =>
+      guestView((await this.guest(page, 'guest.remove', { memberId })).guest),
+  };
   constructor(
     readonly mount: URL,
     readonly registration: Registration,
@@ -743,12 +756,38 @@ export class ManagementClient implements ManagementPort {
       throw new ManagementError('UNKNOWN');
     }
   }
+  /** The serve answers with the guest as it is after the request. What it refused changed nothing. */
+  private async guest(
+    page: string,
+    operation: 'guest.read' | 'guest.invite' | 'guest.remove',
+    payload: object,
+  ): Promise<Record<string, any>> {
+    try {
+      const answer = await this.signed(page, operation, payload, crypto.randomUUID(), 30_000);
+      exactKeys(answer, ['operationId', 'guest', ...(operation === 'guest.invite' ? ['url'] : [])]);
+      return answer;
+    } catch (error) {
+      if (error instanceof ManagementError && !['UNKNOWN', 'UNAVAILABLE'].includes(error.code))
+        throw new GuestRefused(error.code);
+      throw error;
+    }
+  }
   /** One signed request that names no revision; the caller checks the shape of the reply. */
   private async signed(
     page: string,
-    operation: 'page.projects' | 'project.manage' | 'page.pin' | 'page.new' | 'template.default',
+    operation:
+      | 'page.projects'
+      | 'project.manage'
+      | 'page.pin'
+      | 'page.new'
+      | 'template.default'
+      | 'guest.read'
+      | 'guest.invite'
+      | 'guest.remove',
     payload: object,
     id: string,
+    /** Longer where the serve asks Remote first. */
+    patience?: number,
   ): Promise<Record<string, any>> {
     const bytes = text(JSON.stringify(payload));
     const issuedAt = Date.now(),
@@ -774,6 +813,7 @@ export class ManagementClient implements ManagementPort {
         signature: encodeBinary(signature),
       }),
       expiresAt,
+      patience,
     );
     if (v === null || typeof v !== 'object' || (v as { operationId?: unknown }).operationId !== id)
       throw new ManagementError('UNKNOWN');
@@ -811,7 +851,7 @@ export class ManagementClient implements ManagementPort {
     }
     return v as unknown as Acknowledgment;
   }
-  private async post(body: string, expiresAt: number) {
+  private async post(body: string, expiresAt: number, patience = 10_000) {
     if (Date.now() >= expiresAt) throw new ManagementError('EXPIRED');
     let response: Response;
     try {
@@ -819,7 +859,7 @@ export class ManagementClient implements ManagementPort {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body,
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(patience),
       });
     } catch {
       throw new ManagementError('UNKNOWN');
@@ -846,6 +886,7 @@ export class ManagementClient implements ManagementPort {
           COLAB_SPACE_FULL: 409,
           COLAB_SPACE_USED_UP: 409,
           COLAB_TEAM_TAKEN: 409,
+          GUEST_TAKEN: 409,
           TEMPLATE_CHANGED: 409,
           PROJECT_PREFIX_ISSUED: 409,
           CAPACITY: 503,
