@@ -121,7 +121,7 @@ type HistoryPreview struct {
 	Discard    *colabstore.HistoryDiscard `json:"discard"`
 }
 
-func (o *Owner) historyBlock(ctx context.Context, v *View, local string) (string, error) {
+func (v *View) historyBlock(local, pinned string, seq uint64) (string, error) {
 	a := v.snapshot.Authority
 	p := a.Policy
 	if v.snapshot.Frozen {
@@ -129,10 +129,6 @@ func (o *Owner) historyBlock(ctx context.Context, v *View, local string) (string
 	}
 	if !p.Writable() {
 		return "Page is archived or deleted.", nil
-	}
-	pinned, seq, err := o.Store.PinnedContent(ctx, a.Page)
-	if err != nil {
-		return "", err
 	}
 	switch {
 	case p.Epoch != 1 || len(v.batch.Baseline) > 0:
@@ -153,22 +149,53 @@ func (o *Owner) historyBlock(ctx context.Context, v *View, local string) (string
 	return "", nil
 }
 
-// PreviewHistory measures the same paired replacement as DiscardHistory.
-// Candidate edits only exercise the decoder and admission checks.
-func (o *Owner) PreviewHistory(ctx context.Context, v *View, source *string) (*HistoryPreview, error) {
+// PreviewHistory measures the same paired replacement as DiscardHistory, and
+// what the page stores now, at one moment of the space. Candidate edits only
+// exercise the decoder and admission checks.
+func (o *Owner) PreviewHistory(ctx context.Context, id string, source *string) (*colabstore.Usage, *HistoryPreview, error) {
+	local, err := o.Key.LocalWriterID()
+	if err != nil {
+		return nil, nil, err
+	}
+	var usage *colabstore.Usage
+	var p *colabstore.PageSnapshot
+	var pinned string
+	var seq uint64
+	var discard *colabstore.HistoryDiscard
+	err = o.Store.Together(ctx, o.Key, func(r *colabstore.Reading) error {
+		var err error
+		if usage, p, err = r.Usage(ctx, id); err != nil {
+			return err
+		}
+		if pinned, seq, err = r.PinnedContent(ctx, id); err != nil {
+			return err
+		}
+		if st := p.Streams[local]; st != nil {
+			discard, err = r.HistoryDiscardSize(ctx, colabstore.Stream{Page: id, Epoch: p.Authority.Policy.Epoch, ID: local}, st.Last)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	v, err := o.foldStored(ctx, p)
+	if err != nil {
+		return nil, nil, err
+	}
+	reason, err := v.historyBlock(local, pinned, seq)
+	if err != nil {
+		return nil, nil, err
+	}
+	preview, err := o.previewHistory(ctx, v, local, reason, discard, source)
+	return usage, preview, err
+}
+
+func (o *Owner) previewHistory(ctx context.Context, v *View, local, reason string, discard *colabstore.HistoryDiscard, source *string) (*HistoryPreview, error) {
 	before, err := v.StoredGzipBytes()
 	if err != nil {
 		return nil, err
 	}
 	r := &HistoryPreview{Before: before, Detail: "Fit unknown. Supply the proposed HTML with --source FILE (or --source - for stdin).", Loss: "Discarded content edits and deleted text in the rebuilt writer checkpoint would no longer be recoverable. Current source, metadata, comments and threads must be preserved."}
-	local, err := o.Key.LocalWriterID()
-	if err != nil {
-		return nil, err
-	}
-	reason, err := o.historyBlock(ctx, v, local)
-	if err != nil {
-		return nil, err
-	}
 	if reason != "" {
 		r.Blocked = &reason
 		return r, nil
@@ -230,9 +257,8 @@ func (o *Owner) PreviewHistory(ctx context.Context, v *View, source *string) (*H
 			r.Detail = fmt.Sprintf("The supplied write could not be prepared: %v", err)
 		}
 	}
-	a := snap.Authority
 	// A checkpoint changes neither the history mode nor any grants.
 	r.Changes, r.Recipients = new(bool), new(int)
-	r.Discard, err = o.Store.HistoryDiscardSize(ctx, colabstore.Stream{Page: a.Page, Epoch: a.Policy.Epoch, ID: local}, v.snapshot.Streams[local].Last)
-	return r, err
+	r.Discard = discard
+	return r, nil
 }

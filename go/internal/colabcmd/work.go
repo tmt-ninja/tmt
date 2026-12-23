@@ -29,7 +29,47 @@ func manualState(meta object) any {
 
 // Read only direct children. Archived links stay in order but do not
 // contribute to progress. An unavailable state cannot count as done.
-func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colabstore.Catalog, id string, v *page.View, list bool) error {
+func (c *command) inspectPage(ctx context.Context, o *page.Owner, selector string, list bool) error {
+	var id string
+	var v *page.View
+	var children []any
+	type content struct{ state, title any }
+	contents := map[string]content{}
+	catalog, err := o.ReadTogether(ctx, func(catalog *colabstore.Catalog) (ids []string, err error) {
+		if id, err = resolvePage(catalog, selector); err != nil {
+			return nil, err
+		}
+		for _, row := range catalog.Pages {
+			if row.ID == id || slices.Contains(children, any(row.ID)) {
+				ids = append(ids, row.ID)
+			}
+		}
+		return ids, nil
+	}, func(read string, view *page.View, err error) error {
+		if err != nil {
+			delete(contents, read)
+			if read == id {
+				return err
+			}
+			return nil // a sub-page that cannot be read counts as unknown
+		}
+		if view.Frozen() {
+			return colabstore.ErrConflict
+		}
+		meta, _ := view.Content["meta"].(object)
+		contents[read] = content{manualState(meta), meta["title"]}
+		if read != id {
+			return nil
+		}
+		v, children = view, []any{}
+		if work, _ := meta["work"].(object); work != nil {
+			children, err = colabschema.WorkChildren(work)
+		}
+		return err
+	}, nil)
+	if err != nil {
+		return err
+	}
 	meta, _ := v.Content["meta"].(object)
 	state := manualState(meta)
 	if list && state == nil {
@@ -40,41 +80,19 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 	for _, row := range catalog.Pages {
 		rows[row.ID] = row
 	}
-	if head.Revision != catalog.Revision || rows[id].Revision != v.Revision {
-		return colabstore.ErrConflict
-	}
 	work, _ := meta["work"].(object)
-	children := []any{}
-	if work != nil {
-		var err error
-		children, err = colabschema.WorkChildren(work)
-		if err != nil {
-			return err
-		}
-	}
 	subpages := []object{}
 	counts := map[string]int{"total": 0, "done": 0, "todo": 0, "inProgress": 0, "unknown": 0}
 	for _, key := range children {
 		child := key.(string)
-		row, known := rows[child]
+		row, read := rows[child], contents[child]
 		item := object{"pageId": child, "archived": row.Archived, "state": nil, "title": nil}
 		if number := catalog.Number(child); number != "" {
 			item["workNumber"] = number
 		}
-		if known {
-			cv, err := o.Read(ctx, child)
-			if err == nil {
-				if cv.Revision != row.Revision {
-					return colabstore.ErrConflict
-				}
-				cm, _ := cv.Content["meta"].(object)
-				item["state"] = manualState(cm)
-				if !row.Archived {
-					item["title"] = cm["title"]
-				}
-			} else if ctx.Err() != nil {
-				return ctx.Err()
-			}
+		item["state"] = read.state
+		if !row.Archived {
+			item["title"] = read.title
 		}
 		subpages = append(subpages, item)
 		if row.Archived {
@@ -91,13 +109,6 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 		default:
 			counts["unknown"]++
 		}
-	}
-	token, err := o.Store.ListToken(ctx)
-	if err != nil {
-		return err
-	}
-	if token != catalog.Token {
-		return colabstore.ErrConflict
 	}
 	var out object
 	if list {

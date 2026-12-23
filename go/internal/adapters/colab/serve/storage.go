@@ -161,18 +161,12 @@ type StorageReport struct {
 func ReadStorage(ctx context.Context, root, exe string) (StorageReport, error) {
 	report := StorageReport{Version: 1, Pages: []*colabstore.Usage{}}
 	err := ReadLocal(ctx, root, exe, func(o *page.Owner) error {
-		catalog, err := o.Store.Catalog(ctx, o.Key)
+		catalog, usage, err := spaceUsage(ctx, o)
 		if err != nil {
 			return err
 		}
 		report.Space = catalog.Space
-		for _, p := range catalog.Pages {
-			u, _, err := storagePage(ctx, o, p.ID)
-			if err != nil {
-				return err
-			}
-			report.Pages = append(report.Pages, u)
-		}
+		report.Pages = append(report.Pages, usage...)
 		report.Bytes, report.Free, err = o.Store.DatabaseBytes(ctx)
 		return err
 	})
@@ -214,6 +208,40 @@ func measureTotal(u *colabstore.Usage) {
 	u.Total = &total
 }
 
+// spaceUsage measures every page at one moment. A page that cannot be decoded
+// fails it, except an archived one, whose title is not shown.
+func spaceUsage(ctx context.Context, o *page.Owner) (*colabstore.Catalog, []*colabstore.Usage, error) {
+	titles := map[string]string{}
+	var usage []*colabstore.Usage
+	catalog, err := o.ReadTogether(ctx, func(c *colabstore.Catalog) ([]string, error) { return c.IDs, nil }, func(id string, v *page.View, err error) error {
+		if err != nil {
+			return err
+		}
+		meta, _ := v.Content["meta"].(object)
+		titles[id], _ = meta["title"].(string)
+		return nil
+	}, func(r *colabstore.Reading, c *colabstore.Catalog) error {
+		usage = nil
+		for _, p := range c.Pages {
+			u, _, err := r.Usage(ctx, p.ID)
+			if err != nil {
+				return err
+			}
+			usage = append(usage, u)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, u := range usage {
+		if title, ok := titles[u.Page]; ok && (u.Skipped == nil || *u.Skipped != "archived") {
+			u.Title = &title
+		}
+	}
+	return catalog, usage, nil
+}
+
 func storagePage(ctx context.Context, o *page.Owner, id string) (*colabstore.Usage, *page.View, error) {
 	u, err := o.Store.Usage(ctx, o.Key, id)
 	if err != nil || u.Skipped != nil && *u.Skipped == "archived" {
@@ -229,58 +257,56 @@ func storagePage(ctx context.Context, o *page.Owner, id string) (*colabstore.Usa
 	return u, v, nil
 }
 
+// PreviewSpaceCleanup estimates a cleanup of every page and needs no writer.
+func PreviewSpaceCleanup(ctx context.Context, root, exe string) ([]CleanupPage, error) {
+	pages := []CleanupPage{}
+	err := ReadLocal(ctx, root, exe, func(o *page.Owner) error {
+		_, usage, err := spaceUsage(ctx, o)
+		for _, u := range usage {
+			pages = append(pages, cleanupEstimate(u, true))
+		}
+		return err
+	})
+	return pages, err
+}
+
 // Cleanup uses one writer for the entire batch. It never repeats a request
 // after an uncertain socket outcome. A failed page with a known outcome
 // remains in the returned prefix.
-func Cleanup(ctx context.Context, root, exe string, ids []string, dry bool) ([]CleanupPage, error) {
+func Cleanup(ctx context.Context, root, exe string, ids []string) ([]CleanupPage, error) {
 	pages := make([]CleanupPage, 0, len(ids))
-	if !dry {
-		s, err := openOwner(ctx, root, exe, false)
-		if err == nil {
-			defer s.release()
-			for _, id := range ids {
-				u, v, err := storagePage(ctx, s.owner, id)
-				if err != nil {
-					return pages, err
-				}
-				item := cleanupEstimate(u, false)
-				s.combineStorage(ctx, u, v, &item, time.Now().Add(4*colabdecoder.Deadline))
-				pages = append(pages, item)
-				if item.Error != nil {
-					return pages, nil
-				}
+	s, err := openOwner(ctx, root, exe, false)
+	if err == nil {
+		defer s.release()
+		for _, id := range ids {
+			u, v, err := storagePage(ctx, s.owner, id)
+			if err != nil {
+				return pages, err
 			}
-			s.owner.Store.ReclaimFreePages(ctx)
-			return pages, nil
+			item := cleanupEstimate(u, false)
+			s.combineStorage(ctx, u, v, &item, time.Now().Add(4*colabdecoder.Deadline))
+			pages = append(pages, item)
+			if item.Error != nil {
+				return pages, nil
+			}
 		}
-		if !errors.Is(err, colabstore.ErrAlreadyServing) {
-			return pages, err
-		}
+		s.owner.Store.ReclaimFreePages(ctx)
+		return pages, nil
+	}
+	if !errors.Is(err, colabstore.ErrAlreadyServing) {
+		return pages, err
 	}
 	for _, id := range ids {
-		body, err := json.Marshal(object{"version": 1, "page": id, "dryRun": dry})
+		body, err := json.Marshal(object{"version": 1, "page": id, "dryRun": false})
 		if err != nil {
 			return pages, err
 		}
 		code, raw, err := Post(ctx, root, local+"reclaim", body)
-		if dry && len(pages) == 0 && errors.Is(err, ErrNotServing) {
-			err = ReadLocal(ctx, root, exe, func(o *page.Owner) error {
-				for _, id := range ids {
-					u, _, err := storagePage(ctx, o, id)
-					if err != nil {
-						return err
-					}
-					pages = append(pages, cleanupEstimate(u, true))
-				}
-				return nil
-			})
-			return pages, err
-		}
 		if err != nil {
 			return pages, err
 		}
 		var item CleanupPage
-		if strict(raw, &item) != nil || !item.valid(code, id, dry) {
+		if strict(raw, &item) != nil || !item.valid(code, id) {
 			return pages, ErrUnavailable
 		}
 		pages = append(pages, item)
@@ -291,8 +317,8 @@ func Cleanup(ctx context.Context, root, exe string, ids []string, dry bool) ([]C
 	return pages, nil
 }
 
-func (p CleanupPage) valid(code int, id string, dry bool) bool {
-	if p.Page != id || p.Version != 1 || p.DryRun != dry || !slices.Equal(p.Kept, []string{"comments", "threads", "archive"}) {
+func (p CleanupPage) valid(code int, id string) bool {
+	if p.Page != id || p.Version != 1 || p.DryRun || !slices.Equal(p.Kept, []string{"comments", "threads", "archive"}) {
 		return false
 	}
 	estimate, ok := p.Freeable["history"]
@@ -301,47 +327,22 @@ func (p CleanupPage) valid(code int, id string, dry bool) bool {
 		return false
 	}
 	if p.Error != nil {
-		return !dry && code == 503 && p.Error.Code == "COLAB_UNAVAILABLE"
+		return code == 503 && p.Error.Code == "COLAB_UNAVAILABLE"
 	}
-	return code == 200 && p.Freed.History != nil && (!dry || *p.Freed.History == 0)
+	return code == 200 && p.Freed.History != nil
 }
 
-// PreviewCleanup keeps both estimates on a single read-only connection.
-// Discard the entire result if the space changed between the two reads.
+// PreviewCleanup returns both estimates for one moment of the page.
 func PreviewCleanup(ctx context.Context, root, exe, id string, source *string) (CleanupPage, *page.HistoryPreview, error) {
 	var r CleanupPage
 	var preview *page.HistoryPreview
 	err := ReadLocal(ctx, root, exe, func(o *page.Owner) error {
-		start, err := o.Store.ReadGeneration(ctx)
+		u, p, err := o.PreviewHistory(ctx, id, source)
 		if err != nil {
 			return err
 		}
-		u, v, err := storagePage(ctx, o, id)
-		if err != nil {
-			return err
-		}
-		r = cleanupEstimate(u, true)
-		if v == nil {
-			v, err = o.Read(ctx, id)
-			if err != nil {
-				return err
-			}
-		}
-		preview, err = o.PreviewHistory(ctx, v, source)
-		if err != nil {
-			return err
-		}
-		end, err := o.Store.ReadGeneration(ctx)
-		if err != nil {
-			return err
-		}
-		if end != start {
-			return ErrStaleBase
-		}
+		r, preview = cleanupEstimate(u, true), p
 		return nil
 	})
-	if err != nil {
-		return CleanupPage{}, nil, err
-	}
-	return r, preview, nil
+	return r, preview, err
 }

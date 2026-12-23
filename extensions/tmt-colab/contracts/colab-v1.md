@@ -8576,12 +8576,23 @@ These measurements describe the merge-only path. A page that is
 [eligible for collection](#content-collection-8101) GC-encodes its content at a new checkpoint instead, so its
 size follows what it shows; every other page retains merge-only bytes. `percent` still includes the gzipped state.
 
+### Owner reads beside a writer (#8753)
+
+A read command never refuses because something else changed the space while it ran. `show`,
+`subpage ls`, `ls`, `storage` and `storage reclaim --dry-run` print the list and every page they use
+as they were at one moment; `page reclaim PAGE --dry-run` does so for its page. A change during the
+read is either all in the answer or not in it. Work statuses and attachment sizes are observations
+with a time of their own. Changes to pages alone cannot keep a read from ending. Only a page that
+gets another sub-page in each of eight rounds ends `show` and `subpage ls` with a message that
+nothing was changed and the command is safe to run again. A page that is gone, a damaged one and a
+stream with conflicting originals are refused as before. Writes keep their fences and conflicts.
+
 ### Local storage and reclaim (#5283)
 
 `tmt colab storage [--json]` reads the owner's local page catalog and reports retained payload bytes.
 `page reclaim PAGE [--dry-run] [--json]` handles one page; `storage reclaim [--dry-run] [--json]`
 visits the non-deleted pages of the space. An active serve owns writes; stopped commands hold its
-lifecycle lock. The serve exposes strict version-1 page requests on `POST /.tmt/colab/local/storage`
+lifecycle lock. A dry run writes nothing and reads the store itself. The serve exposes strict version-1 page requests on `POST /.tmt/colab/local/storage`
 and `POST /.tmt/colab/local/reclaim`, denying forwarded device context and device events. Mounted
 owner devices use `POST /api/storage` and `POST /api/storage/reclaim`; the active owner device and
 page policy are rechecked under the sync lock before an effect. Link, public, unpaired and revoked

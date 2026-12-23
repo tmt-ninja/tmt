@@ -996,7 +996,11 @@ read/write/export/management effects. Domain requests, JSON and confirmations ke
 full IDs. Ambiguity lists authenticated titles and shortest candidate IDs;
 missing/deleted prefixes refuse without changing state. Other ID operands stay strict.
 `ls` keeps verified catalog metadata and membership-head consistency, but full content checks run
-only for title misses. It omits layout fields; `show` retains full title/content/layout inspection.
+only for title misses. A read command that shows a list with pages, or several pages, uses
+`page.Owner.ReadTogether`: it decodes page by page, then reads the list and only the pages that
+changed since in one transaction (`colabstore.Reading`). Nothing decodes or prints inside that
+transaction, because it holds off the writers of a stopped serve's space. Do not compare revisions
+of separate reads and refuse. It omits layout fields; `show` retains full title/content/layout inspection.
 Its work/parent display uses only current `work_index::cached` entries, without a second fold or
 index write; work admission and explicit work reads retain their existing scan path.
 Link removal and Reset capture complete verified assignments. Deletion requires `--yes`.

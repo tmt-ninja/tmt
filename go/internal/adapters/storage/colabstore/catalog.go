@@ -68,13 +68,18 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
+	return readCatalog(ctx, tx, key)
+}
+
+func readCatalog(ctx context.Context, tx *sql.Tx, key *Keyring) (*Catalog, error) {
 	c := &Catalog{Space: key.space, Owner: b64(key.owner[:]), Revision: "0", IDs: []string{}, Pages: []CatalogPage{}, Projects: []string{}, All: []PageID{}, Pins: ProjectPins{Names: []string{}}}
 	var exists bool
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM owner_state)").Scan(&exists); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM owner_state)").Scan(&exists); err != nil {
 		return nil, err
 	}
 	var membership *colabmodel.VerifiedLog
 	if exists {
+		var err error
 		membership, err = readMembership(ctx, tx, key)
 		if err != nil {
 			return nil, err
@@ -287,9 +292,14 @@ func (s *Store) Usage(ctx context.Context, key *Keyring, page string) (*Usage, e
 		return nil, err
 	}
 	defer tx.Rollback()
+	u, _, err := readUsage(ctx, tx, key, page)
+	return u, err
+}
+
+func readUsage(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*Usage, *PageSnapshot, error) {
 	p, err := snapshot(ctx, tx, key, page)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	u := &Usage{Page: page, Freeable: map[string]int64{"history": 0, "files": 0}}
 	var total int64
@@ -298,11 +308,11 @@ func (s *Store) Usage(ctx context.Context, key *Keyring, page string) (*Usage, e
  UNION ALL SELECT namespace,length(payload) FROM checkpoints WHERE page=?1
  UNION ALL SELECT 'content',length(envelope) FROM baselines WHERE page=?1)`, page).Scan(&total, &u.Comments)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	err = tx.QueryRowContext(ctx, "SELECT at_ms FROM page_auto_cleaned WHERE page=?", page).Scan(&u.Cleaned)
 	if err != nil && err != sql.ErrNoRows {
-		return nil, err
+		return nil, nil, err
 	}
 	u.Content = int64(len(p.Baseline))
 	tail := false
@@ -321,7 +331,7 @@ func (s *Store) Usage(ctx context.Context, key *Keyring, page string) (*Usage, e
 		}
 	}
 	if u.Content > total {
-		return nil, ErrInvalid
+		return nil, nil, ErrInvalid
 	}
 	u.History = total - u.Content
 	var reason string
@@ -344,13 +354,13 @@ func (s *Store) Usage(ctx context.Context, key *Keyring, page string) (*Usage, e
 			}
 			n, err := eligibleHistory(ctx, tx, st.Updates[0].Stream)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			u.Freeable["history"] += n
 		}
 		u.Freeable["history"] = min(u.Freeable["history"], u.History)
 	}
-	return u, nil
+	return u, p, nil
 }
 
 // Number is a page's work number, or "" when none was issued.

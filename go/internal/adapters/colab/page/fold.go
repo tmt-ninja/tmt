@@ -191,6 +191,11 @@ func (o *Owner) readStored(ctx context.Context, page string) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
+	return o.foldStored(ctx, p)
+}
+
+// foldStored uses the stored copy of a page, so no transaction may be open.
+func (o *Owner) foldStored(ctx context.Context, p *colabstore.PageSnapshot) (*View, error) {
 	return o.fold(ctx, p, pageCopy{ctx, o, p})
 }
 

@@ -202,12 +202,15 @@ func (c *command) local(ctx context.Context, args []string) error {
 		args = args[1:]
 	}
 	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		if len(args) != 2 || !subpages && args[0] != "read" && args[0] != "show" && args[0] != "threads" {
+			return errors.New("invalid Colab command")
+		}
+		if subpages || args[0] == "show" {
+			return c.inspectPage(ctx, o, args[1], subpages)
+		}
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err
-		}
-		if len(args) != 2 || !subpages && args[0] != "read" && args[0] != "show" && args[0] != "threads" {
-			return errors.New("invalid Colab command")
 		}
 		id, err := resolvePage(catalog, args[1])
 		if err != nil {
@@ -224,9 +227,6 @@ func (c *command) local(ctx context.Context, args []string) error {
 			}
 			epoch, head := v.ReadHead()
 			return c.print(object{"spaceId": catalog.Space, "pageId": id, "pageType": "shell", "title": meta["title"], "shell": meta["shell"], "epoch": epoch, "membershipHead": head, "revision": v.Revision})
-		}
-		if subpages || args[0] == "show" {
-			return c.inspectPage(ctx, o, catalog, id, v, subpages)
 		}
 		source, _ := v.Content["html"].(string)
 		if meta, _ := v.Content["meta"].(object); selection.legacy && (meta["pageType"] != "blocks" || meta["convertedAt"] == nil) {
@@ -682,12 +682,51 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 	days := expiryDays(settings)
 	cutoff := time.Now().UnixMilli() + 7*dayMS
 	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-		catalog, err := o.Store.Catalog(ctx, o.Key)
+		wanted := func(p colabstore.CatalogPage) bool {
+			return (archived || !p.Archived) && (project == "" || slices.Contains(p.Projects, project)) &&
+				(!expiring || listRow(p, days).expiring(cutoff))
+		}
+		// What the list needs of a page that it reads, or why it has none.
+		type content struct {
+			title   string
+			state   any
+			summary json.RawMessage
+			err     error
+		}
+		contents := map[string]content{}
+		catalog, err := o.ReadTogether(ctx, func(catalog *colabstore.Catalog) (ids []string, err error) {
+			if project != "" && !slices.Contains(catalog.Projects, project) {
+				return nil, errors.New("COLAB_PROJECT_NOT_FOUND")
+			}
+			// A warm ordinary list needs no page fold.
+			for _, p := range catalog.Pages {
+				if wanted(p) && !p.Archived && (state != "" || work || p.Title == "") {
+					ids = append(ids, p.ID)
+				}
+			}
+			return ids, nil
+		}, func(id string, v *page.View, err error) error {
+			if err != nil {
+				if state == "" {
+					return err
+				}
+				contents[id] = content{err: err}
+				return nil
+			}
+			if v.Frozen() {
+				return colabstore.ErrConflict
+			}
+			meta, _ := v.Content["meta"].(object)
+			title, _ := meta["title"].(string)
+			read := content{title: colabstore.DisplayTitle(title), state: manualState(meta)}
+			if work {
+				read.summary = serve.ListSummary(v)
+			}
+			contents[id] = read
+			return nil
+		}, nil)
 		if err != nil {
 			return err
-		}
-		if project != "" && !slices.Contains(catalog.Projects, project) {
-			return errors.New("COLAB_PROJECT_NOT_FOUND")
 		}
 		out := struct {
 			*colabstore.Catalog
@@ -699,13 +738,10 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 			out.Unavailable = &unavailable
 		}
 		for _, p := range catalog.Pages {
-			if p.Archived && !archived || project != "" && !slices.Contains(p.Projects, project) {
+			if !wanted(p) {
 				continue
 			}
 			row := listRow(p, days)
-			if expiring && !row.expiring(cutoff) {
-				continue
-			}
 			if p.Archived {
 				if state != "" {
 					unavailable = append(unavailable, p.ID)
@@ -715,34 +751,22 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 				out.Pages = append(out.Pages, row)
 				continue
 			}
-			// A warm ordinary list needs no page fold. State, Work and
-			// uncached titles share one revision-checked read.
-			if state != "" || work || p.Title == "" {
-				v, err := o.Read(ctx, p.ID)
-				if err != nil {
-					if ctx.Err() != nil || state == "" {
-						return err
-					}
+			read := contents[p.ID]
+			if state != "" {
+				if read.err != nil {
 					unavailable = append(unavailable, p.ID)
 					continue
 				}
-				if v.Revision != p.Revision {
-					return colabstore.ErrConflict
+				if read.state != state {
+					continue
 				}
-				meta, _ := v.Content["meta"].(object)
-				if state != "" {
-					if manualState(meta) != state {
-						continue
-					}
-					row.State = state
-				}
-				if work {
-					row.Summary = serve.ListSummary(v)
-				}
-				if row.Title == "" {
-					title, _ := meta["title"].(string)
-					row.Title = colabstore.DisplayTitle(title)
-				}
+				row.State = state
+			}
+			if work {
+				row.Summary = read.summary
+			}
+			if row.Title == "" {
+				row.Title = read.title
 			}
 			if err := o.Store.LoadWorkStatus(ctx, &row.CatalogPage); err != nil {
 				return err
