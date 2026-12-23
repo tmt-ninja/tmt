@@ -489,7 +489,13 @@ already-present bearer seed, then reimport private keys non-extractable. Byte
 clearing is best effort. Production HPKE MUST use persisted non-extractable
 recipient handles, not fixture raw-secret APIs. Strip the fragment with
 `history.replaceState` after controlled import; never include it in requests,
-logs, analytics, previews, agent text or renderer messages. Deliberate secret
+logs, analytics, previews, agent text or renderer messages. A device registers only
+keys that its browser read back from IndexedDB. WebKit up to Safari 27.2 does not keep
+an X25519 key. Only there, the browser wraps the private X25519 key in PKCS #8 form with
+a non-extractable AES-GCM key of the same record, and unwraps it as non-extractable on
+each load. Script that runs in Colab's own origin could then take that key away; with a
+kept non-extractable key it could only use it. A device whose stored record is lost pairs
+again; the serve never takes other keys for a known device. Deliberate secret
 sharing/recovery requires trusted UI; a non-extractable key cannot simply be
 exported later. Native secrets belong to the extension keyring, separate from
 configuration, argv, output and logs. Same-user filesystem permissions do not

@@ -2,11 +2,12 @@ import { mountUrl } from './bootstrap.js';
 import { buildWatch } from './app-build.js';
 import { createAppRouter } from './router.js';
 import { mountedTransport, sharedMountedTransport, type SharedSession } from './mounted.js';
+import { DeviceKeyError } from './keyring.js';
 import { SessionLimitError } from './session-limit-error.js';
 
 export type MountedSnapshot =
   | { state: 'loading' }
-  | { state: 'failed'; limit?: SessionLimitError }
+  | { state: 'failed'; limit?: SessionLimitError; keys?: DeviceKeyError }
   | { state: 'ready'; router: ReturnType<typeof createAppRouter> };
 
 /**
@@ -57,7 +58,11 @@ export function startMounted(options: { session?: SharedSession } = {}) {
       });
     } catch (error) {
       // A device at its Remote session limit is refused with a reason a reload can clear.
-      publish({ state: 'failed', limit: error instanceof SessionLimitError ? error : undefined });
+      publish({
+        state: 'failed',
+        limit: error instanceof SessionLimitError ? error : undefined,
+        keys: error instanceof DeviceKeyError ? error : undefined,
+      });
       void buildWatch.check();
     }
   })();

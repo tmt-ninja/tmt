@@ -590,3 +590,15 @@ IDs are never reused. A removed case leaves a gap.
   3. Delete one page and make a page again.
 - **Expected:** Step 1 makes nothing, and each refusal says that the space holds at most 1,000 pages and
   that deleting pages makes room. Everything in step 2 works. Step 3 makes the page.
+
+### QA-043 Open Colab again in Safari
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. In Safari on a Mac, and on an iPhone or iPad if you have one, pair a new device. Open a page and
+     type a word.
+  2. Reload the page. Open a second page. Quit Safari, open it again and open both pages.
+- **Expected:** Each page opens with its text and takes an edit. The message "This browser did not
+  keep the key of this device" appears only on a device that was paired before this version. After
+  you run the two commands in the message and pair again, it works.

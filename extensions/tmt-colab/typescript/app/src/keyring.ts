@@ -1,46 +1,127 @@
 import { RecipientKey, sign, signingKey, strictVerify, text } from '@tmt/colab-client';
 
-import { readAdmittedRecord, record, writeAdmittedRecord } from './storage.js';
+import { deleteRecord, readAdmittedRecord, record, writeAdmittedRecord } from './storage.js';
 
 export interface DeviceKeys {
   sign: CryptoKey;
   signPublic: Uint8Array<ArrayBuffer>;
   enc: RecipientKey;
 }
+/** A private key as sealed bytes, beside the key of this browser that opens it. */
+interface Wrapped {
+  key: CryptoKey;
+  iv: Uint8Array<ArrayBuffer>;
+  bytes: Uint8Array<ArrayBuffer>;
+}
 interface Stored {
   sign: CryptoKey;
   signPublic: Uint8Array<ArrayBuffer>;
-  enc: CryptoKey;
+  /** Wrapped only where the browser does not keep an X25519 key itself (#8744). */
+  enc: CryptoKey | Wrapped;
   encPublic: Uint8Array<ArrayBuffer>;
+}
+
+/** `lost`: this device registered keys that its browser no longer has. `unkept`: this browser
+ * keeps neither form of them, so the device was not registered. A reload helps neither. */
+export class DeviceKeyError extends Error {
+  constructor(
+    readonly reason: 'lost' | 'unkept',
+    readonly deviceId: string,
+  ) {
+    super(`Device keys ${reason}`);
+  }
+}
+
+/** The stored record must open before a device registers: WebKit up to Safari 27.2 reports a
+ * stored X25519 key as saved and then reads its whole record back as null
+ * (https://bugs.webkit.org/show_bug.cgi?id=328001). A trial record keeps `keys:` itself clear of
+ * a record that cannot be read. */
+async function keeps(deviceId: string, stored: Stored): Promise<boolean> {
+  const trial = `keys-trial:${deviceId}`;
+  await record(trial, stored);
+  try {
+    const back = await record<Stored | null>(trial);
+    if (!back) return false;
+    await open(back);
+    return true;
+  } finally {
+    await deleteRecord(trial);
+  }
+}
+
+async function open(stored: Stored): Promise<DeviceKeys> {
+  signingKey(stored.sign);
+  const probe = text('tmt-colab-keyring-check-v1');
+  if (!(await strictVerify(stored.signPublic, await sign(stored.sign, probe), probe)))
+    throw new Error('Device signing key mismatch');
+  const enc =
+    stored.enc instanceof CryptoKey
+      ? stored.enc
+      : await crypto.subtle.unwrapKey(
+          'pkcs8',
+          stored.enc.bytes,
+          stored.enc.key,
+          { name: 'AES-GCM', iv: stored.enc.iv },
+          'X25519',
+          false,
+          ['deriveBits'],
+        );
+  return {
+    sign: stored.sign,
+    signPublic: new Uint8Array(stored.signPublic),
+    enc: await RecipientKey.fromHandle(enc, stored.encPublic),
+  };
+}
+
+async function newKeys(deviceId: string): Promise<Stored> {
+  const pair = (await crypto.subtle.generateKey('Ed25519', false, [
+    'sign',
+    'verify',
+  ])) as CryptoKeyPair;
+  const signing = {
+    sign: pair.privateKey,
+    signPublic: new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)),
+  };
+  const enc = await RecipientKey.generate();
+  const plain = { ...signing, enc: enc.handle(), encPublic: enc.publicKey() };
+  if (await keeps(deviceId, plain)) return plain;
+  const wrapped = { ...signing, ...(await wrappedKey()) };
+  if (await keeps(deviceId, wrapped)) return wrapped;
+  throw new DeviceKeyError('unkept', deviceId);
+}
+
+/** Extractable only here, for the browser to wrap it; every later use is non-extractable. */
+async function wrappedKey(): Promise<Pick<Stored, 'enc' | 'encPublic'>> {
+  const pair = (await crypto.subtle.generateKey('X25519', true, ['deriveBits'])) as CryptoKeyPair,
+    key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, [
+      'wrapKey',
+      'unwrapKey',
+    ]),
+    iv = crypto.getRandomValues(new Uint8Array(12));
+  return {
+    enc: {
+      key,
+      iv,
+      bytes: new Uint8Array(
+        await crypto.subtle.wrapKey('pkcs8', pair.privateKey, key, { name: 'AES-GCM', iv }),
+      ),
+    },
+    encPublic: new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)),
+  };
 }
 
 /** Only Colab-owned records; Remote's keyring and private bytes never enter here. */
 export async function deviceKeys(deviceId: string): Promise<DeviceKeys> {
   return navigator.locks.request(`colab-keys:${deviceId}`, async () => {
-    let stored = await record<Stored>(`keys:${deviceId}`);
+    const name = `keys:${deviceId}`;
+    let stored = await record<Stored | null>(name);
+    // An earlier version registered these keys, so new ones would only be refused.
+    if (stored === null) throw new DeviceKeyError('lost', deviceId);
     if (!stored) {
-      const pair = (await crypto.subtle.generateKey('Ed25519', false, [
-        'sign',
-        'verify',
-      ])) as CryptoKeyPair;
-      const enc = await RecipientKey.generate();
-      stored = {
-        sign: pair.privateKey,
-        signPublic: new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)),
-        enc: enc.handle(),
-        encPublic: enc.publicKey(),
-      };
-      await record(`keys:${deviceId}`, stored);
+      stored = await newKeys(deviceId);
+      await record(name, stored);
     }
-    signingKey(stored.sign);
-    const probe = text('tmt-colab-keyring-check-v1');
-    if (!(await strictVerify(stored.signPublic, await sign(stored.sign, probe), probe)))
-      throw new Error('Device signing key mismatch');
-    return {
-      sign: stored.sign,
-      signPublic: new Uint8Array(stored.signPublic),
-      enc: await RecipientKey.fromHandle(stored.enc, stored.encPublic),
-    };
+    return open(stored);
   });
 }
 
