@@ -211,6 +211,11 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		entry, failure = bindings.bindPTY(ctx, root, *member, plan.binding)
 	}
 	if failure != nil {
+		if failure.Code == "NAME_ALREADY_ACTIVE" && failure.Suggestion == "" {
+			// The agent ended but its pane is still open and still the member's.
+			failure.Suggestion = "Resume it in that pane, or move it here with: " + flavor.Binary + " resume --move -- " +
+				core.CommandWord(string(snapshot.Identity.Name))
+		}
 		return fail(resumeOutputFailure(failure))
 	}
 	return app.launch(ctx, root, store, entry, plan, stdout, stderr)
