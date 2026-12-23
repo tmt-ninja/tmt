@@ -1,7 +1,7 @@
 """QA-106: what a person types or pastes into a member arrives whole, in order and nowhere else."""
 import os, random, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
-from world import Board, Failed, Terminal, main, until
+from world import Board, Failed, NotTested, Terminal, main, until
 
 MIXED = '繁體中文輸入，日本語テスト 한국어 👨‍👩‍👧 é ä'
 KEYS = {'arrows': b'\x1b[A\x1b[B\x1b[C\x1b[D', 'control keys': b'\x01\x02\x05\x0b\x15\x17', 'Enter, Tab, Backspace': b'\r\t\x7f',
@@ -89,24 +89,46 @@ def opening(w):
 
 
 def own(w):
-    """A person's own terminal on the board keeps the keyboard while the board refreshes."""
+    """A person's own terminal on the board has the keyboard at once and keeps it while the board refreshes."""
     member(w)
     w.squad('qa', 'rec')
-    board = Board(w, 'rec')
+    board, path, ran = Board(w, 'rec'), w.home + '/ran', []
+
+    def command(n, wait):
+        board.send(f'echo "n{n}" >>$HOME/ran\r', wait)
+        return open(path).read().split() if os.path.exists(path) else []
+
     board.send('t', 3)
-    if 'Typing into' not in board.text():
-        board.send('\r', 1)
-    if 'Typing into' not in board.text():
-        raise Failed('`t`, then Enter does not lead into the new terminal; keys go to: ' + board.footer())
-    ran = []
-    for n in range(8):
-        board.send(f'echo "n{n}" >>$HOME/ran\r', 2.5)
-        path = w.home + '/ran'
-        ran = open(path).read().split() if os.path.exists(path) else []
-        if len(ran) != n + 1:
-            break
+    w.check(command(0, 2.5) == ['n0'], '`t` opens a terminal that has the keyboard at once', board.text()[-900:])
+    if not w.log[-1][0]:
+        return
+    for n in range(1, 8):
+        ran = command(n, 2.5)
     w.check(ran == [f'n{n}' for n in range(8)], 'eight commands typed over 20 seconds all run in the terminal', f'{ran}\n{board.text()[-900:]}')
+    time.sleep(35)  # The board reads its data again several times.
+    ran = command(8, 2.5)
+    w.check(ran[-1:] == ['n8'], 'after 35 seconds without a key the next command still runs there', f'{ran}\n{board.text()[-900:]}')
+
+
+def field(w):
+    """A paste into a field of one line is never dropped, whatever line breaks or tabs it holds."""
+    member(w)
+    w.squad('qa', 'rec')
+    for name, key in (('New agent', 'n'), ('Rename', 'e'), ('the palette', '\x10')):
+        board = Board(w, 'rec')
+        board.send(key, 1.5)
+        for what, text in (('one line', 'alpha beta'), ('a line break at the end', 'alpha beta\r'), ('two lines', 'alpha\rbeta'),
+                           ('a Windows line break', 'alpha\r\nbeta'), ('a tab', 'alpha\tbeta')):
+            board.send(paste(text.encode()), 1)
+            shown = board.text()
+            if what == 'one line' and 'alpha beta' not in shown:
+                raise NotTested(f'control: a plain paste into {name} does not arrive:\n{shown[:2500]}')
+            w.check('alpha' in shown and 'beta' in shown, f'{name}: a paste with {what} is in the field', shown[:2500])
+            board.send('\x7f' * 14, .5)
+            if 'alpha' in board.text():
+                raise NotTested(f'{name} still holds the text before:\n{board.text()[:2500]}')
+        board.close()
 
 
 if __name__ == '__main__':
-    main({'board': through('board'), 'attach': through('attach'), 'opening': opening, 'own-terminal': own}, __doc__)
+    main({'board': through('board'), 'attach': through('attach'), 'opening': opening, 'own-terminal': own, 'field': field}, __doc__)
