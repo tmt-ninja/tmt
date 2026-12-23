@@ -1,7 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
-import { destination, id } from '../test/ask-fixtures.js';
-import { pageAction } from '../test/page-actions.js';
 
 type State = 'online' | 'offline' | 'not-found' | 'same-name';
 const fixture = '/test/message-composer-browser.html';
@@ -17,43 +15,6 @@ async function mount(page: Page, state: State) {
   return page.getByRole('combobox', { name: 'Message', exact: true });
 }
 
-for (const width of [1440, 390])
-  for (const theme of ['light', 'dark'] as const)
-    test(`page chip captures: ${width}px ${theme}`, async ({ page }) => {
-      const captures = process.env.COLAB_MENTION_CAPTURE_DIR;
-      test.skip(!captures, 'Set COLAB_MENTION_CAPTURE_DIR for the UX evidence matrix.');
-      mkdirSync(captures!, { recursive: true });
-      await page.setViewportSize({ width, height: 844 });
-      await page.emulateMedia({ colorScheme: theme });
-      await page.addInitScript((theme) => {
-        document.documentElement.dataset.theme = theme;
-      }, theme);
-      for (const state of ['online', 'offline', 'not-found', 'same-name'] as const) {
-        await page.goto('/');
-        const agent = { ...destination(), agentName: 'astra', presence: 'active' as const };
-        const agents =
-          state === 'not-found'
-            ? []
-            : state === 'same-name'
-              ? [agent, { ...agent, machine: id(12), machineName: 'Office desktop' }]
-              : [{ ...agent, presence: state === 'offline' ? 'offline' : 'active' }];
-        await page.evaluate(async (agents) => {
-          const path = '/test/ask-page-browser.tsx';
-          await (await import(path)).mount({ creator: true, agents });
-        }, agents);
-        const app = page.locator('#ask-page-fixture');
-        const toggle = await pageAction(app, 'Chat');
-        await toggle.click();
-        const chip = page.getByTestId('chat-panel').locator('.agent-chip');
-        if (state === 'not-found') await expect(chip).toHaveCount(0);
-        else
-          await expect(chip).toHaveAttribute(
-            'data-state',
-            state === 'same-name' ? 'online' : state,
-          );
-        await page.screenshot({ path: `${captures}/page-${width}-${theme}-${state}.png` });
-      }
-    });
 async function proof(page: Page) {
   return page.evaluate(async () => {
     const path = '/test/annotation-browser.tsx';

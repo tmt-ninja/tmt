@@ -1,6 +1,8 @@
 /* The rail's To-dos tab (#7157): sections as quiet labels, each to-do on its own line. */
+/* Its columns are the panel's width: a long unbroken to-do or title never widens the others (#8682). */
 .tidy-todos {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--tmt-ui-space-l);
   padding: var(--tmt-ui-space-m) var(--tmt-ui-space-l);
 }
@@ -29,6 +31,7 @@
 }
 .tidy-group ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   margin: 0;
   padding: 0;
@@ -44,6 +47,7 @@
   font-size: 13px;
   line-height: 1.5;
   color: var(--tmt-ui-color-text);
+  overflow-wrap: anywhere;
 }
 .tidy-group li::before {
   flex: none;
