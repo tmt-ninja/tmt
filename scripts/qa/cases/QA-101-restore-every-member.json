@@ -126,6 +126,61 @@
       "what": "the same with 0.6 s"
     },
     {
+      "name": "partial",
+      "runs": 5,
+      "what": "most of the team came back by hand and was saved, then the computer went down again (#8959)"
+    },
+    {
+      "name": "newteam",
+      "runs": 5,
+      "what": "two new members start before the restore (#8959)"
+    },
+    {
+      "name": "unboundtmux",
+      "runs": 5,
+      "what": "a member detached on purpose, in a team of two (#8959)"
+    },
+    {
+      "name": "unboundpty",
+      "runs": 5,
+      "what": "the same on the built-in host (#8959)"
+    },
+    {
+      "name": "moved",
+      "runs": 5,
+      "what": "a member moved from the built-in host to tmux (#8959)"
+    },
+    {
+      "name": "badlatest",
+      "runs": 5,
+      "what": "latest.json is damaged, and a member starts after that (#8960)"
+    },
+    {
+      "name": "badoldest",
+      "runs": 5,
+      "what": "the same with the oldest saved generation"
+    },
+    {
+      "name": "badnewest",
+      "runs": 5,
+      "what": "the same with the newest saved generation"
+    },
+    {
+      "name": "badindex",
+      "runs": 5,
+      "what": "generations.json is damaged (#8960)"
+    },
+    {
+      "name": "together",
+      "runs": 5,
+      "what": "two terminals restore at the same moment (#8960)"
+    },
+    {
+      "name": "interrupted",
+      "runs": 5,
+      "what": "Ctrl-C after the layout and before the first start, then a second restore (#8948)"
+    },
+    {
       "name": "stores",
       "runs": 3,
       "what": "another TMT data folder is used in a member's pane"

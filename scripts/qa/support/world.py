@@ -67,7 +67,7 @@ def stubs(folder, home):
 
 NAMES = ' '.join((*STUBS, *LINUX_CLIPBOARD))
 # Resolves the names in the shell itself and in a login shell. It never starts one of the programs.
-RESOLVE = f"for n in {NAMES}; do command -v $n; done; for s in sh bash zsh; do [ ! -x /bin/$s ] || /bin/$s -lc 'for n in {NAMES}; do command -v $n; done'; done; echo end"
+RESOLVE = f"{{ for n in {NAMES}; do command -v $n; done; for s in sh bash zsh; do [ ! -x /bin/$s ] || /bin/$s -lc 'for n in {NAMES}; do command -v $n; done'; done; }} 2>/dev/null; echo end"
 
 
 def strangers(said, folder):

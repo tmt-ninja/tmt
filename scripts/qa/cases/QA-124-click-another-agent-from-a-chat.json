@@ -32,7 +32,8 @@
       "de3d112967 for sentence and sentence-t"
     ],
     "passes_on": [
-      "de3d112967 for switch"
+      "de3d112967 for switch",
+      "b450e697f8 (the fix of #8932) for sentence"
     ],
     "by": "qa-claude; no build is known to fail switch here"
   },
