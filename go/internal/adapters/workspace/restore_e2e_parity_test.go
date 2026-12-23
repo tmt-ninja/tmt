@@ -116,6 +116,14 @@ func withRestoreWorld(t *testing.T, test func(t *testing.T, w *restoreWorld)) {
 			w.adoptServer()
 			w.pane = w.tmuxTrim("display-message", "-p", "-t", "e2e:0.0", "#{pane_id}")
 			defer w.stop()
+			// Before any member starts, one pane proves that it is private.
+			seen := filepath.Join(root, "pane-environment")
+			w.server.Run("new-window", "-d", "-t", "=e2e:", "/bin/sh", "-c", tmuxtest.PaneReport(seen))
+			w.waitFor(5*time.Second, "a pane to report its environment", func() bool { _, err := os.Stat(seen); return err == nil })
+			if err := tmuxtest.CheckPane(seen, w.socket); err != nil {
+				t.Fatal(err)
+			}
+			w.waitFor(5*time.Second, "that pane to close", func() bool { return w.tmuxTrim("list-panes", "-s", "-t", "=e2e", "-F", "#{pane_id}") == w.pane })
 			test(t, w)
 		})
 	}
