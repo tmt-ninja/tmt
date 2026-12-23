@@ -856,9 +856,9 @@ func (a *boardApp) paintAgentDock(buffer *tui.Buffer, area tui.Rect) {
 		label, action string
 		member        bool
 	}{
-		{"+ Agent", "NewMember", false}, {"••• Actions", "Actions", false}, {"N Focus", "Attention", false}, {"◇ Label", "MemberLabel", true}, {"✎ Edit", "Rename", true}, {"↗ Move", "MoveMembership", true},
+		{"+ Agent", "NewMember", false}, {"••• Actions", "Actions", false}, {"A Focus", "Attention", false}, {"◇ Label", "MemberLabel", true}, {"✎ Edit", "Rename", true}, {"↗ Move", "MoveMembership", true},
 	} {
-		if item.action == "Attention" && a.bindings()["N"] != nil {
+		if item.action == "Attention" && a.bindings()["A"] != nil {
 			continue
 		}
 		if item.member && target.Kind != TargetMember {

@@ -16,7 +16,7 @@ type frozenSquad struct {
 	room    roomTarget
 	members [][2]string // identity, shown name, in list order
 	lead    bool
-	// publication is the leads preview read for a squad with a lead.
+	// publication is whose rights end with a squad that has a lead.
 	publication    *LeadsPreview
 	publicationErr *SquadError
 	read           bool
@@ -151,7 +151,7 @@ func (a *boardApp) deleteSquadBegin() {
 		close: &closeDialog{viewer: a.viewer(), squad: &frozenSquad{room: *target, members: members, lead: lead}}}
 	if lead {
 		room := *target
-		a.submit("Reviewing the leads update…", func(core *Core) func(a *boardApp) {
+		a.submit("Checking who else this changes…", func(core *Core) func(a *boardApp) {
 			preview, err := previewAfterDelete(core, room)
 			return func(a *boardApp) { a.finishedDeleteSquadLeadPreview(room, preview, err) }
 		})
@@ -168,9 +168,9 @@ func (a *boardApp) finishedDeleteSquadLeadPreview(room roomTarget, preview *Lead
 	if squad == nil || squad.room != room || !squad.lead {
 		return
 	}
-	cancel := 1
+	cancel := 0
 	if err == nil {
-		cancel = 2
+		cancel = 1
 	}
 	squad.read, squad.publication, squad.publicationErr = true, preview, err
 	draft.review.Focus = tui.Focus{Kind: tui.FocusButtons, Index: cancel}
@@ -185,71 +185,13 @@ func (a *boardApp) finishedDeleteSquad(document any, err *SquadError) {
 	}
 	frozen := draft.close.squad
 	message, failed := frozen.notice(document, err)
-	wide := false
 	if err == nil && Path(document, "closed") == true {
 		pool := poolTarget()
 		a.workspace.Selected, a.workspace.PoolExpanded = &pool, true
-		if frozen.lead {
-			leads := "leads unchanged"
-			switch Path(document, "coreLeads", "status") {
-			case "applied":
-				leads = "leads published"
-			case "failed":
-				leads = "leads not published"
-			}
-			message, wide = "✓ Deleted squad "+frozen.room.name+" · "+leads, true
-		}
+	} else if err == nil && Path(document, "coreLeads", "status") == "applied" {
+		message += " It has no lead now."
 	}
 	a.form = nil
 	a.say(message)
-	a.notice.failed, a.notice.wide = failed, wide
-}
-
-// deletionLines are a leads preview's two choices on the Delete dialog.
-func (p *LeadsPreview) deletionLines() []string {
-	before, after := p.rows()
-	changed := func(from, against []any) []string {
-		var names []string
-		for _, row := range from {
-			found := false
-			for _, other := range against {
-				if Encode(Path(row, "identityId")) == Encode(Path(other, "identityId")) {
-					found = true
-				}
-			}
-			if !found {
-				name, ok := Str(Path(row, "name"))
-				if !ok {
-					name = "retired lead"
-				}
-				names = append(names, name)
-			}
-		}
-		return names
-	}
-	removed, added := changed(before, after), changed(after, before)
-	var changes []string
-	if len(removed) > 0 {
-		verb := "leave"
-		if len(removed) == 1 {
-			verb = "leaves"
-		}
-		remaining := ""
-		if len(after) == 0 {
-			remaining = " (none left)"
-		}
-		changes = append(changes, strings.Join(removed, ", ")+" "+verb+" Core's leads"+remaining)
-	}
-	if len(added) > 0 {
-		verb := "join"
-		if len(added) == 1 {
-			verb = "joins"
-		}
-		changes = append(changes, strings.Join(added, ", ")+" "+verb+" Core's leads")
-	}
-	publish := "Delete and publish: Core's leads stay as they are."
-	if len(changes) > 0 {
-		publish = "Delete and publish: " + strings.Join(changes, " and ") + "."
-	}
-	return []string{publish, "Delete: Core's leads stay as they are."}
+	a.notice.failed = failed
 }

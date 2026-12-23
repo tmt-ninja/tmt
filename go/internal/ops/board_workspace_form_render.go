@@ -59,8 +59,8 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 		placement, bounds = tui.PlacementBody, buffer.Area
 	}
 	fields := draft.stage == stageFields
-	publication := draft.operation != nil && (draft.operation.publish != nil || draft.operation.preview != nil)
-	review := draft.stage == stageReview || draft.stage == stageResult && draft.operation != nil && draft.operation.preview != nil
+	leads := draft.operation != nil && draft.operation.leads != nil
+	review := draft.stage == stageReview
 	var text string
 	switch draft.stage {
 	case stageFields:
@@ -73,8 +73,8 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 	case stageReview:
 		text = draft.reviewText()
 	case stagePending:
-		if publication {
-			text = "Pending: checking the frozen leads intent.\n" + draft.reviewText()
+		if leads {
+			text = "Changing the leads…\n" + draft.operation.leads.Text()
 		} else {
 			text = "Pending: checking and applying the frozen operation.\n" + draft.reviewText() + "\nNo automatic retry."
 		}
@@ -194,7 +194,7 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 	a.inputBand = &areas.Outer
 	readable := areas.Content.Height > 1
 	complete := readable && len(lines) <= int(areas.Content.Height)
-	compact := publication && review && len(lines) > int(areas.Content.Height)
+	compact := leads && review && len(lines) > int(areas.Content.Height)
 	if compact {
 		dialog.Title, dialog.Buttons, dialog.Hints = "Enlarge to review · Esc close", []tui.Button{tui.SecondaryButton("Cancel")}, ""
 	} else {

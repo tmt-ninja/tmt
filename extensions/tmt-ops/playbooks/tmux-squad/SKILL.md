@@ -37,7 +37,7 @@ Skip this if you already run in the session the user wants as `leads`.
 tmux new-session -d -s leads -n lead -c "$(git rev-parse --show-toplevel)"
 tmux send-keys -t "leads:=lead" "tmt run -s lead claude" Enter
 tmt ops squad init product   # once per squad; it never asks
-tmt ops squad lead lead
+tmt ops squad lead lead --yes   # the user or a current lead runs this
 ```
 
 ## Add a member

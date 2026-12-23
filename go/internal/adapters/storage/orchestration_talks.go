@@ -170,7 +170,7 @@ func (s *Storage) ReadTalkResumeFence(ctx context.Context, a, b core.IdentityID,
 			return err
 		}
 		if actor != nil && (!slices.Contains(policy.Leads, *actor) || names[*actor] == "") {
-			return requestFailure("ORCH_NOT_PERMITTED", "Only a person or a lead may do this; the calling agent is not a lead.", 1)
+			return core.OrchNotPermitted()
 		}
 		if names[a] == "" || names[b] == "" {
 			return requestFailure("ORCH_MEMBER_NOT_FOUND", "Orchestration member was not found or is retired.", 3)
@@ -216,7 +216,7 @@ func (s *Storage) resumeTalks(ctx context.Context, a, b core.IdentityID, actor *
 		}
 		slices.Sort(current)
 		if !slices.Equal(current, wanted) {
-			return requestFailure("ORCH_CONFLICT", "Orchestration changed or a plan name or priority conflicts. Preview again before saving.", 5)
+			return requestFailure("ORCH_CONFLICT", "Not saved: the settings changed at the same moment, or another plan has this name or priority. Run the command again.", 5)
 		}
 		// Native release_person_holds updates the window outside the release loop.
 		if _, err := r.exec(`INSERT INTO orchestration_talk_resumes(first_id,second_id,resumed_ms) VALUES(?,?,?)

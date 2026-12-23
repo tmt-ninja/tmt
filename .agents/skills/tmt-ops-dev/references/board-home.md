@@ -121,12 +121,13 @@ Cancel-first keys, geometry and currently painted controls. Pending hide/reopen
 never repeats a write. Other management CLI previews retain literal quoting;
 Ops never executes a shell.
 
-Successful lead changes and Create with a lead offer a separate Cancel-first
-Core leads publication in the same workspace draft/review and ordered lane.
-The follow-up shows all Ops leads and Core-only removals. Hiding pending work
-never replays it. A failed publication offers Preview again for the frozen intent,
-then a new Cancel-first confirmation. Clipped questions offer Cancel only. The membership publisher owns
-preview/apply and partial-result wording ([lead data](data-and-state.md#membership-and-leadership)).
+Lead changes and Create with a lead ask Core before the first write. When the
+rights of leads outside the reviewed change would move, the same draft becomes a
+second Cancel-first review that names them; nothing is written until it is
+accepted. Hiding pending work never replays it. Clipped questions offer Cancel
+only. Deleting a squad with a lead offers Delete once the review shows whose
+rights end. `lead_change.go` owns the check, the write, the way back and the
+wording ([lead data](data-and-state.md#membership-and-leadership)).
 
 ## Shell, geometry and input
 

@@ -261,6 +261,8 @@ type boardApp struct {
 	restartBatch *restartBatch
 	// newMember is the New member form, shown or kept.
 	newMember *newMemberForm
+	// keptMembers are other kept New member and Edit forms, set aside.
+	keptMembers []*newMemberForm
 	// shell is the board's $SHELL, which a blank plain Command runs.
 	shell string
 	// form is the staged workspace form, shown or kept.

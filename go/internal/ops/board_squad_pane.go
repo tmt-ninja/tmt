@@ -229,6 +229,9 @@ func (a *boardApp) paintSquadBanner(w *paneWriter, area tui.Rect, squad *OpsSqua
 		name = "Lead unavailable"
 		if m := a.snapshot().Roster.Members[*squad.Lead]; m != nil {
 			name = "✦ " + singleLine(m.Name) + "  ·  lead"
+			if squad.LeadRepair != "" {
+				name = "▲ " + singleLine(m.Name) + "  ·  lead, " + squad.LeadDoubt
+			}
 		}
 	}
 	tall := area.Height >= 13 && width >= 53
@@ -258,6 +261,17 @@ func (a *boardApp) paintSquadBanner(w *paneWriter, area tui.Rect, squad *OpsSqua
 	}
 	put(0, tui.LineFromSpans(tui.StyledSpan(strings.TrimRight(fit(title, max(1, span-clistyle.DisplayWidth(size)-5)), " "), bold), tui.StyledSpan("  ·  "+size, muted)))
 	put(1, tui.StyledLine(name, accent))
+	if squad.LeadRepair != "" {
+		repair := "a lead or you repair it: " + squad.LeadRepair
+		if clistyle.DisplayWidth(repair) > span {
+			repair = "see tmt ops squad ls for the repair"
+		}
+		if tall {
+			put(3, tui.StyledLine(repair, look.role(clistyle.RoleWaiting)))
+		} else if both := name + "  ·  " + repair; clistyle.DisplayWidth(both) <= span {
+			put(1, tui.StyledLine(both, accent))
+		}
+	}
 	states := map[string]int{}
 	stateByID := map[string]string{}
 	for _, m := range group.strip {
@@ -641,13 +655,16 @@ func (a *boardApp) renderPool(w *paneWriter, area tui.Rect) {
 		}
 		line := tui.LineFromSpans(tui.StyledSpan(" › "+fit(singleLine(r.Title), cols), accent), tui.StyledSpan(fit(size, 4), muted))
 		if area.Width >= 64 {
-			lead := "—"
+			lead, mark := "—", "✦ "
 			if sq.Lead != nil {
 				if m := roster.Members[*sq.Lead]; m != nil {
 					lead = singleLine(m.Name)
 				}
+				if sq.LeadRepair != "" {
+					lead, mark = lead+" ("+sq.LeadDoubt+")", "▲ "
+				}
 			}
-			line.Spans = append(line.Spans, tui.StyledSpan("✦ "+fit(lead, min(20, int(area.Width)-55)), a.role(clistyle.RoleText)))
+			line.Spans = append(line.Spans, tui.StyledSpan(mark+fit(lead, min(20, int(area.Width)-55)), a.role(clistyle.RoleText)))
 		}
 		for _, state := range []string{"blocked", "waiting", "working", "idle"} {
 			count := counts[state]

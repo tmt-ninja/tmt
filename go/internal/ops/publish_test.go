@@ -7,130 +7,289 @@ import (
 	"testing"
 )
 
-// Ports of membership/publish.rs tests.
 const (
 	leadOne      = "22222222-2222-4222-8222-222222222222"
 	leadTwo      = "44444444-4444-4444-8444-444444444444"
 	leadExternal = "55555555-5555-4555-8555-555555555555"
 )
 
-type publishFixture struct {
+// leadFixture is a Core with two squads: one leads a and b, and two, a member
+// of b, leads it too by the older role field. Core also admits external.
+type leadFixture struct {
 	root string
 	core *Core
 }
 
-func newPublishFixture(t *testing.T) *publishFixture {
+func newLeadFixture(t *testing.T) *leadFixture {
 	root := t.TempDir()
-	f := &publishFixture{root: root}
+	f := &leadFixture{root: root}
 	f.put("rooms", `{"rooms":[{"id":"a","name":"squad-a"},{"id":"b","name":"squad-b"}]}`)
-	f.put("a", `{"members":[{"id":"`+leadOne+`","name":"one","lifetime":"saved","metadata":{"squad.a.lead.marker":"true"}}]}`)
+	f.put("a", `{"members":[{"id":"`+leadOne+`","name":"one","lifetime":"saved","metadata":{"squad.a.lead.marker":"true"}},{"id":"`+leadTwo+`","name":"two","lifetime":"saved","metadata":{}}]}`)
 	f.put("b", `{"members":[{"id":"`+leadOne+`","name":"one","lifetime":"saved","metadata":{"squad.b.lead.marker":"true"}},{"id":"`+leadTwo+`","name":"two","lifetime":"saved","metadata":{"squad.b.role":"lead"}}]}`)
 	f.put("caller", `{"bound":false}`)
-	f.put("current", `{"configurationRevision":7,"leads":[{"identityId":"`+leadExternal+`","name":"external","retired":false}]}`)
-	f.put("preview", `{"schemaVersion":1,"configurationRevision":7,"previewAtMs":1791600000000,"timeZone":"Asia/Tokyo","mutation":{"kind":"leads.set","identityIds":["`+leadOne+`","`+leadTwo+`"]},"before":{},"after":{},"changes":[],"validUntilMs":null,"requiresConsent":true,"previewDigest":"digest"}`)
+	f.put("user", `{"error":{"code":"USER_NAME_UNAVAILABLE","message":"no name"}}`)
+	f.leads(`{"identityId":"` + leadExternal + `","name":"external","retired":false},{"identityId":"` + leadOne + `","name":"one","retired":false}`)
+	f.put("meta-"+leadOne, `{"metadata":{"squad.a.lead.marker":"true"}}`)
+	f.put("meta-"+leadTwo, `{"metadata":{}}`)
 	f.core = fakeTMT(t, `root=`+root+`
+printf '%s\n' "$*" >> "$root/calls"
 respond() {
   value=$(cat "$root/$1")
   printf '%s\n' "$value"
   case "$value" in *'"error"'*) return 1 ;; esac
 }
-case "$1" in
-  whoami) respond caller; exit $? ;;
-  room) respond rooms; exit $? ;;
-  api)
+case "$1:$2:$3" in
+  whoami:*) respond caller; exit $? ;;
+  room:list:*) respond rooms; exit $? ;;
+  identity:show:*)
+    case "$4$3" in *two*|*`+leadTwo+`*) id=`+leadTwo+` name=two ;; *) id=`+leadOne+` name=one ;; esac
+    printf '{"identity":{"id":"%s","name":"%s","lifetime":"%s"}}\n' "$id" "$name" "$(cat "$root/lifetime" 2>/dev/null || echo saved)" ;;
+  identity:create:*) printf '{}\n' ;;
+  identity:meta:list) respond "meta-$5" ;;
+  identity:meta:*|room:*) printf '{}\n' ;;
+  api:*)
     input=$(cat)
     printf '%s\n' "$input" >> "$root/calls"
     case "$input" in
       *'"operation":"rooms.roster"'*)
         case "$input" in *'"room":"a"'*) respond a ;; *) respond b ;; esac ;;
+      *'"operation":"storage.root"'*) printf '{"dataRoot":"%s/data"}\n' "$root" ;;
+      *'"operation":"user.identity"'*) respond user ;;
       *'"operation":"orchestration.read"'*) respond current ;;
-      *'"phase":"preview"'*) respond preview ;;
-      *) printf '%s\n' '{"error":{"code":"ORCH_CONFLICT","message":"Core configuration changed; preview again."}}'; exit 1 ;;
+      *'"phase":"preview"'*)
+        [ -e "$root/refuse" ] && { respond refuse; exit 1; }
+        mutation=$(printf '%s' "$input" | sed 's/.*"mutation":\({[^}]*}\).*/\1/')
+        printf '{"schemaVersion":1,"configurationRevision":7,"previewAtMs":9,"mutation":%s,"requiresConsent":true,"previewDigest":"digest"}\n' "$mutation" ;;
+      *'"phase":"apply"'*)
+        [ -e "$root/a-after" ] && cp "$root/a-after" "$root/a"
+        [ -e "$root/saved" ] && cp "$root/saved" "$root/current"
+        respond late ;;
+      *) exit 2 ;;
     esac ;;
   *) exit 2 ;;
 esac`)
+	f.put("late", `{"error":{"code":"STORAGE_UNAVAILABLE","message":"Store busy."}}`)
 	return f
 }
 
-func (f *publishFixture) put(file, value string) {
+func (f *leadFixture) put(file, value string) {
 	os.WriteFile(filepath.Join(f.root, file), []byte(value), 0o600)
 }
 
-func (f *publishFixture) calls() string {
+func (f *leadFixture) leads(rows string) {
+	f.put("current", `{"configurationRevision":7,"leads":[`+rows+`]}`)
+}
+
+func (f *leadFixture) calls() string {
 	data, _ := os.ReadFile(filepath.Join(f.root, "calls"))
 	return string(data)
 }
 
-func (f *publishFixture) outcome() Outcome {
-	return done(Obj("squad", "a", "lead", Obj("id", leadOne, "name", "one")))
+// untouched fails when anything but a question reached Core.
+func (f *leadFixture) untouched(t *testing.T) {
+	t.Helper()
+	for _, write := range []string{"meta set", "meta rm", "room join", "room leave", `"phase":"apply"`} {
+		if strings.Contains(f.calls(), write) {
+			t.Fatalf("%q in %s", write, f.calls())
+		}
+	}
+}
+
+func (f *leadFixture) setLead(name string, consent Consent, answer string) (Outcome, *SquadError) {
+	return SetLead(f.core, &Squad{Name: "a", RoomID: "a"}, &name, consent, asker{stdin: strings.NewReader(answer), stderr: &strings.Builder{}})
 }
 
 func noAnswer() asker { return asker{stdin: strings.NewReader(""), stderr: &strings.Builder{}} }
 
-func TestPublicationUsesAllSquadsAndShowsCoreOnlyRemovals(t *testing.T) {
-	f := newPublishFixture(t)
-	mutation, after, err := leadIntent(f.core, "")
+func leadFailure(t *testing.T, outcome Outcome, err *SquadError) (string, string) {
+	t.Helper()
+	if err != nil || outcome.Complete {
+		t.Fatal(err, Encode(outcome.Document))
+	}
+	if text := membershipText("lead", outcome.Document, plain); strings.Contains(text, "✓") {
+		t.Fatalf("claims success: %q", text)
+	}
+	failures := membershipFailures("lead", outcome.Document)
+	if len(failures) != 1 {
+		t.Fatal(failures)
+	}
+	return failures[0][0], failures[0][1]
+}
+
+const leadTwoCommand = "tmt ops squad lead two --squad a --yes"
+
+func TestTheLeadChangeCarriesEverySquadsLeads(t *testing.T) {
+	f := newLeadFixture(t)
+	preview, err := previewLeads(f.core, leadChange{"a", []resolved{{leadTwo, "two"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	preview, err := prepareLeads(f.core, mutation, after)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(after) != 2 || !strings.Contains(f.calls(), `"input":{"phase":"preview","mutation":{"kind":"leads.set","identityIds":["`+leadOne+`","`+leadTwo+`"]}}`) {
+	if !strings.Contains(f.calls(), `"mutation":{"kind":"leads.set","identityIds":["`+leadOne+`","`+leadTwo+`"]}`) {
 		t.Fatal(f.calls())
 	}
-	text := preview.Text()
-	if !strings.Contains(text, "Remove: external") || !strings.Contains(text, "Add: one") || !strings.Contains(text, "Core revision 7 · 1 removed · 2 added") {
+	if text := preview.Text(); text != "Gets a lead's rights: two\nLoses a lead's rights: external" {
+		t.Fatalf("%q", text)
+	}
+}
+
+func TestAMemberCannotMakeItselfLead(t *testing.T) {
+	f := newLeadFixture(t)
+	f.put("caller", `{"bound":true,"id":"`+leadTwo+`","name":"two"}`)
+	f.put("refuse", `{"error":{"code":"ORCH_NOT_PERMITTED","message":"refused"}}`)
+	outcome, err := f.setLead("two", ConsentGiven, "")
+	message, hint := leadFailure(t, outcome, err)
+	if message != "Not changed: two cannot make itself the lead of a. Only a current lead (one) or the user can, in their own terminal" || hint != leadTwoCommand {
+		t.Fatalf("%q %q", message, hint)
+	}
+	if Encode(Path(outcome.Document, "lead", "name")) != `"one"` || Encode(Path(outcome.Document, "coreLeads", "error", "code")) != `"ORCH_NOT_PERMITTED"` ||
+		!strings.Contains(f.calls(), `"actorId":"`+leadTwo+`"`) {
+		t.Fatal(Encode(outcome.Document), f.calls())
+	}
+	f.untouched(t)
+}
+
+func TestTheUsersOwnIdentityAsksAsTheUser(t *testing.T) {
+	f := newLeadFixture(t)
+	f.put("caller", `{"bound":true,"id":"`+leadTwo+`","name":"two"}`)
+	f.put("user", `{"identityId":"`+leadTwo+`","name":"two"}`)
+	if actor, err := leadActor(f.core); err != nil || actor != nil {
+		t.Fatal(actor, err)
+	}
+	f.put("caller", `{"bound":true}`)
+	if _, err := leadActor(f.core); err == nil {
+		t.Fatal("an incomplete caller became the user")
+	}
+}
+
+func TestNoConsentChangesNothing(t *testing.T) {
+	f := newLeadFixture(t)
+	outcome, err := f.setLead("two", ConsentUnavailable, "")
+	if message, hint := leadFailure(t, outcome, err); !strings.HasPrefix(message, "Not changed: this needs a yes") || hint != leadTwoCommand {
+		t.Fatalf("%q %q", message, hint)
+	}
+	outcome, err = f.setLead("two", ConsentAsk, "n\n")
+	if message, _ := leadFailure(t, outcome, err); message != "Declined; nothing was changed." {
+		t.Fatal(message)
+	}
+	f.untouched(t)
+}
+
+func TestALateRefusalPutsTheSquadBack(t *testing.T) {
+	f := newLeadFixture(t)
+	outcome, err := f.setLead("two", ConsentGiven, "")
+	message, hint := leadFailure(t, outcome, err)
+	if message != "Not changed: Store busy. The squad was put back as it was. Try again" || hint != leadTwoCommand || Path(outcome.Document, "changed") != false {
+		t.Fatalf("%q %q", message, hint)
+	}
+	calls := f.calls()
+	apply := strings.Index(calls, `"phase":"apply"`)
+	for _, undo := range []string{"meta set squad.a.lead.marker true --identity " + leadOne, "meta rm squad.a.lead.marker --identity " + leadTwo} {
+		if strings.Index(calls, undo) < apply {
+			t.Fatal(undo, calls)
+		}
+	}
+}
+
+func TestALateRefusalSaysThatTheAgentStaysSaved(t *testing.T) {
+	f := newLeadFixture(t)
+	f.put("lifetime", "temporary")
+	outcome, err := f.setLead("two", ConsentGiven, "")
+	message, _ := leadFailure(t, outcome, err)
+	if message != "Not changed: Store busy. The squad was put back as it was; two stays saved. Try again" || !strings.Contains(f.calls(), "identity create two") {
+		t.Fatalf("%q %s", message, f.calls())
+	}
+}
+
+func TestAFailedRepairNamesTheDifference(t *testing.T) {
+	f := newLeadFixture(t)
+	f.put("a-after", `{"members":[{"id":"`+leadTwo+`","name":"two","lifetime":"saved","metadata":{"squad.a.lead.marker":"true"}}]}`)
+	outcome, err := f.setLead("two", ConsentGiven, "")
+	message, hint := leadFailure(t, outcome, err)
+	if !strings.HasPrefix(message, "Only half changed: Store busy. The squad a now names two as lead, but the lead's rights did not change") ||
+		hint != "tmt ops squad lead one --squad a --yes" || Path(outcome.Document, "changed") != true {
+		t.Fatalf("%q %q", message, hint)
+	}
+}
+
+func TestALostAnswerThatWasSavedCounts(t *testing.T) {
+	f := newLeadFixture(t)
+	f.put("saved", `{"configurationRevision":8,"leads":[{"identityId":"`+leadOne+`","name":"one","retired":false},{"identityId":"`+leadTwo+`","name":"two","retired":false}]}`)
+	outcome, err := f.setLead("two", ConsentGiven, "")
+	if err != nil || !outcome.Complete || Encode(outcome.Document.Get("replaced")) != `["one"]` {
+		t.Fatal(err, Encode(outcome.Document))
+	}
+}
+
+func TestAnIncompleteInventoryOrOtherRevisionWritesNothing(t *testing.T) {
+	f := newLeadFixture(t)
+	f.put("current", `{"configurationRevision":8,"leads":[]}`)
+	outcome, err := f.setLead("two", ConsentGiven, "")
+	if leadFailure(t, outcome, err); Encode(Path(outcome.Document, "coreLeads", "error", "code")) != `"SQUAD_LEADS_PREVIEW_CHANGED"` {
+		t.Fatal(Encode(outcome.Document))
+	}
+	f.untouched(t)
+	g := newLeadFixture(t)
+	g.put("b", `{"members":[{"id":"x","name":"x","metadata":{"squad.b.role":7}}]}`)
+	outcome, err = g.setLead("two", ConsentGiven, "")
+	if leadFailure(t, outcome, err); Encode(Path(outcome.Document, "coreLeads", "error", "code")) != `"SQUAD_LEADS_PREVIEW_INVALID"` {
+		t.Fatal(Encode(outcome.Document))
+	}
+	g.untouched(t)
+}
+
+// Another lead change holds the lock: this one writes nothing and says so.
+func TestTwoLeadChangesNeverMix(t *testing.T) {
+	f := newLeadFixture(t)
+	held, err := lockLeads(f.core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome, err := f.setLead("two", ConsentGiven, "")
+	if message, _ := leadFailure(t, outcome, err); message != "Not changed: someone else changed the leads at the same moment. Run the command again." {
+		t.Fatal(message)
+	}
+	f.untouched(t)
+	held.Close()
+	// The lead changed between the answer and the lock.
+	plan, err := planLeads(f.core, &Squad{Name: "a", RoomID: "a"}, []resolved{{leadTwo, "two"}}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.put("a", `{"members":[{"id":"`+leadOne+`","name":"one","lifetime":"saved","metadata":{}},{"id":"`+leadTwo+`","name":"two","lifetime":"saved","metadata":{}}]}`)
+	if _, half, err := plan.apply(f.core); err == nil || half || err.Code != "SQUAD_LEADS_PREVIEW_CHANGED" {
+		t.Fatal(half, err)
+	}
+	f.untouched(t)
+}
+
+func TestTwoNamedLeadsAreBothShown(t *testing.T) {
+	yes := true
+	members := []*Member{{ID: leadOne, Name: "one", LeadMarker: &yes, Fields: map[string]string{}}, {ID: leadTwo, Name: "two", LeadMarker: &yes, Fields: map[string]string{}}}
+	document := preparedDocument(&Squad{Name: "a", RoomID: "a"}, LayoutCrew, presetStates(LayoutCrew), nil, members)
+	f := newLeadFixture(t)
+	leadRights(f.core, []*Object{document})
+	if doubt := leadDoubt(document.Get("squad")); doubt != "one of 2 leads" {
+		t.Fatalf("%q", doubt)
+	}
+	if text := Encode(document); !strings.Contains(text, `"The squad names 2 leads: one, two. A squad has one.`) || !strings.Contains(Encode(document.Get("sections")), leadTwo) {
 		t.Fatal(text)
 	}
 }
 
-func TestPublicationWithoutConsentNeverApplies(t *testing.T) {
-	f := newPublishFixture(t)
-	outcome := publishLeads(f.core, f.outcome(), ConsentUnavailable, noAnswer())
-	if !outcome.Complete || Encode(Path(outcome.Document, "coreLeads", "status")) != `"preview"` || strings.Contains(f.calls(), `"phase":"apply"`) {
-		t.Fatal(Encode(outcome.Document))
+func TestListingMarksALeadWithoutRights(t *testing.T) {
+	f := newLeadFixture(t)
+	document := func(id, name string) *Object {
+		return Obj("squad", Obj("name", "a", "lead", Obj("id", id, "name", name)))
 	}
-	if got := Encode(Path(outcome.Document, "coreLeads", "message")); got != `"Squad changed. Core leads not updated yet."` {
-		t.Fatal(got)
+	good, differs := document(leadOne, "one"), document(leadTwo, "two")
+	leadRights(f.core, []*Object{good, differs})
+	if Path(good, "squad", "leadRights") != nil || Encode(Path(differs, "squad", "leadRights", "command")) != `"`+leadTwoCommand+`"` {
+		t.Fatal(Encode(good), Encode(differs))
 	}
-	declined := publishLeads(f.core, f.outcome(), ConsentAsk, asker{stdin: strings.NewReader("n\n"), stderr: &strings.Builder{}})
-	if !declined.Complete || Encode(Path(declined.Document, "coreLeads")) != `{"status":"declined","message":"Squad changed. Core leads not updated; publication declined."}` {
-		t.Fatal(Encode(declined.Document))
-	}
-}
-
-func TestPublicationYesAppliesOnceAndReportsConflict(t *testing.T) {
-	f := newPublishFixture(t)
-	outcome := publishLeads(f.core, f.outcome(), ConsentGiven, noAnswer())
-	if outcome.Complete || Encode(Path(outcome.Document, "coreLeads", "error", "code")) != `"ORCH_CONFLICT"` || strings.Count(f.calls(), `"phase":"apply"`) != 1 {
-		t.Fatal(Encode(outcome.Document))
-	}
-	if message, _ := publicationMessage(Path(outcome.Document, "coreLeads")); message != "Squad changed. Core leads not updated: Core configuration changed; preview again." {
-		t.Fatal(message)
-	}
-	failures := membershipFailures("lead", outcome.Document)
-	if len(failures) != 1 || !strings.HasPrefix(failures[0][0], "Squad changed. Core leads not updated:") {
-		t.Fatal(failures)
-	}
-}
-
-func TestPublicationRefusesIncompleteInventoryAndMismatchedRevision(t *testing.T) {
-	f := newPublishFixture(t)
-	f.put("current", `{"configurationRevision":8,"leads":[]}`)
-	outcome := publishLeads(f.core, f.outcome(), ConsentGiven, noAnswer())
-	if outcome.Complete || Encode(Path(outcome.Document, "coreLeads", "error", "code")) != `"SQUAD_LEADS_PREVIEW_CHANGED"` || strings.Contains(f.calls(), `"phase":"apply"`) {
-		t.Fatal(Encode(outcome.Document))
-	}
-	g := newPublishFixture(t)
-	g.put("b", `{"members":[{"id":"x","name":"x","metadata":{"squad.b.role":7}}]}`)
-	if outcome := publishLeads(g.core, g.outcome(), ConsentGiven, noAnswer()); outcome.Complete || Encode(Path(outcome.Document, "coreLeads", "error", "code")) != `"SQUAD_LEADS_PREVIEW_INVALID"` {
-		t.Fatal(Encode(outcome.Document))
-	}
-	h := newPublishFixture(t)
-	h.put("caller", `{"bound":true}`)
-	if outcome := publishLeads(h.core, h.outcome(), ConsentGiven, noAnswer()); outcome.Complete || !strings.Contains(Encode(outcome.Document), "incomplete caller attribution") {
-		t.Fatal(Encode(outcome.Document))
+	f.untouched(t)
+	f.put("current", `{"error":{"code":"OPERATION_UNSUPPORTED","message":"old"}}`)
+	older := document(leadTwo, "two")
+	if leadRights(f.core, []*Object{older}); Path(older, "squad", "leadRights") != nil {
+		t.Fatal(Encode(older))
 	}
 }

@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -541,9 +542,13 @@ func (e *memberEdit) currentError(a *boardApp) string {
 	if snapshot == nil {
 		return changed
 	}
+	// A squad edit holds its whole room; a member's edit only needs its squad.
 	roomCurrent := func(room *roomTarget) bool {
 		for _, squad := range snapshot.Roster.Squads {
 			if squad.RoomID == room.id && squad.Name == room.name && squad.Observation == ObservationComplete {
+				if e.target.squad == nil {
+					return true
+				}
 				row, ok := snapshot.Rows[squadTarget(room.id)]
 				revision, has := U64(row.Get("revision"))
 				return ok && has && revision == room.revision
@@ -568,23 +573,63 @@ func (e *memberEdit) currentError(a *boardApp) string {
 	return ""
 }
 
-// openMemberEdit opens Edit on the selected member or squad.
-func (a *boardApp) openMemberEdit() {
-	if c := a.newMember; c != nil && c.edit != nil && !c.shown {
-		c.edit.rename = false
-		c.shown, c.reopened = true, c.stage == memberStageForm
-		if a.workspace.Selected == nil || *a.workspace.Selected != c.edit.target.selected() {
-			text := "Kept Edit for the original target. Discard it before editing the newly selected row."
-			c.notice = &text
-		}
+// editsSelected: the selected row is target, or the row target moved to.
+func (a *boardApp) editsSelected(target *editTarget) bool {
+	selected := a.workspace.Selected
+	if selected == nil || a.snapshot() == nil {
+		return false
+	}
+	if *selected == target.selected() {
+		return true
+	}
+	_, listed := a.snapshot().Rows[target.selected()]
+	return !listed && target.squad == nil && selected.Kind == TargetMember && selected.Identity == target.id
+}
+
+// dropGoneEdits drops the kept Edits whose agent or squad no longer exists:
+// no row could open them again.
+func (a *boardApp) dropGoneEdits() {
+	snapshot := a.snapshot()
+	if snapshot == nil || snapshot.Roster.Observation != ObservationComplete || !snapshot.Roster.MembershipComplete || a.references.err != nil {
 		return
 	}
+	gone := func(c *newMemberForm) bool {
+		if c == nil || c.edit == nil || c.shown || c.stage != memberStageForm {
+			return false
+		}
+		if room := c.edit.target.squad; room != nil {
+			return a.rosterSquad(room.id) == nil
+		}
+		_, listed := snapshot.Roster.Members[c.edit.target.id]
+		_, known := a.references.agents[c.edit.target.id]
+		return !listed && !known
+	}
+	drop := func(c *newMemberForm) {
+		a.say("Dropped the kept Edit of " + singleLine(c.edit.target.targetName()) + ": it no longer exists.")
+	}
+	if gone(a.newMember) {
+		drop(a.newMember)
+		a.newMember = nil
+	}
+	a.keptMembers = slices.DeleteFunc(a.keptMembers, func(c *newMemberForm) bool {
+		if !gone(c) {
+			return false
+		}
+		drop(c)
+		return true
+	})
+}
+
+// openMemberEdit opens Edit on the selected member or squad.
+func (a *boardApp) openMemberEdit() {
 	if a.tab != TabAgents || !a.selectionVisible() {
 		a.say("Select a visible agent or squad to edit.")
 		return
 	}
-	if c := a.newMember; c != nil && !c.shown && c.edit == nil {
-		a.say("A New member draft is kept. Reopen it with n and discard it before editing another target.")
+	if a.takeMemberForm(func(c *newMemberForm) bool { return c.edit != nil && a.editsSelected(&c.edit.target) }) {
+		c := a.newMember
+		c.edit.rename = false
+		c.shown, c.reopened = true, c.stage == memberStageForm
 		return
 	}
 	draft := a.newMemberDraft(a.loginShell())
@@ -667,7 +712,7 @@ func (a *boardApp) openMemberEdit() {
 	for index := range edit.initial {
 		edit.initial[index] = draft.fields[index].String()
 	}
-	if a.openMemberForm(destinationMember) {
+	if a.startMemberForm(destinationMember) {
 		a.newMember.draft, a.newMember.edit = draft, edit
 		a.loadMemberForm()
 	}

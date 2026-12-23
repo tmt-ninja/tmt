@@ -398,11 +398,11 @@ var specMe = CommandSpec{
 
 var specLead = CommandSpec{
 	Name:    "lead",
-	Summary: "Choose or clear a lead, then preview publishing all Ops leads to Core",
+	Summary: "Choose or clear the lead; only the user or a current lead may",
 	Details: "",
 	Examples: []clistyle.Example{
 		{Command: "tmt ops squad lead sol", Note: "Make sol the lead"},
-		{Command: "tmt ops squad lead sol --squad product --yes", Note: "Choose the squad and approve publishing all Ops leads to Core"},
+		{Command: "tmt ops squad lead sol --squad product --yes", Note: "Choose the squad and answer yes without a question"},
 		{Command: "tmt ops squad lead --none", Note: "Clear leadership without removing the former lead"},
 	},
 }

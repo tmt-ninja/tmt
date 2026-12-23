@@ -139,6 +139,7 @@ func TestEverythingKeptUnsentHoldsAReload(t *testing.T) {
 		"agent question":  func(a *boardApp) { a.providerAnswer.draft = &formDraft{questions: []formAnswer{{choices: []int{0}}}} },
 		"form":            func(a *boardApp) { a.form = &workspaceDraft{} },
 		"new agent":       func(a *boardApp) { a.newMember = &newMemberForm{} },
+		"set aside agent": func(a *boardApp) { a.keptMembers = []*newMemberForm{{}} },
 		"idle alert":      func(a *boardApp) { a.idleEditor = &idleEditor{} },
 		"timer":           func(a *boardApp) { a.cron.draft = &cronDraft{} },
 		"rule":            func(a *boardApp) { a.orch.form = &orchPlanForm{} },

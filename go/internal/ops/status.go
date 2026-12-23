@@ -237,15 +237,27 @@ func preparedDocument(squad *Squad, layout Layout, states *States, sections []Se
 			others = append(others, member)
 		}
 	}
+	// An older store can name two leads: the second stays in the list.
+	if len(leads) > 1 {
+		others = append(others, leads[1:]...)
+	}
 	sortMembers(others, layout, states)
 	shaped := shapeSections(others, sections, func(key SortKey, a, b *Member) int { return compareMembers(key, states, a, b) },
 		func(m *Member) any { return MemberRow(m) })
 	var lead any
+	var also []any
 	if len(leads) > 0 {
 		lead = MemberRow(leads[0])
+		for _, member := range leads[1:] {
+			also = append(also, member.Name)
+		}
 	}
-	return Obj("squad", Obj("name", squad.Name, "roomId", squad.RoomID, "layout", string(layout), "lead", lead,
+	document := Obj("squad", Obj("name", squad.Name, "roomId", squad.RoomID, "layout", string(layout), "lead", lead,
 		"notesStaleness", unavailableStaleness("disabled")), "sections", shaped)
+	if len(also) > 0 {
+		Path(document, "squad").(*Object).Set("otherLeads", also)
+	}
+	return document
 }
 
 // unknownYou is shown when nobody is "you".
@@ -397,6 +409,9 @@ func squadText(document any, term clistyle.Terminal, output io.Writer, now uint6
 		lead := "no lead"
 		if name, ok := Str(Path(squad, "lead", "name")); ok {
 			lead = "lead " + name
+			if doubt := leadDoubt(squad); doubt != "" {
+				lead = "lead " + clistyle.MarkWarning.Glyph(clistyle.CurrentGlyphs()) + " " + name + " (" + doubt + ")"
+			}
 		}
 		header = "squad " + textCell(Path(squad, "name")) + " · " + lead + " · layout " + textCell(Path(squad, "layout"))
 		if label, ok := idleDocumentLabel(document); ok {
@@ -404,6 +419,10 @@ func squadText(document any, term clistyle.Terminal, output io.Writer, now uint6
 		}
 	}
 	io.WriteString(output, term.Paint(clistyle.TokenDim, clistyle.Escape(header))+"\n\n")
+	if message, ok := Str(Path(squad, "leadRights", "message")); ok {
+		command, _ := Str(Path(squad, "leadRights", "command"))
+		io.WriteString(output, clistyle.Escape(message)+"\n  "+clistyle.Escape(command)+"\n\n")
+	}
 	if stale, ok := stalenessLabel(Path(squad, "notesStaleness")); ok {
 		io.WriteString(output, term.Paint(clistyle.TokenDim, "lead notes: "+stale)+"\n\n")
 	}

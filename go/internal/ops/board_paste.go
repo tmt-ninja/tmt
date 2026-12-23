@@ -70,6 +70,12 @@ func (a *boardApp) paste(text string) {
 		a.recoveryEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 	case a.idleEditor != nil && a.idleEditor.shown:
 		a.idleAlertEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
+	case a.confirm == nil && a.menu == nil && a.form != nil && a.form.shown && a.form.stage == stageFields && a.input != nil:
+		// A paste continues in the field, also from one of its buttons.
+		a.form.fieldsButton = nil
+		if !a.input.text.Insert(text, inputLimit) {
+			a.say("Paste exceeds " + strconv.Itoa(inputLimit) + " bytes; draft unchanged.")
+		}
 	case a.modalOpen():
 	case a.searching && a.input == nil:
 		a.searchPaste(text)

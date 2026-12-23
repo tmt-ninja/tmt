@@ -148,6 +148,36 @@ type jobMember struct {
 	marker, role *string
 }
 
+// SquadLeads names, for each identity, the active squads it leads.
+func (s *Storage) SquadLeads(ctx context.Context) (map[core.IdentityID][]string, error) {
+	leads := map[core.IdentityID][]string{}
+	err := s.transact(ctx, true, func(r records) error {
+		rooms, err := scanRows(r, "SELECT room_id FROM office_meeting_rooms WHERE retired=0 AND name LIKE 'squad-%' ORDER BY name",
+			func(row scanner) (core.RoomID, error) {
+				var room core.RoomID
+				err := row.Scan(&room)
+				return room, err
+			})
+		if err != nil {
+			return err
+		}
+		for _, room := range rooms {
+			squad, err := jobSquad(r, &room)
+			if err != nil {
+				return err
+			}
+			if squad == nil {
+				continue
+			}
+			for _, lead := range squad.Leads {
+				leads[lead] = append(leads[lead], squad.Name)
+			}
+		}
+		return nil
+	})
+	return leads, err
+}
+
 // jobSquad reads the squad of an active `squad-<name>` room and its leads.
 func jobSquad(r records, room *core.RoomID) (*core.JobSquad, error) {
 	if room == nil {

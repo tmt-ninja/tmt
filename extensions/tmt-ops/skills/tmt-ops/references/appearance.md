@@ -284,16 +284,16 @@ the pointer turns a header word accent with `↕` (`~` in ASCII), a click sorts 
 sorts by `SQUAD / AGENT` (name) and STATE (attention). The sorted word shows `↑` or `↓` (`^`, `v` in ASCII);
 on TOK the mark takes the blank cell before the word. A click changes only the saved
 order, never the selection or a message.
-In Agents, `n` opens New member on any row. `N` creates a squad on a squad row or the Common pool, `C` opens the member's Checklist on a
+In Agents, `n` opens New member on any row. `N` creates a squad and `A` lists who needs attention, `C` opens the member's Checklist on a
 member row, `e` manages a squad or the Common pool, `m` arranges an agent in the tree, and `x` removes the selected
 agent: in a squad it offers Leave squad (focused; only this membership ends) or Close and delete, and
 in Common pool it opens Close and delete. On a squad row, `x` (`delete-squad`) deletes the squad after a
 confirmation: its agents move to Common pool and keep running, its lead setting is cleared and
 any of their timers in it pause; only then does its room close, keeping history (`tmt room rm`).
-If a move fails, the board stops, says who moved, and the squad stays. When the squad had a
-lead, the Core leads publication review follows. Common pool cannot be deleted.
+If a move fails, the board stops, says who moved, and the squad stays. When the squad has a
+lead, the question names whose rights end; only the user or a current lead may delete it. Common pool cannot be deleted.
 The Agents footer shows keys for the selected row.
-On a member row: `↑↓←→ move  ⏎ chat  n new  r rename  m move  x close  / search  ? help  q quit`.
+On a member row: `↑↓←→ move  ⏎ chat  n new  e edit  m move  x close  / search  ? help  q quit`.
 The selected member's name row shows its effective jump key, for example `z open`, when
 available and there is room after the name. Authored bindings win; unavailable hints are
 hidden. Talk has a Checklist button. Member details remain available from row actions.

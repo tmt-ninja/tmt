@@ -30,16 +30,21 @@ skill (`extensions/tmt-ops/skills/tmt-ops/SKILL.md`).
   markers without selecting or joining anyone; former leads stay members until
   `squad rm`. A marker that would exceed the identity metadata limit returns the
   existing core error before role pairs or the join.
-- After a successful `squad lead` or board Create with a lead, `membership::publish`
-  offers the deduplicated lead union of all active squads (up to 256 UUIDs) through
-  [Core orchestration preview/consent/CAS](../../../../contracts/orchestration-v1.md#configuration-writes).
-  Core-only leads are explicit removals, not preserved or merged. The helper uses
-  public roster reads and the talks view's lead list at the preview's configuration
-  revision; apply relies only on Core's CAS, without another Ops candidate check.
-  Caller attribution uses public `whoami`, never the board's display user. An
-  ambiguous caller or incomplete inventory fails publication instead of guessing.
-  CLI and the existing board lane share this owner; no background write or retry
-  runs. A declined or failed publication keeps the already-applied squad change.
+- `lead_change.go` owns every change of a squad's lead: `squad lead`, `rm`, a move or
+  `delete` of a lead, and board Create with a lead. It plans the markers, asks Core for
+  the [preview](../../../../contracts/orchestration-v1.md#configuration-writes) of the
+  lead union of all active squads (up to 256 UUIDs) with the real caller, and only then
+  asks, writes the markers and applies. Core-only leads are removals, always shown.
+  After a failed apply it reads Core's leads back (a lost answer may have been saved),
+  otherwise restores each marker and membership and verifies the roster; the error says
+  what is true. A changed revision alone is previewed again; changed leads are not.
+  Caller attribution uses public `whoami`; only the recorded user's own identity counts
+  as the user. An ambiguous caller or incomplete inventory fails before any write.
+  `apply` holds `ops/leads.lock` and plans again under it, so two changes never mix.
+- `leadRights` compares each listed squad's lead with Core's leads in one read for `ls`
+  and Home, and adds `squad.leadRights` with the repair command. A second named lead stays
+  in the list and in `squad.otherLeads`. It never writes, and
+  stays silent when Core cannot answer.
 - Membership commands are sequences of idempotent core commands, not a transaction:
   each reports what it applied and a re-run converges. A metadata write that lands
   after preflight can still split a sequence. `add` reports `added: false` for an
