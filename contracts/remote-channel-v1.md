@@ -108,7 +108,8 @@ browser proof and the security review of #8762:
   `confirmed:true`. All others get 404 before Colab hears of the request. Headers of a proxy never count.
 - The shell read lists the Colab module for such a browser, and no module for any other owner.
 - Both entries share the object hub. A file read is bound to the session that asked for it.
-- The WebSocket needs `--tls proxy`; `--tls direct` has no upgrade.
+- The mount needs `--tls proxy`. With `--tls direct`, which has no WebSocket upgrade, Colab stays closed as in a released
+  build.
 - No Core operation becomes available, so no request from the network adds, changes or runs a job.
 
 The network device context extends the loopback fields with `memberId`,

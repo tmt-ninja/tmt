@@ -17,8 +17,8 @@ import (
 // and the machine key with the loopback entry and nothing else: it has its own
 // listener, origin, window, sessions and routes, so a grant or a cookie of one
 // entry means nothing on the other. It has no Core operations and no owner
-// reads. Colab is mounted only in a build with networkColab, and only for the
-// owner's confirmed browser.
+// reads. Colab is mounted only in a build with networkColab, behind a proxy,
+// and only for the owner's confirmed browser.
 type networkEntry struct {
 	door     *door.Door
 	routes   *door.Routes
@@ -56,12 +56,19 @@ func openNetworkEntry(admission door.Admission, binding door.NetworkBinding, roo
 // open completes the routes. Both entries share the object hub, which knows a
 // reader by its own session, never by an address.
 func (n *networkEntry) open(root string, hub *objecthub.Service) {
-	cfg := mount.Config{Root: root, Origin: n.door.Origin, Prefix: n.invites.Prefix, Sessions: n.sessions, OwnerOnly: networkColab}
-	if networkColab && hub != nil {
+	colab := carriesColab(networkColab, n.binding)
+	cfg := mount.Config{Root: root, Origin: n.door.Origin, Prefix: n.invites.Prefix, Sessions: n.sessions, OwnerOnly: colab}
+	if colab && hub != nil {
 		cfg.ObjectRead = hub.ServeRead
 		cfg.Prepare = prepareOrigin(hub, n.sessions)
 	}
 	n.site = door.NewSite(n.routes, cfg, door.NewPages(cfg.Origin, n.invites.Machine, n.invites.Window, cfg.Prefix))
+}
+
+// carriesColab reports whether an entry mounts Colab. A page needs its
+// WebSocket, and a direct TLS listener has no upgrade.
+func carriesColab(built bool, binding door.NetworkBinding) bool {
+	return built && binding.TLS == "proxy"
 }
 
 // start serves the entry until ctx ends. A listener that fails stops the whole
