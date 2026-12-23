@@ -607,7 +607,7 @@ func (c *recoveryController) input(event tui.Event, now uint64) *recoveryTask {
 		}
 	}
 	if event.Kind == tui.EventPaste && c.screen == recoverySave && c.formFocus && !writing {
-		c.name.Insert(event.Paste, 64)
+		c.name.Insert(pastedLine(event.Paste), 64)
 		return nil
 	}
 	if (c.screen == recoveryPreviewScreen || c.screen == recoveryResults) && c.formFocus &&

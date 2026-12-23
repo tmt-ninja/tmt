@@ -25,7 +25,7 @@ func locateMember(core *Core, identity string) located {
 	row, err := core.APIWithin("terminal.stream", Obj("identityId", identity), terminalListWithin)
 	if err != nil {
 		if err.Code == "TERMINAL_STREAM_UNAVAILABLE" || err.Code == "NAME_NOT_FOUND" {
-			return located{kind: locatedNoStream}
+			return located{kind: locatedNoStream, unknown: err.Code == "NAME_NOT_FOUND"}
 		}
 		return located{kind: locatedFailed, failed: err.Message}
 	}
@@ -51,6 +51,7 @@ func (a *boardApp) memberStreamJob() (LaneJob, bool) {
 		return LaneJob{}, false
 	}
 	t.locating = true
+	exits := t.exits
 	return LaneJob{work: func(core *Core) func(*boardApp) {
 		result := locateMember(core, id)
 		return func(a *boardApp) {
@@ -58,12 +59,30 @@ func (a *boardApp) memberStreamJob() (LaneJob, bool) {
 			if current, ok := a.terminal.framedIdentity(); !ok || current != id {
 				return
 			}
+			if a.terminal.exits != exits {
+				return
+			}
+			if seen := a.terminal.seen[id]; seen == nil || seen.stale {
+				a.terminal.repaint = true
+			}
 			if result.kind == locatedFailed {
-				a.closeMemberFrame()
-				a.say(result.failed)
+				if a.terminalView() != nil {
+					// The open terminal stays; Core is asked again.
+					if seen := a.terminal.seen[id]; seen != nil {
+						seen.atMS, seen.stale = a.nowMS, false
+					}
+					return
+				}
+				kept := a.terminal.held != nil
+				a.terminal.closeFrame()
+				if kept {
+					result.failed = "Your typing was not sent: " + result.failed
+				}
+				a.loseTyping(result.failed)
 				return
 			}
 			a.applyTerminalLocated(id, result)
+			a.settleHeld()
 		}
 	}}, true
 }
@@ -204,7 +223,11 @@ func (l *TerminalLink) Ended(message ptyprotocol.ServerMessage) BoardEvent {
 }
 
 func (l *TerminalLink) event(event streamEvent) BoardEvent {
-	return BoardEvent{apply: func(a *boardApp) { a.terminal.apply(l.epoch, event) }}
+	return BoardEvent{apply: func(a *boardApp) {
+		if a.terminal.apply(l.epoch, event) {
+			a.settleHeld()
+		}
+	}}
 }
 
 func (a *boardApp) sendTerminalBytes(data []byte) {
@@ -212,12 +235,32 @@ func (a *boardApp) sendTerminalBytes(data []byte) {
 		return
 	}
 	t := &a.terminal
+	if t.gather != nil {
+		*t.gather = append(*t.gather, data...)
+		return
+	}
 	id, framed := t.framedIdentity()
 	if !framed && a.terminals.typing != nil {
 		id = *a.terminals.typing
 	}
+	if framed {
+		switch a.framedState().kind {
+		case framedPaused:
+			// The dialog comes back to answer the key.
+			t.dismissed = false
+			return
+		case framedEnded, framedStarting:
+			t.setNotice(id, ptr(noticeNotSent))
+			return
+		}
+	}
 	open := t.open
 	if open == nil || open.identity != id || open.view.condition.kind != conditionLive || !open.stream.InputAt(open.attempt, data) {
 		t.setNotice(id, ptr(noticeNotSent))
+		return
+	}
+	t.setNotice(id, nil)
+	if t.restart != nil && t.restart.failed != "" {
+		t.restart = nil
 	}
 }

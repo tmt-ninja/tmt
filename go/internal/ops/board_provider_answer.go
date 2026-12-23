@@ -452,10 +452,10 @@ func (a *boardApp) providerAnswerEvent(event tui.Event) {
 		input = surface.focus.Key(kind, event.Key, formFieldKinds(fields), buttons)
 	case event.Kind == tui.EventMouse && !s.hits.Outer.IsEmpty():
 		input = surface.focus.Mouse(event.Mouse, s.hits, buttons)
-	case event.Kind == tui.EventPaste && !strings.ContainsFunc(event.Paste, unicode.IsControl):
+	case event.Kind == tui.EventPaste:
 		if focus := surface.focus.Focus; focus.Kind == tui.FocusField && focus.Index < len(fields) && fields[focus.Index].other {
 			question := fields[focus.Index].question
-			if draft.questions[question].other.Insert(event.Paste, formOtherLimit) && draft.form.questions[question].choice == "single" {
+			if draft.questions[question].other.Insert(pastedLine(event.Paste), formOtherLimit) && draft.form.questions[question].choice == "single" {
 				draft.questions[question].choices = nil
 			}
 		}

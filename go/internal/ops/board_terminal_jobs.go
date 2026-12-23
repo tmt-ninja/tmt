@@ -41,7 +41,7 @@ type terminalTask struct {
 func (t terminalTask) progress() string {
 	switch t.kind {
 	case terminalTaskOpen:
-		return "Opening a terminal…"
+		return "Opening a terminal; it takes your typing…"
 	case terminalTaskRename:
 		return "Renaming the terminal…"
 	case terminalTaskClose:
@@ -50,7 +50,9 @@ func (t terminalTask) progress() string {
 	return ""
 }
 
+// open asks for a new terminal, which has the keys from now on.
 func (m *memberTerminals) open(identity string) {
+	m.opening = &identity
 	m.queued = append(m.queued, terminalTask{kind: terminalTaskOpen, identity: identity})
 }
 
@@ -270,12 +272,19 @@ func (a *boardApp) terminalsListed(identities []string, lists map[string]termina
 // terminalOpened selects the new terminal under the member row the person was on.
 func (a *boardApp) terminalOpened(identity string, opened *listedTerminal, failed string) {
 	a.terminals.out = false
+	wanted := a.terminals.opening != nil && *a.terminals.opening == identity
 	if opened == nil {
 		a.terminals.expire(identity)
-		a.say(failed)
+		if a.say(failed); wanted {
+			a.loseTyping("No terminal opened: " + failed)
+		}
 		return
 	}
 	a.terminals.add(identity, *opened)
+	if !wanted {
+		// The person went on elsewhere: the selection stays there.
+		return
+	}
 	var member *OpsTarget
 	if selected := a.workspace.Selected; selected != nil && selected.Kind == TargetMember && selected.Identity == identity {
 		member = selected
@@ -288,12 +297,17 @@ func (a *boardApp) terminalOpened(identity string, opened *listedTerminal, faile
 		}
 	}
 	if member == nil {
+		a.loseTyping("The new terminal's member has left the list.")
 		return
 	}
-	if target, ok := terminalTarget(*member, opened.id); ok {
-		delete(a.workspace.FoldedMembers, *member)
-		a.workspace.Selected = &target
+	target, _ := terminalTarget(*member, opened.id)
+	delete(a.workspace.FoldedMembers, *member)
+	a.workspace.Selected = &target
+	if held := a.terminal.held; held != nil && held.identity == openingTerminal(identity) {
+		held.identity = opened.id
+		a.terminal.setNotice(opened.id, ptr(noticeWaiting))
 	}
+	a.terminals.opening, a.terminals.typing, a.focus, a.notice = nil, &opened.id, 1, nil
 }
 
 func (a *boardApp) terminalClosed(identity, terminal, failed string) {

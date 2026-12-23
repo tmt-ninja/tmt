@@ -638,14 +638,18 @@ func (a *boardApp) roomInput(c *roomChecklist, event tui.Event) {
 	if event.Kind == tui.EventPaste && c.screen.kind == roomForm {
 		if field, ok := c.panel.list.Selected(); ok && c.draft != nil {
 			if text := c.draft.text(field); text != nil {
-				clean := strings.IndexFunc(event.Paste, func(ch rune) bool {
-					return isControl(ch) && !(field == "body" && (ch == '\n' || ch == '\r' || ch == '\t'))
+				pasted := event.Paste
+				if field != "body" {
+					pasted = pastedLine(pasted)
+				}
+				clean := strings.IndexFunc(pasted, func(ch rune) bool {
+					return isControl(ch) && ch != '\n' && ch != '\r' && ch != '\t'
 				}) < 0
-				if len(*text)+len(event.Paste) > roomFieldLimit(field) || !clean {
+				if len(*text)+len(pasted) > roomFieldLimit(field) || !clean {
 					c.problem("Pasted text exceeds the field limit or contains unsupported controls.")
 					return
 				}
-				*text += event.Paste
+				*text += pasted
 				c.invalidate()
 			}
 		}

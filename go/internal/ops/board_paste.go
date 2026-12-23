@@ -11,8 +11,9 @@ import (
 // with their surfaces.
 
 func (a *boardApp) paste(text string) {
+	a.settleTyping()
 	if m := a.menu; m != nil && m.find != nil {
-		if !hasControl(text, "") && m.find.editor.Insert(sanitize(text), 128) {
+		if m.find.editor.Insert(pastedLine(text), 128) {
 			m.filterRows()
 		}
 		return
@@ -22,7 +23,7 @@ func (a *boardApp) paste(text string) {
 		return
 	}
 	if a.keptBrowserActive() {
-		if f := a.kept.filter; f != nil && f.editing && !hasControl(text, "") && f.editor.Insert(sanitize(text), 128) {
+		if f := a.kept.filter; f != nil && f.editing && f.editor.Insert(pastedLine(text), 128) {
 			a.kept.matchExcerpts()
 		}
 		return
@@ -41,9 +42,11 @@ func (a *boardApp) paste(text string) {
 		a.rowDialogEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 	case a.namePrompt != nil:
 		a.nameEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
-	case a.isFramed() || a.typingSelectedTerminal():
-		if _, dialog := a.frameDialog(); !dialog && a.terminal.menu == nil {
-			a.typeTerminalBytes(tui.TerminalPasteBytes(text, a.terminal.modes()))
+	case a.typingLost():
+		a.say(a.terminals.lost)
+	case a.typingHere():
+		if !a.pausedDialog() && a.terminal.menu == nil {
+			a.typeInTerminal(tui.Event{Kind: tui.EventPaste, Paste: text})
 		}
 	case a.confirm == nil && a.standalone.shown && a.standalone.page != nil:
 		a.standaloneEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
@@ -76,7 +79,7 @@ func (a *boardApp) paste(text string) {
 	case a.input != nil && a.input.compose == composeTalk:
 		a.talkPaste(text)
 	case a.input != nil:
-		if !a.input.text.Insert(text, inputLimit) {
+		if !a.input.text.Insert(pastedLine(text), inputLimit) {
 			a.say("Paste exceeds " + strconv.Itoa(inputLimit) + " bytes; draft unchanged.")
 		}
 	}
@@ -84,9 +87,7 @@ func (a *boardApp) paste(text string) {
 
 func (a *boardApp) newMemberPaste(text string) {
 	c := a.newMember
-	if hasControl(text, "") {
-		return
-	}
+	text = pastedLine(text)
 	if e := c.edit; e != nil {
 		switch {
 		case c.list != nil:

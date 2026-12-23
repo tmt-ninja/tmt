@@ -501,10 +501,10 @@ func (a *boardApp) frameMouse(event tui.MouseEvent) bool {
 		a.terminal.setMenu(nil)
 		return true
 	}
-	if _, dialog := a.frameDialog(); dialog || a.terminal.area == nil {
+	if a.pausedDialog() || a.terminal.area == nil {
 		return true
 	}
-	a.terminalPointer(event, *a.terminal.area, true, time.Now())
+	a.terminalPointer(event, *a.terminal.area, a.framedState().kind == framedLive, time.Now())
 	return true
 }
 

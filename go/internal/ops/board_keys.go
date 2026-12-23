@@ -109,30 +109,26 @@ func (a *boardApp) frameKey(key tui.KeyEvent) bool {
 	if !a.isFramed() {
 		return false
 	}
+	a.notice = nil
 	if a.backKey(key) {
 		a.closeMemberFrame()
 		return true
 	}
-	if dialog, ok := a.frameDialog(); ok {
-		choices := dialogChoices(dialog)
+	if a.pausedDialog() {
+		choices := pausedChoices()
 		switch key.Code.Kind {
 		case tui.KeyEsc:
-			a.terminal.dismiss(dialog)
+			a.terminal.dismiss()
 		case tui.KeyUp:
 			a.terminal.cursor = (a.terminal.cursor + len(choices) - 1) % len(choices)
 		case tui.KeyDown, tui.KeyTab:
 			a.terminal.cursor = (a.terminal.cursor + 1) % len(choices)
 		case tui.KeyEnter:
 			a.frameAct(choices[min(a.terminal.cursor, len(choices)-1)].hit)
-		case tui.KeyChar:
-			for _, choice := range choices {
-				if choice.key == key.Code.Char {
-					a.frameAct(choice.hit)
-				}
-			}
 		}
 		return true
 	}
+	a.notice = nil
 	if menu := a.terminal.menu; menu != nil {
 		rows := a.menuEntries(*menu)
 		step := func(by int) {
@@ -169,24 +165,33 @@ func (a *boardApp) frameKey(key tui.KeyEvent) bool {
 		a.terminal.sync(nil, nil)
 		return true
 	}
-	a.terminalKey(key)
+	if a.endedKey(key) {
+		return true
+	}
+	a.typeInTerminal(tui.Event{Kind: tui.EventKey, Key: key})
 	return true
 }
 
 // terminalTypingKey: while typing in the right panel every key is the
 // terminal's, except the back key, which returns to the list.
 func (a *boardApp) terminalTypingKey(key tui.KeyEvent) bool {
-	if a.isFramed() || a.terminals.typing == nil {
+	a.settleTyping()
+	m := &a.terminals
+	if a.typingLost() {
+		if a.say(m.lost); key.Code.Kind == tui.KeyEsc || a.backKey(key) {
+			m.lost, a.notice = "", nil
+		}
+		return true
+	}
+	if a.isFramed() || !a.typingHere() {
 		return false
 	}
-	if !a.typingSelectedTerminal() {
-		a.terminals.typing = nil
-		return false
-	}
-	if a.backKey(key) {
-		a.terminals.typing, a.focus = nil, 0
+	_, row := a.selectedTerminal()
+	ended := a.terminals.typing != nil && a.terminalEnded(row)
+	if a.backKey(key) || ended && key.Modifiers == tui.KeyModNone && key.Code.Kind == tui.KeyEsc {
+		a.leaveTyping()
 	} else {
-		a.terminalKey(key)
+		a.typeInTerminal(tui.Event{Kind: tui.EventKey, Key: key})
 	}
 	return true
 }
@@ -574,6 +579,11 @@ func (a *boardApp) workspaceSelect(index int) {
 	}
 	target := rows[min(max(index, 0), len(rows)-1)].Target
 	a.workspace.Selected = &target
+	if m := &a.terminals; m.opening != nil || m.typing != nil && *m.typing != target.Terminal {
+		// A click chose another row while a terminal had the keys.
+		a.leaveTyping()
+	}
+	a.terminals.lost = ""
 	a.follow = true
 }
 

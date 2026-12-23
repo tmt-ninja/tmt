@@ -135,6 +135,7 @@ func (t *terminalTab) paintSelection(buffer *tui.Buffer, area tui.Rect, screen *
 
 // scroll moves the view of the kept lines, back when positive.
 func (t *terminalTab) scroll(lines int) {
+	defer func() { t.lifted = lines > 0 || t.scrolledBack() }()
 	if t.open == nil {
 		return
 	}
@@ -208,7 +209,7 @@ func (a *boardApp) terminalPointer(event tui.MouseEvent, area tui.Rect, focused 
 	wheel := event.Kind == tui.MouseScrollUp || event.Kind == tui.MouseScrollDown
 	own := event.Modifiers.Intersects(tui.KeyModShift | tui.KeyModAlt)
 	mouse := screen.Modes.Mouse != vt100.MouseOff
-	takes := focused && !selecting && !t.scrolledBack() && (mouse && !own || !mouse && wheel && screen.Modes.AlternateScreen)
+	takes := focused && !a.noProgram() && !selecting && !t.scrolledBack() && (mouse && !own || !mouse && wheel && screen.Modes.AlternateScreen)
 	if takes || t.pressed {
 		// A press that began inside goes on outside, up to its release.
 		if t.live() && (inside || t.pressed) {
@@ -314,7 +315,7 @@ func (a *boardApp) typeTerminalBytes(data []byte) {
 // lines; a full-screen program keeps them.
 func (a *boardApp) terminalHistoryKey(key tui.KeyEvent) bool {
 	t := &a.terminal
-	if key.Modifiers != tui.KeyModShift || t.open == nil || t.open.view.screen == nil || t.modes().AlternateScreen {
+	if key.Modifiers != tui.KeyModShift || t.open == nil || t.open.view.screen == nil || t.modes().AlternateScreen && !a.noProgram() {
 		return false
 	}
 	page := max(int(t.open.view.screen.Rows)-1, 1)
@@ -411,9 +412,7 @@ func (a *boardApp) pasteClipboard() {
 	here := func() place {
 		p := place{input: a.input, searching: a.searching, modal: a.modalOpen()}
 		p.framed, _ = a.terminal.framedIdentity()
-		if a.terminals.typing != nil {
-			p.typing = *a.terminals.typing
-		}
+		p.typing, _ = a.typingInto()
 		return p
 	}
 	from := here()

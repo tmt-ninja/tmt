@@ -46,6 +46,8 @@ func managementMember(core *Core, selector string, rules managementRules) (Manag
 	return ManagementActor{id, name}, err
 }
 
+const noCallerIdentity = "No caller identity. Use a bound pane or specify --identity."
+
 // An explicit selector or a bound pane takes precedence over the human fallback.
 func managementActor(core *Core, explicit *string, rules managementRules) (ManagementActor, *SquadError) {
 	if explicit != nil {
@@ -59,7 +61,7 @@ func managementActor(core *Core, explicit *string, rules managementRules) (Manag
 		return ManagementActor{caller.Me.ID, caller.Me.Name}, nil
 	}
 	if !human {
-		return ManagementActor{}, newError("SQUAD_SENDER_UNKNOWN", "No caller identity. Use a bound pane or specify --identity.")
+		return ManagementActor{}, newError("SQUAD_SENDER_UNKNOWN", noCallerIdentity)
 	}
 	user, err := CurrentUser(core)
 	if err != nil {

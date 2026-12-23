@@ -354,7 +354,7 @@ func applyEdit(core *Core, plan *editPlan, config *Config, preset *launchPreset,
 			lines = editFailed(lines, "Runtime settings", err)
 			return stop()
 		}
-		if err := runtime.send(core); err != nil {
+		if _, err := runtime.send(core); err != nil {
 			lines = append(lines, "✕ Not restarted · "+err.Message)
 			return stop()
 		}

@@ -1208,6 +1208,7 @@ func frameCase(t *testing.T, scene string, look Look) *boardApp {
 	term := memberTerm{paused: scene == "frame-paused", shell: scene == "frame-shell"}
 	if scene == "frame-ended" || scene == "frame-ended-dismissed" {
 		term.ended = ptr("exit 101")
+		app.snapshot().Roster.Members[sceneMember].Activity = ObservedActivity{Phase: PhaseEnded}
 	}
 	app.applyTerminalLocated(sceneMember, located{kind: locatedStream, address: streamAddress{socket: "/nonexistent/tmt-terminal/oracle.sock", pane: "oracle"}, term: term})
 	if !app.terminalSync() {
@@ -1223,6 +1224,7 @@ func frameCase(t *testing.T, scene string, look Look) *boardApp {
 	}
 	switch scene {
 	case "frame-ended-dismissed":
+		app.terminal.endShown = true
 		app.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
 	case "frame-session-menu":
 		menu := menuSession

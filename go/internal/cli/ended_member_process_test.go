@@ -1,0 +1,170 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+)
+
+// Quit the agent of a built-in member on the board and start it again in the
+// same view: every choice acts, the view follows, and typing arrives (#8832).
+func TestAnEndedMemberStartsAgainFromItsViewOnTheBoard(t *testing.T) {
+	// A built-in terminal's socket path has at most 100 bytes.
+	t.Setenv("TMPDIR", "/tmp")
+	dir, err := os.MkdirTemp("", "tmt-end-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	bin, world := filepath.Join(dir, "bin"), filepath.Join(dir, "w")
+	for _, each := range []string{bin, world} {
+		if err := os.Mkdir(each, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tmt := filepath.Join(bin, flavor.Binary)
+	buildPrivateFixture(t, t.Context(), tmt, "../../cmd/tmt")
+	buildPrivateFixture(t, t.Context(), filepath.Join(bin, "tmt-ops"), "../../cmd/tmt-ops")
+	buildPrivateFixture(t, t.Context(), filepath.Join(bin, "claude"), "../../test/fixtures/fakeagent")
+	w := newRestartWorldIn(t, world, tmt, bin)
+	w.env = append(w.env, "SHELL=/bin/sh", "TERM=xterm-256color")
+	w.run(0, "run", "--save", "--host", "pty", "worker", "claude")
+	t.Cleanup(func() {
+		// The test's own context has ended by now.
+		w.ctx = context.WithoutCancel(w.ctx)
+		// Only this test's own programs may get a signal.
+		if !filepath.IsAbs(dir) || filepath.Dir(dir) != "/tmp" || !strings.HasPrefix(filepath.Base(dir), "tmt-end-") || bin != filepath.Join(dir, "bin") {
+			t.Fatalf("no signal sent: %q is not this test's own directory (%q)", bin, dir)
+		}
+		// The member's terminal outlives every client. Whatever state the test
+		// left it in, end what runs from this test's own directory.
+		w.until("ended", func() bool {
+			table, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: "/bin/ps", Args: []string{"-A", "-ww", "-o", "pid=,args="}, Env: w.env, Dir: world, Timeout: 5 * time.Second, MaxOut: 8 << 20})
+			if err != nil || table.ExitCode != 0 {
+				return false
+			}
+			left := 0
+			for line := range strings.Lines(string(table.Stdout)) {
+				id, args, _ := strings.Cut(strings.TrimSpace(line), " ")
+				if pid, err := strconv.Atoi(id); err == nil && pid > 1 && strings.HasPrefix(strings.TrimSpace(args), bin+"/") {
+					left++
+					_, _ = clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: "/bin/kill", Args: []string{"-TERM", id}, Env: w.env, Dir: world, Timeout: 5 * time.Second, MaxOut: 1 << 10})
+				}
+			}
+			return left == 0
+		})
+	})
+	w.run(0, "ops", "squad", "init", "product")
+	w.run(0, "ops", "squad", "add", "worker", "--squad", "product")
+
+	args := []string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-c", world}
+	for _, entry := range w.env {
+		args = append(args, "-e", entry)
+	}
+	board := strings.TrimSpace(w.server.Run(append(args, tmt+" ops ui")...))
+	t.Cleanup(func() { w.server.Run("kill-pane", "-t", board) })
+	w.server.Run("resize-window", "-t", board, "-x", "100", "-y", "36")
+	key := func(names ...string) { w.server.Run(append([]string{"send-keys", "-t", board}, names...)...) }
+	screen := func() string { return w.server.Run("capture-pane", "-p", "-t", board) }
+	shows := func(text string) {
+		t.Helper()
+		w.until("showing "+text, func() bool { return strings.Contains(screen(), text) })
+	}
+	// answers proves that typed text reaches the program that runs now.
+	answers := func(text string) {
+		t.Helper()
+		w.say(board, text)
+		w.until("typed "+text, func() bool {
+			records := w.records()
+			last := records[len(records)-1]
+			return last.Kind == "stop" && len(records) > 1 && records[len(records)-2].Prompt == text ||
+				last.Kind == "prompt" && last.Prompt == text
+		})
+	}
+	started := func(count int) fakeAgentRecord {
+		t.Helper()
+		w.until("started", func() bool { return len(w.starts()) == count })
+		return w.starts()[count-1]
+	}
+	// A choice straight after typing counts as typing: read first.
+	pause := func() { time.Sleep(700 * time.Millisecond) }
+	// The header says that it ended and the choices are there; how the end is
+	// worded depends on which side the board hears it from first.
+	ended := func() {
+		t.Helper()
+		shows("○ ended")
+		shows("⏎ Resume")
+		pause()
+	}
+	quit := func() {
+		t.Helper()
+		w.say(board, "/quit")
+		ended()
+	}
+
+	// A first board asks once for the way back from a pane; the question comes
+	// after the list and would take these keys.
+	shows("Return to board")
+	key("Escape")
+	w.until("open", func() bool {
+		seen := screen()
+		return strings.Contains(seen, "SQUAD / AGENT") && !strings.Contains(seen, "Return to board")
+	})
+	key("Down")
+	key("Right")
+	shows("─ worker")
+	key("Down")
+	key("z")
+	shows("● connected")
+	answers("hello")
+	first := started(1)
+
+	// Typing straight after z arrives, once, however often it is opened.
+	for _, text := range []string{"one", "two", "three", "four"} {
+		key("C-g")
+		shows("SQUAD / AGENT")
+		key("z")
+		answers(text)
+	}
+
+	quit()
+	key("x")
+	shows("Not sent")
+	pause()
+	key("Enter")
+	if again := started(2); again.Session != first.Session || !again.Resumed {
+		t.Fatalf("resumed %+v, want session %s", again, first.Session)
+	}
+	shows("● connected")
+	answers("again")
+
+	// A start from elsewhere comes to the same open view.
+	quit()
+	w.run(0, "resume", "--host", "pty", "--", "worker")
+	started(3)
+	shows("● connected")
+	answers("elsewhere")
+
+	quit()
+	key("s")
+	shows("○ shell")
+	w.say(board, "echo in-$((40+2)); exit 3")
+	shows("in-42")
+	ended()
+	key("n")
+	if fresh := started(4); fresh.Session == first.Session || fresh.Resumed {
+		t.Fatalf("a new conversation started %+v", fresh)
+	}
+	shows("● connected")
+	answers("fresh")
+}
