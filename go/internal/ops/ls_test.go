@@ -109,23 +109,25 @@ func TestAggregateListNamesUnavailableRoster(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
 	t.Setenv("FIXTURE_DIR", root)
-	core := fakeTMT(t, `case "$*" in
+	core := fakeTMT(t, `echo "$*" >> "$FIXTURE_DIR/starts"
+case "$*" in
   "config show --json") printf '{"paths":{"global":"%s/config.toml"}}' "$FIXTURE_DIR";;
-  "room list --json") echo '{"rooms":[{"name":"squad-product","id":"p"},{"name":"squad-reviews","id":"r"}]}';;
-  "ls --room p --json"|"ls --room r --json") echo '{"identities":[]}';;
-  "inbox "*) echo '{"items":[],"more":false}';;
-  api)
-    read -r request
-    case "$request" in
-      *'"user.identity"'*) echo '{"identityId":"ben","name":"Ben"}';;
-      *'"rooms.roster"'*'"room":"p"'*) echo '{"members":[]}';;
-      *'"requests.list"'*) echo '{"items":[],"nextBefore":null}';;
-      *'"rooms.roster"'*'"room":"r"'*)
-        echo reviews >> "$FIXTURE_DIR/calls"
-        echo '{"error":{"code":"API_UNAVAILABLE","message":"Operation could not be confirmed."}}'
-        exit 1;;
-      *) exit 9;;
-    esac;;
+  "ls --json") echo '{"identities":[]}';;
+  "api --session")
+    while read -r request; do
+      case "$request" in
+        *'"user.identity"'*) echo '{"identityId":"ben","name":"Ben"}';;
+        *'"board.rooms"'*) echo '{"rooms":[{"name":"squad-product","id":"p"},{"name":"squad-reviews","id":"r"}]}';;
+        *'"board.inbox"'*) echo '{"items":[],"more":false}';;
+        *'"rooms.roster"'*'"room":"p"'*) echo '{"members":[]}';;
+        *'"requests.list"'*) echo '{"items":[],"nextBefore":null}';;
+        *'"rooms.roster"'*'"room":"r"'*)
+          echo reviews >> "$FIXTURE_DIR/calls"
+          if [ -e "$FIXTURE_DIR/healthy" ]; then echo '{"members":[]}'
+          else echo '{"error":{"code":"API_UNAVAILABLE","message":"Operation could not be confirmed."}}'; fi;;
+        *) exit 9;;
+      esac
+    done;;
   *) exit 9;;
 esac`)
 	t.Setenv("TMT_EXECUTABLE", core.Executable())
@@ -136,5 +138,22 @@ esac`)
 	}
 	if calls, err := os.ReadFile(filepath.Join(root, "calls")); err != nil || string(calls) != "reviews\n" {
 		t.Fatalf("expected one failed roster read, got %q (%v)", calls, err)
+	}
+
+	// The number of tmt processes does not grow with the number of squads.
+	for _, file := range []string{"starts", "calls"} {
+		if err := os.Remove(filepath.Join(root, file)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "healthy"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if status, out, stderr = run(t, "squad", "ls", "--json"); status != 0 || stderr != "" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", status, out, stderr)
+	}
+	starts, err := os.ReadFile(filepath.Join(root, "starts"))
+	if err != nil || string(starts) != "config show --json\napi --session\nls --json\n" {
+		t.Fatalf("tmt processes: %q (%v)", starts, err)
 	}
 }

@@ -325,6 +325,31 @@ type boardAPIReader struct {
 // BoardReader scopes a persistent public API session to the serial read lane.
 func (c *Core) BoardReader() *Core { return &Core{executable: c.executable, reader: &boardAPIReader{}} }
 
+// withReader runs one command's reads on one API session, so that a read of
+// every squad starts one tmt process and not one for each request.
+func withReader[T any](read func(*Core) (T, *SquadError)) (T, *SquadError) {
+	core, err := discoverCore()
+	if err != nil {
+		var none T
+		return none, err
+	}
+	return readSession(core, read)
+}
+
+// readSession is withReader for a Core that the command already has.
+func readSession[T any](core *Core, read func(*Core) (T, *SquadError)) (T, *SquadError) {
+	var none T
+	reader := core.BoardReader()
+	result, err := read(reader)
+	if closeErr := reader.CloseReader(); closeErr != nil {
+		return none, closeErr
+	}
+	if err != nil {
+		return none, err
+	}
+	return result, nil
+}
+
 // CloseReader joins the session after the lane stops and before any exec.
 func (c *Core) CloseReader() *SquadError {
 	r := c.reader

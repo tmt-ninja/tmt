@@ -7,9 +7,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
-// observeSquad is observe.rs in read mode: roster with presence, cached
-// provider values, the staleness record, then the projected document.
-func observeSquad(core *Core, config *Config, squad *Squad, me *Me, metadata, refresh bool) (*Object, []*Member, *SquadError) {
+// observeSquad is observe.rs in read mode: roster with presence from listed,
+// cached provider values, the staleness record, then the projected document.
+func observeSquad(core *Core, config *Config, squad *Squad, me *Me, listed any, refresh bool) (*Object, []*Member, *SquadError) {
 	layout, err := config.Layout(squad.Name)
 	if err != nil {
 		return nil, nil, err
@@ -40,7 +40,7 @@ func observeSquad(core *Core, config *Config, squad *Squad, me *Me, metadata, re
 	}
 	observer := BeginStaleness(config.Path(), squad, reminders)
 	defer observer.Close()
-	members, err := squad.Members(core, metadata || rows.ReadsMetadata())
+	members, err := squad.membersFrom(core, listed, rows.ReadsMetadata())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -142,10 +142,23 @@ func squadsDocument(core *Core, config *Config, squads []Squad, single, refresh 
 	if err != nil {
 		return nil, err
 	}
+	// Core lists the presence of every squad at once: it observes each host
+	// and reconciles its bindings one time, not once for each squad.
+	var listed any
+	switch len(squads) {
+	case 0:
+	case 1:
+		listed, err = core.JSON("ls", "--room", squads[0].RoomID)
+	default:
+		listed, err = core.JSON("ls")
+	}
+	if err != nil {
+		return nil, err
+	}
 	var documents []*Object
 	active := map[string]bool{}
 	for i := range squads {
-		document, members, err := observeSquad(core, config, &squads[i], me, false, refresh)
+		document, members, err := observeSquad(core, config, &squads[i], me, listed, refresh)
 		if err != nil {
 			return nil, err
 		}
@@ -173,11 +186,7 @@ func squadsDocument(core *Core, config *Config, squads []Squad, single, refresh 
 
 // runLs dispatches `tmt ops squad ls`.
 func (a *app) runLs(sub *Matches, bare bool) int {
-	document, err := func() (*Object, *SquadError) {
-		core, err := discoverCore()
-		if err != nil {
-			return nil, err
-		}
+	document, err := withReader(func(core *Core) (*Object, *SquadError) {
 		config, err := LoadConfig(core)
 		if err != nil {
 			return nil, err
@@ -193,7 +202,7 @@ func (a *app) runLs(sub *Matches, bare bool) int {
 			explicit = &name
 		}
 		return lsDocument(core, config, explicit, sub.Flag("refresh-fields"))
-	}()
+	})
 	return a.finish(document, err, func(term clistyle.Terminal) string {
 		body := StatusText(document, term)
 		if bare {

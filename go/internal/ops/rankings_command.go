@@ -8,15 +8,7 @@ import (
 )
 
 func (a *app) runRankings() int {
-	core, err := discoverCore()
-	var document *Object
-	if err == nil {
-		reader := core.BoardReader()
-		document, err = readRankings(reader)
-		if closeErr := reader.CloseReader(); closeErr != nil {
-			err = closeErr
-		}
-	}
+	document, err := withReader(readRankings)
 	return a.finish(document, err, func(clistyle.Terminal) string { return rankingsText(document) })
 }
 

@@ -175,6 +175,11 @@ func (s *Squad) Members(core *Core, metadata bool) ([]*Member, *SquadError) {
 	if err != nil {
 		return nil, err
 	}
+	return s.membersFrom(core, listed, metadata)
+}
+
+// membersFrom reads the roster and joins the presence in a Core listing.
+func (s *Squad) membersFrom(core *Core, listed any, metadata bool) ([]*Member, *SquadError) {
 	members, _, err := s.RosterSnapshot(core, metadata)
 	if err != nil {
 		if err.Code == "API_UNAVAILABLE" {
