@@ -202,6 +202,18 @@ func (w *IdleWatch) Advance(core *Core, configPath string, nowMS int64, zone *ti
 	if !w.due(nowMS) {
 		return nil
 	}
+	return w.scan(core, configPath, nowMS, zone, keep)
+}
+
+// IdleScan is one scan for Core's clock, which decides when a scan is due.
+// Core makes an alert that was accepted before a no-op.
+func IdleScan(core *Core, configPath string, nowMS int64, zone *time.Location) *Object {
+	watch := NewIdleWatch()
+	warnings := watch.scan(core, configPath, nowMS, zone, func() bool { return true })
+	return Obj("action", "idle-scan", "accepted", Num(uint64(len(watch.accepted))), "warnings", warningsDocument(warnings), "complete", len(warnings) == 0)
+}
+
+func (w *IdleWatch) scan(core *Core, configPath string, nowMS int64, zone *time.Location, keep func() bool) []*SquadError {
 	config, err := ReadConfig(configPath)
 	if err != nil {
 		return []*SquadError{err}

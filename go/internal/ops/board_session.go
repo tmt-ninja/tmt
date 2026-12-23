@@ -353,6 +353,9 @@ func (b *BoardSession) Quit() bool { return b.app.quit }
 // Fresh reports a loaded view: the board finished its first load.
 func (b *BoardSession) Fresh() bool { return b.app.view != nil && !b.app.loading }
 
+// RunsClock: this board may run Core's clock itself.
+func (b *BoardSession) RunsClock() bool { return b.app.cron.runsClock() }
+
 func (b *BoardSession) StartJobs() []LaneJob { return b.app.StartJobs() }
 func (b *BoardSession) TakeJobs() []LaneJob  { return b.app.TakeJobs() }
 

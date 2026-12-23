@@ -269,6 +269,7 @@ type boardApp struct {
 	recovery        *recoveryController
 	driverChipArea  *tui.Rect
 	webArea         *tui.Rect
+	clockChipArea   *tui.Rect
 	showPerformance bool
 	rowsEnd         uint16
 	// Frame-scoped paint records, cleared by renderFrame.

@@ -92,6 +92,9 @@ func (a *boardApp) cronListEvent(ev tui.Event) {
 		}
 		if key.Kind == tui.KeyChar {
 			switch key.Char {
+			case 'c':
+				a.openClock()
+				return
 			case 'e', 'v':
 				if selected != nil {
 					l.expanded[id] = !l.expanded[id]
@@ -153,6 +156,12 @@ func (a *boardApp) cronScopeName(room string) string {
 
 func (s *cronState) clockText(now uint64) string {
 	c := s.cron
+	if s.service != nil && !s.stale && (c.clock.kind != clockRunning || s.service.stopping(now)) {
+		if c.clock.kind == clockRunning {
+			return "clock: stopping"
+		}
+		return "clock: " + s.service.text()
+	}
 	switch c.clock.kind {
 	case clockRunning:
 		h := c.clock.holder
@@ -173,13 +182,88 @@ func (s *cronState) clockText(now uint64) string {
 	return "clock: unknown"
 }
 
-func cronHints(width int, selected bool) []keyHint {
+// openClock shows the clock's details with the one change it takes now. The
+// confirmation holds the state that was read, so its action is the one shown.
+func (a *boardApp) openClock() {
+	service := a.cron.service
+	if service == nil || a.cron.stale {
+		if a.cron.noService {
+			a.say("This tmt has no background clock · an open board runs it")
+		} else {
+			a.say("The clock's state is not known yet")
+		}
+		return
+	}
+	// The list steps aside while the details show and comes back after them.
+	list := a.cron.list
+	if list != nil {
+		a.closeCronList()
+	}
+	back := func(a *boardApp) {
+		if list != nil {
+			a.cron.list, a.modal = list, true
+			a.cron.reconcileList()
+		}
+	}
+	details, start := service.details(a.nowMS)
+	var lines []string
+	for _, line := range details {
+		lines = append(lines, noteWrap(line, 72)...)
+	}
+	if start {
+		a.confirmReviewed("Background clock", lines, "Start clock", func(a *boardApp) { back(a); a.changeClock("service.start") })
+	} else {
+		a.confirmWith("Background clock", lines, "Stop clock", false, func(a *boardApp) { back(a); a.changeClock("service.stop") })
+	}
+	a.confirm.cancel = back
+}
+
+func (a *boardApp) changeClock(operation string) {
+	a.cron.serviceChange++
+	change := a.cron.serviceChange
+	progress := "⠋ Stopping the clock…"
+	if operation == "service.start" {
+		progress = "⠋ Starting the clock…"
+	}
+	a.submit(progress, func(core *Core) func(*boardApp) {
+		service, err := callClockService(core, operation, Obj())
+		return func(a *boardApp) {
+			if a.cron.serviceChange != change {
+				return
+			}
+			// A read that began before this answer must not undo it.
+			a.cron.serviceChange++
+			if err != nil {
+				a.cron.due = true
+				a.say(err.Message)
+				a.notice.failed = true
+				return
+			}
+			a.cron.serviceRead(service, nil, nowMS())
+			text := service.text()
+			switch {
+			case service.stopped && service.holder == "foreground":
+				text = "stopping · close pid " + formatUint(uint64(service.pid)) + " if it goes on"
+			case service.stopped && service.holder != "":
+				text = "stops after its current call"
+			}
+			a.say("Clock: " + text)
+			a.notice.failed = service.state == "failed"
+		}
+	})
+}
+
+func cronHints(width int, selected, clock bool) []keyHint {
 	hints := []keyHint{{"↑↓", "choose"}, {"⏎", "open squad"}, {"n", "new"}, {"e", "expand"}}
 	if selected {
 		hints = append(hints, keyHint{"E", "edit"})
 	}
 	hints = append(hints, keyHint{"p", "pause"}, keyHint{"x", "send"}, keyHint{"o", "reassign"}, keyHint{"d", "delete"})
-	return fitHints(hints, []keyHint{{"Esc", "close"}}, width)
+	tail := []keyHint{{"Esc", "close"}}
+	if clock {
+		tail = append([]keyHint{{"c", "clock"}}, tail...)
+	}
+	return fitHints(hints, tail, width)
 }
 
 func (l *cronList) layout(title string, width, height uint16, preview int) {
@@ -271,8 +355,8 @@ func (a *boardApp) paintCronList(buffer *tui.Buffer, body tui.Rect) {
 	if s.failure != nil {
 		status += " · ! " + firstLine(*s.failure)
 	}
-	l.ui.render("squad.cron.xml", l.template, map[string]any{"rows": rows, "query": "", "status": status, "footer": hintText(cronHints(inside, ok)), "notes": []any{}}, buffer, a.look, body)
+	l.ui.render("squad.cron.xml", l.template, map[string]any{"rows": rows, "query": "", "status": status, "footer": hintText(cronHints(inside, ok, s.service != nil)), "notes": []any{}}, buffer, a.look, body)
 	if frame := l.ui.frame; frame != nil {
-		tui.PaintLeft(buffer, frame.Areas.Footer, paintHints(cronHints(int(frame.Areas.Footer.Width), ok), a.look, clistyle.RoleMuted))
+		tui.PaintLeft(buffer, frame.Areas.Footer, paintHints(cronHints(int(frame.Areas.Footer.Width), ok, s.service != nil), a.look, clistyle.RoleMuted))
 	}
 }

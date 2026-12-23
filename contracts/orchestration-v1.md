@@ -693,8 +693,8 @@ reconstructs an absent-clock backlog. One admission gate covers jobs, checks, Di
 and capture in each increasing wall minute; same-minute retry and a backwards clock
 do not admit another component pass. Automatic failures remain inspectable by
 operation ID; they never authorize a second uncertain send. Ops forwards its
-cron clock to this owner and retains its independent idle-alert worker. A continuous
-UI reoffers clock ownership on the next minute after a competing owner or a joined
+cron clock to this owner and retains its idle-alert worker beside it. A continuous
+UI in manual mode reoffers clock ownership on the next minute after a competing owner or a joined
 child exit; consecutive failures back off to at most one attempt per five minutes.
 Unconfirmed child cleanup remains fatal and cannot start a replacement.
 

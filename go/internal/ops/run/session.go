@@ -303,7 +303,7 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 				return err
 			}
 			trace.Drawn(board)
-			gate.drawn(board.Fresh())
+			gate.drawn(board.Fresh(), board.RunsClock())
 			// The timing trace shows when the Core clock child started
 			// against the board's keys and frames.
 			if started, ok := gate.takeSpawned(); ok {

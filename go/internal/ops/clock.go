@@ -37,6 +37,10 @@ type ClockLoop struct {
 	// false: no clock child starts and the idle duty waits. A board keeps
 	// it closed until its first fresh frame and while keys arrive.
 	Ready func() bool
+	// Allowed, when set, ends the clock child and the idle duty while it
+	// reports false: Core's background clock has the work, or a person
+	// stopped it.
+	Allowed func() bool
 }
 
 // ClockFailed is SQUAD_CRON_CLOCK_FAILED.
@@ -126,6 +130,19 @@ func ServeClock(core *Core, config *Config, loop ClockLoop) (*Object, *SquadErro
 	last := Obj("action", "tick", "accepted", Num(0), "warnings", []any{}, "complete", true)
 	result := func() *SquadError {
 		for !loop.Cancelled() {
+			if loop.Allowed != nil && !loop.Allowed() {
+				if feed != nil {
+					cleaned := feed.Stop()
+					feed = nil
+					if err := clockResult(last, cleaned, loop.Foreground); err != nil {
+						return err
+					}
+				}
+				if !loop.Wait() {
+					break
+				}
+				continue
+			}
 			now := loop.Now()
 			ready := loop.Ready == nil || loop.Ready()
 			if ready && feed == nil && now >= restart.afterMS {
