@@ -48,6 +48,15 @@ it('shows the host’s empty state instead of an empty list', () => {
   expect(html).toBe('<p>No comments yet.</p>');
 });
 
+it('draws every card up to 150, which stays within the element budget with every dot', () => {
+  const full = Array.from({ length: 150 }, (_, index) => ({ ...items[0]!, id: `t${index}` }));
+  const html = renderToStaticMarkup(
+    <BrowserThreadList label="Comment threads" items={full} unseenLabel="New" onOpen={() => {}} />,
+  );
+  expect(html.match(/<button/g)).toHaveLength(150);
+  expect(html.match(/<(li|button|span|strong)[ >]/g)!.length).toBeLessThanOrEqual(1500);
+});
+
 it('draws only part of a long list, and each card says where it is in the whole of it', () => {
   const many = Array.from({ length: 500 }, (_, index) => ({ ...items[0]!, id: `t${index}` }));
   const html = renderToStaticMarkup(

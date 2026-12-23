@@ -302,7 +302,7 @@ device.` once per failure and keeps the in-tab draft. For paired-owner Chat and 
   reset follow the retained annotation owner. These values paint only and grant no routing or
   trust authority.
 
-- The Comments list (`@tmt/browser-ui/thread-list`) draws every card up to 100 threads; beyond
+- The Comments list (`@tmt/browser-ui/thread-list`) draws every card up to 150 threads; beyond
   that only those near its viewport, plus its tab stop, so the panel stays within the element
   budget (#8490). Each drawn card states its place and the list's size (`aria-posinset`,
   `aria-setsize`), and a card that is not drawn takes focus through the list's handle. The

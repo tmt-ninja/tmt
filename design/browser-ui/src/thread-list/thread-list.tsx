@@ -11,8 +11,9 @@ import {
 import { useWindowedRows, type WindowPart } from '../windowed-list/index.js';
 import './thread-list.css';
 
-/** A list this short draws every card; a longer one draws only those near its viewport (#8490). */
-const DRAW_ALL = 100;
+/** A list this short draws every card; a longer one draws only those near its viewport (#8490).
+ * A card is at most 8 elements, so this many stay within the 1,500 an open surface may hold. */
+const DRAW_ALL = 150;
 /** A card's height before it is measured. */
 const CARD_HEIGHT = 96;
 
@@ -53,7 +54,7 @@ export interface BrowserThreadListProps {
 /** The Comments panel's threads as cards (m3, #7089): each names its quote, the latest message and
  * a quiet meta line; a card opens its thread. The list is one tab stop; arrow keys, Home and End move
  * between cards and Enter or Space opens one. Order and wording belong to the host. A list longer
- * than 100 draws the cards near its viewport and the tab stop (#8490): each drawn card states its
+ * than 150 draws the cards near its viewport and the tab stop (#8490): each drawn card states its
  * place in the whole list, and the browser's find reaches the drawn cards only. */
 export function BrowserThreadList({ empty, ...props }: BrowserThreadListProps) {
   // The cards mount with their list element, which the window measures and listens around.
