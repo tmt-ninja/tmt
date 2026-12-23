@@ -562,9 +562,11 @@ func herdrRunOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin
 			}
 		}
 	}
+	// The user's approval of the driver lies here, so the pane needs it too.
+	state := "XDG_STATE_HOME=" + filepath.Join(world, "user-state")
 	// No inherited herdr or tmux caller reaches the fixture's commands.
 	env := clitest.RequireEnvironment(t, invoke.OverlayEnv(tmuxtest.GuardEnv(), []string{
-		"HOME=" + filepath.Join(world, "home"), "XDG_CONFIG_HOME=" + filepath.Join(world, "config"),
+		"HOME=" + filepath.Join(world, "home"), "XDG_CONFIG_HOME=" + filepath.Join(world, "config"), state,
 		rootKey + "=" + root.Dir, flavor.EnvHome + "=" + root.Dir,
 		"PATH=" + bin + ":" + clitest.ToolPath, "TMT_PTY_PANE=", "TMT_PTY_SOCKET=", "TMT_EXECUTABLE=" + executable,
 		"HERDR_PANE_ID=", "HERDR_SOCKET_PATH=", "HERDR_ENV=",
@@ -607,7 +609,7 @@ printf '%s' "$?" > status.tmp && /bin/mv status.tmp status
 while [ ! -f done ]; do sleep 0.05; done`
 	window := []string{"new-window", "-d", "-t", "=t:", "-c", world, "-P", "-F", "#{pane_id}",
 		"env", "-i", "PATH=" + bin + ":" + clitest.ToolPath, "HOME=" + filepath.Join(world, "home"),
-		"XDG_CONFIG_HOME=" + filepath.Join(world, "config"), rootKey + "=" + root.Dir, flavor.EnvHome + "=" + root.Dir,
+		"XDG_CONFIG_HOME=" + filepath.Join(world, "config"), state, rootKey + "=" + root.Dir, flavor.EnvHome + "=" + root.Dir,
 		"TMT_EXECUTABLE=" + executable, "TMT_FAKE_CLAUDE=" + claudeDir, "CLAUDE_CONFIG_DIR=" + filepath.Join(world, "claude-config")}
 	for _, assignment := range launch.env {
 		window = append(window, strings.ReplaceAll(assignment, "<world>", world))

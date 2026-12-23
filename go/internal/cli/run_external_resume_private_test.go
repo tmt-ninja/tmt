@@ -285,7 +285,7 @@ func herdrOutcome(t *testing.T, ctx context.Context, executable, rootKey, bin st
 		}
 	}
 	paneEnv := []string{"PATH=" + bin + ":" + clitest.ToolPath, "HOME=" + filepath.Join(world, "home"),
-		"XDG_CONFIG_HOME=" + filepath.Join(world, "config"), rootKey + "=" + root.Dir, flavor.EnvHome + "=" + root.Dir,
+		"XDG_CONFIG_HOME=" + filepath.Join(world, "config"), "XDG_STATE_HOME=" + filepath.Join(world, "user-state"), rootKey + "=" + root.Dir, flavor.EnvHome + "=" + root.Dir,
 		"TMT_EXECUTABLE=" + executable, "TMT_FAKE_CLAUDE=" + claudeDir, "CLAUDE_CONFIG_DIR=" + filepath.Join(world, "claude-config")}
 	env := clitest.RequireEnvironment(t, invoke.OverlayEnv(tmuxtest.GuardEnv(), append(slices.Clone(paneEnv),
 		"TMT_PTY_PANE=", "TMT_PTY_SOCKET=", "HERDR_PANE_ID=", "HERDR_SOCKET_PATH=", "HERDR_ENV=")))
