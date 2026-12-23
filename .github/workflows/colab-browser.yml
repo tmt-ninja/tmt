@@ -544,7 +544,7 @@ jobs:
       matrix:
         # A Core-only PR runs the smoke group. The label asks for all eight: its `labeled` run and
         # every later head, while the `opened` run stays on smoke so a labelled PR never runs eight twice.
-        shard: ${{ fromJSON(needs.changes.outputs.colab_smoke == 'true' && github.event.action != 'labeled' && (github.event.action == 'opened' || !contains(github.event.pull_request.labels.*.name, 'colab-acceptance')) && '["smoke"]' || '[1, 3]') }}
+        shard: ${{ fromJSON(needs.changes.outputs.colab_smoke == 'true' && github.event.action != 'labeled' && (github.event.action == 'opened' || !contains(github.event.pull_request.labels.*.name, 'colab-acceptance')) && '["smoke"]' || '[1, 2, 3, 4]') }}
     permissions:
       contents: read
     env:
