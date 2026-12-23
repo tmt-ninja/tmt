@@ -619,6 +619,15 @@ message, probe, evaluator, fields and `PATH`, and the stored command of a custom
 the title, owner and schedule do not. It does not cover the content of a
 program or file that these name or start. `revoke` removes an approval.
 
+**Where decisions are kept.** The approvals, the approval switch and the daily limits lie in
+`checks.json` in the user's [private state folder](#background-clock) for this data folder,
+never in the data folder itself. A check runs only when that record names exactly this job with the
+digest of its current definition, or while the record says that approval is off. No row or file in the data folder grants
+a run. Rows of an earlier version are not copied: such a check ends as `unapproved` and says that it needs
+approval again, and the limits start at 0. A record that is damaged or that others can
+write grants nothing, and the next decision replaces it. When the folder itself cannot be used, `approve`, `revoke`, `budget`
+and `approval` change nothing and return `ORCH_APPROVAL_NOT_SAVED`. Use is still counted from the runs in the store.
+
 **Who counts as the user.** `approve`, `revoke`, `budget` with a value and `approval on|off` use one
 test: input, output and errors are an interactive terminal, and neither the environment (`TMT_AGENT`
 or a provider's session variables) nor the processes above the command show an agent. Anything

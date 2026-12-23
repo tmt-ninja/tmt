@@ -9,6 +9,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -116,7 +117,11 @@ func (p place) create() (*privatedir.Dir, error) {
 	if err := os.MkdirAll(p.parent, 0700); err != nil {
 		return nil, err
 	}
-	return privatedir.Open(p.parent, p.name, true)
+	dir, err := privatedir.Open(p.parent, p.name, true)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(p.parent, p.name), err)
+	}
+	return dir, nil
 }
 
 func (p place) write(dir *privatedir.Dir, name string, value any) error {
