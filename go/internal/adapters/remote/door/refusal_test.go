@@ -228,11 +228,42 @@ func TestUnauthenticatedAttemptsAreBounded(t *testing.T) {
 		}
 	}
 	now = now.Add(time.Minute)
-	if !s.Routes.attempt() {
+	if !s.Routes.attempt(nil) {
 		t.Fatal("no reset")
 	}
 	start(t, d, s)
 	exchange(t, d, request(d, "POST", prefix+"/append", jsonType, "{}"), 404)
+}
+
+func TestOnePeerCannotUseUpTheAttemptsOfAll(t *testing.T) {
+	_, s := fixture(t)
+	now := time.Now()
+	s.Routes.now = func() time.Time { return now }
+	s.Routes.WithPeerLimit()
+	from := func(address string) bool { return s.Routes.attempt(&http.Request{RemoteAddr: address}) }
+	for i := range 2 * AttemptsPerMinute {
+		if got := from(fmt.Sprintf("192.0.2.1:%d", 1000+i)); got != (i < AttemptsPerPeerPerMinute) {
+			t.Fatalf("attempt %d of one peer = %v", i+1, got)
+		}
+	}
+	for i := range AttemptsPerPeerPerMinute + 1 {
+		if got := from(fmt.Sprintf("[2001:db8::%d]:443", i+1)); got != (i < AttemptsPerPeerPerMinute) {
+			t.Fatalf("attempt %d of one IPv6 network = %v", i+1, got)
+		}
+	}
+	if !from("192.0.2.2:1") {
+		t.Fatal("another peer was refused")
+	}
+	for i := range 1000 {
+		from(fmt.Sprintf("10.0.%d.%d:1", i/250, i%250))
+	}
+	if len(s.Routes.peers) > AttemptsPerMinute || from("192.0.2.3:1") {
+		t.Fatal("the bound of all peers is gone", len(s.Routes.peers))
+	}
+	now = now.Add(time.Minute)
+	if !from("192.0.2.1:1") {
+		t.Fatal("no reset")
+	}
 }
 
 func TestOpenRefusesPrivateAndMalformedTargets(t *testing.T) {

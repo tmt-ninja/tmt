@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/control"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objects"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -145,8 +146,8 @@ func verifyLifecycle(t *testing.T, ctx context.Context, exe string) {
 		t.Fatal("discovery created state")
 	}
 	verifySettings(t, dir, run)
-	if !strings.Contains(run(false, "pair", "--json"), "REMOTE_NOT_RUNNING") {
-		t.Fatal("pair without a serving owner")
+	if got := run(false, "approve", remoteprotocol.NewID(), "--json"); !strings.Contains(got, "REMOTE_NOT_RUNNING") || !strings.Contains(got, "tmt remote serve --background") {
+		t.Fatalf("approve without a serving owner = %s", got)
 	}
 	if err := os.Remove(filepath.Join(root, "calls")); err != nil {
 		t.Fatal(err)

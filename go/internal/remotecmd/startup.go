@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -32,6 +33,11 @@ func parseServe(args []string) (serveOptions, error) {
 	b := &o.network
 	values := bindingFlags(b)
 	for flag, p := range values {
+		// A worker gets the whole binding from its launcher. Its environment is that
+		// of any command that starts Remote, and only serve may open the network entry.
+		if slices.Contains(args, "--worker") {
+			break
+		}
 		*p, _ = invoke.LookupEnv("TMT_REMOTE_" + strings.ToUpper(strings.ReplaceAll(flag[2:], "-", "_")))
 	}
 	for i := 0; i < len(args); i++ {
@@ -258,6 +264,41 @@ func result(err error, asJSON bool, out, stderr *os.File) int {
 		_ = clistyle.WriteError(stderr, clistyle.OutputTerminal(stderr, false, nil), e.Message, hint)
 	}
 	return 1
+}
+
+// ensureServing starts Remote in the background for a command that needs it.
+// Remote that is turned off never gets here, and only the loopback entry opens.
+func (c command) ensureServing(ctx context.Context) error {
+	conn, err := c.client.Connect(ctx)
+	if err == nil {
+		return conn.Close()
+	}
+	if code := refusalCode(err); code != "REMOTE_NOT_RUNNING" {
+		return err
+	}
+	var stop atomic.Bool
+	signals := extserve.RegisterSignals(&stop, true)
+	defer signals.Close()
+	if _, err := launchBackground(nil, &stop); err != nil {
+		// Another command may have started it meanwhile.
+		if conn, again := c.client.Connect(ctx); again == nil {
+			return conn.Close()
+		}
+		return err
+	}
+	if c.json {
+		return nil
+	}
+	_, err = fmt.Fprintln(c.stderr, "Started Remote in the background. To stop it, run tmt remote stop.")
+	return err
+}
+
+func refusalCode(err error) string {
+	var refusal *remoteprotocol.Error
+	if errors.As(err, &refusal) {
+		return refusal.Code
+	}
+	return ""
 }
 
 func launchBackground(port *uint16, stop *atomic.Bool) (descriptor, error) {

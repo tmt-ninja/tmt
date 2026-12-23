@@ -81,11 +81,18 @@ func unsafeState() error {
 func invalid() error {
 	return remoteprotocol.NewError("REMOTE_INPUT_INVALID", "Invalid remote operation input.")
 }
+
+// NetworkStart is how a person opens the network entry.
+const NetworkStart = "Start it with tmt remote serve --background --listen <ip:port> --public-origin <https-origin> --tls proxy --proxy-peers <cidrs>, then run this command again."
+
+func noNetworkEntry() error {
+	return remoteprotocol.NewError("REMOTE_NETWORK_CLOSED", "Nothing was changed, because Remote runs without a network entry, and only that entry takes invitations. Stop it with tmt remote stop. "+NetworkStart)
+}
 func outdated() error {
-	return remoteprotocol.NewError("REMOTE_SERVE_OUTDATED", "The running tmt remote serve is older than this tmt remote and does not support this command. Stop it by hand (Ctrl-C in its terminal) and start it again.")
+	return remoteprotocol.NewError("REMOTE_SERVE_OUTDATED", "Nothing was changed, because the running Remote is an older version that does not know this command. Run tmt remote stop, or press Ctrl-C in its terminal, then start it again with tmt remote serve --background.")
 }
 func notRunning() error {
-	return remoteprotocol.NewError("REMOTE_NOT_RUNNING", "Remote is not running; start it with tmt remote serve.")
+	return remoteprotocol.NewError("REMOTE_NOT_RUNNING", "Remote is not running; start it with tmt remote serve --background, then run this command again.")
 }
 
 func privateDirectory(dir string) error {

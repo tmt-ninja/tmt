@@ -77,7 +77,7 @@ var commandHelp = map[string]clistyle.HelpSpec{
 		"status --json", "Discover the live origin and route path, or the last port when stopped",
 		clistyle.HelpOption{Long: "machine", Description: "Include the live machine UUID (requires --json)"},
 		clistyle.HelpOption{Long: "objects", Description: "Include live Local object-channel readiness (requires --json)"}),
-	"pair": remoteHelp("pair", "[OPTIONS]", "Authorize one device on the running remote",
+	"pair": remoteHelp("pair", "[OPTIONS]", "Authorize one device; starts Remote if it is not running",
 		"The device opens the link or enters the code. Compare the four words on both sides, then confirm once.\nNew pairings default to read only with no expiry. --name <text> overrides the device name; --expires <duration|never> narrows its lifetime (positive s, m, h or d, e.g. 1h or 7d).\n--talk allows this device to send to agents. --agents <uuid,...> and --hold require --talk and narrow its sending policy.\n--json streams one event per line and reads confirm or refuse from stdin.",
 		"pair", "Open the pairing link in your browser, then confirm the device here",
 		clistyle.HelpOption{Long: "name", Value: "<text>", Description: "Owner's final device name"},
