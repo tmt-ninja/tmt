@@ -451,6 +451,50 @@ describe('protected release-index updates', () => {
     );
   });
 
+  it('reads the branch back after an unanswered update that applied, without another update', () => {
+    const recordBytes = releaseRecordBytes(fixture().record);
+    const { api, documents, calls } = indexFixture();
+    const advance = api.advance;
+    api.advance = (commit) => {
+      advance(commit);
+      return 'unknown';
+    };
+    expect(updateReleaseIndex({ api, signer, recordBytes })).toMatchObject({
+      changed: true,
+      attempts: 1,
+    });
+    expect(calls).toHaveLength(1);
+    expect(documents.has('channels/cli/alpha.json')).toBe(true);
+  });
+
+  it('takes the next of five attempts after an unanswered update that did not apply', () => {
+    const recordBytes = releaseRecordBytes(fixture().record);
+    const { api, calls } = indexFixture();
+    const advance = api.advance;
+    api.advance = () => 'unknown';
+    expect(() => updateReleaseIndex({ api, signer, recordBytes })).toThrow('5 attempts');
+    expect(calls).toHaveLength(5);
+    let attempts = 0;
+    api.advance = (commit) => (++attempts === 1 ? 'unknown' : advance(commit));
+    expect(updateReleaseIndex({ api, signer, recordBytes })).toMatchObject({
+      changed: true,
+      attempts: 2,
+    });
+  });
+
+  it('fails when the readback after an unanswered update fails, without another update', () => {
+    const recordBytes = releaseRecordBytes(fixture().record);
+    const { api, calls } = indexFixture();
+    api.advance = () => {
+      api.readTip = () => {
+        throw new Error('readback unavailable');
+      };
+      return 'unknown';
+    };
+    expect(() => updateReleaseIndex({ api, signer, recordBytes })).toThrow('readback unavailable');
+    expect(calls).toHaveLength(1);
+  });
+
   it('requires exact post-write pointer bytes unless a validated newer pointer won the race', () => {
     const recordBytes = releaseRecordBytes(fixture().record);
     const { api, documents } = indexFixture();
@@ -645,11 +689,25 @@ describe('release-index Git API boundary', () => {
     expect(calls.slice(0, 3)).toEqual(
       Array(3).fill('repos/tmt-ninja/tmt/git/ref/heads/release-index')
     );
-    expect(() => api.advance(sha)).toThrow(
-      'gh api PATCH repos/tmt-ninja/tmt/git/refs/heads/release-index'
-    );
+    expect(api.advance(sha)).toBe('unknown');
     expect(calls).toHaveLength(5);
     expect(sleeps).toEqual([1000, 2000]);
+  });
+
+  it.each([
+    ['no HTTP response', { status: 0, stdout: '', stderr: '' }],
+    ['an empty 200 body', { status: 0, stdout: 'HTTP/2.0 200 OK\r\n\r\n', stderr: '' }],
+    [
+      'a failed exit with an empty body',
+      { status: 1, stdout: 'HTTP/2.0 200 OK\r\n\r\n', stderr: '' },
+    ],
+    ['a gh decode error', { status: 1, stdout: '', stderr: 'unexpected end of JSON input' }],
+    ['an HTML error body', { status: 1, stdout: 'HTTP/2.0 502 Bad\r\n\r\n<html>', stderr: '' }],
+  ])('reports a ref update answered with %s as unknown, sent once', (_shape, answer) => {
+    const spawn = vi.fn(() => answer);
+    const api = ghIndexApi({ repository: 'tmt-ninja/tmt', spawn, sleep: () => {} });
+    expect(api.advance('a'.repeat(40))).toBe('unknown');
+    expect(spawn).toHaveBeenCalledTimes(1);
   });
 
   it('preserves an absent index file and does not retry failed gh exits', () => {
@@ -957,7 +1015,12 @@ describe('release-index signatures (#8009)', () => {
     const signature = signer.sign('preflight' as never, message);
     for (const kind of ['record', 'pointer'] as const)
       expect(() =>
-        verifyIndexSignature({ kind, bytes: message, signatureBytes: signature, keys: signer.keys })
+        verifyIndexSignature({
+          kind,
+          bytes: message,
+          signatureBytes: signature,
+          keys: signer.keys,
+        })
       ).toThrow('does not verify');
   });
 

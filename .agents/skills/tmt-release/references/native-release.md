@@ -26,8 +26,10 @@ publication verifies it against release identity and downloaded bytes. The top-l
 `native-release.yml` release-index job re-verifies in its own directory before
 obtaining the release environment App token and rechecking those bytes for a
 non-force pointer update. Smoke and the Project reconcile dispatch precede indexing;
-an index failure keeps the release published and the run red. API-free client
-consumption remains pending.
+an index failure keeps the release published and the run red. An empty or invalid answer
+to the ref update means unknown: the writer reads the branch back, goes on when the pointer is
+there, and otherwise takes the next of its five non-force attempts (signature backfill does the
+same). A failed readback fails the run. API-free client consumption remains pending.
 
 Index signing (#8009) follows the contract's [signatures](../../../../contracts/release-index-v1.md#signatures).
 Environment secrets reach only top-level jobs of the triggering workflow: a job of the

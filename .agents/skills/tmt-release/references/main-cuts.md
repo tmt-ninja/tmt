@@ -221,15 +221,18 @@ seconds between drafts; total step wall 181 seconds. MODELED six-row provision:
 These are sizing inputs, not measured planner time or a demonstrated speedup.
 Structured stderr lines report command/phase durations and every row outcome; no
 wall-time saving is claimed until a real cut emits those timings. Create and
-dispatch are never retried inside the cut. A push rechecks main immediately
+dispatch are never retried inside the cut. An empty or invalid answer to the draft
+POST means unknown: the cut reads that exact tag once through the shared reader and continues with
+the draft only when its tag, target and body match; with no draft, or a failed read, the row is
+`failed` and the next cut decides. A push rechecks main immediately
 before Colab dispatch. If main moved, it skips the POST and exits as
 `superseded` without drafts only when the new head is still main, descends
 from the cut and has a newer pending or successful main push of `release.yml`.
 Otherwise it fails closed. After POST, up to eight GETs of the returned run ID
 within 15 seconds allow the title and other identity fields to settle. The
 [Colab gate](#publication-gates-and-recovery) binds the captured cut even if
-main advances during dispatch. A native dispatch transport timeout or HTTP
-5xx remains uncertain: bounded GETs must prove the unchanged exact draft and
+main advances during dispatch. A native dispatch transport timeout, HTTP
+5xx or unreadable answer remains uncertain: bounded GETs must prove the unchanged exact draft and
 exactly one native workflow-dispatch run on main for that tag created between
 the POST start floored to the second and the run read; creation may finish after
 the client aborts, and GitHub timestamps have whole-second precision. Reconciled

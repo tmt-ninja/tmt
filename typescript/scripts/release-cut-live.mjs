@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { readReleaseSourceAtRef } from './release-source-at-ref.mjs';
 import { componentOfProduct, releasePolicy } from './native-release-policy.mjs';
 import { isColabCutRun } from './publication-gates.mjs';
-import { retryReleaseRead } from './release-read-retry.mjs';
+import { retryReleaseRead, unreadableAnswer } from './release-read-retry.mjs';
 import { planReleaseCuts } from './release-cut.mjs';
-import { readCutMetadata } from './release-cut-read.mjs';
+import { createReleaseReader, readCutMetadata } from './release-cut-read.mjs';
 import { runPackedCommand } from './packed-command.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -117,7 +117,7 @@ export function createCutClient(
     },
     draft: ({ tag, cut, body, product }) => {
       const policy = releasePolicy(product);
-      return api('releases', 'POST', [
+      const fields = [
         '-f',
         `tag_name=${tag}`,
         '-f',
@@ -132,7 +132,29 @@ export function createCutClient(
         `prerelease=${policy.prerelease}`,
         '-f',
         'make_latest=false',
-      ]);
+      ];
+      let unreadable = 'no release identity';
+      try {
+        const created = api('releases', 'POST', fields);
+        if (Number.isSafeInteger(created?.id)) return created;
+      } catch (error) {
+        if (!unreadableAnswer(error)) throw error;
+        unreadable = error.message.split('\n', 1)[0];
+      }
+      // The draft may exist. Read it by exact tag, and never send a second create in this run.
+      let found;
+      try {
+        found = createReleaseReader({ repository, token }, (executable, args, options) =>
+          command(executable, args, options)
+        ).byTag(tag);
+      } catch (error) {
+        throw new Error(
+          `Draft create unanswered (${unreadable}); readback failed: ${error.message.split('\n', 1)[0]}`
+        );
+      }
+      if (!found)
+        throw new Error(`Draft create unanswered (${unreadable}); no draft ${tag} exists.`);
+      return found;
     },
     dispatchColab: (cut) => {
       if (!SHA.test(cut)) throw new Error('Colab dispatch requires the captured main SHA.');
@@ -414,6 +436,7 @@ export async function runReleaseCuts({
           // A timeout or HTTP 5xx can follow an accepted POST. A known
           // rejection/budget refusal is still failed, and never gets another POST.
           if (
+            !unreadableAnswer(error) &&
             !/ETIMEDOUT|ECONNRESET|EPIPE|timed? out|uncertain dispatch|socket hang up|HTTP 5\d\d\b/i.test(
               error.message
             )
