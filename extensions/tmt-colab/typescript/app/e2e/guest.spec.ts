@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { GuestFixture } from '../test/guest-browser.js';
 import { reviewScreenshot } from './captures.js';
+import { servePageRuntime } from './page-runtime.js';
 
 /** One guest on one shared page (#8764): the owner's share dialog, and what the guest sees. */
 declare global {
@@ -37,6 +38,9 @@ async function menu(page: Page, id: string) {
   await page.locator('[data-grip]').first().click();
   return page.getByRole('menu', { name: 'Block actions' });
 }
+
+// A block with HTML draws in a frame that takes the built runtime.
+test.beforeEach(({ page }) => servePageRuntime(page));
 
 test.describe('share dialog', () => {
   test('invites, cancels and invites again', async ({ page }) => {
