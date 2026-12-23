@@ -378,6 +378,16 @@ button.colab-work-number:focus-visible {
     white-space: nowrap;
   }
 }
+/* A place the bar keeps takes no pointer from the page under it (#8814); what stands in it does. */
+.tmt-ui-shell
+  .tmt-ui-shell-bar
+  .tmt-ui-topbar:has(.colab-document-tabs)
+  :is(.tmt-ui-topbar-lead, .tmt-ui-topbar-controls) {
+  pointer-events: none;
+}
+.tmt-ui-topbar:has(.colab-document-tabs) :is(.tmt-ui-topbar-status, .tmt-ui-topbar-actions) > * {
+  pointer-events: auto;
+}
 @media (max-width: 900px) {
   .tmt-ui-topbar-lead:has(> .colab-document-tabs) {
     flex: none;

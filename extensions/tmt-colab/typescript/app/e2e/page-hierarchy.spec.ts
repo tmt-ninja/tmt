@@ -315,7 +315,7 @@ for (const width of [390, 320])
     const bar = page.locator('.tmt-ui-topbar:visible');
     const status = page.locator('.page-mobile-title:visible .page-meta-state');
     await expect(status).toBeVisible();
-    // The long title stays in the page at rest and ellipsizes in the pill after scrolling.
+    // The long title stays in the page at rest and ellipsizes in the bar after scrolling.
     await expect(bar.locator('.tmt-ui-topbar-title-current')).toBeHidden();
     await expect(page.locator('.page-mobile-title:visible h1')).toContainText(
       'Release plan for the hosted reader and pairing',
@@ -333,8 +333,8 @@ for (const width of [390, 320])
     await reviewScreenshot(page, `shared-long-title-sheet-${width}.png`);
     await page.keyboard.press('Escape');
     await page.evaluate(() => window.scrollTo(0, 600));
-    const title = bar.locator('.tmt-ui-shell-pill-title');
-    await expect(title).toHaveText('Release plan for the hosted reader and pairing');
+    const title = bar.locator('.tmt-ui-topbar-title-current');
+    await expect(title).toContainText('Release plan for the hosted reader and pairing');
     await expect(title).toBeVisible();
     await expect(title).toHaveCSS('text-overflow', 'ellipsis');
     expect(await title.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
@@ -344,17 +344,17 @@ for (const width of [390, 320])
     await page.keyboard.press('Escape');
     await reviewScreenshot(page, `shared-long-title-bar-${width}.png`);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-    const joined = bar.locator('.tmt-ui-shell-pill-title');
+    const joined = bar.locator('.tmt-ui-topbar-title-current');
     await expect(joined).toBeVisible();
     expect((await joined.boundingBox())!.width).toBeGreaterThanOrEqual(16);
     expect(await joined.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
     await expect(joined).toHaveCSS('text-overflow', 'ellipsis');
-    const capsule = bar.locator('.tmt-ui-shell-open');
-    const count = capsule.locator('.tmt-ui-shell-pill-count');
+    const count = bar.locator('.page-state-chip .page-bar-status-count');
     await expect(count).toBeVisible();
-    const pillBounds = (await capsule.boundingBox())!;
+    const titleBounds = (await joined.boundingBox())!;
     const countBounds = (await count.boundingBox())!;
-    expect(countBounds.x + countBounds.width).toBeLessThanOrEqual(pillBounds.x + pillBounds.width);
+    expect(countBounds.x).toBeGreaterThanOrEqual(titleBounds.x + titleBounds.width);
+    expect(countBounds.x + countBounds.width).toBeLessThanOrEqual(width);
     expect(await bar.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
     await page.screenshot({
       path: capturePath(`7112-long-title-${width}.png`),
@@ -438,7 +438,7 @@ for (const width of [1440, 390])
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)
-    test(`the page work number copies and the joined ticket opens the menu at ${width} ${theme}`, async ({
+    test(`the page work number copies and the pill keeps to its module at ${width} ${theme}`, async ({
       page,
       context,
     }) => {
@@ -459,21 +459,17 @@ for (const width of [1440, 390])
       await expect(pageNumber).toHaveAccessibleDescription('Copy work number');
       await page.evaluate(() => navigator.clipboard.writeText('before menu'));
       await page.evaluate(() => window.scrollTo(0, 600));
-      const capsule = bar.getByRole('button', {
-        name: 'TMT menu · COLAB-128 · Release plan · Blocked · 2/4',
-        exact: true,
-      });
-      const ticket = capsule.locator('.tmt-ui-shell-pill-ticket');
-      await expect(ticket).toHaveText('COLAB-128');
-      await expect(ticket).toBeVisible();
-      await expect(topNumber).toHaveCount(0);
-      await ticket.click();
+      // The tab names the page on a wide bar (#8814); a phone's bar repeats the title and number.
+      const capsule = bar.locator('.tmt-ui-shell-open');
+      await expect(bar.locator('.page-state-chip')).toBeVisible();
+      await expect(topNumber).toHaveCount(width === 390 ? 1 : 0);
+      await capsule.click();
       await expect(capsule).toHaveAttribute('aria-expanded', 'true');
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('before menu');
       await page.keyboard.press('Escape');
       await expect(capsule).toHaveAttribute('aria-expanded', 'false');
       await page.evaluate(() => window.scrollTo(0, 0));
-      await expect(capsule).toHaveCount(0);
+      await expect(bar.locator('.page-state-chip')).toHaveCount(0);
       await expect(topNumber).toHaveCount(0);
       await expect(pageNumber).toBeVisible();
 
@@ -658,19 +654,20 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
   await expect(bar.locator('.page-bar-status, .page-bar-edge, .page-bar-labels')).toHaveCount(0);
   const current = bar.locator('.tmt-ui-topbar-title-current');
   // The pill names the module, and the bar has no project crumb (Ben, 12-02): the meta row's label
-  // chip names the project. Scrolled, the capsule joins the page's identity (#7121).
+  // chip names the project. The page's tab carries its icon and title (#8814).
   const crumb = bar.locator('.colab-crumb-group, .colab-path-project');
   await expect(bar.getByRole('link', { name: 'Work', exact: true })).toHaveCount(0);
   await expect(crumb).toHaveCount(0);
   await expect(current).toBeHidden();
   await page.evaluate(() => window.scrollTo(0, 600));
-  const pill = bar.locator('.tmt-ui-shell-open');
-  await expect(pill.locator('.tmt-ui-shell-pill-icon')).toHaveText('🧭');
-  await expect(pill.locator('.tmt-ui-shell-pill-title')).toHaveText('Release plan');
+  const own = bar.getByRole('tab', { name: /Release plan/ });
+  await expect(own.locator('.tmt-ui-document-tab-icon')).toHaveText('🧭');
+  await expect(bar.locator('.page-state-chip')).toContainText('Blocked');
   await expect(crumb).toHaveCount(0);
   await expect(bar.locator('.page-icon-bar:visible')).toHaveCount(0);
   await page.evaluate(() => window.scrollTo(0, 0));
-  await expect(pill.locator('.tmt-ui-shell-pill-title')).toHaveCount(0);
+  await expect(bar.locator('.page-state-chip')).toHaveCount(0);
+  await expect(own.locator('.tmt-ui-document-tab-icon')).toHaveText('🧭');
   await expect(crumb).toHaveCount(0);
 });
 
@@ -800,7 +797,7 @@ for (const width of [1440, 390])
       }
     });
 
-test('the scrolled page title joins the shell pill at each width and color scheme', async ({
+test('the scrolled page keeps its tab and shows its state at each width and color scheme', async ({
   page,
 }) => {
   test.setTimeout(4 * 30_000);
@@ -813,7 +810,12 @@ test('the scrolled page title joins the shell pill at each width and color schem
         const bar = await mount(page, 'work-fields', true, true);
         const h1 = page.locator('.page-mobile-title:visible h1');
         const pill = bar.locator('.tmt-ui-shell-open');
-        const capsule = pill.locator('.tmt-ui-shell-pill-identity');
+        // The page's name, in its tab or beside a phone's button, and its state (#8814).
+        const chip = bar.locator('.page-state-chip');
+        const label =
+          width === 390
+            ? bar.locator('.tmt-ui-topbar-title-current')
+            : bar.locator('[data-document-tab] .tmt-ui-document-tab-title');
         const crumb = bar.locator('.colab-crumb-group, .colab-path-project');
         await page.locator('.page-mobile-title .page-icon-tile').click();
         await page
@@ -828,7 +830,7 @@ test('the scrolled page title joins the shell pill at each width and color schem
             animations: 'disabled',
           });
 
-        await expect(capsule).toHaveCount(0);
+        await expect(chip).toHaveCount(0);
         await expect(crumb).toHaveCount(0);
         await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await frame('top');
@@ -882,7 +884,7 @@ test('the scrolled page title joins the shell pill at each width and color schem
         };
         await page.evaluate(() => window.scrollTo(0, 1));
         await expectBareChrome();
-        await expect(capsule).toHaveCount(0);
+        await expect(chip).toHaveCount(0);
 
         const mid = await h1.evaluate((node) => {
           const bar = node.closest('.tmt-ui-shell')?.querySelector('.tmt-ui-shell-bar');
@@ -891,27 +893,28 @@ test('the scrolled page title joins the shell pill at each width and color schem
           return Math.max(1, Math.floor((titleBottom - barBottom) / 2));
         });
         await page.evaluate((y) => window.scrollTo(0, y), mid);
-        await expect(capsule).toHaveCount(0);
+        await expect(chip).toHaveCount(0);
         await expectBareChrome();
         await frame('mid');
 
-        // The same focused pill owns the module at rest and the page identity after it joins.
+        // The pill keeps to its module, and its focus, at every position.
         await pill.focus();
         await expect(pill).toBeFocused();
         await page.evaluate(() => window.scrollTo(0, 600));
-        const label = capsule.locator('.tmt-ui-shell-pill-title');
-        await expect(label).toHaveText('Release plan');
-        await expect(capsule.locator('.tmt-ui-shell-pill-ticket')).toHaveText('COLAB-128');
-        await expect(capsule.locator('.tmt-ui-shell-pill-icon')).toHaveText('🚀');
-        const state = capsule.locator('.tmt-ui-shell-pill-status');
-        const count = capsule.locator('.tmt-ui-shell-pill-count');
-        const meter = capsule.locator('.tmt-ui-shell-pill-meter');
-        await expect(capsule.locator('.tmt-ui-state-mark')).toHaveAttribute('data-tone', 'blocked');
+        await expect(label).toContainText('Release plan');
+        await expect(label).toBeVisible();
+        if (width === 390) await expect(label).toContainText('COLAB-128');
+        else await expect(bar.locator('.tmt-ui-document-tab-emoji')).toHaveText('🚀');
+        await expect(pill.locator('.tmt-ui-shell-pill-identity')).toHaveCount(0);
+        const state = chip.locator('.page-bar-status-label');
+        const count = chip.locator('.page-bar-status-count');
+        const meter = chip.locator('.tmt-ui-progress-bar');
+        await expect(chip.locator('.tmt-ui-state-mark')).toHaveAttribute('data-tone', 'blocked');
         await expect(count).toHaveText('2/4');
         await expect(count).toBeVisible();
         await expect(state).toHaveText('Blocked');
         if (width === 390) {
-          await expect(state).toBeHidden();
+          expect((await state.boundingBox())!.width).toBeLessThanOrEqual(1);
           await expect(meter).toBeHidden();
         } else {
           await expect(state).toBeVisible();
@@ -926,17 +929,19 @@ test('the scrolled page title joins the shell pill at each width and color schem
         }
 
         await expect(crumb).toHaveCount(0);
-        await expect(bar.locator('.tmt-ui-topbar-title')).toBeHidden();
         await expectBareChrome();
         const fill = await pill.evaluate((node) => getComputedStyle(node).backgroundColor);
         expect(fill).not.toBe('rgba(0, 0, 0, 0)');
         const bounds = (await pill.boundingBox())!;
         const text = (await label.boundingBox())!;
         expect(text.width).toBeGreaterThan(0);
-        expect(text.x).toBeGreaterThan(bounds.x);
-        expect(text.x + text.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+        expect(text.x).toBeGreaterThan(bounds.x + bounds.width);
         expect(text.y).toBeGreaterThan(bounds.y);
         expect(text.y + text.height).toBeLessThanOrEqual(bounds.y + bounds.height);
+        // The state stands at the bar's other end, clear of the name.
+        const end = (await chip.boundingBox())!;
+        expect(end.x).toBeGreaterThanOrEqual(text.x + text.width);
+        expect(end.x + end.width).toBeLessThanOrEqual(width);
         await frame('scrolled');
         await expect(pill).toBeFocused();
 
@@ -945,7 +950,7 @@ test('the scrolled page title joins the shell pill at each width and color schem
         await page.keyboard.press('Escape');
         await expect(pill).toHaveAttribute('aria-expanded', 'false');
         await page.evaluate(() => window.scrollTo(0, 0));
-        await expect(capsule).toHaveCount(0);
+        await expect(chip).toHaveCount(0);
         await expect(crumb).toHaveCount(0);
         await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         if (width === 1440 && colorScheme === 'light') {
@@ -971,7 +976,7 @@ test('a reader has no page icon picker entry point', async ({ page }) => {
   await mount(page, 'work-fields', false, true);
   await expect(page.getByRole('button', { name: /^(Add|Change) page icon$/ })).toHaveCount(0);
   await page.getByText('Plan paragraph.', { exact: true }).last().scrollIntoViewIfNeeded();
-  await expect(page.locator('.tmt-ui-shell-pill-title[title="Release plan"]')).toBeVisible();
+  await expect(page.locator('[data-document-tab][title="Release plan"]')).toBeVisible();
   await expect(page.getByRole('button', { name: /^(Add|Change) page icon$/ })).toHaveCount(0);
 });
 

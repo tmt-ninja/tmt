@@ -587,11 +587,16 @@ for (const width of [1440, 390, 320])
       await page.waitForFunction(() => document.documentElement.scrollHeight >= innerHeight + 240);
       await page.evaluate(() => window.scrollTo(0, 240));
       await expect.poll(() => page.evaluate(() => scrollY)).toBe(240);
-      await expect(pill.locator('.tmt-ui-shell-pill-title')).toBeVisible();
+      // What the bar shows takes the pointer; the page under the rest of it does too.
       await expect
         .poll(() =>
-          pill.evaluate((button) => {
-            const x = button.getBoundingClientRect().right + 40;
+          page.evaluate(() => {
+            const shown = [
+              ...document.querySelectorAll(
+                '#chrome-fixture :is(.tmt-ui-shell-open, .tmt-ui-document-tabs-row, .tmt-ui-document-tabs-more, .colab-topbar-label)',
+              ),
+            ];
+            const x = Math.max(...shown.map((node) => node.getBoundingClientRect().right)) + 20;
             const hit = document.elementFromPoint(x, 20);
             return {
               inside: x < innerWidth,

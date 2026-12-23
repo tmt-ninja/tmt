@@ -167,3 +167,19 @@ button.page-bar-status {
 .workspace > .page-mobile-title {
   margin-top: var(--colab-bar-subrow-room, 0px);
 }
+/* The state at the bar's right end (#8814). A phone keeps its dot and count; the word is still read. */
+.page-state-chip {
+  flex: none;
+}
+@media (max-width: 640px) {
+  .page-state-chip .page-bar-status-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .page-state-chip .page-bar-status-progress > :not(.page-bar-status-count) {
+    display: none;
+  }
+}

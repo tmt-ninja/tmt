@@ -2186,7 +2186,7 @@ function OpenPage({
   // the icon is the row's tile and the status sits on the meta line; the bar holds only the pill
   // until the heading scrolls away.
   const pageHead = !design && !embedded && view.pageType !== 'shell';
-  useOpenPageTitle(snapshot.id, view.title || snapshot.title || text.unknownPageTitle);
+  useOpenPageTitle(snapshot.id, view.title || snapshot.title || text.unknownPageTitle, view.icon);
   const selectionLayer = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!design) return;
