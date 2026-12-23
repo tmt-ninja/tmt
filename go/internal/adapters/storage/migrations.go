@@ -198,9 +198,6 @@ func migrationSQL(version int) (string, error) {
 }
 
 func migrationWrite(ctx context.Context, conn *sql.Conn, needed int, write func(*sql.Tx) error) error {
-	if emit := debugStorage(); emit != nil {
-		emit(fmt.Sprintf("migrate %d/%d", needed, SchemaVersion))
-	}
 	tx, err := migrationWriter(ctx, conn, needed)
 	if tx == nil || err != nil {
 		return err
@@ -219,6 +216,10 @@ func migrationWriter(ctx context.Context, conn *sql.Conn, needed int) (tx *sql.T
 	seen, err := recordedThrough(ctx, conn)
 	if err != nil || seen >= needed {
 		return nil, err
+	}
+	// Sent from inside the wait: a test that reads it finds this frame in the stack.
+	if emit := debugStorage(); emit != nil {
+		emit(fmt.Sprintf("migrate %d/%d", needed, SchemaVersion))
 	}
 	defer func() {
 		if restoreErr := setBusyTimeout(context.WithoutCancel(ctx), conn, busyTimeout); restoreErr != nil {
