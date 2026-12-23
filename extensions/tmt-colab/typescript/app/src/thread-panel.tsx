@@ -1,7 +1,7 @@
 import { ChatSendFailures } from './comment-send-failures.js';
 import { askMountUrl } from './short-links.js';
 import { AskTodoLine } from './ask-todo-line.js';
-import { BrowserThreadList } from '@tmt/browser-ui/thread-list';
+import { BrowserThreadList, type BrowserThreadListHandle } from '@tmt/browser-ui/thread-list';
 import { threadCard, threadNeedsYou } from './comments-listing.js';
 import { compactRelativeTime } from './display-time.js';
 import type { ComposerConnectionPresentation } from './router.js';
@@ -32,6 +32,7 @@ import {
   useMemo,
   useState,
   type ReactNode,
+  type Ref,
 } from 'react';
 import { AskPanel, type AskRetryInput, type AskBinding, type PageAsk } from './ask-panel.js';
 import { PageMenu as BrowserMenu } from './page-menu.js';
@@ -920,6 +921,7 @@ export function ThreadPanel({
   listed,
   onOpen,
   blockText,
+  listRef,
 }: {
   creationRecipient?: CreatorTarget;
   hideHeader?: boolean;
@@ -959,6 +961,8 @@ export function ThreadPanel({
   onOpen?(thread: ThreadView): void;
   /** A block's text, for a card whose thread names a whole block. */
   blockText?(id: string): string | undefined;
+  /** Focuses a card, which a long list may not have drawn (#8490). */
+  listRef?: Ref<BrowserThreadListHandle>;
 }) {
   const numbers = suppliedNumbers ?? threadNumbers(threads);
   const [pending, setPending] = useState<Record<string, boolean>>({});
@@ -997,6 +1001,7 @@ export function ThreadPanel({
         </div>
       )}
       <BrowserThreadList
+        ref={listRef}
         label={text.threadList}
         items={listed.map((thread) =>
           threadCard(thread, { asks, presentations, ownDevice: binding?.deviceId, blockText }),

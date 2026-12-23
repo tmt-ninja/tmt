@@ -302,6 +302,12 @@ device.` once per failure and keeps the in-tab draft. For paired-owner Chat and 
   reset follow the retained annotation owner. These values paint only and grant no routing or
   trust authority.
 
+- The Comments list (`@tmt/browser-ui/thread-list`) draws every card up to 100 threads; beyond
+  that only those near its viewport, plus its tab stop, so the panel stays within the element
+  budget (#8490). Each drawn card states its place and the list's size (`aria-posinset`,
+  `aria-setsize`), and a card that is not drawn takes focus through the list's handle. The
+  browser's find-in-page reaches drawn cards only; `e2e/thread-list.spec.ts` covers the rest.
+
 Verification: `test/reviews.test.ts` checks the section comments, the person-only closed rule and
 the derived states; `e2e/reviews.spec.ts` checks the bands, forged page claims and the answer-closes-section flow;
 `test/questions.test.ts` checks answer bounds and verified Lamport selection;

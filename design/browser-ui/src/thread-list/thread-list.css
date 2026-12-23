@@ -3,10 +3,13 @@
 .tmt-thread-list {
   display: flex;
   flex-direction: column;
-  gap: var(--tmt-ui-space-s);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+/* The gap belongs to a card's row, not the list, so a windowed list's measured rows include it. */
+.tmt-thread-list > li:not(:last-child, .tmt-thread-list-space) {
+  padding-block-end: var(--tmt-ui-space-s);
 }
 .tmt-thread-card {
   position: relative;

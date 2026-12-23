@@ -47,3 +47,15 @@ it('shows the host’s empty state instead of an empty list', () => {
   );
   expect(html).toBe('<p>No comments yet.</p>');
 });
+
+it('draws only part of a long list, and each card says where it is in the whole of it', () => {
+  const many = Array.from({ length: 500 }, (_, index) => ({ ...items[0]!, id: `t${index}` }));
+  const html = renderToStaticMarkup(
+    <BrowserThreadList label="Comment threads" items={many} unseenLabel="New" onOpen={() => {}} />,
+  );
+  // The tab stop is drawn before anything is measured; the rest takes its space.
+  expect(html.match(/<button/g)!.length).toBeLessThan(100);
+  expect(html.match(/tabindex="0"/g)).toHaveLength(1);
+  expect(html).toContain('aria-posinset="1" aria-setsize="500"');
+  expect(html).toContain('class="tmt-thread-list-space"');
+});

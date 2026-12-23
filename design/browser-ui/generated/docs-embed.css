@@ -4177,10 +4177,13 @@ svg.tmt-ui-tree-chevron {
 .tmt-thread-list {
   display: flex;
   flex-direction: column;
-  gap: var(--tmt-ui-space-s);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.tmt-thread-list > li:not(:last-child, .tmt-thread-list-space) {
+  padding-block-end: var(--tmt-ui-space-s);
 }
 .tmt-thread-card {
   position: relative;

@@ -270,6 +270,7 @@ import { isChatThread, threadNumbers } from './thread-records.js';
 import { PageSizeSection, usePageSize } from './page-size.js';
 import { SourceDraft } from './use-page-editor.js';
 import { PageSource } from './page-source.js';
+import type { BrowserThreadListHandle } from '@tmt/browser-ui/thread-list';
 import { useOwnerActivity } from './owner-activity.js';
 import { PageAgentSend, TidyTodos } from './tidy-panel.js';
 import { usePagePanels } from './use-page-panels.js';
@@ -2372,6 +2373,7 @@ function OpenPage({
   // to the list. A view a marker, a notification or a kept draft opened closes Comments on Escape and
   // returns focus to its opener, as before; Back always shows the list.
   const cardThread = useRef<string | null>(null);
+  const threadCards = useRef<BrowserThreadListHandle>(null);
   useEffect(() => {
     if (panel !== 'comments') cardThread.current = null;
   }, [panel]);
@@ -2382,11 +2384,9 @@ function OpenPage({
     // The view is left: a later marker opening the same thread is not a card's.
     cardThread.current = null;
     showList();
-    requestAnimationFrame(() =>
-      document
-        .querySelector<HTMLElement>(`.tmt-thread-card[data-thread-id="${CSS.escape(card ?? '')}"]`)
-        ?.focus({ preventScroll: true }),
-    );
+    requestAnimationFrame(() => {
+      if (card) threadCards.current?.focus(card, { preventScroll: true });
+    });
   };
   const openNeighbour = (offset: -1 | 1) => {
     const thread = neighbour(offset);
@@ -5327,6 +5327,7 @@ function OpenPage({
                                 active={activeThread}
                                 concealed={!!annotation || listing}
                                 listed={cardOrder(listed, view.asks)}
+                                listRef={threadCards}
                                 onOpen={(thread) => {
                                   cardThread.current = threadKey(thread);
                                   openThread(thread.ref, { revealInPage: false });

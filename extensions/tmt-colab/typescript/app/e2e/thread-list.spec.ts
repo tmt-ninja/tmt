@@ -183,3 +183,56 @@ test("the selected thread's composer keeps its node and reads nothing across a w
   // The window's composer shares the binding's read (#7087): nothing read the directory again.
   expect(await reads(page)).toBe(before);
 });
+
+// #8490: 500 cards were 3,000 elements in one panel. A long list draws the cards near its viewport,
+// and everything that walks "all threads" still reaches them.
+for (const width of [1440, 390])
+  test(`${width}: 500 threads stay within the element budget and stay reachable`, async ({
+    page,
+  }) => {
+    await mount(page, width);
+    await run(page, 'scaleThreads', 500);
+    await commentsAction(page).click();
+    await expect(cards(page).first()).toBeVisible();
+    const panel = () =>
+      commentsRegion(page).evaluate((node) => node.querySelectorAll('*').length);
+    expect(await panel()).toBeLessThanOrEqual(1500);
+    const rows = list(page).locator('li[aria-posinset]');
+    await expect(rows.first()).toHaveAttribute('aria-setsize', '500');
+    await expect(rows.first()).toHaveAttribute('aria-posinset', '1');
+    const focused = () =>
+      page.evaluate(() => document.activeElement?.parentElement?.getAttribute('aria-posinset'));
+    await cards(page).first().focus();
+    await page.keyboard.press('End');
+    await expect.poll(focused).toBe('500');
+    await expect(page.locator(':focus')).toBeInViewport();
+    await page.keyboard.press('ArrowUp');
+    await expect.poll(focused).toBe('499');
+    await page.keyboard.press('Home');
+    await expect.poll(focused).toBe('1');
+    await expect(list(page).locator('.tmt-thread-card[tabindex="0"]')).toHaveCount(1);
+    await page.keyboard.press('End');
+    await expect.poll(focused).toBe('500');
+    expect(await panel()).toBeLessThanOrEqual(1500);
+    // The other tab and back: the list keeps its place, with its cards drawn there.
+    const at = () => page.locator(':focus').boundingBox();
+    const before = (await at())!;
+    const tabs = page.locator('.tmt-side-panel:not([hidden])').getByRole('tab');
+    await tabs.filter({ hasText: 'Chat' }).click();
+    await expect(page.getByTestId('chat-panel')).toBeVisible();
+    await tabs.filter({ hasText: 'Comments' }).click();
+    await expect(list(page).locator('li[aria-posinset="499"] button')).toBeInViewport();
+    const last = list(page).locator('li[aria-posinset="500"] button');
+    await expect(last).toBeInViewport();
+    expect(Math.abs((await last.boundingBox())!.y - before.y)).toBeLessThan(2);
+    await last.focus();
+    // Open the far card and go back: focus returns to it, though the list mounted anew.
+    const id = await page.locator(':focus').getAttribute('data-thread-id');
+    await page.keyboard.press('Enter');
+    await expect(view(page)).toBeVisible();
+    await commentsRegion(page)
+      .getByRole('button', { name: 'Back to comments', exact: true })
+      .click();
+    await expect(list(page).locator(`[data-thread-id="${id}"]`)).toBeFocused();
+    expect(await panel()).toBeLessThanOrEqual(1500);
+  });
