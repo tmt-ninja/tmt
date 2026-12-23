@@ -18,6 +18,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/userstate"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -315,7 +316,11 @@ func refreshShippedDriver(ctx context.Context, root home.Root, runner ports.Proc
 		return ""
 	}
 	renewal, err := prepareFirstPartyRenewal(ctx, runner, executable, approved, env)
-	if err != nil || renewal == nil {
+	if err != nil {
+		return ""
+	}
+	if renewal == nil {
+		recordShippedDriver(ctx, root, runner, approved, env)
 		return ""
 	}
 	if renewal.expansion == "" {
@@ -327,6 +332,53 @@ func refreshShippedDriver(ctx context.Context, root home.Root, runner ports.Proc
 	}
 	return fmt.Sprintf("Approved host driver %[1]s again after an upgrade: %[2]s. Remove it with: tmt driver rm %[1]s", name, renewal.expansion)
 }
+
+// recordShippedDriver records a driver whose path and digest are those of the
+// receipt. The receipt does not cover the capabilities, so the driver itself
+// states them again.
+func recordShippedDriver(ctx context.Context, root home.Root, runner ports.Process, approved driverRecord, env []string) {
+	if userstate.ReadPrograms(root).Approved(approved.program()) {
+		return
+	}
+	current, err := describeShippedDriver(ctx, runner, approved.Name, approved.Path, approved.Digest, env)
+	if err == nil && current.caps != nil {
+		commitAutomaticDriverApproval(ctx, root, current, &approved)
+	}
+}
+
+// RefreshBuiltDrivers does the same for a TMT that is run from its build
+// folder, with the drivers that lie beside it: whoever can replace them can
+// replace TMT as well. A new build changes them, and needs no new approval.
+func RefreshBuiltDrivers(ctx context.Context, root home.Root, runner ports.Process, executable string, env []string) {
+	registry, err := readDriverRegistryDocument(root)
+	if err != nil {
+		return
+	}
+	programs := userstate.ReadPrograms(root)
+	for _, record := range registry.Drivers {
+		if record.Source == "firstParty" || !shippedDriver(record.Name) || programs.Approved(record.program()) && (&externalDriver{record: record}).unchanged() ||
+			!install.BesideBuiltExecutable(root, executable, record.Path) {
+			continue
+		}
+		current, err := describeDriver(ctx, runner, record.Path, "", "", env)
+		if err == nil && current.caps != nil && current.record.Name == record.Name && current.record.Path == record.Path {
+			commitAutomaticDriverApproval(ctx, root, current, &record)
+		}
+	}
+}
+
+// HasUnapprovedDrivers reads no program, so any command can ask it.
+func HasUnapprovedDrivers(root home.Root) bool {
+	records, err := readDriverRegistry(root)
+	if err != nil || len(records) == 0 {
+		return false
+	}
+	programs := userstate.ReadPrograms(root)
+	return slices.ContainsFunc(records, func(record driverRecord) bool { return !programs.Approved(record.program()) })
+}
+
+// Program is the entry as it stands, for the user's approval.
+func (e DriverInventoryEntry) Program() userstate.Program { return e.program }
 
 func commitAutomaticDriverApproval(ctx context.Context, root home.Root, approval DriverApproval, expected *driverRecord) bool {
 	committed := false
@@ -342,6 +394,9 @@ func commitAutomaticDriverApproval(ctx context.Context, root home.Root, approval
 		}
 		stamp := uint64(time.Now().UnixMilli())
 		approval.record.ApprovedAtMs = &stamp
+		if err := userstate.ApprovePrograms(ctx, root, approval.record.program()); err != nil {
+			return false, err
+		}
 		replaceDriverApproval(registry, approval.record)
 		committed = true
 		return true, nil
@@ -362,6 +417,9 @@ func commitFirstPartyRenewal(ctx context.Context, root home.Root, renewal firstP
 			return reflect.DeepEqual(record, renewal.before)
 		}) {
 			return false, errors.New("the approval changed while it was being updated")
+		}
+		if err := userstate.ApprovePrograms(ctx, root, current.program()); err != nil {
+			return false, err
 		}
 		replaceDriverApproval(registry, current)
 		return true, nil
@@ -410,6 +468,9 @@ func CommitDriverApproval(ctx context.Context, root home.Root, approval DriverAp
 		}
 		stamp := uint64(time.Now().UnixMilli())
 		approval.record.ApprovedAtMs = &stamp
+		if err := userstate.ApprovePrograms(ctx, root, approval.record.program()); err != nil {
+			return false, err
+		}
 		replaceDriverApproval(registry, approval.record)
 		registry.Declined = slices.DeleteFunc(registry.Declined, func(name string) bool {
 			return name == approval.record.Name

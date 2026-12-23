@@ -272,7 +272,7 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 		if err := json.Unmarshal(out, &got); err != nil {
 			t.Fatal(err)
 		}
-		if len(got.Hosts) != 5 || got.Hosts[4].State != "ok" || got.Hosts[4].Launch != nil {
+		if len(got.Hosts) != 5 || got.Hosts[4].State != "changed" || got.Hosts[4].Launch != nil {
 			t.Fatalf("invalid stored launch exposed: %s", out)
 		}
 	})

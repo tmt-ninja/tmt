@@ -22,6 +22,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/userstate"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -157,6 +158,9 @@ func RemoveDriverApproval(ctx context.Context, root home.Root, name string) (str
 		}
 		if kind == "" {
 			return false, nil
+		}
+		if err := userstate.ForgetProgram(ctx, root, userstate.Driver, name); err != nil {
+			return false, err
 		}
 		registry.Drivers = slices.DeleteFunc(registry.Drivers, func(record driverRecord) bool {
 			return record.Name == name
@@ -297,6 +301,9 @@ type DriverInventoryEntry struct {
 	Locations    json.RawMessage
 	State        string
 	Reason       *string
+	// Unapproved is an intact program that only lacks the user's approval.
+	Unapproved bool
+	program    userstate.Program
 }
 
 func ReadDriverInventory(ctx context.Context, root home.Root) ([]DriverInventoryEntry, error) {
@@ -318,6 +325,7 @@ func readDriverInventory(ctx context.Context, root home.Root, runner ports.Proce
 		return nil, err
 	}
 	entries := make([]DriverInventoryEntry, 0, len(registry.Drivers))
+	programs := userstate.ReadPrograms(root)
 	for _, record := range registry.Drivers {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -341,10 +349,20 @@ func readDriverInventory(ctx context.Context, root home.Root, runner ports.Proce
 		} else {
 			state, reason = driverInventoryState(ctx, record)
 		}
+		unapproved := state == "ok" && !programs.Approved(record.program())
+		if unapproved && runner != nil {
+			// The renewal above may have recorded it just now.
+			programs = userstate.ReadPrograms(root)
+			unapproved = !programs.Approved(record.program())
+		}
+		if unapproved {
+			text := "you have not approved this entry; review it with: " + flavor.Binary + " approve"
+			state, reason = "changed", &text
+		}
 		entry := DriverInventoryEntry{
 			Name: record.Name, Path: record.Path, Digest: record.Digest, Protocol: record.Protocol,
 			ApprovedAtMs: *record.ApprovedAtMs, FirstParty: record.Source == "firstParty", Locations: record.Locations,
-			State: state, Reason: reason, Host: host, Runtime: runtime,
+			State: state, Reason: reason, Unapproved: unapproved, program: record.program(), Host: host, Runtime: runtime,
 		}
 		entries = append(entries, entry)
 	}
@@ -470,12 +488,13 @@ func ReadExternalApprovals(root home.Root) ExternalApprovals {
 		return ExternalApprovals{root: root, unreadable: true}
 	}
 	approvals := ExternalApprovals{root: root}
+	programs := userstate.ReadPrograms(root)
 	for _, record := range records {
 		var caps driverprotocol.Capabilities
 		if json.Unmarshal(record.Capabilities, &caps) != nil || caps.Kind != "host" {
 			continue
 		}
-		approvals.records = append(approvals.records, externalApproval{record, caps, firstPartyApprovalGap(record)})
+		approvals.records = append(approvals.records, externalApproval{record, caps, approvalGap(programs, record)})
 	}
 	return approvals
 }
@@ -578,10 +597,32 @@ func (a ExternalApprovals) driverFor(ctx context.Context, runner ports.Process, 
 	return nil, "driver_not_approved", nil
 }
 
-func firstPartyApprovalGap(record driverRecord) string {
+// program binds all of the record that decides what TMT starts: also its
+// capabilities, whose launch template names a program.
+func (r driverRecord) program() userstate.Program {
+	r.ApprovedAtMs, r.Source = nil, ""
+	entry, err := json.Marshal(r)
+	if err != nil {
+		return userstate.Program{}
+	}
+	return userstate.NewProgram(userstate.Driver, r.Name, entry)
+}
+
+func approvalGap(programs userstate.Programs, record driverRecord) string {
+	approved := programs.Approved(record.program())
 	if record.Source != "firstParty" {
+		if !approved {
+			return "driver_not_approved"
+		}
 		return ""
 	}
+	if gap := firstPartyApprovalGap(record); gap != "" || approved {
+		return gap
+	}
+	return "driver_approval_outdated"
+}
+
+func firstPartyApprovalGap(record driverRecord) string {
 	executable, err := os.Executable()
 	if err != nil {
 		return "driver_not_shipped"

@@ -17,7 +17,7 @@ import (
 
 const (
 	runFolders = "runs"
-	runTurn    = 5 * time.Second
+	recordTurn = 5 * time.Second
 )
 
 // RunFolder makes an empty private folder for one run, after it removed what
@@ -41,7 +41,7 @@ func RunFolder(ctx context.Context, root home.Root) (path string, done func(), e
 		return "", nil, err
 	}
 	defer checked.Close()
-	ctx, cancel := context.WithTimeout(ctx, runTurn)
+	ctx, cancel := context.WithTimeout(ctx, recordTurn)
 	defer cancel()
 	release, err := process.WaitTurn(ctx, filepath.Join(parent, runFolders+".lock"), 10*time.Millisecond)
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/userstate"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -24,12 +25,13 @@ type hookConsentRow struct {
 	Digest        string   `json:"digest"`
 	Capabilities  []string `json:"capabilities"`
 	ConsentedAtMs uint64   `json:"consentedAtMs"`
+	Approved      bool     `json:"approved"`
 }
 
-func hookConsentProjection(consent exthooks.Consent) hookConsentRow {
+func hookConsentProjection(consent exthooks.Consent, approved bool) hookConsentRow {
 	return hookConsentRow{
 		Name: consent.Name, Path: consent.Path, Digest: consent.Digest,
-		Capabilities: consent.Capabilities, ConsentedAtMs: consent.ConsentedAtMs,
+		Capabilities: consent.Capabilities, ConsentedAtMs: consent.ConsentedAtMs, Approved: approved,
 	}
 }
 
@@ -80,7 +82,7 @@ func runExtensionHooks(ctx context.Context, root home.Root, inv invocation) outp
 			return extensionHooksFailure(err)
 		}
 		return extensionHooksReport{
-			document: map[string]any{"enabled": hookConsentProjection(consent)},
+			document: map[string]any{"enabled": hookConsentProjection(consent, true)},
 			text: fmt.Sprintf("Enabled hooks for %s (%s): %s.", consent.Name, consent.Path,
 				strings.Join(consent.Capabilities, ", ")),
 			changed: true,
@@ -99,9 +101,15 @@ func runExtensionHooks(ctx context.Context, root home.Root, inv invocation) outp
 		}
 		rows := make([]hookConsentRow, 0, len(consents))
 		lines := make([]string, 0, len(consents))
+		programs := userstate.ReadPrograms(root)
 		for _, consent := range consents {
-			rows = append(rows, hookConsentProjection(consent))
-			lines = append(lines, fmt.Sprintf("%s  %s  %s", consent.Name, consent.Path, strings.Join(consent.Capabilities, ",")))
+			approved := programs.Approved(consent.Program())
+			rows = append(rows, hookConsentProjection(consent, approved))
+			line := fmt.Sprintf("%s  %s  %s", consent.Name, consent.Path, strings.Join(consent.Capabilities, ","))
+			if !approved {
+				line += "  not approved, so TMT does not start it; review it with: " + flavor.Binary + " " + approveCommand
+			}
+			lines = append(lines, line)
 		}
 		text := "No extension hooks are enabled."
 		if len(lines) != 0 {

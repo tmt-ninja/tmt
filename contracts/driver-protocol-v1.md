@@ -1121,6 +1121,33 @@ digest, the metadata fingerprint and the capabilities. Checks at use:
 A changed executable is not run until it is approved again. There is no PATH
 discovery, and at most 16 drivers can be approved.
 
+**Who approved it.** `drivers.json` and `extension-hooks.json` say what is
+installed; they grant nothing. TMT starts a driver or an extension's hooks only
+if `programs.json` in the user's
+[private state folder](orchestration-v1.md#background-clock) for this data
+folder holds the digest of exactly this entry: its name, path, file digest,
+fingerprint and capabilities, and for a runtime driver its locations.
+
+- `tmt driver install` and `tmt extension hooks enable` write that record first.
+  When it cannot be written, nothing changes and the message says why.
+  `tmt driver rm` and `tmt extension hooks disable` withdraw it, so an entry
+  that appears again needs a new approval.
+- **Programs that come with TMT need no question.** These are the Herdr and Rex
+  drivers and the hooks of an official extension, when the receipt of the
+  installation holds this file. When no installation manages the running TMT, such a program
+  counts if it lies in the same folder as TMT, outside the data folder; this
+  also covers a new build of a driver. TMT asks a shipped driver for its
+  capabilities again rather than believe the entry. The next command that works
+  with hosts writes the record.
+- **Everything else waits for `tmt approve`.** It lists the waiting drivers and
+  hooks and the [checks](orchestration-v1.md#check-jobs) without an approval, and
+  takes one answer for all of them. It uses the test of `tmt orch job approve`
+  for who counts as the user, and starts none of the listed programs. An entry
+  whose file has changed is named with the command that installs it again.
+- Until then the entry reads as `changed`, `tmt host templates` gives no launch
+  template for it, and the command goes on without the program. A person sees a
+  line that names `tmt approve`, at most once a day.
+
 ## Conformance
 
 The crate's `conformance::check` runs a driver through any invoker, a spawned

@@ -389,6 +389,8 @@ exit ${'$'}status
         // No scenario reaches the network by omission: Digest's price fetch is off.
         TMT_DIGEST_PRICING_URL: 'off',
         TMT_HOME: this.globalDir,
+        // The user's approvals. A pane with another HOME belongs to the same user.
+        XDG_STATE_HOME: path.join(this.root, 'xdg-state'),
         TMT_MOCK_MODE: options.mode ?? 'respond',
         TMT_MOCK_DELAY_MS: String(options.delayMs ?? 0),
         TMT_MOCK_LOG: this.logPath,

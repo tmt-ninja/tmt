@@ -41,7 +41,7 @@ func ContextContributions(ctx context.Context, root home.Root, runner ports.Proc
 	// Native extension_hooks.rs context_contributions :578-588: the consents
 	// are read and the core executable resolved first; the shared cap starts
 	// only then, bounded by the caller's own deadline.
-	consents, err := List(root)
+	consents, err := approved(root)
 	if err != nil || !slices.ContainsFunc(consents, func(consent Consent) bool {
 		return slices.Contains(consent.Capabilities, ContextCapability)
 	}) {

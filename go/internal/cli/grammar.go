@@ -186,6 +186,7 @@ var grammar = commandSpec{
 			{name: "ls", aliases: []string{"list"}, summary: "List approved drivers"},
 			{name: "rm", summary: "Withdraw approval of a host driver", operands: []operandSpec{required("name")}},
 		}},
+		{name: approveCommand, summary: "Review the drivers, extension hooks and checks that wait for you, and allow them (you, in your own terminal)"},
 		{name: "host", summary: "Inspect the terminal hosts TMT can drive", children: []commandSpec{
 			{name: "templates", summary: "Show the default launch templates"},
 		}},

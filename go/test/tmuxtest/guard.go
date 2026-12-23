@@ -45,14 +45,20 @@ var privateGuard = sync.OnceValues(func() (guardNamespace, error) {
 	return guardNamespace{root: root, marker: marker, owned: true}, nil
 })
 
-// GuardEnv returns the two fields to include in a child environment built
-// from scratch. It leaves the real tmux executable and PATH alone.
+// GuardEnv returns the fields to include in a child environment built from
+// scratch: the tmux guard, and the test process's own private state folder, so
+// that Core in process and its children see the same approvals. It leaves the
+// real tmux executable and PATH alone.
 func GuardEnv() []string {
 	guard, err := privateGuard()
 	if err != nil {
 		panic("tmuxtest: private tmux guard: " + err.Error())
 	}
-	return []string{"TMUX_TMPDIR=" + guard.root, invoke.TmuxGuardEnv + "=" + guard.marker}
+	env := []string{"TMUX_TMPDIR=" + guard.root, invoke.TmuxGuardEnv + "=" + guard.marker}
+	if state := os.Getenv("XDG_STATE_HOME"); state != "" {
+		env = append(env, "XDG_STATE_HOME="+state)
+	}
+	return env
 }
 
 // BeginGuard arms the test process and returns a final check and cleanup.
