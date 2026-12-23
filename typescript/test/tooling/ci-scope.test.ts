@@ -2291,6 +2291,8 @@ describe('component map', () => {
       'go/internal/adapters/drivers/codex/evaluate_proof_test.go':
         'writes an instruction file into a private Codex home; never reads repository prose',
       'site/src/chapters/dev-extension.mdx': 'the handbook site links to the contract on GitHub',
+      'site/src/posts/we-merged-84-percent-more-pull-requests/article.html':
+        'the story tells readers about AGENTS.md and ARCHITECTURE.md; never reads them',
       'typescript/scripts/bundled-license-clarification.mjs':
         'names the README.md of the npm package fastdom@1.0.12 as its licence source; never reads repository prose',
     };
