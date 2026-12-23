@@ -109,7 +109,7 @@ func (c *command) withServe(do func() error) error {
 		return failure
 	}
 	if !c.json {
-		fmt.Fprintln(c.stderr, "Colab was not running, so it was started. tmt colab stop ends it.")
+		fmt.Fprintln(c.stderr, "Colab was not running, so it was started.")
 	}
 	return do()
 }

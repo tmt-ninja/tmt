@@ -49,6 +49,10 @@ func TestEveryBareCodeHasASentence(t *testing.T) {
 		if strings.Contains(text, "COLAB_") || !strings.HasSuffix(text, ".") {
 			t.Errorf("%s: %q", code, text)
 		}
+		// An agent follows a text literally, and a person may be working in this Colab.
+		if strings.Contains(text, "tmt colab stop") {
+			t.Errorf("%s sends the reader to stop Colab: %q", code, text)
+		}
 	}
 }
 
@@ -198,7 +202,7 @@ func TestRefusalNamesThePageAsOneWord(t *testing.T) {
 		t.Fatal("the page was not named", named)
 	}
 	code, text := c.refusal(args, colabstore.ErrDenied)
-	if code != "COLAB_DENIED" || !strings.Contains(text, "tmt colab show W-12 --json") {
+	if code != "COLAB_DENIED" || !strings.Contains(text, "Run the command again in a moment.") {
 		t.Fatal(code, text)
 	}
 }
