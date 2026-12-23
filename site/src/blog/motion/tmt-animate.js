@@ -149,8 +149,9 @@ class Actor {
     this.time += dt;
     this.melt = Math.max(0, this.melt - dt);
     if (this.time >= length) {
-      if (this.clip === "rest") this.time %= length;
-      else this.start("rest", 0);
+      // After its action a film rests again, or stays in the state the action left.
+      if (this.clip !== "action") this.time %= length;
+      else this.start(this.data.clips.after ? "after" : "rest", 0);
     }
     if (this.reaction != null) {
       const [first, end] = this.data.clips.action;

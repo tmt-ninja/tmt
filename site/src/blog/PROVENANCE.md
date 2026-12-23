@@ -37,6 +37,7 @@ served as pose references and were redrawn by hand. The way to draw more of it i
   - `hello-from-tmt.png`: `8c44442d004c9526582940bd72f650711f48afb873aee9e984346ee48a03a18e`
   - `shugyo-week-1.png`: `9a21125de21cedd8cb8c23997f9567b9bbb74926e83a0e6d31bcaeba4014d319`
   - `small-prs-and-agent-reviewers.png`: `2b016632ce5286ad850619fdab5fafd1bdf7bdfdf89c92a5d5aa9ec445c6aee2`
+  - `we-merged-84-percent-more-pull-requests.png`: `d28984e2f6bb5db800aaf34349250a8f819d4fd488f59018b51010ac5c5360fd`
   - `what-one-percent-buys-after-october.png`: `b0ec46d0cf03e2ea4535043250c2f777b8741d137dc631c12ce9604b28e5b52b`
   - `what-one-percent-buys-two-reset-weeks.png`: `d952471ecdb4670cca09c81b3612a29a181ed15f2bf75fb496cc6e018e766acd`
   - `what-one-percent-buys.png`: `8d5c4683e50c73e423292371230f6206043dd6b3b801a37d4e8e0ae7e97d79cd`

@@ -108,6 +108,8 @@ Our player, `site/src/blog/motion/tmt-animate.js`, plays outline shapes that cha
   loop: it keeps fewer frames, and the difference does not show at page size.
 - A story's film is `motion/data/stories/<slug>.json`. The build puts it in that page and adds the pause
   control. The still drawing must equal the film's first frame, or the picture jumps on load.
+  Several films in one story: name each drawing with a class `part-<name>` and store `{ "<name>": film }`.
+  A film whose action changes the scene for good has a third clip, `after`, that loops from its last frame.
 - Write one sentence per film that says what the cat does and why. If a stranger cannot tell it from
   the pictures, change the action. Nothing undoes itself: printed paper does not go back into the machine.
 - Count the limbs in every picture: a sitting cat with one paw up shows at most three more. Look at

@@ -3,7 +3,7 @@
   "title": "100K tokens after compaction?!",
   "date": "2026-12-20",
   "language": "en",
-  "summary": "Codex kept our build notices. Across three sessions in hours 24–36, the median post-compaction input fell 34% and the compaction rate fell less than 1%. Input plus compaction cost per step fell 1.73%. Counting all output, cost rose 0.43%.",
+  "summary": "Codex kept our typed build notices through every compaction. After we moved them into a prompt hook, sessions of the same age started 39% lighter. They didn’t get cheaper.",
   "tags": ["usage", "workflow"],
   "keyNumber": {
     "value": "102,189",

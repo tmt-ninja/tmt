@@ -1,0 +1,11 @@
+{
+  "decision": "approved",
+  "method": "owner-instruction",
+  "approvedBy": "Ben Hsieh",
+  "instruction": "做好就發上去",
+  "pageId": "f231168d-e209-42eb-98fd-8ea65d915eeb",
+  "pageRevision": "v1:6f83d488bcdda5ad1aa8eac0b6d8af33beffec91ce9883f21fbb9fcbb7cc2bef",
+  "sourceSha256": "e2bc99d230b78ade3a810790a7ea6ea9bea1667d2879ca1b4f74a3e19750a7ea",
+  "approvedAt": "2026-12-23T09:49:28.277Z",
+  "artifactSha256": "16d94d704b4eedf528a8a7945227c4c3ae68012ffb4a4c47da203574dee9123f"
+}

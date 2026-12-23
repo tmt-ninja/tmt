@@ -3,14 +3,18 @@ import { resume } from "./pause.js";
 import { animate, isPaused } from "./tmt-animate.js";
 
 const film = JSON.parse(document.getElementById("film").content.textContent);
+const find = (selector) => [...document.querySelectorAll(`#blog-article ${selector}`)];
 // The wake-up story moves only the clock and its cat; the chart around them is the evidence.
-const alarms = document.querySelectorAll("#blog-article .part-alarm");
-const hosts = alarms.length ? alarms : [document.querySelector("#blog-article svg")];
+const alarms = find(".part-alarm");
+// One film belongs to the opening. A story with several names the drawing of each.
+const cast = film.parts
+  ? (alarms.length ? alarms : find("svg").slice(0, 1)).map((host) => [host, film])
+  : Object.entries(film).flatMap(([name, own]) => find(`.part-${name}`).map((host) => [host, own]));
 
-for (const host of hosts) {
-  const actor = animate(host, film);
+for (const [host, own] of cast) {
+  const actor = animate(host, own);
   const act = () => {
-    if (!isPaused() && actor.clip === "rest") actor.start("action", 0.14);
+    if (!isPaused() && actor.clip !== "action") actor.start("action", 0.14);
   };
   host.classList.add("live");
   host.addEventListener("click", () => {
