@@ -35,7 +35,14 @@ async function remoteClient(rows: typeof marked | typeof unmarked) {
   };
   return createRemoteClient(
     new URL('https://example.test/x/colab/'),
-    { operations: () => ({ listAgents: async () => rows, send: unused, operation: unused, result: unused }) },
+    {
+      operations: () => ({
+        listAgents: async () => rows,
+        send: unused,
+        operation: unused,
+        result: unused,
+      }),
+    },
     { sessionId: id(9), serverTimeMs: Date.now(), grantRevision: 1, expiresAtMs: null },
   );
 }
