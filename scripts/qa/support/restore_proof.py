@@ -13,7 +13,7 @@ types `tmt workspace restore` once in a new pane as a person would, and compares
 The truth comes from the fake agents and the store, never from a snapshot or a count.
 
 A member is LOST when its session was never recorded although its agent runs (one that the older
-release started is excused if the restore names it and says that it has no session), or when its identity is gone or not running, runs another session, runs on
+release started is excused if the restore names it and says that it has no conversation), or when its identity is gone or not running, runs another session, runs on
 another host, or runs twice. --builtin also types `tmt workspace restore --host pty`; it only
 helps to tell the causes apart and is not the proof.
 Two more cases cover a pane that is taken over (second cause in #8844): `stores` runs a second
@@ -539,7 +539,7 @@ def one(kind, number, args):
             result['waited'] = world.waited
         for member in world.unrecorded:
             lines = [l for l in said.splitlines() if member['member'] in l]
-            member['named'] = any('no session' in l for l in lines)
+            member['named'] = any(re.search('no (session|remembered conversation)|without a recorded conversation', l) for l in lines)
             if not (member['old'] and member['named']):  # No restore can bring it back; it has to say so.
                 lost = lost + [member]
         result['never_recorded'] = [m['member'] for m in world.unrecorded]
