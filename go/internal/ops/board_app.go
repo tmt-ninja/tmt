@@ -683,7 +683,7 @@ func (a *boardApp) bindings() Bindings {
 	if a.tab != TabActivity {
 		drop("DigestDetails")
 	}
-	if a.scope() != ScopeMember {
+	if selected := a.selectedMember(); a.scope() != ScopeMember || selected != nil && a.conflictOf(selected.Identity) != nil {
 		drop("SwitchTool")
 	}
 	if !(a.snapshot() != nil && a.focused() == PaneRows) {

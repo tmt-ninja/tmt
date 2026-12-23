@@ -465,7 +465,11 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 					primaryWidth, attention = &width, []bool{true, snapshot.FormsStale}
 				}
 				// So does what Core is doing to the member.
-				if operation := a.operationOf(row.Target.Identity); operation != nil {
+				operation := a.operationOf(row.Target.Identity)
+				if a.conflictOf(row.Target.Identity) != nil {
+					operation = &memberOperation{state: "needs_you"}
+				}
+				if operation != nil {
 					if shown, ok := a.operationState(operation, stateWidth); ok {
 						width := shown.Width()
 						state, primaryWidth, attention = shown, &width, []bool{true}

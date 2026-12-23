@@ -116,6 +116,10 @@ func (a *boardApp) perform(action *Action) {
 	}
 	id, _ := Str(Path(row, "id"))
 	if action.Verb == "jump" {
+		if conflict := a.conflictOf(id); conflict != nil {
+			a.say(conflict.refusal())
+			return
+		}
 		// `z` on an offline member the built-in capture named offers its relaunch.
 		if Path(row, "presence") == "offline" && a.offlineResumeRow(id) {
 			return

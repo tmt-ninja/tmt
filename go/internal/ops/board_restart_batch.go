@@ -68,6 +68,8 @@ func (a *boardApp) openRestartBatch(target OpsTarget) {
 			switch o := readMemberOperation(agent.parameters); {
 			case row.tool == "" || row.tool == plainTool:
 				row.refusal = "no agent to restart"
+			case readMemberConflict(agent.parameters) != nil:
+				row.refusal = "needs you in pane " + readMemberConflict(agent.parameters).pane
 			case o != nil && !slices.Contains([]string{"done", "failed", "waiting"}, o.state):
 				row.refusal = "already restarting"
 			}

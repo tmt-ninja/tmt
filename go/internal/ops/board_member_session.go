@@ -80,8 +80,8 @@ func (s *memberSession) rows() []sessionRow {
 		return []sessionRow{{"cancel", "Cancel", false}, {"confirm", "Close board and continue", false}}
 	}
 	unavailable := !s.evidence.remembered() || s.loaded == nil
-	if s.evidence.isUnbound() {
-		return []sessionRow{{"close", "Close", false}, {"copy", "Copy command", unavailable}}
+	if s.evidence.settledInPane() {
+		return []sessionRow{{"close", "Close", false}, {"copy", "Copy command", unavailable && s.evidence.conflict == nil}}
 	}
 	return []sessionRow{{"close", "Close", false}, {"resume", "Resume here…", unavailable}, {"move", "Move here…", unavailable}}
 }
@@ -147,7 +147,7 @@ func (a *boardApp) renderMemberSession(buffer *tui.Buffer, body tui.Rect) {
 		notes = append(notes, map[string]any{"id": sessionNoteID(index, text), "text": singleLine(text)})
 	}
 	recovery := []any{}
-	if s.evidence.isUnbound() {
+	if s.evidence.settledInPane() {
 		recovery = append(recovery, map[string]any{"id": "recovery:unbound", "text": "Run it in the agent's pane"})
 	}
 	selected, _ := s.ui.list.Selected()
@@ -166,7 +166,7 @@ func (a *boardApp) renderMemberSession(buffer *tui.Buffer, body tui.Rect) {
 		footer = "Esc cancel · c copy command · enlarge to continue"
 	case s.confirmation != nil:
 		footer = "Esc cancel · c copy command · ↑↓ select · Enter continue"
-	case s.evidence.isUnbound():
+	case s.evidence.settledInPane():
 		footer = "↑↓ select · Enter copy · Esc close"
 	}
 	status := ""
@@ -184,7 +184,7 @@ func (a *boardApp) renderMemberSession(buffer *tui.Buffer, body tui.Rect) {
 	if notes == nil {
 		notes = []any{}
 	}
-	s.ui.render(memberSessionFile, memberSessionTemplate(s.evidence.isUnbound()), map[string]any{
+	s.ui.render(memberSessionFile, memberSessionTemplate(s.evidence.settledInPane()), map[string]any{
 		"rows": rows, "notes": notes, "recovery": recovery, "query": "", "status": singleLine(status), "footer": footer,
 	}, buffer, a.look, body)
 	s.readable = s.confirmation != nil && s.ui.reviewReadable(lines, sessionNoteID, "confirm")
@@ -228,6 +228,9 @@ func (a *boardApp) openMemberSession() {
 		return
 	}
 	s := &memberSession{target: *target, identity: target.Identity, evidence: a.memberSessionEvidence(target.Identity)}
+	if conflict := s.evidence.conflict; conflict != nil {
+		s.recovery = &conflict.nextStep
+	}
 	a.memberSession = s
 	a.submit("", func(core *Core) func(*boardApp) {
 		observed, failure := observeSession(core, s.identity)
@@ -236,7 +239,7 @@ func (a *boardApp) openMemberSession() {
 				return
 			}
 			s.loaded, s.loadFailed, s.ui = observed, failure, nil
-			if observed != nil && s.evidence.isUnbound() && s.evidence.remembered() {
+			if observed != nil && s.evidence.conflict == nil && s.evidence.isUnbound() && s.evidence.remembered() {
 				s.recovery = &s.command(false).line
 			}
 		}
@@ -291,7 +294,7 @@ func (a *boardApp) memberSessionEvent(event tui.Event) {
 			a.copyJob(*s.recovery, copyDestination)
 		}
 	case "resume", "move":
-		if s.loaded != nil && s.evidence.remembered() && !s.evidence.isUnbound() {
+		if s.loaded != nil && s.evidence.remembered() && !s.evidence.settledInPane() {
 			s.confirmation = s.command(choice == "move")
 			s.ui = nil
 			s.readable = false

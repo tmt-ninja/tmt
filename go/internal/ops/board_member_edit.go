@@ -250,6 +250,9 @@ func (e *memberEdit) plan(draft *memberDraft, loaded *launchLoaded) (*editPlan, 
 	if effortChanged && !contains(draft.efforts(loaded), effort) {
 		return nil, "Choose an effort offered by this AI tool."
 	}
+	if conflict := readMemberConflict(e.target.observation); conflict != nil {
+		return nil, conflict.refusal()
+	}
 	request := e.restart(tool)
 	if toolChanged || modelChanged {
 		request.model = model
@@ -269,7 +272,7 @@ func (e *memberEdit) restart(tool string) *restartRequest {
 // restartable: a known agent can restart as it is.
 func (e *memberEdit) restartable(c *newMemberForm) bool {
 	tool := e.initial[slotTool]
-	return e.target.squad == nil && c.loaded != nil && tool != "" && tool != plainTool && len(c.loaded.choices[tool].efforts)+len(c.loaded.choices[tool].models) > 0
+	return e.target.squad == nil && readMemberConflict(e.target.observation) == nil && c.loaded != nil && tool != "" && tool != plainTool && len(c.loaded.choices[tool].efforts)+len(c.loaded.choices[tool].models) > 0
 }
 
 // settle: the member's own tool has its recorded model and effort again, and

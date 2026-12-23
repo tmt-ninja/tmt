@@ -99,12 +99,17 @@ func (a *boardApp) paintOperationNote(buffer *tui.Buffer, line tui.Rect) bool {
 	if selected == nil || selected.Kind != TargetMember || !a.selectionVisible() || line.Width < 24 {
 		return false
 	}
-	o := a.operationOf(selected.Identity)
+	o, conflict := a.operationOf(selected.Identity), a.conflictOf(selected.Identity)
+	if conflict != nil {
+		o = &memberOperation{state: "conflict", reason: conflict.step()}
+	}
 	if o == nil {
 		return false
 	}
 	mark, role, key, next := "", clistyle.RoleWaiting, "", ""
 	switch o.state {
+	case "conflict":
+		mark = cardGlyph{a.asciiGlyphs}.pick("◆", "*")
 	case "failed":
 		mark, role, next = clistyle.MarkFailed.Symbol(), clistyle.RoleBlocked, "open and try again"
 		key = a.shortcut(func(action *Action) bool { return uiIs(action, "Rename") })
