@@ -10,7 +10,8 @@
 //	$HOME/hooks.jsonl       what TMT answered to each hook; a provider reads it as context
 //
 // Lines it understands: /exit, /crash, "/busy SECONDS" and
-// "sh:COMMAND". Ctrl-Z suspends it and Ctrl-C ends it.
+// "sh:COMMAND". Ctrl-Z suspends it and Ctrl-C ends it. $HOME/suspend holds
+// "itself" or "group" to stop the process or its group; without it, see suspend.
 // The file $HOME/flood makes it print numbered lines without a pause.
 package main
 
@@ -173,15 +174,33 @@ func main() {
 				line = nil
 			case c == 3 && a.provider:
 				leave(0)
-			case c == 26 && a.provider: // Ctrl-Z, as Claude Code does it.
+			case c == 26 && a.provider:
 				line = nil
 				stty(saved)
 				say("suspended")
-				syscall.Kill(os.Getpid(), syscall.SIGSTOP)
+				a.suspend()
 				stty("raw", "-echo")
 				say("BACK")
 			}
 		}
+	}
+}
+
+// suspend waits for SIGCONT. Claude Code asks its group to stop and waits; in the
+// built-in host the kernel drops that request, so the process is never "stopped".
+func (a *agent) suspend() {
+	how, _ := os.ReadFile(filepath.Join(a.home, "suspend"))
+	switch strings.TrimSpace(string(how)) {
+	case "itself":
+		syscall.Kill(os.Getpid(), syscall.SIGSTOP)
+	case "group":
+		syscall.Kill(0, syscall.SIGSTOP)
+	default:
+		resumed := make(chan os.Signal, 1)
+		signal.Notify(resumed, syscall.SIGCONT)
+		syscall.Kill(0, syscall.SIGTSTP)
+		<-resumed
+		signal.Stop(resumed)
 	}
 }
 

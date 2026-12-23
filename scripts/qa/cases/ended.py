@@ -105,8 +105,14 @@ def board(choice):
     return case
 
 
-def suspended(w):
+def suspended(how):
+    return lambda w: attached_again(w, how)
+
+
+def attached_again(w, how):
     first = ended(w, None)
+    with open(w.home + '/suspend', 'w') as way:
+        way.write(how)
     view = Terminal(w, 'tmt', 'attach', 'worker')
     time.sleep(1)
     view.send('\x1a', 2)
@@ -120,4 +126,4 @@ def suspended(w):
 if __name__ == '__main__':
     main({'attach-exit': attach('/exit'), 'attach-crash': attach('/crash'), 'resume-terminal': resume('a terminal'), 'resume-tmux': resume('tmux'),
           'board-resume': board('resume'), 'board-new': board('new'), 'board-shell': board('shell'), 'board-elsewhere': board('elsewhere'),
-          'suspended': suspended}, __doc__)
+          'suspended': suspended(''), 'suspended-itself': suspended('itself'), 'suspended-group': suspended('group')}, __doc__)

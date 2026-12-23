@@ -29,10 +29,11 @@
       "6b4e544c32"
     ],
     "passes_on": [
-      "#8854 for attach, resume and suspended",
-      "#8859 for the board"
+      "#8854 for attach, resume and suspended-group",
+      "#8859 for the board",
+      "no build yet for suspended and suspended-itself"
     ],
-    "by": "qa-claude"
+    "by": "qa-claude; the three ways to suspend are from qa-claude-2"
   },
   "needs": {
     "platform": [
@@ -93,7 +94,17 @@
     {
       "name": "suspended",
       "runs": 3,
-      "what": "Ctrl-Z, then attach again"
+      "what": "Ctrl-Z as Claude Code does it (it waits, and ps does not show it as stopped), then attach again"
+    },
+    {
+      "name": "suspended-itself",
+      "runs": 3,
+      "what": "the same, only the agent is stopped"
+    },
+    {
+      "name": "suspended-group",
+      "runs": 3,
+      "what": "the same, its whole process group is stopped"
     }
   ],
   "automated_by": "TestAnEndedBuiltInMemberStartsAgainInItsTerminal in go/internal/cli, with #8854"
