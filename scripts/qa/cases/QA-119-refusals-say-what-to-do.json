@@ -1,0 +1,26 @@
+{
+  "id": "QA-119",
+  "title": "Every refusal says what did not happen, why and what to do",
+  "area": "commands",
+  "severity": "medium",
+  "origin": [
+    8834,
+    8849,
+    8835
+  ],
+  "start": [
+    "A squad with a lead and a member; commands typed by the user, the lead and the member."
+  ],
+  "steps": [
+    "Make each command refuse: a wrong name, a missing right, a missing setting, two squads."
+  ],
+  "expect": [
+    "The text names what did not change, the reason in words of a user, and one command that works when it is copied.",
+    "No word such as \"Core\", \"caller identity\" or \"bounded\".",
+    "No refusal that protects nothing."
+  ],
+  "symptom": [
+    "The user reads the message and still does not know what to do."
+  ],
+  "automated_by": "No script yet; needs a judgement of the wording"
+}

@@ -1,0 +1,68 @@
+{
+  "id": "QA-107",
+  "title": "Scroll, select and copy in a member's terminal",
+  "area": "board",
+  "severity": "medium",
+  "origin": [
+    8729
+  ],
+  "start": [
+    "One member in the built-in host whose terminal holds some thousand numbered lines."
+  ],
+  "steps": [
+    "Scroll with the wheel and the keys while new output arrives.",
+    "Select by dragging and by double click, then press Ctrl-C twice.",
+    "Make the window smaller and larger."
+  ],
+  "expect": [
+    "No line is missing or double, and the place stays while output arrives.",
+    "A key returns to the newest line and reaches the member.",
+    "The clipboard holds exactly the selected text, wide letters included.",
+    "The first Ctrl-C copies; only the second one reaches the member.",
+    "The newest lines are still there after a resize."
+  ],
+  "symptom": [
+    "The view jumps while reading. The last lines of a command are gone after the window got smaller."
+  ],
+  "control": "The last screen shows every line once.",
+  "proof": {
+    "fails_on": [
+      "6b4e544c32 for resize"
+    ],
+    "passes_on": [],
+    "by": "qa-claude; scroll and copy pass on 6b4e544c32"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 90,
+  "run": "scrolling.py",
+  "variants": [
+    {
+      "name": "scroll",
+      "runs": 3,
+      "what": "wheel and keys"
+    },
+    {
+      "name": "copy",
+      "runs": 3,
+      "what": "drag, double click and Ctrl-C"
+    },
+    {
+      "name": "resize",
+      "runs": 3,
+      "what": "a smaller window"
+    }
+  ],
+  "automated_by": "None: needs the real board"
+}

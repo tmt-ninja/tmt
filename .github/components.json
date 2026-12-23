@@ -368,6 +368,7 @@
         "scripts/host-health.sh",
         "scripts/hooks/codex-wait-guard.mjs",
         "scripts/hosted-test.sh",
+        "scripts/qa/**",
         ".github/workflows/hosted-test.yml",
         "typescript/scripts/hosted-test.mjs",
         "typescript/scripts/hosted-test.d.mts",

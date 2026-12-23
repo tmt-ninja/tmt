@@ -223,6 +223,9 @@ jobs:
       - name: Check portable CLI style on WebAssembly
         working-directory: go
         run: GOOS=js GOARCH=wasm go test -c -o "$RUNNER_TEMP/clistyle.wasm" ./internal/clistyle
+      - name: Check that the fake agent of the critical QA cases compiles
+        working-directory: go
+        run: go vet ../scripts/qa/fake/main.go
       - name: Run code quality checks
         working-directory: typescript
         env:
