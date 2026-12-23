@@ -435,7 +435,8 @@ func (p *guestPeer) tellThreads() {
 			v, err = p.server.owner.Read(p.ctx, p.grant.Page)
 		}
 		if err == nil {
-			err = p.send("threads", object{"writer": p.writer(), "threads": v.Conversations().GuestThreads()})
+			c := v.Conversations()
+			err = p.send("threads", object{"writer": p.writer(), "threads": c.GuestThreads(), "replies": c.GuestReplies()})
 		}
 		if err != nil {
 			p.end() // it comes back and gets them

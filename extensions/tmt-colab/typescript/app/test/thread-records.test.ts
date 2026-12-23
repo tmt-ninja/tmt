@@ -454,7 +454,8 @@ it('Ask gets exact verified comment context and rejects stale revisions or dupli
 
 it('a guest is named as one in what an agent gets and in the export, never as the user', async () => {
   const { conversationText } = await import('../src/thread-store.js');
-  const { projectConversations, renderConversationsMarkdown } = await import('../src/conversations.js');
+  const { projectConversations, renderConversationsMarkdown } =
+    await import('../src/conversations.js');
   const own: OwnState = {};
   put(own, fixture.thread);
   put(own, fixture.comment);

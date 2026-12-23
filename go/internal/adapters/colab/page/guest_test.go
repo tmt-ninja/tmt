@@ -3,6 +3,7 @@ package page
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -98,18 +99,40 @@ func TestAnAnswerInAGuestsStreamDoesNotCount(t *testing.T) {
 
 func TestAGuestSeesThePagesCommentsAndNotChat(t *testing.T) {
 	onBlock := Thread{Writer: id(4), Id: id(6), Anchor: BlockAnchor{Block: id(51)}, Status: Object{"actor": "agent"}, Notifications: []Object{{}},
-		Comments: []Comment{{Writer: id(4), Id: id(7), Body: "Look", Attachments: []CommentAttachment{{Id: id(60), Name: "plan.pdf"}}}}}
+		Comments: []Comment{{Writer: id(4), Id: id(7), Body: "Look", Attachments: []CommentAttachment{{Id: id(60), Name: "plan.pdf"}}}, {Writer: id(4), Id: id(8), Body: "Taken back", Deleted: true}}}
 	chat := Thread{Writer: id(4), Id: id(4), Comments: []Comment{{Body: "Private"}}}
 	deleted := onBlock
 	deleted.Id, deleted.Deleted = id(9), true
 	got := Conversations{Threads: []Thread{onBlock, chat, deleted}}.GuestThreads()
 	raw, err := json.Marshal(got)
 	check(t, err)
-	if len(got) != 1 || strings.Contains(string(raw), "Private") || strings.Contains(string(raw), "plan.pdf") || strings.Contains(string(raw), "agent") {
+	if len(got) != 1 || strings.Contains(string(raw), "Private") || strings.Contains(string(raw), "Taken back") || strings.Contains(string(raw), "plan.pdf") || strings.Contains(string(raw), "agent") {
 		t.Fatalf("%s", raw)
 	}
 	if onBlock.Status == nil || len(onBlock.Comments[0].Attachments) != 1 {
 		t.Fatal("the owner's view changed")
+	}
+}
+
+func TestAGuestSeesWhatAgentsAnsweredInTheComments(t *testing.T) {
+	thread := func(n int, anchor any, deleted bool) Thread {
+		return Thread{Writer: id(4), Id: id(n), Anchor: anchor, Deleted: deleted, Comments: []Comment{{Id: id(7)}, {Id: id(10), Deleted: true}}}
+	}
+	ask := func(op, thread int, reply *Reply) Ask {
+		return Ask{Writer: id(4), OperationID: id(op), Thread: id(thread), MessageIDs: []string{id(7)}, AgentName: "helper", Agent: "agent-id", Machine: "machine-id", Message: "The prompt", IssuedAt: 5, Reply: reply}
+	}
+	unsaid := ask(24, 6, &Reply{Body: "To a deleted comment"})
+	unsaid.MessageIDs = []string{id(10)}
+	c := Conversations{
+		Threads: []Thread{thread(6, BlockAnchor{Block: id(51)}, false), thread(8, nil, false), thread(9, BlockAnchor{Block: id(51)}, true)},
+		Asks: []Ask{ask(20, 6, &Reply{RequestID: "request-id", AgentID: "agent-id", Body: "Done"}), ask(21, 6, nil),
+			ask(22, 8, &Reply{Body: "In Chat"}), ask(23, 9, &Reply{Body: "Deleted"}), unsaid},
+	}
+	raw, err := json.Marshal(c.GuestReplies())
+	check(t, err)
+	want := fmt.Sprintf(`[{"writer":%q,"id":%q,"thread":%q,"messageIds":[%q],"agentName":"helper","at":"5","body":"Done"}]`, id(4), id(20), id(6), id(7))
+	if string(raw) != want {
+		t.Fatalf("got %s, want %s", raw, want)
 	}
 }
 

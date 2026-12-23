@@ -665,7 +665,10 @@ export class Admission {
     }
     return bridge
       ? { key: bridge.signKey.slice(), ownerDevice: false }
-      : { key: c!.signingKey.slice(), ownerDevice: c!.issuerKind === 'member' && !this.#guests.has(c!.deviceId) };
+      : {
+          key: c!.signingKey.slice(),
+          ownerDevice: c!.issuerKind === 'member' && !this.#guests.has(c!.deviceId),
+        };
   }
   /** The pinned keys of an owner fold's signer and of the device whose stream it covers, once both
    * are owner-member devices and the fold is bound by what the owner signed (colab-v1, "Planned

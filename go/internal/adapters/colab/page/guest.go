@@ -119,7 +119,7 @@ func (c Conversations) guestOwn(writer, message string) (Thread, *Comment) {
 }
 
 // GuestThreads are the page's comments as a guest gets them: no Chat, no
-// questions to agents, no attachments, and not who was told.
+// attachments, nothing that a deleted one said, and not who was told.
 func (c Conversations) GuestThreads() []Thread {
 	out := []Thread{}
 	for _, t := range c.Threads {
@@ -130,10 +130,43 @@ func (c Conversations) GuestThreads() []Thread {
 		comments := []Comment{}
 		for _, m := range t.Comments {
 			m.Attachments = nil
+			if m.Deleted {
+				m.Body = ""
+			}
 			comments = append(comments, m)
 		}
 		t.Comments = comments
 		out = append(out, t)
+	}
+	return out
+}
+
+// GuestReply is what an agent answered in a thread. What it was asked and where
+// it runs stays with the owner.
+type GuestReply struct {
+	Writer     string   `json:"writer"`
+	Id         string   `json:"id"`
+	Thread     string   `json:"thread"`
+	MessageIDs []string `json:"messageIds"`
+	AgentName  string   `json:"agentName"`
+	At         string   `json:"at"`
+	Body       string   `json:"body"`
+}
+
+// GuestReplies are the agents' answers in the threads that a guest gets, to
+// comments that are still there.
+func (c Conversations) GuestReplies() []GuestReply {
+	live := map[[2]string]bool{}
+	for _, t := range c.Threads {
+		for _, m := range t.Comments {
+			live[[2]string{t.Id, m.Id}] = t.forGuests() && !m.Deleted
+		}
+	}
+	out := []GuestReply{}
+	for _, a := range c.Asks {
+		if a.Reply != nil && slices.ContainsFunc(a.MessageIDs, func(id string) bool { return live[[2]string{a.Thread, id}] }) {
+			out = append(out, GuestReply{Writer: a.Writer, Id: a.OperationID, Thread: a.Thread, MessageIDs: a.MessageIDs, AgentName: a.AgentName, At: number(a.IssuedAt), Body: a.Reply.Body})
+		}
 	}
 	return out
 }

@@ -2240,16 +2240,16 @@ The device has to be the browser of a person that Remote admitted to its network
 first one joins with it while the invite lasts. A device keeps its key and never goes back to an earlier
 revision. The grant is checked at the start, with each message, and in the transaction that stores a change.
 
-| Message        | From  | Holds                                                                                                                                          |
-| -------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `page-join`    | Guest | `writer` and `fresh`, as [a tab](#a-tab-on-its-page) sends them                                                                                |
-| `page-joined`  | Serve | The whole page as it is now, always: changes that were missed could hold what was deleted since                                                |
-| `page-change`  | Guest | One `change`                                                                                                                                   |
-| `page-changed` | Serve | One stored change                                                                                                                              |
-| `page-refused` | Serve | As for a tab                                                                                                                                   |
-| `threads`      | Serve | `{writer, threads}`: all comments on the page's blocks, in the form of `conversations.json`, each time they change. `writer` signs the guest's |
-| `comment`      | Guest | `operation` and `comment`                                                                                                                      |
-| `commented`    | Serve | The `operation`, and `code` if it was refused                                                                                                  |
+| Message        | From  | Holds                                                                                                                                                                                     |
+| -------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `page-join`    | Guest | `writer` and `fresh`, as [a tab](#a-tab-on-its-page) sends them                                                                                                                           |
+| `page-joined`  | Serve | The whole page as it is now, always: changes that were missed could hold what was deleted since                                                                                           |
+| `page-change`  | Guest | One `change`                                                                                                                                                                              |
+| `page-changed` | Serve | One stored change                                                                                                                                                                         |
+| `page-refused` | Serve | As for a tab                                                                                                                                                                              |
+| `threads`      | Serve | `{writer, threads, replies}`: all comments on the page's blocks, in the form of `conversations.json`, and what agents answered in them, each time they change. `writer` signs the guest's |
+| `comment`      | Guest | `operation` and `comment`                                                                                                                                                                 |
+| `commented`    | Serve | The `operation`, and `code` if it was refused                                                                                                                                             |
 
 What the serve sends is JSON cut into frames with `type`, `index`, `count` and `bytes`, at most 32 KiB each. Any other
 message, or a field that is not listed, ends the connection.
@@ -2266,7 +2266,7 @@ message, or a field that is not listed, ends the connection.
   certifies it, and marks it: its `chains` entry has `guest:true`, and no part of Colab takes it for an owner device. So
   nothing in it answers a question or a review, resolves a thread or locks a block. The page, the export, `tmt colab threads
 --json` and what an agent is sent name the person as a guest. Their comments start no message to an agent.
-- **Not sent:** Chat and its files, files of comments, who was told of a resolved thread, [what left the page](#the-trash), and
+- **Not sent:** Chat and its files, what an agent was asked, what a deleted comment said, files of comments, who was told of a resolved thread, [what left the page](#the-trash), and
   the [frames of agents' locks](#frames-on-a-page-of-blocks-8722). So a guest does not see that an agent works on a block. As for
   any person, no lock holds back their edit.
 
