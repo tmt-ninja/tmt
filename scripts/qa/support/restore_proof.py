@@ -12,7 +12,7 @@ starts on the restarted tmux server first, where it gets the pane ID of an old o
 types `tmt workspace restore` once in a new pane as a person would, and compares every member by identity id and provider session with what its own agent recorded before.
 The truth comes from the fake agents and the store, never from a snapshot or a count.
 
-A member is LOST when its identity is gone or not running, runs another session, runs on
+A member is LOST when its session was never recorded although its agent runs, or when its identity is gone or not running, runs another session, runs on
 another host, or runs twice. --builtin also types `tmt workspace restore --host pty`; it only
 helps to tell the causes apart and is not the proof.
 Two more cases cover a pane that is taken over (second cause in #8844): `stores` runs a second
@@ -26,9 +26,8 @@ Exit status: 0 no member lost in any run, 1 members lost, 2 the script itself fa
 import argparse, concurrent.futures, json, os, shlex, shutil, signal, sqlite3, subprocess, sys, tempfile, threading, time, traceback
 
 import world  # The fake agent, beside this file.
-
 TMUX = shutil.which('tmux') or '/opt/homebrew/bin/tmux'
-KINDS = ('kill', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse')
+KINDS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse')
 EXTRA = ('stores', 'nested', 'nestedrun', 'nestedname')  # Ways a member's pane is taken over; see takeover().
 # name, host, provider, first binary, how it was started, talks after its start
 TEAM = [
@@ -92,7 +91,7 @@ class World:
         self.env = {'HOME': self.home, 'TMT_HOME': self.home + '/tmt', 'PATH': self.bin + ':/usr/bin:/bin:/usr/sbin:/sbin',
                     'SHELL': '/bin/sh', 'TERM': 'xterm-256color', 'LANG': 'en_US.UTF-8', 'TMPDIR': self.root, 'TMT_HINTS': 'off',
                     'TMUX_TMPDIR': self.root, 'TMT_GO_TEST_TMUX_GUARD': self.guard}
-        self.pane, self.count = {}, 0
+        self.pane, self.count, self.unrecorded = {}, 0, []
 
     def install(self, binary):
         """Replace the installed tmt in place, as an upgrade does."""
@@ -192,6 +191,11 @@ class World:
             return self.tmux('split-window', '-d', '-t', f'={session}:', '-P', '-F', '#{pane_id}', '/bin/sh')
         return self.tmux('new-window', '-d', '-t', f'={session}:', '-P', '-F', '#{pane_id}', '/bin/sh')
 
+    def answers(self, member, provider):
+        """The member's agent is the live process that TMT itself recorded for it."""
+        rows = self.query('SELECT runtime_pid FROM bindings WHERE identity_id = ?', member['id'])
+        return bool(rows) and any(a['pid'] == rows[0][0] and a['provider'] == provider for a in self.agents())
+
     def start(self, name, host, provider, how, pane=None):
         first = 'Before' + name if how in ('rename', 'board') else name
         command = f'tmt run --save {first} {provider}'
@@ -205,6 +209,11 @@ class World:
         try:
             until(f'{name} up', lambda: self.up(first, provider))
         except Broken as error:
+            m = self.member(first)
+            if m and m['host'] and not m['session'] and self.answers(m, provider):
+                self.unrecorded.append({'member': name, 'host': host, 'provider': provider, 'named': False,
+                                        'why': 'runs, but its session was never recorded: its first hook failed'})
+                return
             raise Broken(f'{error}\nstore {self.member(first)}\nagents {self.agents()[-2:]}\n{self.screen(self.pane[name]) if host == "tmux" else self.run("tmt", "check", first, "30")[1]}')
         if how == 'rename':
             code, out = self.run('tmt', 'mv', first, name)
@@ -250,6 +259,8 @@ class World:
         time.sleep(self.settle)
         expected = {}
         for name, host, provider, *_ in TEAM:
+            if name in [u['member'] for u in self.unrecorded]:
+                continue  # Already lost: it can never be resumed.
             m = self.up(name, provider)
             if not m or m['host'] != host:
                 raise Broken(f'{name} is not running before the test: {m}')
@@ -440,7 +451,7 @@ def one(kind, number, args):
             result.update(members=2, unsaved=[], lost=lost, said=said[-6000:])
             return result
         expected = world.build('upgrade' in kind)
-        result['members'] = len(expected)
+        result['members'] = len(expected) + len(world.unrecorded)
         if kind in ('upgrade', 'upgradesoon'):
             world.install(args.new)
             world.run('tmt', 'ls')  # `tmt upgrade` opens the store itself; so does the first hook.
@@ -450,7 +461,10 @@ def one(kind, number, args):
             time.sleep(world.settle)
         if kind != 'coldupgrade':
             result['unsaved'] = world.saved(expected)
-        world.kill_tmux() if kind in ('kill', 'reuse') else world.kill_all()
+        if kind == 'ending':  # The agents need a moment to end, and the restore does not wait for them.
+            with open(world.home + '/slowend', 'w') as f:
+                f.write('6s')
+        world.kill_tmux() if kind in ('kill', 'ending', 'reuse') else world.kill_all()
         if kind == 'coldupgrade':
             world.install(args.new)
             result['unsaved'] = None  # Reading it here would already touch the store.
@@ -469,6 +483,11 @@ def one(kind, number, args):
         if args.builtin:
             said += world.restore('--host pty')
         lost = world.judge(expected, said)
+        if kind == 'ending':  # On a slow host the old agents may be gone before the restore meets them.
+            panes = world.tmux('list-panes', '-a', '-F', '#{pane_id}').split()
+            result['waited'] = sum('still ending. Waiting for it' in ' '.join(world.screen(p).split()) for p in panes)
+            if not result['waited'] and not lost:
+                raise Broken('not tested: no old agent was still ending when the restore reached it')
         if kind == 'twice':
             result['first'] = lost
             said2 = world.restore()             # Asked again at once.
@@ -483,6 +502,7 @@ def one(kind, number, args):
                 for l in losses:
                     seen.setdefault(l['member'], dict(l, step=step))
             lost, said = list(seen.values()), said + said2 + said3
+        lost = lost + world.unrecorded
         result.update(lost=lost, said=said[-6000:])
     except Exception as error:  # noqa: BLE001 - every fault of the proof is reported.
         result.update(broken=str(error) if isinstance(error, Broken) else traceback.format_exc())
@@ -526,14 +546,16 @@ def main():
                       + '; '.join(f'{l["member"]} ({l["host"]} {l["why"]}{"" if l["named"] else ", SILENT"})' for l in r['lost'])
                       + (f' | not in a snapshot: {", ".join(r["unsaved"])}' if r['unsaved'] else ''), flush=True)
     broken = [r for r in results if 'broken' in r]
-    print(f'\n{"situation":12}{"runs":>5}{"clean":>7}{"members lost":>14}{"silently":>10}{"broken":>8}')
+    print(f'\n{"situation":12}{"finished":>10}{"clean":>7}{"members lost":>14}{"silently":>10}{"broken":>8}')
     for k in kinds:
         rows = [r for r in results if r['kind'] == k]
         good = [r for r in rows if 'broken' not in r]
         losses = [l for r in good for l in r['lost']]
-        print(f'{k:12}{len(rows):>5}{sum(not r["lost"] for r in good):>7}{len(losses):>14}{sum(not l["named"] for l in losses):>10}{len(rows) - len(good):>8}')
+        print(f'{k:12}{f"{len(good)}/{args.runs}":>10}{sum(not r["lost"] for r in good):>7}{len(losses):>14}{sum(not l["named"] for l in losses):>10}{len(rows) - len(good):>8}')
+    finished, asked = len(results) - len(broken), len(jobs)
+    print(f'{finished} of {asked} runs finished' + ('' if finished == asked else ': THE PROOF IS NOT COMPLETE'))
     print('details:', out)
-    sys.exit(2 if broken else 1 if any(r['lost'] for r in results) else 0)
+    sys.exit(2 if finished != asked else 1 if any(r['lost'] for r in results) else 0)
 
 
 if __name__ == '__main__':

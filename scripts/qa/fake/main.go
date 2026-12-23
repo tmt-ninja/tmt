@@ -12,6 +12,7 @@
 // Lines it understands: /exit, /crash, "/busy SECONDS" and
 // "sh:COMMAND". Ctrl-Z suspends it and Ctrl-C ends it. $HOME/suspend holds
 // "itself" or "group" to stop the process or its group; without it, see suspend.
+// The file $HOME/slowend says how long it needs to end, for example 2s.
 // The file $HOME/flood makes it print numbered lines without a pause.
 package main
 
@@ -133,6 +134,10 @@ func main() {
 	saved := stty("-g")
 	stty("raw", "-echo")
 	leave := func(code int) {
+		if text, err := os.ReadFile(filepath.Join(a.home, "slowend")); err == nil { // Before its report: TMT cannot know yet that it ends.
+			wait, _ := time.ParseDuration(strings.TrimSpace(string(text)))
+			time.Sleep(wait)
+		}
 		if a.provider {
 			a.hook("SessionEnd", map[string]any{"reason": "prompt_input_exit"})
 		}

@@ -5,7 +5,8 @@
   "severity": "high",
   "origin": [
     8844,
-    8732
+    8732,
+    8875
   ],
   "start": [
     "21 members in one team: tmux and built-in host, Claude and Codex.",
@@ -31,7 +32,7 @@
       "6b4e544c32"
     ],
     "passes_on": [],
-    "by": "core-rex, 3 runs of each situation on #8844; the pass side waits for the fixes of #8844"
+    "by": "core-rex, 3 runs of each situation on #8844; no build passes yet: #8879 brings back every tmux member in `ending`, and built-in members are lost without #8866"
   },
   "needs": {
     "platform": [
@@ -53,6 +54,11 @@
       "name": "kill",
       "runs": 20,
       "what": "the tmux server is killed"
+    },
+    {
+      "name": "ending",
+      "runs": 20,
+      "what": "the same, and the old agents need 6 s to end while restore already runs"
     },
     {
       "name": "reboot",
