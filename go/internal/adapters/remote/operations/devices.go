@@ -13,13 +13,19 @@ import (
 // An offline terminal supplies the leased store instead of running sessions.
 type Devices struct {
 	sessions *session.Sessions
-	offline  *remotestore.Store
-	wake     chan struct{}
+	// network owns the sessions of the network entry, when one is open.
+	network *session.Sessions
+	offline *remotestore.Store
+	wake    chan struct{}
 }
 
 func NewDevices(sessions *session.Sessions, offline *remotestore.Store) *Devices {
 	return &Devices{sessions: sessions, offline: offline, wake: make(chan struct{}, 1)}
 }
+
+// WithNetwork adds the sessions of the network entry, so that a revocation
+// ends them and the device list counts them.
+func (d *Devices) WithNetwork(sessions *session.Sessions) { d.network = sessions }
 
 func (d *Devices) activity(v *remotestore.ManagementView) error {
 	if d.sessions == nil || len(v.Grants) == 0 {
@@ -29,7 +35,15 @@ func (d *Devices) activity(v *remotestore.ManagementView) error {
 	if err != nil {
 		return err
 	}
-	for i, activity := range d.sessions.ManagementActivity(v.Grants, now) {
+	activities := d.sessions.ManagementActivity(v.Grants, now)
+	if d.network != nil {
+		for i, activity := range d.network.ManagementActivity(v.Grants, now) {
+			if remoteprotocol.NetworkOrigin(v.Grants[i].Origin) {
+				activities[i] = activity
+			}
+		}
+	}
+	for i, activity := range activities {
 		v.Rows[i]["liveSessionCount"] = activity.Sessions
 		v.Rows[i]["lastActivityAtMs"] = activity.Latest
 	}
@@ -40,6 +54,9 @@ func (d *Devices) committed(ctx context.Context, c remotestore.Change) {
 	if d.sessions != nil {
 		for _, id := range c.Clients {
 			d.sessions.EndDevice(ctx, id)
+			if d.network != nil {
+				d.network.EndDevice(ctx, id)
+			}
 		}
 	}
 	if c.Changed {

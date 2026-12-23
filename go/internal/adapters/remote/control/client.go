@@ -173,12 +173,12 @@ func (c Client) Status(ctx context.Context, p Projection) (map[string]jsontext.V
 		return nil, err
 	}
 	size := len(d)
-	if remoteprotocol.NetworkOrigin(d.text("origin")) {
+	if body, listed := d["origins"]; listed {
 		var origins []string
-		if json.Unmarshal(d["origins"], &origins) != nil || len(origins) != 1 || origins[0] != d.text("origin") || !remoteprotocol.ValidRemoteID(d.text("windowId")) {
-			return nil, invalid()
+		if json.Unmarshal(body, &origins) != nil || len(origins) != 2 || origins[0] != d.text("origin") || !remoteprotocol.NetworkOrigin(origins[1]) {
+			return nil, socketError("invalid live status descriptor")
 		}
-		size -= 2
+		size--
 	}
 	ok := size == 3
 	if p == Machine {

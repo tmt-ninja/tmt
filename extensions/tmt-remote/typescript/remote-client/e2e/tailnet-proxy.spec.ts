@@ -72,7 +72,8 @@ async function startDoor(): Promise<void> {
     ],
     { env },
   );
-  expect(await ready(door)).toMatchObject({ binding: 'network-https' });
+  const { networkAddress } = await ready(door);
+  expect(networkAddress).toMatch(new RegExp(`^${ORIGIN}/r/`));
 }
 
 async function owner(...args: string[]): Promise<Record<string, unknown>> {

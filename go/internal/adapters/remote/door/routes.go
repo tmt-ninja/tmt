@@ -254,19 +254,6 @@ func (r *Routes) networkRequest(ctx context.Context, origin *string, msg remotep
 		id, role, kind, e := r.invites.Store.Principal(ctx, p.Grant)
 		err = e
 		answer = map[string]any{"memberId": id, "memberRole": role, "kind": kind, "origins": []string{r.invites.Origin}}
-	case "network.revoke":
-		var in struct {
-			Client   string `json:"clientId"`
-			Revision uint64 `json:"grantRevision"`
-		}
-		if json.Unmarshal(msg.Input, &in, json.RejectUnknownMembers(true)) != nil {
-			return nil, "", session.ErrClosed
-		}
-		_, err = p.WithStore(ctx, func(s *remotestore.Store) error { return s.NetworkRevoke(ctx, p.Grant, in.Client, in.Revision) })
-		if err == nil {
-			r.sessions.EndDevice(ctx, in.Client)
-		}
-		answer = map[string]any{"revoked": true}
 	default:
 		return nil, "", session.ErrClosed
 	}

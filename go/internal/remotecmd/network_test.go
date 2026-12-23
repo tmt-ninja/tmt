@@ -152,20 +152,8 @@ func TestNetworkLoginAndRecovery(t *testing.T) {
 	}
 }
 
-func TestNetworkRejectsMountedColabAndSecretInArguments(t *testing.T) {
+func TestLoginRefusesASecretInArguments(t *testing.T) {
 	root := t.TempDir()
-	if err := checkNetworkMount(root); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(root, "colab"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "colab", "door.sock"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkNetworkMount(root); err == nil || !strings.Contains(err.Error(), "Colab") {
-		t.Fatal(err)
-	}
 	secret := "AAAAAAAAAAAAAAAAAAAAAAAAAA"
 	out, err := os.CreateTemp(root, "result")
 	if err != nil {

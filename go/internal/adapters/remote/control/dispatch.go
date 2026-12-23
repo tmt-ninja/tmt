@@ -24,10 +24,6 @@ func (s *Server) handle(c *net.UnixConn) {
 		return
 	}
 	ctx := context.Background()
-	if s.cfg.Invites != nil && (d.text("op") == "pair" || d.text("op") == "auto-pair") {
-		respond(c, nil, invalid())
-		return
-	}
 	switch d.text("op") {
 	case "pair":
 		s.manual(ctx, c, r)
@@ -75,6 +71,7 @@ func (s *Server) dispatch(ctx context.Context, d document) (any, error) {
 		cfg.Pairing.CancelAutomatic(d.text("offerId"))
 		return row{"cancelled": true}, nil
 	case "restart-snapshot":
+		// An automatic restart does not carry the network options.
 		if cfg.Invites != nil {
 			return nil, invalid()
 		}
@@ -97,8 +94,7 @@ func (s *Server) dispatch(ctx context.Context, d document) (any, error) {
 	case "status":
 		v := row{"running": true, "origin": cfg.Origin, "path": cfg.Prefix}
 		if cfg.Invites != nil {
-			v["origins"] = []string{cfg.Origin}
-			v["windowId"] = cfg.Pairing.WindowID()
+			v["origins"] = []string{cfg.Origin, cfg.Invites.Origin}
 		}
 		switch {
 		case d.only("op"):

@@ -97,8 +97,8 @@ func parseServe(args []string) (serveOptions, error) {
 			return o, unexpectedOption("serve", k)
 		}
 	}
-	if *b != (door.NetworkBinding{}) && (o.port != nil || b.Listen == "") {
-		return o, inputError("Network options require --listen and cannot be combined with --port.")
+	if *b != (door.NetworkBinding{}) && b.Listen == "" {
+		return o, inputError("Network options require --listen.")
 	}
 	if o.worker && !o.foreground {
 		return o, requiredOption("serve", "--foreground", "--foreground")
@@ -122,15 +122,18 @@ type descriptor struct {
 	Calls   int    `json:"startupCoreCalls"`
 	State   string `json:"state"`
 	Window  string `json:"windowId"`
+	// NetworkAddress is the second entry's address, when one is open.
+	NetworkAddress string `json:"networkAddress,omitzero"`
 }
 
 func validateReady(raw legacy.RawMessage) (legacy.RawMessage, *extserve.StartupError) {
 	var d descriptor
-	if json.Unmarshal(raw, &d, json.RejectUnknownMembers(true)) != nil || d.Profile != "local-v1" || d.State != "ready" || d.Binding != "loopback-http" && d.Binding != "network-https" || d.Calls != 2 || !remoteprotocol.CoreID(d.Machine) || !remoteprotocol.CoreID(d.Window) {
+	if json.Unmarshal(raw, &d, json.RejectUnknownMembers(true)) != nil || d.Profile != "local-v1" || d.State != "ready" || d.Binding != "loopback-http" || d.Calls != 2 || !remoteprotocol.CoreID(d.Machine) || !remoteprotocol.CoreID(d.Window) {
 		return nil, &handshake.Unconfirmed
 	}
 	origin, path, ok := strings.Cut(d.Address, "/r/")
-	if !ok || (d.Binding == "network-https") != remoteprotocol.NetworkOrigin(origin) || !remoteprotocol.ValidDoorOrigin(origin) || !remotestore.ValidRoutePrefix("/r/"+path) {
+	if !ok || remoteprotocol.NetworkOrigin(origin) || !remoteprotocol.ValidDoorOrigin(origin) || !remotestore.ValidRoutePrefix("/r/"+path) ||
+		d.NetworkAddress != "" && !validNetworkAddress(d.NetworkAddress) {
 		return nil, &handshake.Unconfirmed
 	}
 	return raw, nil
@@ -210,16 +213,17 @@ func publish(out *os.File, d descriptor, asJSON, detached bool) error {
 	if asJSON {
 		return writeJSON(out, d)
 	}
-	if d.Binding == "network-https" {
-		_, err := fmt.Fprintln(out, "Network door ready at", d.Address)
-		return err
-	}
 	if err := clistyle.WriteWarning(out, clistyle.OutputTerminal(out, false, nil), "Door ready; pair a device with tmt remote pair", ""); err != nil {
 		return err
 	}
 	origin, _, _ := strings.Cut(d.Address, "/r/")
 	if _, err := fmt.Fprintln(out, origin+"/"); err != nil {
 		return err
+	}
+	if d.NetworkAddress != "" {
+		if _, err := fmt.Fprintln(out, "Network entry ready at", d.NetworkAddress); err != nil {
+			return err
+		}
 	}
 	if detached {
 		_, err := fmt.Fprintln(out, "Manage this door: tmt remote status; tmt remote stop")

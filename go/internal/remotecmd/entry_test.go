@@ -1,0 +1,170 @@
+package remotecmd
+
+import (
+	"context"
+	"encoding/json/v2"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+)
+
+const entryOrigin = "https://desk.example"
+
+// entryTransport is the TLS terminator in front of one listener: it sends a
+// request for the public origin to that listener in clear text.
+type entryTransport struct{ listener, host, origin string }
+
+func (e entryTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	inner := r.Clone(r.Context())
+	inner.URL.Scheme, inner.URL.Host, inner.Host = "http", e.listener, e.host
+	if e.origin != "" {
+		inner.Header.Set("Origin", e.origin)
+	}
+	return http.DefaultTransport.RoundTrip(inner)
+}
+
+// One process has two entries. Neither accepts what belongs to the other, and
+// the network entry reaches nothing but pairing and its own session.
+func TestExecutableServesTwoSeparateEntries(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	root, err := os.MkdirTemp("/tmp", "two-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	if err := os.WriteFile(filepath.Join(root, "core"), []byte(coreFixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	w := accessWorld{t: t, ctx: ctx, exe: buildRemote(t, ctx), root: root}
+	defer func() {
+		c := exec.CommandContext(context.WithoutCancel(ctx), w.exe, "stop", "--json")
+		w.configure(c)
+		if err := clitest.Run(c); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	}()
+	// A mounted Colab does not keep the network entry from starting, because
+	// that entry has no route to it.
+	state := filepath.Join(root, "state")
+	if err := os.MkdirAll(filepath.Join(state, "colab"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	colab, err := net.Listen("unix", filepath.Join(state, "colab", "door.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer colab.Close()
+
+	free, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := free.Addr().String()
+	if err := free.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ready := checkDocument(t, w.run(true, "serve", "--background", "--json", "--listen", backend, "--public-origin", entryOrigin, "--tls", "proxy", "--proxy-peers", "127.0.0.1/32"))
+	local, prefix, _ := strings.Cut(ready.text("address"), "/r/")
+	prefix = "/r/" + prefix
+	if ready.text("binding") != "loopback-http" || ready.text("networkAddress") != entryOrigin+prefix {
+		t.Fatalf("ready = %v", ready)
+	}
+	loopback := strings.TrimPrefix(local, "http://")
+	status := checkDocument(t, w.run(true, "status", "--json"))
+	if got := string(status["origins"]); status.text("origin") != local || got != `["`+local+`","`+entryOrigin+`"]` {
+		t.Fatalf("status = %v", status)
+	}
+
+	get := func(listener, host, path string) int {
+		t.Helper()
+		r, err := http.NewRequestWithContext(ctx, "GET", "http://"+listener+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Host = host
+		res, err := http.DefaultTransport.RoundTrip(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	public := strings.TrimPrefix(entryOrigin, "https://")
+	if a, b := get(loopback, loopback, "/remote/pair"), get(backend, public, prefix+"/join"); a != 200 || b != 200 {
+		t.Fatalf("entries answer %d and %d", a, b)
+	}
+	if a, b := get(loopback, public, "/remote/pair"), get(backend, loopback, prefix+"/join"); a != 400 || b != 400 {
+		t.Fatalf("the other entry's host = %d and %d", a, b)
+	}
+	if got := get(loopback, loopback, prefix+"/join"); got != 404 {
+		t.Fatalf("network enrolment on loopback = %d", got)
+	}
+	for _, path := range []string{"/", "/remote/", "/remote/pair", "/remote/settings", "/colab/", "/p/abcd", "/read/abcd", "/sdk/mount",
+		prefix + "/x/colab/", prefix + "/x/colab/page", prefix + "/x/-/diagnostics", prefix + "/x/-/members"} {
+		if got := get(backend, public, path); got != 404 {
+			t.Errorf("network entry %s = %d", path, got)
+		}
+	}
+
+	invite := checkDocument(t, w.run(true, "members", "invite", "Pat", "--role", "owner", "--json"))
+	helper := checkDocument(t, w.run(true, "agents", "create", "Helper", "--owner", invite.text("memberId"), "--json"))
+	_, secret, _ := strings.Cut(helper.text("url"), "#")
+	log, err := os.CreateTemp(root, "login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	var file deviceFile
+	save := func(raw []byte) error { return json.Unmarshal(raw, &file) }
+	front := entryTransport{listener: backend, host: public}
+	if err := login(ctx, nil, save, entryOrigin+prefix, secret, log, log, front); err != nil || file.Current == nil {
+		t.Fatal("pair on the network entry:", err)
+	}
+	device := file.Current
+	for _, origin := range []string{"", local} {
+		device.transport = entryTransport{listener: loopback, host: loopback, origin: origin}
+		if _, err := device.open(ctx); err == nil {
+			t.Fatalf("a network device opened a loopback session (origin %q)", origin)
+		}
+	}
+	device.transport = front
+	session, err := device.open(ctx)
+	if err != nil {
+		t.Fatal("open:", err)
+	}
+	for _, operation := range []string{"requests.dispatch", "agents.list", "remote.management.read", "network.revoke"} {
+		if reply, err := device.signed(ctx, session, operation, map[string]any{}); err == nil && !strings.Contains(string(reply.Payload), "REMOTE_SCOPE_DENIED") {
+			t.Errorf("%s = %s", operation, reply.Payload)
+		}
+	}
+	w.run(true, "members", "remove-machine", device.Client, "--json")
+	if _, err := device.open(ctx); err == nil {
+		t.Fatal("a revoked device opened a session")
+	}
+
+	w.run(true, "stop", "--json")
+	for _, host := range []string{loopback, backend} {
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			conn, err := net.DialTimeout("tcp4", host, time.Second)
+			if err != nil {
+				break
+			}
+			conn.Close()
+			if time.Now().After(deadline) {
+				t.Fatalf("%s still listens after the stop", host)
+			}
+		}
+	}
+	if err := remotestore.ConfirmStop(ctx, state); err != nil {
+		t.Fatal(err)
+	}
+}
