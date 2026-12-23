@@ -3,6 +3,7 @@
 package tmux
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,15 +17,48 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
+// outsideClock runs children on a goroutine that a synctest bubble does not own.
+// A bubble's clock moves only when all its goroutines wait on each other, so it
+// stands still while a caller inside waits here. The runner's own polling would
+// move it. Each command keeps its real timeout.
+type outsideClock struct {
+	specs   chan ports.ProcessSpec
+	results chan outsideResult
+}
+
+type outsideResult struct {
+	output ports.Bounded
+	err    error
+}
+
+func runOutsideClock(t *testing.T, runner ports.Process) outsideClock {
+	p := outsideClock{specs: make(chan ports.ProcessSpec), results: make(chan outsideResult)}
+	ctx := t.Context()
+	go func() {
+		for spec := range p.specs {
+			output, err := runner.Run(ctx, spec)
+			p.results <- outsideResult{output, err}
+		}
+	}()
+	t.Cleanup(func() { close(p.specs) })
+	return p
+}
+
+func (p outsideClock) Run(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+	p.specs <- spec
+	result := <-p.results
+	return result.output, result.err
+}
+
 // pane-badge.e2e.test.ts 'keeps the committed binding successful when border
 // publication is denied' and 'preserves successful binding and unbinding
 // when badge writes are denied': native writes the badge and the border with
 // plain set-option arguments (binding.rs refresh, border.rs
 // set_border_option), so a tmux that refuses one option refuses exactly that
 // write. A refused badge publishes no border; a refused border publishes no
-// owner; neither fails the caller. The badge calls run on synctest's clock,
-// which stands still while tmux runs: on a slow runner the real one-second
-// limit ends first, skips the write without an error and hides the refusal.
+// owner; neither fails the caller. The badge calls run on a clock that
+// stands still: on a slow runner the real one-second limit ends first, skips
+// the write without an error and hides the refusal.
 func TestBindingBadgeWritesAreSeparateRefusableSetOptions(t *testing.T) {
 	real, err := exec.LookPath("tmux")
 	if err != nil {
@@ -69,7 +103,7 @@ func TestBindingBadgeWritesAreSeparateRefusableSetOptions(t *testing.T) {
 				}
 				return strings.Count(string(body), "denied\n")
 			}
-			client.Path = wrapper
+			client.Path, client.Process = wrapper, runOutsideClock(t, client.Process)
 			synctest.Test(t, func(t *testing.T) {
 				if _, err := client.RefreshBindingBadge(t.Context(), binding, identity, true, false); err != nil {
 					t.Fatalf("a refused cosmetic write failed the caller: %v", err)
