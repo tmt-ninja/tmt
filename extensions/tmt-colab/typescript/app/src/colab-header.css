@@ -354,6 +354,22 @@ button.colab-work-number:focus-visible {
     min-width: 0;
     overflow: hidden;
   }
+  /* The first line is never empty, so the first chip leaves it too when it is too wide. */
+  .colab-topbar-chips::before {
+    height: 100%;
+    content: '';
+  }
+  /* Beside a chip the shared mark stands without its word, which is still read. */
+  .tmt-ui-topbar:has(.colab-topbar-chips > *)
+    .page-attention[data-attention='shared']
+    .page-attention-word {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 @media (max-width: 900px) {
   .tmt-ui-topbar-lead:has(> .colab-document-tabs) {

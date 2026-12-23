@@ -4035,7 +4035,7 @@ function OpenPage({
                 </span>
               ) : (
                 snapshot.sharing !== 'private' && (
-                  <span className="page-attention" data-attention="shared">
+                  <span className="page-attention" data-attention="shared" title={text.shared}>
                     <span aria-hidden="true">◉</span>
                     <span className="page-attention-word">{text.shared}</span>
                   </span>
