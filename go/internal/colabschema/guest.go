@@ -40,7 +40,7 @@ func GuestMay(before PageState, trash map[string]any, r PageResult, theirs func(
 	}
 	for id, now := range r.Off {
 		if old := before.Blocks[id]; old != nil {
-			if guestMoves[stringOf(obj(old)["type"])] {
+			if guestKeeps(obj(old)) {
 				return refuseGuest(id, "a guest does not delete this block")
 			}
 			if err := guestBlock(id, obj(old), obj(now), files); err != nil {
@@ -49,7 +49,7 @@ func GuestMay(before PageState, trash map[string]any, r PageResult, theirs func(
 		}
 	}
 	for id, old := range before.Blocks {
-		if r.Page.Blocks[id] == nil && r.Off[id] == nil && guestMoves[stringOf(obj(old)["type"])] {
+		if r.Page.Blocks[id] == nil && r.Off[id] == nil && guestKeeps(obj(old)) {
 			return refuseGuest(id, "a guest does not delete this block")
 		}
 	}
@@ -66,6 +66,13 @@ func guestBlock(id string, old, now fieldsMap, files map[string]bool) error {
 		}
 		return nil
 	}
+	was, is := guestGiven(old), guestGiven(now)
+	if was.topic && was.code == "" {
+		was.code = is.code // the serve gives an old topic its code with any change
+	}
+	if was != is {
+		return refuseGuest(id, "a guest does not set a topic or give a to-do to someone")
+	}
 	had := references(fieldsMap{id: old}, true)
 	for token := range references(fieldsMap{id: now}, true) {
 		if !files[token] && !had[token] {
@@ -73,6 +80,23 @@ func guestBlock(id string, old, now fieldsMap, files map[string]bool) error {
 		}
 	}
 	return nil
+}
+
+// given is what makes a heading a ticket and a to-do someone's work. That is the
+// owner's to say, while the text and the tick are the page's.
+type given struct {
+	topic          bool
+	code, assignee string
+}
+
+func guestGiven(block fieldsMap) given {
+	props := obj(block["props"])
+	return given{props["topic"] == true, stringOf(props["code"]), stringOf(props["assignee"])}
+}
+
+// guestKeeps are the blocks that a guest does not delete.
+func guestKeeps(block fieldsMap) bool {
+	return guestMoves[stringOf(block["type"])] || guestGiven(block) != given{}
 }
 
 func unplaced(block fieldsMap) fieldsMap {
