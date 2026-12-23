@@ -26,8 +26,9 @@ func (o Observer) MainInPane(ctx context.Context, caller, pane int, provider str
 	if table, native := o.nativeCallerTable(ctx); native {
 		// Native evidence.rs observe_main_in_pane (#7368): the walk up from the
 		// caller reads the verified native named chain, never a ps table; an
-		// unverifiable chain is no answer.
-		if _, err := table.chain(caller, false); err != nil {
+		// unverifiable chain is no answer. The answer lies between the caller and
+		// the pane, so nothing above the pane is read.
+		if _, err := table.chain(caller, false, pane); err != nil {
 			if o.ReportCallerProbeFailure {
 				return Incarnation{}, err
 			}

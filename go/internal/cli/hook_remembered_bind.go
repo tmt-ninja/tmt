@@ -127,9 +127,9 @@ func (b bindingCLI) bindRememberedPane(ctx context.Context, root home.Root, clai
 	return &fresh
 }
 
-// startingHookOffTmux reports a starting callback whose caller names a
-// built-in member (TMT_PTY_*) or an approved external host's pane.
-func (app application) startingHookOffTmux(ctx context.Context, root home.Root) bool {
+// hookOffTmux reports a callback, of a start or a later turn, whose caller
+// names a built-in member (TMT_PTY_*) or an approved external host's pane.
+func (app application) hookOffTmux(ctx context.Context, root home.Root) bool {
 	if app.caller.lookup == nil {
 		return false
 	}

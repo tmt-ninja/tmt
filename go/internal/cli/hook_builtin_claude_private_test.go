@@ -44,15 +44,22 @@ func TestClaudeBuiltinHooksMatchNative(t *testing.T) {
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
 	results := map[string]string{}
 	for _, rt := range runtimes {
-		results[rt.name] = builtinClaudeHooksOutcome(t, ctx, rt.name, rt.executable, rt.rootKey, bin)
+		results[rt.name] = builtinClaudeHooksOutcome(t, ctx, rt.name, rt.executable, rt.rootKey, bin, true)
 		t.Logf("%s: %s", rt.name, results[rt.name])
 	}
 	if !strings.Contains(results["go"], "session=<id>") {
 		t.Fatalf("Go admitted no provider session inside the built-in member: %s", results["go"])
 	}
+	// A member whose first hook never arrived is named by tmt ls, and its next
+	// turn records the session (#8844).
+	late := builtinClaudeHooksOutcome(t, ctx, "go", launcher, flavor.EnvHome, bin, false)
+	if !strings.Contains(late, "session=none") || !strings.Contains(late, "later=<id>") ||
+		!strings.Contains(late, "The session is not recorded yet.") {
+		t.Fatalf("a member without its first hook: %s", late)
+	}
 }
 
-func builtinClaudeHooksOutcome(t *testing.T, ctx context.Context, runtimeName, executable, rootKey, bin string) string {
+func builtinClaudeHooksOutcome(t *testing.T, ctx context.Context, runtimeName, executable, rootKey, bin string, started bool) string {
 	t.Helper()
 	world, err := os.MkdirTemp("/tmp", "g2-hc-")
 	if err != nil {
@@ -190,12 +197,23 @@ func builtinClaudeHooksOutcome(t *testing.T, ctx context.Context, runtimeName, e
 		return nil
 	}
 	wait("ready")
-	send(ctx, "startup")
-	startup := wait("startup")
-	var session sql.NullString
+	var startup []byte
+	if started {
+		send(ctx, "startup")
+		startup = wait("startup")
+	} else {
+		listing := exec.CommandContext(ctx, executable, "ls", "Member")
+		listing.Dir, listing.Env = world, env
+		startup, err = clitest.CombinedOutput(listing)
+		if err != nil {
+			t.Fatalf("tmt ls: %v %s", err, startup)
+		}
+	}
+	var session, later sql.NullString
 	query(ctx, `SELECT observed_provider_session_id FROM bindings`, &session)
 	send(ctx, "digest")
 	digest := wait("digest")
+	query(ctx, `SELECT observed_provider_session_id FROM bindings`, &later)
 	send(ctx, "exit")
 	endedCtx, stop := context.WithTimeout(ctx, 15*time.Second)
 	isEnded := ended(endedCtx)
@@ -209,6 +227,6 @@ func builtinClaudeHooksOutcome(t *testing.T, ctx context.Context, runtimeName, e
 	if session.Valid {
 		sessionText = builtinHookMask.ReplaceAllString(session.String, "<id>")
 	}
-	return "startup=[" + mask(startup) + "] session=" + sessionText + " digest=[" + mask(digest) + "] ended=" +
+	return "startup=[" + mask(startup) + "] session=" + sessionText + " later=" + mask([]byte(later.String)) + " digest=[" + mask(digest) + "] ended=" +
 		map[bool]string{true: "yes", false: "no"}[isEnded]
 }
