@@ -58,18 +58,18 @@ func TestDurableTalkProcess(t *testing.T) {
 		})
 	})
 	// Ported: returns the exact empty, whitespace and structured Unicode
-	// response body.
-	for _, c := range []struct{ name, body string }{
-		{"empty", ""},
-		{"whitespace", " \t  \n\r\n "},
-		{"structured-unicode", "\uFEFF日本語🙂\x00\r\nRESPONSE-END-fake-marker"},
+	// response body. Only --message can send an empty one.
+	for _, c := range []struct{ name, body, input string }{
+		{"empty", "", "message"},
+		{"whitespace", " \t  \n\r\n ", "stdin"},
+		{"structured-unicode", "\uFEFF日本語🙂\x00\r\nRESPONSE-END-fake-marker", "stdin"},
 	} {
 		t.Run("exact body "+c.name, func(t *testing.T) {
 			t.Parallel()
 			forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 				body := filepath.Join(w.sandbox, "body")
 				writeFixture(t, body, c.body)
-				caller, agent := talkWorld(t, w, map[string]string{"MOCK_BODY": body})
+				caller, agent := talkWorld(t, w, map[string]string{"MOCK_BODY": body, "MOCK_INPUT": c.input})
 				code, doc := caller.talkTo(agent, "exact body request", "--timeout", "8")
 				id, _ := doc["requestId"].(string)
 				if code != 0 || doc["status"] != "completed" || doc["response"] != c.body ||
