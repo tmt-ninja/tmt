@@ -648,3 +648,25 @@ IDs are never reused. A removed case leaves a gap.
 - **Verify:** 20 rounds out of 20 as expected.
 - **Automated by:** the same test. It holds one update open while the serve stops, in one process.
 - **Origin:** #8901
+
+### QA-048 Close a page while an answer is on its way
+
+- **Kind:** functional
+- **Severity:** critical
+- **Steps:**
+  1. Open a page with two questions in a paired browser, one page of blocks and one HTML page. Stop
+     the network of that browser, for example with Offline in its developer tools.
+  2. Answer the first question and choose Send. Look at its line.
+  3. Reload within five seconds, with the network on again.
+  4. Answer the question again. Then run `tmt colab threads PAGE --json`.
+- **Expected:** In step 2 the line says that the answer is not sent yet, or the card opens again with
+  the answer and Retry. It never says Answered. After step 3 the page says that a message is
+  unconfirmed, and Open shows the whole answer. If the browser asked before it left, that is right
+  too. After step 4 the line says Answered and the command shows the answer once.
+- **Reproduce:** On a version without the fix, step 2 shows a check mark and the answer, and after
+  step 3 the answer is gone with no word about it.
+  The first 10 tests of `answer-unconfirmed.spec.ts` all failed on commit `85fec4ad80`.
+- **Verify:** Both pages as expected, in 3 rounds out of 3.
+- **Automated by:** `answer-unconfirmed.spec.ts`, and "an answer the serve never took is not called
+  answered" in `acceptance/discussion.spec.ts`.
+- **Origin:** #8921

@@ -1,5 +1,13 @@
 import { askMountUrl } from './short-links.js';
-import { type SetStateAction, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  type SetStateAction,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { AnswerCopies } from './answer-copies.js';
 import { AnswerFiles } from './answer-files.js';
 import { text } from './strings.js';
 import { askedForm } from './question-form.js';
@@ -9,6 +17,7 @@ import type { AskBinding, PageAsk } from './ask-panel.js';
 import { sameMessageIds } from './ask-records.js';
 import { useAgentDirectory } from './agent-directory.js';
 import type { MessageSendFailure } from './comment-send.js';
+import { PendingMessageContext } from './draft-store.js';
 import type { AgentDestination } from './live-ask.js';
 import {
   messageRecipient,
@@ -202,6 +211,16 @@ export function useQuestionAnswers({
     );
   const [sending, setSending] = useState<readonly string[]>([]);
   const busy = useRef(false);
+  const pendingMessages = useContext(PendingMessageContext);
+  const copyStore = useRef(pendingMessages);
+  useEffect(() => {
+    copyStore.current = pendingMessages;
+  }, [pendingMessages]);
+  const [copies] = useState(() => new AnswerCopies());
+  useEffect(() => {
+    copies.opened();
+    return () => copies.closed(copyStore.current, busy.current);
+  }, [copies]);
   const { directory, retry } = useAgentDirectory(ask);
   const agents = directory.state === 'ready' ? directory.agents : undefined;
   // Commit the defaults in the same render as the resolved directory: an effect
@@ -314,7 +333,14 @@ export function useQuestionAnswers({
       !readOnly && (sending.includes(question.id) || !!draft.pending) && body !== undefined
         ? answerOf(question, body)
         : undefined;
-    return { question, draft, threads, thread, answer, body, eligible, echo };
+    // The echo is an answer only once the discussion holds it; until then it is not sent (#8921).
+    const unsent = echo !== undefined && (!answer || answerOf(question, answer.body) !== echo);
+    return { question, draft, threads, thread, answer, body, eligible, echo, unsent };
+  });
+  // A write whose confirmation was lost can still arrive: its answer needs no copy any more.
+  useEffect(() => {
+    for (const { question, answer } of rows)
+      if (answer) copies.confirmed(copyStore.current, question.id, answer.body);
   });
   const pending = rows.filter(
     (row) => row.eligible && scopeMembers.some((question) => question.id === row.question.id),
@@ -354,6 +380,14 @@ export function useQuestionAnswers({
     setSending(answers.map((answer) => answer.question.id));
     setError(undefined);
     try {
+      await copies.keep(
+        copyStore.current,
+        answers.map(({ question, body, thread, selector }) => ({
+          question: question.id,
+          body,
+          destination: thread?.ref ?? selector,
+        })),
+      );
       const result = await sendAnswers(
         { discussion: discussion!, ask },
         {
@@ -383,6 +417,7 @@ export function useQuestionAnswers({
       });
       setFailures((previous) => [...previous, ...result.failures]);
       const recorded = result.answers.filter((outcome) => outcome.state === 'recorded');
+      for (const outcome of recorded) copies.confirmed(copyStore.current, outcome.question);
       if (recorded.length)
         onRecorded?.(
           recorded.map((outcome) => outcome.question),
@@ -394,6 +429,7 @@ export function useQuestionAnswers({
       setError('Could not confirm these answers. Your drafts are kept.');
     } finally {
       busy.current = false;
+      copies.ended(copyStore.current);
       setSending([]);
     }
   }

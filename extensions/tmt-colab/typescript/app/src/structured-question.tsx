@@ -214,6 +214,7 @@ export function StructuredQuestion({
         other={question.other}
         state={shown}
         answer={answered}
+        sending={row.unsent}
         saved={saved}
         busy={answers.sending.includes(question.id) || answers.resolvingDefaults}
         error={

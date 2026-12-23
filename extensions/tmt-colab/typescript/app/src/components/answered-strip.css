@@ -18,8 +18,12 @@
   border-radius: var(--tmt-ui-radius-card);
   outline-offset: calc(-2 * var(--tmt-ui-focus-width));
 }
+/* The spinner and the check share one cell, so the swap moves nothing beside it. */
 .answered-strip-mark {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
   color: var(--tmt-ui-color-working);
   flex: none;
 }
@@ -37,6 +41,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The words beside it never squeeze the answer out of a narrow line: the title gives way. */
+.answered-strip[data-state='sending'] .question-line-answer {
+  min-width: 4em;
+}
+.answered-strip-sending {
+  flex: none;
+  color: var(--tmt-ui-color-secondary);
 }
 .answered-strip-chevron {
   display: inline-flex;

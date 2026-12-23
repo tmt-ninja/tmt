@@ -487,6 +487,7 @@ export function QuestionGroupCard({
                           question={row.question}
                           answer={answered}
                           pending={row.echo !== undefined}
+                          unsent={row.unsent}
                           expanded={open}
                           panelId={panelId}
                           onToggle={() => onToggle(row.question.id)}

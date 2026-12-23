@@ -1,9 +1,15 @@
 import { ArchivedDraft } from './annotation-input.js';
 import { BrowserAction } from '@tmt/browser-ui/react';
 import type { ComposerEdit } from './components/message-composer-edit.js';
-import { persistable, sendCopies } from './draft-store.js';
+import { persistable, sendCopies, type StoredDraft } from './draft-store.js';
 import { text } from './strings.js';
-import { anchorContext, validateAnchor, type ThreadView } from './thread-records.js';
+import {
+  anchorContext,
+  sameAnchor,
+  validateAnchor,
+  type CommentView,
+  type ThreadView,
+} from './thread-records.js';
 import { useState } from 'react';
 
 /** The reserved draft key of the page Chat composer. */
@@ -27,6 +33,37 @@ export function unconfirmedDrafts(
       ([key, edit]) => key.startsWith(prefix) && persistable(edit) && sendCopies.unconfirmed(key),
     )
     .map(([key, edit]) => ({ key, text: edit.value, unconfirmed: true }));
+}
+
+/**
+ * The stored copies of answers that did arrive: this device's newest answer in the same place has
+ * the same text, so only its confirmation was lost, or it was sent again (#8921). Such a copy is no
+ * unconfirmed message, and putting it back would store the answer twice.
+ */
+export function arrivedAnswerCopies(
+  drafts: ReadonlyMap<string, StoredDraft>,
+  threads: readonly ThreadView[],
+): string[] {
+  const place = (thread: ThreadView, target: NonNullable<StoredDraft['destination']>) =>
+    'writer' in target
+      ? thread.ref.writer === target.writer && thread.ref.id === target.id
+      : sameAnchor(thread.anchor, target);
+  return [...drafts].flatMap(([key, { value, destination }]) => {
+    if (!key.startsWith('unconfirmed:comment:') || !destination) return [];
+    let newest: CommentView | undefined;
+    for (const thread of threads) {
+      if (thread.deleted || !place(thread, destination)) continue;
+      for (const comment of thread.comments)
+        if (
+          comment.deviceAuthor === true &&
+          !comment.deleted &&
+          comment.questionId !== undefined &&
+          (!newest || Number(comment.at) >= Number(newest.at))
+        )
+          newest = comment;
+    }
+    return newest?.body === value ? [key] : [];
+  });
 }
 
 /**
