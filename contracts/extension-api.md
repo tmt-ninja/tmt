@@ -2788,7 +2788,8 @@ will still deliver by itself, including the open ones of that active claim: inco
 still accept an answer, unread announcements, and unread replies and timeout notices. An answered,
 withdrawn, expired or acknowledged message leaves it at once. A
 [quiet reply](request-response-v1.md#reply-and-result-commands) counts only when it answers a low
-message, because only then it has a delivery time of its own. A person's held count is 0.
+message, because only then it has a delivery time of its own, and for at most 24 hours after it
+arrived. A person's held count is 0.
 Current orchestration receiving replaces an old interval cap or removes a stale
 auto cap while Focus/Sleep withholds the item; a prior lease cannot promise release
 through a current hard receiving restriction.

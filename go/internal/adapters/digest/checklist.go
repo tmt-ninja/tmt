@@ -110,7 +110,7 @@ func ClaimChecklistWithStage(ctx context.Context, store ports.DigestStore, input
 	request.Kind = core.DigestProjectionFull
 	fit := func(measure func(string) int, limit int, pointer, capture bool) uint64 {
 		request.FromSequence = 0
-		through := checklistThrough(page.Items, measure, limit, pointer, capture)
+		through := checklistThrough(page.Items, input.NowMs, measure, limit, pointer, capture)
 		if page.FirstOpener == 0 {
 			return through
 		}
@@ -122,7 +122,7 @@ func ClaimChecklistWithStage(ctx context.Context, store ports.DigestStore, input
 			for i, item := range page.Items {
 				if item.Sequence == page.FirstOpener {
 					request.FromSequence = item.Sequence
-					return checklistThrough(page.Items[i:], measure, limit, pointer, capture)
+					return checklistThrough(page.Items[i:], input.NowMs, measure, limit, pointer, capture)
 				}
 			}
 			return 0
@@ -168,13 +168,13 @@ func useWakeLine(ctx context.Context, store ports.DigestStore, input ClaimInput)
 	return !missed && err == nil, err
 }
 
-func checklistThrough(items []core.DigestItem, measure func(string) int, limit int, firstMayExceed, capturesReplies bool) uint64 {
+func checklistThrough(items []core.DigestItem, now uint64, measure func(string) int, limit int, firstMayExceed, capturesReplies bool) uint64 {
 	var through uint64
 	// Native counts the shared closing line even when no item needs it.
 	size := measure(checklistHeader) + measure(sharedGuidance)
 	var replies, notes int
 	for i, item := range items {
-		block, reply := renderChecklistBlock(item, capturesReplies)
+		block, reply := renderChecklistBlock(item, now, capturesReplies)
 		if capturesReplies {
 			if reply {
 				if replies == 1 {
@@ -224,7 +224,7 @@ func renderClaim(ctx context.Context, store ports.DigestStore, batch core.Digest
 			if input.capturesReplies {
 				text, replyRequest, err = renderCapturedChecklist(ctx, store, batch.IdentityID, page.Items, input.NowMs)
 			} else {
-				text = renderFullChecklist(page.Items)
+				text = renderFullChecklist(page.Items, input.NowMs)
 			}
 			if err == nil && (wakeLine || len(text) <= checklistLimit || len(page.Items) == 1 && !input.RequireFirstFit) {
 				return &ClaimedChecklist{Batch: batch, Page: page, Text: text, replyRequest: replyRequest}, nil
@@ -245,7 +245,7 @@ func renderCapturedChecklist(ctx context.Context, store ports.DigestStore, id co
 		if i > 0 {
 			text.WriteString(separator)
 		}
-		block, reply := renderChecklistBlock(item, true)
+		block, reply := renderChecklistBlock(item, now, true)
 		if reply {
 			if replyRequest != "" {
 				return "", "", errors.New("captured Digest contains more than one replyable request")
@@ -266,8 +266,8 @@ func renderCapturedChecklist(ctx context.Context, store ports.DigestStore, id co
 	return text.String(), replyRequest, nil
 }
 
-func renderFullChecklist(items []core.DigestItem) string {
-	return renderItems(items, func(item core.DigestItem) (string, bool) { return renderChecklistBlock(item, false) })
+func renderFullChecklist(items []core.DigestItem, now uint64) string {
+	return renderItems(items, func(item core.DigestItem) (string, bool) { return renderChecklistBlock(item, now, false) })
 }
 
 // renderItems adds the closing guidance when any block carries a reply command.
@@ -367,9 +367,9 @@ func PromptContext(ctx context.Context, store ports.DigestPromptHandoffStore, id
 		return contextText, nil
 	}
 	handoff := &core.DigestPromptHandoff{IdentityID: id, ChecklistID: checklistID, CaptureRequest: page.CaptureRequest, Prompt: prompt, NowMs: now}
-	checklist := renderHandoff(page.Items, page.CaptureRequest)
+	checklist := renderHandoff(page.Items, page.CaptureRequest, now)
 	if measure(checklist) > limit+margin && len(page.Items) == 1 {
-		checklist = renderPointer(id, page.Items[0], page.CaptureRequest)
+		checklist = renderPointer(id, page.Items[0], page.CaptureRequest, now)
 	}
 	if measure(checklist) > limit+margin {
 		return contextText, nil
@@ -400,7 +400,7 @@ func QuietContext(ctx context.Context, store ports.DigestClaimStore, id core.Ide
 	if err != nil || len(page.Items) == 0 {
 		return contextText
 	}
-	through := checklistThrough(page.Items, measure, limit, validRequestID(page.Items[0].RequestID), false)
+	through := checklistThrough(page.Items, now, measure, limit, validRequestID(page.Items[0].RequestID), false)
 	if through == 0 {
 		return contextText
 	}
@@ -416,9 +416,9 @@ func QuietContext(ctx context.Context, store ports.DigestClaimStore, id core.Ide
 	fits := err == nil && len(page.Items) > 0 && page.Total == uint64(len(page.Items))
 	var text string
 	if fits {
-		text = renderFullChecklist(page.Items)
+		text = renderFullChecklist(page.Items, now)
 		if measure(text) > limit+margin && len(page.Items) == 1 {
-			text = renderPointer(id, page.Items[0], "")
+			text = renderPointer(id, page.Items[0], "", now)
 		}
 		if fits = measure(text) <= limit+margin; fits {
 			text = withReminder(batch, text, limit+margin-measure(text) < reminderRoom)
@@ -440,17 +440,17 @@ func QuietContext(ctx context.Context, store ports.DigestClaimStore, id core.Ide
 
 // renderHandoff is the full checklist, whose captured request says that the
 // turn's final message is its reply.
-func renderHandoff(items []core.DigestItem, capture core.RequestID) string {
+func renderHandoff(items []core.DigestItem, capture core.RequestID, now uint64) string {
 	return renderItems(items, func(item core.DigestItem) (string, bool) {
 		captured := capture != "" && item.RequestID == capture
-		block, reply := renderChecklistBlock(item, captured)
+		block, reply := renderChecklistBlock(item, now, captured)
 		return block, reply && !captured
 	})
 }
 
 // renderPointer names an item too large for the provider's context and the
 // command that prints all of it. It never shortens the body silently.
-func renderPointer(id core.IdentityID, item core.DigestItem, capture core.RequestID) string {
+func renderPointer(id core.IdentityID, item core.DigestItem, capture core.RequestID, now uint64) string {
 	read := flavor.Binary + " result " + string(item.RequestID)
 	if item.Source == core.DigestSourceIncoming {
 		read = flavor.Binary + " x show " + string(item.RequestID) + " --incoming --identity " + string(id) + " --json"
@@ -461,7 +461,7 @@ func renderPointer(id core.IdentityID, item core.DigestItem, capture core.Reques
 	} else {
 		item.Prompt = &note
 	}
-	return renderHandoff([]core.DigestItem{item}, capture)
+	return renderHandoff([]core.DigestItem{item}, capture, now)
 }
 
 // DeliverChecklist spends a fresh checklist claim once and settles from the
@@ -569,7 +569,7 @@ func summaryText(counts core.DigestSummaryCounts) string {
 const sharedGuidance = separator + output.SharedClosingGuidance
 
 // renderChecklistBlock returns the item text and whether it expects a reply.
-func renderChecklistBlock(item core.DigestItem, captured bool) (string, bool) {
+func renderChecklistBlock(item core.DigestItem, now uint64, captured bool) (string, bool) {
 	id := string(item.RequestID)
 	safeID := validRequestID(item.RequestID)
 	inspect := "inspect retained request"
@@ -589,7 +589,7 @@ func renderChecklistBlock(item core.DigestItem, captured bool) (string, bool) {
 		if !safeID || item.Final.Response == nil {
 			return unavailable, false
 		}
-		return output.NewReplyNotice(name, id, id, item.Prompt, item.Final.Response).Full(), false
+		return output.NewReplyNotice(name, id, id, item.Prompt, item.Final.Response).Full(itemAge(item, now)), false
 	}
 	body, reply := unavailable, false
 	if item.Prompt != nil {
@@ -609,7 +609,28 @@ func renderChecklistBlock(item core.DigestItem, captured bool) (string, bool) {
 		}
 		body = output.RemotePrefix(item.RemoteDevice) + body
 	}
-	return fmt.Sprintf("▚ %s · %s\n%s", item.Kind, output.EscapeFrameText(name), body), reply
+	header := fmt.Sprintf("▚ %s · %s", item.Kind, output.EscapeFrameText(name))
+	if age := itemAge(item, now); age != "" {
+		header += " · " + age
+	}
+	return header + "\n" + body, reply
+}
+
+// lateItemMs is above the longest wait of a low message, so an item that came
+// on time shows no age.
+const lateItemMs = 2 * 60 * 60 * 1000
+
+// itemAge tells the reader that a late item may be out of date.
+func itemAge(item core.DigestItem, now uint64) string {
+	const hour, day = 60 * 60 * 1000, 24 * 60 * 60 * 1000
+	if now < item.CreatedAtMs || now-item.CreatedAtMs < lateItemMs {
+		return ""
+	}
+	age := now - item.CreatedAtMs
+	if age < day {
+		return fmt.Sprintf("%d h old", age/hour)
+	}
+	return fmt.Sprintf("%d d old", age/day)
 }
 
 func validRequestID(id core.RequestID) bool {

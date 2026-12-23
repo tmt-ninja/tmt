@@ -72,6 +72,11 @@ type DigestPromptHandoff struct {
 	Prompt         string
 	NowMs          uint64
 }
+
+// QuietReplyWaitMs is how long a quiet reply may wait for its delivery, counted
+// from its arrival. It only confirms, so an older one is not delivered.
+const QuietReplyWaitMs = 24 * 60 * 60 * 1000
+
 type DigestItem struct {
 	RemoteDevice string `json:"-"`
 	DigestItemEvidence

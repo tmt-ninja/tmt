@@ -476,12 +476,14 @@ func digestItemSelected(r records, item digestItemRow, e digestEligibility) (boo
 // outside Digest is never offered again. First delivery of an announcement
 // does not require a reply receipt. Incoming attention acknowledgments alone
 // do not discharge a request's reply obligation, so only an announcement
-// leaves with one.
+// leaves with one. A quiet result leaves by age: it only confirms, and an old
+// confirmation describes work that has moved on.
 var digestStillWaiting = fmt.Sprintf(`((i.source='incoming' AND a.response_submitted_at_ms IS NULL AND a.withdrawn_at_ms IS NULL
 	AND a.status IN ('sending','sent','queued','uncertain')
 	AND (a.expires_at_ms>?3 OR a.prepared_at_ms>?3-%d)
 	AND NOT (a.request_kind='announcement' AND %s))
-	OR (i.source!='incoming' AND NOT (%s)))`, core.ResponseAcceptanceWindowMs, digestAnnouncementRead, digestNoticeAcknowledged)
+	OR (i.source!='incoming' AND NOT (%s) AND NOT (i.created_at_ms<?3-%d AND %s)))`,
+	core.ResponseAcceptanceWindowMs, digestAnnouncementRead, digestNoticeAcknowledged, core.QuietReplyWaitMs, digestQuiet)
 
 // An announcement asks for no reply, so its acknowledgment settles it.
 const digestAnnouncementRead = `a.recipient_attention_revision>0 AND

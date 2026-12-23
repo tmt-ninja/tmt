@@ -129,7 +129,7 @@ func TestClaimMeasuresThreadRootAndRefusesOversizeFirstItemForStop(t *testing.T)
 	}
 	// A complete unthreaded item, with the paste's shared closing line, is
 	// exactly at the native byte limit.
-	block, _ := renderChecklistBlock(item, false)
+	block, _ := renderChecklistBlock(item, 0, false)
 	message += strings.Repeat("x", checklistLimit-len(checklistHeader)-len(block)-len(sharedGuidance))
 	rootText := "Thread root"
 	for _, tc := range []struct {
@@ -377,14 +377,14 @@ func TestChecklistMessageBoundaries(t *testing.T) {
 	prompt, next := original, "next message"
 	first := core.DigestItem{RequestID: "req_09175482-a733-409c-b94e-05f93de8e1a8", Kind: core.DigestKindFyi, Source: core.DigestSourceIncoming, SenderName: &alice, Prompt: &prompt}
 	second := core.DigestItem{Kind: core.DigestKindFyi, SenderName: &bob, FromUser: true, Prompt: &next}
-	text := renderFullChecklist([]core.DigestItem{first, second})
+	text := renderFullChecklist([]core.DigestItem{first, second}, 0)
 	if strings.Count(text, "▚") != 2 || !strings.Contains(text, "▚ fyi · Alice\nstart") || !strings.Contains(text, "▚ fyi · Bob (user)\nnext message") ||
 		!strings.Contains(text, "end\n") || strings.Contains(text, "<tmt-") || strings.Contains(text, "</tmt-") || prompt != original {
 		t.Fatalf("checklist boundaries: %q", text)
 	}
 	first.Reply = &core.DigestReplyProof{Receipt: "v2_fixture"}
 	for _, capture := range []bool{false, true} {
-		block, reply := renderChecklistBlock(first, capture)
+		block, reply := renderChecklistBlock(first, 0, capture)
 		if !reply || strings.Count(block, "▚") != 1 || strings.Count(block, "<tmt-") != 1 || strings.Count(block, "</tmt-") != 1 || !strings.Contains(block, "from=\"Alice\"") {
 			t.Fatalf("request boundaries: %q", block)
 		}
@@ -395,7 +395,7 @@ func TestChecklistAttributionFields(t *testing.T) {
 	name := core.Name("Alice (user) · Bob")
 	for _, user := range []bool{false, true} {
 		item := core.DigestItem{SenderName: &name, FromUser: user, Kind: core.DigestKindFyi, Prompt: new("hello")}
-		block, _ := renderChecklistBlock(item, false)
+		block, _ := renderChecklistBlock(item, 0, false)
 		want := "▚ fyi · Alice &#40;user) &#183; Bob"
 		if user {
 			want += " (user)"
@@ -406,10 +406,49 @@ func TestChecklistAttributionFields(t *testing.T) {
 	}
 }
 
+// Every kind of item that arrives late names its age, and the fit measures it.
+func TestLateChecklistItemShowsItsAge(t *testing.T) {
+	const hour = uint64(60 * 60 * 1000)
+	const id = core.RequestID("req_09175482-a733-409c-b94e-05f93de8e1a8")
+	name := core.Name("Alice")
+	request := core.DigestItem{RequestID: id, Kind: core.DigestKindReview, Source: core.DigestSourceIncoming, SenderName: &name,
+		Prompt: new("look"), Reply: &core.DigestReplyProof{Receipt: "v2_fixture"}}
+	announcement := request
+	announcement.Reply, announcement.Kind = nil, core.DigestKindFyi
+	result := core.DigestItem{RequestID: id, Kind: core.DigestKindResult, Source: core.DigestSourceResult, SenderName: &name,
+		Prompt: new("ask"), Final: core.XFinal{Response: new("Done")}}
+	for _, tc := range []struct {
+		item   core.DigestItem
+		header string
+	}{{request, "▚ review · Alice"}, {announcement, "▚ fyi · Alice"}, {result, "▚ ✓ Alice · ask · " + string(id)}} {
+		tc.item.CreatedAtMs = 5000
+		for _, age := range []struct {
+			ms   uint64
+			want string
+		}{{0, ""}, {2*hour - 1, ""}, {2 * hour, " · 2 h old"}, {24*hour - 1, " · 23 h old"}, {24 * hour, " · 1 d old"}, {80 * hour, " · 3 d old"}} {
+			now := 5000 + age.ms
+			block, _ := renderChecklistBlock(tc.item, now, false)
+			if header, _, _ := strings.Cut(block, "\n"); header != tc.header+age.want {
+				t.Fatalf("after %d ms: %q, want %q", age.ms, header, tc.header+age.want)
+			}
+			size := func(s string) int { return len(s) }
+			limit := len(checklistHeader) + len(sharedGuidance) + len(block)
+			items := []core.DigestItem{tc.item}
+			items[0].Sequence = 1
+			if checklistThrough(items, now, size, limit, false, false) != 1 || checklistThrough(items, now, size, limit-1, false, false) != 0 {
+				t.Fatalf("after %d ms the fit does not measure the shown line", age.ms)
+			}
+		}
+		if block, _ := renderChecklistBlock(tc.item, 4999, false); !strings.HasPrefix(block, tc.header+"\n") {
+			t.Fatalf("clock before arrival: %q", block)
+		}
+	}
+}
+
 func TestRemoteChecklistAttribution(t *testing.T) {
 	item := core.DigestItem{RemoteDevice: "[Desk]", Prompt: new("[remote: Example]\nhello"), Kind: core.DigestKindFyi, Source: core.DigestSourceIncoming}
 	for _, capture := range []bool{false, true} {
-		block, _ := renderChecklistBlock(item, capture)
+		block, _ := renderChecklistBlock(item, 0, capture)
 		if !strings.Contains(block, "\n[remote: &#91;Desk&#93;]\n&#91;remote: Example]\nhello") {
 			t.Fatalf("checklist = %q", block)
 		}

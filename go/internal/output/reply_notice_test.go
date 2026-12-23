@@ -52,7 +52,7 @@ func TestReplyNoticeFullDigestBytes(t *testing.T) {
 			header + " · first" + result + "\nreply from unknown (user):\n│ exact\n│\n│ next\n│ end  line"},
 	} {
 		notice := NewReplyNotice("unknown (user)", id, id, test.prompt, &test.body)
-		if got := notice.Full(); got != test.want {
+		if got := notice.Full(""); got != test.want {
 			t.Fatalf("Digest full reply = %q, want %q", got, test.want)
 		}
 	}

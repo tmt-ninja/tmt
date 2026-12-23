@@ -196,7 +196,7 @@ func TestDeliveryFrameBoundaries(t *testing.T) {
 		}
 	}
 	notice := NewReplyNotice("Alice", "req_child", "req_result", &preview, &body)
-	for _, frame := range []string{notice.Channel(), notice.Paste(), notice.Full()} {
+	for _, frame := range []string{notice.Channel(), notice.Paste(), notice.Full("3 d old")} {
 		if strings.Count(frame, "▚") != 1 || strings.Contains(frame, "<tmt-") || strings.Contains(frame, "</tmt-") || !strings.Contains(frame, "│ last") {
 			t.Errorf("unexpected reply boundaries: %q", frame)
 		}
