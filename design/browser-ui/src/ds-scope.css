@@ -78,7 +78,7 @@
     gap: var(--tmt-ui-header-gap);
   }
   .tmt-ui-topbar:has(.tmt-ui-topbar-lead) .tmt-ui-topbar-controls {
-    inline-size: 240px;
+    inline-size: 248px;
   }
   .tmt-ui-topbar-title-prefix {
     display: inline;

@@ -785,7 +785,7 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
    change the room of what the window keeps (#8815). */
 .tmt-ui-topbar:has(.tmt-ui-topbar-lead) .tmt-ui-topbar-controls {
   justify-content: flex-end;
-  inline-size: 240px;
+  inline-size: 248px;
 }
 :is(.tmt-ui-topbar-title, .tmt-ui-topbar-status, .tmt-ui-topbar-actions):is(
   :empty,

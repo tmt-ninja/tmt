@@ -331,12 +331,15 @@ button.colab-work-number:focus-visible {
   .tmt-ui-topbar-title:has(.colab-document-tabs) {
     gap: 0;
   }
+  .tmt-ui-topbar:has(.colab-document-tabs) :is(.tmt-ui-topbar-controls, .tmt-ui-topbar-status) {
+    gap: var(--tmt-ui-space-s);
+  }
   /* A page's rail takes its column from the bar too. A list has none: there the bar's right side is
      wider by that much, so the tabs keep their room. */
   .tmt-ui-shell:not([data-side-rail])
     .tmt-ui-topbar:has(.colab-document-tabs)
     .tmt-ui-topbar-controls {
-    inline-size: calc(240px + var(--tmt-ui-side-rail-width));
+    inline-size: calc(248px + var(--tmt-ui-side-rail-width));
   }
   .tmt-ui-topbar-status:has(> .tmt-ui-topbar-route > .colab-topbar-chips) {
     min-width: 0;
