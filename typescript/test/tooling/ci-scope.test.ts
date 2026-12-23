@@ -2407,6 +2407,8 @@ describe('developer tooling scope', () => {
         'scripts/browser-slot.py',
         'scripts/dev-worktree-remove.sh',
         'scripts/hosted-test.sh',
+        'scripts/qa/qa.py',
+        'scripts/qa/cases/QA-102-upgrade-under-an-open-terminal.json',
         'typescript/test/tooling/dev-worktree-remove.test.ts',
         'typescript/test/tooling/host-health.test.ts',
       ])
@@ -2471,10 +2473,18 @@ describe('developer tooling scope', () => {
         'per-file link counts; Code quality runs its test on every change',
       'typescript/test/fixtures/release-cut-history.json':
         'immutable historical path data; cut tests compare strings',
+      '.gitignore': 'names the folder of the QA cases to ignore their bytecode',
+      '.github/workflows/ci.yml': 'Code quality compiles the fake agent of the QA cases',
     };
+    const qaReaders = ['.gitignore', '.github/workflows/ci.yml'];
+    // The QA cases are one folder with generic file names, so a reader has to name the folder.
+    const names = new Set(
+      files.map((file) =>
+        file.startsWith('scripts/qa/') ? 'scripts/qa' : path.posix.basename(file)
+      )
+    );
     const readers: string[] = [];
-    for (const file of files) {
-      const name = path.posix.basename(file);
+    for (const name of names) {
       const found = runPackedCommand('git', ['grep', '-l', '-z', '-I', '-F', name, '--', '.'], {
         cwd: repository,
         env: process.env,
@@ -2485,7 +2495,7 @@ describe('developer tooling scope', () => {
           !files.includes(reader) &&
           !reader.endsWith('.md') &&
           !reader.startsWith('typescript/test/tooling/') &&
-          !(reader in mentions)
+          !(reader in mentions && (name === 'scripts/qa' || !qaReaders.includes(reader)))
         ) {
           readers.push(`${reader} -> ${name}`);
         }
