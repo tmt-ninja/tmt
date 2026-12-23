@@ -3004,11 +3004,10 @@ svg.tmt-ui-tree-chevron {
   font-size: 13px;
 }
 
-
-.tmt-ui-document-tabs-row,
-.tmt-ui-document-tabs > .tmt-ui-document-tabs-more {
+.tmt-ui-document-tabs > * {
   pointer-events: auto;
 }
+
 .tmt-ui-document-tabs-row {
   box-sizing: border-box;
   display: flex;

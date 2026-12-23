@@ -7,12 +7,12 @@
   font-family: var(--tmt-ui-font-body);
   font-size: 13px;
 }
-/* One surround, the pill's height and surface: a page scrolls under the bar, never through a tab. */
-/* The room beside the row belongs to the page under the bar. */
-.tmt-ui-document-tabs-row,
-.tmt-ui-document-tabs > .tmt-ui-document-tabs-more {
+/* The room beside the row belongs to the page under the bar; the row, and a phone's button and sheet,
+   take the pointer. */
+.tmt-ui-document-tabs > * {
   pointer-events: auto;
 }
+/* One surround, the pill's height and surface: a page scrolls under the bar, never through a tab. */
 .tmt-ui-document-tabs-row {
   box-sizing: border-box;
   display: flex;
