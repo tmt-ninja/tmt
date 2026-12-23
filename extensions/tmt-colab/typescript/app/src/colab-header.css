@@ -388,6 +388,13 @@ button.colab-work-number:focus-visible {
 .tmt-ui-topbar:has(.colab-document-tabs) :is(.tmt-ui-topbar-status, .tmt-ui-topbar-actions) > * {
   pointer-events: auto;
 }
+/* A phone's title too: only the name takes the pointer, not the room kept for it. */
+.colab-topbar-identity[data-tabs] > :is(h1, .colab-topbar-label) {
+  pointer-events: none;
+}
+.colab-topbar-identity[data-tabs] > :is(h1, .colab-topbar-label) > * {
+  pointer-events: auto;
+}
 /* The status fills the place kept for it, as high as the bar and from its end, so a word that comes or
    goes does not move its box. */
 .tmt-ui-topbar:has(.colab-document-tabs) :is(.tmt-ui-topbar-controls, .tmt-ui-topbar-status) {
@@ -396,13 +403,6 @@ button.colab-work-number:focus-visible {
 .tmt-ui-topbar:has(.colab-document-tabs) .tmt-ui-topbar-status {
   flex: 1;
   justify-content: flex-end;
-}
-/* So does a phone's title: only the name takes the pointer, not the room kept for it. */
-.colab-topbar-identity[data-tabs] > :is(h1, .colab-topbar-label) {
-  pointer-events: none;
-}
-.colab-topbar-identity[data-tabs] > :is(h1, .colab-topbar-label) > * {
-  pointer-events: auto;
 }
 @media (max-width: 900px) {
   .tmt-ui-topbar-lead:has(> .colab-document-tabs) {

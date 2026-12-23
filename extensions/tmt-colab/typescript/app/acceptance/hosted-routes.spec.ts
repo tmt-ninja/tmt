@@ -719,15 +719,16 @@ test('hosted routes start below the pill and scroll behind it without clipping o
                   const main = document.querySelector('.tmt-ui-shell-main')!;
                   const content = selector ? main.querySelector(selector)! : main;
                   const scroller = selector ? content : document.scrollingElement!;
-                  // The empty bar: past the pill and, where a page is open, past its tabs and a
-                  // phone's title (#8814).
-                  const named = document.querySelectorAll(
-                    '.tmt-ui-shell-bar :is(.tmt-ui-document-tabs > *, .tmt-ui-topbar-title-current)',
-                  );
-                  const ends = [button, ...named].map((node) => node.getBoundingClientRect().right);
-                  const x = named.length
-                    ? Math.min(Math.max(...ends) + 40, innerWidth - 8)
-                    : ends[0]! + 40;
+                  // The empty bar: the first place past the pill where nothing stands (#8814).
+                  const taken = [
+                    ...document.querySelectorAll(
+                      '.tmt-ui-shell-bar :is(.tmt-ui-document-tabs > *, .tmt-ui-topbar-title-current, .tmt-ui-topbar-controls *)',
+                    ),
+                  ]
+                    .map((node) => node.getBoundingClientRect())
+                    .filter((box) => box.width);
+                  let x = button.getBoundingClientRect().right + 40;
+                  while (taken.some((box) => x > box.left - 4 && x < box.right + 4)) x += 1;
                   const hit = document.elementFromPoint(x, 20);
                   return {
                     xInViewport: x < innerWidth,
