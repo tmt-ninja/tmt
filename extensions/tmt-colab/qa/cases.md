@@ -529,7 +529,7 @@ IDs are never reused. A removed case leaves a gap.
 
 ### QA-045 Open a second page from the tab bar
 
-- **Kind:** usability
+- **Kind:** functional
 - **Severity:** medium
 - **Steps:**
   1. Open one page. Find its tab, then choose "+" and pick another page.
