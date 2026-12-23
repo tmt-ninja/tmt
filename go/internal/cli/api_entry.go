@@ -95,7 +95,7 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 			RuleActor: func(ctx context.Context, store *storage.Storage, preview bool) storage.RuleActor {
 				return app.ruleActor(ctx, discovered, store, preview)
 			},
-			Board: app.boardReads(discovered),
+			Board: app.boardReads(discovered), Service: app.serviceActions(discovered),
 			JobActor: func(ctx context.Context, store *storage.Storage, explicit *string) (*core.JobActor, *core.RequestFailure) {
 				return app.jobActor(ctx, discovered, store, explicit)
 			},

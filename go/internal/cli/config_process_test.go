@@ -236,12 +236,12 @@ func defaultResolved(login string) string {
 		"defaults":{"timeout":180,"pollInterval":1,"captureLines":100,"preambleEvery":3,"pasteEnterDelayMs":500},
 		"exchange":{"retentionDays":90},"ui":{"paneBadge":"on"},"user":{"name":` + strconv.Quote(login) + `},
 		"notifications":{"replyBatchWindowMs":5000,"typingQuietMs":2000},"experimental":{"channel":false},
-		"notes":{"compactionReminder":true},"workspace":{"snapshotEnabled":true,"snapshotIntervalMs":60000},"theme":{}}`
+		"notes":{"compactionReminder":true},"workspace":{"snapshotEnabled":true,"snapshotIntervalMs":60000},"service":{"mode":"auto"},"theme":{}}`
 }
 
 const defaultSources = `{"exchange":{"retentionDays":"default"},"ui":{"paneBadge":"default"},"user":{"name":"default"},
 	"notifications":{"replyBatchWindowMs":"default","typingQuietMs":"default"},"experimental":{"channel":"default"},
-	"notes":{"compactionReminder":"default"},"workspace":{"snapshotEnabled":"default","snapshotIntervalMs":"default"},"theme":"default"}`
+	"notes":{"compactionReminder":"default"},"workspace":{"snapshotEnabled":"default","snapshotIntervalMs":"default"},"service":{"mode":"default"},"theme":"default"}`
 
 func requireDocument(t *testing.T, doc map[string]any, key string, want any) {
 	t.Helper()
@@ -442,6 +442,16 @@ func TestConfigProcessGlobalOnlySettings(t *testing.T) {
 				w.refusedUnchanged("ERROR", args...)
 			}
 			w.requireAbsent(filepath.Join(w.root, "workspace"))
+		})
+	})
+	t.Run("background clock mode", func(t *testing.T) {
+		forEachConfigRuntime(t, func(t *testing.T, w *configWorld) {
+			w.write(w.config, `{"service":{"future":1}}`)
+			w.ok("config", "set", "--global", "service.mode", "manual")
+			w.requireFields(w.show(), map[string]any{"resolved.service.mode": "manual", "sources.service.mode": "global"})
+			w.requireJSON(w.config, `{"service":{"future":1,"mode":"manual"}}`)
+			w.refusedUnchanged("ERROR", "config", "set", "service.mode", "auto")
+			w.refusedUnchanged("ERROR", "config", "set", "--global", "service.mode", "off")
 		})
 	})
 	// Ported: keeps experimental channels off by default and validates

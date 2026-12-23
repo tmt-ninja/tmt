@@ -6,15 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
-func privateTimerPlan(t *testing.T, platform string) TimerPlan {
+func privateTimerPlan(t *testing.T, platform string) timerPlan {
 	t.Helper()
 	root := t.TempDir()
 	p, err := makeTimerPlan(timerManifest{Version: 1, Platform: platform, UID: os.Geteuid(),
@@ -51,73 +49,55 @@ func (m *fakeTimerManager) run(ctx context.Context, program string, args []strin
 	return nil
 }
 
-func TestUserTimerLiteralPreviewAndManagerOrder(t *testing.T) {
+// installOldTimer leaves the files as an earlier release wrote them.
+func installOldTimer(t *testing.T, plan timerPlan) {
+	t.Helper()
+	if err := os.MkdirAll(plan.manifest.Directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range plan.files {
+		if err := os.WriteFile(file.Path, []byte(file.Contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// otherReader is the plan that a later release makes for the same root.
+func otherReader(t *testing.T, plan timerPlan) timerPlan {
+	t.Helper()
+	m := plan.manifest
+	m.Executable, m.Path = filepath.Join(m.Home, "tmt"), ""
+	reader, err := makeTimerPlan(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reader
+}
+
+func TestOldTimerIsRemovedOnce(t *testing.T) {
 	for _, platform := range []string{"launchd", "systemd"} {
 		t.Run(platform, func(t *testing.T) {
 			plan := privateTimerPlan(t, platform)
-			preview := plan.Preview()
-			if preview.Scope != "user" || preview.IdleAlerts || !preview.RequiresConsent ||
-				!slices.Equal(preview.Command, []string{plan.manifest.Executable, "tick", "--json"}) {
-				t.Fatalf("preview = %+v", preview)
-			}
-			for _, path := range []string{plan.manifest.Root, plan.manifest.Directory} {
-				if _, err := os.Lstat(path); !os.IsNotExist(err) {
-					t.Fatalf("preview touched %q: %v", path, err)
-				}
-			}
-			body := preview.Files[0].Contents
-			if platform == "launchd" {
-				if !strings.Contains(body, "%$&amp;&quot;") || !strings.Contains(body, "<key>StartCalendarInterval</key><dict/>") ||
-					strings.Contains(body, "KeepAlive") {
-					t.Fatalf("plist was not literal and finite: %s", body)
-				}
-			} else if !strings.Contains(body, `ExecStart=:"`) || !strings.Contains(body, `%%$&\"`) ||
-				!strings.Contains(body, "KillMode=mixed") || !strings.Contains(preview.Files[1].Contents, "Persistent=false") {
-				t.Fatalf("systemd plan was not literal and finite: %s", body)
-			}
+			reader := otherReader(t, plan)
 			fake := &fakeTimerManager{t: t}
-			installed, err := plan.Apply(t.Context(), true, fake.run)
-			if err != nil || !installed.Complete || installed.Action != "timer.install" {
-				t.Fatalf("install = %+v, %v", installed, err)
+			if path, err := reader.remove(t.Context(), fake.run); path != "" || err != nil || len(fake.calls) != 0 {
+				t.Fatalf("without a timer: %q, %v, calls %v", path, err, fake.calls)
 			}
-			for _, file := range preview.Files {
-				data, err := os.ReadFile(file.Path)
-				if err != nil || string(data) != file.Contents {
-					t.Fatalf("installed file %s: %v", file.Path, err)
-				}
-				info, err := os.Lstat(file.Path)
-				if err != nil || info.Mode().Perm() != 0600 {
-					t.Fatalf("installed mode %s: %v, %v", file.Path, info, err)
-				}
+			if _, err := os.Lstat(plan.manifest.Root); !os.IsNotExist(err) {
+				t.Fatalf("a look for a timer created state: %v", err)
 			}
-			status, err := plan.Status(t.Context(), fake.run)
-			if err != nil || status.ManagerState != "registered" || status.Files != "owned" ||
-				status.Installed == nil || !reflect.DeepEqual(*status.Installed, preview) {
-				t.Fatalf("status = %+v, %v", status, err)
+			installOldTimer(t, plan)
+			if path, err := reader.remove(t.Context(), fake.run); path != plan.files[0].Path || err != nil {
+				t.Fatalf("remove = %q, %v", path, err)
 			}
-			retained, err := plan.ForRemoval()
-			if err != nil {
-				t.Fatal(err)
-			}
-			removed, err := retained.Apply(t.Context(), false, fake.run)
-			if err != nil || !removed.Complete || removed.Action != "timer.remove" {
-				t.Fatalf("remove = %+v, %v", removed, err)
-			}
-			for _, file := range preview.Files {
+			for _, file := range plan.files {
 				if _, err := os.Lstat(file.Path); !os.IsNotExist(err) {
 					t.Fatalf("removal left %s: %v", file.Path, err)
 				}
 			}
-			want := [][]string{
-				{"/bin/launchctl", "bootstrap", plan.guiDomain(), plan.files[0].Path},
-				{"/bin/launchctl", "print", plan.guiLabel()},
-				{"/bin/launchctl", "bootout", plan.guiLabel()},
-			}
+			want := [][]string{{"/bin/launchctl", "bootout", plan.guiLabel()}}
 			if platform == "systemd" {
 				want = [][]string{
-					{"systemctl", "--user", "daemon-reload"},
-					{"systemctl", "--user", "enable", "--now", plan.label + ".timer"},
-					{"systemctl", "--user", "is-active", plan.label + ".timer"},
 					{"systemctl", "--user", "disable", "--now", plan.label + ".timer"},
 					{"systemctl", "--user", "stop", plan.label + ".service"},
 					{"systemctl", "--user", "daemon-reload"},
@@ -130,24 +110,17 @@ func TestUserTimerLiteralPreviewAndManagerOrder(t *testing.T) {
 	}
 }
 
-func TestUserTimerFencesOwnershipAndUncertainManager(t *testing.T) {
+func TestOldTimerThatIsNotCertainStays(t *testing.T) {
 	plan := privateTimerPlan(t, "systemd")
 	ctx := t.Context()
-	fake := &fakeTimerManager{t: t, failAt: 2}
-	if _, err := plan.Apply(ctx, true, fake.run); err == nil || len(fake.calls) != 2 {
-		t.Fatalf("registration refusal: calls %v, err %v", fake.calls, err)
-	}
-	retained, err := plan.ForRemoval()
-	if err != nil {
-		t.Fatalf("uncertain registration lost the owned plan: %v", err)
-	}
-	fake.calls, fake.failAt = nil, 1
-	if _, err := retained.Apply(ctx, false, fake.run); err == nil || len(fake.calls) != 1 {
-		t.Fatalf("ordered stop refusal: calls %v, err %v", fake.calls, err)
+	installOldTimer(t, plan)
+	fake := &fakeTimerManager{t: t, failAt: 1}
+	if _, err := plan.remove(ctx, fake.run); err == nil || len(fake.calls) != 1 {
+		t.Fatalf("refused stop: calls %v, err %v", fake.calls, err)
 	}
 	for _, file := range plan.files {
 		if data, err := os.ReadFile(file.Path); err != nil || string(data) != file.Contents {
-			t.Fatalf("failed stop changed %s: %v", file.Path, err)
+			t.Fatalf("a refused stop changed %s: %v", file.Path, err)
 		}
 	}
 	lock, err := os.Open(filepath.Join(plan.manifest.Root, "tick", "timer.lock"))
@@ -159,38 +132,35 @@ func TestUserTimerFencesOwnershipAndUncertainManager(t *testing.T) {
 		t.Fatalf("lock fixture = %t, %v", locked, err)
 	}
 	fake.calls, fake.failAt = nil, 0
-	if _, err := retained.Apply(ctx, false, fake.run); err == nil || len(fake.calls) != 0 {
-		t.Fatalf("competing mutation: calls %v, err %v", fake.calls, err)
+	if _, err := plan.remove(ctx, fake.run); err == nil || len(fake.calls) != 0 {
+		t.Fatalf("competing removal: calls %v, err %v", fake.calls, err)
 	}
 	lock.Close()
 	service := plan.files[0]
-	replacement := "keep this edited unit"
+	const replacement = "keep this edited unit"
 	fake.onNext = func() {
 		if err := os.WriteFile(service.Path, []byte(replacement), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := retained.Apply(ctx, false, fake.run); err == nil || len(fake.calls) != 2 {
-		t.Fatalf("post-stop drift: calls %v, err %v", fake.calls, err)
+	if _, err := plan.remove(ctx, fake.run); err == nil || len(fake.calls) != 2 {
+		t.Fatalf("edit after the stop: calls %v, err %v", fake.calls, err)
+	}
+	fake.calls = nil
+	if path, err := plan.remove(ctx, fake.run); path != service.Path || err == nil || len(fake.calls) != 0 {
+		t.Fatalf("edited file = %q, calls %v, err %v", path, fake.calls, err)
 	}
 	if data, err := os.ReadFile(service.Path); err != nil || string(data) != replacement {
 		t.Fatalf("edited file was lost: %q, %v", data, err)
 	}
-	if err := os.Remove(service.Path); err != nil {
-		t.Fatal(err)
-	}
 	outside := filepath.Join(t.TempDir(), "kept")
-	if err := os.WriteFile(outside, []byte(replacement), 0600); err != nil {
+	if err := errors.Join(os.Remove(service.Path), os.WriteFile(outside, []byte(replacement), 0600), os.Symlink(outside, service.Path)); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, service.Path); err != nil {
-		t.Fatal(err)
-	}
-	fake.calls = nil
-	if _, err := retained.Apply(ctx, false, fake.run); err == nil || len(fake.calls) != 0 {
-		t.Fatalf("symlink must refuse before manager: calls %v, err %v", fake.calls, err)
+	if _, err := plan.remove(ctx, fake.run); err == nil || len(fake.calls) != 0 {
+		t.Fatalf("a link reached the manager: calls %v, err %v", fake.calls, err)
 	}
 	if data, err := os.ReadFile(outside); err != nil || string(data) != replacement {
-		t.Fatalf("symlink target changed: %q, %v", data, err)
+		t.Fatalf("link target changed: %q, %v", data, err)
 	}
 }

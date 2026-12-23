@@ -55,6 +55,7 @@ var configShowOrder = []struct{ path, key string }{
 	{"workspace.snapshotEnabled", "workspace.snapshotEnabled"}, {"workspace.snapshotIntervalMs", "workspace.snapshotIntervalMs"},
 	{"notifications.replyBatchWindowMs", "notifications.replyBatchWindowMs"}, {"notifications.typingQuietMs", "notifications.typingQuietMs"},
 	{"ui.paneBadge", "ui.paneBadge"}, {"user.name", "user.name"},
+	{"service.mode", "service.mode"},
 }
 
 // JSON is native Report::Show json: resolved, sources, paths, themeError, in

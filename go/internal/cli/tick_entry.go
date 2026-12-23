@@ -37,24 +37,9 @@ func (app application) runTick(ctx context.Context, root home.Root, inv invocati
 	}
 	ctx, stop := interrupt.NotifyTermination(ctx)
 	defer stop()
-	complete, err := tick.Run(ctx, root, tick.RunOptions{
-		Executable: executable, Build: Version, Foreground: len(inv.path) == 2,
-		WorkspaceCapture: api.SupportsOperation("workspace.capture"),
-		Checks:           func(store *storage.Storage) tick.CheckLane { return app.checkRuns(root, store) },
-		SendTimer: func(ctx context.Context, store *storage.Storage, timer storage.DigestTimer) (core.DispatchAcceptance, error) {
-			delivery := app.apiDispatchDelivery(root)
-			settings, err := delivery.Settings()
-			if err != nil {
-				return "", err
-			}
-			service := storage.NewRequestService(store, wallClock{})
-			item, err := service.SendDigestTimer(ctx, timer, settings.RetentionDays)
-			if err == nil && item.Acceptance == core.DispatchQueued {
-				delivery.Wake(ctx, store, service, item, core.DirectDispatchWake{SenderName: "anonymous", Message: timer.Rule.Output.Prompt}, core.RequestDeliveryRequest, settings.PasteDelay)
-			}
-			return item.Acceptance, err
-		},
-	}, func(report tick.MinuteReport) error {
+	options := app.clockOptions(root, executable)
+	options.Foreground = len(inv.path) == 2
+	complete, err := tick.Run(ctx, root, options, func(report tick.MinuteReport) error {
 		fields := []clistyle.DetailField{
 			{Label: "accepted", Value: strconv.FormatUint(report.Jobs.Accepted, 10)},
 			{Label: "recovered", Value: strconv.FormatUint(report.Jobs.Recovered, 10)},
@@ -73,4 +58,26 @@ func (app application) runTick(ctx context.Context, root home.Root, inv invocati
 		return 1
 	}
 	return 0
+}
+
+// clockOptions is what every clock runs, however it was started.
+func (app application) clockOptions(root home.Root, executable string) tick.RunOptions {
+	return tick.RunOptions{
+		Executable: executable, Build: Version,
+		WorkspaceCapture: api.SupportsOperation("workspace.capture"),
+		Checks:           func(store *storage.Storage) tick.CheckLane { return app.checkRuns(root, store) },
+		SendTimer: func(ctx context.Context, store *storage.Storage, timer storage.DigestTimer) (core.DispatchAcceptance, error) {
+			delivery := app.apiDispatchDelivery(root)
+			settings, err := delivery.Settings()
+			if err != nil {
+				return "", err
+			}
+			service := storage.NewRequestService(store, wallClock{})
+			item, err := service.SendDigestTimer(ctx, timer, settings.RetentionDays)
+			if err == nil && item.Acceptance == core.DispatchQueued {
+				delivery.Wake(ctx, store, service, item, core.DirectDispatchWake{SenderName: "anonymous", Message: timer.Rule.Output.Prompt}, core.RequestDeliveryRequest, settings.PasteDelay)
+			}
+			return item.Acceptance, err
+		},
+	}
 }

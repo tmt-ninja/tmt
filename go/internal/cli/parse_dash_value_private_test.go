@@ -341,8 +341,6 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 		"sub typo orch talks":         {"orch", "talks", "resumx"},
 		"sub bogus tick":              {"tick", "bogus"},
 		"sub typo tick":               {"tick", "rux"},
-		"sub bogus tick timer":        {"tick", "timer", "bogus"},
-		"sub typo tick timer":         {"tick", "timer", "instalx"},
 		"sub bogus workspace":         {"workspace", "bogus"},
 		"sub typo workspace":          {"workspace", "restorx"},
 		// Native requires a workspace subcommand since #7153 (workspace.rs
