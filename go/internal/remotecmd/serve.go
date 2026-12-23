@@ -154,6 +154,9 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 				cfg.ObjectRead = hub.ServeRead
 				cfg.Prepare = prepareOrigin(hub, sessions)
 			}
+			if network != nil {
+				network.open(root, hub)
+			}
 			site := door.NewSite(routes, cfg, door.NewPages(origin, machine.ID, window, prefix).WithPairing(pair))
 			site.Reads = door.NewReads(core.Executable())
 			site.Reads.Launch = launch
