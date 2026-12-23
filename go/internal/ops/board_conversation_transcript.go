@@ -159,7 +159,7 @@ func (s *convSession) transcriptContext(a *boardApp, row *Object, agent *finalsK
 
 // holdsContent: something held stands in for the loading placeholder.
 func (s *convSession) holdsContent() bool {
-	return s.reply != nil || len(s.outgoing) > 0 || len(s.finals) > 0 || len(s.restoredSends()) > 0 ||
+	return s.reply != nil || len(s.outgoing) > 0 || len(s.finals) > 0 || len(s.restoredSends()) > 0 || len(s.waiting) > 0 ||
 		s.paneOutput.kind == observationObserved && !s.paneOutput.page.empty()
 }
 
