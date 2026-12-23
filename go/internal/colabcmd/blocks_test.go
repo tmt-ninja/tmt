@@ -22,6 +22,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "__decoder" {
 		os.Exit(Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, nil))
 	}
+	if len(os.Args) == 4 && os.Args[1] == "__writer" {
+		os.Exit(colabpages.Run(func() int { return renamePage(os.Args[2], os.Args[3]) }))
+	}
 	if filepath.Base(os.Args[0]) == "tmt-colab" {
 		os.Exit(installedCommand())
 	}

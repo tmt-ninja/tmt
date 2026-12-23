@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -440,7 +439,7 @@ func (c *command) block(ctx context.Context, args []string) error {
 				}
 			}
 		}
-		return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		return c.read(ctx, func(o *page.Owner) error {
 			v, err := o.Read(ctx, id)
 			if err != nil {
 				return err

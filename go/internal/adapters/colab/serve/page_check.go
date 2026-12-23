@@ -79,6 +79,9 @@ func CheckPages(ctx context.Context, root, exe string) (_ *PageCheck, err error)
 	if err != nil {
 		return nil, err
 	}
+	if err = db.HoldRead(ctx); err != nil {
+		return nil, err
+	}
 	return inspectPages(ctx, &page.Owner{Key: key, Store: db, Decoder: dec}, nil, nil)
 }
 

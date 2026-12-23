@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
+	"modernc.org/sqlite"
 )
 
 const busyMillis = 5000
@@ -32,10 +33,14 @@ func openColabSQLite(path string, writable bool) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", dsn)
+	connector, err := sqlite.NewConnector(dsn)
 	if err != nil {
 		return nil, err
 	}
+	if !writable {
+		connector = &readConnector{Connector: connector}
+	}
+	db := sql.OpenDB(connector)
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	return db, nil

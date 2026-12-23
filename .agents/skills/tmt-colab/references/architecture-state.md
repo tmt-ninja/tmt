@@ -605,6 +605,9 @@ group and socket after stop.
   `Store::read` and `Store::write_existing` open only
   existing 0600 state owned by the user, create nothing and never migrate;
   `write_existing` requires the serve lifecycle lock and exactly the current schema.
+  `ReadLocal` holds one read transaction for its whole callback (`Store.HoldRead`), so a callback needs no check that
+  the space stayed the same; it must not call Core, Remote or a pager. A command that prints from it uses
+  `command.read`, which keeps the output until the space is free ([contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#what-a-read-shows-8753)).
   Database admission checks path metadata without opening a separate file descriptor, so it cannot
   release another connection's POSIX locks; SQLite opens retain `SQLITE_OPEN_NOFOLLOW`.
   Both existing-state paths check the version derived from `MIGRATIONS`; a future

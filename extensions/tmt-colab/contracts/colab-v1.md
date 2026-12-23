@@ -1990,6 +1990,18 @@ machine and a power cut. This holds for every commit of `space.db` and of `pages
   crash that left typed text, the commands of `0.1.0-alpha.695` can say `database is locked` instead of that a
   newer release is needed.
 
+#### What a read shows (#8753)
+
+A command that reads the space itself, such as `show`, `ls`, `page read`, `subpage ls`, `storage` or a dry run, shows it as it
+was at one moment, in one SQLite read transaction. A change that someone else commits meanwhile is not in the answer and is
+no reason to refuse it. With a running serve nobody waits. Without one the space has a rollback journal: a write waits for
+the read, at most five seconds, and then fails as `database is locked` with nothing written. A read command does not print, and
+does not ask Core or Remote, while it holds the space. What those add, such as links, lock presence and attachment sizes, is
+as of their own answer. `COLAB_ERROR` with `conflicting Colab stream receipt` from such a read therefore speaks of the stored
+page, for example of a frozen one, and repeating the read does not help.
+
+A command that writes reads its base the same way. Its commit still checks that base, and refuses it if the page moved on.
+
 ### Backups (#8101)
 
 `tmt colab backup FOLDER` copies the space into a new folder. With a running serve or without one, nobody waits:

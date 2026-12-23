@@ -87,14 +87,6 @@ func digestOf(b []byte) []byte {
 	return sum[:]
 }
 
-// ReadGeneration fences multi-step previews on a single-connection, read-only
-// store. Any commit by another connection invalidates a pending estimate.
-func (s *Store) ReadGeneration(ctx context.Context) (int64, error) {
-	var generation int64
-	err := s.db.QueryRowContext(ctx, "PRAGMA data_version").Scan(&generation)
-	return generation, err
-}
-
 // LocalWriterID derives the ID without registering a device during a preview.
 func (k *Keyring) LocalWriterID() (string, error) {
 	if k.closed {

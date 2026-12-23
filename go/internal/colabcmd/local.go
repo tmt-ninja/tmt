@@ -1,6 +1,7 @@
 package colabcmd
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -40,7 +41,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 		if !c.json || len(args) != 2 {
 			return errInputInvalid
 		}
-		return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		return c.read(ctx, func(o *page.Owner) error {
 			out, err := o.Store.DeletedPages(ctx, o.Key)
 			if err != nil {
 				return err
@@ -201,7 +202,13 @@ func (c *command) local(ctx context.Context, args []string) error {
 	if subpages || dashboard {
 		args = args[1:]
 	}
-	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+	// Core is asked before or after the read, never while the space is held.
+	var door serve.Door
+	if c.json && (subpages || args[0] == "show") {
+		door = serve.CreationDoor(c.core, c.stop.Load)
+	}
+	finish := func() error { return nil }
+	err := c.read(ctx, func(o *page.Owner) error {
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err
@@ -226,7 +233,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 			return c.print(object{"spaceId": catalog.Space, "pageId": id, "pageType": "shell", "title": meta["title"], "shell": meta["shell"], "epoch": epoch, "membershipHead": head, "revision": v.Revision})
 		}
 		if subpages || args[0] == "show" {
-			return c.inspectPage(ctx, o, catalog, id, v, subpages)
+			return c.inspectPage(ctx, o, catalog, id, v, subpages, door)
 		}
 		source, _ := v.Content["html"].(string)
 		if meta, _ := v.Content["meta"].(object); selection.legacy && (meta["pageType"] != "blocks" || meta["convertedAt"] == nil) {
@@ -268,9 +275,6 @@ func (c *command) local(ctx context.Context, args []string) error {
 		meta, _ := v.Content["meta"].(object)
 		epoch, head := v.ReadHead()
 		out := object{"spaceId": catalog.Space, "pageId": id, "revision": v.Revision, "source": source, "meta": meta, "blocks": v.Content["blocks"], "usage": usage, "state": manualState(meta), "epoch": epoch, "membershipHead": head}
-		if locks := c.visibleLocks(ctx, v, local); len(locks) > 0 {
-			out["editLocks"] = locks
-		}
 		out["questionStates"], err = o.QuestionStates(ctx, v, false)
 		if err != nil {
 			return err
@@ -280,11 +284,36 @@ func (c *command) local(ctx context.Context, args []string) error {
 				out[key] = value
 			}
 		}
-		if selection.active() {
-			return c.selectedSource(source, out, selection)
+		finish = func() error {
+			if locks := c.visibleLocks(ctx, v, local); len(locks) > 0 {
+				out["editLocks"] = locks
+			}
+			if selection.active() {
+				return c.selectedSource(source, out, selection)
+			}
+			return c.print(out)
 		}
-		return c.print(out)
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	return finish()
+}
+
+// read runs a command that prints one state of the space. The output leaves
+// once the space is no longer held: a pager may take it slowly, and without a
+// serve others wait to write.
+func (c *command) read(ctx context.Context, read func(*page.Owner) error) error {
+	out := c.out
+	var printed bytes.Buffer
+	c.out = &printed
+	err := serve.ReadLocal(ctx, c.root, c.exe, read)
+	c.out = out
+	if _, e := out.Write(printed.Bytes()); err == nil {
+		err = e
+	}
+	return err
 }
 
 // Full IDs can go straight to operations which check page existence.
@@ -681,7 +710,7 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 	}
 	days := expiryDays(settings)
 	cutoff := time.Now().UnixMilli() + 7*dayMS
-	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+	return c.read(ctx, func(o *page.Owner) error {
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err

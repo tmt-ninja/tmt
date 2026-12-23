@@ -18,6 +18,7 @@ import (
 )
 
 // ReadLocal opens an existing store without creating or upgrading any state.
+// All that read sees is one state of the space (see Store.HoldRead).
 func ReadLocal(ctx context.Context, root, exe string, read func(*page.Owner) error) error {
 	return readLocal(ctx, root, exe, "", read)
 }
@@ -58,6 +59,9 @@ func readLocal(ctx context.Context, root, exe, about string, read func(*page.Own
 				return err
 			}
 		}
+	}
+	if err = db.HoldRead(ctx); err != nil {
+		return err
 	}
 	return read(&page.Owner{Key: key, Store: db, Decoder: dec})
 }

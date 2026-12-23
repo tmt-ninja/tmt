@@ -306,16 +306,11 @@ func (p CleanupPage) valid(code int, id string, dry bool) bool {
 	return code == 200 && p.Freed.History != nil && (!dry || *p.Freed.History == 0)
 }
 
-// PreviewCleanup keeps both estimates on a single read-only connection.
-// Discard the entire result if the space changed between the two reads.
+// PreviewCleanup makes both estimates from the same state of the space.
 func PreviewCleanup(ctx context.Context, root, exe, id string, source *string) (CleanupPage, *page.HistoryPreview, error) {
 	var r CleanupPage
 	var preview *page.HistoryPreview
 	err := ReadLocal(ctx, root, exe, func(o *page.Owner) error {
-		start, err := o.Store.ReadGeneration(ctx)
-		if err != nil {
-			return err
-		}
 		u, v, err := storagePage(ctx, o, id)
 		if err != nil {
 			return err
@@ -328,17 +323,7 @@ func PreviewCleanup(ctx context.Context, root, exe, id string, source *string) (
 			}
 		}
 		preview, err = o.PreviewHistory(ctx, v, source)
-		if err != nil {
-			return err
-		}
-		end, err := o.Store.ReadGeneration(ctx)
-		if err != nil {
-			return err
-		}
-		if end != start {
-			return ErrStaleBase
-		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return CleanupPage{}, nil, err
