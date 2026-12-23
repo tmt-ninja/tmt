@@ -16,9 +16,9 @@ const (
 	BackgroundCommand = "__clock"
 	// startReport is how long a requested start waits for the clock's report.
 	startReport = 5 * time.Second
-	// usualPath follows the installation's own folder when no person's PATH is
-	// recorded. A terminal host is often in one of the two package folders.
-	usualPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	// systemPath follows the installation's own folder when no person's PATH is
+	// recorded. The self-test adds the folder of a running host.
+	systemPath = "/usr/bin:/bin:/usr/sbin:/sbin"
 )
 
 // backgroundVariables is everything a background clock takes from its caller.
@@ -45,7 +45,7 @@ func (s Starter) environment(root home.Root, path string) []string {
 		return !slices.Contains(backgroundVariables, key)
 	})
 	if path == "" {
-		path = usualPath
+		path = systemPath
 	}
 	return append(env, "PATH="+filepath.Dir(s.Executable)+string(os.PathListSeparator)+path)
 }

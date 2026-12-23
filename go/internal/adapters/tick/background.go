@@ -4,12 +4,18 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"math"
 	"net"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 const (
@@ -22,6 +28,7 @@ const (
 
 var (
 	errClockHost = errors.New("The background clock may not connect to a terminal host that members use.")
+	errClockTmux = errors.New("The background clock did not find tmux. Start it once from your own terminal, so that it knows your PATH.")
 	// errClockDeclined ends a background clock that a person's stop overtook.
 	errClockDeclined = errors.New("The background clock was stopped before it started.")
 )
@@ -32,18 +39,40 @@ var (
 func probeClock(ctx context.Context, store *storage.Storage) error {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	sockets, err := store.ClockProbe(ctx)
+	servers, err := store.ClockProbe(ctx)
 	if err != nil {
 		return errors.Join(errClockStorage, err)
 	}
-	for _, socket := range sockets {
-		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	for _, server := range servers {
+		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", server.Socket)
 		if errors.Is(err, fs.ErrPermission) {
 			return errClockHost
 		}
-		if err == nil {
-			_ = conn.Close()
+		if err != nil {
+			continue
 		}
+		_ = conn.Close()
+		if err := findHostProgram(server); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// findHostProgram adds the folder of a running host's own program to PATH when
+// PATH does not have it. The clock often starts without a person's PATH, and
+// the server shows which program its members use.
+func findHostProgram(server core.ServerEvidence) error {
+	if _, found := invoke.FindExecutable(server.Host, os.Getenv("PATH")); found {
+		return nil
+	}
+	if server.PID <= math.MaxInt32 {
+		if program := sys.ProcessExecutable(int(server.PID)); filepath.Base(program) == server.Host && invoke.IsExecutable(program) {
+			return os.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+filepath.Dir(program))
+		}
+	}
+	if server.Host == "tmux" {
+		return errClockTmux
 	}
 	return nil
 }
@@ -142,8 +171,10 @@ func backgroundFault(err error, now uint64) *ServiceFault {
 		return nil
 	}
 	code, message, _ := Failure(err)
-	if errors.Is(err, errClockHost) {
-		code, message = "TICK_HOST_UNREACHABLE", errClockHost.Error()
+	for _, host := range []error{errClockHost, errClockTmux} {
+		if errors.Is(err, host) {
+			code, message = "TICK_HOST_UNREACHABLE", host.Error()
+		}
 	}
 	return &ServiceFault{Code: code, Message: safeFault(message), AtMs: now}
 }

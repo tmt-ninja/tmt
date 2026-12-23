@@ -4,12 +4,14 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
 // ClockProbe proves that this process can write the store, and returns the
-// sockets of the external hosts that recorded members live on.
-func (s *Storage) ClockProbe(ctx context.Context) ([]string, error) {
-	var sockets []string
+// external host servers that recorded members live on.
+func (s *Storage) ClockProbe(ctx context.Context) ([]core.ServerEvidence, error) {
+	var servers []core.ServerEvidence
 	// A write transaction takes the write lock even when it changes nothing.
 	err := s.transact(ctx, false, func(r records) error {
 		bindings, err := r.Bindings().List()
@@ -17,12 +19,11 @@ func (s *Storage) ClockProbe(ctx context.Context) ([]string, error) {
 			return err
 		}
 		for _, binding := range bindings {
-			if server := binding.Server; server.Host != "pty" && filepath.IsAbs(server.Socket) {
-				sockets = append(sockets, server.Socket)
+			if server := binding.Server; server.Host != "pty" && filepath.IsAbs(server.Socket) && !slices.Contains(servers, server) {
+				servers = append(servers, server)
 			}
 		}
 		return nil
 	})
-	slices.Sort(sockets)
-	return slices.Compact(sockets), err
+	return servers, err
 }

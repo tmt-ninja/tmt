@@ -8,17 +8,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
@@ -111,7 +110,9 @@ func newServiceWorld(t *testing.T) *serviceWorld {
 		for deadline := time.Now().Add(25 * time.Second); len(w.processes()) != 0; time.Sleep(50 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				for _, pid := range w.processes() {
-					_ = syscall.Kill(pid, syscall.SIGKILL)
+					if child, err := os.FindProcess(pid); err == nil {
+						_ = child.Kill()
+					}
 				}
 				t.Error("a background clock outlived its test")
 				return
@@ -121,15 +122,23 @@ func newServiceWorld(t *testing.T) *serviceWorld {
 	return w
 }
 
+// inspectHost runs a read-only system tool.
+func inspectHost(t *testing.T, path string, args ...string) string {
+	t.Helper()
+	result, err := process.Runner{}.Run(context.WithoutCancel(t.Context()), ports.ProcessSpec{Path: path, Args: args,
+		Env: []string{"LC_ALL=C"}, Timeout: 10 * time.Second, MaxOut: 4 << 20})
+	if err != nil || result.ExitCode != 0 || result.Truncated {
+		t.Fatalf("%s: status %d, %v", path, result.ExitCode, err)
+	}
+	return string(result.Stdout)
+}
+
 // processes lists the clocks that run this world's own binary.
 func (w *serviceWorld) processes() []int {
 	w.Helper()
-	out, err := exec.Command("ps", "-axww", "-o", "pid=,command=").Output()
-	if err != nil {
-		w.Fatal(err)
-	}
+	out := inspectHost(w.T, "/bin/ps", "-axww", "-o", "pid=,command=")
 	var pids []int
-	for line := range strings.Lines(string(out)) {
+	for line := range strings.Lines(out) {
 		fields := strings.Fields(line)
 		if len(fields) == 3 && fields[1] == w.launcher && fields[2] == tick.BackgroundCommand {
 			pid, err := strconv.Atoi(fields[0])
@@ -291,11 +300,11 @@ func TestBackgroundClockStartsOnceAndStaysStopped(t *testing.T) {
 func requireNoNetwork(t *testing.T, pid int) {
 	t.Helper()
 	if runtime.GOOS == "darwin" {
-		out, err := exec.Command("/usr/sbin/lsof", "-nP", "-a", "-p", strconv.Itoa(pid), "-d", "0-65535").Output()
-		if err != nil || !strings.Contains(string(out), strconv.Itoa(pid)) {
-			t.Fatalf("lsof = %s, %v", out, err)
+		out := inspectHost(t, "/usr/sbin/lsof", "-nP", "-a", "-p", strconv.Itoa(pid), "-d", "0-65535")
+		if !strings.Contains(out, strconv.Itoa(pid)) {
+			t.Fatalf("lsof did not find the clock: %s", out)
 		}
-		if strings.Contains(string(out), "IPv4") || strings.Contains(string(out), "IPv6") {
+		if strings.Contains(out, "IPv4") || strings.Contains(out, "IPv6") {
 			t.Fatalf("the clock has a network socket:\n%s", out)
 		}
 		return
