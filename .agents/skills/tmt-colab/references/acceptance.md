@@ -39,7 +39,7 @@ before execution. Keep that directory unchanged throughout both acceptance runs.
 
 Run it twice for lifecycle acceptance; it remains a recorded manual gate on the PR head.
 The separate advisory `colab-browser.yml` acceptance job runs once weekly, manually,
-or for a PR carrying `colab-acceptance`, as eight shards of whole spec files assigned by measured duration
+for selected PRs (one smoke job for a Core-only PR) or a PR carrying `colab-acceptance`, as eight shards of whole spec files assigned by measured duration
 to fit each shard’s cutoff (`typescript/scripts/colab-acceptance-shards.mjs`); each shard uses one
 app/native build and one Playwright worker. PR runs test the default merge ref and record
 both the PR head and tested merge SHA in each shard's `tested-head.txt`. It retains exact build hashes, test outcomes and bounded assertion locations/timeouts

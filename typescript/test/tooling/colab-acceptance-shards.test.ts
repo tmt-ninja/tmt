@@ -8,6 +8,8 @@ import {
   acceptanceShardFiles,
   listAcceptanceFiles,
   loadShardWeights,
+  SMOKE_CASES,
+  smokeSelection,
   splitAcceptanceFiles,
 } from '../../scripts/colab-acceptance-shards.mjs';
 
@@ -100,6 +102,32 @@ describe('Colab acceptance shards', () => {
     );
     expect(() => splitAcceptanceFiles(files, 0, weights)).toThrow(/positive integer/);
     expect(() => acceptanceShardFiles(9, 8)).toThrow(/between 1 and/);
+  });
+
+  it('names one existing case per smoke flow and filters to exactly those', () => {
+    const { files: chosen, grep } = smokeSelection();
+    expect(chosen).toEqual([
+      'acceptance/open-launch.spec.ts',
+      'acceptance/page-save.spec.ts',
+      'acceptance/discussion.spec.ts',
+      'acceptance/ask.spec.ts',
+      'acceptance/short-links.spec.ts',
+    ]);
+    const pattern = new RegExp(grep);
+    for (const [file, title] of SMOKE_CASES) {
+      // Playwright greps "project path describe title", the path from the config's directory.
+      expect(`acceptance acceptance/${file} Some describe (#1) ${title}`).toMatch(pattern);
+      expect(`acceptance acceptance/${file} ${title}`).toMatch(pattern);
+      expect(`acceptance acceptance/${file} ${title} on a phone`).not.toMatch(pattern);
+      expect(`acceptance acceptance/other-${file} ${title}`).not.toMatch(pattern);
+    }
+    const [file, title] = SMOKE_CASES[0];
+    for (const source of [
+      '',
+      `test('${title}', a);\ntest('${title}', b);`,
+      `test('${title} x', a)`,
+    ])
+      expect(() => smokeSelection([[file, title]], () => source)).toThrow('exactly once');
   });
 
   it('is what the workflow runs, and its command line carries no unquoted path', () => {

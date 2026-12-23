@@ -451,8 +451,16 @@ select every Colab browser job. Inside `.github/`, `contracts/`, `scripts/`, `ty
 `typescript/test/`, only `colabSharedInputs` paths do that (#8028): the workflow, the local
 actions and workflows it uses, the scripts they run with their relative imports, and files Colab
 sources read outside the extension. The selector's own `changes` job is not counted.
-If the diff selects acceptance, adding the label does not duplicate it. Otherwise
-adding `colab-acceptance` starts the wave, including for a PR opened with the label.
+A Core-only PR runs one smoke job instead of the eight shards (`colab_smoke`): existing cases for
+pair and open, edit and save, comment, Ask with its answer, and the page again after Colab restarts
+(`SMOKE_CASES`, no retry). Core-only means it has a Go file under `COLAB_CORE_ONLY_GO` in
+`ci-scope.mjs`, every other path could not select acceptance on its own, and nothing under
+`design/`, the Colab, Remote or Digest extensions, the local actions or the Colab workflow changed;
+no other Colab job is selected. Anything else runs all eight, as do release cuts, schedules and
+dispatches. If a release cut fails because of a Core-only PR, its author fixes it and the package
+leaves the list.
+If the diff selects all eight, adding the label does not duplicate them. Otherwise
+adding `colab-acceptance` starts the eight, including for a smoke head or a PR opened with the label.
 New PR heads can cancel superseded work. Label edits never interrupt acceptance.
 Release dispatches isolate evidence by run ID and pin the captured cut. Served and acceptance
 restore the same versioned Chromium cache as component specs. Eight shards
