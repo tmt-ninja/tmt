@@ -247,7 +247,11 @@ export function checkPublishedRelease({
       flags.push(`the latest release is ${latest?.tag_name ?? 'missing'}, not ${tag}`);
     }
   } else if (latest?.tag_name === tag) {
-    flags.push(`${tag} became the latest release, which only a CLI release may be`);
+    flags.push(
+      product === 'cli'
+        ? `${tag} is still the latest release, though ${highestCliTag} is the highest published`
+        : `${tag} became the latest release, which only a CLI release may be`
+    );
   } else if (!latest) {
     flags.push('the repository has no latest release, so install.sh would not resolve');
   } else {
@@ -355,25 +359,31 @@ function verifyPublishedAssets({
   if (!release) return { results: [fail('published', `there is no published release ${tag}`)] };
 
   // GitHub moves `latest` a moment after publishing, like the rest: wait for the state the policy
-  // expects before judging it.
-  const latest = settle(() => {
+  // expects before judging it. Another CLI release may publish meanwhile, so as in
+  // `convergeCliLatest` the highest version is read again after `latest`, and both are judged
+  // from that one observation.
+  const highestCli = () =>
+    product === 'cli'
+      ? (publishedReleases(api.listReleases(), 'cli')[0]?.tag_name ?? null)
+      : undefined;
+  const observed = settle(() => {
+    const before = highestCli();
     const current = api.latestRelease();
-    const highest =
-      product === 'cli' ? publishedReleases(api.listReleases(), 'cli')[0]?.tag_name : null;
+    const highest = highestCli();
     return {
-      ok: product === 'cli' ? current?.tag_name === highest : current?.tag_name !== tag,
+      ok:
+        product === 'cli'
+          ? before === highest && current?.tag_name === highest
+          : current?.tag_name !== tag,
       current,
       highest,
     };
-  }, retry).current;
+  }, retry);
   const tagCommit = api.tagCommit(tag);
   const results = checkPublishedRelease({
     release,
-    latest,
-    highestCliTag:
-      product === 'cli'
-        ? (publishedReleases(api.listReleases(), 'cli')[0]?.tag_name ?? null)
-        : undefined,
+    latest: observed.current,
+    highestCliTag: observed.highest,
     tagCommit,
     product,
     tag,
