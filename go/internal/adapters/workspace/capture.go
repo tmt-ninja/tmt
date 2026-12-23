@@ -158,8 +158,10 @@ func captureRounds(ctx context.Context, root home.Root, key string, event bool,
 		store.close()
 		published = published || changed
 		if err != nil {
-			if event || due {
-				// Left for the next capture: what was missed is not saved yet.
+			if event {
+				// Left for the next capture: what changed is not saved yet. One
+				// that only answers a mark does not put it back, or every hook on
+				// a busy host would observe again at once.
 				_ = markCaptureMissed(root, key)
 			}
 			return published, err
@@ -295,7 +297,7 @@ func captureRecordedStore(ctx context.Context, root home.Root, key string, nowMs
 	}
 	missed := store.takeMissed()
 	defer func() {
-		if missed && (!attempted || reason != "" && reason != "unchanged") {
+		if missed && !attempted {
 			_ = markCaptureMissed(root, key)
 		}
 		store.close()

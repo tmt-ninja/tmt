@@ -10,8 +10,9 @@ rechecks current native host and identity evidence before its own effects.
 has one stable, nonblocking `publication.lock`. Capture never waits for a busy lock.
 An event that finds it held leaves the private mark `capture-missed` and tries once
 more; the holder answers the mark with another capture after it lets go, at most five
-in one process. An event's failed capture leaves the mark too, which makes the next
-capture due at once. The 200 ms capture budget bounds observing the host, not reading
+in one process. An event's failed capture leaves the mark too. A mark makes the next
+capture due at once, one time: a hook or clock that answers it and fails does not put it
+back, so the ordinary period applies again. The 200 ms capture budget bounds observing the host, not reading
 the settings, the lock or the previous snapshot. The directory and documents must be owned by the user and
 private; symlinks, malformed documents and uncertain ownership are refused.
 
