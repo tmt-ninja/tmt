@@ -9,6 +9,7 @@ import {
   type CSSProperties,
   type RefObject,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { BrowserAction } from '@tmt/browser-ui/react';
 import { BlockToast } from '@tmt/browser-ui/blocks';
 import { advance, type Changed, type Left, type Visit } from './block-lock-visits.js';
@@ -129,7 +130,9 @@ function useRegions(
       });
       setDrawn((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
     };
-    const sizes = new ResizeObserver(measure);
+    // In the frame that shows the page's change: a region never stands a frame behind its blocks.
+    const follow = () => flushSync(measure);
+    const sizes = new ResizeObserver(follow);
     const watch = () => {
       sizes.disconnect();
       sizes.observe(page);
@@ -139,7 +142,7 @@ function useRegions(
     const changes = new MutationObserver((records) => {
       if (records.every((row) => (row.target as Element).closest?.('.block-lock-layer'))) return;
       watch();
-      measure();
+      follow();
     });
     changes.observe(page, { childList: true, subtree: true, attributeFilter: ['open', 'hidden'] });
     document.fonts?.addEventListener('loadingdone', measure);

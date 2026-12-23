@@ -103,6 +103,8 @@ interface Moment {
   names: Record<string, number>;
   /** Blocks with a mark of their own. */
   own: number;
+  /** Blocks that reach out of the one region around the whole page. */
+  outside: number;
   frames: { state: string; tone: string; top: number; height: number }[];
 }
 interface Shift {
@@ -155,7 +157,14 @@ async function watch(page: Page) {
         }),
       );
       const own = document.querySelectorAll('[data-recent-update]').length;
-      const next = { phase: state.phase, names, own, frames };
+      const region = document.querySelector('[data-testid="block-lock"]')?.getBoundingClientRect();
+      const outside = region
+        ? [...document.querySelectorAll('[data-block-id]')].filter((node) => {
+            const { top, bottom, height } = node.getBoundingClientRect();
+            return height && (top < region.top - 1 || bottom > region.bottom + 1);
+          }).length
+        : 0;
+      const next = { phase: state.phase, names, own, outside, frames };
       const last = seen.at(-1);
       if (JSON.stringify(next) !== JSON.stringify(last)) seen.push(next);
       requestAnimationFrame(look);
@@ -227,6 +236,8 @@ for (const [width, theme] of [
     expect(most).toEqual({ regions: 1, names: 1 });
     // The blocks were new on the page just before the lock: no mark of theirs stands in the region.
     expect(seen.filter((row) => row.frames.length && row.own)).toEqual([]);
+    // The region holds every block in the frame that draws them.
+    expect(seen.filter((row) => row.outside)).toEqual([]);
     // It appears once, and stays until it has faded.
     const states = seen.map((row) => row.frames[0]?.state ?? '');
     expect(states.filter((state, at) => state !== states[at - 1])).toEqual([
