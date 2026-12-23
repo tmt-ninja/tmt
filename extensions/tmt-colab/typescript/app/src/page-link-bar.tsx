@@ -141,7 +141,11 @@ function PageLinkBar({
     const node = root.current!;
     const pageChrome = fromPanel
       ? []
-      : [...(surface?.closest('.page')?.querySelectorAll('.tmt-side-rail, .tmt-side-panel') ?? [])];
+      : [
+          ...(surface
+            ?.closest('.page')
+            ?.querySelectorAll<HTMLElement>('.tmt-side-rail, .tmt-side-panel') ?? []),
+        ];
     const place = () => {
       const insetTop = Math.max(0, placement.current.inset());
       if (!surface) {
@@ -155,14 +159,20 @@ function PageLinkBar({
       let right = Math.min(viewport.clientWidth, rect.right);
       let bottom = Math.min(viewport.clientHeight, rect.bottom);
       for (const chrome of pageChrome) {
-        const box = chrome.getBoundingClientRect();
+        // Fixed parts, by the place they take: a panel still on its way in reserves it already.
+        const box = {
+          left: chrome.offsetLeft,
+          top: chrome.offsetTop,
+          width: chrome.offsetWidth,
+          height: chrome.offsetHeight,
+        };
         if (
           !box.width ||
           !box.height ||
           box.left >= right ||
-          box.right <= left ||
+          box.left + box.width <= left ||
           box.top >= bottom ||
-          box.bottom <= top
+          box.top + box.height <= top
         )
           continue;
         // Desktop tools sit at the right of the page; the phone sheet and rail sit below it.

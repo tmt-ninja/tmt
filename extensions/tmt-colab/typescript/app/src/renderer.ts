@@ -47,6 +47,10 @@ const MAX_FIT_WIDTH = 4096;
 const HEIGHT_UPDATE_MS = 100;
 /** How long a reveal waits for the frame's answer before reporting that nothing was found. */
 const REVEAL_MS = 3000;
+/** How long the frame has to say where a new width puts its text (#8816), and how long it keeps its
+ * old width for that answer. */
+const HOLD_PLACE_MS = 1000;
+const HOLD_WIDTH_MS = 100;
 /** A reveal whose target lies below the height the frame has so far finishes its scroll only when
  * the frame grows within this time, and never after the reader has scrolled. */
 const PENDING_SCROLL_MS = 2000;
@@ -383,6 +387,10 @@ export async function mountRenderer(
   },
 ): Promise<{
   readonly snapshot: RenderSnapshot;
+  /** The frame is about to take another width because a panel opens or closes beside it (#8816):
+   * the line at the top of the window stays there. The frame keeps its width until it has said where
+   * that line goes; call the result once its box has the new width, with how far the box is moved. */
+  holdPlace(): (by: number) => void;
   /** Recompute viewport room after trusted content above the frame changes height. */
   resize(): void;
   /** Paint `theme` instead of the app's (`options.theme`); absent follows the app again. */
@@ -626,6 +634,17 @@ export async function mountRenderer(
     lastHeight = Math.min(MAX_RENDER_HEIGHT, Math.max(floorHeight(), previousHeight ?? 0)),
     innerScroll = false,
     scrolledAt = -Infinity;
+  // The window's place while the frame takes a new width (#8816).
+  let heldPlace: { until: number; scrollY: number } | undefined;
+  // Its old width, until it has measured the new one.
+  let heldWidth: { next: number; timer: ReturnType<typeof setTimeout> } | undefined;
+  const releaseWidth = () => {
+    if (!heldWidth) return;
+    clearTimeout(heldWidth.timer);
+    heldWidth = undefined;
+    frame.style.removeProperty('width');
+    frame.style.removeProperty('translate');
+  };
   // The part of a window-scrolled frame the reader sees (#6090): from under the header to above
   // the bottom chrome, clamped to the frame, in its own whole pixels. Cosmetic: the frame centres
   // its page-level modals there. Sent at most once per animation frame, only when it changed.
@@ -887,7 +906,10 @@ export async function mountRenderer(
     }
     // A mockup's Auto page adds the width it fits in to its height reports (#7244).
     const fields =
-      fitting && value.type === 'colab.render.height' && Object.hasOwn(value, 'width') ? 4 : 3;
+      value.type === 'colab.render.reflow' ||
+      (fitting && value.type === 'colab.render.height' && Object.hasOwn(value, 'width'))
+        ? 4
+        : 3;
     if (ready && value.renderId === snapshot.renderId && Object.keys(value).length === fields) {
       if (
         value.type === 'colab.render.height' &&
@@ -916,6 +938,35 @@ export async function mountRenderer(
           clearTimeout(heightTimer);
           applyHeight();
         } else if (heightTimer === undefined) heightTimer = setTimeout(applyHeight, remaining);
+        return;
+      }
+      if (
+        value.type === 'colab.render.reflow' &&
+        typeof value.by === 'number' &&
+        Number.isSafeInteger(value.by) &&
+        Math.abs(value.by) <= MAX_RENDER_HEIGHT &&
+        typeof value.width === 'number'
+      ) {
+        // An answer for a width that has since changed again says nothing.
+        if (value.width !== (heldWidth ? heldWidth.next : frame.clientWidth)) return;
+        const held = heldPlace;
+        // Once before the new width and once after it, and never after the reader scrolled.
+        const measured = !!heldWidth;
+        releaseWidth();
+        heldPlace = undefined;
+        if (
+          !held ||
+          innerScroll ||
+          performance.now() > held.until ||
+          Math.abs(window.scrollY - held.scrollY) >= 1
+        )
+          return;
+        const top = Math.max(0, window.scrollY + value.by);
+        window.scrollTo({ top, behavior: 'instant' });
+        if (measured) heldPlace = { until: held.until, scrollY: window.scrollY };
+        // The frame may not have its full height yet: finish the scroll once it grows.
+        if (window.scrollY < top - 1)
+          pendingScroll = { top, until: held.until, scrollY: window.scrollY };
         return;
       }
       if (
@@ -2219,6 +2270,30 @@ export async function mountRenderer(
   };
   return {
     resize,
+    holdPlace: () => {
+      if (stopped || !ready || innerScroll || window.scrollY <= 0) {
+        releaseWidth();
+        heldPlace = undefined;
+        return () => {};
+      }
+      heldPlace = { until: performance.now() + HOLD_PLACE_MS, scrollY: window.scrollY };
+      // A second click before the answer: the frame still has the width it had at the first.
+      const width = frame.clientWidth;
+      return (by) => {
+        releaseWidth();
+        const next = frame.clientWidth;
+        if (stopped || next === width) return;
+        frame.style.width = `${width}px`;
+        // Its box is moved from its old place; the frame has not left it.
+        frame.style.translate = `${-by}px`;
+        heldWidth = { next, timer: setTimeout(releaseWidth, HOLD_WIDTH_MS) };
+        channel.port1.postMessage({
+          type: 'colab.render.measure',
+          renderId: snapshot.renderId,
+          width: next,
+        });
+      };
+    },
     setTheme: (theme?: Theme) => {
       chosenTheme = theme;
       sendTheme();

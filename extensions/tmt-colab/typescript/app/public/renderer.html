@@ -3171,6 +3171,18 @@
           port.onmessage = (event) => {
             const v = event.data;
             if (frameMessage(v)) return;
+            // The width this frame is about to take (#8816): cosmetic, it grants nothing.
+            if (
+              v?.type === 'colab.render.measure' &&
+              Object.keys(v).length === 3 &&
+              v.renderId === renderId &&
+              Number.isInteger(v.width) &&
+              v.width > 0 &&
+              v.width <= MAX_VIEWPORT
+            ) {
+              if (!innerScroll) measurePlace(v.width);
+              return;
+            }
             if (
               v?.type === 'colab.render.task-checkboxes' &&
               Object.keys(v).length === 3 &&
@@ -3861,6 +3873,85 @@
             addEventListener('scroll', scheduleOutline, { passive: true });
           }
           addEventListener('resize', scheduleHeight);
+          // The line at the top of the visible band (#8816). A new frame width wraps the text above it
+          // again, so the parent is told how far the line goes and scrolls the window by that.
+          let place, placeTimer, kept;
+          const sendReflow = (by, width) =>
+            parent.postMessage(
+              { type: 'colab.render.reflow', renderId, by: Math.round(by), width },
+              '*',
+            );
+          const placeTop = ({ node, offset }) => {
+            if (!node.isConnected) return NaN;
+            if (node.nodeType !== Node.TEXT_NODE) return node.getBoundingClientRect().top;
+            const range = document.createRange();
+            range.setStart(node, Math.min(offset, node.length));
+            return range.getBoundingClientRect().top;
+          };
+          const notePlace = () => {
+            placeTimer = undefined;
+            place = undefined;
+            const root = document.documentElement;
+            const y = parseFloat(root.style.getPropertyValue('--tmt-ui-viewport-top')) + 1;
+            if (stopped || !(y > 1)) return;
+            const hit = document.elementFromPoint(innerWidth / 2, y);
+            if (!hit) return;
+            const caret = document.caretPositionFromPoint?.(
+              Math.max(1, hit.getBoundingClientRect().left + 2),
+              y,
+            );
+            const next = caret
+              ? { node: caret.offsetNode, offset: caret.offset }
+              : { node: hit, offset: 0 };
+            place = { ...next, top: placeTop(next), width: innerWidth };
+          };
+          const schedulePlace = () => {
+            if (!stopped && placeTimer === undefined) placeTimer = setTimeout(notePlace, 100);
+          };
+          // Asked before the width changes, so the parent can change width and scroll in one frame. The
+          // page is laid out at that width and put back before anything is painted. What that misses,
+          // such as a width media query, the resize below still reports.
+          function measurePlace(width) {
+            clearTimeout(placeTimer);
+            notePlace();
+            if (!place) return sendReflow(0, width);
+            // The words of the last movement, while the reader has not moved them: the first of the
+            // line that wraps there now can be others, and would drift by a line each time.
+            const band = parseFloat(
+              document.documentElement.style.getPropertyValue('--tmt-ui-viewport-top'),
+            );
+            const top = kept ? placeTop(kept) : NaN;
+            if (Math.abs(top - band - kept?.gap) < 2) place = { ...place, ...kept, top };
+            kept = { node: place.node, offset: place.offset, gap: place.top - band };
+            const { style } = document.documentElement;
+            const names = ['width', 'box-sizing'];
+            const own = names.map((name) => [
+              name,
+              style.getPropertyValue(name),
+              style.getPropertyPriority(name),
+            ]);
+            style.setProperty('width', `${width}px`, 'important');
+            style.setProperty('box-sizing', 'border-box', 'important');
+            const next = placeTop(place);
+            for (const [name, value, priority] of own) {
+              style.removeProperty(name);
+              if (value) style.setProperty(name, value, priority);
+            }
+            const by = Math.round(next - place.top) || 0;
+            place.top += by;
+            sendReflow(by, width);
+          }
+          if (!inlinePreview) {
+            document.addEventListener('tmt-ui-viewport', schedulePlace);
+            addEventListener('resize', () => {
+              if (place && place.width !== innerWidth) {
+                const by = Math.round(placeTop(place) - place.top);
+                place = undefined;
+                if (by) sendReflow(by, innerWidth);
+              }
+              schedulePlace();
+            });
+          }
           addEventListener(
             'pagehide',
             () => {

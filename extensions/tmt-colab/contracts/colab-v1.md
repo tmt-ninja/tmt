@@ -3324,6 +3324,18 @@ sizes of page-level parts in flow (the block sheet menu, the shell) by the band,
 frame's own viewport they grow with the page. A nested design-system stage keeps its own box. The message is cosmetic and grants nothing. It does tell author script where the reader
 has scrolled, which is acceptable because the frame has no network.
 
+**Reading place (#8816).** A side panel that opens or closes beside a window-scrolled frame changes
+the frame's width, and the text above the reader wraps again. Before it changes the width, the parent
+sends exactly `{type:"colab.render.measure", renderId, width}` over the private channel. The renderer
+lays the page out at that width without painting it and answers with exactly
+`{type:"colab.render.reflow", renderId, by, width}`: how many whole pixels the line at the top of the
+visible band goes, from -1,000,000 to 1,000,000. The parent then changes the width and scrolls the
+window by it in one step, or changes the width after 100 milliseconds without an answer. The renderer
+sends the same message after a resize that moved the line further. The parent accepts one answer
+before the new width and one after it, only within one second of a panel change it made itself, for
+the current render ID and that width, and while the window stands where it left it. Any other message
+is ignored. The value is cosmetic and grants nothing.
+
 Author CSS must use the explicit root `data-theme` selectors to follow Colab's choice;
 the bundled skill's starter includes them and matching `color-scheme` declarations.
 CSS keyed only on `prefers-color-scheme` continues to follow the OS. This cosmetic

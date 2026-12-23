@@ -173,10 +173,30 @@ for (const width of [1440, 390])
       });
       const beforePanel = await frame.boundingBox(),
         scrollBeforePanel = await page.evaluate(() => window.scrollY);
+      const html = page.frameLocator('iframe').locator('html');
+      const under = (await bar.boundingBox())!.height + 1 - beforePanel!.y;
+      await html.evaluate((node, y) => {
+        const x = node.querySelector('main p')!.getBoundingClientRect().left + 2;
+        const caret = document.caretPositionFromPoint(x, y)!;
+        const line = document.createRange();
+        line.setStart(caret.offsetNode, caret.offset);
+        Object.assign(window, { line });
+      }, under);
+      const lineTop = async () =>
+        (await frame.boundingBox())!.y +
+        (await html.evaluate(
+          () => (window as unknown as { line: Range }).line.getBoundingClientRect().top,
+        ));
+      const lineBeforePanel = await lineTop();
       await (await pageAction(page, 'Comments')).click();
       const comments = commentsRegion(page);
       await expect(comments).toBeVisible();
-      expect(await page.evaluate(() => window.scrollY)).toBe(scrollBeforePanel);
+      // The line under the bar stays (#8816). Beside the panel this page is narrower and its `vw`
+      // sizes above that line smaller, so the window scrolls by what they lost.
+      await expect
+        .poll(async () => Math.abs((await lineTop()) - lineBeforePanel))
+        .toBeLessThanOrEqual(1);
+      if (width <= 760) expect(await page.evaluate(() => window.scrollY)).toBe(scrollBeforePanel);
       await expectSidePanel(page, frame, beforePanel!);
       await page.screenshot({
         path: test.info().outputPath(`1586-${width}-${theme}-comments.png`),
