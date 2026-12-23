@@ -338,9 +338,10 @@ for (const [width, wait] of [
         .getByRole('button', { name: TITLES[3], exact: true })
         .click();
     } else if (width === 980) {
-      await page.getByRole('button', { name: /^\d+ more tabs/ }).click();
+      // The panel leaves this bar too little for a row of tabs: its count opens the list.
+      await view.getByRole('button', { name: '8 tabs' }).click();
       await page
-        .getByRole('list', { name: /more tabs/ })
+        .getByRole('dialog', { name: '8 tabs' })
         .getByRole('button', { name: TITLES[3], exact: true })
         .click();
     } else await tab(page, 3).click();
@@ -427,10 +428,14 @@ for (const width of [761, 980, 1279])
         );
       expect(ends.length).toBeGreaterThan(1);
       expect(Math.max(...ends)).toBeLessThanOrEqual(edge);
-      // Every other page is still one list away.
-      await view.locator('.tmt-ui-document-tabs-more').click();
-      await page.getByRole('button', { name: TITLES[3], exact: true }).last().click();
-      await shown(page, 3);
+      // Every other page is still one list away, and the panel does not cover the list.
+      await view.locator('.tmt-ui-document-tabs-more > button').click();
+      await reviewScreenshot(page, `8815-panel-beside-list-${width}-${theme}.png`);
+      await view
+        .locator('.tmt-ui-document-tabs-list')
+        .getByRole('button', { name: TITLES[4], exact: true })
+        .click();
+      await shown(page, 4);
       await expect(panel).toBeVisible();
     });
 

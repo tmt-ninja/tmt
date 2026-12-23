@@ -1264,7 +1264,7 @@ function OpeningTools() {
           label: pageTools[tool].shortLabel,
           ...pageTools[tool],
           ...(tool === 'select'
-            ? { onActivate: nothing }
+            ? { inert: true, onActivate: nothing }
             : {
                 controls: `${id}-${tool === 'resources' ? 'resources' : 'panel'}`,
                 expanded: panel === tool,
@@ -1272,18 +1272,20 @@ function OpeningTools() {
               }),
         }))}
         end={
-          <BrowserIconAction
-            type="button"
-            variant="text"
-            label={text.more}
-            icon={
-              <>
-                <Ellipsis />
-                <span className="tmt-side-rail-label">{text.more}</span>
-              </>
-            }
-            onActivate={nothing}
-          />
+          <span className="page-opening-more" inert>
+            <BrowserIconAction
+              type="button"
+              variant="text"
+              label={text.more}
+              icon={
+                <>
+                  <Ellipsis />
+                  <span className="tmt-side-rail-label">{text.more}</span>
+                </>
+              }
+              onActivate={nothing}
+            />
+          </span>
         }
       />
       <BrowserSidePanel
@@ -2836,7 +2838,7 @@ function OpenPage({
       if (
         !event.isTrusted ||
         // The page that was left stays mounted, not drawn, while the next one loads (#8815).
-        host.current?.parentElement?.getClientRects().length === 0 ||
+        !host.current?.parentElement?.getClientRects().length ||
         quickSwitcherOwner.current?.open ||
         event.defaultPrevented ||
         editing ||

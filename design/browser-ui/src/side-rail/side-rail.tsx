@@ -42,6 +42,8 @@ export interface BrowserSideRailItem {
   controls?: string;
   expanded?: boolean;
   disabled?: boolean;
+  /** Drawn as it will be, before it can be used: for a page on its way. */
+  inert?: boolean;
   busy?: boolean;
   ariaKeyShortcuts?: string;
   buttonRef?: Ref<HTMLButtonElement>;
@@ -113,7 +115,7 @@ export function BrowserSideRail({ label, items, callout, end, scope }: BrowserSi
   return (
     <div ref={setNode} className="tmt-side-rail" role="group" aria-label={label}>
       {items.map((item) => (
-        <div key={item.id} className="tmt-side-rail-item" data-id={item.id}>
+        <div key={item.id} className="tmt-side-rail-item" data-id={item.id} inert={item.inert}>
           <BrowserIconAction
             type="button"
             variant="text"
@@ -243,6 +245,8 @@ function joinSide(
     },
   };
   if (latest.current.open) placeSidePanel(key, panel, mark);
+  // It was closed while its page was not drawn: nothing is left to move.
+  else panel.left();
   return {
     turn(open: boolean) {
       if (sidePanelStands(key, node) !== open) turnSidePanel(key, panel, open, mark);
@@ -265,7 +269,7 @@ export function BrowserSidePanel(props: BrowserSidePanelProps) {
   if (open && !present) setPresent(true);
   const shown = useRef(props);
   if (open || !present) shown.current = props;
-  const opened = useRef(!open);
+  const wasOpen = useRef(open);
   const motion = useRef<((open: boolean) => void) | null>(null);
   useLayoutEffect(() => {
     if (!node) return;
@@ -278,14 +282,16 @@ export function BrowserSidePanel(props: BrowserSidePanelProps) {
   }, [node, scope]);
   useLayoutEffect(() => motion.current?.(open), [open, node, scope]);
   useLayoutEffect(() => {
+    // React runs this again when a page that was put away is drawn again; that opens nothing.
+    const opens = open && !wasOpen.current;
+    wasOpen.current = open;
     if (!open || !node) return;
     const document = node.ownerDocument;
     const origin = document.activeElement;
     // Focus starts on the selected tab, the panel's first control, unless the host already moved it
     // into the panel, as a new thread's field does. A panel that was open before this one mounted,
     // as from page to page, takes no focus from the control that is in use.
-    const stood = !opened.current && origin && origin !== document.body;
-    opened.current = true;
+    const stood = !opens && origin && origin !== document.body;
     if (!stood && !node.contains(document.activeElement))
       node
         .querySelector<HTMLElement>('[role="tab"][aria-selected="true"], .tmt-side-panel-title')

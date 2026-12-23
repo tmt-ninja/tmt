@@ -73,9 +73,13 @@ test('a held open shows the frame by 400 ms and keeps it for at least 200 ms', a
   await expect(app(page).locator('iframe')).toHaveCount(0);
   await expect(
     frame(page).getByRole('button', {
-      name: /comments|files|share|export|manage|chat|more actions/i,
+      name: /files|share|export|manage|more/i,
     }),
   ).toHaveCount(0);
+  // Only the panel's openers work before the page is there; the choice is the window's (#8815).
+  await expect(
+    frame(page).getByRole('group', { name: 'Page tools' }).getByRole('button'),
+  ).toHaveText(['Chat', 'Comments']);
   // Reduced motion (this suite's default) shows the mark still.
   const animations = await frame(page).evaluate(
     (element) =>

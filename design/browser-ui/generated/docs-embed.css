@@ -3330,6 +3330,27 @@ svg.tmt-ui-tree-chevron {
   background: var(--tmt-ui-surface-hover);
 }
 
+.tmt-ui-shell-bar:has(.tmt-ui-document-tabs-sheet) {
+  z-index: 60;
+}
+
+@media (min-width: 761px) {
+  .tmt-ui-document-tabs[data-compact] {
+    position: relative;
+  }
+  .tmt-ui-document-tabs-sheet {
+    position: absolute;
+    inset: calc(100% + var(--tmt-ui-space-s)) auto auto 0;
+    width: 320px;
+    max-height: min(70dvh, 480px);
+    border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+    border-radius: var(--tmt-ui-radius-menu);
+  }
+  .tmt-ui-document-tabs-scrim {
+    background: transparent;
+  }
+}
+
 }
 
 /* src/chat/chat.css */
