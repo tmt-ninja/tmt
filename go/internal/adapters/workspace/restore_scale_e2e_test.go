@@ -251,9 +251,9 @@ func (s *scaleTeam) quiet() {
 	})
 }
 
-func (s *scaleTeam) restore(wantExit int) (result restoredTeam) {
+func (s *scaleTeam) restore(wantExit int, generation ...string) (result restoredTeam) {
 	s.w.t.Helper()
-	res := s.w.runJSON(restoreRun{outside: true}, &result, "workspace", "restore", "--socket", s.w.socket)
+	res := s.w.runJSON(restoreRun{outside: true}, &result, append([]string{"workspace", "restore", "--socket", s.w.socket}, generation...)...)
 	if res.ExitCode != wantExit {
 		for _, row := range result.Revival {
 			if row.Status == "failed" {
@@ -265,6 +265,28 @@ func (s *scaleTeam) restore(wantExit int) (result restoredTeam) {
 	}
 	s.w.adoptServer()
 	return result
+}
+
+// fullest is the saved workspace a person picks from the list: most agents.
+func (s *scaleTeam) fullest() string {
+	s.w.t.Helper()
+	var list struct {
+		Snapshots []struct {
+			Generation string
+			Agents     int
+		}
+	}
+	s.w.requireOK(s.w.runJSON(restoreRun{outside: true}, &list, "workspace", "ls", "--socket", s.w.socket), "list the snapshots")
+	best, agents := "", 0
+	for _, saved := range list.Snapshots {
+		if saved.Agents > agents {
+			best, agents = saved.Generation, saved.Agents
+		}
+	}
+	if agents != scaleMembers {
+		s.w.t.Fatalf("no saved workspace has the whole team: %+v", list.Snapshots)
+	}
+	return best
 }
 
 // place is where every pane and every running member is, as a person sees it.
@@ -369,11 +391,13 @@ func TestWorkspaceRestoreBringsAWholeTeamBackHoweverOftenItIsAsked(t *testing.T)
 		}
 
 		// A member that a person started somewhere else meanwhile stays there.
+		// Its start saves a workspace without the closed session, so the
+		// fullest one is chosen from the list.
 		w.tmux("kill-session", "-t", "=core")
 		w.waitFor(10*time.Second, "the closed session's members to end", func() bool { return len(team.live()) < scaleMembers })
 		w.tmux("new-window", "-d", "-t", "=misc:", "-n", "elsewhere", "-e", "PATH="+w.paneEnv, shellWord(w.rt.executable)+" resume member-08")
 		w.waitFor(10*time.Second, "the member to run elsewhere", func() bool { return strings.Contains(team.live()["member-08"], "|elsewhere|") })
-		moved := team.restore(0)
+		moved := team.restore(0, team.fullest())
 		index := slices.IndexFunc(moved.Revival, func(row restoredMember) bool { return row.Name == "member-08" })
 		if index < 0 || moved.Revival[index].Message != "skipped (already running)" ||
 			!strings.Contains(team.live()["member-08"], "|elsewhere|") || len(team.live()) != scaleMembers {
