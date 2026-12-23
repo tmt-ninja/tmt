@@ -54,7 +54,7 @@ var errDamagedMarks = errors.New("the marker file is damaged")
 func unreadableMarks(dir string, err error) *failure {
 	path := filepath.Join(dir, marksFile)
 	if errors.Is(err, errDamagedMarks) {
-		return fail(driverprotocol.ErrorUnavailable, "the marker file "+path+" is damaged; delete it, then resume the agents")
+		return fail(driverprotocol.ErrorUnavailable, "the marker file "+path+" is damaged; delete it, exit the agents in Rex, then resume them")
 	}
 	return fail(driverprotocol.ErrorUnavailable, "the marker file "+path+" could not be read")
 }

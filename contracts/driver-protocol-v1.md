@@ -198,8 +198,8 @@ own. A driver that declares `stateDir: true` gets one directory for it:
   markers. Invalid content, content over its bound, and a file or lock that could not
   be read or taken in time are `unavailable`, never "no marker": core would read a
   missing marker as a pane that is no longer bound. `publish` never replaces a damaged
-  file. It refuses with `failed` and names the file and the way out: delete it, then
-  resume the agents.
+  file. It refuses with `failed` and names the file and the way out: delete it, exit
+  the agents, then resume them.
 - **Compare and set:** with `conditionalPublish`, the driver compares and replaces
   under one lock, and replaces the file atomically.
 - **Weaker evidence:** the marker is not on the pane, so another `TMT_HOME` does not
@@ -866,6 +866,12 @@ a start; a workspace restore runs `resume` and holds no launch code.
   only the member's record changed, because another command cleared its lost pane,
   `resume` looks again, at most twice, and starts it. When another command starts
   the member, the refusal says where.
+- **One process per session.** A member can lose its binding while its agent still
+  runs: its host lost the marker, or another command cleared the lost pane while
+  the agent was ending. `resume` then waits up to 10 s for the process that the
+  session's last hook reported; `resume --move` does not wait. If it still runs,
+  both refuse with `RUNTIME_CONFLICT` and name it. A shared Codex server proves
+  nothing here.
 
 #### Built-in driver switch
 

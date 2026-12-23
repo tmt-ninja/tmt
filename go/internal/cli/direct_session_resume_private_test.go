@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,18 +57,23 @@ func TestResumeAfterIndependentlyRecordedSessionMatchesNative(t *testing.T) {
 	// changed row (run.rs:745-760), so the old key stays.
 	const attached = "status=5 argv= stderr=error: An agent is still attached to this pane (possibly suspended). Resume it with fg or exit it first"
 	want := map[string]string{
-		"resume gone":    "status=0 ",
-		"resume live":    "status=5 argv= stderr=error: Direct is already running in tmux pane ",
-		"resume stopped": "status=5 argv= stderr=error: The recorded agent is still attached to pane ",
-		"resume unknown": "status=5 argv= stderr=error: TMT cannot confirm that the recorded agent in pane ",
-		"run gone":       "status=0 ",
-		"run live":       attached,
-		"run stopped":    attached,
-		"run unknown":    "status=1 argv= stderr=warning: " + flavor.Binary + ": automatic delivery is off for this run: TMT can't confirm who owns this pane; retry after this command exits",
+		"resume gone":         "status=0 ",
+		"resume live":         "status=5 argv= stderr=error: Direct is already running in tmux pane ",
+		"resume stopped":      "status=5 argv= stderr=error: The recorded agent is still attached to pane ",
+		"resume unknown":      "status=5 argv= stderr=error: TMT cannot confirm that the recorded agent in pane ",
+		"resume unbound":      "status=5 argv= stderr=error: Direct's session still runs in process ",
+		"resume unbound gone": "status=0 ",
+		"run gone":            "status=0 ",
+		"run live":            attached,
+		"run stopped":         attached,
+		"run unknown":         "status=1 argv= stderr=warning: " + flavor.Binary + ": automatic delivery is off for this run: TMT can't confirm who owns this pane; retry after this command exits",
 	}
 	for _, command := range []string{"resume", "run"} {
-		for _, mode := range []string{"gone", "live", "stopped", "unknown"} {
+		for _, mode := range []string{"gone", "live", "stopped", "unknown", "unbound", "unbound gone"} {
 			row := command + " " + mode
+			if want[row] == "" {
+				continue // Only a resume continues the remembered session.
+			}
 			results := map[string]string{}
 			for _, rt := range runtimes {
 				results[rt.name] = independentResumeOutcome(t, ctx, rt.executable, rt.rootKey, bin, command, mode)
@@ -169,6 +175,9 @@ IFS= read -r keep
 			}
 		}
 	}
+	if strings.HasPrefix(mode, "unbound") {
+		detachOnlyBinding(t, root)
+	}
 	if err := os.WriteFile(steps+".go", nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -196,6 +205,52 @@ IFS= read -r keep
 	return outcome
 }
 
+// detachOnlyBinding leaves the remembered session, with the process that its
+// last hook reported, and no binding: its host lost the marker while the agent
+// keeps running.
+func detachOnlyBinding(t *testing.T, root home.Root) {
+	t.Helper()
+	store, err := storage.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var bound core.Binding
+	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+		identity, err := tx.Identities().FindByCanonicalName("direct")
+		if err != nil {
+			return err
+		}
+		binding, err := tx.Bindings().FindByIdentity(identity.ID)
+		if err != nil {
+			return err
+		}
+		bound = *binding
+		detached, err := tx.Bindings().Detach(bound, uint64(time.Now().UnixMilli()))
+		if err == nil && !detached {
+			t.Error("the binding was not detached")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	result, err := db.ExecContext(t.Context(), `UPDATE identity_session_preferences SET driver_state_version=3,
+		driver_state=json_object('activity',json_object('session',provider_session_id,'pid',?,'start',?,
+			'state','idle','turn',NULL,'sinceMs',1,'lastActivityMs',1))`,
+		bound.Session.Runtime.PID, bound.Session.Runtime.StartIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed != 1 {
+		t.Fatalf("recorded activity rows = %d, %v", changed, err)
+	}
+}
+
 // recordIndependentSession commits what an independently started Claude
 // leaves after it exited: the first-key admission and the Started commit of
 // a process that is now gone.
@@ -220,7 +275,7 @@ func recordIndependentSession(t *testing.T, ctx context.Context, root home.Root,
 		incarnation = core.ProcessIncarnation{PID: uint64(observed.Incarnation.PID), StartIdentity: observed.Incarnation.Start}
 		pid = child.Process.Pid
 		switch mode {
-		case "gone":
+		case "gone", "unbound gone":
 			_ = child.Process.Kill()
 			_ = child.Wait()
 		default:

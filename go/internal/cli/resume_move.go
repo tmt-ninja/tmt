@@ -212,7 +212,7 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 	}
 	old := refreshed.PriorBinding
 	if old == nil {
-		return nil, nil
+		return nil, bindings.unboundSessionRunning(ctx, refreshed)
 	}
 	server, pane, err := target.probe(ctx)
 	if err != nil || pane == nil {
