@@ -296,7 +296,8 @@ func TestBackgroundClockFindsTheProgramOfARunningHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", "/usr/bin")
+	// The system's own folders can hold a real tmux.
+	t.Setenv("PATH", t.TempDir())
 	running := core.ServerEvidence{Host: filepath.Base(program), PID: uint64(os.Getpid())}
 	if err := findHostProgram(running); err != nil {
 		t.Fatal(err)
