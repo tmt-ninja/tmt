@@ -411,6 +411,8 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   Wait for exit outside the writer. After a 10-second quit or TERM allowance,
   recheck the binding and process before the next action. Send TERM and KILL at
   most once each to the recorded incarnation. Only conclusive exit succeeds.
+  On the built-in host, stop answers only after the supervisor reports the program ended
+  (bounded at 3 s), so a remove right after it reads a settled terminal.
   See the [stop contract](../../../../contracts/extension-api.md#verified-stop-and-identity-remove).
 - Explicit `resume <name> --move` preflights the exact session and caller destination before
   stopping anything. The lifecycle driver proves the captured process is its private main
