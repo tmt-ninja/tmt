@@ -46,10 +46,10 @@
     },
     {
       "name": "browser",
-      "path": "assets/colab-runtime-browser-dfa7156a0f75e623.js",
-      "sha256": "dfa7156a0f75e6239226d82bcd9d40d0279345d090a4cba2c488e7dc7bf148b9",
-      "length": 163238,
-      "gzip": 50080
+      "path": "assets/colab-runtime-browser-a452dd276d6e6b3a.js",
+      "sha256": "a452dd276d6e6b3a0b8d7d44673771d7066b3618e65b5df9901e641d8162280d",
+      "length": 163639,
+      "gzip": 50231
     },
     {
       "name": "blocks",
@@ -67,10 +67,10 @@
     },
     {
       "name": "docs",
-      "path": "assets/colab-runtime-docs-72c678cc6e02ae2d.js",
-      "sha256": "72c678cc6e02ae2d664e31a15f0cf86128f851db45ae3ab5d78b4eaba591389b",
-      "length": 278786,
-      "gzip": 77124
+      "path": "assets/colab-runtime-docs-a0319fb5ddc33718.js",
+      "sha256": "a0319fb5ddc33718421ecd99510f9498f1dd9426c8933cc280da7fa21f85af60",
+      "length": 278864,
+      "gzip": 77165
     }
   ],
   "theme": {
@@ -80,7 +80,7 @@
   },
   "binder": {
     "path": "assets/colab-standalone-binder.js",
-    "sha256": "ba2a47bdd1b8f3d451c10cb89bca8e43a51bd363054ec8aefa206337875b8271",
+    "sha256": "27363935eee47fd2a20b766c945ee9f7c9b0a0112c8661e92f2942e6734d2e3a",
     "length": 116343
   }
 }
