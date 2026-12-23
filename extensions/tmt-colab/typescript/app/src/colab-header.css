@@ -327,6 +327,10 @@ button.colab-work-number:focus-visible {
   .colab-topbar-identity[data-tabs] > :is(h1, .colab-topbar-label) {
     display: none;
   }
+  /* The page's own, hidden name leaves no gap beside the tabs either. */
+  .tmt-ui-topbar-title:has(.colab-document-tabs) {
+    gap: 0;
+  }
   /* A page's rail takes its column from the bar too. A list has none: there the bar's right side is
      wider by that much, so the tabs keep their room. */
   .tmt-ui-shell:not([data-side-rail])
@@ -349,6 +353,22 @@ button.colab-work-number:focus-visible {
     height: 24px;
     min-width: 0;
     overflow: hidden;
+  }
+  /* The first line is never empty, so the first chip leaves it too when it is too wide. */
+  .colab-topbar-chips::before {
+    height: 100%;
+    content: '';
+  }
+  /* Beside a chip the shared mark stands without its word, which is still read. */
+  .tmt-ui-topbar:has(.colab-topbar-chips > *)
+    .page-attention[data-attention='shared']
+    .page-attention-word {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 @media (max-width: 900px) {

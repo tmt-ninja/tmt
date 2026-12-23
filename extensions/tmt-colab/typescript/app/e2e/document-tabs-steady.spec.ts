@@ -296,6 +296,14 @@ for (const [width, theme] of [
     expect(parts.length).toBeGreaterThan(1);
     expect(parts.filter((part) => !part.endsWith(': whole'))).toEqual([]);
     await reviewScreenshot(page, `8815-template-${width}-${theme}.png`);
+    // A wider face than any here: the chip then leaves the bar whole, and the tabs still stand.
+    await page.addStyleTag({ content: '.template-badge { letter-spacing: 12px }' });
+    const [place, wide] = await Promise.all(
+      [page.locator('#tabs-fixture .colab-topbar-chips'), chip].map((one) => one.boundingBox()),
+    );
+    expect(wide!.width).toBeGreaterThan(place!.width);
+    expect(wide!.y).toBeGreaterThanOrEqual(place!.y + place!.height);
+    steady(await frames(page), 'with a chip too wide');
   });
 
 test('a page chosen from "+N" by keyboard gives its tab the focus (#8815)', async ({ page }) => {
