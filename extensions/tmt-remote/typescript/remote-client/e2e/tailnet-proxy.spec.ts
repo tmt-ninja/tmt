@@ -218,9 +218,11 @@ for (const { label, viewport, phone } of [
     expect(await signIn(page)).toBe('unconfirmed');
     expect((await page.reload())?.status()).toBe(502);
     await startDoor();
-    expect((await page.reload())?.status()).toBe(200);
-    // Sessions end with the door; the same device signs in again without a new invitation.
+    // Sessions end with the door; the page signs the same device in without a new invitation.
     expect((await shell(page)).status).not.toBe(200);
+    expect((await page.reload())?.status()).toBe(200);
+    await expect(page.locator('#status')).toContainText('already paired and signed in');
+    expect((await shell(page)).status).toBe(200);
     expect(await signIn(page)).toBe('signed in');
     expect((await shell(page)).status).toBe(200);
 
