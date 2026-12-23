@@ -252,7 +252,8 @@ func (o *Operations) agents(permit *session.Permit) (jsontext.Value, error) {
 		if !idOK {
 			return nil, invalid()
 		}
-		if !permit.Authority.PermitsAgent(id) {
+		// Core marks the person's own identity, which is never an agent to ask.
+		if person, ok := parsed.get("person"); ok && string(person) == "true" || !permit.Authority.PermitsAgent(id) {
 			continue
 		}
 		name, nameOK := text(get("name"))

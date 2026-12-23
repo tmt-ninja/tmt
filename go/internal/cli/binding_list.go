@@ -160,6 +160,7 @@ type bindingPresence struct {
 	resume        *bindingResumeDocument
 	runningDriver *core.DriverName
 	driverSupport string
+	person        bool
 }
 
 func (b bindingCLI) presence(ctx context.Context, entry bindingEntry) bindingPresence {
@@ -374,12 +375,14 @@ type bindingListDocument struct {
 	PlainProgram  *string                `json:"plainProgram,omitempty"`
 	Address       *string                `json:"address"`
 	Driver        *string                `json:"driver"`
+	// Person marks the person's own identity; absent for every other row.
+	Person bool `json:"person,omitzero"`
 }
 
 func (p bindingPresence) listed() bindingListDocument {
 	row := bindingListDocument{
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
-		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
+		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport, Person: p.person,
 	}
 	if row.RunningDriver != nil {
 		row.Hue, _ = core.BuiltinDriverHue(string(*row.RunningDriver))
@@ -719,6 +722,7 @@ type listedBinding struct {
 	display   *core.RuntimeDisplay
 	learning  *core.SessionLearningDisplay
 	preferred *core.DriverName
+	person    bool
 }
 
 type listMode uint8
@@ -856,7 +860,11 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			if err != nil {
 				return rememberedDisplayFailure()
 			}
-			listed := listedBinding{reconciledBinding: row, display: display}
+			metadata, err := tx.Identities().ReadMetadata(row.entry.identity.ID)
+			if err != nil {
+				return err
+			}
+			listed := listedBinding{reconciledBinding: row, display: display, person: metadata["user"] == "true"}
 			if row.state == core.BindingActive {
 				listed.learning, err = readBindingLearning(tx.Bindings(), row.entry.binding, now)
 				if err != nil {
@@ -897,6 +905,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			row.binding.Server.Socket != b.here.Pane.Server || row.binding.Server.PID != b.here.Server.PID) {
 			continue
 		}
+		row.person = entry.person
 		row = b.withRuntimeDisplay(ctx, row, entry.display)
 		row.session.Learning = projectBindingLearning(entry.learning, *row.identity, entry.display)
 		if row.session.Learning == nil && waitingForProviderEvent(row) {
