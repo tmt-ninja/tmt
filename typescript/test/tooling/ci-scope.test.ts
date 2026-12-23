@@ -2767,7 +2767,7 @@ describe('Colab real-binary acceptance selection', () => {
     ).toBe(true);
     expect(select(schema)).toBe(false);
     for (const path of [
-      'extensions/tmt-digest/contracts/digest-v1.md',
+      'extensions/tmt-digest/contracts/vectors/savings-v1.json',
       'extensions/tmt-remote/unmapped/new.txt',
     ]) {
       expect(selectsColabFull(path)).toBe(false);
@@ -2775,8 +2775,45 @@ describe('Colab real-binary acceptance selection', () => {
     }
   });
 
+  it('leaves prose no executable or acceptance spec reads out of acceptance', () => {
+    const prose = [
+      'extensions/tmt-colab/contracts/colab-v1.md',
+      'extensions/tmt-digest/contracts/digest-v1.md',
+      'extensions/tmt-digest/contracts/usage-v1.md',
+      'design/browser-ui/README.md',
+      'design/browser-ui/docs/tui/README.md',
+    ];
+    for (const path of prose) expect(select(path), path).toBe(false);
+    // Skills are embedded by build-colab.sh, so they stay selected.
+    for (const path of [
+      'extensions/tmt-colab/skills/tmt-colab/SKILL.md',
+      'extensions/tmt-digest/skills/tmt-digest/SKILL.md',
+    ])
+      expect(select(path), path).toBe(true);
+    const repository = fileURLToPath(new URL('../../../', import.meta.url));
+    const read = runPackedCommand(
+      'git',
+      [
+        'ls-files',
+        '-z',
+        '--',
+        'extensions/tmt-colab/typescript/app/acceptance',
+        'go/scripts/build-colab.sh',
+        '.github/workflows/colab-browser.yml',
+      ],
+      { cwd: repository, env: process.env }
+    )
+      .split('\0')
+      .filter(Boolean);
+    for (const file of read) {
+      const text = readFileSync(path.join(repository, file), 'utf8');
+      for (const name of ['colab-v1.md', 'digest-v1.md', 'usage-v1.md', 'browser-ui/README.md'])
+        expect(text.includes(name), `${file} reads ${name}`).toBe(false);
+    }
+  });
+
   // The PRs #8028 found selecting every Colab browser job without touching a Colab file. Acceptance
-  // stays selected only through its own roots: Digest's contract (#7891) and the archive note (#8011).
+  // stays selected only through its own roots, such as the archive note (#8011).
   const studyPullRequests: Record<string, { paths: string[]; acceptance: boolean }> = {
     '8000': {
       acceptance: false,
@@ -2797,7 +2834,7 @@ describe('Colab real-binary acceptance selection', () => {
       ],
     },
     '7891': {
-      acceptance: true,
+      acceptance: false,
       paths: [
         '.agents/skills/tmt-ops-dev/references/board-home.md',
         '.github/workflows/go.yml',
