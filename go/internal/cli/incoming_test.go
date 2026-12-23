@@ -83,9 +83,11 @@ func TestInboxSelectsIdentityAndMapsSenderMetadata(t *testing.T) {
 		}
 		known := makeItem("req_known", &from.ID, &content)
 		known.RemoteDevice = "Phone"
+		announced := makeItem("req_news", &from.ID, &content)
+		announced.Revision = 7
 		return core.InboxPage{Items: []core.InboxItem{
 			known, makeItem("req_retired", &unknown, nil), makeItem("req_anon", nil, nil),
-		}, More: true}, nil
+		}, More: true, Announcements: []core.InboxItem{announced}}, nil
 	}}
 	item := func(id string, party, preview any) map[string]any {
 		return map[string]any{
@@ -98,6 +100,10 @@ func TestInboxSelectsIdentityAndMapsSenderMetadata(t *testing.T) {
 	}
 	known := item("req_known", map[string]any{"identityId": string(from.ID), "name": "Lead", "canonicalName": "lead"}, content)
 	known["remoteDevice"] = "Phone"
+	news := item("req_news", map[string]any{"identityId": string(from.ID), "name": "Lead", "canonicalName": "lead"}, content)
+	news["revision"] = float64(7)
+	news["inspectCommand"] = flavor.Binary + " x show req_news --incoming --identity worker"
+	news["ackCommand"] = flavor.Binary + " x ack req_news --incoming --revision 7 --identity worker"
 	assertResponse(t, application{store: store, requests: service},
 		[]string{"inbox", "--identity", string(me.ID), "--from", "Lead", "--limit", "20", "--json"}, 0, map[string]any{
 			"identity": map[string]any{"id": string(me.ID), "name": "Worker", "canonicalName": "worker", "lifetime": "saved"},
@@ -105,7 +111,7 @@ func TestInboxSelectsIdentityAndMapsSenderMetadata(t *testing.T) {
 				known,
 				item("req_retired", map[string]any{"identityId": string(unknown), "name": nil, "canonicalName": nil}, nil),
 				item("req_anon", nil, nil),
-			}, "more": true,
+			}, "more": true, "announcements": []any{news}, "moreAnnouncements": false,
 		})
 }
 

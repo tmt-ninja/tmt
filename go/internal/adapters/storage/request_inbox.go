@@ -36,8 +36,17 @@ func (s *RequestService) Inbox(ctx context.Context, q core.InboxQuery) (core.Inb
 		}
 		page.More = len(items) > int(limit)
 		page.Items = items[:min(len(items), int(limit))]
+		announced, err := announcements(r, q.Recipient, q.Originator, limit+1, now)
+		if err != nil {
+			return err
+		}
+		page.MoreAnnouncements = len(announced) > int(limit)
+		page.Announcements = announced[:min(len(announced), int(limit))]
 		delivery := deliveryProjector{r: r, now: now, calendar: calendar}
-		return delivery.projectInbox(page.Items)
+		if err := delivery.projectInbox(page.Items); err != nil {
+			return err
+		}
+		return delivery.projectInbox(page.Announcements)
 	})
 	return page, err
 }
@@ -135,6 +144,16 @@ const openRequestRule = `recipient_identity_id = ?1 AND (?2 IS NULL OR originato
 			AND NOT EXISTS (SELECT 1 FROM request_delivery_policies p
 				WHERE p.request_id = request_attempts.request_id AND p.mode = 'passthrough')`
 
+// unreadAnnouncements are the announcements that identity ?1 has not acknowledged
+// at ?2. The index skips everything at or below the bulk acknowledgment, so the
+// cost follows the identity's unacknowledged items, not the whole history.
+const unreadAnnouncements = `request_attempts a INDEXED BY request_attempts_recipient_attention
+		WHERE a.recipient_identity_id = ?1 AND a.route_kind = 'inbox' AND a.status = 'queued'
+			AND a.recipient_attention_revision > COALESCE((SELECT acknowledged_through
+				FROM request_recipient_attention_identities WHERE identity_id = ?1), 0)
+			AND a.recipient_attention_acknowledged_revision < a.recipient_attention_revision
+			AND a.request_kind = 'announcement' AND a.withdrawn_at_ms IS NULL AND a.retention_expires_at_ms > ?2`
+
 const contextOpenRequests = 3
 
 // contextOpen reads the reminder of unanswered requests. A terminal send is
@@ -208,6 +227,25 @@ func openRequests(r records, recipient core.IdentityID, originator *core.Identit
 		return nil, err
 	}
 	return items, nil
+}
+
+func announcements(r records, recipient core.IdentityID, originator *core.IdentityID, limit, now uint64) ([]core.InboxItem, error) {
+	return scanRows(r, `SELECT a.request_id, COALESCE((SELECT remote_device FROM request_delivery_policies WHERE request_id = a.request_id), ''),
+			a.originator_kind, a.originator_identity_id, a.prepared_at_ms, a.status, a.recipient_attention_revision,
+			CASE WHEN a.message_expires_at_ms > ?2 THEN substr(CAST(a.message_text AS BLOB), 1, ?5) ELSE NULL END
+		FROM `+unreadAnnouncements+` AND (?3 IS NULL OR a.originator_identity_id = ?3)
+		ORDER BY a.recipient_attention_revision, a.request_id LIMIT ?4`,
+		func(row scanner) (core.InboxItem, error) {
+			var item core.InboxItem
+			var preview []byte
+			err := row.Scan(&item.RequestID, &item.RemoteDevice, &item.Originator.Kind, &item.Originator.IdentityID,
+				&item.PreparedAtMs, &item.Delivery, &item.Revision, &preview)
+			if preview != nil {
+				text := trimPreview(string(preview))
+				item.Preview = &text
+			}
+			return item, err
+		}, recipient, now, originator, limit, previewScalars*utf8.UTFMax)
 }
 
 func trimPreview(text string) string {

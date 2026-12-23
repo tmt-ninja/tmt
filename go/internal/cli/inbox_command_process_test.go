@@ -312,3 +312,51 @@ func TestInboxCommandProcess(t *testing.T) {
 		})
 	})
 }
+
+// An announcement waits beside a request until its own printed command
+// acknowledges it; the request leaves with its answer alone.
+func TestInboxListsUnreadAnnouncementsProcess(t *testing.T) {
+	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+		for _, name := range []string{"Sender", "Receiver"} {
+			w.jsonCommand("identity", "create", name)
+		}
+		news := w.jsonCommand("talk", "Receiver", "backup until 02:00\nsecond line", "--no-reply", "--identity", "Sender")["requestId"]
+		inbox := func() (requests, announcements []any) {
+			doc := w.jsonCommand("inbox", "--identity", "Receiver")
+			return doc["items"].([]any), doc["announcements"].([]any)
+		}
+		requests, announcements := inbox()
+		if len(requests) != 0 || len(announcements) != 1 {
+			t.Fatalf("requests %v, announcements %v", requests, announcements)
+		}
+		text := string(w.run("inbox", "--identity", "Receiver").Stdout)
+		if strings.Contains(text, "Nothing is waiting") || !strings.Contains(text, "backup until 02:00") || strings.Contains(text, "second line") {
+			t.Fatalf("text %q", text)
+		}
+		item := announcements[0].(map[string]any)
+		requireSubset(t, item, map[string]any{"requestId": news, "from.canonicalName": "sender", "preview": "backup until 02:00\nsecond line"})
+		run := func(command any) {
+			t.Helper()
+			args := strings.Fields(command.(string))
+			if args[0] != w.binary {
+				t.Fatalf("command %v", command)
+			}
+			if result := w.run(args[1:]...); result.ExitCode != 0 {
+				t.Fatalf("%v: %+v", command, result)
+			}
+		}
+		run(item["inspectCommand"])
+		if _, left := inbox(); len(left) != 1 {
+			t.Fatal("reading acknowledged the announcement")
+		}
+		w.jsonCommand("talk", "Receiver", "which port?", "--detach", "--identity", "Sender")
+		w.jsonCommand("answer", "Sender", "4173", "--identity", "Receiver")
+		if requests, announcements = inbox(); len(requests) != 0 || len(announcements) != 1 {
+			t.Fatalf("after the answer: requests %v, announcements %v", requests, announcements)
+		}
+		run(item["ackCommand"])
+		if _, left := inbox(); len(left) != 0 {
+			t.Fatalf("after the acknowledgment: %v", left)
+		}
+	})
+}

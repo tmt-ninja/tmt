@@ -175,10 +175,10 @@ IFS= read -r keep
 		if want == "" && tc.state == "running" {
 			// A committed start prints native SessionStart context (GO2-22).
 			want = wantWorkerStartContext(t, worker, tc.transition == "compacted")
-			// Neither the announcement nor the answered request was
-			// acknowledged in X. Stop must not consume either revision.
+			// The announcement was not acknowledged in X, and Stop must not
+			// consume its revision. The answered request no longer counts.
 			if i > 1 {
-				want = strings.Replace(want, "Incoming X items: 0", "Incoming X items: 2", 1)
+				want = strings.Replace(want, "Incoming X items: 0", "Incoming X items: 1", 1)
 			}
 		}
 		if output := readStage(tc.stage); output != want {

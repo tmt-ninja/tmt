@@ -340,12 +340,26 @@ the inbox never offers a request an answer would refuse. Acknowledgment and
 live delivery do not remove a request; a final, originator withdrawal or the deadline does.
 There is no dismiss or decline.
 
-`inbox` is read-only and lists oldest first, at most 50 by default. JSON is
-`{identity,items,more}`; each item has `requestId`, `from`
+`inbox` also lists unread announcements, apart from the requests: those addressed to
+your identity and still queued in its inbox, not withdrawn or past retention, whose
+revision you have not acknowledged. They need no reply, `answer` never selects one,
+and only an acknowledgment, withdrawal or the end of retention removes one.
+
+The `Incoming X items` number that `whoami --context` and every session start print is
+exactly the number of open requests and unread announcements that `inbox` lists without
+`--from` or a limit. An answered request leaves both, whether or not its attention was
+acknowledged; `x listen` still offers that attention. Neither the count nor the list
+writes or acknowledges anything. Both read through an index on the identity, never all
+requests; the announcement read starts above the identity's bulk acknowledgment.
+
+`inbox` is read-only and lists oldest first, at most 50 of each kind by default. JSON is
+`{identity,items,more,announcements,moreAnnouncements}`. `items` holds the requests; each has `requestId`, `from`
 (`{identityId,name,canonicalName}`, or null for an anonymous originator),
 `preparedAtMs`, `delivery`, the bounded `preview` of the original message (null
 once the prompt is no longer retained) and `roomId` when scoped. `more` means
-newer open requests exist beyond the limit. For requests with Remote attribution,
+newer open requests exist beyond the limit, and `moreAnnouncements` the same for
+announcements. An announcement has the fields of an item and `revision`, `inspectCommand`
+(the full text) and `ackCommand` (exactly that revision). For requests with Remote attribution,
 `inbox` items and the `x show` JSON `exchange` object include `remoteDevice`.
 The preview and retained prompt contain only message text. The device label
 is rendered separately for human display.

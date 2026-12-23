@@ -65,10 +65,20 @@ type inboxItemDocument struct {
 	RoomID       *core.RoomID       `json:"roomId,omitempty"`
 }
 
+// inboxAnnouncementDocument needs no reply. Listing it acknowledges nothing.
+type inboxAnnouncementDocument struct {
+	inboxItemDocument
+	Revision       uint64 `json:"revision"`
+	InspectCommand string `json:"inspectCommand"`
+	AckCommand     string `json:"ackCommand"`
+}
+
 type inboxReport struct {
-	Identity identityDocument    `json:"identity"`
-	Items    []inboxItemDocument `json:"items"`
-	More     bool                `json:"more"`
+	Identity          identityDocument            `json:"identity"`
+	Items             []inboxItemDocument         `json:"items"`
+	More              bool                        `json:"more"`
+	Announcements     []inboxAnnouncementDocument `json:"announcements"`
+	MoreAnnouncements bool                        `json:"moreAnnouncements"`
 }
 
 func (r inboxReport) JSON() any                  { return r }
@@ -76,38 +86,64 @@ func (r inboxReport) HumanStream() output.Stream { return output.Stdout }
 func (r inboxReport) ExitStatus() int            { return 0 }
 
 func (r inboxReport) Human(w io.Writer) error {
-	if len(r.Items) == 0 {
+	if len(r.Items) == 0 && len(r.Announcements) == 0 {
 		_, err := fmt.Fprintln(w, "Nothing is waiting on you.")
 		return err
 	}
 	now := time.Now()
-	rows := clistyle.NewTable(clistyle.ColumnFixed, clistyle.ColumnFixed, clistyle.ColumnFixed, clistyle.ColumnDetail)
-	for _, item := range r.Items {
-		preview := "(prompt no longer retained)"
-		if item.Preview != nil && *item.Preview != "" {
-			line, _, found := strings.Cut(*item.Preview, "\n")
-			preview = output.EscapeFrameText(line)
-			if found {
-				preview = strings.TrimSuffix(preview, "\r")
-			}
+	term := outputTerminal(w)
+	var sections []clistyle.ListSection
+	if count := len(r.Items); count > 0 {
+		rows := clistyle.NewTable(clistyle.ColumnFixed, clistyle.ColumnFixed, clistyle.ColumnFixed, clistyle.ColumnDetail)
+		for _, item := range r.Items {
+			rows.AddRow(item.cells(now)...)
 		}
-		if item.RemoteDevice != "" {
-			preview = strings.ReplaceAll(output.RemotePrefix(item.RemoteDevice), "\n", " ") + preview
+		section := clistyle.ListSection{Title: "waiting on you", Count: &count, Rows: rows, Hint: flavor.Binary + " answer <name> \"…\""}
+		if r.More {
+			section.Note = "newer requests not shown; raise --limit"
 		}
-		elapsed := now.Sub(time.UnixMilli(int64(item.PreparedAtMs)))
-		rows.AddRow(
-			clistyle.Cell{Text: partyName(item.From, "anonymous")},
-			clistyle.Cell{Text: clistyle.RelativeTime(elapsed), Token: clistyle.TokenDim},
-			clistyle.Cell{Text: string(item.RequestID), Token: clistyle.TokenDim},
-			clistyle.Cell{Text: preview},
-		)
+		sections = append(sections, section)
 	}
-	count := len(r.Items)
-	section := clistyle.ListSection{Title: "waiting on you", Count: &count, Rows: rows, Hint: flavor.Binary + " answer <name> \"…\""}
-	if r.More {
-		section.Note = "newer requests not shown; raise --limit"
+	if count := len(r.Announcements); count > 0 {
+		rows := clistyle.NewTable(clistyle.ColumnFixed, clistyle.ColumnFixed, clistyle.ColumnFixed, clistyle.ColumnDetail)
+		for _, item := range r.Announcements {
+			rows.AddRow(item.cells(now)...)
+		}
+		section := clistyle.ListSection{Title: "announcements, no reply needed", Count: &count, Rows: rows}
+		if r.MoreAnnouncements {
+			section.Note = "newer announcements not shown; raise --limit"
+		}
+		sections = append(sections, section)
 	}
-	return clistyle.WriteList(w, outputTerminal(w), []clistyle.ListSection{section})
+	if err := clistyle.WriteList(w, term, sections); err != nil {
+		return err
+	}
+	for _, item := range r.Announcements {
+		if err := clistyle.WriteHint(w, term, item.InspectCommand+", then "+item.AckCommand); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (item inboxItemDocument) cells(now time.Time) []clistyle.Cell {
+	preview := "(prompt no longer retained)"
+	if item.Preview != nil && *item.Preview != "" {
+		line, _, found := strings.Cut(*item.Preview, "\n")
+		preview = output.EscapeFrameText(line)
+		if found {
+			preview = strings.TrimSuffix(preview, "\r")
+		}
+	}
+	if item.RemoteDevice != "" {
+		preview = strings.ReplaceAll(output.RemotePrefix(item.RemoteDevice), "\n", " ") + preview
+	}
+	return []clistyle.Cell{
+		{Text: partyName(item.From, "anonymous")},
+		{Text: clistyle.RelativeTime(now.Sub(time.UnixMilli(int64(item.PreparedAtMs)))), Token: clistyle.TokenDim},
+		{Text: string(item.RequestID), Token: clistyle.TokenDim},
+		{Text: preview},
+	}
 }
 
 type answerReport struct {
@@ -249,10 +285,13 @@ func (app application) readInbox(ctx context.Context, me, from *core.Identity, l
 	if err != nil {
 		return inboxReport{}, err
 	}
-	items := make([]inboxItemDocument, 0, len(page.Items))
-	parties := make(map[core.IdentityID]*partyDocument)
+	report := inboxReport{
+		Identity: identityJSON(me), Items: make([]inboxItemDocument, 0, len(page.Items)), More: page.More,
+		Announcements: make([]inboxAnnouncementDocument, 0, len(page.Announcements)), MoreAnnouncements: page.MoreAnnouncements,
+	}
 	if err := app.store.Read(ctx, func(tx ports.StoreTx) error {
-		for _, item := range page.Items {
+		parties := make(map[core.IdentityID]*partyDocument)
+		document := func(item core.InboxItem) (inboxItemDocument, error) {
 			var sender *partyDocument
 			if id := item.Originator.IdentityID; id != nil {
 				var known bool
@@ -261,7 +300,7 @@ func (app application) readInbox(ctx context.Context, me, from *core.Identity, l
 					var err error
 					sender, err = readParty(tx.Identities(), *id)
 					if err != nil {
-						return err
+						return inboxItemDocument{}, err
 					}
 					if sender == nil {
 						sender = &partyDocument{IdentityID: *id}
@@ -269,17 +308,32 @@ func (app application) readInbox(ctx context.Context, me, from *core.Identity, l
 					parties[*id] = sender
 				}
 			}
-			items = append(items, inboxItemDocument{
+			return inboxItemDocument{
 				RequestID: item.RequestID, From: sender, PreparedAtMs: item.PreparedAtMs,
 				Delivery: item.Delivery, MessageState: deliveryJSON(item.MessageState), Preview: item.Preview, RemoteDevice: item.RemoteDevice,
 				RoomID: item.RoomID,
-			})
+			}, nil
+		}
+		for _, item := range page.Items {
+			doc, err := document(item)
+			if err != nil {
+				return err
+			}
+			report.Items = append(report.Items, doc)
+		}
+		for _, item := range page.Announcements {
+			doc, err := document(item)
+			if err != nil {
+				return err
+			}
+			inspect, ack := exchangeCommands(item.RequestID, item.Revision, me, true)
+			report.Announcements = append(report.Announcements, inboxAnnouncementDocument{doc, item.Revision, inspect, ack})
 		}
 		return nil
 	}); err != nil {
 		return inboxReport{}, err
 	}
-	return inboxReport{Identity: identityJSON(me), Items: items, More: page.More}, nil
+	return report, nil
 }
 
 func (app application) answer(ctx context.Context, root home.Root, me, from *core.Identity, id *core.RequestID, body string) output.Report {

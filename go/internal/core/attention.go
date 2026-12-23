@@ -25,11 +25,16 @@ type InboxItem struct {
 	Delivery     AttemptStatus
 	MessageState DeliveryView
 	Preview      *string
+	Revision     uint64 // the attention revision to acknowledge; announcements only
 }
 
+// InboxPage is what waits on one identity: requests that still admit its reply,
+// and announcements it has not acknowledged. The limit applies to each list.
 type InboxPage struct {
-	Items []InboxItem
-	More  bool
+	Items             []InboxItem
+	More              bool
+	Announcements     []InboxItem
+	MoreAnnouncements bool
 }
 
 type XDirection uint8

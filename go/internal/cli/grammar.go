@@ -283,7 +283,7 @@ var grammar = commandSpec{
 			{name: "read", summary: "Print an extra terminal's current screen as text", operands: []operandSpec{required("terminal")}},
 			{name: "send", summary: "Type one line, then Enter, into an extra terminal", operands: []operandSpec{required("terminal"), required("line")}},
 		}},
-		{name: "inbox", summary: "List requests waiting on you for a final response", options: []string{"identity", "limit", "from"}},
+		{name: "inbox", summary: "List requests waiting on you for a final response, and unread announcements", options: []string{"identity", "limit", "from"}},
 		{name: "answer", summary: "Answer the request an identity is waiting on you for",
 			operands: []operandSpec{optional("from"), optional("content")}, options: []string{"identity", "request", "file", "stdin"}},
 		{name: "x", summary: "Inspect and acknowledge exchanges", options: []string{"identity", "limit", "after"}, children: []commandSpec{
