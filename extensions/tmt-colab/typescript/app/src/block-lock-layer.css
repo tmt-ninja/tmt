@@ -141,6 +141,15 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
+  /* No room there: the label takes the column's start, since the regions' names stand at its end, and
+     neither reaches the middle. */
+  .block-lock-lane:not([data-beside]) .block-lock-who {
+    float: inline-start;
+    max-width: calc(50% - 8px);
+  }
+  .block-lock-lane:not([data-beside]) ~ .block-lock-frame .block-lock-chip {
+    max-width: calc(50% - 16px);
+  }
   /* The space between the two is a real one here. */
   .block-lock-lane[data-beside] .block-lock-name + span {
     margin: 0;
