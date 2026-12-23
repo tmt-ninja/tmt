@@ -87,6 +87,19 @@ export async function oneGuestOnOnePage(
   capture?: (page: Page, name: string) => Promise<void>,
 ) {
   const mount = `${hub.prefix}/x/colab/`;
+  const looks = async (page: Page, name: string) => {
+    if (!capture) return;
+    for (const width of [1440, 390])
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        await page.emulateMedia({ colorScheme });
+        await page.waitForTimeout(400);
+        await capture(page, `${name}-${width}-${colorScheme}`);
+      }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ colorScheme: null });
+    await page.waitForTimeout(400);
+  };
   const text = (page: Page, block: string) => page.locator(`[data-block-id="${block}"]`);
   const refused = async (page: Page, wanted: number, routes: readonly string[], body?: unknown) => {
     for (const route of routes) expect(await status(page, route, body), route).toBe(wanted);
@@ -156,6 +169,7 @@ export async function oneGuestOnOnePage(
     return owner.getByRole('region', { name: 'People' });
   };
   const people = await share();
+  await looks(owner, 'owner-share');
   await expect(owner.getByRole('button', { name: /^Delete page/ })).toHaveCount(0);
   await people.getByLabel('Name').fill('Sam');
   await people.getByRole('button', { name: 'Create invite link' }).click();
@@ -165,9 +179,12 @@ export async function oneGuestOnOnePage(
   await expect(owner.getByRole('dialog', { name: 'Launch plan' })).toHaveCount(0);
   const sams = await profile(hub);
   const guest = await sams.newPage();
+  await guest.goto(link);
+  await expect(guest.getByRole('button', { name: 'Join', exact: true })).toBeVisible();
+  await looks(guest, 'join');
   await join(guest, link, 'Sam’s laptop');
   await expect(text(guest, block)).toHaveText('Ship it.', { timeout: 30_000 });
-  await capture?.(guest, 'guest-joined');
+  await looks(guest, 'guest-joined');
   expect(hub.remote('members', 'guests').guests).toEqual([
     {
       memberId: expect.any(String),
@@ -251,7 +268,7 @@ export async function oneGuestOnOnePage(
     timeout: 30_000,
   });
   await expect(guest.locator('[data-block-id]')).toHaveCount(0);
-  await capture?.(guest, 'guest-removed');
+  await looks(guest, 'guest-removed');
   await expect(removing.getByLabel('Name')).toBeVisible({ timeout: 30_000 });
   await owner.keyboard.press('Escape');
   await expect(owner.getByRole('dialog', { name: 'Launch plan' })).toHaveCount(0);
