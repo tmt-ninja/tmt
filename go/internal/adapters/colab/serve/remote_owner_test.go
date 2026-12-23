@@ -4,10 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/mount"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/session"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -104,7 +109,56 @@ func TestRemoteOwnerWorksOnPagesOnly(t *testing.T) {
 // Real frames through the socket: what a frame carries is refused as well, and
 // the page stays as it was.
 func TestRemoteOwnerFramesCannotCarryWhatTheListsRefuse(t *testing.T) {
+	carriedRefusals(t, typedFixture(t))
+}
+
+// The same frames on the way that a network browser takes: Remote's mount for
+// the owner only, over a TCP connection.
+func TestRemoteOwnerFramesThroughTheOwnersMount(t *testing.T) {
 	f := typedFixture(t)
+	const origin, prefix = "https://desk.example.ts.net", "/r/test"
+	browser := &mountedBrowser{state: session.NewState(time.Now), device: session.DeviceContext{DeviceID: id(5), GrantRevision: 1, Name: "Laptop", Origin: origin,
+		PublicKey: colabmodel.SigningPublicKey([32]byte{9}), Kind: "browser", MemberID: id(70), MemberRole: "owner", MemberKind: "person", Confirmed: true}}
+	mounts := mount.New(mount.Config{Root: f.root, Origin: origin, Prefix: prefix, OwnerOnly: true, Sessions: browser})
+	door := httptest.NewServer(mounts)
+	t.Cleanup(func() { mounts.Shutdown(); door.Close() })
+	f.client = &http.Client{Transport: mountTransport{door.Listener.Addr().String(), origin, mounts.Base() + "colab"}}
+	carriedRefusals(t, f)
+	if browser.asked.Load() == 0 {
+		t.Fatal("no request came through the mount")
+	}
+}
+
+type mountedBrowser struct {
+	device session.DeviceContext
+	state  *session.State
+	asked  atomic.Int32
+}
+
+func (b *mountedBrowser) ContextFor(_ context.Context, cookie, _ *string) (session.Admitted, bool) {
+	if cookie == nil || *cookie != "tmt_door=owner" {
+		return session.Admitted{}, false
+	}
+	b.asked.Add(1)
+	return session.Admitted{Session: b.state, Context: b.device}, true
+}
+
+// mountTransport sends a request for the serve to its mount, with the browser's
+// cookie in place of the device context, which only the mount may state.
+type mountTransport struct{ address, origin, base string }
+
+func (m mountTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.URL.Host, r.URL.Path = m.address, m.base+r.URL.Path
+	r.Host = strings.TrimPrefix(m.origin, "https://")
+	r.Header.Del("Tmt-Device-Context")
+	r.Header.Set("Cookie", "tmt_door=owner")
+	r.Header.Set("Origin", m.origin)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func carriedRefusals(t *testing.T, f *fixture) {
+	t.Helper()
 	const question = 21
 	f.command(t, object{"op": "insert", "id": id(question), "type": "question", "text": "Ship?", "props": object{"kind": "single", "description": "Pick one.", "choices": []any{"a", "b"}, "agent": "Kim"}})
 	f.command(t, object{"op": "insert", "id": id(22), "type": "todo", "text": "Check"})
