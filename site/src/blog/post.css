@@ -233,6 +233,10 @@ td:has(svg) {
 figure svg {
   overflow: visible;
 }
+/* The books leave this picture through its lower edge. */
+figure .part-story-book {
+  overflow: hidden;
+}
 .phone {
   display: none;
 }

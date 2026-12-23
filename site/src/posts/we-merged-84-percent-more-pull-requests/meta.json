@@ -1,0 +1,12 @@
+{
+  "slug": "we-merged-84-percent-more-pull-requests",
+  "title": "We merged 84% more pull requests and reread half the tokens",
+  "date": "2026-12-23",
+  "language": "en",
+  "summary": "Eight kinds of waste in a team of coding agents and the fix for each: batched messages, low priority, a prompt hook, one wake per build, short instructions, bundled fixes, shared builds and faster tools. With what didn’t pay off.",
+  "tags": ["usage", "workflow", "engineering"],
+  "keyNumber": {
+    "value": "−49%",
+    "label": "tokens reread a day"
+  }
+}

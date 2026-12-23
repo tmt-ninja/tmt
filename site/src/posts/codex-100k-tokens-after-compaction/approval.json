@@ -2,10 +2,10 @@
   "decision": "approved",
   "method": "owner-instruction",
   "approvedBy": "Ben Hsieh",
-  "instruction": "可以上線 (direct chat with tmt-mkt-lead, 2026-12-23T00:17+09:00, answering whether the house films, the new pictures and films of the eleven stories and the new link cards may be published to tmt.ninja, after seeing house-at-work.html, ten-stories.html and link-cards.png)",
-  "pageId": "2f171c7d-d540-4c92-99f4-7ba7cc134bd7",
-  "pageRevision": "v1:095e743797660af9baa5b83c881c03c3500b86317207e610418f8207461f0988",
-  "sourceSha256": "90286d4f5b8aae66dc24f34376f28798d34525d88497927b6ca3896e68dbf54e",
-  "approvedAt": "2026-12-22T15:21:25.582Z",
-  "artifactSha256": "6b61966ebd8325c29c0a694eb040f3debb2ec744b9016f856e3fa0ffb03e4ea8"
+  "instruction": "做好就發上去",
+  "pageId": "22484033-eb25-463a-92fb-3ee382268446",
+  "pageRevision": "v1:23a86a3fc5914cd8f7f62a308b2e25b2c7a142efc10fa64c1b5dccdc9c72b819",
+  "sourceSha256": "966a9a8eacf5af59694edc0dc85cf98f9bce8e2bf99c82caebefa43d39e8bd95",
+  "approvedAt": "2026-12-23T09:49:30.632Z",
+  "artifactSha256": "259d364cdfd919508e4ea1909439aebe5d7208d4b2da7a2733e135c91d48b961"
 }
