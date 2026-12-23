@@ -622,7 +622,7 @@ has at most 20 entries with `target`, `reason` and `suggestedAction`, 300 charac
 each; `ok` has none and `alert` at least one. `fields` holds exactly the declared
 names. An unknown member, a wrong type or more than 16 KiB makes the run an error.
 
-**Approval.** Only `tmt orch job approve JOB` approves, from a person's
+**Approval.** Only `tmt orch job approve JOB`, or `tmt approve` for everything that waits, approves, from a person's
 interactive terminal; there is no API operation. It covers the exact job ID,
 message, probe, evaluator, fields and `PATH`, and the stored command of a custom evaluator. Any change to them needs a new approval;
 the title, owner and schedule do not. It does not cover the content of a
@@ -637,7 +637,7 @@ approval again, and the limits start at 0. A record that is damaged or that othe
 write grants nothing, and the next decision replaces it. When the folder itself cannot be used, `approve`, `revoke`, `budget`
 and `approval` change nothing and return `ORCH_APPROVAL_NOT_SAVED`. Use is still counted from the runs in the store.
 
-**Who counts as the user.** `approve`, `revoke`, `budget` with a value and `approval on|off` use one
+**Who counts as the user.** `tmt approve`, `approve`, `revoke`, `budget` with a value and `approval on|off` use one
 test: input, output and errors are an interactive terminal, and neither the environment (`TMT_AGENT`
 or a provider's session variables) nor the processes above the command show an agent. Anything
 unclear is refused with `HUMAN_REQUIRED`. The test prevents accidents. It is not a boundary against

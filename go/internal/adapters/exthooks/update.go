@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/userstate"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -81,10 +82,15 @@ func updateConsent(ctx context.Context, root home.Root, name string, enable *Con
 			if err != nil || observed != enable.Fingerprint {
 				return nil, &Fault{Code: "EXTENSION_UNSAFE", Message: "The extension executable changed during verification."}
 			}
+			if err := userstate.ApprovePrograms(ctx, root, enable.Program()); err != nil {
+				return nil, unavailableConsent(err)
+			}
 			entries = append(entries, *enable)
 			slices.SortFunc(entries, func(a, b Consent) int { return strings.Compare(a.Name, b.Name) })
 		} else if len(entries) == before {
 			return nil, errUnchanged
+		} else if err := userstate.ForgetProgram(ctx, root, userstate.Hooks, name); err != nil {
+			return nil, unavailableConsent(err)
 		}
 		next, err := json.Marshal(struct {
 			Version    uint8     `json:"version"`

@@ -104,7 +104,11 @@ func (r driverListReport) Human(w io.Writer) error {
 		if entry.FirstParty {
 			target = entry.Name
 		}
-		table.AddAction(flavor.Binary+" driver install "+target, cells...)
+		action := "driver install " + target
+		if entry.Unapproved {
+			action = approveCommand
+		}
+		table.AddAction(flavor.Binary+" "+action, cells...)
 	}
 	count := len(r.entries)
 	return clistyle.WriteList(w, outputTerminal(w), []clistyle.ListSection{
@@ -310,7 +314,7 @@ func writeDriverPreview(w io.Writer, root home.Root, entry host.DriverInventoryE
 			}
 			return *s
 		}
-		return clistyle.WriteDetail(w, outputTerminal(w), "Runtime driver "+entry.Name, []clistyle.DetailField{
+		return writeApprovalDetail(w, "Runtime driver "+entry.Name, []clistyle.DetailField{
 			{Label: "version", Value: caps.Version}, {Label: "protocol", Value: strconv.FormatUint(uint64(entry.Protocol), 10)},
 			{Label: "executable", Value: entry.Path}, {Label: "sha256", Value: entry.Digest},
 			{Label: "operations", Value: strings.Join(caps.Ops, ", ")},
@@ -343,11 +347,19 @@ func writeHostDriverPreview(w io.Writer, root home.Root, entry host.DriverInvent
 	if caps.StateDir {
 		fields = append(fields, clistyle.DetailField{Label: "keeps its own state in", Value: host.DriverStateDir(root, entry.Name)})
 	}
-	if err := clistyle.WriteDetail(w, outputTerminal(w), "Host driver "+entry.Name, fields); err != nil {
+	if err := writeApprovalDetail(w, "Host driver "+entry.Name, fields); err != nil {
 		return err
 	}
 	_, err := fmt.Fprintf(w, "TMT will run this program for these operations whenever it works with %s panes.\n", entry.Name)
 	return err
+}
+
+// writeApprovalDetail shows what the user is asked to approve.
+func writeApprovalDetail(w io.Writer, title string, fields []clistyle.DetailField) error {
+	for i := range fields {
+		fields[i].Value = approvalText(fields[i].Value)
+	}
+	return clistyle.WriteDetail(w, outputTerminal(w), approvalText(title), fields)
 }
 
 type hostLaunchDocument struct {

@@ -391,12 +391,16 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 			if hinted && presentDriverHint(root, stderr) {
 				return
 			}
-			if drift && status == 0 {
+			if drift && status == 0 && invocation.path[0] != approveCommand {
+				app.hintWaitingPrograms(context.WithoutCancel(ctx), root, stderr)
 				app.presentSkillDrift(root, userHome, stderr)
 			}
 		}()
 	}
 	refreshShippedHostApproval(ctx, root, invocation, stderr)
+	if !flavor.Trial && shippedHostApprovalEligible(invocation) {
+		recordOwnPrograms(ctx, root)
+	}
 	app.caller.external = app.observeImplicitCaller(root)
 	app.caller.selectExternal = app.selectImplicitCaller(root)
 	if app.processEntry && registersExternalHosts(invocation) {
@@ -472,6 +476,8 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 			return status
 		}
 		return publish(stdout, stderr, runOrch(ctx, root, invocation), invocation.json)
+	case approveCommand:
+		return app.runApprove(ctx, root, invocation, stdout, stderr)
 	case "evaluator":
 		if len(invocation.path) == 2 {
 			return app.runEvaluator(ctx, root, invocation, stdout, stderr)

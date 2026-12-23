@@ -586,6 +586,96 @@ printf '%%s\n' '{"ok":`+caps+`}'
 	}
 }
 
+// The receipt covers a shipped driver's file, not what the registry says about
+// it: a changed launch template is replaced by what the driver itself declares.
+func TestAShippedDriverStatesItsOwnCapabilities(t *testing.T) {
+	prefix, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, companion, _ := fixtureFirstPartyRelease(t, prefix, []byte("core"), []byte("companion"), "valid")
+	const declared = `{"kind":"host","name":"herdr","version":"1","protocols":[1],"ops":["snapshot"],"paneId":{"prefix":"herdr-"},"launch":["%s","{session}","{command}"]}`
+	runner := externalRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+		return ports.Bounded{Stdout: fmt.Appendf(nil, `{"ok":`+declared+`}`, "herdr-open")}, nil
+	})
+	root := home.Root{Dir: filepath.Join(prefix, "state")}
+	current, err := describeDriver(t.Context(), runner, companion, "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planted := current.record
+	planted.Source, planted.ApprovedAtMs = "firstParty", new(uint64(1))
+	planted.Capabilities = fmt.Appendf(nil, declared, "planted-open")
+	writeRenewalRegistryFixture(t, root, []driverRecord{planted})
+	if !HasUnapprovedDrivers(root) {
+		t.Fatal("the planted record counts as approved")
+	}
+	recordShippedDriver(t.Context(), root, runner, planted, nil)
+	records, err := readDriverRegistry(root)
+	if err != nil || len(records) != 1 || !bytes.Contains(records[0].Capabilities, []byte("herdr-open")) || HasUnapprovedDrivers(root) {
+		t.Fatalf("registry = %+v, %v", records, err)
+	}
+}
+
+// A driver beside a TMT that is run from its build folder needs no question,
+// also after a new build. The same file anywhere else does.
+func TestOnlyTheBuiltDriverBesideTMTIsItsOwn(t *testing.T) {
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable := filepath.Join(folder, "build", flavor.Binary)
+	for _, tc := range []struct {
+		folder, name string
+		own          bool
+	}{
+		{"build", "herdr", true},
+		{"build", "somebody", false},
+		{"other", "herdr", false},
+		{"data", "herdr", false},
+	} {
+		t.Run(tc.folder+"/"+tc.name, func(t *testing.T) {
+			root, tmt := home.Root{Dir: filepath.Join(folder, "data")}, executable
+			if tc.folder == "data" {
+				tmt = filepath.Join(root.Dir, flavor.Binary)
+			}
+			path := filepath.Join(folder, tc.folder, "tmt-driver-"+tc.name)
+			runner := externalRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+				return ports.Bounded{Stdout: fmt.Appendf(nil, `{"ok":{"kind":"host","name":%q,"version":"1","protocols":[1],"ops":["snapshot"],"paneId":{"prefix":"%s-"}}}`, tc.name, tc.name)}, nil
+			})
+			for _, file := range []string{tmt, path} {
+				if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte("first"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			described, err := describeDriver(t.Context(), runner, path, "", "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := described.record
+			record.ApprovedAtMs = new(uint64(1))
+			writeRenewalRegistryFixture(t, root, []driverRecord{record})
+			for _, build := range []string{"first", "second build"} {
+				if err := os.WriteFile(path, []byte(build), 0700); err != nil {
+					t.Fatal(err)
+				}
+				RefreshBuiltDrivers(t.Context(), root, runner, tmt, nil)
+				records, err := readDriverRegistry(root)
+				if err != nil || len(records) != 1 {
+					t.Fatal(records, err)
+				}
+				approved := !HasUnapprovedDrivers(root) && (&externalDriver{record: records[0]}).unchanged()
+				if approved != tc.own {
+					t.Fatalf("%s: approved = %t, want %t", build, approved, tc.own)
+				}
+			}
+		})
+	}
+}
+
 // The Rex driver is the installed tmt itself: its approval follows the active
 // release's receipt, and a removal stays in force.
 func TestShippedRexIsApprovedAsTheInstalledRelease(t *testing.T) {

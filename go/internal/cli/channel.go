@@ -258,7 +258,7 @@ func externalEndpointFailure(err error, recipient *core.ServerEvidence) *output.
 func externalRecipientUnavailable(name string) *output.Failure {
 	failure := bindingFailure("RECONCILIATION_FAILED",
 		fmt.Sprintf("Host driver '%s' is unavailable or not approved. No pane input occurred.", name), 1)
-	failure.Suggestion = "Run " + flavor.Binary + " driver install <driver-path> to review and approve the driver, then retry this command."
+	failure.Suggestion = "Run " + flavor.Binary + " approve to review what waits for you, or " + flavor.Binary + " driver install <driver-path> for a driver that it does not list, then retry this command."
 	return failure
 }
 

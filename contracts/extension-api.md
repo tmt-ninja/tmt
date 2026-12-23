@@ -2621,7 +2621,7 @@ invokes.
 ## Lifecycle hooks
 
 An extension can receive best-effort observations after core commits, once the
-user runs `tmt extension hooks enable <name>`. Core then invokes the resolved
+user runs `tmt extension hooks enable <name>` ([who approved it](driver-protocol-v1.md#trust-boundary)). Core then invokes the resolved
 `tmt-<name>` executable with `TMT_EXECUTABLE` and `TMT_HOOK_DELIVERY=1` set:
 
 - `__tmt-hooks 1 capabilities`: print `TMT-HOOKS/1`, then one capability token per

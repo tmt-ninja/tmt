@@ -1,6 +1,7 @@
 package exthooks
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/userstate"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -66,6 +68,72 @@ func List(root home.Root) ([]Consent, error) {
 		return nil, err
 	}
 	return decodeConsents(data)
+}
+
+// Program is the consent as it stands, for the user's approval.
+func (consent Consent) Program() userstate.Program {
+	consent.ConsentedAtMs = 0
+	entry, err := json.Marshal(consent)
+	if err != nil {
+		return userstate.Program{}
+	}
+	return userstate.NewProgram(userstate.Hooks, consent.Name, entry)
+}
+
+// approved lists the consents that may start their program.
+func approved(root home.Root) ([]Consent, error) {
+	consents, err := List(root)
+	if err != nil || len(consents) == 0 {
+		return nil, err
+	}
+	programs := userstate.ReadPrograms(root)
+	return slices.DeleteFunc(consents, func(consent Consent) bool { return !programs.Approved(consent.Program()) }), nil
+}
+
+// Pending lists the consents that lack an approval. Changed ones name a
+// program that is no longer the one the user enabled.
+func Pending(root home.Root) (pending, changed []Consent, err error) {
+	consents, err := List(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	programs := userstate.ReadPrograms(root)
+	for _, consent := range consents {
+		switch {
+		case programs.Approved(consent.Program()):
+		case consent.intact():
+			pending = append(pending, consent)
+		default:
+			changed = append(changed, consent)
+		}
+	}
+	return pending, changed, nil
+}
+
+func (consent Consent) intact() bool {
+	info, err := verifiedFingerprint(consent.Path)
+	if err != nil || info != consent.Fingerprint {
+		return false
+	}
+	digest, err := hashExecutable(consent.Path, info)
+	return err == nil && digest == consent.Digest
+}
+
+// RecordOwn records the pending consents of TMT's own programs.
+func RecordOwn(ctx context.Context, root home.Root, own func(Consent) bool) {
+	pending, _, err := Pending(root)
+	if err != nil {
+		return
+	}
+	var programs []userstate.Program
+	for _, consent := range pending {
+		if own(consent) {
+			programs = append(programs, consent.Program())
+		}
+	}
+	if len(programs) != 0 {
+		_ = userstate.ApprovePrograms(ctx, root, programs...) // tried again by the next command
+	}
 }
 
 func readConsentAt(dir *os.File, validate func(*os.File) error) ([]byte, error) {
