@@ -272,8 +272,8 @@ IFS= read -r ignored`, "fixture", binary, string(identity), statusPath, diagnost
 	return ""
 }
 
-// Native run_bound calls bind_existing_identity after the resume preflights.
-// A refused destination therefore leaves the prior touch or detach committed.
+// A refused destination leaves the prior detach committed. A prior pane that is
+// still the member's makes the resume a move, which changes nothing when refused.
 func TestExactResumeReconcilesPriorBindingMatchesNative(t *testing.T) {
 	checkPriorBindingCases(t, "retry")
 }
@@ -745,6 +745,9 @@ IFS= read -r keep
 			"active": "touched", "lost": "detached", "marker mismatch": "detached", "unknown": "unchanged",
 			"auto collision": "unchanged", "auto unverified": "unchanged",
 		}[scenario]
+		if action == "retry" && scenario == "active" {
+			want = "unchanged" // A resume of an ended member moves it here, and a refused move changes nothing.
+		}
 		got := read(`SELECT COALESCE((SELECT CASE WHEN last_verified_at='2100' THEN 'unchanged' ELSE 'touched' END
 			FROM bindings WHERE id=?),'detached')`, old)
 		if got != want || read("SELECT count(*) FROM bindings WHERE identity_id=?", other.ID) != "1" {
