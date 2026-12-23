@@ -164,12 +164,16 @@ var (
 )
 
 func (s *Store) ProjectOrder(ctx context.Context, project string) (ProjectOrder, error) {
+	return projectOrder(ctx, s.db, project)
+}
+
+func projectOrder(ctx context.Context, q schemaReader, project string) (ProjectOrder, error) {
 	var order ProjectOrder
 	var raw string
 	if !ValidProject(project) {
 		return order, ErrInvalid
 	}
-	err := s.db.QueryRowContext(ctx, "SELECT order_revision,order_items FROM project_meta WHERE name=?", project).Scan(&order.Revision, &raw)
+	err := q.QueryRowContext(ctx, "SELECT order_revision,order_items FROM project_meta WHERE name=?", project).Scan(&order.Revision, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return order, ErrProjectNotFound
 	}

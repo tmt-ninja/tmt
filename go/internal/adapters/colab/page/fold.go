@@ -191,6 +191,12 @@ func (o *Owner) readStored(ctx context.Context, page string) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
+	return o.Fold(ctx, p)
+}
+
+// Fold decodes a snapshot the caller read, with the stored copy of its page.
+// The snapshot's transaction must have ended: the store has one connection.
+func (o *Owner) Fold(ctx context.Context, p *colabstore.PageSnapshot) (*View, error) {
 	return o.fold(ctx, p, pageCopy{ctx, o, p})
 }
 

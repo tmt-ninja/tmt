@@ -4312,6 +4312,14 @@ Page progress is derived at read time and never stored in the page or used to ch
 
 `tmt colab page state PAGE todo|in-progress|done [--json]` writes a manual state; `tmt colab show PAGE --json` returns state and progress; `tmt colab ls --json` returns state. Owner page-list rows likewise carry state, not the progress buckets, to stay within the bounded discovery response. The existing owner-only per-page summary-details read carries the state and progress pair when its projection is fresh; pending, unreadable, or shell projections yield no progress. Mounted page reads return this bounded projection when available. A share reader gets its state from the encrypted fold and progress `null`. `ls --state` selects known pages in an explicit state and never matches shells. It succeeds when a page is unreadable and reports those page IDs in the top-level `stateUnavailable` array (and in text output), so callers know the filtered result may be incomplete. The list's stage (below) is derived from the same direct sub-pages.
 
+A read command answers from one state of the space, whatever is written while it runs.
+`show`, `page show`, `subpage ls` and `ls` read the page list and every page they print from one
+store transaction. `show` and `subpage ls` learn the sub-pages from the page, so they read the
+page and then both together; if the links changed in between, they read every page at once. The
+reading takes at most three passes and never refuses because of another write. `work order show`
+takes no serve lock: it asks a running serve, and otherwise reads the ranking, the page list and
+the pages the same way. A frozen or damaged page is treated as before.
+
 ### Agent pages (#7522)
 
 Every saved agent has a page of its own. `tmt colab agents sync [--json]` reads the saved

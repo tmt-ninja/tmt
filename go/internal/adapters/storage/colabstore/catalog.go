@@ -68,6 +68,64 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
+	return readCatalog(ctx, tx, key)
+}
+
+// PageRead is one page read beside a catalog: its snapshot, or why it has none.
+type PageRead struct {
+	Snapshot *PageSnapshot
+	Err      error
+}
+
+// CatalogSnapshots reads the catalog and the pages pick names from it in one
+// transaction, so they are one state of the space whatever is written meanwhile.
+// An ID the catalog does not list as a live page is left out.
+func (s *Store) CatalogSnapshots(ctx context.Context, key *Keyring, pick func(*Catalog) ([]string, error)) (*Catalog, map[string]PageRead, error) {
+	return s.catalogSnapshots(ctx, key, func(_ *sql.Tx, c *Catalog) ([]string, error) { return pick(c) })
+}
+
+// OrderSnapshots is CatalogSnapshots with the project's ranking, of the same
+// state, which pick is given.
+func (s *Store) OrderSnapshots(ctx context.Context, key *Keyring, project string, pick func(ProjectOrder, *Catalog) []string) (order ProjectOrder, c *Catalog, pages map[string]PageRead, err error) {
+	c, pages, err = s.catalogSnapshots(ctx, key, func(tx *sql.Tx, c *Catalog) ([]string, error) {
+		if order, err = projectOrder(ctx, tx, project); err != nil {
+			return nil, err
+		}
+		return pick(order, c), nil
+	})
+	return order, c, pages, err
+}
+
+func (s *Store) catalogSnapshots(ctx context.Context, key *Keyring, pick func(*sql.Tx, *Catalog) ([]string, error)) (*Catalog, map[string]PageRead, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+	c, err := readCatalog(ctx, tx, key)
+	if err != nil {
+		return nil, nil, err
+	}
+	ids, err := pick(tx, c)
+	if err != nil {
+		return nil, nil, err
+	}
+	listed := make(map[string]bool, len(c.Pages))
+	for _, p := range c.Pages {
+		listed[p.ID] = true
+	}
+	pages := map[string]PageRead{}
+	for _, id := range ids {
+		if _, read := pages[id]; listed[id] && !read {
+			p, err := snapshot(ctx, tx, key, id)
+			pages[id] = PageRead{p, err}
+		}
+	}
+	return c, pages, ctx.Err()
+}
+
+func readCatalog(ctx context.Context, tx *sql.Tx, key *Keyring) (*Catalog, error) {
+	var err error
 	c := &Catalog{Space: key.space, Owner: b64(key.owner[:]), Revision: "0", IDs: []string{}, Pages: []CatalogPage{}, Projects: []string{}, All: []PageID{}, Pins: ProjectPins{Names: []string{}}}
 	var exists bool
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM owner_state)").Scan(&exists); err != nil {

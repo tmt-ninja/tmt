@@ -327,16 +327,29 @@ type OrderReply struct {
 
 const orderPath = local + "work-order"
 
-// WorkOrder takes the offline owner lock or delegates once to its holder.
+// WorkOrder takes the offline owner lock or delegates once to its holder. A
+// read takes no lock: it asks the serve, or reads the store when none answers.
 func WorkOrder(ctx context.Context, root, exe string, req OrderRequest) (OrderReply, error) {
 	var reply OrderReply
-	s, err := openOwner(ctx, root, exe, false)
-	if errors.Is(err, colabstore.ErrAlreadyServing) {
+	read := req.Item == "" && req.Position == ""
+	var s *Server
+	var err error
+	if !read {
+		s, err = openOwner(ctx, root, exe, false)
+	}
+	if read || errors.Is(err, colabstore.ErrAlreadyServing) {
 		raw, err := json.Marshal(req)
 		if err != nil {
 			return reply, err
 		}
 		code, data, err := Post(ctx, root, orderPath, raw)
+		if read && errors.Is(err, ErrNotServing) {
+			err = ReadLocal(ctx, root, exe, func(o *page.Owner) error {
+				reply, err = (&Server{owner: o}).workOrder(ctx, req, false)
+				return err
+			})
+			return reply, err
+		}
 		if err != nil {
 			return reply, err
 		}
@@ -416,10 +429,7 @@ func (s *Server) workOrder(ctx context.Context, req OrderRequest, live bool) (Or
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	store := s.owner.Store
-	order, err := store.ProjectOrder(ctx, req.Project)
-	if err != nil {
-		return reply, err
-	}
+	var err error
 	for _, operand := range []*string{&req.Item, &req.Before} {
 		if *operand != "" {
 			*operand, err = store.NumberedItem(ctx, *operand)
@@ -428,7 +438,7 @@ func (s *Server) workOrder(ctx context.Context, req OrderRequest, live bool) (Or
 			}
 		}
 	}
-	members, err := s.orderMembers(ctx, req.Project, append(slices.Clone(order.Items), req.Item, req.Before), live)
+	order, members, err := s.orderMembers(ctx, req.Project, []string{req.Item, req.Before}, live)
 	if err != nil {
 		return reply, err
 	}
@@ -454,28 +464,62 @@ func (s *Server) workOrder(ctx context.Context, req OrderRequest, live bool) (Or
 	return reply, nil
 }
 
-func (s *Server) orderMembers(ctx context.Context, project string, ids []string, live bool) (orderMembers, error) {
+// orderMembers reads the project's ranking and what it may show: the ranked
+// items and those a move names.
+func (s *Server) orderMembers(ctx context.Context, project string, operands []string, live bool) (colabstore.ProjectOrder, orderMembers, error) {
 	needed := map[string][]string{}
-	for _, id := range ids {
-		if id != "" {
-			page, _, _ := strings.Cut(id, ":")
-			needed[page] = append(needed[page], id)
+	need := func(ids []string) {
+		for _, id := range ids {
+			if id != "" {
+				page, _, _ := strings.Cut(id, ":")
+				needed[page] = append(needed[page], id)
+			}
 		}
+	}
+	need(operands)
+	ranked := func(row colabstore.CatalogPage) bool {
+		return len(needed[row.ID]) > 0 && !row.Archived && slices.Contains(row.Projects, project)
+	}
+	var order colabstore.ProjectOrder
+	var catalog *colabstore.Catalog
+	var view func(string) (*page.View, error)
+	var err error
+	if s.owner.Pages == nil {
+		// Without a page store all of it is one state of space.db.
+		var reads map[string]colabstore.PageRead
+		order, catalog, reads, err = s.owner.Store.OrderSnapshots(ctx, s.owner.Key, project, func(order colabstore.ProjectOrder, c *colabstore.Catalog) []string {
+			need(order.Items)
+			var ids []string
+			for _, row := range c.Pages {
+				if ranked(row) {
+					ids = append(ids, row.ID)
+				}
+			}
+			return ids
+		})
+		view = func(id string) (*page.View, error) {
+			if reads[id].Err != nil {
+				return nil, reads[id].Err
+			}
+			return s.owner.Fold(ctx, reads[id].Snapshot)
+		}
+	} else {
+		if order, err = s.owner.Store.ProjectOrder(ctx, project); err == nil {
+			need(order.Items)
+			catalog, err = s.Catalog(ctx)
+		}
+		view = func(id string) (*page.View, error) { return s.owner.Read(ctx, id) }
+	}
+	if err != nil {
+		return order, nil, err
 	}
 	members := orderMembers{}
-	if len(needed) == 0 {
-		return members, nil
-	}
-	catalog, err := s.Catalog(ctx)
-	if err != nil {
-		return nil, err
-	}
 	for _, row := range catalog.Pages {
 		keys := needed[row.ID]
-		if len(keys) == 0 || row.Archived || !slices.Contains(row.Projects, project) {
+		if !ranked(row) {
 			continue
 		}
-		v, err := s.owner.Read(ctx, row.ID)
+		v, err := view(row.ID)
 		if err != nil || v.Revision != row.Revision {
 			for _, key := range keys {
 				members[key] = nil
@@ -486,7 +530,7 @@ func (s *Server) orderMembers(ctx context.Context, project string, ids []string,
 		title, _ := meta["title"].(string)
 		if live {
 			if err := s.owner.Store.LoadWorkStatus(ctx, &row); err != nil {
-				return nil, err
+				return order, nil, err
 			}
 		}
 		if !orderCompleted(v, row.ComputedStatus) {
@@ -498,7 +542,7 @@ func (s *Server) orderMembers(ctx context.Context, project string, ids []string,
 		}
 		numbers, err := s.owner.Store.TodoNumbers(ctx, s.owner.Key, row.ID, todos)
 		if err != nil {
-			return nil, err
+			return order, nil, err
 		}
 		shown, _ := blockActivity(v, todos, numbers, 0)["todos"].([]object)
 		if len(shown) >= 64 {
@@ -516,5 +560,5 @@ func (s *Server) orderMembers(ctx context.Context, project string, ids []string,
 			}
 		}
 	}
-	return members, ctx.Err()
+	return order, members, ctx.Err()
 }
