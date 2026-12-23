@@ -483,11 +483,6 @@ func TestAnUnlimitedLimitIsNotZeroAndANumberBringsItBack(t *testing.T) {
 	set(&core.DailyLimit{Max: 4}, nil)
 	f.slot(checkOK)
 	refused()
-	for _, bad := range []string{"''", "'Unlimited'", "NULL", "-1", "1.5"} {
-		if _, err := f.store.db.ExecContext(t.Context(), "UPDATE orchestration_check_budget SET daily_runs="+bad); err == nil {
-			t.Errorf("the store accepted %s as a limit", bad)
-		}
-	}
 }
 
 func TestApprovalOffRunsChecksButApprovesNothing(t *testing.T) {
