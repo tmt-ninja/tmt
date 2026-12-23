@@ -27,7 +27,7 @@ import argparse, concurrent.futures, json, os, shlex, shutil, signal, sqlite3, s
 
 import world  # The fake agent, beside this file.
 TMUX = shutil.which('tmux') or '/opt/homebrew/bin/tmux'
-KINDS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse')
+KINDS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'detached')
 EXTRA = ('stores', 'nested', 'nestedrun', 'nestedname')  # Ways a member's pane is taken over; see takeover().
 # name, host, provider, first binary, how it was started, talks after its start
 TEAM = [
@@ -318,13 +318,17 @@ class World:
                     held = False
             if os.path.exists(done) and open(done).read().strip():
                 break
-            if not answered and 'Restore this smaller workspace' in self.screen(pane):
+            text = '' if answered else self.screen(pane)
+            if 'Restore this smaller workspace' in text:
                 self.type(pane, 'y')
+                answered = True
+            elif text.rstrip().splitlines()[-1:] and 'Which one?' in text.rstrip().splitlines()[-1]:
+                self.type(pane, '')  # Enter: everybody, each where they were.
                 answered = True
             time.sleep(.2)
         else:
             return 'no answer in 180s\n' + self.screen(pane)
-        return f'exit {open(done).read().strip()}{" after a yes" if answered else ""}\n' + self.screen(pane)
+        return f'exit {open(done).read().strip()}{" after one answer" if answered else ""}\n' + self.screen(pane)
 
     def inside(self):
         """Every process under each pane of the running tmux server: pane IDs start again after a restart."""
@@ -469,6 +473,17 @@ def one(kind, number, args):
                 time.sleep(32)  # Hooks save the workspace at most once in 30 seconds.
             world.run('tmt', 'talk', 'ClaudeRun', 'after the upgrade', '--detach')
             time.sleep(world.settle)
+        if kind == 'detached':  # A person ended this member and took it off its pane, before the last save.
+            gone = next(i for i, m in expected.items() if m['name'] == 'ClaudeIdle')
+            away = expected.pop(gone)
+            world.type(away['pane'], '/exit')
+            until('the agent ended', lambda: all(a['session'] != away['session'] for a in world.agents()))
+            time.sleep(1)
+            world.type(away['pane'], 'tmt unbind')
+            until('detached', lambda: not world.query('SELECT 1 FROM bindings WHERE identity_id = ?', gone))
+            time.sleep(32)  # Hooks save the workspace at most once in 30 seconds.
+            world.run('tmt', 'talk', 'ClaudeRun', 'after the detach', '--detach')
+            time.sleep(world.settle)
         if kind != 'coldupgrade':
             result['unsaved'] = world.saved(expected)
         if kind == 'ending':  # The old agents end only when the restore has reached them.
@@ -497,6 +512,11 @@ def one(kind, number, args):
         if args.builtin:
             said += world.restore('--host pty')
         lost = world.judge(expected, said)
+        if kind == 'detached':
+            back = any(a['session'] == away['session'] for a in world.agents())
+            if back or not any('ClaudeIdle' in l and 'resumed' not in l for l in said.splitlines()):
+                lost.append({'member': 'ClaudeIdle', 'host': 'tmux', 'provider': 'claude', 'named': back,
+                             'why': 'was started although a person had detached it' if back else 'was detached, and restore does not say so'})
         if kind == 'twice':
             result['first'] = lost
             said2 = world.restore()             # Asked again at once.

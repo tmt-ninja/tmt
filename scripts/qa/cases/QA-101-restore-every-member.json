@@ -91,6 +91,11 @@
       "what": "a new member first takes the pane ID of an old one"
     },
     {
+      "name": "detached",
+      "runs": 20,
+      "what": "a person ended one member and took it off its pane before the last save: it stays away, and restore says so"
+    },
+    {
       "name": "stores",
       "runs": 3,
       "what": "another TMT data folder is used in a member's pane"
