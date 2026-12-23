@@ -2928,7 +2928,7 @@ sys.stdout.buffer.write(out); sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
       for (const name of ['Ben', 'worker', 'both', 'loose']) await identity(sandbox, name);
-      await squad(sandbox, ['init', 'product', '--me', 'Ben']);
+      await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
       await squad(sandbox, ['init', 'reviews']);
       await squad(sandbox, ['add', 'worker', 'both', '--squad', 'product']);
       await squad(sandbox, ['add', 'both', '--squad', 'reviews']);
@@ -2968,7 +2968,7 @@ sys.stdout.buffer.write(out); sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
       for (const name of ['Ben', 'worker', 'outside']) await identity(sandbox, name);
-      await squad(sandbox, ['init', 'product', '--me', 'Ben']);
+      await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
       await squad(sandbox, ['add', 'worker']);
       const added = await cronAsBen(sandbox, [
         'add',
