@@ -95,6 +95,10 @@ tmt evaluator add local -- /Users/me/bin/judge-local
   interactive terminal. `add` and `default` also want the name typed. There is no
   API operation. This prevents accidents; it is no boundary against code that
   already runs as the user.
+- These three need a person also while the [approval of check jobs](orchestration-v1.md#check-jobs)
+  is off. That switch covers what a job runs. An evaluator outlasts it: it stays in the list
+  when approval is on again, a default goes into later jobs, and it receives the script output of
+  every check that names it and decides whether the user hears about it.
 - A built-in default needs a model. `--effort` is `low` when omitted, and is refused
   when the model name already states it. A command of the user takes neither.
 - Without a default, TMT never picks an evaluator, and it never uses another one in

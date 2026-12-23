@@ -57,6 +57,7 @@ var (
 	})
 	helpCheckJobs = helpSection("check-jobs", "check jobs", [][2]string{
 		{"late", "The time passed and no run is recorded yet."},
+		{"no approval", "Approval is off for all check jobs, so this one runs without yours. tmt orch job approval on requires it again."},
 	})
 	helpChatDelivery = helpSection("chat-delivery", "chat delivery", [][2]string{
 		{"direct message", "A person's eligible message goes straight to the agent's pane. Core settles the oldest open request after delivery; capture hooks do not decide eligibility."},

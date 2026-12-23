@@ -448,3 +448,38 @@ func TestHelpExplainsLateForCheckJobs(t *testing.T) {
 		t.Fatal("the late sentence must appear exactly with a check job")
 	}
 }
+
+func TestABoardShowsThatApprovalIsOff(t *testing.T) {
+	for _, look := range boardLooks() {
+		a := checkJobsCase(t, look.look)
+		rows := a.orch.snapshot().jobs.listed.rows
+		for i := range rows[:3] {
+			rows[i].approvalOff = true
+		}
+		if got := screenOf(a, 100, 36); !strings.Contains(got, "yes  ·  approval is off") || !strings.Contains(got, "○ no approval") || strings.Contains(got, "needs approval") {
+			t.Errorf("%s: an approved check while approval is off:\n%s", look.name, got)
+		}
+		a.orch.job = &rows[1].jobID
+		if got := screenOf(a, 100, 36); !strings.Contains(got, "○ no  ·  approval is off") || strings.Contains(got, "tmt orch job approve") {
+			t.Errorf("%s: a check without an approval:\n%s", look.name, got)
+		}
+	}
+}
+
+// A Core without the setting still requires every approval.
+func TestOnlyAStatedFalseMeansThatApprovalIsOff(t *testing.T) {
+	for name, tc := range map[string]struct {
+		page  []any
+		needs bool
+	}{"older Core": {nil, true}, "on": {[]any{"approvalRequired", true}, true}, "off": {[]any{"approvalRequired", false}, false}} {
+		row := orchJob(t, 30, &orchRoster[2][0], "Idle check", "every 30m")
+		row.Set("legacy", nil)
+		row.Set("kind", "check")
+		row.Set("approved", false)
+		page := Obj(append([]any{"jobs", []any{row}, "nextCursor", nil}, tc.page...)...)
+		listed, problem := readCronJobRows(func(string, any) (any, *SquadError) { return page, nil })
+		if problem != "" || listed.rows[0].needsApproval() != tc.needs || listed.rows[0].approvalOff == tc.needs {
+			t.Errorf("%s: %+v, %s", name, listed, problem)
+		}
+	}
+}

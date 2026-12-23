@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -286,9 +287,28 @@ func TestAnEvaluatorNeedsRoomInEveryDailyLimit(t *testing.T) {
 		t.Fatalf("run = %v", ran)
 	}
 	w.wantError("daily_cap", w.json(1, send...))
-	if view := w.json(0, "orch", "job", "budget"); view["dailyUsd"] != 0.5 || view["spentTodayUsd"] != 0.0004 || view["dailyRuns"] != 1.0 || view["runsToday"] != 1.0 {
-		t.Fatalf("budget = %v", view)
+	budget := func(runs, dollars any, used float64) {
+		t.Helper()
+		if view := w.json(0, "orch", "job", "budget"); view["dailyUsd"] != dollars || view["dailyRuns"] != runs || view["runsToday"] != used {
+			t.Fatalf("budget = %v", view)
+		}
 	}
+	budget(1.0, 0.5, 1)
+	// Each limit is lifted on its own, by the same person, and use still counts.
+	w.wantError("HUMAN_REQUIRED", w.json(5, "orch", "job", "budget", "--daily-runs", "unlimited"))
+	w.as(callerProviderChain)
+	contains(t, w.terminal(5, "", "orch", "job", "budget", "--daily-runs", "unlimited"), "Only the user can do this")
+	w.as(callerShellChain)
+	budget(1.0, 0.5, 1)
+	contains(t, w.terminal(1, "", "orch", "job", "budget", "--daily-runs", "Unlimited"), "or unlimited")
+	contains(t, w.terminal(0, "", "orch", "job", "budget", "--daily-runs", "unlimited"), "1 used today, no daily limit", "$0.0004 of $0.5")
+	w.json(0, send...)
+	budget("unlimited", 0.5, 2)
+	contains(t, w.terminal(0, "", "orch", "job", "budget", "--daily-usd", "unlimited"), "$0.0008 spent", "; no daily limit")
+	budget("unlimited", "unlimited", 2)
+	w.terminal(0, "", "orch", "job", "budget", "--daily-runs", "0")
+	budget(0.0, "unlimited", 2)
+	w.wantError("daily_cap", w.json(1, send...))
 }
 
 func TestAJobKeepsTheEvaluatorItWasSavedWith(t *testing.T) {
@@ -386,4 +406,83 @@ func TestACheckIsLateUntilItsSlotHasARecord(t *testing.T) {
 			late(nil)
 		})
 	}
+}
+
+func TestOnlyAPersonSwitchesApprovalOff(t *testing.T) {
+	w := newCheckWorld(t)
+	probe := func(code string) map[string]any {
+		return map[string]any{"probe": map[string]any{"lang": "sh", "code": code, "timeoutMs": 5000}}
+	}
+	w.define([]string{"add"}, probe("echo 'ok one'"))
+	w.define([]string{"add"}, probe("echo 'ok two'"))
+	w.terminal(0, "j1\n", "orch", "job", "approve", "j1")
+	send := func(job string) []string { return []string{"orch", "job", "send", job, "--yes"} }
+	state := func(required bool, unapproved ...any) {
+		t.Helper()
+		view, list := w.json(0, "orch", "job", "approval"), w.json(0, "orch", "job", "ls")
+		if unapproved == nil {
+			unapproved = []any{}
+		}
+		if view["approvalRequired"] != required || (view["offSinceMs"] == nil) != required || !reflect.DeepEqual(view["unapproved"], unapproved) || list["approvalRequired"] != required {
+			t.Fatalf("state = %v, list %v; want %v %v", view, list["approvalRequired"], required, unapproved)
+		}
+	}
+	refuseBoth := func(required bool) {
+		t.Helper()
+		for _, to := range []string{"on", "off"} {
+			w.wantError("HUMAN_REQUIRED", w.json(5, "orch", "job", "approval", to))
+			w.as(callerProviderChain)
+			contains(t, w.terminal(5, "", "orch", "job", "approval", to), "Only the user can do this")
+			w.as(callerShellChain)
+			// A marked agent session is refused with a terminal too.
+			lookup := w.app.caller.lookup
+			w.app.caller.lookup = func(key string) (string, bool) {
+				if key == "TMT_AGENT" {
+					return "1", true
+				}
+				return lookup(key)
+			}
+			contains(t, w.terminal(5, "", "orch", "job", "approval", to), "Only the user can do this")
+			w.app.caller.lookup = lookup
+		}
+		state(required, "j2")
+	}
+
+	refuseBoth(true)
+	contains(t, w.terminal(1, "", "orch", "job", "approval", "maybe"), "on or off")
+	contains(t, w.terminal(0, "y\n", "orch", "job", "approval", "off"), "Nothing changed")
+	contains(t, w.terminal(0, "", "orch", "job", "ls"), "not approved", "j2. They do not run until you approve")
+	state(true, "j2")
+	w.wantError("unapproved", w.json(1, send("j2")...))
+
+	contains(t, w.terminal(0, "off\n", "orch", "job", "approval", "off"), "whoever wrote them", "in the background, as you and without a sandbox",
+		"can run from now on: j2", "PATH for checks without an approval: "+w.bin+":/usr/bin:/bin", "off: every check runs", "j2. They run without one")
+	state(false, "j2")
+	refuseBoth(false)
+	contains(t, w.terminal(0, "", "orch", "job", "ls"), "off: every check runs", "j2. They run without one")
+	contains(t, w.terminal(0, "", "orch", "job", "show", "j2"), "Approval is off, so it runs without one")
+	contains(t, w.terminal(0, "", "orch", "job", "show", "j1"), "yes. Approval is off")
+	w.json(0, send("j2")...)
+	w.json(0, send("j1")...)
+	mark := func(job string) any {
+		t.Helper()
+		return w.json(0, "orch", "job", "show", job)["job"].(map[string]any)["recentRuns"].([]any)[0].(map[string]any)["check"].(map[string]any)["withoutApproval"]
+	}
+	if mark("j2") != true || mark("j1") != nil {
+		t.Fatalf("marks = %v, %v", mark("j2"), mark("j1"))
+	}
+	// A changed script runs too, and loses the approval it had.
+	w.define([]string{"edit", "j1"}, probe("echo 'ok changed'"))
+	if ran := w.json(0, send("j1")...); ran["result"].(map[string]any)["summary"] != "ok changed" || mark("j1") != true {
+		t.Fatalf("changed check = %v", ran)
+	}
+	w.terminal(0, "j2\n", "orch", "job", "approve", "j2")
+	state(false, "j1")
+	contains(t, w.terminal(0, "", "orch", "job", "revoke", "j2"), "Approval removed", "this check still runs", "job pause j2")
+	w.terminal(0, "j2\n", "orch", "job", "approve", "j2")
+
+	contains(t, w.terminal(0, "", "orch", "job", "approval", "on"), "on: a check runs only after you approve it", "j1. They do not run until you approve")
+	state(true, "j1")
+	w.wantError("unapproved", w.json(1, send("j1")...))
+	w.json(0, send("j2")...)
 }

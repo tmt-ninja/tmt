@@ -40,6 +40,7 @@ type OrchJobReadPage struct {
 	// LastCheckSlots is what the clock starts from: see LastCheckSlot.
 	LastCheckSlots map[string]int64
 	Approved       map[string]bool // check jobs whose stored definition the user approved
+	ApprovalOff    bool            // the others run too
 	// Failures has message jobs only: a check records its failures as runs.
 	Failures    map[string]OrchJobFailure
 	FullMessage *string

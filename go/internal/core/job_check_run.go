@@ -44,6 +44,7 @@ type OrchCheckRun struct {
 	CheckEvidence
 	Evaluator        *EvaluatorChoice // nil when a script alone decided
 	Outcome          OrchCheckOutcome
+	WithoutApproval  bool // it ran while approval was off and it had no valid one
 	FinishedMs       *uint64
 	MissedThroughMs  *int64
 	Result           *CheckResult
@@ -56,6 +57,20 @@ type JobCheckApproval struct {
 	AtMs      uint64
 }
 
+// CheckApprovalOff says that the user lets every check run without an approval
+// of its own. It approves nothing: such checks stop when it is gone.
+type CheckApprovalOff struct {
+	ProbePath string // the PATH of the terminal that switched it off
+	AtMs      uint64
+}
+
+// CheckApprovalState is the approval setting of all checks. Unapproved names
+// the checks without a valid approval of their own: they run only while Off is set.
+type CheckApprovalState struct {
+	Off        *CheckApprovalOff
+	Unapproved []string
+}
+
 // JobCheckState is one check job with its approval and today's limits.
 type JobCheckState struct {
 	Job      OrchJob
@@ -63,7 +78,20 @@ type JobCheckState struct {
 	Argv     []string // the command of a custom evaluator; nil when it is gone
 	Approval *JobCheckApproval
 	Approved bool // the approval matches the stored definition
+	Off      *CheckApprovalOff
 	Limits   CheckLimits
+}
+
+// RunPath returns the PATH of a check that may run. A check without a valid
+// approval of its own may run only while approval is off for all checks.
+func (s JobCheckState) RunPath() (path string, allowed bool) {
+	switch {
+	case s.Approved:
+		return s.Approval.ProbePath, true
+	case s.Off != nil:
+		return s.Off.ProbePath, true
+	}
+	return "", false
 }
 
 // EvaluatorGone says that the job names a custom command that was removed.
@@ -77,12 +105,26 @@ func (s JobCheckState) Digest(probePath string) string {
 	return JobCheckDigest(s.Job.ID, s.Message, *s.Job.Check, s.Argv, probePath)
 }
 
+// DailyLimit is one daily limit of the user. Its zero value stops evaluators:
+// only Unlimited itself, never a missing or zero number, lifts the limit.
+type DailyLimit struct {
+	Max       uint64
+	Unlimited bool
+}
+
+// Stops says that nothing fits this limit on any day.
+func (l DailyLimit) Stops() bool { return !l.Unlimited && l.Max == 0 }
+
+func (l DailyLimit) room(used, more uint64) bool {
+	return l.Unlimited || used <= l.Max && more <= l.Max-used
+}
+
 // CheckLimits are the user's daily limits for evaluator runs and what today used.
 // Both start at zero, so no evaluator runs before the user sets them.
 type CheckLimits struct {
-	DailyRuns     uint64
+	DailyRuns     DailyLimit
 	Runs          uint64
-	DailyMicroUSD uint64
+	DailyMicroUSD DailyLimit
 	SpentMicroUSD uint64 // costs, and the whole reservation of a run with an unknown cost
 }
 
@@ -90,10 +132,10 @@ type CheckLimits struct {
 // counts. A nil budget is an evaluator that states no cost: money cannot bound it,
 // so only the run limit applies.
 func (l CheckLimits) Refuses(budgetMicroUSD *uint64) string {
-	if l.Runs >= l.DailyRuns {
-		return fmt.Sprintf("Today's limit of %d evaluator runs is used.", l.DailyRuns)
+	if !l.DailyRuns.room(l.Runs, 1) {
+		return fmt.Sprintf("Today's limit of %d evaluator runs is used.", l.DailyRuns.Max)
 	}
-	if budgetMicroUSD != nil && (l.SpentMicroUSD > l.DailyMicroUSD || *budgetMicroUSD > l.DailyMicroUSD-l.SpentMicroUSD) {
+	if budgetMicroUSD != nil && !l.DailyMicroUSD.room(l.SpentMicroUSD, *budgetMicroUSD) {
 		return "Today's cost limit for evaluators has no room for this run."
 	}
 	return ""

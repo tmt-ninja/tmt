@@ -123,6 +123,8 @@ type cronJobRow struct {
 	failure *cronFailure
 	// approved is nil for a message job.
 	approved *bool
+	// approvalOff: the user lets every check run, also without an approval.
+	approvalOff bool
 	// evaluator and lateMS belong to a check. lateMS is a passed slot that has not
 	// run yet: the minute had no room for it, or no clock runs.
 	evaluator string
@@ -135,6 +137,11 @@ func (j cronJobRow) lastCheck() *cronCheckRun {
 		return nil
 	}
 	return j.recentRuns[0].check
+}
+
+// needsApproval says that a check does not run until the user approves it.
+func (j cronJobRow) needsApproval() bool {
+	return j.approved != nil && !*j.approved && !j.approvalOff
 }
 
 // name is the title, else the message's first line.
@@ -291,6 +298,8 @@ func readCronJobRows(api func(operation string, input any) (any, *SquadError)) (
 			}
 			return nil, err.Message
 		}
+		// Only an explicit false: an older Core has no such setting.
+		required, stated := Bool(Path(value, "approvalRequired"))
 		jobs, ok := Arr(Path(value, "jobs"))
 		if !ok {
 			return nil, "Invalid Core job list."
@@ -300,6 +309,7 @@ func readCronJobRows(api func(operation string, input any) (any, *SquadError)) (
 			if !ok {
 				return nil, "Invalid Core job row."
 			}
+			job.approvalOff = job.approved != nil && stated && !required
 			rows.rows = append(rows.rows, job)
 		}
 		cursor = Path(value, "nextCursor")

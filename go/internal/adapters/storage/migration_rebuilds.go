@@ -135,17 +135,17 @@ var hostTables = [...]struct {
 	},
 }
 
-// validateJobRunSource requires every object that names the run history to be
-// one that migration 89 makes, and all of them to be present.
-func validateJobRunSource(ctx context.Context, tx *sql.Tx) error {
-	const objects = 6 // the table, two indexes and three change-cursor triggers
-	source, err := migrationSQL(89)
+// validateRebuildSource requires every object that names a table to be one that
+// the migration made, and all of them (the table, its indexes and its triggers)
+// to be present. A rebuild would drop anything else.
+func validateRebuildSource(ctx context.Context, tx *sql.Tx, migration int, table string, objects int) error {
+	source, err := migrationSQL(migration)
 	if err != nil {
 		return err
 	}
 	source = strings.Join(strings.Fields(source), " ")
 	rows, err := tx.QueryContext(ctx, `SELECT sql FROM sqlite_schema
-		WHERE sql IS NOT NULL AND instr(sql, 'orchestration_job_runs')`)
+		WHERE sql IS NOT NULL AND instr(sql, ?)`, table)
 	if err != nil {
 		return err
 	}
@@ -157,7 +157,7 @@ func validateJobRunSource(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 		if !strings.Contains(source, strings.Join(strings.Fields(definition), " ")+";") {
-			return errors.New("check job migration cannot rebuild a customized orchestration_job_runs")
+			return fmt.Errorf("check job migration cannot rebuild a customized %s", table)
 		}
 		found++
 	}
@@ -165,7 +165,7 @@ func validateJobRunSource(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	if found != objects {
-		return fmt.Errorf("check job migration requires the %d run history definitions, found %d", objects, found)
+		return fmt.Errorf("check job migration requires the %d definitions of %s, found %d", objects, table, found)
 	}
 	return nil
 }
