@@ -544,7 +544,31 @@ func installUsage(parsed invocation) string {
 	return ""
 }
 
+// loneDash refuses "-" as a whole message. It is how other tools ask for
+// standard input, so the piped text would be lost and "-" sent in its place.
+func loneDash(parsed invocation) string {
+	path := strings.Join(parsed.path, " ")
+	target := map[string]string{"talk": "NAME", "room send": "ROOM", "room broadcast": "ROOM", "terminal send": "TERMINAL"}[path]
+	var text, next string
+	switch {
+	case target != "":
+		text = parsed.operands[1]
+		next = fmt.Sprintf(`Give the text itself: %s %s %s "TEXT", or "$(cat FILE)" for a file.`, flavor.Binary, path, target)
+	case path == "reply":
+		text, next = parsed.options["message"], "To read standard input, use --stdin instead of --message."
+	case path == "answer":
+		text, next = answerOperands(parsed).text, "To read standard input, use --stdin instead of '-'."
+	}
+	if text != "-" {
+		return ""
+	}
+	return "Nothing was sent: '-' does not read standard input here. " + next
+}
+
 func validateOperands(parsed invocation) string {
+	if problem := loneDash(parsed); problem != "" {
+		return problem
+	}
 	switch parsed.path[0] {
 	case "channel":
 		return channelUsage(parsed)
