@@ -414,7 +414,8 @@ export function BlockLockLayer(props: BlockLockLayerProps) {
           }
         >
           <span className="block-lock-tint" style={{ clipPath: tint }} />
-          <span className="block-lock-chip">
+          {/* Its end stays where it is; a new one, so its other words never count as a move. */}
+          <span key={state === 'working' ? 'at-work' : 'updated'} className="block-lock-chip">
             {state !== 'working' ? (
               <span className="block-lock-name">
                 {text.updatedJustNow} · {holder.name}

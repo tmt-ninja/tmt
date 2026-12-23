@@ -4,7 +4,8 @@
   --colab-outline-bar-top: var(--tmt-ui-shell-bar-height, var(--page-bar-size));
   position: sticky;
   top: var(--colab-outline-bar-top);
-  z-index: 2;
+  /* Its panel lies over the page and the agents' marks on it. */
+  z-index: 3;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;

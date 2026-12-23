@@ -381,3 +381,11 @@ button.colab-work-number:focus-visible {
 .tmt-ui-topbar-title-prefix .colab-crumb-group {
   display: inline-flex;
 }
+
+/* The window's tabs keep their room while a view without the page tools is on screen, such as the frame
+   of a page that loads: the bar ends where it does beside the tools (#8815). */
+@media (min-width: 761px) {
+  .tmt-ui-shell:not([data-side-rail]) .tmt-ui-topbar:has(.tmt-ui-topbar-lead) {
+    padding-inline-end: calc(var(--tmt-ui-shell-bar-padding) + var(--tmt-ui-side-rail-width));
+  }
+}
