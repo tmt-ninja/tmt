@@ -71,9 +71,20 @@ export interface ColabRun {
 }
 export type ColabOutcome = GateOutcome & { readonly pending?: boolean };
 export function isColabCutRun(run: unknown, sha: string): boolean;
-export function checkColabRun(input: { runs: readonly ColabRun[]; sha: string }): ColabOutcome;
+export interface ColabJob {
+  readonly name: string;
+  readonly conclusion: string | null;
+}
+export const COLAB_CUT_JOBS: readonly string[];
+export function colabJobProblem(jobs: readonly ColabJob[]): string;
+export function checkColabRun(input: {
+  runs: readonly ColabRun[];
+  sha: string;
+  readJobs: (run: ColabRun) => readonly ColabJob[];
+}): ColabOutcome;
 export function waitForColabRun(input: {
   read: () => readonly ColabRun[];
+  readJobs: (run: ColabRun) => readonly ColabJob[];
   sha: string;
   deadline: number;
   now?: () => number;

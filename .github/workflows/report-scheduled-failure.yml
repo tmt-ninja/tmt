@@ -21,7 +21,7 @@ jobs:
           set -euo pipefail
           case "$AUDIT" in
             go) title='Nightly Go race failing on main'; marker='<!-- nightly-go-race -->' ;;
-            'Colab browser verification') title='Nightly Colab stress failing on main'; marker='<!-- nightly-colab-stress -->' ;;
+            'Colab browser verification') title='Daily Colab browser run failing on main'; marker='<!-- nightly-colab-stress -->' ;;
             *) echo "Unknown scheduled audit" >&2; exit 1 ;;
           esac
           run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
