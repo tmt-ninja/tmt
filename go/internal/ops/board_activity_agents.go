@@ -114,7 +114,7 @@ func (a *boardApp) paintActivityAgents(b *tui.Buffer, area tui.Rect) {
 			}
 			state := "—"
 			if row.Activity != nil {
-				label := row.Activity.label(a.activityStale(), a.nowMS)
+				label := a.conflictLabel(target.Identity, row.Activity.label(a.activityStale(), a.nowMS))
 				primary, task, todo := a.activityProjection(&row, label, tracks[1])
 				state = ""
 				for _, part := range primary {

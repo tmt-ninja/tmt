@@ -260,7 +260,7 @@ func (a *boardApp) mentionDetail(candidate string) (string, *activityLabel) {
 				activity.Waiting, activity.IdleOver = state.Waiting, state.IdleOver
 			}
 		}
-		computed := activity.label(a.activityStale(), a.nowMS)
+		computed := a.conflictLabel(id, activity.label(a.activityStale(), a.nowMS))
 		label = &computed
 	}
 	name := ""

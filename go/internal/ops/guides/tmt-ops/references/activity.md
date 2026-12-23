@@ -121,6 +121,9 @@ row shows the progress, on every board. A working member waits for its turn to e
 Actions then offers Restart now and Cancel restart. A failed row says why when it is
 selected; Edit or Retry restart tries again. Restart agents… on a squad's Actions does
 this for several members, one after another.
+A member that still runs in a pane which lost its mark shows `◆ needs you`, the pane and
+the command to run there, and counts as Waiting; Actions copies the command. Until that is settled the board neither
+resumes, moves nor restarts the member.
 Results retain per-item success/failure and explicit repair guidance, with no
 automatic retry; Enter or Esc closes a result. Leave squad removes membership, not an identity, process, draft or history.
 Source timers pause before leave; re-add/reassign never resumes them. Explicit

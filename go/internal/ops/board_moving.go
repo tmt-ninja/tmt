@@ -76,21 +76,17 @@ func (m *boardMoving) targetName(rows []OpsTreeRow) string {
 	return *m.target
 }
 
-// movingTargets are the squads in list order, then the pool.
+// movingTargets are the groups a lifted row can land in, in list order: nil is
+// Common pool.
 func movingTargets(rows []OpsTreeRow) []*string {
 	var targets []*string
-	pool := false
 	for _, row := range rows {
 		switch row.Target.Kind {
 		case TargetSquad:
-			room := row.Target.Room
-			targets = append(targets, &room)
+			targets = append(targets, ptr(row.Target.Room))
 		case TargetPool:
-			pool = true
+			targets = append(targets, nil)
 		}
-	}
-	if pool {
-		targets = append(targets, nil)
 	}
 	return targets
 }
@@ -317,19 +313,25 @@ func (a *boardApp) beginMembershipMove() {
 	a.moving = &boardMoving{member: selected.Identity, name: name, source: room, target: room}
 }
 
-// stepMembershipMove moves a lifted membership's target by one group.
+// stepMembershipMove moves a lifted membership's target by one group, and
+// stays at the first and the last.
 func (a *boardApp) stepMembershipMove(by int) {
-	targets := movingTargets(a.rows())
-	if a.moving == nil || len(targets) == 0 {
+	if a.moving == nil {
 		return
 	}
-	at := 0
-	for index, target := range targets {
-		if sameRoom(target, a.moving.target) {
-			at = index
-		}
+	if target, ok := a.nextGroup(by); ok {
+		a.moving.target = target
 	}
-	a.moving.target = targets[((at+by)%len(targets)+len(targets))%len(targets)]
+}
+
+// nextGroup is the group one step from the lifted row's, none past an end.
+func (a *boardApp) nextGroup(by int) (*string, bool) {
+	groups := movingTargets(a.rows())
+	at := slices.IndexFunc(groups, func(group *string) bool { return sameRoom(group, a.moving.target) })
+	if at < 0 || at+by < 0 || at+by >= len(groups) {
+		return nil, false
+	}
+	return groups[at+by], true
 }
 
 // beginMove lifts the selected agent for a display placement.
@@ -364,22 +366,13 @@ func (a *boardApp) shiftMove(direction placementShift) {
 		m.order.draft.shift(m.member, direction)
 		return
 	}
-	groups := movingTargets(a.rows())
-	at := -1
-	for index, group := range groups {
-		if sameRoom(group, m.target) {
-			at = index
-		}
-	}
 	step := -1
 	if direction == shiftLater {
 		step = 1
 	}
-	if at < 0 || at+step < 0 || at+step >= len(groups) {
-		return
+	if target, ok := a.nextGroup(step); ok {
+		a.landInGroup(target, direction)
 	}
-	target := groups[at+step]
-	a.landInGroup(target, direction)
 }
 
 func (a *boardApp) landInGroup(room *string, direction placementShift) bool {
@@ -424,7 +417,10 @@ func (a *boardApp) reviewMoveTo(m *boardMoving, target OpsTarget) {
 func (a *boardApp) moveDestinations() {
 	m := a.moving
 	menu := &boardMenu{title: "Move  /  " + singleLine(m.name)}
-	for _, room := range movingTargets(a.rows()) {
+	// Leaving the squad comes last, apart from the squads to join.
+	groups := movingTargets(a.rows())
+	slices.SortStableFunc(groups, func(x, y *string) int { return boolRank(x == nil) - boolRank(y == nil) })
+	for _, room := range groups {
 		if sameRoom(room, m.source) {
 			continue
 		}

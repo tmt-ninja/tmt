@@ -117,6 +117,7 @@ func (a inventoryAgent) mention() string {
 type sessionEvidence struct {
 	host, hostSession, window, driver, session, support, err *string
 	stale, unbound                                           *bool
+	conflict                                                 *memberConflict
 }
 
 func nonEmpty(value any) *string {
@@ -138,7 +139,7 @@ func evidenceFromAgent(agent *inventoryAgent, err *string) sessionEvidence {
 	evidence := sessionEvidence{
 		host: nonEmpty(Path(v, "location", "host")), hostSession: nonEmpty(Path(v, "location", "session")),
 		window: nonEmpty(Path(v, "location", "window")), driver: nonEmpty(Path(v, "resume", "driver")),
-		session: nonEmpty(Path(v, "resume", "session")), support: nonEmpty(v.Get("driverSupport")), err: err,
+		session: nonEmpty(Path(v, "resume", "session")), support: nonEmpty(v.Get("driverSupport")), err: err, conflict: readMemberConflict(v),
 	}
 	if resume, ok := v.Get("resume").(*Object); ok && resume.Has("staleAtMs") {
 		stale := resume.Get("staleAtMs")
@@ -159,6 +160,10 @@ func (e sessionEvidence) remembered() bool {
 }
 
 func (e sessionEvidence) isUnbound() bool { return e.err == nil && e.unbound != nil && *e.unbound }
+
+// settledInPane: a command to run in the agent's own pane comes before any
+// resume or move.
+func (e sessionEvidence) settledInPane() bool { return e.conflict != nil || e.isUnbound() }
 
 func orDash(value *string) string {
 	if value == nil {
@@ -191,6 +196,8 @@ func (e sessionEvidence) lines(now uint64, last *uint64, clock *frameClock) []st
 	switch {
 	case e.err != nil:
 		status = "Session unavailable · observation failed"
+	case e.conflict != nil:
+		status = "Still runs in pane " + e.conflict.pane + ", which lost its mark · settle it there"
 	case e.isUnbound():
 		status = "Session unbound · the provider session is not bound to this identity"
 	case e.remembered():
@@ -201,7 +208,7 @@ func (e sessionEvidence) lines(now uint64, last *uint64, clock *frameClock) []st
 		status = "Session unavailable · basic driver"
 	}
 	lines = append(lines, status)
-	if e.isUnbound() && !e.remembered() {
+	if e.conflict == nil && e.isUnbound() && !e.remembered() {
 		lines = append(lines, "Copy unavailable · needs a fresh remembered session from a full driver.")
 	}
 	if e.driver != nil {

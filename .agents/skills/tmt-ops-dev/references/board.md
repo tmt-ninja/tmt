@@ -283,6 +283,7 @@ The snapshot carries session state, never durable preferences.
   In list focus, the keyboard path remains Settings (default comma), then Actions; no direct default
   menu key is added. Member `m` lifts its roster appearance for display-only ordering
   and nesting. Actions → Move to squad keeps the guarded membership operation.
+  ↑↓ step through the groups in list order (`movingTargets`) and stop at both ends.
   Ops stores placement by squad UUID (or Common pool) and member UUID in its
   versioned `member-placement.json` under the Ops state root. The base roster
   supplies authority. No read deletes a saved place: a member whose parent is not

@@ -253,7 +253,11 @@ func (a *boardApp) showRowActions() {
 	switch target.Kind {
 	case TargetMember:
 		// What waits or failed is why the menu was opened: it comes first.
-		if choices := a.operationChoices(target.Identity); len(choices) > 0 {
+		choices := a.operationChoices(target.Identity)
+		if conflict := a.conflictOf(target.Identity); conflict != nil {
+			choices = []boardMenuEntry{conflict.choice()}
+		}
+		if len(choices) > 0 {
 			menu.entries = append(choices, menu.entries...)
 			menu.selected = 0
 		}
