@@ -6,11 +6,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 // Quit the agent of a built-in member on the board and start it again in the
@@ -39,10 +42,26 @@ func TestAnEndedMemberStartsAgainFromItsViewOnTheBoard(t *testing.T) {
 	t.Cleanup(func() {
 		// The test's own context has ended by now.
 		w.ctx = context.WithoutCancel(w.ctx)
-		w.run(0, "rm", "worker", "--force")
-		w.until("closed", func() bool {
-			sockets, err := filepath.Glob(filepath.Join(world, "state", "pty", "*.sock"))
-			return err == nil && len(sockets) == 0
+		// Only this test's own programs may get a signal.
+		if !filepath.IsAbs(dir) || filepath.Dir(dir) != "/tmp" || !strings.HasPrefix(filepath.Base(dir), "tmt-end-") || bin != filepath.Join(dir, "bin") {
+			t.Fatalf("no signal sent: %q is not this test's own directory (%q)", bin, dir)
+		}
+		// The member's terminal outlives every client. Whatever state the test
+		// left it in, end what runs from this test's own directory.
+		w.until("ended", func() bool {
+			table, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: "/bin/ps", Args: []string{"-A", "-ww", "-o", "pid=,args="}, Env: w.env, Dir: world, Timeout: 5 * time.Second, MaxOut: 8 << 20})
+			if err != nil || table.ExitCode != 0 {
+				return false
+			}
+			left := 0
+			for line := range strings.Lines(string(table.Stdout)) {
+				id, args, _ := strings.Cut(strings.TrimSpace(line), " ")
+				if pid, err := strconv.Atoi(id); err == nil && pid > 1 && strings.HasPrefix(strings.TrimSpace(args), bin+"/") {
+					left++
+					_, _ = clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: "/bin/kill", Args: []string{"-TERM", id}, Env: w.env, Dir: world, Timeout: 5 * time.Second, MaxOut: 1 << 10})
+				}
+			}
+			return left == 0
 		})
 	})
 	w.run(0, "ops", "squad", "init", "product")
@@ -83,13 +102,13 @@ func TestAnEndedMemberStartsAgainFromItsViewOnTheBoard(t *testing.T) {
 		shows("Agent ended")
 	}
 
+	// A first board asks once for the way back from a pane; the question comes
+	// after the list and would take these keys.
+	shows("Return to board")
+	key("Escape")
 	w.until("open", func() bool {
-		if strings.Contains(screen(), "Later") {
-			key("Escape")
-			time.Sleep(300 * time.Millisecond)
-			return false
-		}
-		return strings.Contains(screen(), "SQUAD / AGENT")
+		seen := screen()
+		return strings.Contains(seen, "SQUAD / AGENT") && !strings.Contains(seen, "Return to board")
 	})
 	key("Down")
 	key("Right")
