@@ -88,6 +88,86 @@ func (store *publicationStore) commitCapture(snapshot Snapshot, previous *Docume
 	})
 }
 
+// keepNamesWithin bounds the wait for another writer of the same store.
+const keepNamesWithin = time.Second
+
+// KeepRecordedNames writes the members that only a binding still connects to
+// their saved panes into a new generation, before that binding is detached. The
+// new generation follows the one a restore opens and takes over its protection;
+// the older one stays. Without such a pane it writes nothing.
+func KeepRecordedNames(ctx context.Context, root home.Root, socket string) error {
+	unnamed := func(document Document, err error) (Document, int, error) {
+		if err != nil {
+			return document, 0, nil // No readable saved workspace could hold the names.
+		}
+		found, err := document.Snapshot.nameRecordedPanes(root)
+		return document, found, err
+	}
+	if _, found, err := unnamed(acquire(root, socket, "", "")); err != nil || found == 0 {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, keepNamesWithin)
+	defer cancel()
+	store, err := waitPublicationKey(ctx, root, digestHex([]byte(socket)))
+	if err != nil {
+		return err
+	}
+	defer store.close()
+	// Read again under the lock: another command may have written the names.
+	document, found, err := unnamed(acquire(root, socket, "", ""))
+	if err != nil || found == 0 {
+		return err
+	}
+	_, catalogue, err := store.previous(socket)
+	if err != nil {
+		return err
+	}
+	if catalogue == nil {
+		original, err := acquire(root, socket, "", "")
+		if err != nil {
+			return err
+		}
+		_, err = store.commitCapture(document.Snapshot, &original, nil)
+		return err
+	}
+	if err := store.verifyRetained(catalogue); err != nil {
+		return err
+	}
+	body, err := EncodeSnapshot(document.Snapshot)
+	if err != nil {
+		return err
+	}
+	entry, err := store.retain(body, document.Snapshot.CapturedAtMs, len(document.Snapshot.Panes), document.Snapshot.agentCount())
+	if err != nil {
+		return err
+	}
+	if !catalogue.follow(document.Generation.ID, entry) {
+		return nil
+	}
+	if err := store.commitCatalogue(catalogue); err != nil {
+		return err
+	}
+	if last := catalogue.Entries[len(catalogue.Entries)-1]; last.ID != entry.ID {
+		return nil // A later save of this socket stays the latest one.
+	}
+	return store.publishFile("latest.json", body, publishReplace)
+}
+
+// follow puts a generation right behind the one it completes, with the same
+// judgement. The ordinary retention applies from the next capture on.
+func (c *Catalogue) follow(original string, entry Generation) bool {
+	index := slices.IndexFunc(c.Entries, func(e Generation) bool { return e.ID == original })
+	if _, exists := c.Find(entry.ID); exists || index < 0 {
+		return false
+	}
+	entry.Shrink = c.Entries[index].Shrink
+	if c.Protected != nil && *c.Protected == original {
+		c.Protected = &entry.ID
+	}
+	c.Entries = slices.Insert(c.Entries, index+1, entry)
+	return true
+}
+
 // AcceptRestoredGeneration moves the protected generation only if an explicit
 // successful restore observed the same baseline as the current writer.
 func AcceptRestoredGeneration(root home.Root, socket, selected string, expectedProtected *string) (bool, error) {

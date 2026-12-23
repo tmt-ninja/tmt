@@ -109,8 +109,13 @@ refuses one that runs.
 
 An older release could save the pane of a running member without a name. When a snapshot is read, such a pane, unless it
 holds a recorded command, gets the one member whose binding names the same server ID, server process and pane ID, with
-`unverified` as `pane_unnamed`, and the restore screen names these members before the question. The file, its digest and the consent for a smaller snapshot do not change. `unbind` deletes
-the binding, so a member that a person took out of its pane is not brought back this way.
+`unverified` as `pane_unnamed`, and the restore screen names these members before the question. The file, its digest and the consent for a
+smaller snapshot do not change. `unbind` deletes the binding, so a member that a person took out of its pane is not brought
+back this way.
+
+`ls` detaches the bindings of a lost pane. Before that it writes the names that only those bindings still give into one new
+generation, directly behind the generation that a plain restore opens, and that one passes its protection on. The older
+generation stays. When the names cannot be written, `ls` answers the same and detaches nothing of that socket in that round.
 
 ## Retention and shrink protection
 
@@ -152,6 +157,11 @@ usable. No list or preview captures, initializes or repairs storage; like every
 command that opens the TMT store, they first bring an older store to
 the running version, so a restore may be the first command after an upgrade. If the
 store cannot be opened, nothing is restored and the answer says why.
+
+The last step of an upgrade runs in the new release. It brings the store to that release and then saves each host that has a
+saved workspace once, also when the older release saved a moment before. The whole step takes at most 10 seconds and never
+fails the upgrade. When a running host could not be saved, the upgrade report has a `workspace snapshot` row that says so.
+Retention and the protected snapshot work as for any other capture.
 
 A saved member is found by its identity ID. After a rename it is shown and started
 under its current name.

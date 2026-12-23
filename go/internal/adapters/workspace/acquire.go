@@ -37,7 +37,9 @@ type Document struct {
 func Acquire(root home.Root, socket, selector, expect string) (Document, error) {
 	document, err := acquire(root, socket, selector, expect)
 	if err == nil {
-		document.Snapshot.nameRecordedPanes(root)
+		// Without the store the file is all there is; restore reads the store
+		// again and reports it.
+		_, _ = document.Snapshot.nameRecordedPanes(root)
 	}
 	return document, err
 }
@@ -104,11 +106,11 @@ func acquire(root home.Root, socket, selector, expect string) (Document, error) 
 }
 
 // nameRecordedPanes gives a pane that was saved without a name the member whose
-// binding is for exactly this pane. An older release saved the pane of a running
-// member as an empty shell when the pane did not prove it. Taking a member out
-// of its pane deletes the binding, so nobody is started against a wish. A store that cannot be read
-// changes nothing here: restore reads it again and reports it.
-func (s *Snapshot) nameRecordedPanes(root home.Root) {
+// binding is for exactly this pane, and counts them. An older release saved the
+// pane of a running member as an empty shell when the pane did not prove it.
+// Taking a member out of its pane deletes the binding, so nobody is started
+// against a wish.
+func (s *Snapshot) nameRecordedPanes(root home.Root) (found int, _ error) {
 	named := make(map[string]bool)
 	unnamed := false
 	for _, pane := range s.Panes {
@@ -119,13 +121,13 @@ func (s *Snapshot) nameRecordedPanes(root home.Root) {
 		}
 	}
 	if !unnamed || s.Server.ID == nil || *s.Server.ID == "" {
-		return
+		return 0, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), identityReadWithin)
 	defer cancel()
 	rows, err := storage.ReadWorkspaceSocket(ctx, root, s.Server.Socket)
 	if err != nil {
-		return
+		return 0, err
 	}
 	recorded := membersOfServer(s.Server, rows)
 	for i := range s.Panes {
@@ -136,11 +138,12 @@ func (s *Snapshot) nameRecordedPanes(root home.Root) {
 		identity, reason := snapshotRecordedIdentity(members[0]), paneUnnamed
 		identity.Unverified = &reason
 		s.Panes[i].Identity = &identity
+		found++
 	}
+	return found, nil
 }
 
-// paneUnnamed is why a member was found from its record when the snapshot was
-// read. No file holds it.
+// paneUnnamed is why a member of a saved pane was found from its record.
 const paneUnnamed = "pane_unnamed"
 
 // membersOfServer lists the members recorded in each pane of this one run of the

@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"bytes"
 	"database/sql"
 	"fmt"
 	"maps"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
@@ -660,6 +662,75 @@ func TestWorkspaceRestoreKeepsTheConversationsOfASessionClosedWhileItStarts(t *t
 // member that a person took out of its pane has no binding, and one that moved
 // to another pane after the save has another; both stay away and are named.
 func TestWorkspaceRestoreBringsBackMembersThatAnOlderReleaseSavedWithoutAName(t *testing.T) {
+	restoreOlderSnapshot(t, func(*restoreWorld) {})
+}
+
+// A person looks first (#8927). The board and `ls` find the server gone, and `ls`
+// takes the lost records away; whom the next restore brings back stays the same.
+func TestWorkspaceRestoreBringsTheSameMembersBackAfterAList(t *testing.T) {
+	restoreOlderSnapshot(t, func(w *restoreWorld) {
+		// The index as the older release wrote it, with one protected generation.
+		body := w.readFile(w.snapshotPath())
+		store, id := filepath.Dir(w.snapshotPath()), digestHex(body)
+		snapshot, err := DecodeSnapshot(body)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		index := catalogueBytes(w.t, "g:"+id, map[string]any{"id": "g:" + id, "capturedAtMs": snapshot.CapturedAtMs,
+			"panes": len(snapshot.Panes), "agents": snapshot.agentCount(), "shrink": false})
+		original := filepath.Join(store, "auto-"+id+".json")
+		for path, data := range map[string][]byte{original: body, filepath.Join(store, "generations.json"): index} {
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				w.t.Fatal(err)
+			}
+		}
+		recorded := func() int { return len(w.tableRows("SELECT id FROM bindings")) }
+		list := func(label string) {
+			w.t.Helper()
+			w.requireOK(w.run(restoreRun{outside: true}, "ls"), label)
+		}
+		before := recorded()
+		w.requireOK(w.apiBoard(), "the board's read")
+		if err := os.Chmod(store, 0500); err != nil {
+			w.t.Fatal(err)
+		}
+		list("ls while the names cannot be written")
+		if err := os.Chmod(store, 0700); err != nil {
+			w.t.Fatal(err)
+		}
+		if now := recorded(); now != before {
+			w.t.Fatalf("%d of %d records are left after the board and a list that could not write the names", now, before)
+		}
+		list("ls")
+		list("ls again")
+		if now := recorded(); now != 0 {
+			w.t.Fatalf("%d records of the gone server are left, so this proves nothing", now)
+		}
+		if kept := w.readFile(original); !bytes.Equal(kept, body) {
+			w.t.Fatal("the older generation changed")
+		}
+		if catalogue, err := ReadCatalogue(home.Root{Dir: w.globalDir}, w.socket); err != nil || len(catalogue.Entries) != 2 ||
+			catalogue.Entries[1].Agents != catalogue.Entries[0].Agents+3 {
+			w.t.Fatalf("index after two lists = %+v, %v; want the older generation and one with three more members", catalogue, err)
+		}
+	})
+}
+
+// apiBoard reads the members as the board does.
+func (w *restoreWorld) apiBoard() ports.Bounded {
+	w.t.Helper()
+	res, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.rt.executable, Args: []string{"api"}, Dir: w.workspace,
+		Env: w.env(restoreRun{outside: true}), Stdin: []byte(`{"version":1,"operation":"board.members","input":{}}`), Timeout: 10 * time.Second, MaxOut: 4 << 20})
+	if err != nil || !strings.Contains(string(res.Stdout), `"member-0`) {
+		w.t.Fatalf("board.members: %v, exit %d %s%s", err, res.ExitCode, res.Stdout, res.Stderr)
+	}
+	return res
+}
+
+// restoreOlderSnapshot restores a workspace whose panes lost five names, after
+// the person did something else first.
+func restoreOlderSnapshot(t *testing.T, first func(*restoreWorld)) {
+	t.Helper()
 	withScaleTeam(t, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
 		before := team.place()
 		unnamed := team.members[1:4]
@@ -680,6 +751,7 @@ func TestWorkspaceRestoreBringsBackMembersThatAnOlderReleaseSavedWithoutAName(t 
 		w.recoveryInput(snapshot)
 		w.exec("DELETE FROM bindings WHERE identity_id = (SELECT id FROM identities WHERE name = ?)", away)
 		w.exec("UPDATE bindings SET pane_id = '%999' WHERE identity_id = (SELECT id FROM identities WHERE name = ?)", moved)
+		first(w)
 
 		var restored struct {
 			Revival []struct{ Name, Status string }
