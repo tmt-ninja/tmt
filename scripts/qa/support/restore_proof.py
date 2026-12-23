@@ -8,7 +8,8 @@ Each run builds a private team in its own world (HOME, store, tmux socket), brea
 of these ways: the tmux server is killed; everything ends as in a reboot; the same twice, with
 restore typed twice; a team of the older release is upgraded while it runs and ends later
 (upgrade), or within seconds (upgradesoon), or ends first and is upgraded before anything else runs (coldupgrade);
-a person types `tmt ls` before the restore, after a reboot (rebootls) or a reboot and an upgrade (coldls), or opens the board first (coldboard); or a new member
+a person types `tmt ls` before the restore, after a reboot (rebootls) or a reboot and an upgrade (coldls), or opens the board first (coldboard);
+the older release already lost members in its own restore and ran on before the upgrade (lostbefore); or a new member
 starts on the restarted tmux server first, where it gets the pane ID of an old one (reuse). Then it
 types `tmt workspace restore` once in a new pane as a person would, and compares every member by identity id and provider session with what its own agent recorded before.
 The truth comes from the fake agents and the store, never from a snapshot or a count.
@@ -29,7 +30,7 @@ import argparse, concurrent.futures, json, os, re, shlex, shutil, signal, sqlite
 
 import world  # The fake agent, beside this file.
 TMUX = shutil.which('tmux') or '/opt/homebrew/bin/tmux'
-KINDS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'detached', 'rebootls', 'coldls', 'coldboard')
+KINDS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'detached', 'rebootls', 'coldls', 'coldboard', 'lostbefore')
 EXTRA = ('stores', 'nested', 'nestedrun', 'nestedname')  # Ways a member's pane is taken over; see takeover().
 # name, host, provider, first binary, how it was started, talks after its start
 TEAM = [
@@ -469,7 +470,7 @@ def one(kind, number, args):
             lost = [{'member': f, 'host': 'tmux', 'provider': '', 'why': '', 'named': True} for f in faults]
             result.update(members=2, unsaved=[], lost=lost, said=said[-6000:])
             return result
-        expected = world.build('upgrade' in kind or kind.startswith('cold'))
+        expected = world.build('upgrade' in kind or kind.startswith('cold') or kind == 'lostbefore')
         result['members'] = len(expected) + len(world.unrecorded)
         if kind in ('upgrade', 'upgradesoon'):
             world.install(args.new)
@@ -527,10 +528,28 @@ def one(kind, number, args):
             except Broken as error:
                 raise Broken(f'{error}; it shows:\n{world.screen(pane).strip()[-600:]}')
             time.sleep(8)
+        if kind == 'lostbefore':  # The older release restores first, loses some, runs on and saves the smaller team.
+            world.restore()
+            time.sleep(32)  # Hooks save the workspace at most once in 30 seconds.
+            running = {a['session'] for a in world.agents()}
+            missing = [m['name'] for m in expected.values() if m['session'] not in running]
+            if not missing:
+                raise Broken('not tested: the older release lost nobody')
+            world.tmux('new-window', '-d', '/bin/sh')
+            world.run('tmt', 'talk', next(m['name'] for m in expected.values() if m['session'] in running), 'after the first restore', '--detach')
+            time.sleep(world.settle)
+            world.install(args.new)
+            result['missing_before'] = missing
         said = world.restore()
         if args.builtin:
             said += world.restore('--host pty')
         lost = world.judge(expected, said)
+        if kind == 'lostbefore':  # A member that comes back by the command which the restore names is not lost.
+            result['by_command'] = [l['member'] for l in lost if l['named'] and l['why'] == 'not running' and 'tmt resume <name>' in said]
+            for name in result['by_command']:
+                world.type(world.tmux('new-window', '-d', '-P', '-F', '#{pane_id}', '/bin/sh').strip(), f'tmt resume {name}')
+            silent = [l for l in lost if not l['named']]
+            lost = silent + [l for l in world.judge(expected, said) if l['member'] not in {s['member'] for s in silent}]
         if kind == 'detached':
             back = any(a['session'] == away['session'] for a in world.agents())
             if back or not any('ClaudeIdle' in l and 'resumed' not in l for l in said.splitlines()):

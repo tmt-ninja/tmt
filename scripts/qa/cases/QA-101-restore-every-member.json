@@ -111,6 +111,11 @@
       "what": "the same; the person opens the board first"
     },
     {
+      "name": "lostbefore",
+      "runs": 20,
+      "what": "the older release lost members in its own restore, ran on and saved again; then the upgrade, one restore, and the command that it names for the rest"
+    },
+    {
       "name": "stores",
       "runs": 3,
       "what": "another TMT data folder is used in a member's pane"
