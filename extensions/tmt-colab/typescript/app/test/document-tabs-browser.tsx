@@ -5,7 +5,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import { hostInShell } from '../src/entry.js';
 import type { ManagementPort } from '../src/management.js';
 import { createAppRouter, shellLocation } from '../src/router.js';
-import { localTransport, type PageSnapshot, type PageSummary } from '../src/transport.js';
+import { localTransport, type PageSnapshot, type PageSummary, type PageView } from '../src/transport.js';
 
 const id = (n: number) => `c01${String(n).padStart(5, '0')}-1111-4111-8111-000000000001`;
 const lead = id(1);
@@ -129,8 +129,18 @@ export function mountTabs(
       ...snapshot,
       binding: {
         // As a live page does, the connection closes with its last subscriber.
-        subscribe: () => {
+        subscribe: (publish: (view: PageView) => void) => {
           subscribers += 1;
+          // One page is a template, so it has a chip of its own in the bar.
+          if (many && pageId === id(10))
+            queueMicrotask(() =>
+              publish({
+                source: snapshot.source,
+                title: snapshot.title,
+                layout: snapshot.layout,
+                template: { name: snapshot.title, description: '' },
+              }),
+            );
           return () => {
             subscribers -= 1;
             if (subscribers === 0) close();

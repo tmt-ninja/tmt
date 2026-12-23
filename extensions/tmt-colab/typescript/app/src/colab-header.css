@@ -327,6 +327,17 @@ button.colab-work-number:focus-visible {
   .colab-topbar-identity[data-tabs] > :is(h1, .colab-topbar-label) {
     display: none;
   }
+  .tmt-ui-topbar-status:has(> .tmt-ui-topbar-route > .colab-topbar-chips) {
+    min-width: 0;
+  }
+  .colab-topbar-chips {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--tmt-ui-space-xs);
+    min-width: 0;
+    overflow: hidden;
+  }
 }
 @media (max-width: 900px) {
   .tmt-ui-topbar-lead:has(> .colab-document-tabs) {

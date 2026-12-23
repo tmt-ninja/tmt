@@ -129,6 +129,9 @@ for (const width of [1440, 980])
           await tab(page, other).click();
           await shown(page, other);
           steady(await frames(page), 'to another page');
+          if (other === 10)
+            // Its chip and its "Shared" are in the bar, beside the tabs and not over them.
+            await expect(page.locator('#tabs-fixture .template-badge')).toBeVisible();
           if (count > 2 && (await tab(page, 3).count())) {
             await tab(page, 3).click();
             await shown(page, 3);
