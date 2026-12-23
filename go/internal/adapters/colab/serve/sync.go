@@ -179,7 +179,7 @@ func (p *peer) admit(ctx context.Context, sc scope) error {
 		_, err := p.server.checkReader(ctx, p.reader, sc)
 		return err
 	}
-	if p.device.MemberID != "" {
+	if p.pageMember() {
 		return p.admitMember(ctx, sc, colabstore.MemberRead)
 	}
 	epoch, _ := colabmodel.Decimal(sc.Epoch, false)
@@ -209,7 +209,10 @@ func (s *Server) endMemberPeers(memberID, pageID string) {
 // Only single-page edits are eligible. Management and cross-page actions
 // stay on the owner path. An append's actual namespace is checked at commit.
 func (p *peer) admitFrame(ctx context.Context, f frame) error {
-	if p.device.MemberID == "" {
+	if p.device.RemoteOwner() && !remoteOwnerFrame(f) {
+		return colabstore.ErrDenied
+	}
+	if !p.pageMember() {
 		return p.admit(ctx, f.scope)
 	}
 	switch f.Type {
@@ -677,7 +680,7 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 		chain = session.chain
 		accepted, err = s.owner.Store.AppendLink(ctx, s.owner.Key, session.chain, e, readerNow())
 	} else {
-		if p.device.MemberID != "" {
+		if p.pageMember() {
 			if err := p.admitAppend(ctx, f.scope, e.Namespace); err != nil {
 				s.hub.Unlock()
 				return err

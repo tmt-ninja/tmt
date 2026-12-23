@@ -251,9 +251,9 @@ func (r *Routes) networkRequest(ctx context.Context, origin *string, msg remotep
 			return issueErr
 		})
 	case "network.status":
-		id, role, kind, e := r.invites.Store.Principal(ctx, p.Grant)
+		member, e := r.invites.Store.Principal(ctx, p.Grant)
 		err = e
-		answer = map[string]any{"memberId": id, "memberRole": role, "kind": kind, "origins": []string{r.invites.Origin}}
+		answer = map[string]any{"memberId": member.ID, "memberRole": member.Role, "kind": member.Kind, "origins": []string{r.invites.Origin}}
 	default:
 		return nil, "", session.ErrClosed
 	}

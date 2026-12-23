@@ -203,7 +203,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.guestRequest(w, r, device, key)
 			return
 		}
-		if _, err := device.Key(); err != nil {
+		if _, err := device.PageKey(); err != nil || device.RemoteOwner() && !remoteOwnerRoute(r.Method, name) {
 			deny(w, 403)
 			return
 		}

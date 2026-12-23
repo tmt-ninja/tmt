@@ -92,7 +92,8 @@ to `<prefix>/x/`.
 **Mount gate.** The network entry has no route to a mounted Colab, comments, answers or
 upgrades, also for mounts added after startup. Colab stays on the loopback entry.
 The network device context extends the loopback fields with `memberId`,
-`memberRole` and `memberKind` (person or agent). Only an owner has `owner:true`.
+`memberRole` and `memberKind` (person or agent). Only an owner has `owner:true`. `confirmed:true`
+is added for a device whose key the local owner approved with `tmt remote confirm`.
 These fields establish identity, never a page role. Enabling Colab requires GUI
 confirmation of per-operation member role checks, page-specific socket closure
 within one second on role change or removal, and sandbox and CSP isolation of
