@@ -1312,6 +1312,28 @@ describe('live release cut lifecycle', () => {
     ]);
     expect(f.client.draft).toHaveBeenCalledTimes(1);
     expect(f.client.dispatch).toHaveBeenCalledExactlyOnceWith('cli', 'v5.1.0-alpha.0');
+    expect(f.client.dispatchColab).toHaveBeenCalledExactlyOnceWith(f.cut, {
+      componentSpecs: false,
+    });
+  });
+  it('asks for the component specs when the cut has a non-alpha version', async () => {
+    const f = fixture();
+    await runReleaseCuts({ ...f, live: true, product: 'cli', version: '5.1.0' });
+    expect(f.client.dispatchColab).toHaveBeenCalledExactlyOnceWith(f.cut, { componentSpecs: true });
+  });
+  it.each([false, true])('sends component_specs only when asked (%s)', (componentSpecs) => {
+    const cut = 'a'.repeat(40);
+    let sent: string[] = [];
+    const client = createCutClient(
+      { repository: 'tmt-ninja/tmt', token: 'fixture-token', ref: 'refs/heads/main' },
+      (_command: string, args: string[]) => {
+        const route = args[1].replace('repos/tmt-ninja/tmt/', '');
+        if (route.endsWith('/dispatches')) sent = args;
+        return colabResponse(route, args, cut)!;
+      }
+    );
+    expect(client.dispatchColab(cut, { componentSpecs })).toBe(902);
+    expect(sent.includes('inputs[component_specs]=true')).toBe(componentSpecs);
   });
   it('refuses version selection without a product and selection of parked products before mutation', async () => {
     const f = fixture();
@@ -1612,7 +1634,9 @@ describe('live release cut lifecycle', () => {
     const f = fixture();
     const result = await runReleaseCuts({ ...f, live: true });
     expect(result.colabRunId).toBe(902);
-    expect(f.client.dispatchColab).toHaveBeenCalledExactlyOnceWith(f.cut);
+    expect(f.client.dispatchColab).toHaveBeenCalledExactlyOnceWith(f.cut, {
+      componentSpecs: false,
+    });
     expect(vi.mocked(f.client.dispatchColab).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(f.client.draft).mock.invocationCallOrder[0]
     );

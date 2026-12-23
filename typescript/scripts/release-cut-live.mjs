@@ -8,6 +8,7 @@ import { readReleaseSourceAtRef } from './release-source-at-ref.mjs';
 import { componentOfProduct, releasePolicy } from './native-release-policy.mjs';
 import { isColabCutRun } from './publication-gates.mjs';
 import { retryReleaseRead, unreadableAnswer } from './release-read-retry.mjs';
+import { isAlphaVersion } from './release-versions.mjs';
 import { planReleaseCuts } from './release-cut.mjs';
 import { createReleaseReader, readCutMetadata } from './release-cut-read.mjs';
 import { runPackedCommand } from './packed-command.mjs';
@@ -156,7 +157,7 @@ export function createCutClient(
         throw new Error(`Draft create unanswered (${unreadable}); no draft ${tag} exists.`);
       return found;
     },
-    dispatchColab: (cut) => {
+    dispatchColab: (cut, { componentSpecs = false } = {}) => {
       if (!SHA.test(cut)) throw new Error('Colab dispatch requires the captured main SHA.');
       // Avoid starting a doomed browser run if main moved during planning.
       if (isPush) {
@@ -169,6 +170,7 @@ export function createCutClient(
         'ref=main',
         '-f',
         `inputs[release_cut]=${cut}`,
+        ...(componentSpecs ? ['-f', 'inputs[component_specs]=true'] : []),
         '-F',
         'return_run_details=true',
       ])?.workflow_run_id;
@@ -355,13 +357,15 @@ export async function runReleaseCuts({
   // One browser proof per captured SHA, shared by every proposed product.
   // A dry or unchanged cut must not start any workflow.
   let colabRunId;
-  if (
-    live &&
-    plan.components.some(
-      (row) => row.status === 'proposed' && (!product || product === row.product)
-    )
-  ) {
-    const dispatch = await timed('dispatch-colab', () => client.dispatchColab(cut));
+  const proposed = plan.components.filter(
+    (row) => row.status === 'proposed' && (!product || product === row.product)
+  );
+  if (live && proposed.length) {
+    // An alpha cut proves the real flows only; any other version keeps the component specs too.
+    const componentSpecs = proposed.some((row) => !isAlphaVersion(row.version));
+    const dispatch = await timed('dispatch-colab', () =>
+      client.dispatchColab(cut, { componentSpecs })
+    );
     if (typeof dispatch !== 'number') {
       git(['fetch', '--quiet', '--no-tags', 'origin', 'main']);
       if (git(['rev-parse', '--verify', 'refs/remotes/origin/main']) !== dispatch.head)

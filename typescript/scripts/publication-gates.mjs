@@ -7,7 +7,8 @@
 //   migration     no breaking change since the last published release, and outside the alpha channel
 //                 no new SQLite migration (an alpha publishes its migrations, which are forward-only)
 //   colab         the release commit's release-dispatched Colab browser run passed, on its first attempt or the
-//                 one rerun a tracked flake gets (colab-browser.yml; read only, never started or rerun)
+//                 one rerun a tracked flake gets, and every job a cut runs succeeded in it (colab-browser.yml;
+//                 read only, never started or rerun)
 //   upgrade       the upgrade from the last published release was proven (native-release-upgrade.yml)
 // A failed gate holds the draft: `publication-held.json` on the draft says which gate, why and
 // which run, and the draft is neither built again nor published until the owner publishes it by
@@ -268,10 +269,36 @@ export function isColabCutRun(run, sha) {
 }
 
 /**
- * The newest release-dispatched Colab browser run of the release commit decides. `pending` means it is
- * still going; the caller waits or gives up at its deadline.
+ * The jobs every release cut runs (colab-browser.yml), by their check names. A run can conclude
+ * `success` with a skipped job, so each must be there and have succeeded. The app component specs
+ * are not one of them: an alpha cut does not run them.
  */
-export function checkColabRun({ runs, sha }) {
+export const COLAB_CUT_JOBS = [
+  'Select affected Colab browser checks',
+  'Colab browser (Chromium, Firefox; WebKitGTK refusal)',
+  'Colab real executables (built once)',
+  'Colab native served specs (Chromium)',
+  ...[1, 2, 3, 4, 5, 6, 7, 8].map(
+    (shard) => `Colab real-binary acceptance (Chromium, shard ${shard}/8)`
+  ),
+];
+
+/** The first cut job that is not there exactly once and successful, or '' when all are. */
+export function colabJobProblem(jobs) {
+  for (const name of COLAB_CUT_JOBS) {
+    const found = jobs.filter((job) => job.name === name);
+    if (found.length !== 1) return `${found.length ? 'repeats' : 'has no'} job "${name}"`;
+    if (found[0].conclusion !== 'success') return `job "${name}" concluded ${found[0].conclusion}`;
+  }
+  return '';
+}
+
+/**
+ * The newest release-dispatched Colab browser run of the release commit decides. `pending` means it is
+ * still going; the caller waits or gives up at its deadline. `readJobs` lists the jobs of the
+ * attempt that is being judged.
+ */
+export function checkColabRun({ runs, sha, readJobs }) {
   const own = runs.filter((run) => isColabCutRun(run, sha)).sort((a, b) => b.id - a.id);
   if (!own.length) return fail(`no release-dispatched Colab browser run exists for ${short(sha)}`);
   const run = own[0];
@@ -282,12 +309,15 @@ export function checkColabRun({ runs, sha }) {
   if (run.conclusion !== 'success') return fail(`${named} concluded ${run.conclusion}`);
   if (!Number.isSafeInteger(attempt) || attempt < 1 || attempt > COLAB_MAX_ATTEMPT)
     return fail(`${named} passed only after more than the one rerun a tracked flake gets`);
+  const problem = colabJobProblem(readJobs(run));
+  if (problem) return fail(`${named} ${problem}`);
   return pass(`${named} passed`);
 }
 
 /** Always read the verdict. The deadline limits waiting for pending evidence only. */
 export function waitForColabRun({
   read,
+  readJobs,
   sha,
   deadline,
   now = Date.now,
@@ -297,7 +327,7 @@ export function waitForColabRun({
   for (;;) {
     let outcome;
     try {
-      outcome = checkColabRun({ runs: read(), sha });
+      outcome = checkColabRun({ runs: read(), sha, readJobs });
     } catch (error) {
       outcome = { ok: false, pending: true, reason: `the run lookup failed: ${error.message}` };
     }
@@ -320,6 +350,14 @@ const readColabRuns = (repository) =>
     'api',
     `repos/${repository}/actions/workflows/colab-browser.yml/runs?branch=main&event=workflow_dispatch&per_page=100`,
   ]).workflow_runs;
+const readColabJobs = (repository) => (run) => {
+  const page = ghJson([
+    'api',
+    `repos/${repository}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,
+  ]);
+  if (page.total_count !== page.jobs.length) throw new Error('Incomplete Colab job listing.');
+  return page.jobs;
+};
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const oneLine = (text) => text.replace(/[\r\n]+/g, ' ').slice(0, 900);
 
@@ -581,7 +619,11 @@ async function main(argv, environment) {
     // A rehearsal's candidate has no release dispatch of its own: report the lookup, never hold on it.
     let colab;
     try {
-      colab = checkColabRun({ runs: readColabRuns(repository), sha: values.sha });
+      colab = checkColabRun({
+        runs: readColabRuns(repository),
+        sha: values.sha,
+        readJobs: readColabJobs(repository),
+      });
     } catch (error) {
       colab = fail(`the run lookup failed: ${error.message}`);
     }
@@ -606,6 +648,7 @@ async function main(argv, environment) {
         ? fail('missing or invalid early Colab gate evidence')
         : waitForColabRun({
             read: () => readColabRuns(repository),
+            readJobs: readColabJobs(repository),
             sha,
             deadline: started + COLAB_WAIT_MS,
             sleep: sleepSync,

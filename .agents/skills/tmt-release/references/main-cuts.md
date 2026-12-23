@@ -355,7 +355,8 @@ publication remains newer than every published release of its product), `migrati
 `.github/components.json`, also has no more entries than at the product's last published
 release, while an alpha publishes new entries and the gate's summary only reports them),
 `colab` (the newest release-dispatched Colab browser run for the draft SHA passed on attempt one
-or two) and
+or two, and every [job a cut runs](ci-selection.md#advisory-browser-selection) is there and
+succeeded) and
 `upgrade` (three-host installation and real-archive acceptance, including CLI adapter
 state migration under #575; the first release of a product has nothing to upgrade from).
 A live cut with proposed products dispatches one shared Linux browser run on main

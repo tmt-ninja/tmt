@@ -6099,8 +6099,33 @@ describe('required CI gate', () => {
     expect(app).toMatch(/^ {4}concurrency:\n {6}group: colab-browser-app-/m);
     expect(app).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
     expect(app).toContain(
-      "if: github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')"
+      "if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (!inputs.release_cut || inputs.component_specs)) || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')"
     );
+    // The component specs run every day, on demand and for selected PRs, never for an alpha cut.
+    const runsApp = new Function(
+      'github',
+      'inputs',
+      'needs',
+      `return (${app.match(/^ {4}if: (.+)$/m)![1]})`
+    ) as (github: object, inputs: object, needs: object) => boolean;
+    const selected = (value: string) => ({ changes: { outputs: { colab_app: value } } });
+    const dispatch = { event_name: 'workflow_dispatch', event: {} };
+    const cut = { release_cut: 'a'.repeat(40) };
+    for (const schedule of ['23 5 * * 1', '37 2 * * 0,2-6'])
+      expect(runsApp({ event_name: 'schedule', event: { schedule } }, {}, selected('false'))).toBe(
+        true
+      );
+    expect(runsApp(dispatch, {}, selected('false'))).toBe(true);
+    expect(runsApp(dispatch, cut, selected('false'))).toBe(false);
+    expect(runsApp(dispatch, { ...cut, component_specs: true }, selected('false'))).toBe(true);
+    const pull = { event_name: 'pull_request', event: { action: 'synchronize' } };
+    expect(runsApp(pull, {}, selected('true'))).toBe(true);
+    expect(runsApp(pull, {}, selected('false'))).toBe(false);
+    // One cron or the other fires on every day of the week.
+    expect([...workflow.matchAll(/cron: '\d+ \d+ \* \* ([\d,-]+)'/g)].map((m) => m[1])).toEqual([
+      '1',
+      '0,2-6',
+    ]);
     expect(app).toContain('permissions:\n      contents: read');
     expect(app).toContain('pnpm --filter @tmt/colab-app --fail-if-no-match test:browser');
     expect(app).toContain('uses: ./.github/actions/install-chromium-deps');
@@ -6442,10 +6467,11 @@ describe('required CI gate', () => {
       'pnpm --filter @tmt/colab-app --fail-if-no-match test:stress --workers=1'
     );
     expect(stress).not.toMatch(/issues: write|upload-artifact|test:acceptance|cache\/save/);
-    const report = job('report-stress');
-    expect(report).toContain('needs: [colab-binaries, colab-stress]');
+    const report = job('report-scheduled');
+    expect(report).toContain('needs: [colab-binaries, colab-stress, colab-app]');
     expect(report).toContain(
-      "if: failure() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'"
+      "!cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' &&\n" +
+        "      (contains(needs.*.result, 'failure') || needs.colab-app.result != 'success')\n"
     );
     expect(report).toContain('permissions:\n      issues: write');
     expect(report).toContain('uses: ./.github/workflows/report-scheduled-failure.yml');

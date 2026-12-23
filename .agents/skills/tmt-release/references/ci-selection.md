@@ -394,7 +394,10 @@ Browser keys bind OS/architecture/pinned Playwright, and only
 successful main-ref runs save. Reports prove primitives, not product acceptance.
 
 `colab-app` uses `colab_app` for app/colab-client/browser-ui inputs, its workflow
-and the shared Chromium dependency action, plus weekly/manual events. The
+and the shared Chromium dependency action, plus daily scheduled and manual events. An alpha release
+cut does not run it: a cut proves the real executables, interop, served and acceptance suites, and
+the component specs run on PRs and once a day on main (a cut with a non-alpha version still asks for
+them with `component_specs`). The
 selector skips an otherwise unrelated lockfile change only when the merge base,
 PR base and head prove the same app importer and resolved package closure.
 Unknown references, parser failures and resolution configuration changes keep
@@ -409,7 +412,7 @@ left out when only TypeScript outside its graph changed and none of its guarded 
 (`COLAB_GUARDED_INPUTS`) did. A file that no graph explains, an
 unreadable graph and every other input run the whole suite. `colab_component_specs` names a
 subset (empty means all), and the shard script's `plan` sizes the matrix so its longest shard is
-never longer than the full suite's. Cuts and schedules always run every spec.
+never longer than the full suite's. Daily runs and manual dispatches run every spec.
 `@tmt/colab-app test:browser` runs Chromium with one
 worker/no retries/no Rust; native-executable specs skip with a named reason, so
 the run proves the browser components only. Bounded logs/failure traces last seven days. Whole-file weights in
@@ -464,9 +467,10 @@ print the bounded private-JSON summary.
 
 On main, `test:stress` runs large page compaction, idle tab and connection soak
 with one Chromium worker. Monday shares the 05:23 UTC weekly build. The other
-six days run stress at 02:37 UTC without the weekly matrix. The job checks the
+six days run stress and the component specs at 02:37 UTC without the rest of the weekly matrix. The stress job checks the
 same binary digests as acceptance and keeps traces private. Only the scheduled
-failure reporter can write the tracking issue.
+failure reporter can write the tracking issue; a failed or skipped daily component run reaches it
+too.
 
 ## Gate-time budgets
 
