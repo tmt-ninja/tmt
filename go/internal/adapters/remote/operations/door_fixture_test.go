@@ -43,6 +43,7 @@ type ownerDoor struct {
 
 type doorOptions struct {
 	root   string
+	store  *remotestore.Store // an open serving store its owner closes
 	scopes []string
 	mode   string
 	kind   string
@@ -70,11 +71,14 @@ func newOwnerDoor(t *testing.T, options doorOptions) *ownerDoor {
 	if root == "" {
 		root = filepath.Join(t.TempDir(), "data")
 	}
-	store, err := remotestore.OpenServing(ctx, root)
-	if err != nil {
-		t.Fatal(err)
+	store := options.store
+	if store == nil {
+		var err error
+		if store, err = remotestore.OpenServing(ctx, root); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
 	}
-	t.Cleanup(func() { _ = store.Close() })
 	machine, err := store.Machine(ctx)
 	if err != nil {
 		t.Fatal(err)

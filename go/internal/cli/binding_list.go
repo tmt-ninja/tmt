@@ -160,6 +160,7 @@ type bindingPresence struct {
 	resume        *bindingResumeDocument
 	runningDriver *core.DriverName
 	driverSupport string
+	person        bool
 }
 
 func (b bindingCLI) presence(ctx context.Context, entry bindingEntry) bindingPresence {
@@ -374,12 +375,14 @@ type bindingListDocument struct {
 	PlainProgram  *string                `json:"plainProgram,omitempty"`
 	Address       *string                `json:"address"`
 	Driver        *string                `json:"driver"`
+	// True only for the stored reserved user=true entry, else absent.
+	Person bool `json:"person,omitzero"`
 }
 
 func (p bindingPresence) listed() bindingListDocument {
 	row := bindingListDocument{
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
-		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
+		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport, Person: p.person,
 	}
 	if row.RunningDriver != nil {
 		row.Hue, _ = core.BuiltinDriverHue(string(*row.RunningDriver))
@@ -817,8 +820,16 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		prepare = b.store.Write
 	}
 	var visible []listedBinding
+	var people []core.Identity
 	now := b.now()
 	err = prepare(ctx, func(tx ports.StoreTx) error {
+		if withSupport {
+			var err error
+			people, err = tx.Identities().ListMatchingMetadata([]core.MetadataFilter{{Key: "user", Value: new("true")}})
+			if err != nil {
+				return err
+			}
+		}
 		// Re-read after probing. Keep the original membership and compare
 		// against the current binding before any touch, detach or retirement.
 		var current map[core.IdentityID]bindingEntry
@@ -907,6 +918,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		}
 		if withSupport {
 			row.driverSupport = listingDriverSupport(row, entry.display, entry.preferred)
+			row.person = slices.ContainsFunc(people, func(person core.Identity) bool { return person.ID == row.identity.ID })
 		}
 		rows = append(rows, row)
 	}

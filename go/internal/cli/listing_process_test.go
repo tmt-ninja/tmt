@@ -67,6 +67,49 @@ func TestUnicodeListingProcess(t *testing.T) {
 	})
 }
 
+// The collection marks the person by the stored entry alone: an agent that has
+// the person's name stays unmarked, and people still see both rows.
+func TestListingMarksThePersonProcess(t *testing.T) {
+	t.Parallel()
+	runCLIWorlds(t, false, func(t *testing.T, w *cliProcessWorld) {
+		w.jsonCommand("config", "set", "user.name", "Ada", "--global")
+		agent := w.providerScenario().owner()
+		agent.jsonCommand("name", "Ada", "-s")
+		w.savedIdentity("Not A Person", "not a person")
+		w.jsonCommand("identity", "meta", "set", "user", "false", "--identity", "Not A Person")
+		person := w.api("user.identity", map[string]any{}, "")
+		if person.status != 0 || person.body["name"] != "Ada-user" || person.body["renamedFrom"] != "Ada" {
+			t.Fatalf("person = %+v", person)
+		}
+		marks := func(name string) {
+			t.Helper()
+			want := map[string]any{"Ada": nil, "Not A Person": nil, name: true}
+			got := map[string]any{}
+			for _, item := range w.boardMembersMatchListing("marked person", nil)["identities"].([]any) {
+				row := item.(map[string]any)
+				mark, present := row["person"]
+				if present && mark != true {
+					t.Fatalf("person is true or absent: %v", row)
+				}
+				got[row["name"].(string)] = mark
+			}
+			requireJSONEqual(t, "marks", got, want)
+		}
+		marks("Ada-user")
+		w.jsonCommand("rename", "Ada-user", "Grace")
+		marks("Grace")
+		if _, present := w.jsonCommand("ls", "Grace")["person"]; present {
+			t.Fatal("named inspection gained the mark")
+		}
+		human := w.run("ls", "--all")
+		for _, name := range []string{"Ada", "Grace", "Not A Person"} {
+			if human.ExitCode != 0 || !strings.Contains(string(human.Stdout), name) {
+				t.Fatalf("human ls lost %q: %q", name, human.Stdout)
+			}
+		}
+	})
+}
+
 func TestForceRetirementProcess(t *testing.T) {
 	t.Parallel()
 	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {

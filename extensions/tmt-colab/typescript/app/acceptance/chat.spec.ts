@@ -3,7 +3,7 @@ import { pageAction } from '../test/page-actions.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import {
   annotationInput,
@@ -22,6 +22,15 @@ import { until } from './harness/process.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
+
+/** Types `@` in Chat and returns the agent's option, the only one listed. */
+async function onlyAgentOption(page: Page, agent: string) {
+  await page.getByTestId('chat-panel').getByRole('combobox', { name: 'Message' }).fill('@');
+  const options = page.getByRole('listbox').getByRole('option');
+  await expect(options).toHaveCount(1);
+  return page.getByRole('option', { name: `@${agent} · This machine`, exact: true });
+}
+
 test('page-visible device Chat threads send exact bytes once, preserve drafts, keep overlay geometry and survive reload/restart', async () => {
   await withWorld(async (world) => {
     const captureDirectory =
@@ -218,13 +227,8 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
         await expect(
           userTurn.getByRole('button', { name: 'Message actions', exact: true }),
         ).toHaveCount(0);
-        await input.fill('@');
-        // The agent's own option. The list also offers the person's own identity once it has been
-        // read again after the first send; that row is tracked in #7122.
-        const option = first.getByRole('option', {
-          name: `@${agent.name} · This machine`,
-          exact: true,
-        });
+        // Exactly the agent, never the person's own identity, which the first send made (#7122).
+        const option = await onlyAgentOption(first, agent.name);
         await expect(option).toBeInViewport();
         await expect
           .poll(() =>
@@ -314,6 +318,22 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     await expect(first.getByTestId('chat-thread')).toHaveCount(2);
     await expect(first.getByTestId('chat-panel')).toContainText('Ordinary page comment');
     await expect(askEntry(first, sent.operationId).getByTestId('ask-reply')).toHaveText(reply);
+    // Core lists the person since the first send; the reloaded page still offers only the agent,
+    // in Chat's @ list and in the line's recipient control.
+    const people = (await world.tmt(['ls', '--json'])).json?.identities as { person?: boolean }[];
+    expect(people.filter((row) => row.person)).toHaveLength(1);
+    await annotationInput(panel);
+    await expect(await onlyAgentOption(first, agent.name)).toBeVisible();
+    await input.press('Escape');
+    await input.fill('');
+    await panel.getByRole('button', { name: /^Who is asked: / }).click();
+    await expect(
+      first.getByRole('listbox', { name: 'Who is asked', exact: true }).getByRole('option'),
+    ).toHaveText([
+      new RegExp(`^@${agent.name} · This machine`),
+      `Start new messages with @${agent.name}`,
+    ]);
+    await first.keyboard.press('Escape');
     await restartColab(world, door);
     await first.reload();
     await openChat(first);
