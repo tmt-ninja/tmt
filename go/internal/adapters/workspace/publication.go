@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	json "encoding/json/v2"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -89,12 +91,41 @@ func (store *publicationStore) commitCapture(snapshot Snapshot, previous *Docume
 // AcceptRestoredGeneration moves the protected generation only if an explicit
 // successful restore observed the same baseline as the current writer.
 func AcceptRestoredGeneration(root home.Root, socket, selected string, expectedProtected *string) (bool, error) {
-	store, err := openPublicationStore(root, socket)
+	return acceptRestored(root, digestHex([]byte(socket)), selected, expectedProtected)
+}
+
+// publicationWait is how long a restore waits for a capture that holds the
+// lock. Each member that a restore starts captures the workspace itself, so
+// the last of them is often still at it when the restore ends.
+const publicationWait = 5 * time.Second
+
+func acceptRestored(root home.Root, key, selected string, expectedProtected *string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), publicationWait)
+	defer cancel()
+	store, err := waitPublicationKey(ctx, root, key)
 	if err != nil {
 		return false, err
 	}
 	defer store.close()
 	return store.acceptRestoredGeneration(selected, expectedProtected)
+}
+
+// waitPublicationKey opens the store as soon as its lock is free, and reports
+// ErrSnapshotBusy when ctx ends first.
+func waitPublicationKey(ctx context.Context, root home.Root, key string) (*publicationStore, error) {
+	retry := time.NewTicker(25 * time.Millisecond)
+	defer retry.Stop()
+	for {
+		store, err := openPublicationKey(root, key)
+		if !errors.Is(err, ErrSnapshotBusy) {
+			return store, err
+		}
+		select {
+		case <-retry.C:
+		case <-ctx.Done():
+			return nil, err
+		}
+	}
 }
 
 func (store *publicationStore) acceptRestoredGeneration(selected string, expectedProtected *string) (bool, error) {
