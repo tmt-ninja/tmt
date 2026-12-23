@@ -587,6 +587,13 @@ func TestAnotherStoreNeverMakesAMemberDisappear(t *testing.T) {
 			if failure != nil {
 				t.Fatal(failure)
 			}
+			if args[0] == "unbind" {
+				claim, failure := cli.callerClaim(t.Context())
+				if failure != nil {
+					t.Fatal(failure)
+				}
+				return cli.unbind(t.Context(), claim)
+			}
 			return cli.run(t.Context(), inv)
 		}
 	}

@@ -153,8 +153,9 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 // server: target.rs resolve_identity takes one scoped snapshot of the
 // binding's pane and reconciles the binding against it in one write
 // (binding/observation.rs current_identity_presence, reconcile_observed).
-// A pane, server process or marker that no longer matches detaches the
-// binding or retires a temporary identity, and the name is then not found.
+// A pane or server process that no longer matches detaches the binding or
+// retires a temporary identity, and the name is then not found. A pane that
+// only lost its marker keeps the binding, and the answer names both ways out.
 //
 // The write has native's guard and no other: the scoped list answered on
 // the recorded socket (the listing is Live) and the row is unchanged when
@@ -196,7 +197,11 @@ func (app application) checkTmuxMember(ctx context.Context, root home.Root, targ
 	}
 	current := reconciled.entry.binding
 	if reconciled.state != core.BindingActive || current == nil {
-		return inactiveCheckTarget(target)
+		failure := inactiveCheckTarget(target)
+		if reconciled.state == core.BindingMarkerMismatch && current != nil {
+			failure.Suggestion = contestedNextStep(*pinnedIdentity, *current)
+		}
+		return failure
 	}
 	if _, observed := core.EvaluateBinding(*pinnedIdentity, current, probe); observed == nil ||
 		current.PaneIncarnation != nil && observed.Incarnation == nil {
