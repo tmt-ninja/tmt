@@ -189,14 +189,15 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return bindings.bindExactResume(ctx, destination, plan)
 	}
 	// The recorded agent has ended, but its old pane is open and still the
-	// member's. Moving here is the missing step.
+	// member's. Moving here is the missing step. When the old pane's host does
+	// not answer, the move refuses and names that host.
 	endedElsewhere := func(snapshot core.ResumeSnapshot) bool {
 		old := snapshot.PriorBinding
 		if old == nil || boundHere {
 			return false
 		}
 		state, _ := core.EvaluateBinding(snapshot.Identity, old, bindings.probePriorBinding(ctx, root, *old))
-		return state == core.BindingActive
+		return state == core.BindingActive || state == core.BindingUnknown
 	}
 	var plan runPlan
 	var entry bindingEntry

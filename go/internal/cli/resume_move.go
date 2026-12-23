@@ -219,6 +219,11 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 	if old == nil {
 		return nil, bindings.unboundSessionRunning(ctx, refreshed)
 	}
+	if old.Session.Runtime != nil {
+		if other := bindings.startedElsewhere(ctx, identitySelection{explicit: new(string(captured.Identity.ID))}); other != nil {
+			return nil, other
+		}
+	}
 	server, pane, err := target.probe(ctx)
 	if err != nil || pane == nil {
 		return nil, moveRefusal("RUNTIME_CONFLICT", "The destination pane is unavailable.")

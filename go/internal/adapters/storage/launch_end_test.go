@@ -220,6 +220,23 @@ func TestCanClosePaneRequiresExactEndedBindingWithoutLiveLaunch(t *testing.T) {
 		return err
 	})
 	check(*ended, 3200, false)
+	starting := func(at uint64) (owner *core.ProcessIncarnation) {
+		t.Helper()
+		if err := store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			owner, err = tx.Bindings().FindStartingLaunch(binding.ID, at)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return owner
+	}
+	if owner := starting(3200); owner == nil || *owner != intent.Owner {
+		t.Fatalf("start under way = %+v, want %+v", owner, intent.Owner)
+	}
+	if owner := starting(4100); owner != nil {
+		t.Fatalf("an expired start is still under way: %+v", owner)
+	}
 	writeBindingTest(t, store, func(tx ports.StoreTx) error {
 		ok, err := tx.Bindings().ObserveLaunchActivity(ports.LaunchActivityObservation{
 			Expected: *ended, Owner: intent.Owner, Runtime: core.ProcessIncarnation{PID: 701, StartIdentity: "new-runtime"},
