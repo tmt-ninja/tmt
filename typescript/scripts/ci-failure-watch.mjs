@@ -20,6 +20,7 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { setTimeout } from 'node:timers/promises';
 import { runPackedCommand } from './packed-command.mjs';
+import { productOfTag } from './native-release-policy.mjs';
 import { resolveRepository, isRepository } from './github-repository.mjs';
 
 export const WATCH_LIMITS = Object.freeze({
@@ -99,11 +100,15 @@ export function routeFailure(map, workflow, job) {
   }
   return { squad: 'unmapped', source: '#606: no applicable reviewed rule' };
 }
-// A hosted test run is a member's own dispatch and its caller already gets the result (#8724).
-const CALLER_REPORTED = '.github/workflows/hosted-test.yml';
+// A push or dispatch is the team's only on main or a release tag. On any other branch it is a
+// member's own run, which that member already follows (#8794).
+const BRANCH_EVENTS = ['push', 'workflow_dispatch'];
 export function watchedRun(run) {
-  if (run.path === CALLER_REPORTED) return false;
-  return events.includes(run.event) && (run.event !== 'push' || run.head_branch === 'main');
+  const ref = run.head_branch ?? '';
+  return (
+    events.includes(run.event) &&
+    (!BRANCH_EVENTS.includes(run.event) || ref === 'main' || productOfTag(ref) !== undefined)
+  );
 }
 function normalizeRun(run, repo) {
   assert(

@@ -198,22 +198,26 @@ describe('finished-run coverage and ETag observations', () => {
     }
   );
 
-  it('keeps only permitted events, main pushes and an inclusive cursor boundary', () => {
+  it('keeps only permitted events, main or release-tag runs and an inclusive cursor boundary', () => {
     const state = newWatchState(now);
     state.cursor = iso(now - 1000);
+    const dispatch = (id: number, head_branch: string) =>
+      run({ id, event: 'workflow_dispatch', head_branch });
     const rows = [
       run(),
       run({ id: 2, event: 'pull_request' }),
       run({ id: 3, event: 'push', head_branch: 'topic' }),
       run({ id: 4, event: 'push', head_branch: 'main' }),
       run({ id: 5, updated_at: iso(now - 1001) }),
-      run({ id: 6, event: 'workflow_dispatch', path: '.github/workflows/hosted-test.yml' }),
+      dispatch(6, 'seat/8794-topic'),
+      dispatch(7, 'main'),
+      dispatch(8, 'tmt-ops-v0.1.0-alpha.4'),
     ];
     const f = apiFor(rows);
     const result = collectWatchCycle({ repo: 'pj-tmt/tmt', state, api: f.api, routing, now });
-    expect(result.examined.map((x) => x.run)).toEqual([4, 40072107154]);
-    expect(watchedRun(run({ event: 'workflow_dispatch' }))).toBe(true);
-    expect(watchedRun(run({ event: 'schedule' }))).toBe(true);
+    expect(result.examined.map((x) => x.run)).toEqual([4, 7, 8, 40072107154]);
+    expect(watchedRun(dispatch(9, 'v5.0.0-alpha.9'))).toBe(true);
+    expect(watchedRun(run({ event: 'schedule', head_branch: 'main' }))).toBe(true);
   });
   it('checks an old tracked rerun when it leaves active page one, once per attempt', () => {
     const state = newWatchState(now);
