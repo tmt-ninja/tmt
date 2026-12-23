@@ -267,24 +267,26 @@ func (s *scaleTeam) restore(wantExit int, generation ...string) (result restored
 	return result
 }
 
-// fullest is the saved workspace a person picks from the list: most agents.
+// fullest is the saved workspace a person picks from the list: most agents, then
+// most panes, the same rule that keeps one snapshot of each hour.
 func (s *scaleTeam) fullest() string {
 	s.w.t.Helper()
 	var list struct {
 		Snapshots []struct {
-			Generation string
-			Agents     int
+			Generation    string
+			Agents, Panes int
 		}
 	}
 	s.w.requireOK(s.w.runJSON(restoreRun{outside: true}, &list, "workspace", "ls", "--socket", s.w.socket), "list the snapshots")
-	best, agents := "", 0
+	best, agents, panes := "", 0, 0
 	for _, saved := range list.Snapshots {
-		if saved.Agents > agents {
-			best, agents = saved.Generation, saved.Agents
+		if saved.Agents > agents || saved.Agents == agents && saved.Panes > panes {
+			best, agents, panes = saved.Generation, saved.Agents, saved.Panes
 		}
 	}
-	if agents != scaleMembers {
-		s.w.t.Fatalf("no saved workspace has the whole team: %+v", list.Snapshots)
+	// The event that saved a workspace may have named the unused pane.
+	if agents < scaleMembers || panes != scalePanes {
+		s.w.t.Fatalf("the fullest saved workspace is not the whole team in its %d panes: %+v", scalePanes, list.Snapshots)
 	}
 	return best
 }
@@ -379,6 +381,14 @@ func TestWorkspaceRestoreBringsAWholeTeamBackHoweverOftenItIsAsked(t *testing.T)
 		if got := again.statuses(); got["started"] != 0 || got["skipped"] != scalePanes {
 			t.Fatalf("second restore = %v", got)
 		}
+		// A workspace saved after the second restore must not win its hour
+		// over the good one with panes that are only copies.
+		saved := time.Now()
+		w.waitFor(10*time.Second, "the workspace to be saved after a second restore", func() bool {
+			team.event()
+			return w.publishedSince(saved)
+		})
+		team.fullest()
 
 		w.tmux("kill-session", "-t", "=core")
 		w.waitFor(10*time.Second, "the closed session's members to end", func() bool { return len(team.live()) < scaleMembers })
@@ -460,6 +470,19 @@ func (s *scaleTeam) paneOf(name string) string {
 	return pane
 }
 
+// event is an ordinary binding event in the pane nobody uses: it saves the
+// workspace. That pane has another ID after each restore.
+func (s *scaleTeam) event() {
+	s.w.t.Helper()
+	for _, line := range strings.Split(s.w.tmuxTrim("-u", "list-panes", "-a", "-F", "#{pane_id}|#{pane_current_path}"), "\n") {
+		if id, path, _ := strings.Cut(line, "|"); path == s.w.workspace {
+			s.w.pane = id
+		}
+	}
+	s.w.requireOK(s.w.run(restoreRun{}, "name", "anchor", "-s"), "name")
+	s.w.requireOK(s.w.run(restoreRun{}, "unbind"), "unbind")
+}
+
 // settleSnapshot repeats an ordinary binding event until the saved workspace
 // holds the whole team: one event's capture is advisory and may be skipped.
 func (s *scaleTeam) settleSnapshot() {
@@ -483,7 +506,6 @@ func (s *scaleTeam) settleSnapshot() {
 		if attempt == 20 {
 			s.w.t.Fatal("no capture held the whole team")
 		}
-		s.w.requireOK(s.w.run(restoreRun{}, "name", "anchor", "-s"), "name")
-		s.w.requireOK(s.w.run(restoreRun{}, "unbind"), "unbind")
+		s.event()
 	}
 }
