@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func main() {
@@ -55,6 +56,9 @@ func main() {
 	out, err := hook.CombinedOutput()
 	fmt.Printf("fake claude %s %s hook=%v %s\n", source, session, err, out)
 	<-stop
+	if _, err := os.Stat(self + ".slow"); err == nil {
+		time.Sleep(1500 * time.Millisecond)
+	}
 }
 `
 
@@ -465,15 +469,30 @@ func TestWorkspaceRestoreBringsAWholeTeamBackHoweverOftenItIsAsked(t *testing.T)
 
 		// A member that a person started somewhere else meanwhile stays there.
 		// Its start saves a workspace without the closed session, so the
-		// fullest one is chosen from the list.
-		team.closeSession("core")
-		w.tmux("new-window", "-d", "-t", "=misc:", "-n", "elsewhere", "-e", "PATH="+w.paneEnv, shellWord(w.rt.executable)+" resume member-08")
+		// fullest one is chosen from the list. An agent needs a moment to end
+		// after its pane is gone, and nobody waits for it (#8875).
+		slow := filepath.Join(w.wrapperDir, "claude.slow")
+		if err := os.WriteFile(slow, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		w.tmux("kill-session", "-t", "=core")
+		// Asked twice at once, only one of the two starts; the window of the
+		// other closes with its refusal.
+		for range 2 {
+			w.tmux("new-window", "-d", "-t", "=misc:", "-n", "elsewhere", "-e", "PATH="+w.paneEnv, shellWord(w.rt.executable)+" resume member-08")
+		}
 		w.waitFor(10*time.Second, "the member to run elsewhere", func() bool { return strings.Contains(team.live()["member-08"], "|elsewhere|") })
+		w.waitFor(10*time.Second, "the second resume to refuse", func() bool {
+			return strings.Count(w.tmuxTrim("list-windows", "-t", "=misc:", "-F", "#{window_name}"), "elsewhere") == 1
+		})
 		moved := team.restore(0, team.fullest())
 		index := slices.IndexFunc(moved.Revival, func(row restoredMember) bool { return row.Name == "member-08" })
 		if index < 0 || moved.Revival[index].Message != "skipped (already running)" ||
 			!strings.Contains(team.live()["member-08"], "|elsewhere|") || len(team.live()) != scaleMembers {
 			t.Fatalf("restore beside a moved member = %+v, members %v", moved.Revival, team.live())
+		}
+		if err := os.Remove(slow); err != nil {
+			t.Fatal(err)
 		}
 	})
 }
