@@ -93,8 +93,11 @@ and never restart Docker Desktop.
   [`scripts/dev-worktree-remove.sh`](../../../../scripts/dev-worktree-remove.sh):
 
   ```sh
-  scripts/dev-worktree-remove.sh <worktree-path> <pr-number>
+  scripts/dev-worktree-remove.sh <worktree-path> [<pr-number>]
   ```
+
+  Name its own merged PR. Omit it without a PR when HEAD is on `origin/main` or
+  the pushed upstream.
 
   Its usage header explains what it proves. If it refuses, stop and ask the maintainer;
   never remove by hand, with `--force`, or by deleting the branch. Only after it

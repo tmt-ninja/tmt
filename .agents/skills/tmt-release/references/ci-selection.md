@@ -697,7 +697,7 @@ one `workflowPrefix` or `jobPrefix`, a `squad` and its `source` line in #606. Lo
 workflow prefix wins before job prefix; unmapped says so. These are suggestions:
 all messages go only to Infra, who attributes/forwards them. The watcher never
 reads logs or claims a failing test name. It watches failed completed main pushes,
-merge groups, dispatches and schedules; PR authors retain their CI.
+merge groups, schedules and dispatches on `main` or a release tag; authors retain their CI.
 
 Every 60 s, conditional completed/in-progress/queued reads retain ETags and cached
 metadata. A start/restart catches up created-within-24-hour cohorts from its cursor;
