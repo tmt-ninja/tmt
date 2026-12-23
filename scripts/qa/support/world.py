@@ -441,6 +441,30 @@ class Board(Terminal):
         self.wait(ready)
 
 
+def detach():
+    """Goes on in a process without the caller among its ancestors; the caller waits for its exit status.
+
+    TMT looks at the ancestors of a board to tell a person from an agent. A case plays a person,
+    also when an agent or a scheduled job starts it."""
+    reader, writer = os.pipe()
+    first = os.fork()
+    if first == 0:
+        os.setsid()
+        if os.fork():
+            os._exit(0)
+        os.close(reader)
+        until('its own parent to be gone', lambda: os.getppid() != os.getsid(0), 5)
+        os.write(writer, f'{os.getpid()}\n'.encode())
+        return writer
+    os.close(writer)
+    os.waitpid(first, 0)
+    with os.fdopen(reader) as said:
+        worker = int(said.readline() or 0)
+        for number in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(number, lambda *_: worker and os.kill(worker, signal.SIGTERM))
+        sys.exit(int(said.readline() or 2))
+
+
 def main(variants, documentation):
     """Runs one variant of a case once. Exit status: 0 pass, 1 fail, 2 could not test."""
     parser = argparse.ArgumentParser(description=documentation, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -450,6 +474,7 @@ def main(variants, documentation):
     parser.add_argument('--fault', choices=FAULTS, help='the fake agent makes this mistake, so the case has to fail')
     parser.add_argument('--keep', action='store_true', help='keep the world of a run that did not pass')
     args = parser.parse_args()
+    report = detach()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))
     code, world = 2, None
     try:
@@ -481,5 +506,6 @@ def main(variants, documentation):
             except NotTested as error:
                 print(f'NOT TESTED cleanup: {error}')
                 code = 2
-    print({0: 'PASS', 1: 'FAIL', 2: 'NOT TESTED'}[code])
+    print({0: 'PASS', 1: 'FAIL', 2: 'NOT TESTED'}[code], flush=True)
+    os.write(report, f'{code}\n'.encode())
     sys.exit(code)

@@ -54,6 +54,8 @@ pass in one batch. "Not tested" is never a pass.
 fake providers. Exit status 0 is a pass, 1 a failure of the product, 2 "not tested". Where no broken
 build is known, `--fault` lets the fake agent make a mistake that the case has to catch.
 
+- A case plays a person. `main` therefore leaves the process tree of whoever started it, because TMT
+  treats a board below an agent as the agent's.
 - Compare with what the fake agent recorded (`turns`, `deliveries`, `received`, `agents`), not with
   the screen. Use the screen only for what a person must see.
 - Wait for a condition with `until`. A fixed pause is right only where the pause is what is tested.
