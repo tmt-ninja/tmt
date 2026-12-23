@@ -1,11 +1,22 @@
-"""The host's single Playwright/Chromium slot (#8136). Start it through browser-slot.sh.
+"""The host's slots: one for Playwright/Chromium (#8136), two for heavy jobs (#8666).
+Start both through browser-slot.sh.
 
   browser-slot.sh --identity <self> --tests N --minutes M [--lead-ok <ref>] -- <command...>
+  browser-slot.sh --heavy [--wait-min N] -- <command...>
   browser-slot.sh --status | --pause <reason> | --resume
 
-First come, first served. Every waiter holds a kernel lock on its own numbered
-ticket, so a holder that dies frees its place at once; there is no timeout. The
-holder runs the host-health gate, keeping its place and asking again for up to
+Heavy jobs (Go or vitest suites, builds, installs, tree copies) share two places,
+first come, first served, waiting up to 30 minutes by default. The command gets
+GOMAXPROCS=3 unless one is set. A call below a process that holds a place passes
+through. Exit 75: no place in time, the command did not run; otherwise the
+command's own code. --pause stops browser runs only.
+
+The places are POSIX record locks on the files 1 and 2 of one directory, which is
+what zsh's `zsystem flock` takes, so a script using it counts the same two places.
+
+Browser runs are first come, first served. Every waiter holds a kernel lock on its
+own numbered ticket, so a holder that dies frees its place at once; there is no
+timeout. The holder runs the host-health gate, keeping its place and asking again for up to
 10 minutes while the host is busy, looks for other browsers right before the
 command, and keeps the slot closed while anything its run started is still alive.
 
@@ -13,9 +24,9 @@ Exit codes: the command's own; 2 usage or needs the GUI lead's OK; 3 refused
 before the command started; 70 the run left processes behind.
 
 The gate is this repository's host-health.sh; TMT_HOST_HEALTH names another for tests.
- TMT_BROWSER_SLOT_DIR, TMT_BROWSER_SLOT_PS,
-TMT_BROWSER_SLOT_POLL, TMT_BROWSER_SLOT_GATE_WAIT and TMT exist for isolated tests: another directory is
-another queue.
+TMT_HEAVY_SLOT_DIR, TMT_BROWSER_SLOT_DIR, TMT_BROWSER_SLOT_PS,
+TMT_BROWSER_SLOT_POLL, TMT_BROWSER_SLOT_GATE_WAIT and TMT exist for isolated tests:
+another directory is another queue.
 """
 
 import argparse
@@ -47,6 +58,10 @@ BROWSER = re.compile(
 )
 RUNNER = re.compile(r"((playwright(-core)?|@playwright/test)/cli\.js|(^|/)playwright) test( |$)")
 DOORS = ("tmt-remote", "tmt-colab")
+PLACES = ("1", "2")
+HEAVY_WAIT_MINUTES = 30
+HEAVY_POLL_SECONDS = 2
+NO_PLACE = 75
 
 
 class Refused(Exception):
@@ -57,14 +72,29 @@ def say(text):
     print(f"browser-slot: {text}", file=sys.stderr, flush=True)
 
 
-def state_dir():
-    path = Path(os.environ.get("TMT_BROWSER_SLOT_DIR") or f"/tmp/tmt-browser-slot-{os.getuid()}")
+def own_dir(path):
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
         sys.exit(f"browser-slot: {path} is not this user's own directory; nothing started.")
+    return path
+
+
+def queue_dir(path):
+    """A directory that take_ticket and wait_for_turn keep a line in."""
+    own_dir(path)
     (path / "tickets").mkdir(mode=0o700, exist_ok=True)
     return path
+
+
+def state_dir():
+    return queue_dir(Path(os.environ.get("TMT_BROWSER_SLOT_DIR") or f"/tmp/tmt-browser-slot-{os.getuid()}"))
+
+
+def heavy_dir():
+    # Fixed, not per user or TMPDIR: every caller on the host must count the same places.
+    shared = "/private/tmp" if os.path.isdir("/private/tmp") else "/tmp"
+    return own_dir(Path(os.environ.get("TMT_HEAVY_SLOT_DIR") or f"{shared}/tmt-heavy-slots"))
 
 
 @contextmanager
@@ -115,32 +145,52 @@ def holding(entry):
     return f"{(time.time() - entry['since']) / 60:.0f} of {entry.get('minutes')} min"
 
 
-def wait_for_turn(root, mine):
+def queued(root, before=None):
+    """The live tickets in order, dropping those whose process is gone. Call under the mutex."""
+    live = []
+    for path in sorted((root / "tickets").iterdir()):
+        if before and path.name >= before:
+            break
+        with open(path) as handle:
+            if locked(handle):
+                path.unlink()
+            else:
+                live.append(path)
+    return live
+
+
+def wait_for_turn(root, mine, describe_first=None, deadline=None):
+    """Waits until no live ticket is older than `mine`; False once `deadline` passes."""
     announced = None
     while True:
         with mutex(root):
-            ahead = []
-            for path in sorted((root / "tickets").iterdir()):
-                if path.name >= mine.name:
-                    break
-                with open(path) as handle:
-                    if locked(handle):
-                        path.unlink()  # its process is gone
-                    else:
-                        ahead.append(path)
+            ahead = queued(root, mine.name)
         if not ahead:
-            return
+            return True
+        if deadline is not None and time.time() >= deadline:
+            return False
         previous = ahead[-1]
         if previous != announced:
-            holder = read_json(ahead[0]) or {}
-            say(f"waiting, {len(ahead)} ahead; {holder.get('seat')} (pid {holder.get('pid')}) holds the slot, {holding(holder)}")
+            first = read_json(ahead[0]) or {}
+            say(f"waiting, {len(ahead)} ahead; {(describe_first or holder_text)(first)}")
             announced = previous
+        if deadline is not None:
+            time.sleep(poll(HEAVY_POLL_SECONDS))
+            continue
         try:
             # Returns when that process releases its ticket or dies.
             with open(previous) as handle:
                 fcntl.flock(handle, fcntl.LOCK_EX)
         except FileNotFoundError:
             pass
+
+
+def holder_text(entry):
+    return f"{entry.get('seat')} (pid {entry.get('pid')}) holds the slot, {holding(entry)}"
+
+
+def poll(default):
+    return float(os.environ.get("TMT_BROWSER_SLOT_POLL", default))
 
 
 def wait_while_paused(root):
@@ -150,7 +200,7 @@ def wait_while_paused(root):
         if not announced:
             say(f"paused: {pause.read_text().strip()}")
             announced = True
-        time.sleep(float(os.environ.get("TMT_BROWSER_SLOT_POLL", "10")))
+        time.sleep(poll(10))
 
 
 def output(args):
@@ -228,6 +278,14 @@ def is_door(pid, command, tree):
     )
 
 
+def installed(command):
+    """A door of the host's installed release, which anybody may restart during a run."""
+    program = command.split(" ", 1)[0]
+    name = os.path.basename(program)
+    releases = os.path.realpath(os.path.expanduser(f"~/.local/lib/{name}/releases")) + os.sep
+    return os.path.isabs(program) and os.path.realpath(program).startswith(releases)
+
+
 def born(pid):
     """With the pid, names one process: a reused pid has another start time."""
     return output(["ps", "-o", "lstart=", "-p", str(pid)]).strip()
@@ -248,7 +306,12 @@ def leftovers(run):
     for pid, _, group, command in rows:
         if pid in skip:
             continue
-        door = is_door(pid, command, run["worktree"]) and before.get(str(pid)) != born(pid)
+        # An installed door counts only by the run's marker or group, below.
+        door = (
+            is_door(pid, command, run["worktree"])
+            and not installed(command)
+            and before.get(str(pid)) != born(pid)
+        )
         # macOS hides a system binary's environment, so its process group is checked too.
         if door or is_browser(command) or pid in inherited or group == run.get("group"):
             found[pid] = command
@@ -273,7 +336,7 @@ def gate():
         if result.returncode != 1 or time.time() >= deadline:
             raise Refused(f"the host-health gate refused: {verdict}")
         say(f"host busy, keeping the place: {verdict}")
-        time.sleep(float(os.environ.get("TMT_BROWSER_SLOT_POLL", GATE_POLL_SECONDS)))
+        time.sleep(poll(GATE_POLL_SECONDS))
     say(f"host-health: {verdict}")
 
 
@@ -407,6 +470,128 @@ def let_display_sleep():
         pass  # Not macOS.
 
 
+def take_place(path):
+    """The lock on one place if it is free; closing the handle gives it back."""
+    handle = open(path, "a")
+    try:
+        fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return handle
+    except OSError:
+        handle.close()
+        return None
+
+
+def holder_of(root, place):
+    """(pid, directory) that the holder of a place wrote; stale once the place is free."""
+    try:
+        pid, _, where = (root / f"{place}.holder").read_text().strip().partition(" ")
+        return int(pid), where
+    except (OSError, ValueError):
+        return 0, ""
+
+
+def place_held(root, place):
+    handle = take_place(root / place)
+    if handle:
+        handle.close()
+    return not handle
+
+
+def nested(root):
+    """Whether a live holder of a place is above this process. An inherited variable proves nothing."""
+    above = own_line(processes()) - {os.getpid()}
+    return any(holder_of(root, place)[0] in above and place_held(root, place) for place in PLACES)
+
+
+def acquire(root, command, deadline):
+    """(place, lock handle) in arrival order, or None at the deadline."""
+    queue = queue_dir(root / "queue")
+    ticket, handle = take_ticket(queue, {"pid": os.getpid(), "worktree": os.getcwd(), "command": command})
+    try:
+        first = lambda entry: f"pid {entry.get('pid')} is next for a heavy place"
+        if not wait_for_turn(queue, ticket, first, deadline):
+            return None
+        announced = False
+        while True:
+            for place in PLACES:
+                taken = take_place(root / place)
+                if taken:
+                    return place, taken
+            if time.time() >= deadline:
+                return None
+            if not announced:
+                say(f"both heavy places busy, waiting up to {(deadline - time.time()) / 60:.0f} min")
+                announced = True
+            # Polled: a holder outside this line wakes nobody.
+            time.sleep(poll(HEAVY_POLL_SECONDS))
+    finally:
+        with mutex(queue):
+            ticket.unlink(missing_ok=True)
+        handle.close()
+
+
+def run_heavy(command, wait_minutes):
+    root = heavy_dir()
+    try:
+        inside = nested(root)
+    except Refused as unknown:
+        say(f"{unknown}; queueing as a new job")
+        inside = False
+    env = {**os.environ, "GOMAXPROCS": os.environ.get("GOMAXPROCS") or "3"}
+    place = handle = None
+    if not inside:
+        got = acquire(root, command, time.time() + wait_minutes * 60)
+        if not got:
+            say("no heavy place in time, command NOT run")
+            return NO_PLACE
+        place, handle = got
+        say(f"got heavy place {place}")
+        (root / f"{place}.holder").write_text(f"{os.getpid()} {os.getcwd()}\n")
+        # Only a script that trusts the variable reads it, so its nested calls still pass.
+        env["TMT_HEAVY_SLOT"] = place
+    child = None
+    stopped = []
+
+    def forward(number, _frame):
+        stopped.append(number)
+        if child:
+            child.send_signal(number)
+
+    for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, forward)
+    try:
+        # The caller's process group and descriptors, so whatever stops the caller stops the job.
+        child = subprocess.Popen(command, env=env, close_fds=False)
+        if stopped:
+            child.send_signal(stopped[0])
+        code = child.wait()
+    except OSError as error:
+        say(f"cannot start the command: {error}")
+        code = 127
+    finally:
+        if handle:
+            (root / f"{place}.holder").unlink(missing_ok=True)
+            handle.close()
+    if stopped:
+        return 128 + stopped[0]
+    return 128 - code if code < 0 else code
+
+
+def heavy_status():
+    root = heavy_dir()
+    for place in PLACES:
+        if place_held(root, place):
+            pid, where = holder_of(root, place)
+            print(f"heavy {place} holds: pid {pid or 'unknown'} {where}")
+        else:
+            print(f"heavy {place}: free")
+    queue = queue_dir(root / "queue")
+    with mutex(queue):
+        for path in queued(queue):
+            entry = read_json(path) or {}
+            print(f"heavy waits: pid {entry.get('pid')} {entry.get('worktree')} {' '.join(entry.get('command', []))}")
+
+
 def status(root):
     paused = root / "paused"
     if paused.exists():
@@ -432,12 +617,20 @@ def arguments(argv):
     parser.add_argument("--tests", type=int)
     parser.add_argument("--minutes", type=int)
     parser.add_argument("--lead-ok", help="where tmt-gui-lead allowed this long or repeated run")
+    parser.add_argument("--heavy", action="store_true")
+    parser.add_argument("--wait-min", type=int, help="heavy jobs only")
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--pause", metavar="REASON")
     parser.add_argument("--resume", action="store_true")
     cut = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:cut])
     args.command = argv[cut + 1 :]
+    if args.heavy:
+        if not args.command or (args.identity or args.tests or args.minutes or args.lead_ok):
+            parser.error("--heavy takes only --wait-min and -- <command>")
+        return args
+    if args.wait_min is not None:
+        parser.error("--wait-min goes with --heavy")
     if not (args.status or args.resume or args.pause is not None):
         if not (args.identity and args.command and (args.tests or 0) > 0 and (args.minutes or 0) > 0):
             parser.error("--identity, --tests, --minutes and -- <command> are required")
@@ -446,9 +639,13 @@ def arguments(argv):
 
 def main():
     args = arguments(sys.argv[1:])
+    if args.heavy:
+        wait = HEAVY_WAIT_MINUTES if args.wait_min is None else args.wait_min
+        return run_heavy(args.command, wait)
     root = state_dir()
     if args.status:
         status(root)
+        heavy_status()
         return 0
     if args.pause is not None:
         (root / "paused").write_text(args.pause)
