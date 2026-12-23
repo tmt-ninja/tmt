@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -13,7 +14,7 @@ import (
 
 // editRow is a painted Edit row.
 type editRow struct {
-	kind string // member, alert, after, hidden, more
+	kind string // member, context, alert, after, hidden, more
 	slot memberSlot
 }
 
@@ -23,6 +24,8 @@ func (f editRow) label() string {
 	switch f.kind {
 	case "member":
 		return f.slot.label()
+	case "context":
+		return "Context"
 	case "alert":
 		return "Idle alert"
 	case "after":
@@ -42,6 +45,8 @@ func (f editRow) text() bool {
 type launchPreset struct {
 	executable, model, effort *string
 	associated                bool
+	// remembered are the tools this member has a conversation with.
+	remembered []string
 }
 
 // editTarget is the member or squad Edit opened on.
@@ -80,7 +85,11 @@ type memberEdit struct {
 	after       tui.Editor
 	hidden      bool
 	more        bool
-	dialog      tui.DialogState
+	// fresh starts a new conversation from the handoff notes.
+	fresh bool
+	// failed is the member's operation when Edit opened.
+	failed any
+	dialog tui.DialogState
 	// hits are the form geometry the last paint drew.
 	hits tui.DialogHits
 }
@@ -90,7 +99,7 @@ type editPlan struct {
 	target     editTarget
 	rename     *string
 	membership *workspaceOperation
-	runtime    *switchReview
+	runtime    *restartRequest
 	alert      *struct {
 		enabled bool
 		after   string
@@ -130,13 +139,6 @@ func (p *editPlan) lines(executable string) []string {
 		} else {
 			lines = append(lines, name+" leaves "+op.room.name+"; it keeps running.", "Its conversation and other squads stay.")
 		}
-	}
-	if p.runtime != nil {
-		lines = append(lines, "Relaunch once through this agent's host:")
-		if p.runtime.outer == nil {
-			lines = append(lines, "Copy only · nothing runs here; other edits remain unsaved")
-		}
-		lines = append(lines, p.runtime.copy())
 	}
 	current := name
 	if p.rename != nil {
@@ -247,7 +249,7 @@ func (e *memberEdit) plan(draft *memberDraft, loaded *launchLoaded) (*editPlan, 
 	toolChanged := tool != e.initial[slotTool]
 	modelChanged := model != e.initial[slotModel] && model != ""
 	effortChanged := effort != e.initial[slotEffort] && effort != ""
-	if !toolChanged && !modelChanged && !effortChanged {
+	if !toolChanged && !modelChanged && !effortChanged && !e.fresh {
 		return plan, ""
 	}
 	if problem := validEditText(tool, "AI tool"); problem != "" {
@@ -264,26 +266,123 @@ func (e *memberEdit) plan(draft *memberDraft, loaded *launchLoaded) (*editPlan, 
 	if effortChanged && !contains(draft.efforts(loaded), effort) {
 		return nil, "Choose an effort offered by this AI tool."
 	}
-	if draft.text(slotHost) == "" || draft.text(slotSession) == "" {
-		return nil, "Host and session must be publicly observed before a runtime edit."
+	request := e.restart(tool)
+	if toolChanged || modelChanged {
+		request.model = model
 	}
-	if e.preset == nil {
-		return nil, "Recorded launch settings unavailable; reopen before changing runtime fields."
+	if toolChanged || effortChanged {
+		request.effort = effort
 	}
-	requested := ""
-	if model != "" && (toolChanged || modelChanged) {
-		requested = model
-	}
-	var requestedEffort *string
-	if effort != "" && (toolChanged || effortChanged) {
-		requestedEffort = &effort
-	}
-	review, problem := switchReviewForEdit(frozenSource(t.selected(), t.name, t.observation), tool, requested, requestedEffort, loaded)
-	if problem != "" {
-		return nil, problem
-	}
-	plan.runtime = review
+	plan.runtime = request
 	return plan, ""
+}
+
+// restart is the member's restart with nothing else changed.
+func (e *memberEdit) restart(tool string) *restartRequest {
+	return &restartRequest{identity: e.target.id, driver: tool, fresh: e.fresh, whenIdle: true}
+}
+
+// restartable: a known agent can restart as it is.
+func (e *memberEdit) restartable(c *newMemberForm) bool {
+	tool := e.initial[slotTool]
+	return e.target.squad == nil && c.loaded != nil && tool != "" && tool != plainTool && len(c.loaded.choices[tool].efforts)+len(c.loaded.choices[tool].models) > 0
+}
+
+// settle: the member's own tool has its recorded model and effort again, and
+// a tool without a conversation has nothing to choose.
+func (e *memberEdit) settle(draft *memberDraft) {
+	if len(e.contexts(draft.text(slotTool))) == 1 {
+		e.fresh = false
+	}
+	if e.target.squad != nil || draft.text(slotTool) != e.initial[slotTool] {
+		return
+	}
+	for _, slot := range []memberSlot{slotModel, slotEffort} {
+		if draft.text(slot) == "" {
+			draft.set(slot, e.initial[slot])
+		}
+	}
+}
+
+// contexts are what the conversation can do with the chosen tool: continue,
+// or start new from notes. A tool without a conversation can only start new.
+func (e *memberEdit) contexts(tool string) []string {
+	const fresh = "new conversation, from handoff notes"
+	switch {
+	case tool == e.initial[slotTool]:
+		return []string{"continue this conversation", fresh}
+	case e.preset != nil && contains(e.preset.remembered, tool):
+		return []string{"continue its last " + tool + " conversation", fresh}
+	}
+	return []string{fresh}
+}
+
+func (e *memberEdit) context(tool string) string {
+	contexts := e.contexts(tool)
+	if e.fresh {
+		return contexts[len(contexts)-1]
+	}
+	return contexts[0]
+}
+
+func (e *memberEdit) cycleContext(draft *memberDraft) {
+	e.fresh = !e.fresh && len(e.contexts(draft.text(slotTool))) > 1
+}
+
+// next says in order what a restart does; nothing runs before Save.
+func (e *memberEdit) next(plan *editPlan) []string {
+	var steps []string
+	if plan.rename != nil {
+		steps = append(steps, "the name becomes "+*plan.rename)
+	}
+	if op := plan.membership; op != nil {
+		if op.kind == "assign" {
+			steps = append(steps, "it joins "+op.room.name)
+		} else {
+			steps = append(steps, "it leaves "+op.room.name)
+		}
+	}
+	row := e.target.observation
+	old, tool := e.initial[slotTool], plan.runtime.driver
+	running := Path(row, "runningDriver") != nil
+	other := tool != old
+	fresh := e.fresh || other && len(e.contexts(tool)) == 1
+	if state := Path(row, "session", "activity", "state"); running && (state == "working" || state == "waiting") {
+		steps = append(steps, old+" finishes its current turn")
+	}
+	if running && (other || e.fresh) {
+		steps = append(steps, old+" writes a handoff into its notes")
+	}
+	place := "in the same pane"
+	switch {
+	case Path(row, "location", "host") == builtInHost:
+		place = "in the same terminal"
+	case !running:
+		place = "in a new window"
+	}
+	ending := " and continues this conversation"
+	switch {
+	case fresh && running:
+		ending = " and reads it"
+	case fresh:
+		ending = " from its notes"
+	case other:
+		ending = " and continues its last conversation"
+	}
+	steps = append(steps, tool+" starts "+place+ending)
+	lines := []string{"Next"}
+	for index, step := range steps {
+		lines = append(lines, strconv.Itoa(index+1)+" "+step)
+	}
+	return append(lines, "Name, squad, notes and open requests stay.")
+}
+
+// changedFrom is the value a changed field had when Edit opened.
+func (e *memberEdit) changedFrom(draft *memberDraft, field editRow) string {
+	if field.kind != "member" || !field.slot.listed() || draft.text(field.slot) == e.initial[field.slot] {
+		return ""
+	}
+	return e.initial[field.slot]
 }
 
 func (e *memberEdit) fields(draft *memberDraft, loaded *launchLoaded) []editRow {
@@ -293,14 +392,14 @@ func (e *memberEdit) fields(draft *memberDraft, loaded *launchLoaded) []editRow 
 		}
 		return []editRow{editMember(slotName), {kind: "alert"}, {kind: "after"}, {kind: "hidden"}}
 	}
-	fields := []editRow{editMember(slotName), editMember(slotTool), editMember(slotModel), editMember(slotSquad)}
+	fields := []editRow{editMember(slotName), editMember(slotTool), editMember(slotModel)}
 	if loaded != nil && len(draft.efforts(loaded)) > 0 {
-		if e.more {
-			return append(fields, editMember(slotEffort))
-		}
-		return append(fields, editRow{kind: "more"})
+		fields = append(fields, editMember(slotEffort))
 	}
-	return fields
+	if loaded != nil && draft.text(slotTool) != "" {
+		fields = append(fields, editRow{kind: "context"})
+	}
+	return append(fields, editMember(slotSquad), editRow{kind: "more"})
 }
 
 func (e *memberEdit) title() string {
@@ -398,11 +497,14 @@ func (e *memberEdit) buttons(c *newMemberForm, current bool) []tui.Button {
 	}
 	var buttons []tui.Button
 	if current {
-		label := "Save"
-		if plan != nil && plan.runtime != nil && plan.runtime.outer == nil {
-			label = "Copy command"
+		label, ready := "Save", plan != nil && !plan.empty()
+		switch {
+		case plan != nil && plan.runtime != nil:
+			label = "Save and restart"
+		case plan != nil && plan.empty() && e.restartable(c):
+			label, ready = "Restart", true
 		}
-		buttons = append(buttons, tui.PrimaryButton(label).WithEnabled(plan != nil && !plan.empty() && c.stage == memberStageForm))
+		buttons = append(buttons, tui.PrimaryButton(label).WithEnabled(ready && c.stage == memberStageForm))
 	}
 	if (c.reopened || !current) && c.stage == memberStageForm {
 		buttons = append(buttons, tui.SecondaryButton("Discard"))
@@ -443,7 +545,7 @@ func (e *memberEdit) currentError(a *boardApp) string {
 	if !ok || a.references.err != nil {
 		return changed
 	}
-	held := frozenSource(e.target.selected(), e.target.name, e.target.observation)
+	held := reviewed(e.target.observation)
 	if agent.name != e.target.name || !held.sameRuntimeObservation(agent.parameters) || e.target.source != nil && !roomCurrent(e.target.source) {
 		return changed
 	}
@@ -510,12 +612,8 @@ func (a *boardApp) openMemberEdit() {
 			}
 		}
 		text := func(path ...string) string { value, _ := Str(Path(agent.parameters, path...)); return value }
-		runtime := ""
-		if tool := agentRuntime(agent); tool != nil {
-			runtime = *tool
-		}
 		draft.set(slotName, agent.name)
-		draft.set(slotTool, runtime)
+		draft.set(slotTool, agent.lastTool())
 		draft.set(slotModel, text("resume", "model"))
 		draft.set(slotHost, text("location", "host"))
 		draft.set(slotSession, text("location", "session"))
@@ -546,6 +644,9 @@ func (a *boardApp) openMemberEdit() {
 	edit := &memberEdit{target: target, actor: a.view.meID, presetError: "Loading recorded launch settings…",
 		preferences: snapshot.Preferences, after: tui.NewEditor("30m"),
 		dialog: tui.NewDialogState([]tui.FieldKind{tui.FieldText}, []tui.Button{tui.PrimaryButton("Cancel")})}
+	if target.squad == nil {
+		edit.failed = Path(a.references.agents[target.id].parameters, "operation")
+	}
 	edit.hidden = target.squad != nil && snapshot.Preferences.Hidden[target.squad.id]
 	for index := range edit.initial {
 		edit.initial[index] = draft.fields[index].String()
@@ -583,6 +684,24 @@ func (c *newMemberForm) loadEditPreset(preset *launchPreset, problem string) {
 		c.notice = &text
 	}
 	e.preset, e.presetError = preset, problem
+	e.repeat(&c.draft)
+}
+
+// repeat asks again for what a failed restart was to change.
+func (e *memberEdit) repeat(draft *memberDraft) {
+	o := readMemberOperation(Obj("operation", e.failed))
+	if o == nil || o.state != "failed" || o.kind != "restart" {
+		return
+	}
+	draft.set(slotTool, o.driver)
+	if o.model != "" {
+		draft.set(slotModel, o.model)
+	}
+	if o.effort != "" {
+		draft.set(slotEffort, o.effort)
+	}
+	e.fresh = o.fresh
+	e.settle(draft)
 }
 
 func (c *newMemberForm) loadEditDefaults() {
@@ -674,7 +793,7 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 	if c.loaded != nil {
 		plan, problem = e.plan(&c.draft, c.loaded)
 	}
-	hasRuns := current && c.stage == memberStageForm && plan != nil && !plan.empty()
+	hasRuns := current && c.stage == memberStageForm && plan != nil && !plan.empty() && plan.runtime == nil
 	var preview []string
 	switch {
 	case !current:
@@ -686,6 +805,8 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 		preview = []string{"⠋ Loading edit settings…"}
 	case problem != "":
 		preview = []string{"✕ " + problem}
+	case plan.runtime != nil:
+		preview = e.next(plan)
 	case !plan.empty():
 		preview = plan.lines(c.loaded.displayExecutable)
 	}
@@ -698,8 +819,11 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 		switch field.kind {
 		case "member":
 			values = max(values, 10+max(clistyle.DisplayWidth(c.draft.text(field.slot)), 22)+2)
-		case "more":
-			values = max(values, 50)
+			if old := e.changedFrom(&c.draft, field); old != "" {
+				values = max(values, 10+clistyle.DisplayWidth(old)+3+max(clistyle.DisplayWidth(c.draft.text(field.slot)), 20)+2)
+			}
+		case "context", "more":
+			values = max(values, 52)
 		default:
 			values = max(values, 34)
 		}
@@ -742,11 +866,13 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 				}
 				lines = append(lines, noteWrap(lead+" squads stay · "+strings.Join(names, ", "), width)...)
 			}
-			last, ok := Str(Path(t.observation, "resume", "observedModel", "model"))
+		}
+		if e.more && e.target.squad == nil {
+			last, ok := Str(Path(e.target.observation, "resume", "observedModel", "model"))
 			if !ok {
 				last = "unknown"
 			}
-			lines = append(lines, noteWrap("Resumes with its recorded settings · last model "+last, width)...)
+			lines = append(lines, noteWrap("Last observed model: "+last, width)...)
 		}
 		if hasRuns || len(preview) > 0 || notice != "" || c.reopened {
 			lines = append(lines, "")
@@ -829,15 +955,23 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 			text = e.after.String()
 		case "hidden":
 			text = map[bool]string{true: "On", false: "Off"}[e.hidden]
+		case "context":
+			text = e.context(c.draft.text(slotTool))
 		}
 		if field.kind == "more" {
-			effort := "current effort"
-			if shown, ok := c.draft.shown(slotEffort); ok {
-				effort = shown + " effort"
+			place := "no window"
+			if host := c.draft.text(slotHost); host != "" {
+				place = hostLabel(host)
+				if session := c.draft.text(slotSession); session != "" {
+					place += " · " + session + " session"
+				}
 			}
-			fixed := " · " + c.draft.text(slotHost) + " · " + c.draft.text(slotSession) + " session"
-			tui.PaintLeft(buffer, value, tui.Line{Spans: []tui.Span{tui.StyledSpan(effort, selection(focused, clistyle.RoleText)),
-				tui.StyledSpan(fixed, selection(focused, clistyle.RoleDim)), tui.StyledSpan(" ▸", selection(focused, clistyle.RoleMuted))}})
+			mark := "▸"
+			if e.more {
+				mark = "▾"
+			}
+			tui.PaintLeft(buffer, value, tui.StyledLine(fit(place, int(satSub16(value.Width, 2))), selection(focused, clistyle.RoleText)))
+			tui.PaintRight(buffer, value, tui.StyledLine(mark, selection(focused, clistyle.RoleMuted)))
 			continue
 		}
 		if field.text() {
@@ -873,9 +1007,15 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 			}
 			continue
 		}
-		fitted := strings.TrimRight(clistyle.Fit(text, int(satSub16(value.Width, 2)), clistyle.AlignLeft, clistyle.TruncateEnd), " ")
-		tui.PaintLeft(buffer, value, tui.StyledLine(fitted, selection(focused, clistyle.RoleText)))
-		if value.Width >= 2 {
+		room := int(satSub16(value.Width, 2))
+		if old := e.changedFrom(&c.draft, field); old != "" && clistyle.DisplayWidth(old)+3+clistyle.DisplayWidth(text) <= room {
+			tui.PaintLeft(buffer, value, tui.Line{Spans: []tui.Span{tui.StyledSpan(old+" → ", look.role(clistyle.RoleDim)),
+				tui.StyledSpan(text, look.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold))}})
+		} else {
+			fitted := strings.TrimRight(clistyle.Fit(text, room, clistyle.AlignLeft, clistyle.TruncateEnd), " ")
+			tui.PaintLeft(buffer, value, tui.StyledLine(fitted, selection(focused, clistyle.RoleText)))
+		}
+		if value.Width >= 2 && (field.kind != "context" || len(e.contexts(c.draft.text(slotTool))) > 1) {
 			tui.PaintRight(buffer, value, tui.StyledLine("▾", selection(focused, clistyle.RoleMuted)))
 		}
 	}
@@ -957,5 +1097,12 @@ func readLaunchPreset(core *Core, id string) (*launchPreset, string) {
 		return nil
 	}
 	associated, _ := Path(launch, "associated").(bool)
-	return &launchPreset{executable: text("executable"), model: text("model"), effort: text("effort"), associated: associated}, ""
+	var remembered []string
+	tools, _ := Arr(Path(value, "remembered"))
+	for _, tool := range tools {
+		if name, ok := Str(tool); ok {
+			remembered = append(remembered, name)
+		}
+	}
+	return &launchPreset{remembered: remembered, executable: text("executable"), model: text("model"), effort: text("effort"), associated: associated}, ""
 }

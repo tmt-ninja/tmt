@@ -17,6 +17,10 @@ type rowAction struct {
 	unkeep  bool
 	action  *Action
 	draft   *workspaceDraft
+	// restart is what a choice on the member's operation sends.
+	operation string
+	restart   *restartRequest
+	squad     bool
 }
 
 func (a *boardApp) openMessageActions(at tui.Position) bool {
@@ -246,6 +250,16 @@ func (a *boardApp) showRowActions() {
 			}
 		}
 	}
+	switch target.Kind {
+	case TargetMember:
+		// What waits or failed is why the menu was opened: it comes first.
+		if choices := a.operationChoices(target.Identity); len(choices) > 0 {
+			menu.entries = append(choices, menu.entries...)
+			menu.selected = 0
+		}
+	case TargetSquad:
+		menu.entries = append(menu.entries, boardMenuEntry{label: "Restart agents…", rowAction: &rowAction{target: target, squad: true}})
+	}
 	menu.entries = append(menu.entries, boardMenuEntry{label: "Checklist", rowAction: &rowAction{target: target}})
 	a.menu = menu
 }
@@ -258,6 +272,14 @@ func (a *boardApp) chooseRowAction(entry boardMenuEntry) {
 	}
 	if a.tab != TabAgents || a.loading || target != item.target || a.workspace.Selected != nil && !a.selectionVisible() {
 		a.say("The row changed. Open Actions again.")
+		return
+	}
+	if item.restart != nil {
+		a.runOperationChoice(item)
+		return
+	}
+	if item.squad {
+		a.openRestartBatch(item.target)
 		return
 	}
 	if item.draft != nil {

@@ -59,7 +59,7 @@ type inventoryAgent struct {
 	hue string
 }
 
-var inventoryKeys = []string{"runningDriver", "pane", "driverSupport", "resume", "location", "session", "plainProgram"}
+var inventoryKeys = []string{"runningDriver", "pane", "driverSupport", "resume", "location", "session", "plainProgram", "operation"}
 
 // inventoryFromListed reads `identities` rows with an id and a name.
 func inventoryFromListed(listed *Object) boardInventory {
@@ -226,4 +226,15 @@ func (a *boardApp) memberSessionEvidence(id string) sessionEvidence {
 		return evidenceFromAgent(&agent, a.references.err)
 	}
 	return evidenceFromAgent(nil, a.references.err)
+}
+
+// lastTool is the agent a member runs or, once it ended, the one it
+// remembers or last asked for.
+func (a inventoryAgent) lastTool() string {
+	for _, path := range [][]string{{"runningDriver"}, {"resume", "driver"}, {"operation", "driver"}} {
+		if tool, ok := Str(Path(a.parameters, path...)); ok && tool != "" {
+			return tool
+		}
+	}
+	return ""
 }

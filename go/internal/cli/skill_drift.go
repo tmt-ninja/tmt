@@ -25,7 +25,7 @@ func driftEligible(inv invocation) bool {
 	}
 	switch inv.path[0] {
 	case "api", "mcp", "help", "version", "completion", "__completion-script", "__complete", "init", "run",
-		"learn", "install", "setup", "__flush", "__hook", "__digest-hook", "upgrade", "identity", "name",
+		"learn", "install", "setup", "__flush", "__member-operation", "__hook", "__digest-hook", "upgrade", "identity", "name",
 		"marked", "whoami", "unbind", "rm", "mv", "ls":
 		return false
 	case "providers", "discover":

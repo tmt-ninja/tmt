@@ -67,6 +67,7 @@ func (a *boardApp) memberEditMouse(event tui.MouseEvent) {
 	if e.hits.Outer.IsEmpty() {
 		return
 	}
+	defer func() { e.settle(&c.draft) }()
 	at := tui.Position{X: event.Column, Y: event.Row}
 	if c.list != nil {
 		if !left(event, tui.MouseDown) {
@@ -126,8 +127,10 @@ func (a *boardApp) memberEditMouse(event tui.MouseEvent) {
 				e.enabled = !e.enabled
 			case field.kind == "hidden":
 				e.hidden = !e.hidden
+			case field.kind == "context":
+				e.cycleContext(&c.draft)
 			case field.kind == "more":
-				e.more = true
+				e.more = !e.more
 			}
 			return
 		}

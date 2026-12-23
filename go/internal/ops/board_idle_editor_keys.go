@@ -124,7 +124,7 @@ func (a *boardApp) overlayOpen() bool {
 	return a.rowTool != nil || a.modal || a.namePrompt != nil || a.confirm != nil || a.help != nil || a.settings != nil || a.panels != nil || a.themePicker != nil || a.palette != nil || a.quotaDetails != nil ||
 		a.terminalKeys != nil || a.memberSession != nil || a.form != nil && a.form.shown ||
 		a.recovery != nil && a.recovery.active || a.newMember != nil && a.newMember.shown ||
-		a.switchTool != nil && a.switchTool.shown || a.idleEditor != nil && a.idleEditor.shown ||
+		a.restartBatch != nil || a.idleEditor != nil && a.idleEditor.shown ||
 		a.offline.dialog != nil && a.offline.dialog.shown || a.pastePreviewShown() || a.unreadOverlay != nil ||
 		a.standalone.shown && a.standalone.page != nil || a.providerAnswer.shown() || a.notesModal() || a.roomChecklistShown() || a.orch.why != nil || a.orch.jobText != nil || a.planFormShown()
 }

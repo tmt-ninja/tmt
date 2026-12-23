@@ -47,7 +47,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	case inv.has("forget-launch"), inv.has("forget") && len(inv.operands) > 0:
 		return publish(stdout, stderr, app.runResumeForget(ctx, root, inv), false)
 	}
-	fail := func(report *output.Failure) int { return publish(stdout, stderr, report, false) }
+	fail := func(report *output.Failure) int { return app.refuseLaunch(stdout, stderr, report) }
 	// Native run_observed loads the settings and requires channel opt-in
 	// before providers.toml and the launch host.
 	if failure := requireLaunchSettings(root, inv); failure != nil {
@@ -316,7 +316,22 @@ func (app application) runResumeInspect(ctx context.Context, root home.Root, inv
 		if failure != nil {
 			return failure
 		}
-		return resumeInspectReport{snapshot: *snapshot}
+		report := resumeInspectReport{snapshot: *snapshot}
+		if err := store.Read(ctx, func(tx ports.StoreTx) error {
+			for _, driver := range []core.DriverName{core.DriverAgy, core.DriverClaude, core.DriverCodex, "pi"} {
+				choice, err := tx.Bindings().ReadResumeDriver(snapshot.Identity.ID, driver)
+				if err != nil {
+					return err
+				}
+				if choice != nil && choice.Selected != nil {
+					report.remembered = append(report.remembered, driver)
+				}
+			}
+			return nil
+		}); err != nil {
+			return resumeStoreFailure()
+		}
+		return report
 	})
 }
 
@@ -561,6 +576,8 @@ func resumeAdmissionFailure(err error) *output.Failure {
 
 type resumeInspectReport struct {
 	snapshot core.ResumeSnapshot
+	// remembered are the agents this identity has a session with.
+	remembered []core.DriverName
 }
 
 type resumeInspectPreset struct {
@@ -575,10 +592,12 @@ type resumeInspectPreset struct {
 type resumeInspectDocument struct {
 	Identity core.Name            `json:"identity"`
 	Launch   *resumeInspectPreset `json:"launch"`
+	// Remembered names every agent whose session a switch would continue.
+	Remembered []core.DriverName `json:"remembered,omitempty"`
 }
 
 func (r resumeInspectReport) JSON() any {
-	doc := resumeInspectDocument{Identity: r.snapshot.Identity.Name}
+	doc := resumeInspectDocument{Identity: r.snapshot.Identity.Name, Remembered: r.remembered}
 	if preset := r.snapshot.LaunchPreset; preset != nil {
 		doc.Launch = &resumeInspectPreset{
 			Executable: preset.Executable, Profile: preset.Profile, Model: preset.Model, Effort: preset.Effort,
@@ -657,6 +676,9 @@ func prepareExactResume(ctx context.Context, root home.Root, inv invocation, sna
 	plan, failure := exactResumePlan(ctx, root, inv, snapshot, selected, stderr)
 	if failure != nil || snapshot.Selected == nil {
 		return plan, failure
+	}
+	if request := switchRequestFrom(inv); inv.has("operation") && (request.model != nil || request.effort != nil) {
+		plan.settings = &launchSettings{model: request.model, effort: request.effort}
 	}
 	if name := snapshot.Profile(); name != "" {
 		plan, failure = applyProfile(ctx, root, plan, name)

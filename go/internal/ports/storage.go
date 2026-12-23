@@ -68,6 +68,9 @@ type BindingRepo interface {
 	// (run.rs:473-484): the remembered session's matching preset is kept under
 	// its driver's key.
 	RetainLaunchPreset(identity core.IdentityID) error
+	// ChangeLaunchPreset gives the remembered session's own launch preset
+	// another model or effort; nil keeps one. False when it has no preset.
+	ChangeLaunchPreset(identity core.IdentityID, model, effort *string) (bool, error)
 
 	FindReservationByIdentity(core.IdentityID) (*core.BindingReservation, error)
 	FindReservationByEndpoint(core.EndpointKey) (*core.BindingReservation, error)

@@ -1,0 +1,273 @@
+package ops
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// restartMemberID names the restart scenes' members after the first.
+func restartMemberID(index int) string {
+	if index == 0 {
+		return sceneMember
+	}
+	digit := string(rune('a' + index))
+	block := func(count int) string { return strings.Repeat(digit, count) }
+	return block(8) + "-" + block(4) + "-4" + block(3) + "-8" + block(3) + "-" + block(12)
+}
+
+// restartCase is a squad of five: every state of a member's operation on
+// its row, or the Restart agents dialog.
+func restartCase(t *testing.T, scene string, look Look) *boardApp {
+	app := sceneBoard(t, look)
+	workspace := app.view.home.workspace
+	workspace.SquadLooks = nil
+	squad := &workspace.Roster.Squads[0]
+	var rows []string
+	for index, member := range []struct{ name, tool, model, operation string }{
+		{"worker", "claude", "claude-opus-5-6", `{"state":"waiting"}`},
+		{"reviewer", "codex", "gpt-6.1-sol", `{"state":"handoff","driver":"claude","from":"codex"}`},
+		{"tester", "codex", "gpt-6.1-sol", `{"state":"starting","driver":"claude","from":"codex"}`},
+		{"writer", "codex", "gpt-6.1-sol", `{"state":"done"}`},
+		{"builder", "codex", "gpt-6.1-sol", `{"state":"failed","reason":"builder did not stop, so nothing changed."}`},
+	} {
+		id := restartMemberID(index)
+		operation := ""
+		if strings.HasPrefix(scene, "restart-rows") {
+			if scene == "restart-rows-login" && member.name == "builder" {
+				member.operation = `{"state":"needs_you","reason":"codex runs, but has not started its conversation. It may wait for a login or trust answer in its pane."}`
+			}
+			operation = fmt.Sprintf(`,"operation":{"id":"op-%d","kind":"restart","sinceMs":%d,%s`, index, app.nowMS, member.operation[1:])
+		}
+		if scene != "restart-agents-mixed" {
+			member.tool, member.model = "codex", "gpt-6.1-sol"
+		}
+		rows = append(rows, fmt.Sprintf(`{"id":%q,"name":%q,"pane":"%%%d","driverSupport":"full","runningDriver":%q,"location":{"host":"tmux","session":"work"},"resume":{"driver":%q,"session":"s","model":%q}%s}`,
+			id, member.name, index, member.tool, member.tool, member.model, operation))
+		if index > 0 {
+			copied := *workspace.Roster.Members[sceneMember]
+			copied.ID, copied.Name, copied.Activity = id, member.name, ObservedActivity{Phase: PhaseIdle}
+			workspace.Roster.Members[id] = &copied
+			squad.Members = append(squad.Members, id)
+			squad.MemberStates[id] = OpsMembershipState{}
+		}
+	}
+	listed, err := Decode([]byte(`{"identities":[` + strings.Join(rows, ",") + `]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.references = inventoryFromListed(listed.(*Object))
+	if app.workspace.Expanded == nil {
+		app.workspace.Expanded = map[string]bool{}
+	}
+	app.workspace.Expanded[sceneRoom] = true
+	if strings.HasPrefix(scene, "restart-rows") {
+		target := memberTarget(ptr(sceneRoom), restartMemberID(4))
+		app.workspace.Selected = &target
+		return app
+	}
+	target := squadTarget(sceneRoom)
+	app.workspace.Selected = &target
+	app.openRestartBatch(target)
+	batch := app.restartBatch
+	if batch == nil {
+		t.Fatal(app.notice)
+	}
+	app.jobs = nil
+	batch.loaded = newMemberLoaded(t)
+	for index := range batch.rows {
+		batch.rows[index].effort = "medium"
+	}
+	if scene != "restart-agents" {
+		batch.effort = "high"
+	}
+	app.modal = true
+	return app
+}
+
+// restartTMT is a tmt that records each restart and refuses builder's.
+func restartTMT(t *testing.T) (*Core, func() []string) {
+	t.Helper()
+	log := filepath.Join(t.TempDir(), "restarts")
+	core := fakeTMT(t, `for id; do :; done
+[ "$1" = restart ] || exit 9
+printf '%s\n' "$*" >> '`+log+`'
+if [ "$id" = '`+restartMemberID(4)+`' ]; then printf '%s\n' '{"error":{"code":"RUNTIME_CONFLICT","message":"shared agent"}}'; exit 5; fi
+printf '{"identity":{"id":"%s","name":"x"},"operation":{}}\n' "$id"`)
+	return core, func() []string {
+		raw, _ := os.ReadFile(log)
+		return strings.Split(strings.TrimSpace(string(raw)), "\n")
+	}
+}
+
+func TestAMembersOperationShowsOnItsRow(t *testing.T) {
+	for _, size := range [][2]uint16{{80, 24}, {100, 36}, {160, 40}} {
+		for _, look := range boardLooks() {
+			app := restartCase(t, "restart-rows", look.look)
+			screen := screenOf(app, size[0], size[1])
+			words := []string{"✕ restart failed", "builder did not stop"}
+			if size[1] == 40 {
+				words = append(words, "◷ restarts later", "⠋ handoff", "⠋ restarting", "✓ restarted")
+			}
+			for _, words := range words {
+				if !strings.Contains(screen, words) {
+					t.Fatalf("%v %s: no %q\n%s", size, look.name, words, screen)
+				}
+			}
+		}
+	}
+	app := restartCase(t, "restart-rows", boardLooks()[0].look)
+	if screen := screenOf(app, 160, 40); !strings.Contains(screen, "✓ restarted") {
+		t.Fatal(screen)
+	}
+	app.nowMS += operationShownMS
+	if screen := screenOf(app, 160, 40); strings.Contains(screen, "✓ restarted") || !strings.Contains(screen, "✕ restart failed") {
+		t.Fatalf("a finished restart leaves its row, a failed one stays\n%s", screen)
+	}
+}
+
+func TestActionsOfferWhatARestartNeeds(t *testing.T) {
+	for index, want := range map[int][]string{0: {"Restart now", "Cancel restart"}, 2: nil, 4: {"Retry restart"}} {
+		app := restartCase(t, "restart-rows", boardLooks()[0].look)
+		target := memberTarget(ptr(sceneRoom), restartMemberID(index))
+		app.workspace.Selected = &target
+		screenOf(app, 160, 40)
+		app.openRowActions()
+		var got []string
+		for _, entry := range app.menu.entries {
+			if entry.rowAction != nil && entry.rowAction.restart != nil {
+				got = append(got, entry.label)
+			}
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("member %d offers %q, want %q", index, got, want)
+		}
+	}
+	app := restartCase(t, "restart-rows", boardLooks()[0].look)
+	screenOf(app, 160, 40)
+	app.openRowActions()
+	core, sent := restartTMT(t)
+	entry := app.menu.entries[0]
+	app.menu = nil
+	app.chooseRowAction(entry)
+	runJobs(t, app, core)
+	if got := sent(); len(got) != 1 || got[0] != "restart --when-idle --json -- "+restartMemberID(4) || app.notice == nil || app.notice.text != "shared agent" {
+		t.Fatalf("%q, notice %v", got, app.notice)
+	}
+}
+
+func TestRestartAgentsSendsTheChosenMembersAndCloses(t *testing.T) {
+	app := restartCase(t, "restart-agents", boardLooks()[0].look)
+	screenOf(app, 100, 36)
+	key := func(code tui.KeyCode) { app.key(plainKey(code)) }
+	down, up := tui.KeyCode{Kind: tui.KeyDown}, tui.KeyCode{Kind: tui.KeyUp}
+	// Space takes one member out, then Effort becomes one the tool offers.
+	key(down)
+	key(tui.CharKey(' '))
+	key(up)
+	key(up)
+	key(up)
+	key(tui.KeyCode{Kind: tui.KeyLeft})
+	if b := app.restartBatch; b.effort != "high" || len(b.chosen()) != 4 || b.rows[1].on {
+		t.Fatalf("effort %q, chosen %+v", b.effort, b.chosen())
+	}
+	if screen := screenOf(app, 100, 36); !strings.Contains(screen, "medium → high") || !strings.Contains(screen, "Restart 4") {
+		t.Fatal(screen)
+	}
+	for app.restartBatch.dialog.Focus.Kind != tui.FocusButtons {
+		key(tui.KeyCode{Kind: tui.KeyTab})
+	}
+	key(tui.KeyCode{Kind: tui.KeyEnter})
+	if app.restartBatch != nil {
+		t.Fatal("the dialog stayed open")
+	}
+	core, sent := restartTMT(t)
+	runJobs(t, app, core)
+	var want []string
+	for _, index := range []int{0, 2, 3, 4} {
+		want = append(want, "restart --effort=high --when-idle --json -- "+restartMemberID(index))
+	}
+	if got := sent(); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("sent %q", got)
+	}
+	if app.notice == nil || app.notice.text != "✕ Not restarted · builder: shared agent" {
+		t.Fatalf("notice %v", app.notice)
+	}
+}
+
+func TestRestartAgentsKeepsTheModelOfMixedTools(t *testing.T) {
+	app := restartCase(t, "restart-agents-mixed", boardLooks()[0].look)
+	b := app.restartBatch
+	if screen := screenOf(app, 100, 36); len(b.choices(batchModel)) != 1 || !strings.Contains(screen, "claude and codex use different models") {
+		t.Fatal(screen)
+	}
+	b.effort = "max"
+	b.toggle(0)
+	if len(b.choices(batchModel)) != 3 || b.effort != "" {
+		t.Fatalf("one tool left: models %q, effort %q", b.choices(batchModel), b.effort)
+	}
+}
+
+func TestEditSavesARestartAndCloses(t *testing.T) {
+	restart := "restart --driver=codex"
+	for scene, want := range map[string]string{
+		"edit-member-form":             restart,
+		"edit-member-new-conversation": restart + " --new",
+		"edit-member-tool":             "restart --driver=claude --effort=high",
+		"edit-member-retry":            restart + " --effort=high",
+	} {
+		app := editCase(t, scene, boardLooks()[0].look)
+		screen := screenOf(app, 100, 36)
+		label := "Save and restart"
+		if scene == "edit-member-form" {
+			label = " Restart "
+		}
+		if !strings.Contains(screen, label) {
+			t.Fatalf("%s: no %q\n%s", scene, label, screen)
+		}
+		row := `{"id":"` + sceneMember + `","name":"worker",` + Encode(app.references.agents[sceneMember].parameters)[1:]
+		log := filepath.Join(t.TempDir(), "restarts")
+		room := app.newMember.edit.target.source
+		core := fakeTMT(t, `case "$1" in
+room) printf '%s\n' '{"room":{"id":"`+room.id+`","name":"`+roomName(room.name)+`","revision":`+strconv.FormatUint(room.revision, 10)+`,"retired":false}}' ;;
+ls) printf '%s\n' '{"identities":[`+row+`]}' ;;
+resume) printf '%s\n' '{"identity":"worker","launch":{"executable":"codex","effort":"medium","associated":true},"remembered":["codex"]}' ;;
+restart) printf '%s\n' "$*" > '`+log+`'; printf '%s\n' '{"identity":{"id":"`+sceneMember+`"},"operation":{}}' ;;
+*) exit 9 ;;
+esac`)
+		app.jobs = nil
+		app.memberEditChoose(0, true)
+		runJobs(t, app, core)
+		raw, _ := os.ReadFile(log)
+		if got := strings.TrimSpace(string(raw)); got != want+" --when-idle --json -- "+sceneMember || app.newMember != nil {
+			result := ""
+			if c := app.newMember; c != nil {
+				result = c.result
+				if c.notice != nil {
+					result += *c.notice
+				}
+			}
+			t.Errorf("%s: sent %q, want %q; form %q", scene, got, want, result)
+		}
+	}
+}
+
+func TestEditGivesTheMembersOwnToolItsSettingsBack(t *testing.T) {
+	app := editCase(t, "edit-member-form", boardLooks()[0].look)
+	screenOf(app, 100, 36)
+	c := app.newMember
+	app.key(plainKey(tui.KeyCode{Kind: tui.KeyDown}))
+	app.key(plainKey(tui.KeyCode{Kind: tui.KeyRight}))
+	if tool := c.draft.text(slotTool); tool == "codex" || c.draft.text(slotEffort) != "" {
+		t.Fatalf("tool %q effort %q", tool, c.draft.text(slotEffort))
+	}
+	app.key(plainKey(tui.KeyCode{Kind: tui.KeyLeft}))
+	if c.draft.text(slotTool) != "codex" || c.draft.text(slotModel) != "gpt-6.1-sol" || c.draft.text(slotEffort) != "medium" {
+		t.Fatalf("%q %q %q", c.draft.text(slotTool), c.draft.text(slotModel), c.draft.text(slotEffort))
+	}
+}

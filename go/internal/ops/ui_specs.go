@@ -14,7 +14,7 @@ type uiSpec struct {
 
 var uiSpecs = []uiSpec{
 	{"Rename", "rename", "rename", "rename the selected agent or squad in Edit", 7},
-	{"SwitchTool", "switch-tool", "switch tool", "switch the selected agent to another AI tool through its host template", 13},
+	{"SwitchTool", "switch-tool", "switch tool", "change the selected agent's AI tool in Edit and restart it", 13},
 	{"IdleAlert", "idle-alert", "idle alert", "edit the selected squad idle alert", 7},
 	{"RunCommand", "run-command", "run command", "run a local command and review its result", 11},
 	{"NewMember", "new-member", "new", "create an agent using the selected host launch template", 7},

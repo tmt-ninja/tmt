@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // Edit's changed-only Save on the lane (new_member/edit/load.rs apply):
@@ -142,7 +141,7 @@ func editIdentityCurrent(core *Core, target editTarget, name string) *SquadError
 		if Path(row, "name") != name {
 			return editConflict("The selected identity was renamed; review it again.")
 		}
-		if !frozenSource(target.selected(), name, target.observation).sameRuntimeObservation(row) {
+		if !reviewed(target.observation).sameRuntimeObservation(row) {
 			return editConflict("The selected agent's runtime or session changed; review it again.")
 		}
 		return nil
@@ -251,9 +250,6 @@ func applyEdit(core *Core, plan *editPlan, config *Config, preset *launchPreset,
 		if err := editPresetCurrent(core, target, preset); err != nil {
 			return "", nil, err
 		}
-		if plan.runtime.outer == nil {
-			return "", nil, editConflict("Copy only: this host cannot run the requested launch here. Nothing changed.")
-		}
 	}
 	var lines []string
 	stop := func() (string, *OpsPreferences, *SquadError) { return strings.Join(lines, "\n"), nil, nil }
@@ -355,35 +351,8 @@ func applyEdit(core *Core, plan *editPlan, config *Config, preset *launchPreset,
 			lines = editFailed(lines, "Runtime settings", err)
 			return stop()
 		}
-		held := *runtime
-		held.source.name = name
-		outcome, err := launchSwitch(core, &held, 90*time.Second)
-		if err != nil {
-			lines = editFailed(lines, "Runtime", err)
-			return stop()
-		}
-		confirmed := outcome.kind == switchSwitched
-		mark, word := "?", "Unknown"
-		if confirmed {
-			mark, word = "✓", "Applied"
-		}
-		lines = append(lines, mark+" "+word+" · Runtime launch: "+outcome.text)
-		if held.model != "" {
-			if outcome.model != nil && *outcome.model == held.model {
-				lines = append(lines, "✓ Observed · Model: "+held.model)
-			} else {
-				observed := "unavailable"
-				if outcome.model != nil {
-					observed = *outcome.model
-				}
-				lines = append(lines, "? Unknown · Requested model: "+held.model+"; last observed: "+observed+". The requested setting is not confirmed.")
-			}
-		}
-		if held.effort != nil {
-			lines = append(lines, "? Unknown · Requested effort: "+*held.effort+". No effort observation is available.")
-		}
-		if !confirmed {
-			lines = append(lines, "— Not run · No automatic retry.")
+		if err := runtime.send(core); err != nil {
+			lines = append(lines, "✕ Not restarted · "+err.Message)
 			return stop()
 		}
 	}
@@ -422,6 +391,12 @@ func (a *boardApp) applyMemberEdit(plan *editPlan) {
 			if err != nil {
 				owner.notice, owner.stage = &err.Message, memberStageForm
 				a.hiddenMemberNotice()
+				return
+			}
+			if plan.runtime != nil && !strings.Contains(message, "✕") && !strings.Contains(message, "? ") {
+				// Its row shows the restart from here on.
+				a.newMember = nil
+				a.refreshWanted = true
 				return
 			}
 			owner.stage, owner.result = memberStageResult, message
