@@ -1471,7 +1471,7 @@ func TestTalkResolutionTouchesOnlyAnActiveBinding(t *testing.T) {
 			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: binding, writes: &writes}}
 			app := application{store: talkRecoveryStore{tx: listingTestTx{identities: records.records, bindings: repo}},
 				live: liveTalkHost{listing: func(context.Context, core.Binding) (core.EndpointProbe, error) { return tc.probe, nil }}}
-			resolved, failure := app.resolveTalkRecipient(t.Context(), home.Root{}, string(recipient.Name), *recipient, &binding)
+			resolved, _, failure := app.resolveTalkRecipient(t.Context(), home.Root{}, string(recipient.Name), *recipient, &binding)
 			if failure != nil || resolved == nil || resolved.ID != binding.ID {
 				t.Fatalf("resolved %+v, failure %+v", resolved, failure)
 			}
@@ -1520,7 +1520,7 @@ func TestTalkResolutionRefusesATargetLostSinceTheListing(t *testing.T) {
 			repo := &talkRecoveryRepo{callerBindingRepo: callerBindingRepo{row: tc.row, writes: &writes}}
 			app := application{store: talkRecoveryStore{tx: listingTestTx{identities: tc.identities, bindings: repo}},
 				live: liveTalkHost{listing: func(context.Context, core.Binding) (core.EndpointProbe, error) { return listed, nil }}}
-			resolved, failure := app.resolveTalkRecipient(t.Context(), home.Root{}, "Worker", *recipient, &binding)
+			resolved, _, failure := app.resolveTalkRecipient(t.Context(), home.Root{}, "Worker", *recipient, &binding)
 			if resolved != nil || !reflect.DeepEqual(failure, tc.want) {
 				t.Fatalf("resolved %+v, failure %+v, want %+v", resolved, failure, tc.want)
 			}
@@ -1749,7 +1749,7 @@ func TestNamedTalkReadsTheRecipientAsNativeDoes(t *testing.T) {
 				t.Fatalf("availability = %+v, %v; want offline %t", availability, err, tc.offline)
 			}
 			if !availability.offline {
-				_, failure := app.resolveTalkRecipient(t.Context(), home.Root{}, string(recipient.Name), *recipient, current)
+				_, _, failure := app.resolveTalkRecipient(t.Context(), home.Root{}, string(recipient.Name), *recipient, current)
 				if (failure != nil) != tc.refused {
 					t.Fatalf("resolution failure = %+v, want refused %t", failure, tc.refused)
 				}

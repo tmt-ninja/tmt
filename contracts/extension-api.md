@@ -266,7 +266,8 @@ Other Core writes can also invalidate a cursor.
   recorded process still runs in the recorded pane but the pane no longer carries
   the member's mark: another TMT data directory took it, or it was cleared. The
   binding stays until the pane is lost or a person ends it; `nextStep`, run in that
-  pane, settles it.
+  pane, settles it. Meanwhile nothing is typed there, and a talk by name waits in the
+  member's inbox.
 - `board.config` reads the current `config show --json` fields `paths.global`,
   `resolved.theme`, `resolved.user.name`, `sources.user.name` and `themeError`
   (null or an object with `key` and `message`). Ops owns its separate settings.

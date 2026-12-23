@@ -493,8 +493,8 @@ esac
 		// marker. Status decides nothing (native MarkerMismatch is an
 		// unknown presence), and resolution reconciles the host's fresh
 		// snapshot before anything is stored (target.rs :147-167, core
-		// binding/observation.rs :287-317): the name is refused, nothing is
-		// stored or typed, and the binding stays (#8844).
+		// binding/observation.rs :287-317): the request waits for the
+		// member, nothing is typed, and the binding stays (#8844).
 		if err := os.Remove(filepath.Join(private, "gone")); err != nil {
 			t.Fatal(err)
 		}
@@ -512,8 +512,8 @@ esac
 	if got := results["go"]; !strings.HasPrefix(got, "fx1: status=sent pane="+paneID+" ") ||
 		!strings.Contains(got, " prompts=1 of 1 writes") || !strings.Contains(got, want) ||
 		!strings.Contains(got, "fx2: status=sent pane=fixture_2 inputs=[paste enter]") ||
-		!strings.Contains(got, "no longer carries the mark of Worker and may belong to somebody else. Nothing was sent.") ||
-		!strings.HasSuffix(got, " attempts stored=0 driver writes=0 bindings of the member=1") ||
+		!strings.Contains(got, "no longer carries the mark of Worker and may belong to somebody else, so the request waits.") ||
+		!strings.HasSuffix(got, " attempts stored=1 driver writes=0 bindings of the member=1") ||
 		!strings.Contains(got, `fx3: status=1 {"error":{"code":"DELIVERY_PREPARATION_FAILED","message":"Message preparation failed before pane input.","suggestion":"Inspect with '<tmt> result <id>' and '<tmt> check fx3' before deciding whether to retry.","stage":"prepare"},"requestId":"<id>","target":"fx3","pane":"fixture_3"}`) {
 		t.Fatalf("Go talk to an external target:\n%s", got)
 	}

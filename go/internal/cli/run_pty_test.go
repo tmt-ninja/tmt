@@ -735,6 +735,7 @@ func TestNamedPTYRunReconcilesTemporaryNameMatchesNative(t *testing.T) {
 		name                 string
 		lost, save, occupied bool
 	}{
+		{name: "contested name"},
 		{name: "lost temporary replacement", lost: true},
 		{name: "lost saved replacement", lost: true, save: true},
 		{name: "occupied temporary", occupied: true},
@@ -847,6 +848,22 @@ printf '%s\n' "$?" > "$work/nested.status.tmp" && /bin/mv "$work/nested.status.t
 		t.Fatalf("supervisor readiness %q: %v, stderr=%s", ready, err, diagnostics.String())
 	}
 	result, err := pty.AwaitMemberLaunch(ctx, root, pane, uint64(cmd.Process.Pid))
+	if !lost && !occupied {
+		// The recorded pane still runs without the mark, so the member may be
+		// there: it is not started a second time, and its record stays (#8844).
+		if err != nil || result.Exited == nil || result.Marker != "" ||
+			!strings.Contains(result.Output, "whose process still runs, though the pane lost its mark. Nothing was changed") ||
+			!strings.Contains(result.Output, flavor.Binary+" unbind") {
+			t.Fatalf("run with a contested name: %+v, %v, stderr=%s", result, err, diagnostics.String())
+		}
+		var kept, bindings int
+		if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM bindings b JOIN identities i ON i.id = b.identity_id
+			WHERE b.id = '44444444-4444-4444-8444-444444444444' AND i.id = ? AND i.retired_at_ms IS NULL), (SELECT count(*) FROM bindings)`,
+			oldID).Scan(&kept, &bindings); err != nil || kept != 1 || bindings != 1 {
+			t.Fatalf("contested record kept=%d of %d bindings, %v", kept, bindings, err)
+		}
+		return
+	}
 	if err != nil || result.Exited != nil || result.Marker == "" {
 		t.Fatalf("temporary PTY launch: %+v, %v, stderr=%s", result, err, diagnostics.String())
 	}
