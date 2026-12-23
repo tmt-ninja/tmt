@@ -109,7 +109,12 @@ import { AppHeader } from './app-header.js';
 import { SharedTopBar } from './shared-top-bar.js';
 import { ColabHeader } from './colab-header.js';
 import { keepTabs, tabSearch } from './document-search.js';
-import { DocumentTabsContext, useDocumentTabs } from './document-tabs.js';
+import {
+  DocumentStrip,
+  DocumentTabsContext,
+  useDocumentTabs,
+  useOpenPageTitle,
+} from './document-tabs.js';
 import { creatorName, PageAttribution } from './page-attribution.js';
 import { PageLayoutSection } from './page-layout-section.js';
 import { ErrorDetails, NoticeCard, RecoveryBody } from './notice-card.js';
@@ -149,7 +154,7 @@ import {
   useRouterState,
   useRouter,
 } from '@tanstack/react-router';
-import type { PageView, PageSnapshot, PageSummary, PageTransport, SpaceHome } from './transport.js';
+import type { PageView, PageSnapshot, PageTransport, SpaceHome } from './transport.js';
 import type { PageRouting } from './page-routing.js';
 import {
   EmbeddedPageContext,
@@ -242,6 +247,7 @@ import { BrowserDrawer } from '@tmt/browser-ui/react';
 import {
   BrowserSidePanel,
   BrowserSideRail,
+  useSideRoom,
   type BrowserSideRailItem,
 } from '@tmt/browser-ui/side-rail';
 import { AgentStatusPanel } from './agent-status-panel.js';
@@ -272,7 +278,7 @@ import { SourceDraft } from './use-page-editor.js';
 import { PageSource } from './page-source.js';
 import { useOwnerActivity } from './owner-activity.js';
 import { PageAgentSend, TidyTodos } from './tidy-panel.js';
-import { usePagePanels } from './use-page-panels.js';
+import { usePagePanels, windowPanel } from './use-page-panels.js';
 import { usePanelPush } from './panel-push.js';
 import { StillBlocks } from './still-blocks.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
@@ -934,14 +940,13 @@ function PageOpenFailure({
     </NoticeCard>
   );
 }
-const NO_PAGES: readonly PageSummary[] = [];
 /** A page that cannot open keeps the window's other tabs in reach (#8723). Nothing has read the list
  * yet when the window opens on such a page, so their titles are read here. */
 function useFailedPageTabs(pageId: string | undefined) {
   const { transport, space } = useRouter().options.context as AppContext;
   const location = useRouterState({ select: (state) => state.location });
   const listed = useSyncExternalStore(onRememberedPages, () => rememberedPages(transport, space));
-  const documents = useDocumentTabs(pageId, location.pathname, location.search, listed ?? NO_PAGES);
+  const documents = useDocumentTabs(pageId, location.pathname, location.search, listed);
   const unread = listed === undefined && (documents?.tabs.length ?? 0) > 1;
   useEffect(() => {
     if (unread)
@@ -989,7 +994,10 @@ const root = createRootRouteWithContext<AppContext>()({
       hostSlot ? (
         <HostedShell slot={hostSlot} menu={undefined}>
           <DocumentTabsContext.Provider value={documents}>
-            <SharedTopBar value={hostSlot.topBarReady()}>{view}</SharedTopBar>
+            <SharedTopBar value={hostSlot.topBarReady()}>
+              <DocumentStrip />
+              {view}
+            </SharedTopBar>
           </DocumentTabsContext.Provider>
         </HostedShell>
       ) : (
@@ -1167,6 +1175,9 @@ function PageFrame() {
     opening(true);
     return () => opening(false);
   }, [opening]);
+  // The page's rail and the panel the window keeps open come with it: their room stays (#8815).
+  const [node, setNode] = useState<HTMLElement | null>(null);
+  useSideRoom(node, windowPanel() !== null);
   const pageId = useParams({ strict: false }).pageId;
   // The list the space home last loaded, which the quick switcher also shows at once.
   const listed = new SwitcherSourceStore(transport, space).initial();
@@ -1175,7 +1186,7 @@ function PageFrame() {
   useEffect(() => markOpen(openMarks.frame, openMarks.start), []);
   return (
     // The opening frame has no head row: it keeps the bar's offset until the page draws (#7305).
-    <div data-page-frame="" aria-busy="true" data-shell-head-none>
+    <div ref={setNode} data-page-frame="" aria-busy="true" data-shell-head-none>
       <ColabHeader
         page
         pageRoute
@@ -2168,6 +2179,7 @@ function OpenPage({
   // the icon is the row's tile and the status sits on the meta line; the bar holds only the pill
   // until the heading scrolls away.
   const pageHead = !design && !embedded && view.pageType !== 'shell';
+  useOpenPageTitle(snapshot.id, view.title || snapshot.title || text.unknownPageTitle);
   const selectionLayer = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!design) return;
@@ -4041,7 +4053,7 @@ function OpenPage({
                 </span>
               ) : (
                 snapshot.sharing !== 'private' && (
-                  <span className="page-attention" data-attention="shared">
+                  <span className="page-attention" data-attention="shared" title={text.shared}>
                     <span aria-hidden="true">◉</span>
                     <span className="page-attention-word">{text.shared}</span>
                   </span>

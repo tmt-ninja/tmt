@@ -50,6 +50,7 @@ export const covered = {
   BrowserShell: 'shell',
   BrowserShellNotice: 'shell',
   BrowserTopBar: 'shell',
+  BrowserTopBarLead: 'shell',
   HostedShell: 'shell',
   useShellBar: 'shell',
   useTopBarReady: 'shell',

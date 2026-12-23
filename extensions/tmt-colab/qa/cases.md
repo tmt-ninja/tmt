@@ -498,6 +498,19 @@ IDs are never reused. A removed case leaves a gap.
   On the block page the right arrow shows the second image, and the file downloads only after the
   confirmation bar's Download.
 
+## Document tabs
+
+### QA-044 Switch between tabs while pages load slowly
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open four pages as tabs, with short, long and Chinese titles, on a slow connection.
+  2. Switch between them, go to Work and back, and use Back and Forward. Watch the top bar.
+  3. Open more tabs until "+N" shows. Choose a page from that list, then a tab on the row.
+- **Expected:** One tab bar shows at all times. Every tab is equally wide and stays where it is during
+  every switch. The page from "+N" takes the row's last place and keeps it when another tab is chosen.
+
 ## Page store and backup
 
 ### QA-034 Two people type in one paragraph with the page store on

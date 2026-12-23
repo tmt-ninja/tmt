@@ -9,7 +9,8 @@ function sidePanel(value: string | null) {
     : null;
 }
 
-function windowPanel() {
+/** The panel this window opens its next page with. */
+export function windowPanel() {
   try {
     return sidePanel(sessionStorage.getItem(PANEL_KEY));
   } catch {

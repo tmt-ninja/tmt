@@ -5,6 +5,7 @@ export {
   BrowserShell,
   BrowserShellNotice,
   BrowserTopBar,
+  BrowserTopBarLead,
   HostedShell,
   useShellBar,
   useTopBarReady,
