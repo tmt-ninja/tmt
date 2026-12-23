@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -32,6 +33,11 @@ func parseServe(args []string) (serveOptions, error) {
 	b := &o.network
 	values := bindingFlags(b)
 	for flag, p := range values {
+		// A worker gets the whole binding from its launcher. Its environment is that
+		// of any command that starts Remote, and only serve may open the network entry.
+		if slices.Contains(args, "--worker") {
+			break
+		}
 		*p, _ = invoke.LookupEnv("TMT_REMOTE_" + strings.ToUpper(strings.ReplaceAll(flag[2:], "-", "_")))
 	}
 	for i := 0; i < len(args); i++ {

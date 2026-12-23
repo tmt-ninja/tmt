@@ -59,8 +59,19 @@ func TestExecutableStartsRemoteOrSaysTheNextCommand(t *testing.T) {
 	if running() {
 		t.Fatal("a refused command started Remote")
 	}
-	if got := checkDocument(t, w.run(true, "open", "/remote/", "--no-open", "--json")); !strings.HasPrefix(got.text("link"), "http://127.0.0.1:") || !running() {
+	// Settings for serve in the environment never open the network entry here.
+	open := exec.CommandContext(ctx, w.exe, "open", "/remote/", "--no-open", "--json")
+	w.configure(open)
+	open.Env = append(open.Env, "TMT_REMOTE_LISTEN=127.0.0.1:0", "TMT_REMOTE_PUBLIC_ORIGIN="+entryOrigin, "TMT_REMOTE_TLS=proxy", "TMT_REMOTE_PROXY_PEERS=127.0.0.1/32")
+	out, err := clitest.Output(open)
+	if err != nil {
+		t.Fatalf("open: %v %s", err, out)
+	}
+	if got := checkDocument(t, string(out)); !strings.HasPrefix(got.text("link"), "http://127.0.0.1:") || !running() {
 		t.Fatalf("open = %v", got)
+	}
+	if status := checkDocument(t, w.run(true, "status", "--json")); status["origins"] != nil {
+		t.Fatalf("open started the network entry: %v", status)
 	}
 	says("REMOTE_NETWORK_CLOSED", []string{"members", "invite", "Pat", "--json"}, "Nothing was changed", "tmt remote stop", "--listen")
 	says("REMOTE_NETWORK_CLOSED", []string{"members", "confirm", remoteprotocol.NewID(), "a", "b", "c", "d", "--json"}, "Nothing was changed")
