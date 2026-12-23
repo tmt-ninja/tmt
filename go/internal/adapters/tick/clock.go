@@ -59,9 +59,11 @@ type clockWork struct {
 	digestInstalled    bool
 	workspaceCapture   bool
 	cleanupUnconfirmed func(error) bool
-	timerPass          func(context.Context, uint64, func() bool) error
-	checkPass          func(ctx context.Context, now uint64, remaining func() time.Duration) (CheckPassReport, error)
-	jobPass            func(context.Context, *Window, ports.Process, uint64, func() bool) (JobPassReport, error)
+	// ending is set for a background clock: no new work starts once it is true.
+	ending    func() bool
+	timerPass func(context.Context, uint64, func() bool) error
+	checkPass func(ctx context.Context, now uint64, remaining func() time.Duration) (CheckPassReport, error)
+	jobPass   func(context.Context, *Window, ports.Process, uint64, func() bool) (JobPassReport, error)
 }
 
 type MinuteReport struct {
@@ -85,6 +87,8 @@ type componentReport struct {
 
 var errClockChildCleanup = errors.New("Clock child cleanup could not be confirmed.")
 
+func (c clockWork) isEnding() bool { return c.ending != nil && c.ending() }
+
 func (c clockWork) run(ctx context.Context, foreground bool, emit func(MinuteReport) error) (bool, error) {
 	first := c.time.now()
 	window, err := NewWindow(first.wallMs, foreground)
@@ -92,7 +96,7 @@ func (c clockWork) run(ctx context.Context, foreground bool, emit func(MinuteRep
 		return false, err
 	}
 	heartbeat := first.elapsed
-	for ctx.Err() == nil {
+	for ctx.Err() == nil && !c.isEnding() {
 		start := c.time.now()
 		if start.wallMs == 0 || !core.ValidJSSafeInteger(start.wallMs) {
 			return false, ErrInvalid
@@ -135,7 +139,7 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 	defer cancel()
 	within := func() bool {
 		at := c.time.now()
-		return at.elapsed < end && at.wallMs < wallEnd
+		return at.elapsed < end && at.wallMs < wallEnd && !c.isEnding()
 	}
 	runner := &minuteProcess{runner: c.runner, unconfirmed: c.cleanupUnconfirmed, cancel: cancel}
 	report := MinuteReport{
@@ -174,7 +178,12 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 		checks = make(chan error, 1)
 		go func() {
 			var err error
-			report.Checks, err = c.checkPass(ctx, start.wallMs, func() time.Duration { return end - c.time.now().elapsed })
+			report.Checks, err = c.checkPass(ctx, start.wallMs, func() time.Duration {
+				if c.isEnding() {
+					return 0
+				}
+				return end - c.time.now().elapsed
+			})
 			checks <- err
 		}()
 	}

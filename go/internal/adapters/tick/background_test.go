@@ -1,0 +1,238 @@
+package tick
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
+)
+
+func within(t *testing.T, limit time.Duration, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(limit); !done(); time.Sleep(2 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no %s within %s", what, limit)
+		}
+	}
+}
+
+func startWatch(t *testing.T, grace, idle time.Duration, needed bool) (home.Root, *backgroundWatch, context.Context) {
+	t.Helper()
+	root := home.Root{Dir: t.TempDir()}
+	token := leaseToken()
+	if adopted, err := adoptService(root, token); err != nil || !adopted {
+		t.Fatal(adopted, err)
+	}
+	watch := &backgroundWatch{root: root, token: token, grace: grace, idle: idle,
+		needed: func(context.Context) (bool, error) { return needed, nil }}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); watch.run(ctx, cancel, time.Millisecond) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return root, watch, ctx
+}
+
+func TestBackgroundClockObeysAStopAndAStartTakesItBack(t *testing.T) {
+	root, watch, ctx := startWatch(t, time.Hour, time.Hour, true)
+	if err := StopService(root, 1000); err != nil {
+		t.Fatal(err)
+	}
+	within(t, 5*time.Second, "end after a stop", watch.end.Load)
+	if ctx.Err() != nil {
+		t.Fatal("work in progress was cancelled before the grace ended")
+	}
+	if _, err := ReplaceService(root, func(r *ServiceRecord) bool { r.StoppedAtMs = nil; return true }); err != nil {
+		t.Fatal(err)
+	}
+	within(t, 5*time.Second, "return to work", func() bool { return !watch.end.Load() })
+}
+
+func TestBackgroundClockCancelsWorkAfterTheGrace(t *testing.T) {
+	root, _, ctx := startWatch(t, 20*time.Millisecond, time.Hour, true)
+	if err := EndBackgroundClock(root); err != nil {
+		t.Fatal(err)
+	}
+	within(t, 5*time.Second, "cancel", func() bool { return ctx.Err() != nil })
+}
+
+func TestBackgroundClockEndsWithoutWorkOrRecord(t *testing.T) {
+	_, watch, _ := startWatch(t, time.Hour, 20*time.Millisecond, false)
+	within(t, 5*time.Second, "end without work", watch.end.Load)
+	for name, change := range map[string]func(root home.Root) error{
+		"removed home": func(root home.Root) error { return os.RemoveAll(root.Dir) },
+		"damaged record": func(root home.Root) error {
+			return os.WriteFile(filepath.Join(root.Dir, dirName, serviceName), []byte("{"), 0600)
+		},
+		"another clock": func(root home.Root) error { _, err := adoptService(root, leaseToken()); return err },
+	} {
+		root, watch, _ := startWatch(t, time.Hour, time.Hour, true)
+		if err := change(root); err != nil {
+			t.Fatal(name, err)
+		}
+		within(t, 5*time.Second, name, watch.end.Load)
+	}
+}
+
+func TestAnEndingClockStartsNoMoreWork(t *testing.T) {
+	var ending atomic.Bool
+	clock := &scriptedClock{at: clockReading{wallMs: 60_000}, waitLimit: 3}
+	passes := 0
+	work := clockWork{
+		time: clock, lease: &recordedClockLease{}, ending: ending.Load,
+		runner: clockProcessFunc(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+			t.Error("a child started")
+			return ports.Bounded{}, nil
+		}),
+		checkPass: func(_ context.Context, _ uint64, remaining func() time.Duration) (CheckPassReport, error) {
+			return CheckPassReport{Complete: true}, nil
+		},
+		jobPass: func(context.Context, *Window, ports.Process, uint64, func() bool) (JobPassReport, error) {
+			passes++
+			ending.Store(true)
+			return JobPassReport{Complete: true}, nil
+		},
+	}
+	if ok, err := work.run(t.Context(), true, func(MinuteReport) error { return nil }); err != nil || !ok || passes != 1 {
+		t.Fatalf("run = %t, %v after %d passes", ok, err, passes)
+	}
+}
+
+func backgroundRoot(t *testing.T) home.Root {
+	t.Helper()
+	world := t.TempDir()
+	t.Setenv("HOME", world)
+	t.Setenv("PATH", world)
+	t.Setenv("TMUX_PANE", "")
+	return storagetest.Seed(t, filepath.Join(world, "home"))
+}
+
+func TestBackgroundClockRunsUntilAPersonStopsIt(t *testing.T) {
+	root := backgroundRoot(t)
+	result := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	go func() { result <- RunBackground(ctx, root, RunOptions{Executable: "/fixture/tmt", Build: "test"}) }()
+	now := func() uint64 { return uint64(time.Now().UnixMilli()) }
+	within(t, 10*time.Second, "background clock", func() bool {
+		status, err := ObserveService(root, needed, now())
+		return err == nil && status.State == "running" && status.Holder.Kind == "background"
+	})
+	// A second clock finds the first one and leaves no error.
+	if err := RunBackground(ctx, root, RunOptions{Executable: "/fixture/tmt", Build: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := StopService(root, now()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the clock ignored the stop")
+	}
+	if status := serviceState(t, root, needed, now(), "stopped_by_user"); status.LastError != nil || status.Holder != nil {
+		t.Fatalf("after a stop: %+v", status)
+	}
+	// A clock that a stop overtook gives the lease back.
+	if err := RunBackground(ctx, root, RunOptions{Executable: "/fixture/tmt", Build: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	serviceState(t, root, needed, now(), "stopped_by_user")
+}
+
+func TestBackgroundClockWithoutItsHostGivesTheLeaseBack(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file permissions")
+	}
+	root := backgroundRoot(t)
+	// A short path: a unix socket's name has a small limit.
+	dir, err := os.MkdirTemp("", "clk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0700); _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "host.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	store, err := storage.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	id := core.IdentityID("22222222-2222-4222-8222-222222222222")
+	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+		if err := tx.Identities().Insert(core.Identity{ID: id, Name: "Member", CanonicalName: "member", Lifetime: core.LifetimeSaved}, 1); err != nil {
+			return err
+		}
+		reservation := core.BindingReservation{
+			Target: core.Binding{ID: "33333333-3333-4333-8333-333333333333", IdentityID: id, PaneID: "%1", PanePID: 10,
+				Server: core.ServerEvidence{Host: "tmux", ID: "44444444-4444-4444-8444-444444444444", Socket: socket, PID: 10, StartTime: "1"}},
+			Publisher: core.ProcessIncarnation{PID: 10, StartIdentity: "1"}, CreatedAtMs: 1, ExpiresAtMs: 60_000}
+		if ok, err := tx.Bindings().Reserve(reservation, nil); err != nil || !ok {
+			return errors.Join(err, errors.New("no reservation"))
+		}
+		binding, err := tx.Bindings().Activate(reservation, nil, 2)
+		if err == nil && binding == nil {
+			err = errors.New("no binding")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := probeClock(t.Context(), store); err != nil {
+		t.Fatalf("a reachable host was refused: %v", err)
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if err := RunBackground(ctx, root, RunOptions{Executable: "/fixture/tmt", Build: "test"}); !errors.Is(err, errClockHost) {
+		t.Fatalf("run without its host = %v", err)
+	}
+	status := serviceState(t, root, needed, uint64(time.Now().UnixMilli()), "failed")
+	if status.LastError.Code != "TICK_HOST_UNREACHABLE" {
+		t.Fatalf("last error = %+v", status.LastError)
+	}
+	if err := errors.Join(os.Chmod(dir, 0700), listener.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if err := probeClock(t.Context(), store); err != nil {
+		t.Fatalf("a host that is gone stopped the clock: %v", err)
+	}
+}
+
+func TestBackgroundClockThatCannotWriteTheStoreGivesTheLeaseBack(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file permissions")
+	}
+	root := backgroundRoot(t)
+	// The clock can take its lease, but the store cannot keep its journal.
+	if err := errors.Join(os.Mkdir(filepath.Join(root.Dir, dirName), 0700), os.Chmod(root.Dir, 0500)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root.Dir, 0700) })
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if err := RunBackground(ctx, root, RunOptions{Executable: "/fixture/tmt", Build: "test"}); err == nil {
+		t.Fatal("a clock ran without a writable store")
+	}
+	if status := serviceState(t, root, needed, uint64(time.Now().UnixMilli()), "failed"); status.LastError.Code != "TICK_STORAGE_UNAVAILABLE" {
+		t.Fatalf("last error = %+v", status.LastError)
+	}
+}
