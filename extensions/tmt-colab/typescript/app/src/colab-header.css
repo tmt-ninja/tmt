@@ -404,10 +404,16 @@ button.colab-work-number:focus-visible {
     line-height: calc(var(--tmt-ui-control-size) - 2 * var(--tmt-ui-rule-width));
   }
 }
-/* The narrowest phones: the pill keeps its mark, so the page's name has room beside the tabs. */
+/* The narrowest phones: the pill shows its mark alone, so the page's name has room beside the tabs.
+   The word stays the button's name for a screen reader. */
 @media (max-width: 360px) {
   .tmt-ui-topbar:has(.colab-document-tabs) .tmt-ui-shell-open-module {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 .colab-topbar-icon {
