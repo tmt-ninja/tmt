@@ -67,6 +67,8 @@ type backgroundWatch struct {
 	grace      time.Duration
 	idle       time.Duration
 	end        atomic.Bool
+	// idled is set when the clock ends because it has no work.
+	idled atomic.Bool
 	// stop ends the watch and waits for it.
 	stop func()
 }
@@ -139,6 +141,7 @@ func (w *backgroundWatch) run(ctx context.Context, cancel context.CancelFunc, ev
 		} else if asked.IsZero() {
 			asked = now
 		}
+		w.idled.Store(idle)
 		w.end.Store(!asked.IsZero())
 		if !asked.IsZero() && now.Sub(asked) >= w.grace {
 			cancel()
@@ -155,6 +158,10 @@ func backgroundFault(err error, now uint64) *ServiceFault {
 		return nil
 	}
 	code, message, _ := Failure(err)
+	var hung *hungError
+	if errors.As(err, &hung) {
+		code, message = "SERVICE_CLOCK_HUNG", hung.Error()
+	}
 	for _, host := range []error{errClockHost, errClockTmux} {
 		if errors.Is(err, host) {
 			code, message = "TICK_HOST_UNREACHABLE", host.Error()

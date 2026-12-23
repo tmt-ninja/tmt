@@ -249,3 +249,13 @@ func TestCheckObeysOneDeadlineAndCancellationWithoutAnotherCall(t *testing.T) {
 		t.Fatalf("a stopped check ran: %v", err)
 	}
 }
+
+func TestEnsureClockAsksCore(t *testing.T) {
+	client, root := scriptCore(t, `printf '%s\n' "$@" > argv; cat > input; printf '{"schemaVersion":1}'`)
+	client.EnsureClock(func() bool { return false })
+	argv, _ := os.ReadFile(filepath.Join(root, "argv"))
+	input, _ := os.ReadFile(filepath.Join(root, "input"))
+	if string(argv) != "api\n" || !strings.Contains(string(input), `"operation":"service.ensure"`) {
+		t.Fatalf("argv %q, input %q", argv, input)
+	}
+}

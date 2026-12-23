@@ -69,6 +69,8 @@ type clockWork struct {
 	cleanupUnconfirmed func(error) bool
 	// ending is set for a background clock: no new work starts once it is true.
 	ending func() bool
+	// missedFrom is where the last clock left off, or 0.
+	missedFrom uint64
 	// idleScan reports whether Ops wants its idle members looked for.
 	idleScan  func() bool
 	timerPass func(context.Context, uint64, func() bool) error
@@ -116,6 +118,7 @@ func (c clockWork) run(ctx context.Context, foreground bool, emit func(MinuteRep
 	if err != nil {
 		return false, err
 	}
+	window.missedFrom = int64(c.missedFrom)
 	heartbeat := first.elapsed
 	var previous uint64
 	for ctx.Err() == nil && !c.isEnding() {
@@ -268,15 +271,21 @@ func (c clockWork) runMinuteWork(ctx context.Context, window *Window, within fun
 		report.WorkspaceCapture = runComponent(ctx, runner, c.componentSpec([]string{"api"},
 			[]byte(`{"version":1,"operation":"workspace.capture","input":{}}`), 5*time.Second))
 	}
-	for ctx.Err() == nil && within() {
-		at := c.time.now()
-		if at.elapsed-*heartbeat >= heartbeatInterval {
-			if err := c.lease.Renew(at.wallMs); err != nil {
-				return err
+	// The pass asks before each job, so many slow ones do not look like a hang.
+	var lost error
+	beating := func() bool {
+		if at := c.time.now(); lost == nil && at.elapsed-*heartbeat >= heartbeatInterval {
+			if lost = c.lease.Renew(at.wallMs); lost == nil {
+				*heartbeat = at.elapsed
 			}
-			*heartbeat = at.elapsed
 		}
-		part, err := c.jobPass(ctx, window, runner, at.wallMs, within)
+		return lost == nil && within()
+	}
+	for ctx.Err() == nil && beating() {
+		part, err := c.jobPass(ctx, window, runner, c.time.now().wallMs, beating)
+		if lost != nil {
+			return lost
+		}
 		if err != nil {
 			if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 				break
@@ -291,7 +300,7 @@ func (c clockWork) runMinuteWork(ctx context.Context, window *Window, within fun
 			return err
 		}
 	}
-	return nil
+	return lost
 }
 
 func (c clockWork) componentSpec(args []string, input []byte, timeout time.Duration) ports.ProcessSpec {

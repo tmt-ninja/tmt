@@ -143,3 +143,21 @@ func TestAHeldClockStartsItsChildOnlyOnceReady(t *testing.T) {
 		t.Fatalf("err=%v spawned=%d startedAt=%d stops=%d", err, *spawned, startedAt, feed.stops)
 	}
 }
+
+// A clock that crashed can leave a child behind. The board says so, and offers
+// a clock again: Core's lock refuses a second one.
+func TestABoardOffersAClockAgainAfterAnUnconfirmedCleanup(t *testing.T) {
+	crashed := &fakeFeed{ended: true, endErr: newError("SQUAD_CRON_CLOCK_FAILED", "It ended."), stopErr: ClockCleanupUnconfirmed("a child stays")}
+	next := &fakeFeed{reports: []*Object{tickReport(1)}}
+	loop, spawned := loopFor([]*fakeFeed{crashed, next}, true, false, 6)
+	now := int64(1_791_600_000_000)
+	loop.Now = func() int64 { now += 60_000; return now }
+	document, err := ServeClock(&Core{}, &Config{path: t.TempDir() + "/ops.toml"}, loop)
+	if err != nil || *spawned != 2 || next.stops != 1 {
+		t.Fatalf("%v %v spawned=%d", document, err, *spawned)
+	}
+	foreground, spawned := loopFor([]*fakeFeed{{ended: true, stopErr: ClockCleanupUnconfirmed("a child stays")}}, true, true, 6)
+	if _, err := ServeClock(&Core{}, &Config{}, foreground); err == nil || err.Code != "SQUAD_CRON_CLOCK_CLEANUP_UNCONFIRMED" || *spawned != 1 {
+		t.Fatalf("a foreground clock = %v, spawned %d", err, *spawned)
+	}
+}

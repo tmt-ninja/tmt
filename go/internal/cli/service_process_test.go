@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -235,7 +236,8 @@ func (w *serviceWorld) addJob() {
 		w.Fatal(err)
 	}
 	if added, err := store.ApplyJobWrite(w.ctx, core.OrchJobWrite{Actor: &core.JobActor{RecordedUser: true}, Expected: fence, Definition: &core.OrchJobDefinition{
-		OwnerID: &owner.ID, Message: "hourly", Schedule: core.OrchJobSchedule{Kind: core.OrchJobEvery, Zone: "UTC", Seconds: 3600},
+		OwnerID: &owner.ID, Message: "hourly", Schedule: core.OrchJobSchedule{Kind: core.OrchJobEvery, Zone: "UTC", Seconds: 3600,
+			AnchorMs: time.Now().Add(-30 * time.Minute).UnixMilli()}, // no test is near a run by itself
 	}}); err != nil || added.Job == nil {
 		w.Fatalf("job fixture %+v, %v", added, err)
 	}
@@ -302,6 +304,137 @@ func TestBackgroundClockStartsOnceAndStaysStopped(t *testing.T) {
 	endClockForUninstall(w.root)
 	if status := w.service("status"); status.State != "stopped" || status.StoppedAtMs != nil {
 		t.Fatalf("after an uninstall = %+v", status)
+	}
+}
+
+// change edits the clock's record and forgets the last attempt.
+func (w *serviceWorld) change(edit func(*tick.ServiceRecord)) {
+	w.Helper()
+	if _, err := tick.ChangeService(w.root, func(r *tick.ServiceRecord) bool { r.AttemptAtMs = nil; edit(r); return true }); err != nil {
+		w.Fatal(err)
+	}
+}
+
+// messages counts what the jobs of this world sent.
+func (w *serviceWorld) messages() int {
+	w.Helper()
+	var jobs struct {
+		Jobs []struct {
+			RecentRuns []json.RawMessage `json:"recentRuns"`
+		} `json:"jobs"`
+	}
+	result := w.run("", nil, "orch", "job", "ls", "--json")
+	if err := json.Unmarshal(result.Stdout, &jobs); err != nil || len(jobs.Jobs) != 1 {
+		w.Fatalf("jobs = %s, %v", result.Stdout, err)
+	}
+	return len(jobs.Jobs[0].RecentRuns)
+}
+
+func TestACrashedOrHungClockComesBackAndRunsAMissedJobOnce(t *testing.T) {
+	w := newServiceWorld(t)
+	w.addJob()
+	ensure := func() {
+		t.Helper()
+		if result := w.run(ensureRequest, nil, "api"); result.ExitCode != 0 {
+			t.Fatalf("ensure: %+v", result)
+		}
+	}
+	signal := func(name string, pid uint32) {
+		t.Helper()
+		inspectHost(t, "/bin/kill", "-"+name, strconv.Itoa(int(pid)))
+	}
+	ensure()
+	first := w.waitFor("running")
+	if first.EndedAtMs != nil || first.Holder.LeaseExpired {
+		t.Fatalf("a running clock = %+v", first)
+	}
+
+	// The job was made long ago, and the clock is gone since two hours.
+	signal("KILL", first.Holder.PID)
+	gone := w.waitFor("stopped")
+	if gone.EndedAtMs == nil || *gone.EndedAtMs < first.Holder.StartedAtMs {
+		t.Fatalf("after a crash = %+v", gone)
+	}
+	long := *gone.EndedAtMs - 2*3_600_000
+	w.shiftClock(2 * 3_600_000)
+	w.oldJobs()
+	w.change(func(*tick.ServiceRecord) {})
+	if status := w.service("status"); status.EndedAtMs == nil || *status.EndedAtMs > long+60_000 {
+		t.Fatalf("the fixture did not move the end: %+v", status)
+	}
+	ensure()
+	second := w.waitFor("running")
+	for deadline := time.Now().Add(20 * time.Second); w.messages() == 0; time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the missed job did not run")
+		}
+	}
+
+	// A stopped process keeps its lock, as a hung one does.
+	signal("STOP", second.Holder.PID)
+	w.shiftClock(60_000)
+	if status := w.service("status"); status.State != "unconfirmed" || !status.Holder.LeaseExpired {
+		t.Fatalf("a hang = %+v", status)
+	}
+	w.change(func(*tick.ServiceRecord) {})
+	ensure() // the first look
+	if pids := w.processes(); len(pids) != 1 || uint32(pids[0]) != second.Holder.PID {
+		t.Fatalf("replaced at the first look: %v", pids)
+	}
+	w.change(func(r *tick.ServiceRecord) {
+		if r.Hang == nil {
+			t.Fatal("the first look was not recorded")
+		}
+		r.Hang.SeenAtMs -= 60_000
+	})
+	ensure()
+	third := w.waitFor("running")
+	if pids := w.processes(); len(pids) != 1 || uint32(pids[0]) != third.Holder.PID || third.Holder.PID == second.Holder.PID {
+		t.Fatalf("after a hang: clocks %v, %+v", pids, third.Holder)
+	}
+	if got := w.messages(); got != 1 {
+		t.Fatalf("the missed job ran %d times", got)
+	}
+
+	// A person's start does not wait.
+	signal("STOP", third.Holder.PID)
+	w.shiftClock(60_000)
+	if status := w.service("start"); status.State != "running" || status.Holder.PID == third.Holder.PID || len(w.processes()) != 1 {
+		t.Fatalf("start against a hang = %+v, clocks %v", status, w.processes())
+	}
+}
+
+// oldJobs makes the jobs older than the last change on record.
+func (w *serviceWorld) oldJobs() {
+	w.Helper()
+	db, err := sql.Open("sqlite", "file:"+w.root.Database+"?mode=rw&_pragma=busy_timeout(5000)")
+	if err != nil {
+		w.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(w.ctx, "UPDATE orchestration_jobs SET changed_ms=NULL"); err != nil {
+		w.Fatal(err)
+	}
+}
+
+// shiftClock makes the clock that is gone or stands still look older.
+func (w *serviceWorld) shiftClock(by uint64) {
+	w.Helper()
+	path := filepath.Join(w.root.Dir, "tick", "clock.json")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		w.Fatal(err)
+	}
+	var holder tick.Holder
+	if err := json.Unmarshal(body, &holder); err != nil {
+		w.Fatal(err)
+	}
+	holder.StartedAtMs, holder.HeartbeatAtMs, holder.ExpiresAtMs = holder.StartedAtMs-by, holder.HeartbeatAtMs-by, holder.ExpiresAtMs-by
+	if body, err = json.Marshal(holder); err != nil {
+		w.Fatal(err)
+	}
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		w.Fatal(err)
 	}
 }
 

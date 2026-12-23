@@ -556,7 +556,9 @@ The envelope names an
 originator identity or `originator:"anonymous"`; the scheduler uses anonymous.
 A scheduled slot must be produced by the stored calendar within the preceding
 five-minute observation window, or equal the job's recorded held slot. Other
-slots return `ORCH_INPUT_INVALID`. Held catch-ups submit that recorded slot,
+slots return `ORCH_INPUT_INVALID`. An older slot is accepted only as a missed run: it is the
+job's newest calendar time, and later than the job's creation or last change
+([Return](#background-clock)). Held catch-ups submit that recorded slot,
 so another scheduler recovers the same receipt after the hold is cleared.
 An explicit manual call supplies a frozen `manualOperationId` and `consent:true`.
 Manual sending does not resume a paused job or consume its held slot. Both modes
@@ -683,7 +685,8 @@ if its timeouts fit in the rest of the minute; the others are counted as `deferr
 The host never runs more than two checks at once. A slot runs once: a
 run that TMT did not finish is recorded as `interrupted` and is not repeated. When
 TMT cannot confirm that a process stopped (`cleanup_unconfirmed`), it pauses the job
-and tells the owner, so that no second process starts. Slots
+and tells the owner, so that no second process starts. After
+a gap without a clock, a check runs once, for its newest passed slot. Other slots
 that never ran become one `missed` record; those that a hold on the owner kept back get it when the hold ends. `tmt orch job send` runs a check now
 without using a slot.
 
@@ -712,15 +715,17 @@ holder, stopped, stale metadata and unconfirmed ownership. Bounded component
 children are cancelled and joined before the clock releases its lock.
 
 A foreground clock starts its slot baseline at now. A finite tick starts with a
-60-second window; subsequent observations are capped at five minutes. Neither
-reconstructs an absent-clock backlog. One admission gate covers jobs, checks, Digest
+60-second window; subsequent observations are capped at five minutes. A clock that
+follows a gap runs each missed job once, never once per missed time
+([Return](#background-clock)). One admission gate covers jobs, checks, Digest
 and capture in each increasing wall minute; same-minute retry and a backwards clock
 do not admit another component pass. Automatic failures remain inspectable by
 operation ID; they never authorize a second uncertain send. Ops forwards its
 cron clock to this owner and retains its idle-alert worker beside it. A continuous
 UI in manual mode reoffers clock ownership on the next minute after a competing owner or a joined
 child exit; consecutive failures back off to at most one attempt per five minutes.
-Unconfirmed child cleanup remains fatal and cannot start a replacement.
+Unconfirmed child cleanup ends a foreground clock. A continuous UI reports it and offers
+a clock again: the kernel lock refuses a second one.
 
 ### Background clock
 
@@ -734,9 +739,10 @@ tmt service stop [--json]
 tmt config set service.mode auto|manual --global
 ```
 
-**Start.** A session hook, a job write and `service.ensure` (a board that opens) each
-try a start as their last step. It happens only when the mode is `auto`, no stop is in
-force, work is scheduled, the lock is free, the last attempt is over a minute old, the
+**Start.** A session hook, a job write and `service.ensure` (an open board, and the
+processes under **Return**) each try a start as their last step. It happens only when the
+mode is `auto` or a person started this clock, no stop is in
+force, work is scheduled, the lock is free or its clock hangs, the last attempt is over a minute old, the
 binary is a managed installation and the caller is outside a provider sandbox. The
 caller neither waits nor fails. Scheduled work is a job that is not paused, Digest
 delivery, a timer rule, an extension duty, or automatic workspace snapshots
@@ -753,6 +759,29 @@ end after its current call, at most 20 seconds. The stop stays in force across
 upgrades, until `tmt service start`. It leaves a foreground clock alone. Any program
 of the same user can run `tmt service start` or `tmt tick run`, so a stop is a
 convention that agents follow, not a protection against them.
+
+**Return.** A clock that ended without a stop comes back by itself, also while every
+agent is idle and no board is open. No service unit and no extra process does this. The
+`tmt` processes that already stay open look after it: the
+launcher of each running member and the supervisor of each built-in terminal every 30
+seconds, an open board and Remote once a minute. When the clock is gone they call `service.ensure` of the installed `tmt`, and
+the lease lets one of them win. **When none of these processes runs, nothing can bring
+the clock back**: it returns with the next session hook, job write, board or
+`tmt service start`.
+
+- A clock that a person stopped stays stopped. In `manual` mode the clock comes back only
+  if a person started it with `tmt service start` and did not stop it since.
+- A clock hangs when it holds the lock and its lease ran out. An automatic start replaces
+  it only when a second look, at least 30 seconds later, finds the same heartbeat, because
+  a computer that wakes from sleep finds every lease expired. `tmt service start` replaces
+  it at once. The new clock ends the old one only as the exact recorded process, with its
+  start time, and never one that beats again. Without that proof it starts nothing, and
+  `lastError` has the code `SERVICE_CLOCK_HUNG` and the next step.
+- After the gap each job and check runs **once**, for its newest missed time, not once per
+  missed time. Times before a job was created or last changed, times during a stop by a
+  person, and times of a paused job are not missed. This holds for every kind of clock.
+  A job whose last change was not recorded, because an earlier build wrote it, counts as
+  unchanged.
 
 **End.** The clock also ends after ten minutes without scheduled work, when its record
 names another clock, when its program is gone, or when `tmt upgrade` or `tmt uninstall` asks it to. The latter
@@ -782,8 +811,9 @@ deletes this state together with the data.
 | `mode`          | `auto` or `manual`                                                         |
 | `state`         | One of the states below                                                    |
 | `scheduled`     | Whether work needs a clock                                                 |
-| `holder`        | Null, or `kind`, `pid`, `build`, `startedAtMs` and `heartbeatAtMs`         |
+| `holder`        | Null, or `kind`, `pid`, `build`, `startedAtMs`, `heartbeatAtMs` and `leaseExpired`: true when the clock hangs and can be replaced |
 | `stoppedAtMs`   | When a person stopped it, else null                                        |
+| `endedAtMs`     | Since when no clock works, after any end; the last heartbeat after a crash. Null while the lock is held, and before the first clock |
 | `lastError`     | Null, or `code`, `message` and `atMs` of the last failed start or run      |
 | `pathRecorded`  | Whether a person's PATH is recorded for this data folder                   |
 | `pathError`     | Only when a record exists and is not used: why                             |
@@ -794,7 +824,7 @@ The first match wins:
 | `state`           | When                                                                     |
 | ----------------- | ------------------------------------------------------------------------ |
 | `running`         | A clock holds the lock, passed its self-test and has a fresh heartbeat   |
-| `unconfirmed`     | The lock is held without a fresh, readable heartbeat; nothing is started |
+| `unconfirmed`     | The lock is held without a fresh, readable heartbeat; with `holder.leaseExpired` the clock hangs |
 | `stopped_by_user` | A stop is in force                                                       |
 | `starting`        | A start began under 15 seconds ago and has not reported                  |
 | `failed`          | The last start or run ended with an error, and work is scheduled         |

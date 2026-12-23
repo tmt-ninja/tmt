@@ -88,11 +88,11 @@ func TestServiceLifetime(t *testing.T) {
 	}
 	serviceState(t, root, needed, now+5, "stopped_by_user")
 	automaticStart(t, root, needed, now+10*serviceStartEvery, false)
-	if begun, err := BeginRequestedStart(root, now+6); err != nil || !begun {
+	if begun, err := BeginRequestedStart(root, ServiceAuto, now+6); err != nil || !begun {
 		t.Fatalf("requested start = %t, %v", begun, err)
 	}
 	serviceState(t, root, needed, now+7, "starting")
-	if begun, err := BeginRequestedStart(root, now+7); err != nil || begun {
+	if begun, err := BeginRequestedStart(root, ServiceAuto, now+7); err != nil || begun {
 		t.Fatalf("second start while one is starting = %t, %v", begun, err)
 	}
 }
@@ -192,7 +192,25 @@ func TestDamagedRecordIsShownAndObeysThePerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	serviceState(t, root, needed, 1_000_002, "stopped_by_user")
-	if begun, err := BeginRequestedStart(damage(t), 1_000_000); err != nil || !begun {
+	if begun, err := BeginRequestedStart(damage(t), ServiceAuto, 1_000_000); err != nil || !begun {
 		t.Fatalf("requested start = %t, %v", begun, err)
 	}
+}
+
+// A caller reads the time before it waits for the record. The later of two
+// callers can therefore bring the earlier time, which is no second start.
+func TestACallerWithAnEarlierTimeStartsNoSecondClock(t *testing.T) {
+	const now = 10_000_000
+	for _, earlier := range []uint64{1, 5000, serviceStartWait - 1} {
+		root := home.Root{Dir: t.TempDir()}
+		automaticStart(t, root, needed, now, true)
+		automaticStart(t, root, needed, now-earlier, false)
+		if begun, err := BeginRequestedStart(root, ServiceAuto, now-earlier); err != nil || begun {
+			t.Fatalf("requested start %d ms earlier = %t, %v", earlier, begun, err)
+		}
+	}
+	// A wall clock that went back further blocks nothing.
+	root := home.Root{Dir: t.TempDir()}
+	automaticStart(t, root, needed, now, true)
+	automaticStart(t, root, needed, now-serviceStartEvery, true)
 }
