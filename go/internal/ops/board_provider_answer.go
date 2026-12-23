@@ -68,6 +68,13 @@ func newFormDraft(form providerForm) *formDraft {
 	return &formDraft{form: form, questions: make([]formAnswer, len(form.questions))}
 }
 
+// answered: the draft holds a choice or words; nil holds nothing.
+func (d *formDraft) answered() bool {
+	return d != nil && slices.ContainsFunc(d.questions, func(answer formAnswer) bool {
+		return len(answer.choices) > 0 || !answer.other.IsEmpty()
+	})
+}
+
 func (d *formDraft) fields() []formField {
 	var fields []formField
 	for index, question := range d.form.questions {
