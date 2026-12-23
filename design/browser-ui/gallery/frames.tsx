@@ -768,7 +768,7 @@ export function ShellSection() {
       />
       <FramePair
         title="BrowserShell · the pill and the bar"
-        note="mountShell renders the tmt pill and the menu it opens; BrowserShell hosts React, and the route's BrowserTopBar adopts the common bar."
+        note="mountShell renders the tmt pill and the menu it opens; BrowserShell hosts React, and the route's BrowserTopBar adopts the common bar. BrowserTopBarLead keeps the window's own part, such as its tabs, across routes."
         frame="shell"
         height={420}
         width={1080}

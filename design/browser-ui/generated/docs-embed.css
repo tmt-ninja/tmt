@@ -3027,7 +3027,6 @@ svg.tmt-ui-tree-chevron {
   flex: none;
   align-items: center;
   gap: var(--tmt-ui-space-xs);
-  width: var(--tmt-ui-document-tab-width);
   height: 26px;
   padding: 0 calc(var(--tmt-ui-space-xs) - var(--tmt-ui-rule-width)) 0
     calc(var(--tmt-ui-space-s) - var(--tmt-ui-rule-width));
