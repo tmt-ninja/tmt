@@ -21,6 +21,9 @@ type ProcessStart struct {
 	// wall clock on every read and move when it steps. Zero means that the source
 	// has no ticks: macOS, whose stored start does not move, and ps.
 	Ticks uint64
+	// Terminal is the device of the process's controlling terminal, or zero
+	// when it has none or the source did not report it.
+	Terminal uint64
 }
 
 // SameStart reports whether two reads of one PID saw the same start. Ticks

@@ -180,6 +180,9 @@ func (a ExternalApprovals) ContextExternalCallerWins(ctx context.Context, runner
 	}
 
 	observer := runtime.Observer{Process: runner}
+	if observer.CallerOnPaneTerminal(ctx, pid, runtime.Incarnation{PID: int(tmuxPane.PID), Start: tmuxPane.StartIdentity}) {
+		return false, nil
+	}
 	chain, err := observer.PinnedCallerAncestry(ctx, pid)
 	if err != nil {
 		return false, contextCallerCleanupError(err)

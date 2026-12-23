@@ -26,6 +26,9 @@ func (app application) selectExternalFocus(ctx context.Context, approvals host.E
 	lookup := app.caller.lookup
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
+	if approvals.NamesExternalCaller(lookup) && app.caller.onTmuxTerminal(ctx, process.Runner{}) {
+		return host.ExternalFocusSelection{Targets: approvals.Targets()}, nil
+	}
 	selection, err := approvals.SelectFocus(ctx, process.Runner{}, os.Getpid(), lookup, nil)
 	if err != nil {
 		return selection, hostSelectionFailure(err)

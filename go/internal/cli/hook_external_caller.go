@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"math"
 	"os"
 	"time"
 
@@ -13,6 +14,45 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
+
+// hookHostName names the approved external host that owns a hook's caller, ""
+// for tmux or no host; false is doubt. A tmux pane that provably owns the
+// caller asks no driver: a tmux server that was started in an external host's
+// pane hands that host's variables to every pane it opens.
+func (app application) hookHostName(ctx context.Context, approvals host.ExternalApprovals, runner ports.Process) (string, bool) {
+	if !approvals.NamesExternalCaller(app.caller.lookup) || app.caller.onTmuxTerminal(ctx, runner) {
+		return "", true
+	}
+	return approvals.HookCallerName(ctx, runner, os.Getpid(), app.caller.lookup)
+}
+
+// onTmuxTerminal reports whether the tmux pane that TMUX and TMUX_PANE name
+// owns this process, with no other terminal between them
+// (runtime.CallerOnPaneTerminal). False decides nothing.
+func (c callerSelector) onTmuxTerminal(ctx context.Context, runner ports.Process) bool {
+	if c.lookup == nil || c.discover == nil {
+		return false
+	}
+	if c.tmuxOwned != nil && *c.tmuxOwned {
+		return true
+	}
+	server, _ := c.lookup("TMUX")
+	pane, _ := c.lookup("TMUX_PANE")
+	claim, ok := parseCallerClaim(server, pane)
+	if !ok {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	tmux, err := c.discover(ctx, claim.pane.Server, claim.serverPID, claim.pane.PaneID, os.Getpid())
+	owned := err == nil && tmux.Pane == claim.pane && tmux.Process.PID <= math.MaxInt32 &&
+		runtime.Observer{Process: runner}.CallerOnPaneTerminal(ctx, os.Getpid(),
+			runtime.Incarnation{PID: int(tmux.Process.PID), Start: tmux.Process.StartIdentity})
+	if c.tmuxOwned != nil {
+		*c.tmuxOwned = owned
+	}
+	return owned
+}
 
 // observeExternalHookCaller is native host.rs for_verified_caller for a
 // provider callback whose locators name the approved external host name

@@ -275,7 +275,12 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   `TMUX` and `TMUX_PANE`, a stale socket, another server or pane, both hosts naming one pane
   process), no located pane, or a change from the caller up to the owner pane before the
   answer refuses and never falls back to the other host. The hook then requires the pane
-  pid it reads to be the pinned owner's (`Host::pinned_caller_pane`). When two external
+  pid it reads to be the pinned owner's (`Host::pinned_caller_pane`). Before any of this,
+  hooks (`hookHostName`), focus and `context` ask no driver when the tmux pane owns the
+  caller by its terminal (`runtime.CallerOnPaneTerminal`): the pane is on the pinned
+  ancestry and no process below it has another controlling terminal (a detached hook has
+  none). The rule and its limit are in the
+  [driver contract](../../../../contracts/driver-protocol-v1.md#caller). When two external
   hosts' variables are set (Herdr in a Rex pane), `ExternalApprovals.HookCallerName` elects
   the host whose pane is nearest on the caller's pinned ancestry before that proof; a failing
   driver or one shared process refuses. Limits: a pid reused with the same start within the start

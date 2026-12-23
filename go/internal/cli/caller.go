@@ -39,6 +39,8 @@ type callerSelector struct {
 	snapshot func(context.Context, ports.PaneRef) (core.EndpointProbe, error)
 	// hookClaim remembers checkHookClaim's settled answer for this process.
 	hookClaim *hookClaimAnswer
+	// tmuxOwned remembers onTmuxTerminal's proof for this process.
+	tmuxOwned *bool
 	// external observes an implicit caller in an approved external host's
 	// pane (observeImplicitCaller); handled is false when tmux owns it.
 	external callerObservation
@@ -61,6 +63,7 @@ func newTmuxClient() (tmux.Client, error) {
 func systemCaller(client func() (tmux.Client, error)) callerSelector {
 	return callerSelector{
 		hookClaim: new(hookClaimAnswer),
+		tmuxOwned: new(bool),
 		lookup:    invoke.LookupEnv,
 		ancestry:  process.Runner{},
 		discover: func(ctx context.Context, socket string, serverPID uint64, pane string, processID int) (tmux.PaneSnapshot, error) {

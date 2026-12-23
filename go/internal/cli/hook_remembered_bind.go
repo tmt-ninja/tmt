@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"os"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
@@ -136,7 +135,7 @@ func (app application) startingHookOffTmux(ctx context.Context, root home.Root) 
 	}
 	_, pane := app.caller.lookup("TMT_PTY_PANE")
 	_, socket := app.caller.lookup("TMT_PTY_SOCKET")
-	name, unambiguous := host.ReadExternalApprovals(root).HookCallerName(ctx, app.caller.ancestry, os.Getpid(), app.caller.lookup)
+	name, unambiguous := app.hookHostName(ctx, host.ReadExternalApprovals(root), app.caller.ancestry)
 	return pane || socket || !unambiguous || name != ""
 }
 

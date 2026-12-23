@@ -50,13 +50,15 @@ func ReadProcessStartsFrom(ctx context.Context, root string, pids []int) ([]Proc
 		}
 		defer dir.Close()
 
-		parent, state, ticks, ok := parseProcPIDStat(pid, readProcEntry(dir, "stat", 8192))
+		stat := readProcEntry(dir, "stat", 8192)
+		parent, state, ticks, ok := parseProcPIDStat(pid, stat)
 		if !ok || ticks/hz > math.MaxUint64-boot {
 			return ProcessStart{}, false
 		}
 		// Native process_info.rs: micros from the tick remainder.
 		return ProcessStart{Parent: parent, Seconds: boot + ticks/hz, State: state,
-			Micros: uint32(ticks % hz * 1_000_000 / hz), Precise: true, Ticks: ticks}, true
+			Micros: uint32(ticks % hz * 1_000_000 / hz), Precise: true, Ticks: ticks,
+			Terminal: procTerminal(pid, stat)}, true
 	})
 }
 
@@ -127,6 +129,19 @@ func parseProcPIDStat(pid int, data []byte) (int, byte, uint64, bool) {
 	parent, parentErr := strconv.ParseUint(string(fields[1]), 10, 31)
 	ticks, err := strconv.ParseUint(string(fields[19]), 10, 64)
 	return int(parent), fields[0][0], ticks, err == nil && parentErr == nil
+}
+
+// procTerminal reads tty_nr, stat field 7: zero without a controlling terminal.
+func procTerminal(pid int, data []byte) uint64 {
+	fields := procPIDStatFields(pid, data)
+	if len(fields) < 5 {
+		return 0
+	}
+	tty, err := strconv.ParseInt(string(fields[4]), 10, 32)
+	if err != nil {
+		return 0
+	}
+	return uint64(uint32(tty))
 }
 
 func procPIDStatFields(pid int, data []byte) [][]byte {

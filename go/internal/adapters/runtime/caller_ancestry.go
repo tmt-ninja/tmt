@@ -137,7 +137,31 @@ func (table CallerProcessTable) chain(processID int, beforeInit bool) ([]int, er
 // before any host probe can decide which pane owns the caller. It ends before
 // PID 1, the unread anchor, or PID 0.
 func (o Observer) PinnedCallerAncestry(ctx context.Context, pid int) ([]Incarnation, error) {
-	chain := make([]Incarnation, 0, 16)
+	chain, _, err := o.pinnedCallerLinks(ctx, pid)
+	return chain, err
+}
+
+// CallerOnPaneTerminal reports whether pid runs in the pane whose main process
+// is pane, with no other terminal in between: the pane is on pid's pinned
+// ancestry, and no process up to it has another controlling terminal. A
+// terminal host inside the pane gives its own panes a terminal of their own, so
+// true excludes a nearer host without asking one. A hook may run detached, with
+// no terminal, below its agent. False decides nothing.
+func (o Observer) CallerOnPaneTerminal(ctx context.Context, pid int, pane Incarnation) bool {
+	chain, terminals, err := o.pinnedCallerLinks(ctx, pid)
+	depth := slices.IndexFunc(chain, pane.Same)
+	if err != nil || depth < 0 || terminals[depth] == 0 {
+		return false
+	}
+	below := terminals[:depth]
+	for len(below) > 0 && below[0] == 0 {
+		below = below[1:]
+	}
+	return !slices.ContainsFunc(below, func(terminal uint64) bool { return terminal != terminals[depth] })
+}
+
+func (o Observer) pinnedCallerLinks(ctx context.Context, pid int) ([]Incarnation, []uint64, error) {
+	chain, terminals := make([]Incarnation, 0, 16), make([]uint64, 0, 16)
 	var child sys.ProcessStart
 	for len(chain) < 64 {
 		if !validPID(pid) || slices.ContainsFunc(chain, func(link Incarnation) bool { return link.PID == pid }) {
@@ -145,7 +169,7 @@ func (o Observer) PinnedCallerAncestry(ctx context.Context, pid int) ([]Incarnat
 		}
 		observed, link, err := o.observeCallerLink(ctx, pid)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		parent := link.Parent
 		if ctx.Err() != nil || (observed.State != Alive && observed.State != Suspended) || !observed.Incarnation.Valid() {
@@ -161,17 +185,17 @@ func (o Observer) PinnedCallerAncestry(ctx context.Context, pid int) ([]Incarnat
 		if len(chain) > 0 && link.StartedAfter(child) {
 			break
 		}
-		chain = append(chain, observed.Incarnation)
+		chain, terminals = append(chain, observed.Incarnation), append(terminals, link.Terminal)
 		// Native ancestry.rs read_pinned_chain (#7368): PID 1 is a fixed anchor. It cannot
 		// exit or be reused while its system lives and started before every process, so a
 		// link whose parent is 1 ends the chain with no read of it, and PID 1 is never an
 		// entry, provider, host or named match.
 		if parent == 0 || parent == 1 {
-			return chain, nil
+			return chain, terminals, nil
 		}
 		pid, child = parent, link
 	}
-	return nil, errCallerAncestry
+	return nil, nil, errCallerAncestry
 }
 
 // observeCallerLink reads one link of the pinned chain with its start

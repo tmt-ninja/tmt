@@ -218,6 +218,17 @@ own. A driver that declares `stateDir: true` gets one directory for it:
 Core counts the pane only when `shellPid` is an ancestor of the caller, which it
 checks itself.
 
+Core does not ask when the caller's tmux pane already decides. The pane that `TMUX`
+and `TMUX_PANE` name must be on the caller's ancestry, and no process between them may
+have another controlling terminal. A host that runs inside that pane gives its own
+panes a terminal of their own, so nothing nearer can own the caller. This keeps a tmux
+server that was started in a host's pane, and hands that host's variables to every
+pane, independent of the host: a slow, failing or missing driver changes nothing there.
+
+When that proof is missing, only the driver can decide. This is so for a host that runs
+inside a tmux pane, whose panes inherit `TMUX`. A hook then refuses while the driver
+fails, and does not take the tmux pane.
+
 ### `server`
 
 - **Request:** `{"socket": "/path" | null}`. `null` asks for the driver's
@@ -996,7 +1007,8 @@ Rex driver by name; approve its `tmt` by path.
   Rex brings block IDs back after a restart with new processes, so no binding survives
   one: resume the agents.
 - **`close`:** only a pane whose process is the template's `tmt-pane` wrapper, checked
-  when the marker is published and kept beside it.
+  when the marker is published and kept beside it. Core refuses any other pane before
+  the call, from `openedByTmt`; the driver itself checks the shell pid.
 - **Limits:** the caller's server is `REX_SERVER`, or the user's default server when a
   pane has only `REX_BLOCK`; a server at another socket that does not set `REX_SERVER`
   is not found. Remote Rex hosts are not used. Tested with Rex 1.0.1.

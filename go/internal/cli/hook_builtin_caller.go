@@ -31,7 +31,7 @@ func (app application) observeVerifiedHookCaller(ctx context.Context, root home.
 	id, _ := app.caller.lookup("TMT_PTY_PANE")
 	socket, _ := app.caller.lookup("TMT_PTY_SOCKET")
 	approvals := host.ReadExternalApprovals(root)
-	name, unambiguous := approvals.HookCallerName(ctx, app.caller.ancestry, os.Getpid(), app.caller.lookup)
+	name, unambiguous := app.hookHostName(ctx, approvals, app.caller.ancestry)
 	switch {
 	case !unambiguous || name != "" && (id != "" || socket != ""):
 		return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true

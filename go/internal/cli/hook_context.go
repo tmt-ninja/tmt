@@ -312,7 +312,7 @@ func (app application) independentCallerHasHost(ctx context.Context, root home.R
 	tmuxEnv, _ := app.caller.lookup("TMUX")
 	paneEnv, _ := app.caller.lookup("TMUX_PANE")
 	return independentHostAdmitted(tmuxEnv, paneEnv, func() (string, bool) {
-		return host.ReadExternalApprovals(root).HookCallerName(ctx, app.caller.ancestry, os.Getpid(), app.caller.lookup)
+		return app.hookHostName(ctx, host.ReadExternalApprovals(root), app.caller.ancestry)
 	})
 }
 
@@ -343,7 +343,7 @@ func (app application) withIndependentHostHook(ctx context.Context, root home.Ro
 	if !app.independentCallerHasHost(ctx, root) || ptyPane != "" || ptySocket != "" {
 		return hookReport{}, false
 	}
-	if name, unique := host.ReadExternalApprovals(root).HookCallerName(ctx, app.caller.ancestry, os.Getpid(), app.caller.lookup); !unique || name != "" {
+	if name, unique := app.hookHostName(ctx, host.ReadExternalApprovals(root), app.caller.ancestry); !unique || name != "" {
 		claim, probe, failure, _ := app.observeVerifiedHookCaller(ctx, root)
 		if failure != nil {
 			if refused != nil {
