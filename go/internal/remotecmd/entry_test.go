@@ -3,6 +3,7 @@ package remotecmd
 import (
 	"context"
 	"encoding/json/v2"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -117,6 +118,27 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 		if got := get(backend, public, path); got != 404 {
 			t.Errorf("network entry %s = %d", path, got)
 		}
+	}
+
+	// A paired browser reads the current window here to sign in again. The
+	// answer has no mount, although Colab is mounted on this machine.
+	r, err := http.NewRequestWithContext(ctx, "POST", "http://"+backend+"/sdk/mount", strings.NewReader(`{"path":"/colab/"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Host = public
+	r.Header = http.Header{"Origin": {entryOrigin}, "Content-Type": {"application/json"}}
+	res, err := http.DefaultTransport.RoundTrip(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil || res.StatusCode != 200 {
+		t.Fatalf("window lookup = %d, %v", res.StatusCode, err)
+	}
+	if found := checkDocument(t, string(raw)); found.text("address") != entryOrigin+prefix || string(found["extension"]) != "null" || string(found["mount"]) != "null" {
+		t.Fatalf("window lookup = %s", raw)
 	}
 
 	invite := checkDocument(t, w.run(true, "members", "invite", "Pat", "--role", "owner", "--json"))

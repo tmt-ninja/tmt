@@ -14,7 +14,7 @@ type admittedDevice struct {
 
 func (s *Store) admitDevice(ctx context.Context, tx *sql.Tx, key *Keyring, c DeviceContext, page string, epoch uint64) (*colabmodel.Authority, admittedDevice, error) {
 	var empty admittedDevice
-	if _, err := c.Key(); err != nil {
+	if _, err := c.PageKey(); err != nil {
 		return nil, empty, err
 	}
 	b, err := loadBinding(ctx, tx, c)
@@ -245,6 +245,10 @@ func bootstrapPage(ctx context.Context, tx *sql.Tx, key *Keyring, a *colabmodel.
 // ManagementSigner returns the registered signing key of an admitted owner
 // device, the only key a browser management request may be signed with.
 func (s *Store) ManagementSigner(ctx context.Context, key *Keyring, c DeviceContext) ([32]byte, error) {
+	// Only a browser of this machine manages the space.
+	if _, err := c.Key(); err != nil {
+		return [32]byte{}, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return [32]byte{}, err

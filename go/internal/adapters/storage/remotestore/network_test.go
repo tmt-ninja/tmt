@@ -60,7 +60,9 @@ func TestNetworkAuthority(t *testing.T) {
 	if _, err := f.ClaimInvite(ctx, wrong, secret, [32]byte{}); err == nil {
 		t.Fatal("approval accepted another device")
 	}
-	claim(candidate, secret)
+	if p, err := f.Principal(ctx, claim(candidate, secret).Grant); err != nil || !p.Confirmed {
+		t.Fatalf("confirmed device = %+v, %v", p, err)
+	}
 	person, e, code := issue(nil, InviteRequest{Name: "Pat", Role: "owner"})
 	results := make(chan Claim, 2)
 	for range 2 {
@@ -79,6 +81,9 @@ func TestNetworkAuthority(t *testing.T) {
 	}
 	if _, err := f.Invite(ctx, testOrigin, &g, InviteRequest{Name: "Other"}); err == nil {
 		t.Fatal("a network owner invited a person")
+	}
+	if p, err := f.Principal(ctx, g); err != nil || p.Role != "owner" || p.Confirmed {
+		t.Fatalf("a device that nobody confirmed = %+v, %v", p, err)
 	}
 	// The owner's own browser stays the one on this machine.
 	f.check("SELECT count(*) FROM settings_designation", 0)
@@ -102,7 +107,7 @@ func TestNetworkAuthority(t *testing.T) {
 	}
 	agent, a, c := issue(&g, InviteRequest{Name: "Robot", Owner: person.Member})
 	ag := claim(a, c).Grant
-	if id, role, kind, err := f.Principal(ctx, ag); err != nil || id != agent.Member || role != "user" || kind != "agent" || ag.Kind != "cli" {
+	if p, err := f.Principal(ctx, ag); err != nil || p != (Principal{ID: agent.Member, Role: "user", Kind: "agent"}) || ag.Kind != "cli" {
 		t.Fatal("incorrect agent principal", err)
 	}
 	_, rot, rc := issue(&ag, InviteRequest{Self: true, Rotate: true})

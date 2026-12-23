@@ -770,6 +770,38 @@ nor tunnel effects. Rename is validated and acknowledged without local
 presentation state. Other reserved paths reject; remote refuses the `/.tmt`
 subtree beneath browser mounts. There is no browser revocation route.
 
+### The owner's browser on another machine (#8762)
+
+The serve accepts this device class, but nothing can reach it yet: the network entry of Remote has no route to Colab.
+
+A device context is a **remote owner** if Remote reports a network origin, a member with role `owner` and kind
+`person`, a `browser`, and `confirmed: true`. Remote sets `confirmed` only for a device whose key the owner approved with
+`tmt remote members confirm` on this machine. A device that the owner's browser invites by itself starts without it. Such a device
+registers as above and gets a certificate. Its registration holds for that member and that origin only, and never for a
+local device. Every other owner device rule, such as `Key()` and the management signer, still refuses all network origins.
+
+A remote owner reads, edits and comments on every page. Both lists are closed, and everything else answers 403:
+
+- **Requests:** `sync`, `api/session`, `api/pages` with its wait and summary details, `api/devices/register`,
+  `api/work-numbers` and `api/serve-release`.
+- **Frames:** opening, awareness, `object`, `append`, `save`, `savestatus`, `blocks`, the page store's `page-*` frames, the
+  metadata actions `page.title`, `page.icon`, `page.state`, `page.resource`, `html.checkbox`, `question.handle` and
+  `question.reopen`, and the work actions `summary.set` and `summary.clear`.
+
+Three frames can carry more than their type says, so the serve checks what is in them:
+
+- **`append`** takes this browser's `own` updates and `own` checkpoints: comments, answers and its other statements. An
+  `append` of `content`, also as a checkpoint, answers `DENIED`; the serve signs every edit of the page itself.
+- **`page-change`** takes text, formats and block batches. Any other edit in it answers `DENIED`.
+- **`blocks`** and **`page-change`** refuse a batch that sets or clears `agent`, which decides whom a question block asks:
+  `COLAB_INVALID` in the result, or `page-refused` with the reason. The connection stays open. The `assignee` of a to-do is
+  only a note and may change.
+
+`object` lets this browser read and upload the files and images of a page.
+
+Creating, sharing, archiving and deleting pages, sub-pages, storage, templates, projects, settings, and which agent a
+page or question belongs to stay with a browser of this machine.
+
 ### Single-user container
 
 The [image](../Dockerfile) runs the foreground Colab serve as UID/GID 10001 with the embedded

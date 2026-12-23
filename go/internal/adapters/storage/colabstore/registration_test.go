@@ -40,6 +40,22 @@ func TestRemotePrincipalDoesNotConferOwnerAccess(t *testing.T) {
 			t.Fatalf("wrong principal or owner admission for %s", c.MemberKind)
 		}
 	}
+	for _, c := range []DeviceContext{user, agent} {
+		c.Confirmed = true
+		if _, err := c.PageKey(); err != ErrDenied {
+			t.Fatalf("a confirmed %s works as the owner", c.MemberKind)
+		}
+	}
+	if _, err := owner.PageKey(); err != ErrDenied {
+		t.Fatal("an owner browser that nobody confirmed works on pages")
+	}
+	owner.Confirmed = true
+	if _, err := owner.PageKey(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Key(); err != ErrDenied {
+		t.Fatal("a remote owner became the local owner")
+	}
 	for _, change := range []func(*DeviceContext){
 		func(c *DeviceContext) { c.MemberID = "" },
 		func(c *DeviceContext) { c.Revision = 0 },

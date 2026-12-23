@@ -325,9 +325,19 @@ func (s *Store) ClaimInvite(ctx context.Context, e remoteprotocol.Enrollment, co
 	})
 }
 
-func (s *Store) Principal(ctx context.Context, g remoteprotocol.Grant) (id, role, kind string, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT m.member_id,m.role,n.kind FROM members m JOIN network_members n USING(remote_id,member_id)
+// Principal is the network member that a grant belongs to.
+type Principal struct {
+	ID, Role, Kind string
+	// Confirmed is true if the local owner compared this device's key with
+	// "tmt remote members confirm" on this machine.
+	Confirmed bool
+}
+
+func (s *Store) Principal(ctx context.Context, g remoteprotocol.Grant) (p Principal, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT m.member_id,m.role,n.kind,
+ EXISTS(SELECT 1 FROM invites i WHERE i.claimed_id=g.client_id AND i.confirm=1 AND i.approved_key=g.public_key)
+ FROM members m JOIN network_members n USING(remote_id,member_id)
  JOIN member_machines mm USING(remote_id,member_id) JOIN grants g USING(client_id)
- WHERE g.client_id=? AND g.revision=? AND g.origin=? AND g.disabled=0 AND m.revoked_at_ms IS NULL`, g.ClientID, g.Revision, g.Origin).Scan(&id, &role, &kind)
+ WHERE g.client_id=? AND g.revision=? AND g.origin=? AND g.disabled=0 AND m.revoked_at_ms IS NULL`, g.ClientID, g.Revision, g.Origin).Scan(&p.ID, &p.Role, &p.Kind, &p.Confirmed)
 	return
 }

@@ -24,11 +24,13 @@ type DeviceContext struct {
 	MemberID   string `json:"memberId,omitzero"`
 	MemberRole string `json:"memberRole,omitzero"`
 	MemberKind string `json:"memberKind,omitzero"`
+	// Confirmed is a network device whose key the owner compared on this machine.
+	Confirmed bool `json:"confirmed,omitzero"`
 }
 
 func (c DeviceContext) Key() ([32]byte, error) {
 	raw, ok := colabmodel.Binary(c.PublicKey, 32)
-	if c.MemberID != "" || c.MemberRole != "" || c.MemberKind != "" || strings.HasPrefix(c.Origin, "https://") {
+	if c.MemberID != "" || c.MemberRole != "" || c.MemberKind != "" || c.Confirmed || strings.HasPrefix(c.Origin, "https://") {
 		// Registration and owner-device operations require the local owner.
 		return [32]byte{}, ErrDenied
 	}
@@ -56,6 +58,23 @@ func (c DeviceContext) validMember() bool {
 		return c.Kind == "cli" && !c.Owner && c.MemberRole == "user"
 	}
 	return false
+}
+
+// RemoteOwner is the owner's own browser on another machine: Remote admitted it
+// to the network as the owner, and the owner confirmed its key on this machine.
+// It reads, edits and comments on pages. Whatever manages the space stays with
+// the local owner.
+func (c DeviceContext) RemoteOwner() bool {
+	return c.validMember() && c.MemberKind == "person" && c.Owner && c.Confirmed
+}
+
+// PageKey is the key of a device that works on every page as the owner.
+func (c DeviceContext) PageKey() ([32]byte, error) {
+	if !c.RemoteOwner() {
+		return c.Key()
+	}
+	raw, _ := colabmodel.Binary(c.PublicKey, 32)
+	return [32]byte(raw), nil
 }
 
 // GuestKey is the key of a person's browser that Remote admitted to the network,
@@ -252,10 +271,19 @@ func loadBinding(ctx context.Context, tx *sql.Tx, c DeviceContext) (binding, err
 	if err := tx.QueryRowContext(ctx, "SELECT binding,revoked,grant_revision FROM device_registrations WHERE device_id=?", c.ID).Scan(&raw, &revoked, &rev); err != nil {
 		return b, err
 	}
-	if revoked || json.Unmarshal(raw, &b) != nil || b.Context.ID != c.ID || b.Context.PublicKey != c.PublicKey || b.Context.Revision > c.Revision || rev != sequence(b.Context.Revision) {
+	if revoked || json.Unmarshal(raw, &b) != nil || !sameEntry(b.Context, c) || b.Context.ID != c.ID || b.Context.PublicKey != c.PublicKey || b.Context.Revision > c.Revision || rev != sequence(b.Context.Revision) {
 		return b, ErrDenied
 	}
 	return b, nil
+}
+
+// A remote owner's registration holds for its member and its origin only. A
+// local one keeps its registration when the loopback port changes.
+func sameEntry(a, b DeviceContext) bool {
+	if a.RemoteOwner() || b.RemoteOwner() {
+		return a.RemoteOwner() && b.RemoteOwner() && a.Origin == b.Origin && a.MemberID == b.MemberID
+	}
+	return true
 }
 
 func saveBinding(ctx context.Context, tx *sql.Tx, b binding) error {
@@ -288,7 +316,7 @@ func checkBinding(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority, b bi
 }
 
 func (s *Store) Register(ctx context.Context, key *Keyring, c DeviceContext, r Registration) ([]byte, error) {
-	remote, err := c.Key()
+	remote, err := c.PageKey()
 	if err != nil || r.ID != c.ID {
 		return nil, ErrDenied
 	}
