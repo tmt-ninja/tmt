@@ -170,17 +170,69 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	if inv.has("new") {
 		return app.runResumeFresh(ctx, root, inv, bindings, store, selection, destination, closeStore, stdout, stderr)
 	}
-	var snapshot *core.ResumeSnapshot
-	if member == nil {
-		snapshot, failure = bindings.reconcileResumeSnapshot(ctx, selection, destination, stderr)
-	} else {
-		snapshot, failure = bindings.reconcileResumeAfterDestinationCheck(ctx, selection, stderr, func() bool {
+	verified := func() bool { return destination.verified(ctx) }
+	if member != nil {
+		verified = func() bool {
 			fresh, err := pty.ObserveMemberCaller(ctx, root, member.PaneID, member.Socket, os.Getpid())
 			return err == nil && fresh != nil && fresh.Supervisor == member.Supervisor && fresh.Program == member.Program
-		})
+		}
 	}
+	bind := func(plan runPlan) (bindingEntry, *output.Failure) {
+		if member != nil {
+			return bindings.bindPTY(ctx, root, *member, plan.binding)
+		}
+		return bindings.bindExactResume(ctx, destination, plan)
+	}
+	var plan runPlan
+	var entry bindingEntry
+	for attempt := 1; ; attempt++ {
+		plan, entry, failure = app.bindResume(ctx, root, inv, bindings, selection, verified, bind, stderr)
+		if failure == nil {
+			break
+		}
+		if attempt == resumeAttempts || !bindings.changedByNoStart(ctx, selection, failure) {
+			return fail(failure)
+		}
+	}
+	plan.closeStore = closeStore
+	return app.launch(ctx, root, store, entry, plan, stdout, stderr)
+}
+
+// resumeAttempts bounds how often a resume checks a member again that changed
+// between the check and its bind.
+const resumeAttempts = 3
+
+// changedByNoStart reports a refused resume whose member changed although
+// nothing starts it: any command that finds a lost pane clears its record.
+// Nothing was launched or bound then, so the resume checks everything again
+// instead of leaving the member behind (#8844).
+func (b bindingCLI) changedByNoStart(ctx context.Context, selection identitySelection, failure *output.Failure) bool {
+	if failure.Message != storage.ResumeChanged {
+		return false
+	}
+	var started bool
+	err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+		identity, err := resolveResumeIdentity(tx, selection)
+		if err != nil {
+			return err
+		}
+		held, err := tx.Bindings().FindReservationByIdentity(identity.ID)
+		started = held != nil && !b.stalePublisher(ctx, *held)
+		return err
+	})
+	return err == nil && !started
+}
+
+// bindResume checks the member once, prepares its launch and binds it.
+func (app application) bindResume(ctx context.Context, root home.Root, inv invocation, bindings bindingCLI, selection identitySelection,
+	verified func() bool, bind func(runPlan) (bindingEntry, *output.Failure), stderr io.Writer,
+) (runPlan, bindingEntry, *output.Failure) {
+	refuse := func(failure *output.Failure) (runPlan, bindingEntry, *output.Failure) {
+		return runPlan{}, bindingEntry{}, failure
+	}
+	snapshot, failure := bindings.reconcileResumeAfterDestinationCheck(ctx, selection, stderr, verified)
 	if failure != nil {
-		return fail(failure)
+		return refuse(failure)
 	}
 	probe := app.caller.lookup
 	if snapshot.Selected != nil {
@@ -188,40 +240,34 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		probe = providerProbeLookup(probe, resumeProbeEntries(root, snapshot, app.providers, probe))
 	}
 	if failure := resumeSessionPresenceFailure(ctx, snapshot, inv.has("retry"), probe); failure != nil {
-		return fail(failure)
+		return refuse(failure)
 	}
 	selected, failure := resolveResumePlan(root, snapshot, inv.has("retry"), requestedChannelMode(inv))
 	if failure != nil {
-		return fail(failure)
+		return refuse(failure)
 	}
-	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+	if err := bindings.store.Read(ctx, func(tx ports.StoreTx) error {
 		return verifyBindingResume(tx, snapshot, selected)
 	}); err != nil {
-		return fail(resumeOutputFailure(err))
+		return refuse(resumeOutputFailure(err))
 	}
 	if app.launch == nil {
-		return fail(bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the foreground launch. No agent was launched.", 1))
+		return refuse(bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the foreground launch. No agent was launched.", 1))
 	}
 	plan, failure := prepareExactResume(ctx, root, inv, snapshot, selected, stderr, app.providers)
 	if failure != nil {
-		return fail(failure)
+		return refuse(failure)
 	}
-	plan.closeStore = closeStore
-	var entry bindingEntry
-	if member == nil {
-		entry, failure = bindings.bindExactResume(ctx, destination, plan)
-	} else {
-		entry, failure = bindings.bindPTY(ctx, root, *member, plan.binding)
-	}
+	entry, failure := bind(plan)
 	if failure != nil {
 		if failure.Code == "NAME_ALREADY_ACTIVE" && failure.Suggestion == "" {
 			// The agent ended but its pane is still open and still the member's.
 			failure.Suggestion = "Resume it in that pane, or move it here with: " + flavor.Binary + " resume --move -- " +
 				core.CommandWord(string(snapshot.Identity.Name))
 		}
-		return fail(resumeOutputFailure(failure))
+		return refuse(resumeOutputFailure(failure))
 	}
-	return app.launch(ctx, root, store, entry, plan, stdout, stderr)
+	return plan, entry, nil
 }
 
 func (b bindingCLI) bindExactResume(ctx context.Context, destination resumeDestination, plan runPlan) (bindingEntry, *output.Failure) {
