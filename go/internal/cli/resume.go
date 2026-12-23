@@ -445,17 +445,9 @@ func (b bindingCLI) tmuxDestinationVerified(ctx context.Context, claim callerCla
 func (b bindingCLI) reconcileResumeAfterDestinationCheck(ctx context.Context, selection identitySelection,
 	stderr io.Writer, verified func() bool,
 ) (*core.ResumeSnapshot, *output.Failure) {
-	snapshot, failure := readResumeSnapshot(ctx, b.store, selection, true)
+	snapshot, failure := b.readEndedResumeSnapshot(ctx, selection, stderr)
 	if failure != nil {
 		return nil, failure
-	}
-	if snapshot != nil && snapshot.Selected != nil && snapshot.PriorBinding != nil {
-		session := snapshot.PriorBinding.Session.ProviderSessionID
-		if session != nil && *session == snapshot.Selected.ProviderSession {
-			if failure := preflightResume(ctx, b.process, *snapshot); failure != nil {
-				return nil, alreadyRunning(failure, *snapshot)
-			}
-		}
 	}
 	// Never let a stale destination claim trigger global cleanup.
 	if !verified() {
@@ -534,7 +526,7 @@ func unboundResumeCaller(tx ports.StoreTx) error {
 }
 
 func resumeConflict() *output.Failure {
-	return bindingFailure("RUNTIME_CONFLICT", "The identity changed before resume. No new agent was launched; check the old pane and retry.", 5)
+	return bindingFailure("RUNTIME_CONFLICT", storage.ResumeChanged, 5)
 }
 
 func resumeStoreFailure() *output.Failure {
@@ -569,9 +561,9 @@ func resumeAdmissionFailure(err error) *output.Failure {
 	switch {
 	case errors.As(err, &typed) && typed != nil:
 		report := resumeOutputFailure(typed)
-		report.Message = strings.ReplaceAll(report.Message,
-			"No new agent was launched; check the old pane and retry.",
-			"The foreground command started. Inspect its pane before retrying.")
+		if report.Message == storage.ResumeChanged {
+			report.Message = "Another command changed this member after the foreground command started. Inspect its pane before retrying."
+		}
 		return report
 	case err == nil || errors.Is(err, errHookLaunchChanged):
 		return bindingFailure("RUNTIME_CONFLICT", "Resume evidence changed after the foreground command started. Inspect its pane before retrying.", 5)

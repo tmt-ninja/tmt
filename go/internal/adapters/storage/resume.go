@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -856,10 +857,14 @@ func (r bindingRows) exactResumePreferences(intent ports.LaunchIntent) (*core.Re
 	return current, nil
 }
 
+// ResumeChanged is the refusal of a resume whose member changed after it was
+// checked. Mostly another command starts it at the same moment (#8875).
+const ResumeChanged = "Another command changed this member at the same moment, probably by starting it. No new agent was launched here. See where it runs with: " + flavor.Binary + " ls"
+
 func resumeDrift() *core.RequestFailure {
 	return &core.RequestFailure{
 		Code: "RUNTIME_CONFLICT", Status: 5, Reason: "resume_drift",
-		Message: "The identity changed before resume. No new agent was launched; check the old pane and retry.",
+		Message: ResumeChanged,
 	}
 }
 

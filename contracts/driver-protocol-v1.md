@@ -857,7 +857,10 @@ a start; a workspace restore runs `resume` and holds no launch code.
   stays when a person's shell runs in it or its state cannot be read.
 - **Plain `resume` never moves a running member.** It answers `ALREADY_RUNNING`
   (exit 5) with the host and pane, here or in another host. An agent that is
-  suspended or cannot be confirmed is `RUNTIME_CONFLICT` (exit 5).
+  suspended or cannot be confirmed is `RUNTIME_CONFLICT` (exit 5). An agent whose
+  pane is proven gone is ending, not running: `resume` waits up to 10 s for that
+  exact process and its launcher to end, then starts. If they do not end, it
+  refuses with `RUNTIME_CONFLICT` and names the process.
 
 #### Built-in driver switch
 
