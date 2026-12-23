@@ -718,6 +718,9 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 }
 
 func (s *Server) broadcast(ctx context.Context, sc scope, e colabstore.Envelope, chains []object) {
+	if e.Namespace == colabstore.Own {
+		s.guestThreadsDue(sc.Page)
+	}
 	s.toPage(ctx, sc, len(e.Bytes), func(ctx context.Context, q *peer) {
 		if q.admit(ctx, sc) != nil {
 			q.conn.CloseNow()

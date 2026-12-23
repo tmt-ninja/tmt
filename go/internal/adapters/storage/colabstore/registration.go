@@ -58,6 +58,17 @@ func (c DeviceContext) validMember() bool {
 	return false
 }
 
+// GuestKey is the key of a person's browser that Remote admitted to the network,
+// and that is not the owner's.
+func (c DeviceContext) GuestKey() (key [32]byte, ok bool) {
+	if !c.validMember() || c.MemberKind != "person" || c.Owner {
+		return key, false
+	}
+	raw, ok := colabmodel.Binary(c.PublicKey, 32)
+	copy(key[:], raw)
+	return key, ok
+}
+
 // PageRole resolves an authenticated member's current grant on one page.
 // A missing grant has no role. No resolver is installed by the local serve.
 type PageRole func(ctx context.Context, memberID, pageID string) (string, error)
@@ -73,6 +84,7 @@ const (
 
 // AdmitMember checks page policy for an authenticated Remote principal. This
 // does not issue a device certificate, return keys, or authorize owner APIs.
+// Epoch 0 stands for the page's current one, for a guest, who has no page key.
 func (s *Store) AdmitMember(ctx context.Context, key *Keyring, c DeviceContext, page string, epoch uint64, op MemberOperation, lookup PageRole) error {
 	if lookup == nil || !c.validMember() || !colabmodel.ValidGeneratedID(page) || page == colabmodel.SpaceScopePage {
 		return ErrDenied
@@ -111,6 +123,9 @@ func (s *Store) AdmitMember(ctx context.Context, key *Keyring, c DeviceContext, 
 	if c.MemberID == a.Head.OwnerMember.ID || a.Policy.Deleted || a.RevokedDevice(c.ID) ||
 		op != MemberRead && !a.Policy.Writable() {
 		return ErrDenied
+	}
+	if epoch == 0 {
+		epoch = a.Policy.Epoch
 	}
 	if a.Policy.Epoch != epoch {
 		return ErrStaleEpoch

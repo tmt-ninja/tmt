@@ -51,6 +51,7 @@ type Server struct {
 	managed     managedReplies
 	hub         broadcastLock
 	peers       map[*peer]bool
+	guests      map[*guestPeer]bool // under hub; nil unless this serve is a hub
 	readers     readerSessions
 	attach      attachSlots
 	tunnels     sync.WaitGroup
@@ -296,6 +297,9 @@ func (s *Server) Run(ctx context.Context, door string) error {
 	s.shutdown = true
 	for p := range s.peers {
 		p.conn.CloseNow()
+	}
+	for g := range s.guests {
+		g.end()
 	}
 	s.hub.Unlock()
 	rekeyed()

@@ -143,3 +143,13 @@ func (o *Owner) GuestWriter(ctx context.Context, member string) (Writer, error) 
 	id, seed, err := o.Store.GuestWriter(ctx, o.Key, member)
 	return Writer{ID: id, Seed: seed}, err
 }
+
+// GuestWrote reports whether a guest's new comment is stored already, under the
+// operation that is its ID.
+func (v *View) GuestWrote(writer, operation string, c GuestComment) bool {
+	if c.Message != "" {
+		return false
+	}
+	_, own := v.Conversations().guestOwn(writer, operation)
+	return own != nil && own.Body == c.Body
+}

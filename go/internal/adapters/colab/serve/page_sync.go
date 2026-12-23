@@ -116,37 +116,64 @@ func (p *peer) changePage(ctx context.Context, f frame) error {
 		return colabstore.ErrDenied
 	}
 	defer p.server.admitted.Done()
-	// As structuredEdit does: parseFrame rejected duplicate keys, and the schema
-	// takes a number only as it was written.
-	var c colabschema.PageChange
-	d := json.NewDecoder(bytes.NewReader(f.Change))
-	d.DisallowUnknownFields()
-	d.UseNumber()
-	if d.Decode(&c) != nil || c.Number == 0 {
-		return colabstore.ErrInvalid
+	c, err := pageChange(f.Change)
+	if err != nil {
+		return err
 	}
-	_, err := p.joined.page.Change(ctx, p.joined.sub, c, object{"writerId": p.server.local.ID, "timeMs": json.Number(strconv.FormatInt(time.Now().UnixMilli(), 10))})
+	_, err = p.joined.page.Change(ctx, p.joined.sub, c, p.server.attribution())
 	if err == nil {
 		return nil
 	}
+	refusal, err := p.server.changeRefused(c, err)
+	if errors.Is(err, errComeBack) {
+		p.end() // it comes back and gets the page
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return p.send(f.scope, "page-refused", refusal)
+}
+
+// pageChange reads a change. As structuredEdit does: duplicate keys were
+// rejected before, and the schema takes a number only as it was written.
+func pageChange(raw json.RawMessage) (c colabschema.PageChange, err error) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	d.UseNumber()
+	if d.Decode(&c) != nil || c.Number == 0 {
+		return c, colabstore.ErrInvalid
+	}
+	return c, nil
+}
+
+func (s *Server) attribution() object {
+	return object{"writerId": s.local.ID, "timeMs": json.Number(strconv.FormatInt(time.Now().UnixMilli(), 10))}
+}
+
+// errComeBack ends a tab's connection, which then gets the page anew.
+var errComeBack = errors.New("the tab has to join again")
+
+// changeRefused is the answer to a change that was not stored, or an error that
+// ends the connection.
+func (s *Server) changeRefused(c colabschema.PageChange, err error) (object, error) {
 	var refused *colabschema.BlockRefused
 	refusal := object{"number": number(c.Number), "code": "COLAB_UNAVAILABLE"}
 	switch {
 	case errors.As(err, &refused):
 		refusal["code"], refusal["message"] = refused.Code, refused.Error()
 	case errors.Is(err, pageowner.ErrTooOld), errors.Is(err, pageowner.ErrClosed), errors.Is(err, pageowner.ErrUnknown):
-		p.end() // it comes back and gets the page
-		return nil
+		return nil, errComeBack
 	case errors.Is(err, colabstore.ErrDenied), errors.Is(err, pageowner.ErrDenied):
-		return colabstore.ErrDenied
+		return nil, colabstore.ErrDenied
 	case errors.Is(err, colabschema.ErrInvalid), errors.Is(err, colabschema.ErrDelta), errors.Is(err, pageowner.ErrOther):
 		refusal["code"] = "COLAB_INVALID"
 	case errors.Is(err, colabstore.ErrCapacity):
 		refusal["code"] = "COLAB_CAPACITY"
 	default:
-		p.server.owner.Pages.Report(err)
+		s.owner.Pages.Report(err)
 	}
-	return p.send(f.scope, "page-refused", refusal)
+	return refusal, nil
 }
 
 type earlierAnswer struct {

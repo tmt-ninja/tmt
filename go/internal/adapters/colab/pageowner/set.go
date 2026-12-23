@@ -86,6 +86,19 @@ func (s *Set) Hold(ctx context.Context) (*colabstore.Moment, pagestore.KeyFile, 
 	return s.store.Hold(ctx)
 }
 
+// Guests is the store of the hub's grants.
+func (s *Set) Guests() *pagestore.Store { return s.store }
+
+// EndGuest ends a guest's connections to a page that is open.
+func (s *Set) EndGuest(page, member string) {
+	s.mu.Lock()
+	p := s.pages[page]
+	s.mu.Unlock()
+	if p != nil {
+		p.EndGuest(member)
+	}
+}
+
 // Open returns the page's owner.
 func (s *Set) Open(ctx context.Context, id string, now time.Time) (*Page, error) {
 	s.mu.Lock()
