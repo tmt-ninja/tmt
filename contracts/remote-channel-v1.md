@@ -89,6 +89,10 @@ transaction. End affected sessions and close their mounted sockets within one
 second. Browser cookies require Secure, HttpOnly and SameSite Strict and are scoped
 to `<prefix>/x/`.
 
+**Signing in again.** A session ends with the Remote process. A paired browser opens a new one
+without an invitation: it reads the current window from `POST /sdk/mount`, as on loopback. On the
+network entry that answer never names an extension or a mount.
+
 **Mount gate.** The network entry has no route to a mounted Colab, comments, answers or
 upgrades, also for mounts added after startup. Colab stays on the loopback entry.
 The network device context extends the loopback fields with `memberId`,
