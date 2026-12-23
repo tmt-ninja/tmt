@@ -78,6 +78,10 @@ func (s *requestSession) respondOpsTerminalRelaunch(ctx context.Context, request
 		if errors.As(err, &refused) {
 			return nil, opsRelaunchRefused(refused.Reason)
 		}
+		var notStarted *pty.LaunchNotStarted
+		if errors.As(err, &notStarted) {
+			return nil, opsTerminalUnavailable()
+		}
 		return nil, opsRelaunchUnconfirmed(err)
 	case result.Exited != nil:
 		return nil, opsRelaunchExited(*result.Exited, result.Output, "the terminal is kept")

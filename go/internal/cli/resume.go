@@ -93,8 +93,11 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	// run_observed, which starts the built-in host for a caller in no host
 	// with no --host (run_command.rs:270-279). Only the executable itself
 	// may start the built-in host (processEntry).
-	if !builtin && external == nil && inv.options["host"] == "" && len(inv.operands) > 0 &&
-		app.processEntry && app.callerOutsideAnyHost(root) {
+	// From inside any host, a member that ended in its built-in terminal is
+	// started again there too: that terminal is still its own.
+	if !builtin && inv.options["host"] == "" && len(inv.operands) > 0 && app.processEntry &&
+		(external == nil && app.callerOutsideAnyHost(root) ||
+			!inv.has("move") && !inv.has("driver") && app.endedInBuiltIn(ctx, root, inv.operands[0])) {
 		return app.startPTYLaunch(ctx, root, inv, true, inv.operands[0], stdout, stderr)
 	}
 

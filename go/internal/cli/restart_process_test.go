@@ -46,9 +46,13 @@ type listedMember struct {
 
 func newRestartWorld(t *testing.T, tmt, bin string) *restartWorld {
 	t.Helper()
+	return newRestartWorldIn(t, t.TempDir(), tmt, bin)
+}
+
+func newRestartWorldIn(t *testing.T, world, tmt, bin string) *restartWorld {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
 	t.Cleanup(cancel)
-	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
 	if err := os.MkdirAll(filepath.Join(world, "mode"), 0o700); err != nil {
 		t.Fatal(err)

@@ -360,6 +360,20 @@ unavailable host refuses without a fallback. A built-in launch returns once the
 ordinary managed launcher inside its PTY confirms admission; it reports the host
 and actual bound name. Closing the launching terminal leaves that member running.
 Unconfirmed startup reports possible effects and a pane to inspect, never a resend.
+From an interactive terminal the launch then attaches.
+
+A built-in member's supervisor alone says whether its program runs, is suspended or has
+ended, or a person's shell runs in its terminal. `attach`, `resume`, the
+[kept terminal](identity-status-v1.md#kept-terminal) fields and the board read that answer:
+
+- **Ended:** `attach` says how it ended and offers to resume, start a new conversation
+  or leave. A view that is open when the program ends does the same, and follows when
+  the member is started from another view. Plain `resume` from any host starts it again
+  in the terminal it kept, not in the caller's pane.
+- **Suspended:** `attach` continues it.
+- **Shell:** `attach` shows it. `resume` starts nothing until that shell ends.
+- **Waits:** the supervisor has 3 seconds to answer and a start has 1 minute. A refusal
+  names what did not answer, and says that no launch was sent when none was.
 The existing provider and exchange admission contracts apply unchanged.
 
 `check` reads the supervisor's current `vt100` screen, with zero scrollback, bounded

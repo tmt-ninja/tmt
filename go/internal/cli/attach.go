@@ -50,34 +50,92 @@ func (app application) attachInteraction(json bool, stdout, stderr io.Writer) *o
 	return nil
 }
 
+// attachEntry shows the member until the person leaves it. The supervisor's
+// answer decides each round: a running program or shell is shown, a suspended
+// one is continued first, and an ended one is offered again in place.
 func (app application) attachEntry(ctx context.Context, root home.Root, entry bindingEntry, detachOthers bool,
 	out *os.File, stdout, stderr io.Writer,
 ) int {
 	diagnostics, _ := stderr.(*os.File)
-	connection, err := pty.OpenTerminal(ctx, root, *entry.identity, *entry.binding)
-	if err != nil {
-		failure := bindingFailure("RECONCILIATION_FAILED", "Could not verify the member for attachment. No pane input occurred.", 1)
-		return publish(stdout, stderr, failure, false)
-	}
-	defer connection.Close()
 	diagnosticStyle := clistyle.DiagnosticTerminal(diagnostics, nil)
-	end, err := connection.AttachWithResizeNotice(ctx, app.stdin, out, detachOthers, func(notice pty.AttachResizeNotice) error {
-		return writeAttachResizeNotice(stderr, diagnosticStyle, notice)
-	})
 	name := string(entry.identity.Name)
-	if err != nil {
-		return publish(stdout, stderr, attachFailure(name, err), false)
+	var ended *pty.AttachEnd
+	said := false
+	leave := func() int {
+		if err := clistyle.WriteWarning(stdout, outputTerminal(stdout), attachEndMessage(name, *ended), ""); err != nil {
+			return 1
+		}
+		return ended.ExitStatus()
 	}
-	status, message := end.ExitStatus(), attachEndMessage(name, end)
-	if status == 0 {
-		err = success(stdout, message)
-	} else {
-		err = clistyle.WriteWarning(stdout, outputTerminal(stdout), message, "")
+	for {
+		connection, state, current, failure := app.openAttachment(ctx, root, entry, stderr)
+		if failure != nil {
+			if ended != nil {
+				// The terminal closed with its program, as stop --close asks.
+				return leave()
+			}
+			return publish(stdout, stderr, failure, false)
+		}
+		entry = current
+		if state.Ended != nil {
+			ended = &pty.AttachEnd{Kind: pty.AttachExited, Exit: *state.Ended}
+			if !said {
+				_ = warn(stderr, fmt.Sprintf("%s ended (%s)", name, exitText(*state.Ended)))
+			}
+			choice := app.askEnded(ctx, connection, stderr)
+			_ = connection.Close()
+			said = true
+			switch choice {
+			case endedLeave:
+				return leave()
+			case endedResume, endedFresh:
+				if err := app.startEnded(ctx, root, entry, choice == endedResume, stderr); err != nil {
+					_ = reportPTYLaunchError(stdout, stderr, err, name, keepLaunchFailure)
+				} else {
+					said = false
+				}
+			}
+			continue
+		}
+		ended, said = nil, false
+		if state.Paused {
+			_ = connection.Close()
+			if err := pty.ResumeTerminal(ctx, root, *entry.identity, *entry.binding); err != nil {
+				return publish(stdout, stderr, suspendedFailure(name, *entry.binding), false)
+			}
+			_ = warn(stderr, name+" was suspended; it was continued")
+			if connection, _, entry, failure = app.openAttachment(ctx, root, entry, stderr); failure != nil {
+				return publish(stdout, stderr, failure, false)
+			}
+		}
+		end, err := connection.AttachWithResizeNotice(ctx, app.stdin, out, detachOthers, func(notice pty.AttachResizeNotice) error {
+			return writeAttachResizeNotice(stderr, diagnosticStyle, notice)
+		})
+		if err != nil {
+			return publish(stdout, stderr, attachFailure(name, err), false)
+		}
+		detachOthers = false
+		switch end.Kind {
+		case pty.AttachPaused:
+			continue
+		case pty.AttachExited:
+			ended = &end
+			continue
+		}
+		status, message := end.ExitStatus(), attachEndMessage(name, end)
+		if end.Kind == pty.AttachDetached && state.Shell {
+			message = fmt.Sprintf("Detached from %s; the shell in its terminal keeps running", name)
+		}
+		if status == 0 {
+			err = success(stdout, message)
+		} else {
+			err = clistyle.WriteWarning(stdout, outputTerminal(stdout), message, "")
+		}
+		if err != nil {
+			return 1
+		}
+		return status
 	}
-	if err != nil {
-		return 1
-	}
-	return status
 }
 
 func attachFailure(name string, err error) *output.Failure {
@@ -149,7 +207,10 @@ func (app application) attachTarget(ctx context.Context, root home.Root, target 
 		return bindingEntry{}, bindingFailure("IDENTITY_CHANGED", "The launched member changed bindings before attachment. No pane input occurred; inspect it before attaching again.", 5)
 	}
 	if entry.binding == nil {
-		return bindingEntry{}, bindingFailure("NAME_NOT_FOUND", fmt.Sprintf("Identity '%s' is not active.", target), 3)
+		failure := bindingFailure("NAME_NOT_FOUND", fmt.Sprintf("Identity '%s' is not active.", target), 3)
+		failure.Suggestion = "It has no terminal now. Start it here with: " + flavor.Binary + " resume -- " +
+			core.CommandWord(string(entry.identity.Name))
+		return bindingEntry{}, failure
 	}
 	if entry.binding.Server.Host != "pty" {
 		message := "This host does not provide a built-in terminal stream. Use " + flavor.Binary +
@@ -162,12 +223,8 @@ func (app application) attachTarget(ctx context.Context, root home.Root, target 
 func attachEndMessage(name string, end pty.AttachEnd) string {
 	switch end.Kind {
 	case pty.AttachExited:
-		kind := "Code"
-		if end.Exit.Kind == ptyprotocol.ExitSignal {
-			kind = "Signal"
-		}
-		return fmt.Sprintf("%s ended (%s(%d)); resume with: %s resume -- %s",
-			name, kind, end.Exit.Value, flavor.Binary, core.CommandWord(name))
+		return fmt.Sprintf("%s ended (%s); resume with: %s resume -- %s",
+			name, exitText(end.Exit), flavor.Binary, core.CommandWord(name))
 	case pty.AttachEvicted:
 		if end.Eviction == ptyprotocol.EvictionTooSlow {
 			return "This attachment stopped reading output and was disconnected; the member was not stopped"
