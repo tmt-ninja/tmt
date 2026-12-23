@@ -33,8 +33,8 @@ It is the default for TMT product mockups. For a structured page, its block tags
 plus `tmt-ui-block-mention`, `tmt-ui-block-menu`, `tmt-ui-block-toast`, `tmt-ui-question-block`,
 `tmt-ui-image-block`, `tmt-ui-mockup-block`, `tmt-ui-work-bundle` and `tmt-ui-page-view`. A
 work bundle reads only its admitted referenced page, and a page view shows the owner's admitted
-page list. For a space's own system, `show`
-starts Colab when it is not running. `show` prints `meta` (the pin line to copy), `lockMeta` (the line
+page list. A space's own systems need a running
+`tmt colab serve` for `show`. `show` prints `meta` (the pin line to copy), `lockMeta` (the line
 that locks this release), `principles`, and every component's `tag`, `props` (enum values or type,
 default), `slots` and `examples`. Read it once per page; there is no per-system skill.
 
