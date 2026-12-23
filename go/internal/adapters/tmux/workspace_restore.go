@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
@@ -87,6 +88,10 @@ var ErrWorkspaceSessionListUnexpected = errors.New("tmux answered with something
 	"A different tmux version may be running; restore again, and report it if it repeats")
 
 const workspaceRestoredOption = flavor.OptionNamespace + "workspace-restored"
+
+// workspacePaneOption names the saved pane a started pane stands for, so a
+// later restore can find it.
+const workspacePaneOption = flavor.OptionNamespace + "workspace-pane"
 const restoreRefused = "__TMT_GO_RESTORE_REFUSED__"
 
 var restoreCreatedFormat = fields("socket_path", "pid", "start_time", "session_id", "window_id", "pane_id", "pane_pid", "window_index")
@@ -98,11 +103,15 @@ type RestoredTarget struct {
 	Index                 uint64
 	process               runtime.Incarnation
 	fresh, bootstrap      bool
+	// idle is a shell an earlier restore left, instead of one this one opened.
+	idle bool
+	// command is the start command the pane's process runs until it ends.
+	command string
 }
 
 func (t RestoredTarget) same(other RestoredTarget) bool {
 	return t.Session == other.Session && t.Window == other.Window && t.Pane == other.Pane && t.Index == other.Index &&
-		t.process.Same(other.process) && t.fresh == other.fresh && t.bootstrap == other.bootstrap
+		t.process.Same(other.process) && t.fresh == other.fresh && t.bootstrap == other.bootstrap && t.idle == other.idle
 }
 
 type WorkspaceRestoreHost struct {
@@ -113,6 +122,7 @@ type WorkspaceRestoreHost struct {
 	nativeTime string
 	owned      map[string]RestoredTarget
 	merged     map[string]bool
+	marked     map[string]RestoredTarget
 	// stale admits a dead socket inode for the first new-session only.
 	stale bool
 }
@@ -124,7 +134,7 @@ func (c Client) BeginWorkspaceRestore(ctx context.Context, socket string) (*Work
 		return nil, errors.New("tmux workspace restore needs an explicit socket")
 	}
 	host := &WorkspaceRestoreHost{client: c, socket: socket, observer: runtime.Observer{Process: c.Process},
-		owned: make(map[string]RestoredTarget), merged: make(map[string]bool)}
+		owned: make(map[string]RestoredTarget), merged: make(map[string]bool), marked: make(map[string]RestoredTarget)}
 	if _, err := os.Lstat(socket); errors.Is(err, os.ErrNotExist) {
 		return host, nil
 	} else if err != nil {
@@ -156,6 +166,21 @@ func (c Client) BeginWorkspaceRestore(ctx context.Context, socket string) (*Work
 		return nil, err
 	}
 	return host, nil
+}
+
+// Process is the live server's process; it is zero when none runs yet.
+func (h *WorkspaceRestoreHost) Process() core.ProcessIncarnation {
+	return core.ProcessIncarnation{PID: uint64(h.server.PID), StartIdentity: h.server.Start}
+}
+
+// Lost reports that no later session can be restored either: the server is
+// gone or changed, or the time is up.
+func (h *WorkspaceRestoreHost) Lost(ctx context.Context) bool {
+	if ctx.Err() != nil || h.server.PID == 0 {
+		return true
+	}
+	live, err := h.liveProcess(ctx, h.server.PID)
+	return err != nil || !live.Same(h.server)
 }
 
 func (h *WorkspaceRestoreHost) pinServer(ctx context.Context, row []string) error {
@@ -485,37 +510,93 @@ func (h *WorkspaceRestoreHost) PaneDirectory(ctx context.Context, target Restore
 }
 
 // StartRevival replaces only the exact foreground bootstrap shell owned by
-// this restore. The live server and pane coordinates are fenced in tmux.
-func (h *WorkspaceRestoreHost) StartRevival(ctx context.Context, target RestoredTarget, cwd string, argv []string) error {
+// this restore, or the idle one IdlePane proved. The live server and pane
+// coordinates are fenced in tmux. It returns the pane with its new process.
+func (h *WorkspaceRestoreHost) StartRevival(ctx context.Context, target RestoredTarget, marker, cwd string, argv []string) (RestoredTarget, error) {
 	if len(argv) < 2 || slices.ContainsFunc(argv, func(arg string) bool { return strings.ContainsRune(arg, 0) }) {
-		return errRestoreAgentCommand
+		return target, errRestoreAgentCommand
 	}
 	body, err := h.guarded(ctx, &target, nil, "display-message", "-p", "-t", target.Pane, fields("pane_tty", "default-shell"))
 	if err != nil {
-		return err
+		return target, err
 	}
 	// Go reads both values in one call; a row that is not two fields has no
 	// native counterpart.
 	row, ok := decodeRow(strings.TrimSuffix(body, "\n"), 2)
 	if !ok {
-		return ErrWorkspaceRestoreChanged
+		return target, ErrWorkspaceRestoreChanged
 	}
 	// Native's order (:162-182): the terminal's foreground first, then the
 	// default shell.
 	if !sys.TerminalForeground(row[0], target.process.PID) {
-		return errRestorePaneChanged
+		return target, errRestorePaneChanged
 	}
 	if !filepath.IsAbs(row[1]) || strings.ContainsRune(row[1], 0) {
-		return restoreUnexpected("the default shell")
+		return target, restoreUnexpected("the default shell")
 	}
 	words := make([]string, 0, len(argv))
 	for _, arg := range argv {
 		words = append(words, restoreShellWord(arg))
 	}
 	command := strings.Join(words, " ") + "; exec " + restoreShellWord(row[1])
-	_, err = h.guarded(ctx, &target, []string{formatEqual("pane_start_command", "/bin/sh -i")},
-		"respawn-pane", "-k", "-t", target.Pane, "-c", restoreFormatLiteral(cwd), row[1], "-c", command)
-	return err
+	shell := []string{formatEqual("pane_start_command", bootstrapCommand)}
+	if target.idle {
+		shell = []string{formatEqual(workspacePaneOption, marker)}
+	}
+	if _, err = h.guarded(ctx, &target, shell,
+		"respawn-pane", "-k", "-t", target.Pane, "-c", restoreFormatLiteral(cwd), row[1], "-c", command); err != nil {
+		return target, err
+	}
+	// The start is under way: a pane that is gone by now ended it.
+	started := target
+	started.command, started.process = command, runtime.Incarnation{}
+	// Without the mark a later restore only names the command to run instead.
+	_, _, _ = h.serverGuarded(ctx, target.Pane, nil, "set-option", "-p", "-t", target.Pane, workspacePaneOption, marker)
+	body, refused, err := h.serverGuarded(ctx, target.Pane, nil, "display-message", "-p", "-t", target.Pane, "#{pane_pid}")
+	if pid, bad := strconv.ParseUint(strings.TrimSpace(body), 10, 31); err == nil && !refused && bad == nil {
+		started.process.PID = int(pid)
+	}
+	return started, nil
+}
+
+// StartEnded reports that a started pane's command has ended: its process is
+// gone, or has become the shell that follows the command.
+func (h *WorkspaceRestoreHost) StartEnded(started RestoredTarget) bool {
+	if started.process.PID == 0 {
+		return true
+	}
+	argv, status := sys.ProcessArgv(started.process.PID)
+	if status == sys.ArgsGone {
+		return true
+	}
+	if status != sys.ArgsRead || slices.Contains(argv, started.command) {
+		return false
+	}
+	// Between tmux's fork and the shell's exec the process still is tmux.
+	server, status := sys.ProcessArgv(h.server.PID)
+	return status == sys.ArgsRead && !slices.Equal(argv, server)
+}
+
+// IdlePane finds the pane an earlier restore started for the same saved pane
+// and proves nobody uses it: its shell waits at the prompt with nothing below.
+func (h *WorkspaceRestoreHost) IdlePane(ctx context.Context, marker string) (RestoredTarget, bool) {
+	target, found := h.marked[marker]
+	if !found {
+		return target, false
+	}
+	live, err := h.liveProcess(ctx, target.process.PID)
+	if err != nil || !live.Valid() {
+		return target, false
+	}
+	target.process, target.idle = live, true
+	h.owned[target.Pane] = target
+	body, err := h.guarded(ctx, &target, []string{formatEqual(workspacePaneOption, marker)},
+		"display-message", "-p", "-t", target.Pane, "#{pane_tty}")
+	if err != nil || !sys.TerminalForeground(strings.TrimSpace(body), live.PID) {
+		return target, false
+	}
+	busy, err := h.observer.HasChildren(ctx, live.PID)
+	return target, err == nil && !busy
 }
 
 func restoreShellWord(value string) string {
@@ -523,8 +604,8 @@ func restoreShellWord(value string) string {
 }
 
 type RestoreSessionEvidence struct {
-	Name, Marker string
-	Fresh        *RestoredTarget
+	ID, Name, Marker string
+	Fresh            *RestoredTarget
 }
 
 // RestoreSessions reads session markers and positively identifies an unbound
@@ -534,7 +615,7 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 		return nil, nil
 	}
 	format := fields("pid", "start_time", "session_id", "session_name", "window_id", "window_index",
-		"pane_id", "pane_pid", AgentOption, flavor.OptionNamespace+"workspace-command", workspaceRestoredOption)
+		"pane_id", "pane_pid", AgentOption, flavor.OptionNamespace+"workspace-command", workspaceRestoredOption, workspacePaneOption)
 	raw, err := h.client.run(ctx, h.socket, 1024*1024, nil, "list-panes", "-a", "-F", format)
 	if err != nil {
 		return nil, err
@@ -547,7 +628,7 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 	order := []string{}
 	sessions := make(map[string]*pending)
 	for line := range strings.SplitSeq(strings.TrimSuffix(raw, "\n"), "\n") {
-		row, ok := decodeRow(line, 11)
+		row, ok := decodeRow(line, 12)
 		// A row that is not a row is tmux answering unexpectedly (native
 		// inspect_live, :744-773). Native skips such a row and refuses only
 		// when every row is shapeless; Go refuses at the first one, a
@@ -578,12 +659,16 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 			return nil, ErrWorkspaceRestoreChanged
 		}
 		session.count++
+		// A pane whose pid cannot be read is not found again, nothing else.
+		if pid, err := strconv.ParseUint(row[7], 10, 31); row[11] != "" && err == nil && pid != 0 {
+			h.marked[row[11]] = RestoredTarget{Session: row[2], Window: row[4], Pane: row[6], process: runtime.Incarnation{PID: int(pid)}}
+		}
 	}
 	result := make([]RestoreSessionEvidence, 0, len(order))
 	for _, id := range order {
 		session := sessions[id]
 		row := session.first
-		evidence := RestoreSessionEvidence{Name: session.name, Marker: session.marker}
+		evidence := RestoreSessionEvidence{ID: id, Name: session.name, Marker: session.marker}
 		if session.count == 1 && session.marker == "" && row[8] == "" && row[9] == "" {
 			// The scan has shown it is a number; a fresh target's index
 			// must also fit tmux's own bound (Go-only, same sentence).

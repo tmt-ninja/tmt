@@ -107,12 +107,10 @@ type boardApp struct {
 	// reload watches for a replaced launcher or a reload request;
 	// pendingResume is a reload's carried state until the home view lands;
 	// inFlight counts action-lane jobs not yet applied.
-	reload        reloadWatch
-	pendingResume *boardResume
-	inFlight      int
-	// placementPruneFailed: a prune save failed; no other prune runs this session.
-	placementPruneFailed bool
-	savingPlacement      bool
+	reload          reloadWatch
+	pendingResume   *boardResume
+	inFlight        int
+	savingPlacement bool
 	// clipboard is the view\'s clipboard program (ops.toml clipboard), or nil.
 	clipboard []string
 	// lastClick is the previous row press, for double-click.

@@ -249,7 +249,8 @@ test('every remaining hosted route starts below the pill, and a centred notice k
         name: 'dashboard',
         path: dashboard.path,
         first: heading('Team reference', 1),
-        body: page.locator('.shell-page > :not([data-shell-head-row])').first(),
+        // Its loading state has the same title and another body, which the read replaces (#8563).
+        body: page.locator('.shell-page > .shell-glance'),
       },
       // The TUI docs: the article's title is the head row, past the docs nav (#7305).
       {
@@ -286,6 +287,7 @@ test('every remaining hosted route starts below the pill, and a centred notice k
         await test.step(`${route.name} ${width}`, async () => {
           await go(route.path);
           await expect(route.first).toBeVisible({ timeout: 15_000 });
+          if (route.body) await expect(route.body).toBeVisible();
           await route.first.evaluate(() => document.fonts.ready.then(() => undefined));
           // The title block eases its start in as the page's columns settle: measure at rest.
           await page.evaluate(() =>

@@ -27,8 +27,9 @@ type placedMember struct {
 	depth int
 }
 
-// walk admits only roster members, depth first; broken parent links and
-// cycles render as roots, then members the order never named.
+// walk admits only roster members, depth first; a member whose parent is not
+// among them shows under its nearest ancestor that is. Broken parent links
+// and cycles render as roots, then members the order never named.
 func (o MemberOrder) walk(members []string) []placedMember {
 	live := map[string]bool{}
 	for _, id := range members {
@@ -41,9 +42,15 @@ func (o MemberOrder) walk(members []string) []placedMember {
 			continue
 		}
 		seen[entry.member] = true
-		parent := ""
-		if entry.parent != nil && live[*entry.parent] {
-			parent = "\x00" + *entry.parent
+		parent, above := "", entry.parent
+		for range o {
+			if above == nil || live[*above] {
+				break
+			}
+			above = o.parent(*above)
+		}
+		if above != nil && live[*above] {
+			parent = "\x00" + *above
 		}
 		children[parent] = append(children[parent], entry.member)
 	}

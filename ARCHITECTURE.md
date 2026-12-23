@@ -143,7 +143,7 @@ The [E2E reference](.agents/skills/tmt-e2e/references/test-boundaries.md#evidenc
 
 Ops uses public JSON, the extension API, `tmt tick` and public host templates. It never
 reads private Core, host or provider state. Core and Ops share no private source dependencies.
-Core owns identity handoff, verified stop/remove, rooms and orchestration. Jobs pass message labels to Core. [Check jobs](contracts/orchestration-v1.md#check-jobs) run only an approved definition. Digest owns its
+Core owns identity handoff, verified stop/remove, rooms and orchestration. Jobs pass message labels to Core. [Check jobs](contracts/orchestration-v1.md#check-jobs) need the user's approval, unless the user switched it off. Digest owns its
 delivery, locks and deadlines. Ops owns extension data and disposable caches, excluding
 Core storage and user configuration. New public APIs need Core review.
 

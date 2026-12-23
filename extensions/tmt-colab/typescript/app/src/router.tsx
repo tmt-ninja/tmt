@@ -279,6 +279,8 @@ import { PageSource } from './page-source.js';
 import { useOwnerActivity } from './owner-activity.js';
 import { PageAgentSend, TidyTodos } from './tidy-panel.js';
 import { usePagePanels, windowPanel } from './use-page-panels.js';
+import { usePanelPush } from './panel-push.js';
+import { StillBlocks } from './still-blocks.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
 import { TicketDrawer } from './ticket-drawer.js';
 import { mayContainWorkNumber } from './ticket-links.js';
@@ -1359,13 +1361,7 @@ function ShortPageChoice() {
 // The Design pack is lazy: ordinary Colab pages do not load its catalog or styles. Its pages are
 // Colab pages, so the route hands it the embedded page view.
 const LazyDesign = lazyRouteComponent(() => import('./design-route.js'), 'DesignRoute');
-// Structured pages (#6005) load their block parts and editor only when one opens.
-const LazyStructuredPage = lazy(() =>
-  import('./structured-page-live.js').then(({ LiveStructuredPage }) => ({
-    default: LiveStructuredPage,
-  })),
-);
-// In the same file as the page it lies on.
+// In the same file as the blocks it lies on (still-blocks.tsx).
 const LazyBlockLocks = lazy(() =>
   import('./structured-page-live.js').then(({ BlockLockLayer }) => ({ default: BlockLockLayer })),
 );
@@ -1672,6 +1668,34 @@ function EmbeddedPage({
     </div>
   );
 }
+
+/** The one block a quote is in, as the page reads now. */
+function locateBlockQuote(
+  blocks: readonly Pick<BlockRecord, 'id' | 'text'>[],
+  quote: QuoteSelector,
+): string | undefined {
+  const candidates = blocks.filter((block) => {
+    const value = block.text?.replace(/\s+/gu, ' ').trim() ?? '';
+    const at = value.indexOf(quote.exact);
+    return (
+      at >= 0 &&
+      value.indexOf(quote.exact, at + 1) < 0 &&
+      (!quote.prefix || value.slice(0, at).endsWith(quote.prefix)) &&
+      (!quote.suffix || value.slice(at + quote.exact.length).startsWith(quote.suffix))
+    );
+  });
+  return candidates.length === 1 ? candidates[0]!.id : undefined;
+}
+function locateBlockAnchor(
+  blocks: readonly Pick<BlockRecord, 'id' | 'text'>[],
+  anchor: ThreadAnchor,
+): string | undefined {
+  return 'block' in anchor
+    ? blocks.find((block) => block.id === anchor.block)?.id
+    : locateBlockQuote(blocks, anchor);
+}
+const pageBlockHref = (routing: PageRouting) => (page: string, block: string) =>
+  `${new URL(routing.pageHref(page), window.location.href).href}#block-${block}`;
 
 function OpenPage({
   transport,
@@ -3015,6 +3039,9 @@ function OpenPage({
   // The workspace and side rail both attach through callback refs. In their next commit the
   // rail's layout effect reserves its lane before this parent measures the workspace (#7523).
   const [workspace, setWorkspace] = useState<HTMLDivElement | null>(null);
+  // What the page decides from its width, read again before it is drawn beside a panel (#8816).
+  const widthReaders = useRef(new Set<() => void>());
+  const pushPage = usePanelPush(workspace, toolbar, widthReaders, renderer);
   const [structuredPinFits, setStructuredPinFits] = useState(false);
   // The title eases between outline lanes only once the first lane is set (#7519).
   // Another page starts over, as the document tabs keep this view from page to page (#8723).
@@ -3025,7 +3052,9 @@ function OpenPage({
     const kind = embedded ? 'structured-embedded' : 'structured-shell';
     const measure = () => setStructuredPinFits(pinnedOutlineFits(workspace.clientWidth, kind));
     const observer = new ResizeObserver(measure);
+    const readers = widthReaders.current;
     observer.observe(workspace);
+    readers.add(measure);
     measure();
     // Reading the width styles the title in the strip's lane before the measured lane lands. The
     // title's transition starts a frame after that first lane has been drawn, so the correction is
@@ -3036,6 +3065,7 @@ function OpenPage({
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      readers.delete(measure);
     };
   }, [embedded, snapshot.id, workspace]);
   useLayoutEffect(() => {
@@ -3050,9 +3080,14 @@ function OpenPage({
       setHtmlStripFits(htmlOutlineStripFits(canvas.clientWidth, railWidth));
     };
     const observer = new ResizeObserver(measure);
+    const readers = widthReaders.current;
     observer.observe(canvas);
+    readers.add(measure);
     measure();
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      readers.delete(measure);
+    };
   }, [host]);
   const htmlOutlineAtEdge =
     railCollapsed && view.layout === 'column' && wideOutline && htmlStripFits;
@@ -3191,24 +3226,6 @@ function OpenPage({
     () => sectionCountLabels(sectionsById.values(), outlineExtraCounts ?? []),
     [sectionsById, outlineExtraCounts],
   );
-  const locateBlockQuote = (quote: QuoteSelector) => {
-    const candidates = structuredBlocks.filter((block) => {
-      const value = block.text?.replace(/\s+/gu, ' ').trim() ?? '';
-      const at = value.indexOf(quote.exact);
-      return (
-        at >= 0 &&
-        value.indexOf(quote.exact, at + 1) < 0 &&
-        (!quote.prefix || value.slice(0, at).endsWith(quote.prefix)) &&
-        (!quote.suffix || value.slice(at + quote.exact.length).startsWith(quote.suffix))
-      );
-    });
-    return candidates.length === 1 ? candidates[0]!.id : undefined;
-  };
-  const locateBlockAnchor = (anchor: ThreadAnchor) => {
-    if (!('block' in anchor)) return locateBlockQuote(anchor);
-    const block = structuredBlocks.find((candidate) => candidate.id === anchor.block);
-    return block?.id;
-  };
   const blockDeepLink = useCallback(
     (block: string) => {
       const anchor = `block-${block}`;
@@ -3222,6 +3239,7 @@ function OpenPage({
     },
     [routing, snapshot.id, snapshot.workNumber],
   );
+  const blockPageHref = useMemo(() => pageBlockHref(routing), [routing]);
   const copyBlockLink = useCallback(
     async (block: string) => {
       try {
@@ -3380,12 +3398,12 @@ function OpenPage({
     return { edit, targetKey };
   }
 
-  const blockAnchors = (() => {
+  const blockAnchors = useMemo(() => {
     const found = new Map<string, StructuredAnnotation[]>();
     if (view.pageType !== 'blocks' || !view.blocks) return found;
     for (const thread of view.threads ?? []) {
       if (thread.deleted || isChatThread(thread) || !thread.anchor) continue;
-      const blockId = locateBlockAnchor(thread.anchor);
+      const blockId = locateBlockAnchor(structuredBlocks, thread.anchor);
       if (!blockId) continue;
       const id = `${thread.ref.writer}:${thread.threadId}`;
       const ordinal = numbers.get(id);
@@ -3395,7 +3413,7 @@ function OpenPage({
       found.set(blockId, list);
     }
     return found;
-  })();
+  }, [structuredBlocks, numbers, view.blocks, view.pageType, view.threads]);
   const resolved =
     view.pageType === 'blocks'
       ? [...blockAnchors.values()].flatMap((items) => items.map((item) => item.id))
@@ -4516,7 +4534,7 @@ function OpenPage({
                 {related}
                 {view.blocks && (
                   <Suspense fallback={null}>
-                    <LazyStructuredPage
+                    <StillBlocks
                       key={snapshot.id}
                       pageId={snapshot.id}
                       blockDrafts={snapshot.binding?.blockDrafts ?? transport.blockDrafts}
@@ -4569,9 +4587,7 @@ function OpenPage({
                       held={recoveryRequired && !archived}
                       workSource={workSource}
                       mentionPages={atPages}
-                      blockPageHref={(page, block) =>
-                        `${new URL(routing.pageHref(page), window.location.href).href}#block-${block}`
-                      }
+                      blockPageHref={blockPageHref}
                       onCopyBlockLink={embedded ? undefined : copyBlockLink}
                       onCopyTopicReference={embedded ? undefined : copyTopicReference}
                       pageViewSource={pageViewSource}
@@ -4912,7 +4928,7 @@ function OpenPage({
                 }
                 attached={
                   view.pageType === 'blocks'
-                    ? !!item.selector && !!locateBlockAnchor(item.selector)
+                    ? !!item.selector && !!locateBlockAnchor(structuredBlocks, item.selector)
                     : item.htmlAtSelection === htmlVersion
                 }
                 anchorsChecked={anchorsChecked}
@@ -5060,6 +5076,7 @@ function OpenPage({
         }}
         closeLabel={text.discussionClose}
         scope={environment.toolsScope}
+        onPush={pushPage}
         focusFallback={() =>
           (panel === 'comments'
             ? floatingComments.current
@@ -5367,7 +5384,9 @@ function OpenPage({
                                     (item) =>
                                       item.ref.writer === ref.writer && item.ref.id === ref.id,
                                   );
-                                  const block = thread?.anchor && locateBlockAnchor(thread.anchor);
+                                  const block =
+                                    thread?.anchor &&
+                                    locateBlockAnchor(structuredBlocks, thread.anchor);
                                   if (block)
                                     structuredStage.current
                                       ?.querySelector<HTMLElement>(
@@ -5426,6 +5445,7 @@ function OpenPage({
         label={text.resources.tab}
         closeLabel={text.resources.close}
         scope={environment.toolsScope}
+        onPush={pushPage}
         focusFallback={() => floatingResources.current ?? environment.focusFallback()}
         onDismiss={close}
         region={{

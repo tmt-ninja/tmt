@@ -245,7 +245,10 @@ A [check job](cron.md#check-jobs) also shows what it found last: `✓ ok`, `! al
 `✕` with the error. The list has a **LAST CHECK** column when a check job is listed. In a
 narrow list, the state column shows this result for a job that is ready. `needs approval`
 means that the user must run `tmt orch job approve`, and `late` that a passed time has not
-run yet. The detail pane shows the evaluator, the last finding and what it used; Enter adds the full result under the instruction.
+run yet. While the user has approval off for all check jobs, the heading starts with
+`approval off`, and `✓ unapproved` marks a check that is ready and runs without an approval.
+The detail pane shows the evaluator, the last finding and what it used; Enter adds the full
+result under the instruction.
 
 ### Digest owner
 

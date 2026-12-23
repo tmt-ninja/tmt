@@ -60,6 +60,7 @@ type JobListView struct {
 	SchemaVersion         int      `json:"schemaVersion"`
 	ObservedAtMs          uint64   `json:"observedAtMs"`
 	ConfigurationRevision uint64   `json:"configurationRevision"`
+	ApprovalRequired      bool     `json:"approvalRequired"` // false: checks run without an approval of their own
 	Jobs                  []JobRow `json:"jobs"`
 	NextCursor            *string  `json:"nextCursor"`
 	HistoryCoverage       string   `json:"historyCoverage"`
@@ -69,6 +70,7 @@ type JobDetailView struct {
 	SchemaVersion         int    `json:"schemaVersion"`
 	ObservedAtMs          uint64 `json:"observedAtMs"`
 	ConfigurationRevision uint64 `json:"configurationRevision"`
+	ApprovalRequired      bool   `json:"approvalRequired"`
 	Job                   JobRow `json:"job"`
 	HistoryCoverage       string `json:"historyCoverage"`
 }
@@ -228,7 +230,7 @@ func ReadJobs(ctx context.Context, reader ports.OrchReader, query core.OrchJobQu
 	}
 	view := JobListView{
 		SchemaVersion: 1, ObservedAtMs: query.NowMs, ConfigurationRevision: page.Policy.Revision,
-		Jobs: rows, HistoryCoverage: "recorded_only",
+		ApprovalRequired: !page.ApprovalOff, Jobs: rows, HistoryCoverage: "recorded_only",
 	}
 	if page.NextAfter != nil {
 		encoded, err := json.Marshal(cursorForJobQuery(query, *page.NextAfter))
@@ -252,7 +254,7 @@ func ReadJob(ctx context.Context, reader ports.OrchReader, query core.OrchJobQue
 	}
 	view := JobDetailView{
 		SchemaVersion: 1, ObservedAtMs: query.NowMs, ConfigurationRevision: page.Policy.Revision,
-		Job: rows[0], HistoryCoverage: "recorded_only",
+		ApprovalRequired: !page.ApprovalOff, Job: rows[0], HistoryCoverage: "recorded_only",
 	}
 	if failure := boundReadOutput(view); failure != nil {
 		return JobDetailView{}, failure

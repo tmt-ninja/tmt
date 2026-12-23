@@ -63,7 +63,7 @@ func machineTarget(ctx context.Context, tx *sql.Tx, id string) (MachineTarget, e
 func designated(tx *sql.Tx) (string, error) {
 	var client string
 	err := tx.QueryRow(`SELECT d.client_id FROM settings_designation d JOIN machine m USING(singleton)
- JOIN grants g USING(client_id) WHERE d.machine_id=m.machine_id AND d.public_key=g.public_key`).Scan(&client)
+ JOIN grants g USING(client_id) WHERE d.machine_id=m.machine_id AND d.public_key=g.public_key AND g.origin NOT LIKE 'https:%'`).Scan(&client)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -71,13 +71,8 @@ func designated(tx *sql.Tx) (string, error) {
 }
 
 func designate(ctx context.Context, tx *sql.Tx, g remoteprotocol.Grant, origin string, now uint64) error {
-	if remoteprotocol.NetworkOrigin(origin) {
-		m, err := memberOf(ctx, tx, g.ClientID)
-		if err != nil || m.Role != "owner" || m.RevokedAtMs != nil {
-			return denied()
-		}
-	}
-	if g.Kind != "browser" || g.Origin != origin || !g.LiveAt(now) {
+	// Only a browser of the loopback entry can be the owner's own.
+	if remoteprotocol.NetworkOrigin(origin) || g.Kind != "browser" || g.Origin != origin || !g.LiveAt(now) {
 		return invalidManagement()
 	}
 	if err := one(tx, `INSERT INTO settings_designation SELECT 1,machine_id,?,? FROM machine WHERE singleton=1

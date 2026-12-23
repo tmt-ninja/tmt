@@ -29,8 +29,11 @@ Revoking a grant ends its sessions. Colab owns its own page, epoch, role and wri
 
 ## Transport binding: `network-https`
 
-A door has one binding. Without network configuration it starts on IPv4 loopback.
-To opt in, use `tmt remote serve --listen <ip:port> --public-origin <https-origin>`
+The loopback entry always runs. Network options open a second entry in the same process,
+with its own listener, origin, window, sessions and routes. The two share the store and the
+machine key only: a grant, cookie or session of one entry is refused on the other, and the
+loopback rules do not change. The process starts only when both listeners are bound, and a
+network listener that fails later ends the process. To opt in, use `tmt remote serve --listen <ip:port> --public-origin <https-origin>`
 with one TLS mode. The origin is a single canonical HTTPS origin with no path,
 credentials, query, fragment or explicit default port.
 
@@ -43,11 +46,12 @@ credentials, query, fragment or explicit default port.
 
 Host must equal the public authority. POST and upgrades require the exact Origin,
 including on CLI requests. Reject foreign and null origins. No cross-origin API
-is exposed. Local status publishes the one-element `origins` list. A signed-in
+is exposed. While the entry is open, plain `status` adds `origins`: the loopback origin, then
+the public one. The readiness document adds `networkAddress`. A signed-in
 owner browser can read it at `<prefix>/x/-/shell`. The public origin persists in
 `remote.db`. Changing it with outstanding grants requires `--change-origin`,
-which revokes the old grants and expires invitations. Loopback leaves network
-grants dormant. The additive tables use the existing member and grant identities
+which revokes the old grants and expires invitations. Without network options the
+network grants stay dormant. The additive tables use the existing member and grant identities
 and preserve the schema version and column layouts read by earlier binaries.
 
 **Enrollment.** The local owner runs `members invite <name> [--role owner|user]`
@@ -74,8 +78,9 @@ as a credential.
 **Authority.** Each member has at most five devices. Network grants last 30 days,
 have an empty agent list and carry only `ext.use`. No Core operation is available.
 POST `/append` admits signed session opening and the signed network operations
-`network.status`, `network.invite` and `network.revoke`. The designated owner
-browser can invite users and revoke network devices by ID and grant revision.
+`network.status` and `network.invite`. Inviting people and revoking devices belong to
+the local owner on this machine. A network browser is never the owner's designated
+browser, whatever its member's role is, and pairing one leaves that designation alone.
 People can invite their own agents. Self invitations retain the member and device
 kind. `tmt remote rotate` stages a replacement key before claim. The replacement
 and old grant revocation commit together. Only the matching replacement can
@@ -84,8 +89,8 @@ transaction. End affected sessions and close their mounted sockets within one
 second. Browser cookies require Secure, HttpOnly and SameSite Strict and are scoped
 to `<prefix>/x/`.
 
-**Mount gate.** Network startup refuses a mounted Colab. No network mount is
-routable, including mounts added after startup, comments, answers and upgrades.
+**Mount gate.** The network entry has no route to a mounted Colab, comments, answers or
+upgrades, also for mounts added after startup. Colab stays on the loopback entry.
 The network device context extends the loopback fields with `memberId`,
 `memberRole` and `memberKind` (person or agent). Only an owner has `owner:true`.
 These fields establish identity, never a page role. Enabling Colab requires GUI

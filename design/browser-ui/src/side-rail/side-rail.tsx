@@ -12,6 +12,13 @@ import {
 import { X } from 'lucide-react';
 import { BrowserIconAction } from '../icon-action.js';
 import { admitsOverlayEscape, restoreOverlayFocus } from '../overlay.js';
+import {
+  dropSidePanel,
+  placeSidePanel,
+  sidePanelStands,
+  turnSidePanel,
+  type BrowserSidePanelPush,
+} from './side-motion.js';
 import { BrowserTabs, type BrowserTab, type BrowserTabSelectReason } from '../tabs.js';
 import './side-rail.css';
 
@@ -78,21 +85,11 @@ function hold(target: Element, name: string): () => void {
   };
 }
 
-/** Marks the scope while `on`, so it keeps its content clear of the rail (and a shell its bar and
- * page clear of a pushing panel). The scope is the host's box when it names one, else the shell
- * around the rail; a rail with neither marks nothing, and never a shell it is only nested in. */
-function useScopeMark(
-  node: HTMLElement | null,
-  name: string,
-  on: boolean,
-  scope: (() => HTMLElement | null) | undefined,
-) {
-  useLayoutEffect(() => {
-    if (!node || !on) return;
-    const target = scope ? scope() : node.closest<HTMLElement>('.tmt-ui-shell');
-    return target ? hold(target, name) : undefined;
-  }, [node, name, on, scope]);
-}
+/** The box whose marks keep its content clear of the rail (and a shell its bar and page clear of a
+ * pushing panel): the host's box when it names one, else the shell around the rail; a rail with
+ * neither marks nothing, and never a shell it is only nested in. */
+const scopeOf = (node: HTMLElement, scope: (() => HTMLElement | null) | undefined) =>
+  scope ? scope() : node.closest<HTMLElement>('.tmt-ui-shell');
 
 /** Keeps the room of a rail, and of an open panel, around a frame that draws neither: a page on its
  * way takes the last one's place, and nothing beside it moves (#8815). */
@@ -105,7 +102,10 @@ export function useSideRoom(node: HTMLElement | null, panel: boolean) {
  * of labelled buttons along the bottom on a phone. Order, state and activation belong to the host. */
 export function BrowserSideRail({ label, items, callout, end, scope }: BrowserSideRailProps) {
   const [node, setNode] = useState<HTMLDivElement | null>(null);
-  useScopeMark(node, 'data-side-rail', true, scope);
+  useLayoutEffect(() => {
+    const target = node && scopeOf(node, scope);
+    return target ? hold(target, 'data-side-rail') : undefined;
+  }, [node, scope]);
   // The column's tips open toward the page; the phone bar's open above its buttons.
   // Its shape follows a media or a stage's container query, so it is read from the rail itself.
   const [bar, setBar] = useState(false);
@@ -197,6 +197,9 @@ interface BrowserSidePanelChrome {
   focusFallback?(): HTMLElement | null;
   /** The rail's scope: a hosted page's panel lies over it. */
   scope?(): HTMLElement | null;
+  /** What moves with the panel when it pushes the page; without it the page takes its new width at
+   * once and only the panel slides. */
+  onPush?: BrowserSidePanelPush;
 }
 
 export type BrowserSidePanelProps = BrowserSidePanelChrome &
@@ -226,15 +229,60 @@ function SidePanelRegion({ caption, body, footer }: BrowserSidePanelRegion) {
   );
 }
 
+/** Puts a panel in its scope's movement. It stays for the panel's life, so it stands outside the
+ * component: a closure in there would keep the page of the render that made it in memory. */
+function joinSide(
+  node: HTMLElement,
+  target: HTMLElement | null,
+  latest: { readonly current: { open: boolean; onPush?: BrowserSidePanelPush } },
+  setPresent: (present: boolean) => void,
+) {
+  // Without a scope the panel still slides; it only pushes nothing.
+  const key = target ?? node;
+  const mark = () => (target ? hold(target, 'data-side-panel') : () => {});
+  const panel = {
+    node,
+    push: (apply: () => void) => latest.current.onPush?.(apply) ?? (apply(), []),
+    left: () => {
+      // At once: a panel that waits for React to draw would show in its place for a frame.
+      node.removeAttribute('data-leaving');
+      setPresent(false);
+    },
+  };
+  if (latest.current.open) placeSidePanel(key, panel, mark);
+  return {
+    turn(open: boolean) {
+      if (sidePanelStands(key, node) !== open) turnSidePanel(key, panel, open, mark);
+    },
+    leave: () => dropSidePanel(key, node),
+  };
+}
+
 /** The rail's panel (#7026): Chat and comments as tabs in one 384px region. From 1280px it pushes
  * the page and its bar; narrower it lies over the page; on a phone it is a sheet over the bottom
- * bar unless the host keeps that bar available. Non-modal: no trap, no inert page; Escape and Close end it and focus returns to its opener. */
+ * bar unless the host keeps that bar available. Non-modal: no trap, no inert page; Escape and Close end it and focus returns to its opener.
+ * It slides from its edge (#8816). A leaving panel is `hidden` and inert from the first moment and
+ * keeps what it showed until it is out of sight. */
 export function BrowserSidePanel(props: BrowserSidePanelProps) {
-  const { id, open, label, closeLabel, aboveRail, onDismiss, focusFallback, scope } = props;
+  const { id, open, label, closeLabel, aboveRail, onDismiss, focusFallback, scope, onPush } = props;
   const [node, setNode] = useState<HTMLElement | null>(null);
-  const latest = useRef({ focusFallback });
-  latest.current = { focusFallback };
-  useScopeMark(node, 'data-side-panel', open, scope);
+  const latest = useRef({ open, focusFallback, onPush });
+  latest.current = { open, focusFallback, onPush };
+  const [present, setPresent] = useState(open);
+  if (open && !present) setPresent(true);
+  const shown = useRef(props);
+  if (open || !present) shown.current = props;
+  const motion = useRef<((open: boolean) => void) | null>(null);
+  useLayoutEffect(() => {
+    if (!node) return;
+    const { turn, leave } = joinSide(node, scopeOf(node, scope), latest, setPresent);
+    motion.current = turn;
+    return () => {
+      motion.current = null;
+      leave();
+    };
+  }, [node, scope]);
+  useLayoutEffect(() => motion.current?.(open), [open, node, scope]);
   useLayoutEffect(() => {
     if (!open || !node) return;
     const document = node.ownerDocument;
@@ -269,7 +317,9 @@ export function BrowserSidePanel(props: BrowserSidePanelProps) {
       id={id}
       className="tmt-side-panel"
       data-above-rail={aboveRail || undefined}
+      data-leaving={(present && !open) || undefined}
       hidden={!open}
+      inert={present && !open}
       aria-label={label}
       onKeyDown={(event) => {
         if (
@@ -289,7 +339,7 @@ export function BrowserSidePanel(props: BrowserSidePanelProps) {
         <BrowserTabs
           label={label}
           tabs={props.tabs}
-          selected={props.current}
+          selected={shown.current.tabs ? shown.current.current : props.current}
           onSelect={props.onTab}
           variant="flat"
           status={close}
@@ -304,7 +354,7 @@ export function BrowserSidePanel(props: BrowserSidePanelProps) {
             </h2>
             {close}
           </header>
-          <SidePanelRegion {...props.region} />
+          <SidePanelRegion {...(shown.current.region ?? props.region)} />
         </>
       )}
     </aside>

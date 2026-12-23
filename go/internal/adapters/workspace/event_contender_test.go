@@ -2,21 +2,21 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
-// Native adapters/src/workspace/tests.rs:321
-// concurrent_event_coalesces_without_waiting_and_last_successful_writer_wins:
-// an event capture that meets a capture in flight does not wait and does not
-// observe; it answers "not published" with no error and the stored snapshot
-// stays the earlier one until the writer in flight commits. A caller that
-// needs its own observation stored cannot rely on an event capture alone.
-func TestWorkspaceEventContenderSkipsWithoutObservingAndTheLastWriterWins(t *testing.T) {
+// An event capture that meets a capture in flight does not wait and does not
+// observe; it answers "not published" with no error. The writer in flight then
+// observes once more, so what the event changed is saved without another event
+// (#8732: with many members starting at once, the last ones were never saved).
+func TestWorkspaceEventContenderSkipsWithoutObservingAndTheWriterCapturesForIt(t *testing.T) {
 	dir := t.TempDir()
 	root := home.Root{Dir: dir, Config: filepath.Join(dir, "config.json")}
 	const socket = "/tmp/example/socket"
@@ -53,8 +53,12 @@ func TestWorkspaceEventContenderSkipsWithoutObservingAndTheLastWriterWins(t *tes
 		err       error
 	}
 	writer := make(chan result, 1)
+	rounds := 0
 	go func() {
 		published, err := publish(func(context.Context) (Snapshot, error) {
+			if rounds++; rounds > 1 {
+				return at(3, "what the contender changed"), nil
+			}
 			close(entered)
 			select {
 			case <-release:
@@ -66,6 +70,8 @@ func TestWorkspaceEventContenderSkipsWithoutObservingAndTheLastWriterWins(t *tes
 	}()
 	select {
 	case <-entered:
+	case done := <-writer:
+		t.Fatalf("the writer returned without observing: %v, %v", done.published, done.err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the writer did not reach its observation within 5 s")
 	}
@@ -89,13 +95,89 @@ func TestWorkspaceEventContenderSkipsWithoutObservingAndTheLastWriterWins(t *tes
 	case <-time.After(5 * time.Second):
 		t.Fatal("the writer did not finish within 5 s")
 	}
-	if got := latest().CapturedAtMs; got != 2 {
-		t.Errorf("after the writer the snapshot is of %d, want the second", got)
+	if got := latest(); rounds != 2 || got.CapturedAtMs != 3 || got.Windows[0].Name != "what the contender changed" {
+		t.Errorf("after %d rounds the snapshot = %d %q", rounds, got.CapturedAtMs, got.Windows[0].Name)
 	}
-	if published, err := publish(func(context.Context) (Snapshot, error) { return at(3, "third layout"), nil }); err != nil || !published {
-		t.Fatalf("the last capture = %v, %v", published, err)
+}
+
+// #8755: reading the settings, the lock and the previous snapshot from a slow
+// disk used the observation's 200 ms, so an event returned without observing
+// although no other capture was in flight. Only the observation has a budget.
+func TestWorkspaceEventBudgetBoundsOnlyTheObservation(t *testing.T) {
+	dir := t.TempDir()
+	root := home.Root{Dir: dir, Config: filepath.Join(dir, "config.json")}
+	const socket = "/tmp/example/socket"
+	key := digestHex([]byte(socket))
+	if err := ensureWorkspaceStore(root, key); err != nil {
+		t.Fatal(err)
 	}
-	if got := latest(); got.CapturedAtMs != 3 || got.Windows[0].Name != "third layout" {
-		t.Errorf("the last writer's snapshot = %d %q", got.CapturedAtMs, got.Windows[0].Name)
+	if _, err := captureRounds(t.Context(), root, key, true, func(ctx context.Context, _ *publicationStore, _ bool) (bool, error) {
+		if deadline, bounded := ctx.Deadline(); bounded {
+			t.Errorf("reading the store must end within %s", time.Until(deadline))
+		}
+		return false, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	published, err := captureTmuxEvent(t.Context(), root, socket, nil, func(ctx context.Context) (Snapshot, error) {
+		if _, bounded := ctx.Deadline(); !bounded {
+			t.Error("the observation has no budget")
+		}
+		return DecodeSnapshot(snapshotFixture(t, socket, 1, 1))
+	})
+	if err != nil || !published {
+		t.Fatalf("capture = %v, %v", published, err)
+	}
+}
+
+// On a busy host captures fail. A mark lets one hook try before its period; if
+// that hook put the mark back, every hook of every agent would observe again.
+func TestWorkspaceMissedMarkAllowsOneAttemptInsideThePeriod(t *testing.T) {
+	process := core.ProcessIncarnation{PID: 42, StartIdentity: "ps-v1:Sat Jan 1 00:00:00 2000"}
+	for name, admit := range map[string]func(*publicationStore, uint64, bool) (bool, error){
+		"tmux": func(store *publicationStore, nowMs uint64, due bool) (bool, error) {
+			return store.admitCapture(process, nowMs, due)
+		},
+		"built-in": func(store *publicationStore, nowMs uint64, due bool) (bool, error) {
+			return store.admitPeriod(nowMs, due)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			root := home.Root{Dir: dir, Config: filepath.Join(dir, "config.json")}
+			key := digestHex([]byte("/tmp/example/socket"))
+			if err := ensureWorkspaceStore(root, key); err != nil {
+				t.Fatal(err)
+			}
+			busy := errors.New("the host did not answer in time")
+			observed := 0
+			hook := func(nowMs uint64, answer error) error {
+				_, err := captureRounds(t.Context(), root, key, false, func(_ context.Context, store *publicationStore, due bool) (bool, error) {
+					if admitted, err := admit(store, nowMs, due); err != nil || !admitted {
+						return false, err
+					}
+					observed++
+					return false, answer
+				})
+				return err
+			}
+			if err := hook(1000, nil); err != nil || observed != 1 {
+				t.Fatalf("the period's own capture = %v after %d observations", err, observed)
+			}
+			if _, err := captureRounds(t.Context(), root, key, true, func(context.Context, *publicationStore, bool) (bool, error) {
+				return false, busy
+			}); !errors.Is(err, busy) {
+				t.Fatalf("the event = %v, want its failure", err)
+			}
+			if err := hook(1001, busy); !errors.Is(err, busy) || observed != 2 {
+				t.Fatalf("the hook after a failed event = %v after %d observations, want one try", err, observed)
+			}
+			if err := hook(1002, nil); err != nil || observed != 2 {
+				t.Fatalf("a further hook inside the period = %v after %d observations, want none", err, observed)
+			}
+			if err := hook(1001+capturePeriodMs, nil); err != nil || observed != 3 {
+				t.Fatalf("the hook after the period = %v after %d observations, want one more", err, observed)
+			}
+		})
 	}
 }

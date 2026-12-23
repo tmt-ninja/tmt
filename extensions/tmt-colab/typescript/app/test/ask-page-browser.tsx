@@ -424,6 +424,8 @@ export async function mount(
     headingless?: boolean;
     /** A checked to-do in each section after the first three, so each counts as done. */
     outlineTodos?: boolean;
+    /** Open to-dos with these texts, after the page's own blocks. */
+    todoTexts?: readonly string[];
     /** The page's title, when it is not the fixture's short one. */
     pageTitle?: string;
     structuredKind?: 'diagram' | 'duplicate' | 'image' | 'mockup' | 'table';
@@ -641,6 +643,25 @@ export async function mount(
       ? { creationRecipient: { machineId: destination().machine, agentId: destination().agent } }
       : {}),
   };
+  if (options.todoTexts)
+    current = {
+      ...current,
+      blocks: {
+        ...current.blocks,
+        ...Object.fromEntries(
+          options.todoTexts.map((s, n) => [
+            id(970 + n),
+            {
+              type: 'todo',
+              parent: 'root',
+              pos: `zz${n}`,
+              props: { checked: false },
+              text: { s, marks: [] },
+            },
+          ]),
+        ),
+      },
+    };
   if (options.scaleTodos)
     current = {
       ...current,

@@ -91,7 +91,7 @@
     "mention-chips.spec.ts": 32,
     "mention-send.spec.ts": 87,
     "mention-surfaces.spec.ts": 43,
-    "message-attachment-captures.spec.ts": 1,
+    "message-attachment-layout.spec.ts": 25,
     "message-composer.spec.ts": 61,
     "message-echo.spec.ts": 91,
     "message-editing.spec.ts": 3,

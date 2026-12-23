@@ -63,3 +63,19 @@ func (d *Door) Serve(ctx context.Context, site *Site, server ownerServer, events
 	}
 	return d.Run(ctx, site)
 }
+
+// Start runs a second entry beside the one that Serve owns, until ctx ends. A
+// listener that fails calls failed. wait returns after its last connection.
+func (d *Door) Start(ctx context.Context, site *Site, failed func()) (wait func() error) {
+	var loop sync.WaitGroup
+	var err error
+	loop.Go(func() {
+		if err = d.Run(ctx, site); err != nil {
+			failed()
+		}
+	})
+	return func() error {
+		loop.Wait()
+		return err
+	}
+}

@@ -1,9 +1,14 @@
 package ops
 
-// After a read lands (workspace/moving.rs prune_member_placement and
-// save_landing, placement.rs pruned): a confirmed move saves where it
-// landed once the roster shows it; otherwise members that left a group
-// are pruned from its saved order.
+import (
+	"maps"
+	"slices"
+)
+
+// A confirmed move saves where it landed once the roster shows it. A read
+// that does not show a member never changes the saved order: the member may be
+// back on the next one (a restored workspace fills up one member at a time).
+// Only a person's own move or leave deletes a saved place.
 
 func (o MemberOrder) sameMembers(members []string) bool {
 	if len(o) != len(members) {
@@ -51,82 +56,66 @@ func (o *MemberOrder) remove(member string) {
 	*o = append(append(append(MemberOrder{}, kept[:insert]...), promoted...), kept[insert:]...)
 }
 
-// pruned drops members no longer observed in their group; false when
-// nothing changes or the roster cannot say.
-func (p Placements) pruned(roster *OpsRoster) (Placements, bool) {
-	if len(p) == 0 || roster.Observation != ObservationComplete {
-		return nil, false
+// keeping is draft, an order over the members a person could see, with every
+// saved place it could not show: an unseen member stays after the one it
+// followed, and a member the person did not renest keeps its unseen parent.
+func (o MemberOrder) keeping(draft MemberOrder) MemberOrder {
+	seen := make([]string, len(draft))
+	for index, entry := range draft {
+		seen[index] = entry.member
 	}
-	var next Placements
-	for room, group := range p {
-		var observed map[string]bool
-		var squad *OpsSquad
-		for i := range roster.Squads {
-			if roster.Squads[i].RoomID == room {
-				squad = &roster.Squads[i]
-			}
+	shown := o.admitted(seen)
+	next := append(MemberOrder(nil), draft...)
+	for index, entry := range next {
+		if o.index(entry.member) >= 0 && sameParent(entry.parent, shown.parent(entry.member)) {
+			next[index].parent = o.parent(entry.member)
 		}
-		switch {
-		case squad != nil && squad.Observation == ObservationComplete:
-			observed = map[string]bool{}
-			for _, id := range squad.Members {
-				observed[id] = true
-			}
-		case squad == nil && room == "" && roster.complete():
-			observed = map[string]bool{}
-			for _, member := range roster.pool() {
-				observed[member.ID] = true
-			}
-		case squad == nil && roster.complete():
-			observed = map[string]bool{}
-		default:
+	}
+	at := 0
+	for _, entry := range o {
+		if index := next.index(entry.member); index >= 0 {
+			at = index + 1
 			continue
 		}
-		var removed []string
-		for _, entry := range group {
-			if !observed[entry.member] {
-				removed = append(removed, entry.member)
-			}
-		}
-		if len(removed) == 0 {
-			continue
-		}
-		if next == nil {
-			next = Placements{}
-			for key, value := range p {
-				next[key] = append(MemberOrder(nil), value...)
-			}
-		}
-		pruned := next[room]
-		for _, id := range removed {
-			pruned.remove(id)
-		}
-		next[room] = pruned
+		next = slices.Insert(next, at, entry)
+		at++
 	}
-	if next == nil {
-		return nil, false
-	}
-	for room, group := range next {
-		if len(group) == 0 {
-			delete(next, room)
-		}
-	}
-	return next, true
+	return next
 }
 
-// pruneMemberPlacement runs after each landed read.
-func (a *boardApp) pruneMemberPlacement() {
-	if m := a.moving; m != nil && m.awaitingRoster {
-		a.saveLanding()
+func (o MemberOrder) index(member string) int {
+	return slices.IndexFunc(o, func(entry placementEntry) bool { return entry.member == member })
+}
+
+// placing is the saved placements with one group's new order.
+func (p Placements) placing(room *string, draft MemberOrder) Placements {
+	next := maps.Clone(p)
+	if next == nil {
+		next = Placements{}
+	}
+	next[placementKey(room)] = p[placementKey(room)].keeping(draft)
+	return next
+}
+
+// leaving is the placements without member's place in room.
+func (p Placements) leaving(room *string, member string) Placements {
+	next, key := maps.Clone(p), placementKey(room)
+	group := append(MemberOrder(nil), p[key]...)
+	group.remove(member)
+	if len(group) == 0 {
+		delete(next, key)
+	} else {
+		next[key] = group
+	}
+	return next
+}
+
+// forgetPlace deletes the place of a member that a person took out of room.
+func (a *boardApp) forgetPlace(room *string, member string) {
+	if a.savingPlacement || a.workspace.Placements[placementKey(room)].index(member) < 0 {
 		return
 	}
-	snapshot := a.snapshot()
-	if a.savingPlacement || a.placementPruneFailed || a.moving != nil || snapshot == nil {
-		return
-	}
-	if next, ok := a.workspace.Placements.pruned(&snapshot.Roster); ok {
-		a.savePlacement(next, nil, savePrune, "")
-	}
+	a.savePlacement(a.workspace.Placements.leaving(room, member), nil, saveLeft, "")
 }
 
 func (a *boardApp) selectLanding(m *boardMoving) {
@@ -148,6 +137,9 @@ func (a *boardApp) selectLanding(m *boardMoving) {
 // saveLanding saves a confirmed move's landing once the roster shows it.
 func (a *boardApp) saveLanding() {
 	m := a.moving
+	if m == nil || !m.awaitingRoster {
+		return
+	}
 	order := m.order
 	snapshot := a.snapshot()
 	if snapshot == nil || a.err != nil {
@@ -173,16 +165,16 @@ func (a *boardApp) saveLanding() {
 		a.say("Membership updated. Placement not saved: The member list changed. Lift the agent again.")
 		return
 	}
-	next := Placements{}
-	for key, value := range a.workspace.Placements {
-		next[key] = value
+	next := a.workspace.Placements
+	if !m.alsoJoin {
+		next = next.leaving(m.source, m.member)
 	}
+	next = next.placing(m.target, order.draft)
 	var reveal *OpsTarget
 	if parent := order.draft.parent(m.member); parent != nil {
 		target := memberTarget(m.target, *parent)
 		reveal = &target
 	}
-	next[placementKey(m.target)] = order.draft
 	notice := saveLanded
 	if m.alsoJoin {
 		notice = saveLinked

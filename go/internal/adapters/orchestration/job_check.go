@@ -146,6 +146,7 @@ func invalidJobField(field, reason string) *core.RequestFailure {
 // error code and what an evaluator used; reading one job gives everything.
 type jobCheckRun struct {
 	Outcome         core.OrchCheckOutcome `json:"outcome"`
+	WithoutApproval bool                  `json:"withoutApproval,omitzero"` // it had no valid approval when it ran
 	Summary         string                `json:"summary,omitempty"`
 	ErrorCode       core.CheckErrorCode   `json:"errorCode,omitempty"`
 	FinishedAtMs    *uint64               `json:"finishedAtMs"`
@@ -169,7 +170,7 @@ type jobEvaluatorRun struct {
 }
 
 func projectCheckRun(run core.OrchCheckRun, full bool) *jobCheckRun {
-	view := &jobCheckRun{Outcome: run.Outcome, FinishedAtMs: run.FinishedMs, MissedThroughMs: run.MissedThroughMs}
+	view := &jobCheckRun{Outcome: run.Outcome, WithoutApproval: run.WithoutApproval, FinishedAtMs: run.FinishedMs, MissedThroughMs: run.MissedThroughMs}
 	if run.Result != nil {
 		view.Summary = run.Result.Summary
 		if run.Result.Error != nil {

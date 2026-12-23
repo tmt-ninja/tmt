@@ -2526,6 +2526,8 @@ test('Chat working dots occupy the reply slot at each width', async ({ page }) =
       await expect(indicator).toBeVisible();
       await expect(indicator.locator('.tmt-chat-typing-dots > span')).toHaveCount(3);
       if (process.env.COLAB_CAPTURE_DIR) await capture(page, chat, `working-${width}`);
+      // The panel slides in (#8816); its parts are measured one after another.
+      await expect(page.locator('[data-side-panel-moving]')).toHaveCount(0);
       const bubble = await entry.locator('.tmt-chat-bubble').boundingBox();
       const placeholder = await agentPlaceholder(chat).locator('.tmt-chat-bubble').boundingBox();
       expect(placeholder!.y - (bubble!.y + bubble!.height)).toBeCloseTo(16, 0);

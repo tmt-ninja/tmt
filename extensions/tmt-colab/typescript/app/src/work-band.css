@@ -301,6 +301,13 @@ a.work-row-title:hover {
   .workspace[data-pin-settled]:has(.structured-layout) > .page-mobile-title {
     transition: padding-inline-start var(--tmt-ui-motion-base) var(--tmt-ui-motion-ease-out);
   }
+  /* The side panel moves the page itself, after one change of width (#8816). */
+  [data-side-panel-moving]
+    .workspace[data-pin-settled]:has(.structured-layout)
+    > .page-mobile-title,
+  [data-side-panel-moving] .structured-layout {
+    transition: none;
+  }
   /* A closed outline gives its column back to the title as well (#6611). */
   .workspace:is(
       :has(.structured-layout .page-outline-toggle[aria-expanded='false']),

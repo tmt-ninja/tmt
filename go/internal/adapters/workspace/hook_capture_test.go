@@ -31,7 +31,7 @@ func TestBuiltinHookCaptureAdmitsOncePerPeriod(t *testing.T) {
 		{50_000, true},
 		{50_001, false},
 	} {
-		if got, err := store.admitPeriod(step.now); err != nil || got != step.want {
+		if got, err := store.admitPeriod(step.now, false); err != nil || got != step.want {
 			t.Fatalf("admitPeriod(%d) = %t, %v, want %t", step.now, got, err, step.want)
 		}
 	}
@@ -39,7 +39,7 @@ func TestBuiltinHookCaptureAdmitsOncePerPeriod(t *testing.T) {
 	if err := os.WriteFile(stamp, []byte(`{"version":1,"attemptedAtMs":1,"extra":0}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := store.admitPeriod(200_000); err == nil || got {
+	if got, err := store.admitPeriod(200_000, false); err == nil || got {
 		t.Fatalf("malformed stamp admitted: %t, %v", got, err)
 	}
 }
@@ -78,7 +78,7 @@ func TestBuiltinHookCaptureStampReadsNumbersAsJavaScriptDoes(t *testing.T) {
 			if err := os.WriteFile(stamp, []byte(row.stamp), 0600); err != nil {
 				t.Fatal(err)
 			}
-			got, err := store.admitPeriod(row.now)
+			got, err := store.admitPeriod(row.now, false)
 			if got != row.admitted || (err != nil) != row.refused {
 				t.Fatalf("admitPeriod = %t, %v; want admitted %t, refused %t", got, err, row.admitted, row.refused)
 			}

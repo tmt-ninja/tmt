@@ -46,7 +46,7 @@ var commandHelp = map[string]clistyle.HelpSpec{
 		"serve --json", "Print the bound descriptor for local testing",
 		clistyle.HelpOption{Long: "foreground", Description: "Keep the door owned by this command"},
 		clistyle.HelpOption{Long: "background", Description: "Detach after the private readiness handoff"},
-		clistyle.HelpOption{Long: "listen", Value: "<ip:port>", Description: "Enable the network binding without mounted Colab"},
+		clistyle.HelpOption{Long: "listen", Value: "<ip:port>", Description: "Also open a network entry; the loopback entry stays"},
 		clistyle.HelpOption{Long: "public-origin", Value: "<https-origin>", Description: "Exact public origin"},
 		clistyle.HelpOption{Long: "tls", Value: "<direct|proxy>", Description: "Select one TLS boundary"},
 		clistyle.HelpOption{Long: "tls-cert", Value: "<file>", Description: "Direct TLS certificate"},

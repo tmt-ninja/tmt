@@ -59,11 +59,6 @@ func (s *Store) BindOrigin(ctx context.Context, origin string, change bool) erro
 	return err
 }
 
-func ownerBrowser(tx *sql.Tx, m Member, g remoteprotocol.Grant) bool {
-	id, err := designated(tx)
-	return err == nil && id == g.ClientID && m.Role == "owner" && g.Kind == "browser"
-}
-
 type Invitation struct {
 	ID      string `json:"inviteId"`
 	Member  string `json:"memberId"`
@@ -124,7 +119,8 @@ func (s *Store) Invite(ctx context.Context, origin string, actor *remoteprotocol
 					replace = creator
 				}
 			case in.Owner == m.MemberID:
-			case !ownerBrowser(tx, m, *actor):
+			default:
+				// Inviting people is the local owner's act, on this machine.
 				return out, denied()
 			}
 		} else if in.Self {
@@ -241,17 +237,6 @@ func (s *Store) ClaimInvite(ctx context.Context, e remoteprotocol.Enrollment, co
 		if err := one(tx, "INSERT INTO member_machines VALUES(?,?,?,?)", e.MachineID, g.ClientID, member, now); err != nil {
 			return out, err
 		}
-		if creator == "local-owner" && e.Kind == "browser" {
-			m, err := personIn(tx, e.MachineID, member)
-			if err != nil {
-				return out, err
-			}
-			if m.Role == "owner" {
-				if err := designate(ctx, tx, g, e.Origin, now); err != nil {
-					return out, err
-				}
-			}
-		}
 		if err := one(tx, "UPDATE invites SET used_at_ms=?,claimed_id=? WHERE invite_id=? AND used_at_ms IS NULL", now, g.ClientID, e.OfferID); err != nil {
 			return out, err
 		}
@@ -277,22 +262,4 @@ func (s *Store) Principal(ctx context.Context, g remoteprotocol.Grant) (id, role
  JOIN member_machines mm USING(remote_id,member_id) JOIN grants g USING(client_id)
  WHERE g.client_id=? AND g.revision=? AND g.origin=? AND g.disabled=0 AND m.revoked_at_ms IS NULL`, g.ClientID, g.Revision, g.Origin).Scan(&id, &role, &kind)
 	return
-}
-
-func (s *Store) NetworkRevoke(ctx context.Context, actor remoteprotocol.Grant, client string, revision uint64) error {
-	_, err := writeLocal(ctx, s, func(tx *sql.Tx, now uint64) (bool, error) {
-		m, err := networkActor(ctx, tx, actor, now)
-		if err != nil || !ownerBrowser(tx, m, actor) {
-			return false, denied()
-		}
-		target, ok, err := grantIn(ctx, tx, client)
-		if err != nil || !ok || target.Origin != actor.Origin || target.Revision != revision || target.Disabled || client == actor.ClientID {
-			return false, conflict()
-		}
-		if err := revokeIn(ctx, tx, client, now); err != nil {
-			return false, err
-		}
-		return true, fence(tx, client, now)
-	})
-	return err
 }
