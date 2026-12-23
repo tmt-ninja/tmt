@@ -8,20 +8,52 @@
     8802
   ],
   "start": [
-    "A check job that waits for approval, and a daily limit that is reached."
+    "A check job that waits for approval. It has a script and no evaluator.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
   ],
   "steps": [
-    "A person sets the limits to unlimited and switches the approval off, in a terminal.",
-    "An agent tries the same.",
-    "Switch both on again."
+    "An agent tries to switch the approval and the limits off, and to approve the check.",
+    "A person switches the approval off, in a terminal, and later on again.",
+    "The person approves the check, lifts both limits and sets one again."
   ],
   "expect": [
-    "The check runs without a question, and use is still counted and shown.",
-    "The agent is refused.",
-    "With both on again, a changed check waits for approval, and nobody has to guess why it does not run."
+    "The agent is refused, and nothing changes.",
+    "With the approval off, the check runs without a question and its owner gets the finding.",
+    "With it on again, the check waits, and each message and the list say why and name the command.",
+    "Use is still counted and shown without a limit."
   ],
   "symptom": [
     "A check does not run, and nothing says that a limit or an approval holds it."
   ],
-  "automated_by": "No script yet"
+  "control": "The check does not run before the switch.",
+  "proof": {
+    "fails_on": [],
+    "passes_on": [
+      "80fcaf645c"
+    ],
+    "by": "qa-claude; no build is known to fail here"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "check_jobs.py",
+  "variants": [
+    {
+      "name": "switches",
+      "runs": 3,
+      "what": "approval and limits, off and on"
+    }
+  ],
+  "automated_by": "Tests of #8802 cover the switch. A run that reaches the limit needs an evaluator, which this case does not have"
 }
