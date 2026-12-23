@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 func TestNoListenerWithoutAdmission(t *testing.T) {
@@ -71,6 +72,81 @@ func TestARunningDoorEndsWhenRemoteIsNoLongerOn(t *testing.T) {
 				t.Fatalf("door ended with %v after %v, stop %t", err, took, stop.Load())
 			}
 		})
+	}
+}
+
+// holdSettings keeps the settings lock, as a stuck writer would.
+func holdSettings(t *testing.T, root string) (release func()) {
+	t.Helper()
+	file, err := os.OpenFile(filepath.Join(root, "remote", "settings.lock"), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The door's own read holds the lock for a moment.
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(time.Millisecond) {
+		locked, err := sys.TryLockExclusive(file)
+		if locked {
+			break
+		}
+		if err != nil || time.Now().After(deadline) {
+			file.Close()
+			t.Fatalf("settings lock: %v", err)
+		}
+	}
+	t.Cleanup(func() { file.Close() })
+	return func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func TestBusySettingsAreNotAnAnswer(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	if err := remotestore.SetAccess(root, true); err != nil {
+		t.Fatal(err)
+	}
+	admission, err := Admit(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := holdSettings(t, root)
+	if _, err := Admit(root); !remoteRefusal(err, remotestore.AccessUnavailable) {
+		t.Fatalf("new door with busy settings: %v", err)
+	}
+	var stop atomic.Bool
+	var held time.Time
+	err = admission.WhileOn(&stop, func(ctx context.Context) error {
+		wait := func(d time.Duration) bool {
+			select {
+			case <-ctx.Done():
+				return false
+			case <-time.After(d):
+				return true
+			}
+		}
+		// Two short holds: a good read in between starts the count again.
+		for range 2 {
+			if !wait(6 * time.Second) {
+				t.Error("a passing hold ended the door")
+				return nil
+			}
+			release()
+			if !wait(3 * time.Second) {
+				t.Error("the door ended after the settings were free again")
+				return nil
+			}
+			release = holdSettings(t, root)
+		}
+		held = time.Now()
+		if wait(20 * time.Second) {
+			t.Error("a lasting hold did not end the door")
+		}
+		return nil
+	})
+	if took := time.Since(held); !remoteRefusal(err, remotestore.AccessUnavailable) || took < accessPatience-time.Second || took > accessPatience+5*time.Second {
+		t.Fatalf("lasting hold ended with %v after %v", err, took)
 	}
 }
 

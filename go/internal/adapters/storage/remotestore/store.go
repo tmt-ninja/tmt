@@ -289,13 +289,15 @@ func openPrivateFile(dir *os.File, leaf string, flags int) (*os.File, error) {
 	return file, nil
 }
 
+var errPrivateMode = errors.New("unexpected owner, type or mode")
+
 func checkPrivateMode(file *os.File, expected uint32) error {
 	info, err := sys.FingerprintFile(file)
 	if err != nil {
 		return err
 	}
 	if info.UID != uint32(os.Geteuid()) || info.Mode&0o170777 != expected {
-		return errors.New("unexpected owner, type or mode")
+		return errPrivateMode
 	}
 	return nil
 }

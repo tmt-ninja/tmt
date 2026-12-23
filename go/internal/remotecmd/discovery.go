@@ -105,6 +105,8 @@ func discover(command string, projection control.Projection, asJSON bool, out *o
 			hint = "Remote is turned off; turn it on in a terminal with tmt remote on"
 		case "damaged":
 			hint = "settings.json cannot be read, so Remote stays off; run tmt remote on in a terminal"
+		case "unavailable":
+			hint = "the settings are busy or cannot be read now; run tmt remote status again"
 		}
 	}
 	if asJSON {

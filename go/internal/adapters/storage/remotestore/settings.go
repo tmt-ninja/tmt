@@ -235,12 +235,19 @@ func settingsLock(dir *os.File) (*os.File, error) {
 	}
 }
 
+// errSettingsDamaged marks a settings.json whose type, owner or permission
+// refuses every read. Other errors can pass by themselves.
+var errSettingsDamaged = errors.New("settings.json cannot be read")
+
 func readSettingsFile(dir *os.File) ([]byte, bool, error) {
 	file, err := openPrivateFile(dir, settingsLeaf, os.O_RDONLY)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
 	if err != nil {
+		if errors.Is(err, errPrivateMode) || errors.Is(err, fs.ErrPermission) || sys.IsSymlinkRefusal(err) {
+			err = errors.Join(errSettingsDamaged, err)
+		}
 		return nil, false, err
 	}
 	defer file.Close()

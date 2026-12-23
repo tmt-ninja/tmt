@@ -1485,16 +1485,19 @@ installation and after an upgrade: off exists only when a person chose it. On st
   `network-https` binding, in the foreground, in the background and as a child of Colab. A refusal is
   `REMOTE_OFF`. No option, environment variable, hook, clock, extension or upgrade passes it.
   `open` and `pair` give the same refusal.
-- **Fails closed.** A file that cannot be read, or an `enabled` that is not a boolean, means off:
-  `REMOTE_SETTINGS_DAMAGED`. Only `on` and `off` may replace such a file; every other settings write
+- **Fails closed.** A file that is not a JSON object, whose type, owner or permission refuses every
+  read, or whose `enabled` is not a boolean, means off: `REMOTE_SETTINGS_DAMAGED`. Only `on` and `off` may replace such a file; every other settings write
   refuses, because it would drop the choice. Another invalid value does not change on or off.
+- **Busy is not damaged.** While the settings are locked or an error can pass by itself, a new door
+  refuses with `REMOTE_SETTINGS_UNAVAILABLE`, and `off` returns the error because it recorded nothing.
 - **Running door.** `off` records the choice and then stops the door like `tmt remote stop`. A door
   also reads the setting every second. When Remote is no longer on, it stops listening and ends by
-  the ordinary shutdown within 5 seconds. Only a Core call whose cleanup is still running can take longer.
+  the ordinary shutdown within 5 seconds. A setting that is only unavailable is read again; the door
+  ends when that lasts for 10 seconds. Only a Core call whose cleanup is still running can take longer.
   Pairings and grants are kept.
 - **On needs a person.** `on` asks for confirmation on an interactive terminal and has no `--json`.
   `off` works from anywhere. `off --json` returns `{"access":"off","stopped":<bool>}`.
-- **State.** `settings --json` has `access`: `on`, `off` or `damaged`. Human `status` names it too;
+- **State.** `settings --json` has `access`: `on`, `off`, `damaged` or `unavailable`. Human `status` names it too;
   the status documents do not change.
 - **Upgrade.** An upgrade never writes this setting. A file that was already damaged turns Remote off
   with the new version, and the refusal says so. A restart that would be refused leaves the running

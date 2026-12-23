@@ -8,11 +8,17 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
-// accessInterval bounds how long a running door goes on after Remote is
-// turned off: one interval, plus the settings lock's own bound.
-const accessInterval = time.Second
+const (
+	// accessInterval bounds how long a running door goes on after Remote is
+	// turned off: one interval, plus the settings lock's own bound.
+	accessInterval = time.Second
+	// accessPatience is how long the setting may stay unavailable (busy, or a
+	// passing error) before a running door ends.
+	accessPatience = 10 * time.Second
+)
 
 var errNotAdmitted = errors.New("remote door was not admitted")
 
@@ -45,9 +51,10 @@ func (a Admission) Network(binding NetworkBinding) (*Door, error) {
 	return binding.bind()
 }
 
-// WhileOn runs the door under WithShutdown and reads the setting again every interval. When
-// Remote is no longer on it sets stop, the same path as an ordinary stop, and
-// returns the refusal.
+// WhileOn runs the door under WithShutdown and reads the setting again every
+// interval. When Remote is off or its file is damaged it sets stop at once, the
+// same path as an ordinary stop, and returns the refusal. A setting that is
+// only unavailable ends the door when that lasts for accessPatience.
 func (a Admission) WhileOn(stop *atomic.Bool, run func(context.Context) error) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	var refusal error
@@ -55,17 +62,31 @@ func (a Admission) WhileOn(stop *atomic.Bool, run func(context.Context) error) e
 	monitor.Go(func() {
 		ticker := time.NewTicker(accessInterval)
 		defer ticker.Stop()
+		var unavailable time.Time
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
 			}
-			if err := remotestore.CheckAccess(a.root); err != nil {
-				refusal = err
-				stop.Store(true)
-				return
+			began := time.Now()
+			err := remotestore.CheckAccess(a.root)
+			if err == nil {
+				unavailable = time.Time{}
+				continue
 			}
+			var answer *remoteprotocol.Error
+			if errors.As(err, &answer) && answer.Code == remotestore.AccessUnavailable {
+				if unavailable.IsZero() {
+					unavailable = began
+				}
+				if time.Since(unavailable) < accessPatience {
+					continue
+				}
+			}
+			refusal = err
+			stop.Store(true)
+			return
 		}
 	})
 	err := WithShutdown(stop, run)

@@ -14,17 +14,22 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
-// accessState is "on", or why no door may serve: "off" or "damaged".
+// accessState is "on", why no door may serve ("off" or "damaged"), or
+// "unavailable" while the settings cannot be read.
 func accessState(root string) string {
 	var refusal *remoteprotocol.Error
-	switch err := remotestore.CheckAccess(root); {
+	err := remotestore.CheckAccess(root)
+	switch {
 	case err == nil:
 		return "on"
-	case errors.As(err, &refusal) && refusal.Code == remotestore.AccessOff:
+	case !errors.As(err, &refusal):
+		return "unavailable"
+	case refusal.Code == remotestore.AccessOff:
 		return "off"
-	default:
+	case refusal.Code == remotestore.AccessDamaged:
 		return "damaged"
 	}
+	return "unavailable"
 }
 
 func (c command) turnOn() error {
@@ -48,10 +53,13 @@ func (c command) turnOn() error {
 }
 
 // turnOff records the choice first, so a door that does not answer the stop
-// request still ends by itself.
+// request still ends by itself. A choice that was not recorded is an error,
+// unless the file already keeps every door closed.
 func (c command) turnOff(ctx context.Context) error {
-	if err := remotestore.SetAccess(c.root, false); err != nil && accessState(c.root) == "on" {
-		return err
+	if err := remotestore.SetAccess(c.root, false); err != nil {
+		if state := accessState(c.root); state != "off" && state != "damaged" {
+			return err
+		}
 	}
 	stopped, err := c.client.Stop(ctx)
 	if err == nil && stopped {

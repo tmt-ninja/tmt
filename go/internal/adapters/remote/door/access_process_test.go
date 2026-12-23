@@ -21,7 +21,7 @@ const storageRootFixture = `#!/bin/sh
 printf '{"dataRoot":"%s/state"}' "$HOME"
 `
 
-func TestRemoteTurnsOnOnlyAfterAnAnswerInATerminal(t *testing.T) {
+func TestRemoteChoiceIsRecordedOrRefused(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	root := t.TempDir()
@@ -37,6 +37,7 @@ func TestRemoteTurnsOnOnlyAfterAnAnswerInATerminal(t *testing.T) {
 	if err := remotestore.SetAccess(state, false); err != nil {
 		t.Fatal(err)
 	}
+	environment := []string{"HOME=" + root, "TMT_EXECUTABLE=" + filepath.Join(root, "core"), "TMT_HOME=" + filepath.Join(root, "home"), "PATH=" + root, "NO_COLOR=1"}
 	answer := func(line string) string {
 		t.Helper()
 		master, slave, err := sys.OpenPTY(120, 20)
@@ -46,7 +47,7 @@ func TestRemoteTurnsOnOnlyAfterAnAnswerInATerminal(t *testing.T) {
 		defer master.Close()
 		defer slave.Close()
 		c := exec.CommandContext(ctx, exe, "on")
-		c.Env = []string{"HOME=" + root, "TMT_EXECUTABLE=" + filepath.Join(root, "core"), "TMT_HOME=" + filepath.Join(root, "home"), "PATH=" + root, "NO_COLOR=1"}
+		c.Env = environment
 		var out bytes.Buffer
 		c.Stdin, c.Stdout, c.Stderr = slave, &out, slave
 		if _, err := master.WriteString(line + "\n"); err != nil {
@@ -56,6 +57,25 @@ func TestRemoteTurnsOnOnlyAfterAnAnswerInATerminal(t *testing.T) {
 			t.Fatalf("on: %v %s", err, out.String())
 		}
 		return out.String()
+	}
+	// Off is reported only when it is recorded.
+	if err := remotestore.SetAccess(state, true); err != nil {
+		t.Fatal(err)
+	}
+	release := holdSettings(t, state)
+	off := exec.CommandContext(ctx, exe, "off")
+	off.Env = environment
+	var said bytes.Buffer
+	off.Stdout, off.Stderr = &said, &said
+	if err := clitest.Run(off); err == nil || !strings.Contains(said.String(), "busy") || strings.Contains(said.String(), "Remote is off") {
+		t.Fatalf("off with busy settings: %v %s", err, said.String())
+	}
+	release()
+	if err := remotestore.CheckAccess(state); err != nil {
+		t.Fatalf("a failed off changed the choice: %v", err)
+	}
+	if err := remotestore.SetAccess(state, false); err != nil {
+		t.Fatal(err)
 	}
 	for _, line := range []string{"", "n", "sure"} {
 		if got := answer(line); !strings.Contains(got, "stays off") || !remoteRefusal(remotestore.CheckAccess(state), remotestore.AccessOff) {

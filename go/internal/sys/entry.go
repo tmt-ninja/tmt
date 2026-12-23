@@ -69,6 +69,9 @@ func OpenEntryNoFollow(dir *os.File, name string, flags int, perm os.FileMode) (
 	return os.NewFile(uintptr(fd), name), nil
 }
 
+// IsSymlinkRefusal reports that an open without following links met a symlink.
+func IsSymlinkRefusal(err error) bool { return errors.Is(err, unix.ELOOP) }
+
 // CheckSearchAccess checks execute permission using the effective
 // credentials, without opening the path for reading.
 func CheckSearchAccess(path string) error {

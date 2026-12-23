@@ -60,6 +60,12 @@ func TestAccessIsOffOnlyByChoiceOrDamage(t *testing.T) {
 	if got := accessCode(t, root); got != AccessDamaged {
 		t.Errorf("unsafe file = %q", got)
 	}
+	if err := errors.Join(os.Remove(file), os.Symlink(filepath.Join(root, "elsewhere"), file)); err != nil {
+		t.Fatal(err)
+	}
+	if got := accessCode(t, root); got != AccessDamaged {
+		t.Errorf("symlink = %q", got)
+	}
 }
 
 func TestOnlyAccessRepairsADamagedFile(t *testing.T) {
