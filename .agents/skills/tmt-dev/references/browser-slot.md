@@ -1,21 +1,28 @@
 # Host slots
 
-One [script](../../../../scripts/browser-slot.py) owns both limits of the shared Mac.
+One [script](../../../../scripts/browser-slot.py) owns the limits of the shared Mac.
 
 ## Heavy jobs
 
-Two heavy local jobs at once per host, for every seat: Go or vitest suites, builds
-of the whole tree, installs, tree copies and eval runs. Tests under about 20
-seconds need no place.
+For every seat: Go or vitest suites, builds of the whole tree, installs, tree
+copies and eval runs. Tests under about 20 seconds need no place.
 
 ```sh
 scripts/browser-slot.sh --heavy [--wait-min <n>] -- <command>
+scripts/browser-slot.sh --quick [--wait-min <n>] -- <command>
 ```
 
-Waiters are served in order, for up to 30 minutes by default. Exit 75 means no
-place came in time and the command did not run; it is not a test result. A call
-below a command that holds a place passes through. No new place is given while a
-browser run waits for the host to calm down.
+Two heavy jobs run at once per host, and more only while the host has room.
+`--quick` has one place of its own for a job that ends within 60 seconds, such as
+a focused test or an incremental build; a longer one is stopped with exit 76, so
+run it with `--heavy`. Waiters are served in order, for up to 30 minutes by
+default. Exit 75 means no place came in time and the command did not run; it is
+not a test result. A call below a command that holds a place passes through. No
+new place is given while a browser run waits for the host to calm down.
+
+`scripts/browser-slot.sh --two-places <reason>` returns every seat to places 1 and
+2 alone, with `--quick` queueing as `--heavy`, until `--all-places` or a restart of
+the host. It is tmt-infra-lead's.
 
 ## Browser slot
 
