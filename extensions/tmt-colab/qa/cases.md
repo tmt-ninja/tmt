@@ -254,6 +254,22 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** A temporary interruption offers Retry and shows the technical detail separately.
   A refusal explains the access change. An oversized page offers export guidance. Both omit Retry.
 
+### QA-049 Open a page on a busy computer or a slow connection
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Keep every processor core busy, or limit the browser's network to a slow connection with its
+     cache off.
+  2. Open Colab and then a page. Do this ten times, each time in a new tab.
+- **Expected:** The page opens each time, later than usual but by itself. "This page could not open"
+  with the code "Decoder failed or exceeded its time budget" does not show.
+- **Reproduce:** the browser test below fails on a version without the fix.
+- **Verify:** 10 openings out of 10 as expected.
+- **Automated by:** "a page whose decoder script arrives after more than two seconds still opens" in
+  `typescript/app/e2e/live.spec.ts`; the limits themselves in `typescript/app/test/fold.test.ts`.
+- **Origin:** #8944
+
 ### QA-017 Check About and compact a page
 
 - **Kind:** functional

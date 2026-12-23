@@ -107,7 +107,7 @@ it('the actual Worker accepts and refuses the metadata of a page of blocks as th
       await surface.onmessage({
         data: { id: 1, command: { type: 'apply', updates: [Y.encodeStateAsUpdate(doc)] } },
       });
-      const reply = surface.postMessage.mock.calls[0][0];
+      const reply = surface.postMessage.mock.lastCall![0];
       expect(reply.error === undefined, name).toBe(valid);
       if (valid) {
         for (const [key, value] of Object.entries(meta)) expect(reply[key], name).toEqual(value);
