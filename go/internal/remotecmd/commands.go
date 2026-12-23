@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/control"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
@@ -272,18 +273,18 @@ func (c command) execute() error {
 			return err
 		}
 		if !c.json && !interactive {
-			return remoteprotocol.NewError("REMOTE_CONFIRMATION_REQUIRED", "Pairing needs a terminal for the owner's confirmation, or --json.")
+			return remoteprotocol.NewError("REMOTE_CONFIRMATION_REQUIRED", "No device was paired, because a person must compare the words of the device and confirm them. Run tmt remote pair in a terminal; a program that asks the person itself uses --json.")
 		}
 	case "on":
 		if !interactive {
-			return remoteprotocol.NewError("REMOTE_CONFIRMATION_REQUIRED", "Turning Remote on needs a person's confirmation in a terminal.")
+			return remoteprotocol.NewError("REMOTE_CONFIRMATION_REQUIRED", "Remote was not turned on, because only a person may do that. Run tmt remote on in a terminal and answer the question.")
 		}
 	case "approve", "cancel":
-		if c.name == "approve" && !c.json && !interactive {
-			return remoteprotocol.NewError("REMOTE_CONFIRMATION_REQUIRED", "Approval needs a terminal, or --json confirmation.")
-		}
 		if !remoteprotocol.CoreID(c.words[0]) {
-			return inputError("Invalid operation ID.")
+			return inputError("Nothing was changed: " + c.words[0] + " is not the ID of a held message. Use the ID that the held message shows.")
+		}
+		if c.name == "approve" && !c.json && !interactive {
+			return remoteprotocol.NewError("REMOTE_CONFIRMATION_REQUIRED", "The message was not sent, because a person must read it and confirm it. Run tmt remote approve "+c.words[0]+" in a terminal; a program that asks the person itself uses --json.")
 		}
 	}
 	root, err := discoveryRoot()
@@ -299,6 +300,11 @@ func (c command) execute() error {
 	switch c.name {
 	case "open", "launch", "pair":
 		if err := remotestore.CheckAccess(root); err != nil {
+			return err
+		}
+	}
+	if c.name == "open" && door.ValidOpen(c.words[0]) || c.name == "pair" {
+		if err := c.ensureServing(ctx); err != nil {
 			return err
 		}
 	}

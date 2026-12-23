@@ -159,7 +159,7 @@ func (c command) pair(s *control.Conversation) error {
 				if reason == "" {
 					reason = "ended"
 				}
-				return remoteprotocol.NewError("REMOTE_PAIRING_ENDED", "Pairing ended: "+reason+".")
+				return remoteprotocol.NewError("REMOTE_PAIRING_ENDED", pairingEnded(reason))
 			}
 			if c.json {
 				return nil
@@ -167,6 +167,20 @@ func (c command) pair(s *control.Conversation) error {
 			return clistyle.WriteSuccess(c.out, c.terminal(), c.pairResult(name, e.text("memberId")))
 		}
 	}
+}
+
+func pairingEnded(reason string) string {
+	why, known := map[string]string{
+		"replaced":          "another pairing took its place",
+		"cancelled":         "it was cancelled",
+		"expired":           "nobody finished it within 10 minutes",
+		"too-many-failures": "a wrong code was entered too often",
+		"failed":            "Remote could not store the device",
+	}[reason]
+	if !known {
+		why = reason
+	}
+	return "No device was paired: " + why + ". To start again, run tmt remote pair."
 }
 
 func (c *command) answerPair(s *control.Conversation) error {

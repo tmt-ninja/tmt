@@ -41,7 +41,7 @@ func (s *Store) BindOrigin(ctx context.Context, origin string, change bool) erro
 			return false, err
 		}
 		if len(ids) > 0 && !change {
-			return false, remoteprotocol.NewError("REMOTE_ORIGIN_CHANGED", "Changing the public origin requires --change-origin and re-enrolment.")
+			return false, remoteprotocol.NewError("REMOTE_ORIGIN_CHANGED", "Remote did not start, because devices are paired for "+old+" and not for "+origin+". To keep them, start it with --public-origin "+old+". To move, add --change-origin: this ends the access of those devices, and each needs a new invitation.")
 		}
 		for _, id := range ids {
 			if err := revokeIn(ctx, tx, id, now); err != nil {
@@ -139,8 +139,15 @@ func (s *Store) Invite(ctx context.Context, origin string, actor *remoteprotocol
 			}
 			if in.Owner == "@owner" && actor == nil {
 				ids, err := idsIn(tx, "SELECT member_id FROM network_members JOIN members USING(remote_id,member_id) WHERE role='owner' AND revoked_at_ms IS NULL LIMIT 2")
-				if err != nil || len(ids) != 1 {
-					return out, remoteprotocol.NewError("REMOTE_MEMBER_AMBIGUOUS", "Choose one active person with --owner <member-id>.")
+				if err != nil {
+					return out, err
+				}
+				switch len(ids) {
+				case 0:
+					return out, remoteprotocol.NewError("REMOTE_MEMBER_AMBIGUOUS", "No agent was invited, because there is no owner to put it under. Invite one with tmt remote members invite <name> --role owner, or name a person with --owner <member-id>; tmt remote members lists them.")
+				case 1:
+				default:
+					return out, remoteprotocol.NewError("REMOTE_MEMBER_AMBIGUOUS", "No agent was invited, because there is more than one owner. Say whose agent it is with --owner <member-id>; tmt remote members lists them.")
 				}
 				in.Owner = ids[0]
 			}
