@@ -163,10 +163,17 @@ it('the actual Worker reads work from the document and keeps it through a source
   }
 });
 
+const stalledWorker = () => ({
+  postMessage: vi.fn(),
+  terminate: vi.fn(),
+  onerror: null as null | ((event: unknown) => void),
+  onmessage: null as null | ((event: unknown) => void),
+});
 it('terminates a stalled decoder and rejects further use without publishing output', async () => {
   vi.useFakeTimers();
-  const worker = { postMessage: vi.fn(), terminate: vi.fn(), onerror: null, onmessage: null };
+  const worker = stalledWorker();
   const fold = new Fold(worker as unknown as Worker);
+  worker.onmessage?.({ data: { started: true } });
   const pending = fold.run({ type: 'apply', updates: [] });
   const rejection = expect(pending).rejects.toThrow('time budget');
   await expect(fold.run({ type: 'check', updates: [] })).rejects.toThrow('unavailable');
@@ -179,8 +186,9 @@ it('terminates a stalled decoder and rejects further use without publishing outp
 it('gives a command 1 s more per MiB of input before terminating a stalled decoder', async () => {
   vi.useFakeTimers();
   const MiB = 1024 * 1024;
-  const worker = { postMessage: vi.fn(), terminate: vi.fn(), onerror: null, onmessage: null };
+  const worker = stalledWorker();
   const fold = new Fold(worker as unknown as Worker);
+  worker.onmessage?.({ data: { started: true } });
   expect(decodeBudgetMs({ type: 'apply', updates: [] })).toBe(2000);
   expect(decodeBudgetMs({ type: 'checkpoint', update: new Uint8Array(1) })).toBe(2000);
   expect(decodeBudgetMs({ type: 'checkpoint', update: new Uint8Array(MiB) })).toBe(3000);
@@ -651,13 +659,40 @@ it('reports fixed closed reasons for invalid output, timeout, posting failure, a
     const pending = fold.run({ type: 'apply', updates: [] });
     const rejected = expect(pending).rejects.toThrow('Decoder failed or exceeded its time budget');
     if (kind === 'invalid') worker.onmessage?.({ data: { id: 1, secret: 'PRIVATE_OUTPUT' } });
-    else if (kind === 'timeout') await vi.advanceTimersByTimeAsync(2000);
-    else if (kind === 'close') fold.close();
+    else if (kind === 'timeout') {
+      worker.onmessage?.({ data: { started: true } });
+      await vi.advanceTimersByTimeAsync(2000);
+    } else if (kind === 'close') fold.close();
     await rejected;
     const error = await fold.run({ type: 'apply', updates: [] }).catch((reason: Error) => reason);
     if (!(error instanceof Error)) throw new Error('Expected decoder rejection');
     expect(error.message).toBe(message);
     expect(error.message).not.toContain('PRIVATE_');
+    vi.useRealTimers();
+  }
+});
+
+it('gives a decoder its time only once its script runs, and gives up on one that never starts', async () => {
+  vi.useFakeTimers();
+  try {
+    for (const starts of [true, false]) {
+      const worker = stalledWorker();
+      const fold = new Fold(worker as unknown as Worker);
+      const rejected = expect(fold.run({ type: 'apply', updates: [] })).rejects.toThrow(
+        'Decoder failed or exceeded its time budget',
+      );
+      await vi.advanceTimersByTimeAsync(19_000);
+      expect(worker.terminate).not.toHaveBeenCalled();
+      if (starts) {
+        worker.onmessage?.({ data: { started: true } });
+        await vi.advanceTimersByTimeAsync(1999);
+        expect(worker.terminate).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+      } else await vi.advanceTimersByTimeAsync(1000);
+      expect(worker.terminate).toHaveBeenCalledOnce();
+      await rejected;
+    }
+  } finally {
     vi.useRealTimers();
   }
 });

@@ -29,7 +29,7 @@ it('the actual Worker reads a Work page team, and refuses one that is not a team
     await surface.onmessage({
       data: { id: 1, command: { type: 'apply', updates: [build(team)] } },
     });
-    return surface.postMessage.mock.calls[0][0];
+    return surface.postMessage.mock.lastCall![0];
   };
   const read = await apply('tmt-gui');
   expect(read.error).toBeUndefined();
@@ -62,7 +62,7 @@ it('the actual Worker reads the agent an agent page is bound to, and refuses a m
     await surface.onmessage({
       data: { id: 1, command: { type: 'apply', updates: [build(agent)] } },
     });
-    return surface.postMessage.mock.calls[0][0];
+    return surface.postMessage.mock.lastCall![0];
   };
   const agent = { id: '50000000-0000-4000-8000-0000000000a1', name: 'builder' };
   const read = await apply(agent);

@@ -458,3 +458,6 @@ self.onmessage = async (event: MessageEvent<{ id: number; command: FoldCommand }
     self.postMessage({ id, error: 'Rejected content update' });
   }
 };
+
+// The parent times a command from here on, not from when it asked for this script.
+self.postMessage({ started: true });

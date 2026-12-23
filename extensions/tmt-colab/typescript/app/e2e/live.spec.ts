@@ -2583,6 +2583,27 @@ test('a signed statement whose chunks take over two seconds in all still opens t
   await backToList(page);
   await expect.poll(() => f.connections).toBe(0);
 });
+test('a page whose decoder script arrives after more than two seconds still opens', async ({
+  page,
+  context,
+}) => {
+  let late = 0;
+  await context.route(/\/fold\.worker-[^/]+\.js$/, async (route) => {
+    late++;
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    await route.fallback();
+  });
+  await wire(context, { source: '<h1>Late decoder</h1>' });
+  await page.goto(mount);
+  await backToList(page);
+  await showAllPages(page);
+  await page.locator(`[data-page-id="${v.page}"] a`).click();
+  await expect(
+    page.frameLocator('iframe').getByRole('heading', { name: 'Late decoder' }),
+  ).toBeVisible({ timeout: 30_000 });
+  expect(late).toBeGreaterThan(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
 test('a page whose catchup takes over ten seconds in all still opens', async ({
   page,
   context,
