@@ -323,7 +323,11 @@ func (a *boardApp) paintJobHistory(b *tui.Buffer, r tui.Rect) {
 
 // paintJobFailureNote says what the history leaves out. Core records a run
 // when it accepts the message; a failed start is only in the clock's report.
+// A check records its failures, so a list of checks alone needs no note.
 func (a *boardApp) paintJobFailureNote(b *tui.Buffer, r tui.Rect) {
+	if !slices.ContainsFunc(a.orch.snapshot().jobs.listed.rows, func(j cronJobRow) bool { return j.approved == nil }) {
+		return
+	}
 	for _, line := range []string{"  Failed starts are not recorded here.", "  Look in the output of the clock that ran."} {
 		a.deckText(b, takeTop(&r, 1), line, clistyle.RoleMuted)
 	}

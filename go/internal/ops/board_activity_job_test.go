@@ -282,6 +282,22 @@ func TestACheckReportIndentsEveryLine(t *testing.T) {
 	}
 }
 
+// A check records its failures, so the note about failed starts is not for it.
+func TestCheckJobsDoNotSayThatFailuresAreMissing(t *testing.T) {
+	a := checkJobsCase(t, boardLooks()[0].look)
+	listed := a.orch.snapshot().jobs.listed
+	listed.rows = listed.rows[:3]
+	listed.rows[0].recentRuns = nil
+	got := screenOf(a, 160, 48)
+	if !strings.Contains(got, "No run recorded") || strings.Contains(strings.ToLower(got), "failed starts") {
+		t.Errorf("checks alone:\n%s", got)
+	}
+	listed.rows[1].approved = nil
+	if got := screenOf(a, 160, 48); !strings.Contains(got, "Failed starts are not recorded here.") {
+		t.Errorf("a message job in the list needs the note:\n%s", got)
+	}
+}
+
 func TestCheckRowsReadWithoutAMessage(t *testing.T) {
 	row := orchJob(t, 30, &orchRoster[2][0], "Idle check", "every 30m")
 	row.Set("legacy", nil)
