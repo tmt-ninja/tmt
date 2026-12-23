@@ -505,7 +505,7 @@ func (c checkSettler) notify(r records, in core.CheckSettleInput, job core.OrchJ
 	}
 	if intent.priority == "low" && intent.lowMaxWaitMs == nil {
 		if c.defaults == nil {
-			return nil, nil, &checkMessageError{requestFailure("CONFIG_ERROR", "Could not read low priority settings.", 1)}
+			return nil, nil, &checkMessageError{lowWaitUnavailable()}
 		}
 		intent.lowMaxWaitMs = new(c.defaults.LowMaxWaitMs(string(*job.OwnerID)))
 	}

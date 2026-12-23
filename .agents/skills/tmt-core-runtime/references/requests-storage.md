@@ -120,7 +120,8 @@ registration uses the proposed selector before apply; a stale preview allocates
 nothing. Request acceptance, held-slot settlement and wake spacing share the
 existing request transaction; no transaction spans an external wake. Scheduled
 runs validate the stored calendar and five-minute observation bound, except for the
-exact held slot.
+exact held slot. The clock records a failed start apart from the runs, because a run
+row would claim the slot; only an accepted run ends it.
 
 A check job runs a script, asks an evaluator or both. Adapter `check` runs it and knows
 nothing about jobs. Storage claims a slot, reserves the daily limits, and settles the

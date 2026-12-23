@@ -193,21 +193,77 @@ func TestActivityJobHistory(t *testing.T) {
 	}
 }
 
-// A start that failed has no record in Core, so Jobs says what its history
-// leaves out and where a failure shows (#8712).
-func TestActivityJobsNameWhatTheHistoryLeavesOut(t *testing.T) {
-	for _, size := range [][2]uint16{{80, 24}, {80, 36}, {120, 40}, {160, 48}} {
-		a := activityJobsCase(t)
-		for i := range a.orch.snapshot().jobs.listed.rows {
-			a.orch.snapshot().jobs.listed.rows[i].recentRuns = nil
+// Core keeps the latest failed start apart from the runs it accepted (#8714).
+func TestActivityJobsShowAFailedStart(t *testing.T) {
+	at := uint64(orchWed23 - 90*60_000) // a time that the fixture formats
+	run := func(at uint64) any { return Obj("recordedAtMs", Num(at), "acceptance", "queued") }
+	read := func(current bool, runs ...any) cronJobRow {
+		row := orchJob(t, 30, &orchRoster[2][0], "Hourly note", "every 1h")
+		row.Set("recentRuns", runs)
+		row.Set("lastFailure", Obj("slotMs", Num(at), "recordedAtMs", Num(at), "code", "CONFIG_ERROR",
+			"message", "Could not read the Digest settings. Fix digest.toml.", "current", current))
+		row.Set("nextRunAtMs", Num(uint64(orchWed23+60*60_000)))
+		job, ok := readCronJobRow(row)
+		if !ok {
+			t.Fatal("job row was refused")
 		}
-		got := screenOf(a, size[0], size[1])
-		if !strings.Contains(got, "No run recorded") {
-			t.Errorf("%v: the selected job does not say it has no recorded run:\n%s", size, got)
+		return job
+	}
+	for _, look := range boardLooks() {
+		for _, size := range [][2]uint16{{80, 24}, {80, 36}, {120, 40}, {160, 48}} {
+			a := orchFixtureCase(t, "orchestration-jobs", look.look)
+			rows := a.orch.snapshot().jobs.listed.rows
+			job := read(true)
+			job.jobID, job.key = rows[0].jobID, rows[0].key
+			rows[0], a.orch.job = job, &job.jobID
+			got := screenOf(a, size[0], size[1])
+			for _, want := range []string{"✕ failed", "Failed", "21:30  ·  CONFIG_ERROR", "Could not read the Digest settings. Fix digest.toml.", "Next      Thu 00:00", "Thu 00:00 ✕ failed"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("%s %v: missing %q\n%s", look.name, size, want, got)
+				}
+			}
+			if size[0] >= 120 && !strings.Contains(got, "✕ CONFIG_ERROR") {
+				t.Errorf("%s %v: recent attempts leave the failure out\n%s", look.name, size, got)
+			}
+			if strings.Contains(got, "not recorded") {
+				t.Errorf("%s %v: the old note is still there\n%s", look.name, size, got)
+			}
 		}
-		if size[0] >= 120 && (!strings.Contains(got, "Failed starts are not recorded here.") || !strings.Contains(got, "Look in the output of the clock that ran.")) {
-			t.Errorf("%v: the history does not say what it leaves out:\n%s", size, got)
+	}
+	// After an accepted run the failure is one older attempt, not the state.
+	job := read(false, run(at+2), run(at-2))
+	if job.failure != nil || len(job.recentRuns) != 3 || job.recentRuns[1].failed != "CONFIG_ERROR" {
+		t.Fatalf("superseded failure = %+v", job)
+	}
+	if words, _ := jobStateWords(nil, job); words != "✓ ready" {
+		t.Fatalf("a job that ran again reads %q", words)
+	}
+	// A slot that a hold kept back stays pending when it fails, and is tried again.
+	retry := func(routine string) *boardApp {
+		a := orchFixtureCase(t, "orchestration-jobs", boardLooks()[0].look)
+		row := orchJob(t, 30, &orchRoster[2][0], "Hourly note", "every 1h")
+		row.Set("state", "held")
+		row.Set("heldSlot", Obj("revision", Num(1), "atMs", Num(at)))
+		row.Set("routine", Obj("value", routine, "source", Obj("kind", "base")))
+		row.Set("lastFailure", Obj("slotMs", Num(at), "recordedAtMs", Num(at), "code", "CONFIG_ERROR", "current", true))
+		job, ok := readCronJobRow(row)
+		if !ok {
+			t.Fatal("job row was refused")
 		}
+		rows := a.orch.snapshot().jobs.listed.rows
+		job.jobID = rows[0].jobID
+		rows[0], a.orch.job = job, &job.jobID
+		return a
+	}
+	if got := screenOf(retry("run"), 120, 40); !strings.Contains(got, "✕ failed") || !strings.Contains(got, "tries again every minute") || !strings.Contains(got, "in 1 min") {
+		t.Errorf("a slot that is tried again:\n%s", got)
+	}
+	if strings.Contains(screenOf(retry("hold"), 120, 40), "tries again") {
+		t.Error("a held slot is not tried again")
+	}
+	// A clock that went back must not hide a current failure behind a run.
+	if job := read(true, run(at+2)); job.failure == nil || job.recentRuns[0].failed == "" {
+		t.Fatalf("current failure = %+v", job)
 	}
 }
 
@@ -279,22 +335,6 @@ func TestACheckReportIndentsEveryLine(t *testing.T) {
 				t.Errorf("%s in %s: the text is missing in %q", name, part, report)
 			}
 		}
-	}
-}
-
-// A check records its failures, so the note about failed starts is not for it.
-func TestCheckJobsDoNotSayThatFailuresAreMissing(t *testing.T) {
-	a := checkJobsCase(t, boardLooks()[0].look)
-	listed := a.orch.snapshot().jobs.listed
-	listed.rows = listed.rows[:3]
-	listed.rows[0].recentRuns = nil
-	got := screenOf(a, 160, 48)
-	if !strings.Contains(got, "No run recorded") || strings.Contains(strings.ToLower(got), "failed starts") {
-		t.Errorf("checks alone:\n%s", got)
-	}
-	listed.rows[1].approved = nil
-	if got := screenOf(a, 160, 48); !strings.Contains(got, "Failed starts are not recorded here.") {
-		t.Errorf("a message job in the list needs the note:\n%s", got)
 	}
 }
 

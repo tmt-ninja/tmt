@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
@@ -285,16 +287,15 @@ func TestClockDoesNotStartAnotherChildAfterUnconfirmedCleanup(t *testing.T) {
 	}
 }
 
-// Matches the native orchestration/tick.rs causal live-slot and stopped-clock
-// assertions with real private storage and an injected wall clock and runner.
-func TestClockAdmitsScheduledSlotAndReleasesOnCancellation(t *testing.T) {
+// clockJobFixture is a private store with one owner and one repeating job.
+func clockJobFixture(t *testing.T, seconds int64, priority string) (home.Root, *storage.Storage, *core.OrchJob) {
+	t.Helper()
 	world := t.TempDir()
 	t.Setenv("HOME", world)
 	t.Setenv("PATH", world)
 	t.Setenv("TMUX_PANE", "")
 	root := storagetest.Seed(t, filepath.Join(world, "database"))
-	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
+	ctx := t.Context()
 	store, err := storage.Open(ctx, root)
 	if err != nil {
 		t.Fatal(err)
@@ -317,11 +318,20 @@ func TestClockAdmitsScheduledSlotAndReleasesOnCancellation(t *testing.T) {
 	}
 	added, err := store.ApplyJobWrite(ctx, core.OrchJobWrite{Actor: &core.JobActor{RecordedUser: true}, Expected: fence, Definition: &core.OrchJobDefinition{
 		OwnerID: &owner, Message: "clock causal message",
-		Schedule: core.OrchJobSchedule{Kind: core.OrchJobEvery, Zone: "UTC", Seconds: 1},
+		Schedule: core.OrchJobSchedule{Kind: core.OrchJobEvery, Zone: "UTC", Seconds: seconds}, Priority: priority,
 	}})
 	if err != nil || added.Job == nil {
 		t.Fatalf("job fixture %+v, %v", added, err)
 	}
+	return root, store, added.Job
+}
+
+// Matches the native orchestration/tick.rs causal live-slot and stopped-clock
+// assertions with real private storage and an injected wall clock and runner.
+func TestClockAdmitsScheduledSlotAndReleasesOnCancellation(t *testing.T) {
+	root, store, job := clockJobFixture(t, 1, "normal")
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
 	clock := &scriptedClock{at: clockReading{wallMs: 59_000}, waitLimit: 1}
 	calls := 0
 	runner := clockProcessFunc(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
@@ -334,16 +344,16 @@ func TestClockAdmitsScheduledSlotAndReleasesOnCancellation(t *testing.T) {
 		if err := json.Unmarshal(spec.Stdin, &request); err != nil || request.Operation != "orchestration.job.run" || request.Originator != "anonymous" {
 			t.Fatalf("unexpected child input %s, %v", spec.Stdin, err)
 		}
-		job, valid := orchestration.DecodeJobRun(request.Input)
-		if !valid || job.SlotMs != 60_000 || job.JobID != added.Job.ID {
-			t.Fatalf("scheduled command %+v, valid %v", job, valid)
+		input, valid := orchestration.DecodeJobRun(request.Input)
+		if !valid || input.SlotMs != 60_000 || input.JobID != job.ID {
+			t.Fatalf("scheduled command %+v, valid %v", input, valid)
 		}
 		status, err := Status(root, clock.at.wallMs)
 		if err != nil || status.State != "running" || status.Holder == nil || status.Holder.PID != uint32(os.Getpid()) {
 			t.Fatalf("child ran without the owned clock: %+v, %v", status, err)
 		}
 		service := storage.NewRequestService(store, fixedClockMs(clock.at.wallMs))
-		view, failure := orchestration.RunJob(ctx, service, job, core.Originator{Kind: core.OriginatorUnknown}, nil, 1, nil)
+		view, failure := orchestration.RunJob(ctx, service, input, core.Originator{Kind: core.OriginatorUnknown}, nil, 1, nil)
 		if failure != nil || view.Created == nil || !*view.Created {
 			t.Fatalf("job admission %+v, %v", view, failure)
 		}
@@ -366,12 +376,80 @@ func TestClockAdmitsScheduledSlotAndReleasesOnCancellation(t *testing.T) {
 	if err != nil || stopped.State != "stopped" || stopped.Holder != nil {
 		t.Fatalf("closed clock %+v, %v", stopped, err)
 	}
-	page, err := store.ReadJobs(t.Context(), core.OrchJobQuery{JobID: &added.Job.ID, Limit: 1, NowMs: clock.at.wallMs})
-	runs := page.RecentRuns[added.Job.ID]
+	page, err := store.ReadJobs(t.Context(), core.OrchJobQuery{JobID: &job.ID, Limit: 1, NowMs: clock.at.wallMs})
+	runs := page.RecentRuns[job.ID]
 	if err != nil || len(runs) != 1 || runs[0].SlotMs != 60_000 ||
-		runs[0].Receipt.OperationID != core.OrchJobOperationID(*added.Job, 60_000) ||
+		runs[0].Receipt.OperationID != core.OrchJobOperationID(*job, 60_000) ||
 		len(runs[0].Receipt.Items) != 1 || runs[0].Receipt.Items[0].Acceptance != core.DispatchQueued {
 		t.Fatalf("durable scheduled run %+v, %v", runs, err)
+	}
+}
+
+// The #8712 case: an unreadable Digest file refuses a due low message. The next
+// slot runs after the file is repaired.
+func TestClockKeepsAFailedStartUntilTheJobRuns(t *testing.T) {
+	root, store, job := clockJobFixture(t, 60, "low")
+	config := filepath.Join(root.Dir, "digest.toml")
+	if err := os.WriteFile(config, []byte("enabled = invalid-value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pass := func(wallMs uint64) JobPassReport {
+		t.Helper()
+		clock := &scriptedClock{at: clockReading{wallMs: wallMs}}
+		runner := clockProcessFunc(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+			var request struct{ Input json.RawMessage }
+			if err := json.Unmarshal(spec.Stdin, &request); err != nil {
+				t.Fatal(err)
+			}
+			input, _ := orchestration.DecodeJobRun(request.Input)
+			view, failure := orchestration.RunJob(ctx, storage.NewRequestService(store, fixedClockMs(clock.at.wallMs)), input,
+				core.Originator{Kind: core.OriginatorUnknown}, nil, 1, nil)
+			if failure != nil {
+				return ports.Bounded{ExitCode: 1, Stdout: []byte(`{"error":{"code":"` + failure.Code + `","message":"` + failure.Message + `"}}`)}, nil
+			}
+			body, err := json.Marshal(view)
+			return ports.Bounded{Stdout: body}, err
+		})
+		var jobs JobPassReport
+		if _, err := runClock(t.Context(), root, RunOptions{Executable: "/fixture/tmt", Build: "test"}, clock, runner,
+			func(error) bool { return false }, func(report MinuteReport) error { jobs = report.Jobs; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		return jobs
+	}
+	read := func(now uint64) orchestration.JobRow {
+		t.Helper()
+		view, failure := orchestration.ReadJobs(t.Context(), store, core.OrchJobQuery{JobID: &job.ID, Limit: 1, NowMs: now})
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		return view.Jobs[0]
+	}
+	report := pass(68_000)
+	if report.Complete || report.Accepted != 0 || len(report.Failures) != 1 || report.Failures[0].Code != "CONFIG_ERROR" ||
+		report.Failures[0].SlotMs != 60_000 || !report.Failures[0].Recorded {
+		t.Fatalf("failed pass %+v", report)
+	}
+	row := read(68_000)
+	if row.LastRun != nil || len(row.RecentRuns) != 0 || row.LastFailure == nil || row.LastFailure.SlotMs != 60_000 ||
+		row.LastFailure.RecordedAtMs != 68_000 || row.LastFailure.Code != "CONFIG_ERROR" || !row.LastFailure.Current ||
+		!strings.Contains(row.LastFailure.Message, "digest.toml") {
+		t.Fatalf("job after the failure %+v, %+v", row, row.LastFailure)
+	}
+	// The clock does not retry the slot: the job tries again at its next one.
+	if row.State != "on" || row.NextRunAtMs == nil || *row.NextRunAtMs != 120_000 {
+		t.Fatalf("a failed job does not say when it runs next: %+v", row)
+	}
+	if err := os.WriteFile(config, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if report := pass(128_000); report.Accepted != 1 || len(report.Failures) != 0 {
+		t.Fatalf("repaired pass %+v", report)
+	}
+	row = read(128_000)
+	if row.LastRun == nil || row.LastRun.SlotMs != 120_000 || len(row.RecentRuns) != 1 ||
+		row.LastFailure == nil || row.LastFailure.SlotMs != 60_000 || row.LastFailure.Current {
+		t.Fatalf("job after the run %+v, %+v", row, row.LastFailure)
 	}
 }
 

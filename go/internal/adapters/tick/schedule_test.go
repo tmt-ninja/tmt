@@ -1,6 +1,8 @@
 package tick
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -15,6 +17,7 @@ type schedulePort struct {
 	wakeAfter uint64
 	failure   error
 	result    orchestration.JobRunView
+	recorded  []string
 }
 
 func newSchedulePort() *schedulePort {
@@ -41,6 +44,11 @@ func (p *schedulePort) wakeAdmissionMs() (uint64, error) { return p.wakeAfter, n
 func (p *schedulePort) run(_ core.OrchJob, slot int64) (orchestration.JobRunView, error) {
 	p.calls = append(p.calls, slot)
 	return p.result, p.failure
+}
+
+func (p *schedulePort) recordFailure(_ core.OrchJob, slot int64, code, message string) bool {
+	p.recorded = append(p.recorded, fmt.Sprintf("%d %s %s", slot, code, message))
+	return true
 }
 
 func tickScheduleWindow(t *testing.T, start uint64, foreground bool) *Window {
@@ -185,5 +193,27 @@ func TestTickScheduleMinuteGateKeepsUncertaintyAcrossRollback(t *testing.T) {
 	}
 	if !w.BeginMinute(180_000) || len(w.failed) != 0 || w.BeginMinute(120_000) || w.BeginMinute(180_000) {
 		t.Fatalf("minute jump left uncertainty: %v", w.failed)
+	}
+}
+
+func TestTickScheduleRecordsOnlyWhatItMay(t *testing.T) {
+	for _, tc := range []struct {
+		failure error
+		want    []string
+	}{
+		{&core.RequestFailure{Code: "CONFIG_ERROR", Message: "Fix it."}, []string{"60000 CONFIG_ERROR Fix it."}},
+		{&core.RequestFailure{Code: "not a code", Message: "unsafe"}, []string{"60000 TICK_PROTOCOL_INVALID " + errJobProtocol.Error()}},
+		{errors.New("open /private/path"), []string{"60000 TICK_CALL_UNCONFIRMED " + errJobUnconfirmed.Error()}},
+		{errJobUnconfirmed, []string{"60000 TICK_CALL_UNCONFIRMED " + errJobUnconfirmed.Error()}},
+		{errStopped, nil},
+		{ErrLeaseLost, nil},
+		{errSchemaChanged, nil},
+	} {
+		port := newSchedulePort()
+		port.row.job.Schedule.Seconds, port.failure = 60, tc.failure
+		report := tickSchedulePass(t, tickScheduleWindow(t, 61_000, false), port, 61_000)
+		if !slices.Equal(port.recorded, tc.want) || len(report.Failures) != 1 || report.Failures[0].Recorded != (tc.want != nil) {
+			t.Errorf("%v: recorded %q, report %+v", tc.failure, port.recorded, report)
+		}
 	}
 }

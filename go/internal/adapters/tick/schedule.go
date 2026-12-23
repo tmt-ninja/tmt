@@ -18,6 +18,8 @@ type jobPassPort interface {
 	page(after, now uint64) ([]tickJob, *uint64, error)
 	wakeAdmissionMs() (uint64, error)
 	run(core.OrchJob, int64) (orchestration.JobRunView, error)
+	// recordFailure keeps a failed start where readers of the job find it.
+	recordFailure(job core.OrchJob, slot int64, code, message string) bool
 }
 
 // JobPassReport describes the accepted, deferred and unconfirmed work in one scan.
@@ -36,6 +38,7 @@ type jobFailure struct {
 	SlotMs      int64                    `json:"slotMs"`
 	OperationID core.DispatchOperationID `json:"operationId"`
 	Code        string                   `json:"code"`
+	Recorded    bool                     `json:"recorded"` // the job read shows it
 }
 
 func (r *JobPassReport) merge(part JobPassReport) {
@@ -161,6 +164,10 @@ func (w *Window) runSlot(job core.OrchJob, slot int64, port jobPassPort, report 
 		w.failed = make(map[string]struct{})
 	}
 	w.failed[job.ID] = struct{}{}
+	// Without the lease or the schema this clock may not write, and a stopped
+	// clock did not start the slot.
+	stored := !errors.Is(err, ErrLeaseLost) && !errors.Is(err, errSchemaChanged) && !errors.Is(err, errStopped) &&
+		port.recordFailure(job, slot, code, jobFailureMessage(code, err))
 	if len(report.Failures) == 32 {
 		report.OmittedFailures++
 		return false
@@ -169,7 +176,7 @@ func (w *Window) runSlot(job core.OrchJob, slot int64, port jobPassPort, report 
 	if job.Pending != nil {
 		recorded = job.Pending.SlotMs
 	}
-	report.Failures = append(report.Failures, jobFailure{job.ID, slot, core.OrchJobOperationID(job, recorded), code})
+	report.Failures = append(report.Failures, jobFailure{job.ID, slot, core.OrchJobOperationID(job, recorded), code, stored})
 	return false
 }
 
@@ -193,5 +200,19 @@ func jobFailureCode(err error) string {
 		return "TICK_PROTOCOL_INVALID"
 	default:
 		return "TICK_CALL_UNCONFIRMED"
+	}
+}
+
+// jobFailureMessage is the text of a recorded failure. An unexpected error keeps
+// its own text out: it can hold paths.
+func jobFailureMessage(code string, err error) string {
+	var failure *core.RequestFailure
+	switch {
+	case code == "TICK_PROTOCOL_INVALID":
+		return errJobProtocol.Error()
+	case errors.As(err, &failure):
+		return failure.Message
+	default:
+		return errJobUnconfirmed.Error()
 	}
 }

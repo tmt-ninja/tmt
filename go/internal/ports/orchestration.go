@@ -28,6 +28,12 @@ type OrchJobRunner interface {
 	RunJob(context.Context, core.OrchJobRunInput) (core.OrchJobRunResult, error)
 }
 
+// OrchJobFailureRecorder keeps the latest failed scheduled start of each job.
+// recorded is false when the slot ran after all or the job is gone.
+type OrchJobFailureRecorder interface {
+	RecordJobFailure(ctx context.Context, jobID string, failure core.OrchJobFailure) (recorded bool, err error)
+}
+
 // OrchCheckStore holds what the user decided about check jobs.
 type OrchCheckStore interface {
 	ReadJobCheck(ctx context.Context, jobID string, now uint64) (core.JobCheckState, error)

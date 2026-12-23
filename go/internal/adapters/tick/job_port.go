@@ -15,17 +15,23 @@ var (
 	errSchemaChanged  = errors.New("Storage was upgraded; start a clock with the current build.")
 	errStopped        = errors.New("The clock stopped before starting another call.")
 	errJobProtocol    = errors.New("The clock received an invalid API response; inspect the recorded operation before retrying.")
-	errJobUnconfirmed = errors.New("Clock call could not be confirmed.")
+	errJobUnconfirmed = errors.New("The clock could not confirm this start; check whether the message arrived.")
 )
+
+type jobStore interface {
+	ports.OrchReader
+	ports.OrchJobFailureRecorder
+}
 
 // ScheduledJobs supplies the live clock's fences and canonical API executable.
 type ScheduledJobs struct {
-	Storage       ports.OrchReader
+	Storage       jobStore
 	Lease         *Lease
 	SchemaVersion uint64
 	Runner        ports.Process
 	Executable    string
 	Env           []string
+	Now           func() uint64
 }
 
 func (w *Window) runScheduledJobs(ctx context.Context, jobs ScheduledJobs, now uint64, within func() bool) (JobPassReport, error) {
@@ -119,15 +125,28 @@ func (p clockJobPort) run(job core.OrchJob, slot int64) (orchestration.JobRunVie
 	return decodeJobChild(job.ID, output)
 }
 
+// recordFailure also works when the minute has just ended the failed call.
+func (p clockJobPort) recordFailure(job core.OrchJob, slot int64, code, message string) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(p.ctx), 5*time.Second)
+	defer cancel()
+	p.ctx = ctx
+	if err := p.current(); err != nil {
+		return false
+	}
+	recorded, err := p.Storage.RecordJobFailure(ctx, job.ID, core.OrchJobFailure{SlotMs: slot, RecordedMs: p.Now(), Code: code, Message: message})
+	return err == nil && recorded
+}
+
 func decodeJobChild(jobID string, output ports.Bounded) (orchestration.JobRunView, error) {
 	if output.ExitCode != 0 {
 		var refusal struct {
 			Error *struct {
-				Code string `json:"code"`
+				Code    string `json:"code"`
+				Message string `json:"message"`
 			} `json:"error"`
 		}
 		if err := json.Unmarshal(output.Stdout, &refusal); err == nil && refusal.Error != nil {
-			return orchestration.JobRunView{}, &core.RequestFailure{Code: refusal.Error.Code}
+			return orchestration.JobRunView{}, &core.RequestFailure{Code: refusal.Error.Code, Message: refusal.Error.Message}
 		}
 		return orchestration.JobRunView{}, errJobUnconfirmed
 	}

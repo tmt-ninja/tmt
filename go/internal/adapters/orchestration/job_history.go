@@ -10,6 +10,15 @@ type jobRecentRun struct {
 	Check        *jobCheckRun            `json:"check,omitzero"`
 }
 
+// jobLastFailure is never a run: the message was not accepted.
+type jobLastFailure struct {
+	SlotMs       int64  `json:"slotMs"`
+	RecordedAtMs uint64 `json:"recordedAtMs"`
+	Code         string `json:"code"`
+	Message      string `json:"message"`
+	Current      bool   `json:"current"` // no run was accepted since
+}
+
 type jobLastRun struct {
 	ID              uint64                   `json:"id"`
 	Revision        uint64                   `json:"revision"`

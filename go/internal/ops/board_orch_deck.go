@@ -230,8 +230,14 @@ func jobStateWords(snapshot *orchSnapshot, job cronJobRow) (string, clistyle.Rol
 		if job.lateMS != nil {
 			return "○ late", clistyle.RoleWaiting
 		}
+		if job.failure != nil {
+			return "✕ failed", clistyle.RoleBlocked
+		}
 		return "✓ ready", clistyle.RoleWorking
 	case cronJobHeld:
+		if job.failure != nil && job.failure.retried {
+			return "✕ failed", clistyle.RoleBlocked
+		}
 		if why := holdReason(snapshot, job); why != "" {
 			return "◆ held · " + why, clistyle.RoleWaiting
 		}
@@ -275,6 +281,9 @@ func checkWords(check *cronCheckRun) (string, clistyle.Role) {
 }
 
 func jobNext(snapshot *orchSnapshot, job cronJobRow) string {
+	if job.failure != nil && job.failure.retried {
+		return "in 1 min"
+	}
 	if next := job.nextMS(); next != nil {
 		return snapshot.clockTime(*next)
 	}

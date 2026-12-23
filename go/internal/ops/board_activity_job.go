@@ -140,7 +140,15 @@ func (a *boardApp) jobCard(s *orchSnapshot) (string, []cardRow) {
 	if j.approved != nil {
 		lines = append([]cardRow{stateRow}, checkCardRows(s, j)...)
 	}
-	if at := j.nextMS(); at != nil {
+	if j.failure != nil {
+		lines = append(lines, labelledRow("Failed", cardSpan{s.shortTime(j.failure.slotMS) + "  ·  " + singleLine(j.failure.code), clistyle.RoleBlocked, false}))
+		if j.failure.message != "" {
+			lines = append(lines, plainRow(singleLine(j.failure.message), clistyle.RoleText))
+		}
+	}
+	if j.failure != nil && j.failure.retried {
+		lines = append(lines, labelledRow("Next", cardSpan{"tries again every minute", clistyle.RoleAccent, true}))
+	} else if at := j.nextMS(); at != nil {
 		label := "Next"
 		if j.state == cronJobHeld && j.hold != nil && j.hold.untilMS != nil {
 			label = "Held to"
@@ -160,11 +168,7 @@ func (a *boardApp) jobCard(s *orchSnapshot) (string, []cardRow) {
 		lines = append(lines, labelledRow("Approved", cardSpan{"yes", clistyle.RoleWorking, false}))
 	}
 	if len(j.recentRuns) == 0 {
-		none := labelledRow("Recent", cardSpan{"No run recorded", clistyle.RoleMuted, false})
-		if j.approved == nil { // a check records its failures
-			none = none.because("failed starts are not listed")
-		}
-		lines = append(lines, none.optionalRow())
+		lines = append(lines, labelledRow("Recent", cardSpan{"No run recorded", clistyle.RoleMuted, false}).optionalRow())
 	}
 	for i, run := range j.recentRuns {
 		label, role := jobRunWords(run)
@@ -203,6 +207,9 @@ func checkCardRows(s *orchSnapshot, j *cronJobRow) []cardRow {
 func jobRunWords(run cronLastRun) (string, clistyle.Role) {
 	if run.check != nil {
 		return checkWords(run.check)
+	}
+	if run.failed != "" {
+		return "✕ " + singleLine(run.failed), clistyle.RoleBlocked
 	}
 	return jobAcceptance(run)
 }

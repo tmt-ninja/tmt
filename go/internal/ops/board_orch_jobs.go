@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -38,6 +39,8 @@ type cronLastRun struct {
 	// route_restricted or held_for_person.
 	acceptance string
 	check      *cronCheckRun
+	// failed is the code of a start that Core never accepted.
+	failed string
 }
 
 // cronCheckRun is what a check found. Only some check runs send a message, so
@@ -93,6 +96,13 @@ func readCronLastRun(run any) (cronLastRun, bool) {
 	return read, ok1 && ok2
 }
 
+type cronFailure struct {
+	slotMS        uint64
+	code, message string
+	// retried: the slot was held before, so the clock tries it again each minute.
+	retried bool
+}
+
 type cronJobRow struct {
 	jobID, displayID string
 	revision         uint64
@@ -107,7 +117,10 @@ type cronJobRow struct {
 	hold                      *cronHold
 	nextRunMS                 *uint64
 	// recentRuns: up to the 5 newest, newest first.
+	// The latest failed start is one more entry.
 	recentRuns []cronLastRun
+	// failure is the latest failed start while no later run was accepted.
+	failure *cronFailure
 	// approved is nil for a message job.
 	approved *bool
 	// evaluator and lateMS belong to a check. lateMS is a passed slot that has not
@@ -228,7 +241,35 @@ func readCronJobRow(row any) (cronJobRow, bool) {
 	} else if read, ok := readCronLastRun(Path(row, "lastRun")); ok {
 		job.recentRuns = []cronLastRun{read}
 	}
+	job.addFailure(Path(row, "lastFailure"))
+	if held, ok := U64(Path(row, "heldSlot", "atMs")); ok && job.state == cronJobHeld && job.failure != nil {
+		routine, _ := Str(Path(row, "routine", "value"))
+		job.failure.retried = held == job.failure.slotMS && routine != "hold"
+	}
 	return job, true
+}
+
+// addFailure puts the latest failed start among the attempts. Core says whether
+// it is current; the times only order it among older runs.
+func (j *cronJobRow) addFailure(failure any) {
+	code, ok1 := Str(Path(failure, "code"))
+	at, ok2 := U64(Path(failure, "recordedAtMs"))
+	if !ok1 || !ok2 {
+		return
+	}
+	place := 0
+	if current, _ := Bool(Path(failure, "current")); current {
+		message, _ := Str(Path(failure, "message"))
+		j.failure = &cronFailure{slotMS: at, code: code, message: message}
+		if slot, ok := U64(Path(failure, "slotMs")); ok {
+			j.failure.slotMS = slot
+		}
+	} else {
+		for place < len(j.recentRuns) && j.recentRuns[place].atMS > at {
+			place++
+		}
+	}
+	j.recentRuns = slices.Insert(j.recentRuns, place, cronLastRun{atMS: at, failed: code})
 }
 
 type cronJobRows struct {
