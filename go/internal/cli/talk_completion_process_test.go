@@ -117,18 +117,19 @@ func TestTalkCompletionProcess(t *testing.T) {
 	}
 
 	// Ported: returns the exact empty, whitespace and Unicode nested reply,
-	// with the frame's compact receipt and the complete result document.
-	for _, c := range []struct{ name, body string }{
-		{"empty", ""},
-		{"whitespace", " \t  \n\r\n "},
-		{"unicode-and-marker", "\uFEFF日本語🙂\x00\r\nRESPONSE-END-fake-marker"},
+	// with the frame's compact receipt and the complete result document. Only
+	// --message can send an empty one.
+	for _, c := range []struct{ name, body, input string }{
+		{"empty", "", "message"},
+		{"whitespace", " \t  \n\r\n ", "stdin"},
+		{"unicode-and-marker", "\uFEFF日本語🙂\x00\r\nRESPONSE-END-fake-marker", "stdin"},
 	} {
 		t.Run("exact nested reply "+c.name, func(t *testing.T) {
 			t.Parallel()
 			forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 				body := filepath.Join(w.sandbox, "body")
 				writeFixture(t, body, c.body)
-				caller, agent := talkWorld(t, w, map[string]string{"MOCK_BODY": body})
+				caller, agent := talkWorld(t, w, map[string]string{"MOCK_BODY": body, "MOCK_INPUT": c.input})
 				code, talk := caller.talkTo(agent, "exact native reply", "--timeout", "8")
 				id, _ := talk["requestId"].(string)
 				if code != 0 || talk["status"] != "completed" || talk["response"] != c.body || talk["bodyBytes"] != float64(len(c.body)) || !requestIDShape.MatchString(id) {

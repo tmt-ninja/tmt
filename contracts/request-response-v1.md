@@ -173,8 +173,9 @@ including detached requests. No receipt is included in routine result/ack output
 
 Files must resolve to regular files; symlinks are followed, and descriptors are
 closed after bounded reads. Explicit stdin requires EOF within five seconds.
-Both reject malformed UTF-8 and bodies beyond 1,048,576 bytes before submission,
-preserving empty text, BOM, NUL, CR/LF and whitespace without normalization.
+Both reject malformed UTF-8, bodies beyond 1,048,576 bytes and input without one byte
+(often a failed pipe) before submission, preserving BOM, NUL, CR/LF and whitespace
+without normalization.
 
 Inline `--message` passes its exact string to the same service validation.
 Exactly one source is required; an explicit empty inline string is valid.

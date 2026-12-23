@@ -106,8 +106,24 @@ func responseBody(stdin *os.File, inv invocation, inline string) (string, *outpu
 			message = "Response input must be complete valid UTF-8 and cannot be a TTY."
 		}
 		return "", &output.Failure{Code: "RESPONSE_INPUT_INVALID", Message: message, Status: 1}
+	case len(data) == 0 && (inv.has("file") || inv.has("stdin")):
+		return "", emptyResponseSource(inv)
 	}
 	return string(data), nil
+}
+
+// emptyResponseSource refuses a file or standard input without one byte. A
+// failed pipe looks like this, and a final answer cannot be replaced later.
+func emptyResponseSource(inv invocation) *output.Failure {
+	source, blank := "standard input was empty", "--message ''"
+	if inv.has("file") {
+		source = "the file is empty"
+	}
+	if inv.path[0] == "answer" {
+		blank = "'' as the text"
+	}
+	return &output.Failure{Code: "RESPONSE_INPUT_INVALID", Status: 1, Message: fmt.Sprintf(
+		"Nothing was sent: %s. Run it again with the text, or give %s for an answer that is empty on purpose.", source, blank)}
 }
 
 func (app application) result(ctx context.Context, input string) output.Report {

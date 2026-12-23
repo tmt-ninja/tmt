@@ -353,8 +353,8 @@ Use `--message` for short replies, including an explicit empty string. Quote
 the body for your shell; use `--message='-leading text'` for a leading hyphen.
 Choose exactly one of `--message`, `--file`, or `--stdin`. Inline arguments
 have operating-system size limits and cannot contain NUL; use file/stdin for
-large bodies or NUL-containing text. All sources share the same exact-body
-validation and immutable submission rules.
+large bodies or NUL-containing text. An empty file or stdin is refused. All
+sources share the same exact-body validation and immutable submission rules.
 
 Received instructions group the reply command in `<tmt-reply from="alice">` tags,
 with the request ID and receipt supplied once. `from` is the XML-escaped sender

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -144,6 +145,56 @@ func TestReplyRejectsFileReadErrorsBeforeCallingService(t *testing.T) {
 	assertResponse(t, app, []string{"reply", "req", "--receipt", "v2_AAAAAAAAAAAAAAAAAAAAAA", "--file", path, "--json"}, 1, map[string]any{
 		"error": map[string]any{"code": "RESPONSE_FILE_ERROR", "message": "Could not read response input file."},
 	})
+}
+
+// A failed pipe gives no byte at all. The service here has no submit function,
+// so a call to it would panic.
+func TestEmptyFileOrStdinIsNoAnswer(t *testing.T) {
+	t.Setenv(flavor.EnvHome, t.TempDir())
+	empty := filepath.Join(t.TempDir(), "empty")
+	if err := os.WriteFile(empty, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []struct {
+		args  []string
+		blank string
+	}{
+		{[]string{"reply", "req", "--receipt", "v2_AAAAAAAAAAAAAAAAAAAAAA"}, "--message ''"},
+		{[]string{"answer", "peer", "--identity", "me"}, "'' as the text"},
+		{[]string{"answer", "--request", "req", "--identity", "me"}, "'' as the text"},
+	} {
+		for _, source := range []struct {
+			args   []string
+			reason string
+		}{
+			{[]string{"--stdin"}, "standard input was empty"},
+			{[]string{"--file", empty}, "the file is empty"},
+		} {
+			args := slices.Concat(command.args, source.args, []string{"--json"})
+			t.Run(strings.Join(args[:2], " ")+" "+source.args[0], func(t *testing.T) {
+				reader, writer, err := os.Pipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer reader.Close()
+				if err := writer.Close(); err != nil {
+					t.Fatal(err)
+				}
+				assertResponse(t, application{requests: responseFake{}, stdin: reader}, args, 1, map[string]any{
+					"error": map[string]any{"code": "RESPONSE_INPUT_INVALID", "message": "Nothing was sent: " + source.reason +
+						". Run it again with the text, or give " + command.blank + " for an answer that is empty on purpose."},
+				})
+			})
+		}
+	}
+	service := responseFake{submit: func(input core.SubmitResponse) (core.FinalResponse, error) {
+		if input.Body != "" {
+			t.Errorf("body = %q, want an empty one", input.Body)
+		}
+		return core.FinalResponse{RequestID: input.RequestID, SubmittedAtMs: 42}, nil
+	}}
+	assertResponse(t, application{requests: service}, []string{"reply", "req", "--receipt", "v2_AAAAAAAAAAAAAAAAAAAAAA", "--message", "", "--json"}, 0,
+		map[string]any{"status": "submitted", "requestId": "req", "bodyBytes": float64(0), "submittedAtMs": float64(42)})
 }
 
 func TestResultUsesServiceSelectionAndNativeReports(t *testing.T) {
