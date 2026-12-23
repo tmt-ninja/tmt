@@ -224,6 +224,12 @@ func holdReason(snapshot *orchSnapshot, job cronJobRow) string {
 func jobStateWords(snapshot *orchSnapshot, job cronJobRow) (string, clistyle.Role) {
 	switch job.state {
 	case cronJobReady:
+		if job.approved != nil && !*job.approved {
+			return "○ needs approval", clistyle.RoleWaiting
+		}
+		if job.lateMS != nil {
+			return "○ late", clistyle.RoleWaiting
+		}
 		return "✓ ready", clistyle.RoleWorking
 	case cronJobHeld:
 		if why := holdReason(snapshot, job); why != "" {
@@ -232,6 +238,9 @@ func jobStateWords(snapshot *orchSnapshot, job cronJobRow) (string, clistyle.Rol
 		return "◆ held", clistyle.RoleWaiting
 	case cronJobPaused:
 		if job.pausedBy != nil {
+			if job.approved != nil && strings.HasPrefix(*job.pausedBy, "TMT:") {
+				return "⏸ paused by TMT", clistyle.RoleWaiting
+			}
 			for _, member := range snapshot.document.members {
 				if member.identityID == *job.pausedBy {
 					return "⏸ paused by " + member.name, clistyle.RoleMuted
@@ -241,6 +250,28 @@ func jobStateWords(snapshot *orchSnapshot, job cronJobRow) (string, clistyle.Rol
 		return "⏸ paused", clistyle.RoleMuted
 	}
 	return "○ no owner", clistyle.RoleMuted
+}
+
+// checkWords is a check result as its words and role.
+func checkWords(check *cronCheckRun) (string, clistyle.Role) {
+	if check == nil {
+		return "—", clistyle.RoleMuted
+	}
+	switch check.outcome {
+	case "ok":
+		return "✓ ok", clistyle.RoleWorking
+	case "alert":
+		return "! alert", clistyle.RoleWaiting
+	case "error":
+		if check.code == "daily_cap" {
+			return "✕ daily cap reached", clistyle.RoleBlocked
+		}
+		if check.code == "" {
+			return "✕ error", clistyle.RoleBlocked
+		}
+		return "✕ " + singleLine(strings.ReplaceAll(check.code, "_", " ")), clistyle.RoleBlocked
+	}
+	return singleLine(check.outcome), clistyle.RoleMuted
 }
 
 func jobNext(snapshot *orchSnapshot, job cronJobRow) string {
@@ -308,6 +339,18 @@ func (a *boardApp) paintJobRows(buffer *tui.Buffer, snapshot *orchSnapshot, area
 		}
 		return width
 	}
+	// A board without check jobs keeps its columns.
+	var checks []string
+	var checkRoles []clistyle.Role
+	if slices.ContainsFunc(jobs, func(job cronJobRow) bool { return job.approved != nil }) {
+		for _, job := range jobs {
+			words, role := "—", clistyle.RoleMuted
+			if job.approved != nil {
+				words, role = checkWords(job.lastCheck())
+			}
+			checks, checkRoles = append(checks, words), append(checkRoles, role)
+		}
+	}
 	var ids, owners, schedules, titles []string
 	for _, job := range jobs {
 		owner := "—"
@@ -321,15 +364,43 @@ func (a *boardApp) paintJobRows(buffer *tui.Buffer, snapshot *orchSnapshot, area
 	// A leading space, one between columns and one gutter.
 	fixed := 1 + idW + 1 + ownerW + 1 + scheduleW + 1 + nextW + 1
 	roomW := max(int(area.Width)-(fixed+2), 0)
+	checkW, dropSchedule := 0, false
+	if checks != nil {
+		checkW = widest("LAST CHECK", checks)
+		roomW = max(int(area.Width)-(fixed+2)-checkW-1, 0)
+		// A readable title is worth more than the schedule, which the detail has.
+		if dropSchedule = roomW-stateFull < min(24, titleFull); dropSchedule {
+			roomW = max(int(area.Width)-(fixed-scheduleW-1+2)-checkW-1, 0)
+		}
+	}
 	titleW := min(max(max(roomW-stateFull, 0), min(5, titleFull)), titleFull)
 	stateW := max(roomW-titleW, 0)
+	if checks != nil {
+		stateW = min(stateW, stateFull)
+	}
 	columns := func(id, owner, title, schedule, next string) string {
-		return " " + deckCell(id, idW) + " " + deckCell(owner, ownerW) + " " + deckCell(title, titleW) + " " + deckCell(schedule, scheduleW) + " " + deckCell(next, nextW) + " "
+		row := " " + deckCell(id, idW) + " " + deckCell(owner, ownerW) + " " + deckCell(title, titleW) + " "
+		if !dropSchedule {
+			row += deckCell(schedule, scheduleW) + " "
+		}
+		return row + deckCell(next, nextW) + " "
 	}
 	// Keep the owner, next slot and status visible even with a long
 	// schedule or a narrow split. The detail pane carries the full schedule.
 	compact := stateW < 10 || titleW < min(9, titleFull)
 	if compact {
+		if checks != nil {
+			// One column is left: a job that runs shows what it found last.
+			checkW = 0
+			for i, job := range jobs {
+				if job.state == cronJobReady && job.approved != nil && *job.approved && job.lateMS == nil && job.lastCheck() != nil {
+					states[i], roles[i] = checks[i], checkRoles[i]
+					if job.lastCheck().code == "daily_cap" {
+						states[i] = "✕ daily cap"
+					}
+				}
+			}
+		}
 		stateW = min(12, int(area.Width)/4)
 		idW = min(idW, 6)
 		ownerW = min(ownerW, int(area.Width)/4)
@@ -344,7 +415,12 @@ func (a *boardApp) paintJobRows(buffer *tui.Buffer, snapshot *orchSnapshot, area
 	}
 	header := columns("ID", "OWNER", "TITLE", "SCHEDULE", "NEXT")
 	stateX := uint16(clistyle.DisplayWidth(header))
-	a.deckText(buffer, deckLine(area, area.Y), header+"STATE", clistyle.RoleMuted)
+	if checkW > 0 {
+		header += deckCell("STATE", stateW) + " LAST CHECK"
+	} else {
+		header += "STATE"
+	}
+	a.deckText(buffer, deckLine(area, area.Y), header, clistyle.RoleMuted)
 	room := int(satSub16(area.Height, 1))
 	selected := 0
 	for i, job := range jobs {
@@ -370,11 +446,17 @@ func (a *boardApp) paintJobRows(buffer *tui.Buffer, snapshot *orchSnapshot, area
 	for index := start; index < min(start+shown, len(jobs)); index++ {
 		chosen := focused && index == selected
 		row := tui.NewRect(area.X, y, area.Width, 1)
-		tui.PaintLeft(buffer, row, tui.LineFromSpans(
+		spans := []tui.Span{
 			tui.StyledSpan(columns(ids[index], owners[index], titles[index], schedules[index], nexts[index]), a.look.selected(chosen, a.role(clistyle.RoleText))),
-			tui.StyledSpan(deckCell(states[index], stateW), a.look.selected(chosen, a.role(roles[index])))))
+			tui.StyledSpan(deckCell(states[index], stateW), a.look.selected(chosen, a.role(roles[index])))}
+		inkW := stateW
+		if checkW > 0 {
+			spans = append(spans, tui.StyledSpan(" "+deckCell(checks[index], checkW), a.look.selected(chosen, a.role(checkRoles[index]))))
+			inkW += 1 + checkW
+		}
+		tui.PaintLeft(buffer, row, tui.LineFromSpans(spans...))
 		if chosen {
-			a.ink = append(a.ink, tui.NewRect(row.X+stateX, row.Y, uint16(stateW), 1).Intersect(row))
+			a.ink = append(a.ink, tui.NewRect(row.X+stateX, row.Y, uint16(inkW), 1).Intersect(row))
 		} else if row == a.pointerCue {
 			a.look.tintRow(buffer, row, a.look.wash(clistyle.RoleAccent, 12))
 		}

@@ -195,6 +195,31 @@ func TestChildrenGetOnlyTheAllowlist(t *testing.T) {
 	}
 }
 
+// Control characters grow sixfold in JSON. Linux refuses an argument of 128 KiB.
+func TestABuiltInEvaluatorRefusesAnInputThatIsTooLong(t *testing.T) {
+	control := strings.Repeat("\x01", core.MaxCheckProbeOutput)
+	for _, k := range kinds()[:3] {
+		b := newBench(t, k, `touch "$BENCH/called"; `+giveAnswer)
+		b.answers(t, k.envelope(quiet))
+		b.request.Instruction, b.request.Facts = strings.Repeat("\x01", core.MaxCheckMessageBytes), &control
+		out := b.run(t)
+		wantCode(t, out, core.CheckProbeOutput)
+		if _, err := os.Stat(filepath.Join(b.bin, "called")); err == nil || out.Started || !strings.Contains(out.Result.Error.Message, "114688 bytes") {
+			t.Errorf("%s: started %v, %+v", k.name, out.Started, out.Result.Error)
+		}
+		// The longest instruction alone, and the longest readable input, both fit.
+		b.request.Facts = nil
+		if out := b.run(t); out.Result.Status != core.CheckOK {
+			t.Errorf("%s: instruction alone: %+v", k.name, out.Result.Error)
+		}
+		quotes := strings.Repeat(`"`, core.MaxCheckProbeOutput)
+		b.request.Instruction, b.request.Facts = strings.Repeat(`"`, core.MaxCheckMessageBytes), &quotes
+		if out := b.run(t); out.Result.Status != core.CheckOK {
+			t.Errorf("%s: longest readable input: %+v", k.name, out.Result.Error)
+		}
+	}
+}
+
 // npm installs a CLI as a link to a script whose interpreter is next to the link.
 func TestABuiltInEvaluatorFindsItsInterpreter(t *testing.T) {
 	for _, k := range kinds()[:3] {

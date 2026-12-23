@@ -140,6 +140,10 @@ func applyMigration(ctx context.Context, conn *sql.Conn, version int) (err error
 			if err := checkForeignKeys(ctx, tx); err != nil {
 				return err
 			}
+		case 112:
+			if err := validateJobRunSource(ctx, tx); err != nil {
+				return err
+			}
 		}
 		adopt := false
 		if version == digestMigration {

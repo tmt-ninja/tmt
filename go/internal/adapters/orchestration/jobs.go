@@ -79,6 +79,10 @@ type JobRow struct {
 	JobID          string                                     `json:"jobId"`
 	DisplayID      string                                     `json:"displayId"`
 	Revision       uint64                                     `json:"revision"`
+	Kind           core.OrchJobKind                           `json:"kind,omitempty"`     // empty for a message job
+	Approved       *bool                                      `json:"approved,omitzero"`  // checks only
+	Evaluator      *core.EvaluatorChoice                      `json:"evaluator,omitzero"` // a check that a script alone decides has none
+	LateAtMs       *int64                                     `json:"lateAtMs,omitzero"`  // the oldest slot of a check that has not run yet
 	Legacy         *jobLegacy                                 `json:"legacy"`
 	Target         jobTarget                                  `json:"target"`
 	Title          *string                                    `json:"title"`
@@ -183,6 +187,16 @@ func nextJobRun(schedule core.OrchJobSchedule, now uint64) (*int64, *core.Reques
 	return &next, nil
 }
 
+// lateCheckSlot is the first slot that passed after the last one with a record.
+// Before this revision has a record, only its clock knows where it starts.
+func lateCheckSlot(job core.OrchJob, last int64, now uint64) (*int64, *core.RequestFailure) {
+	next, failure := nextJobRun(job.Schedule, uint64(last))
+	if failure != nil || next == nil || *next > int64(now) {
+		return nil, failure
+	}
+	return next, nil
+}
+
 func InvalidJob() *core.RequestFailure {
 	return &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Invalid job input, calendar or page selection.", Status: 1}
 }
@@ -194,6 +208,9 @@ func missingJob() *core.RequestFailure {
 func jobLimit() *core.RequestFailure {
 	return &core.RequestFailure{Code: "ORCH_LIMIT", Message: "Job operation exceeds its bounded expansion.", Status: 1}
 }
+
+// JobFailure is the public form of a job storage error.
+func JobFailure(err error) *core.RequestFailure { return jobReadFailure(err) }
 
 func jobReadFailure(err error) *core.RequestFailure {
 	failure := readFailure(err)
@@ -256,9 +273,20 @@ func readJobRows(ctx context.Context, reader ports.OrchReader, query core.OrchJo
 	}
 	rows := make([]JobRow, 0, len(page.Items))
 	for _, job := range page.Items {
-		row, failure := jobRow(page.Policy, job, page.RecentRuns[job.ID], query.NowMs, calendar)
+		row, failure := jobRow(page.Policy, job, page.RecentRuns[job.ID], query.FullMessage, query.NowMs, calendar)
 		if failure != nil {
 			return core.OrchJobReadPage{}, nil, failure
+		}
+		if job.Check != nil {
+			row.Kind, row.Approved = core.OrchJobChecks, new(page.Approved[job.ID])
+			if job.Check.Evaluator != nil {
+				row.Evaluator = &job.Check.Evaluator.EvaluatorChoice
+			}
+			if last, ran := page.LastCheckSlots[job.ID]; ran && last >= 0 && row.State == "on" {
+				if row.LateAtMs, failure = lateCheckSlot(job, last, query.NowMs); failure != nil {
+					return core.OrchJobReadPage{}, nil, failure
+				}
+			}
 		}
 		if query.FullMessage {
 			row.Definition = &jobDefinition{
@@ -270,7 +298,7 @@ func readJobRows(ctx context.Context, reader ports.OrchReader, query core.OrchJo
 	return page, rows, nil
 }
 
-func jobRow(policy core.OrchPolicySnapshot, job core.OrchJob, runs []core.OrchJobRun, now uint64, calendar Calendar) (JobRow, *core.RequestFailure) {
+func jobRow(policy core.OrchPolicySnapshot, job core.OrchJob, runs []core.OrchJobRun, full bool, now uint64, calendar Calendar) (JobRow, *core.RequestFailure) {
 	row := JobRow{
 		JobID: job.ID, DisplayID: "j" + strconv.FormatUint(job.Number, 10), Revision: job.Revision,
 		Title: job.Title, MessagePreview: job.MessagePreview, State: "no_owner",
@@ -308,13 +336,19 @@ func jobRow(policy core.OrchPolicySnapshot, job core.OrchJob, runs []core.OrchJo
 		}
 	}
 	for _, run := range runs {
-		if len(run.Receipt.Items) != 1 {
+		if len(run.Receipt.Items) != 1 && (run.Check == nil || len(run.Receipt.Items) != 0) {
 			return JobRow{}, &core.RequestFailure{Code: "ORCH_STORAGE_UNAVAILABLE", Message: "Could not read or change job storage.", Status: 1}
 		}
-		item := run.Receipt.Items[0]
-		recent := jobRecentRun{ID: run.ID, SlotMs: run.SlotMs, RecordedAtMs: run.RecordedMs, Acceptance: item.Acceptance}
-		if row.LastRun == nil {
-			row.LastRun = projectLastJobRun(run, item)
+		recent := jobRecentRun{ID: run.ID, SlotMs: run.SlotMs, RecordedAtMs: run.RecordedMs}
+		if run.Check != nil {
+			recent.Check = projectCheckRun(*run.Check, full)
+		}
+		if len(run.Receipt.Items) == 1 {
+			item := run.Receipt.Items[0]
+			recent.Acceptance = item.Acceptance
+			if row.LastRun == nil {
+				row.LastRun = projectLastJobRun(run, item)
+			}
 		}
 		row.RecentRuns = append(row.RecentRuns, recent)
 	}

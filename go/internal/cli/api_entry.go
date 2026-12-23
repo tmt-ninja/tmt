@@ -11,6 +11,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -99,11 +100,12 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 				return app.jobActor(ctx, discovered, store, explicit)
 			},
 			Root: discovered, ExecuteJob: app.jobAPIExecution(discovered),
-			CaptureWorkspace: app.workspaceCapture(discovered),
-			ResolveUserName:  configuredUserNameResolver(discovered),
-			DispatchDelivery: app.apiDispatchDelivery(discovered),
-			SendNow:          app.apiSendNow(discovered),
-			IdentityAction:   app.apiIdentityAction(discovered),
+			ResolveEvaluators: func(store *storage.Storage) orchestration.EvaluatorResolver { return jobEvaluators(store) },
+			CaptureWorkspace:  app.workspaceCapture(discovered),
+			ResolveUserName:   configuredUserNameResolver(discovered),
+			DispatchDelivery:  app.apiDispatchDelivery(discovered),
+			SendNow:           app.apiSendNow(discovered),
+			IdentityAction:    app.apiIdentityAction(discovered),
 		}, true
 	}}
 	if app.stdin == nil {

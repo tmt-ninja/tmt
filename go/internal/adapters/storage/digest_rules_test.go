@@ -20,7 +20,6 @@ func TestDigestRuleRevisionObserveReplay(t *testing.T) {
 	rev := uint64(0)
 	q := core.DigestRuleInput{Team: "core", Id: "checks", IfRevision: &rev, Reason: "CI already watched", Rule: &core.DigestRule{
 		Trigger: core.DigestRuleTrigger{Kind: "hook", Tool: "shell", Pattern: "^gh pr checks"},
-		Check:   core.DigestRuleCheck{Kind: "script", Body: "check"},
 		Output:  core.DigestRuleOutput{Action: "block", Message: "Use notifier."},
 		Scope:   core.DigestRuleScope{SkipAgentIds: []string{string(bindingOtherID)}},
 	}}
@@ -93,15 +92,14 @@ func TestDigestRuleRevisionObserveReplay(t *testing.T) {
 	}
 	rev++
 	call("set", q, bindingOwnerID, `"revision":1`, `"changed":false`)
-	yes := true
-	e := core.DigestRuleInput{Team: q.Team, Id: q.Id, IfRevision: &rev, Event: &core.DigestRuleEvent{Kind: "hook", Id: "a", Tool: "shell", Command: "gh pr checks 1", Match: &yes}}
+	e := core.DigestRuleInput{Team: q.Team, Id: q.Id, IfRevision: &rev, Event: &core.DigestRuleEvent{Kind: "hook", Id: "a", Tool: "shell", Command: "gh pr checks 1"}}
 	call("evaluate", e, bindingOtherID, `"reason":"inactive"`)
 	call("evaluate", e, bindingOwnerID, `"wouldAct":"block"`, `"action":"allow"`)
 	call("evaluate", e, bindingOwnerID, `"reason":"duplicate"`)
 	q.SinceMs = 1000
 	call("dry-run", q, bindingOwnerID, `"matched":1`)
-	q.Rule.Check.Body = "different"
-	call("dry-run", q, bindingOwnerID, `"unknown":1`, "check_evidence_missing")
+	q.Rule.Trigger.Pattern = "^gh run"
+	call("dry-run", q, bindingOwnerID, `"unknown":1`, "trigger_evidence_missing")
 	q.Rule = nil
 	q.Mode = "enforce"
 	call("set", q, bindingOwnerID, `"revision":2`)
@@ -300,23 +298,21 @@ func TestDigestPriorityQuotaAndLow(t *testing.T) {
 	}
 }
 
-func TestDigestTimerSkipsAndDeduplicatesMinute(t *testing.T) {
+func TestDigestTimerDeduplicatesMinute(t *testing.T) {
 	parallelStorageFixture(t)
 	s := bindingFixture(t)
 	putRoomFixture(t, s, testRoomID, core.RoomWrite{Name: "core", MemberIDs: []core.IdentityID{bindingOwnerID}})
 	editResumeFixture(t, s, "INSERT INTO orchestration_leads(identity_id) VALUES (?)", bindingOwnerID)
 	rev := uint64(0)
 	q := core.DigestRuleInput{Team: "core", Id: "timer", IfRevision: &rev, Reason: "Skip unchanged reports", Rule: &core.DigestRule{
-		Mode: "enforce", Trigger: core.DigestRuleTrigger{Kind: "timer", Cron: "* * * * *"}, Check: core.DigestRuleCheck{Kind: "script", Body: "check"}, Output: core.DigestRuleOutput{Prompt: "Send report."}}}
+		Mode: "enforce", Trigger: core.DigestRuleTrigger{Kind: "timer", Cron: "* * * * *"}, Output: core.DigestRuleOutput{Prompt: "Send report."}}}
 	if _, err := s.DigestRules(t.Context(), "set", q, bindingOwnerID, 1700000000000); err != nil {
 		t.Fatal(err)
 	}
 	rev++
-	changed := false
 	input := core.DigestRuleInput{Team: "core", Id: q.Id, IfRevision: &rev}
-	for i, want := range []string{`"reason":"skip"`, `"reason":"duplicate"`, `"includeStdout":true`} {
-		changed = i == 2
-		input.Event = &core.DigestRuleEvent{Kind: "timer", Id: fmt.Sprint(i), Match: &changed}
+	for i, want := range []string{`"deliver":true`, `"reason":"duplicate"`, `"deliver":true`} {
+		input.Event = &core.DigestRuleEvent{Kind: "timer", Id: fmt.Sprint(i)}
 		result, err := s.DigestRules(t.Context(), "evaluate", input, bindingOwnerID, 1700000000000+uint64(i/2)*60000)
 		encoded, _ := json.Marshal(result)
 		if err != nil || !strings.Contains(string(encoded), want) {
@@ -324,7 +320,7 @@ func TestDigestTimerSkipsAndDeduplicatesMinute(t *testing.T) {
 		}
 	}
 	rows, err := s.DigestRhythm(t.Context(), []core.IdentityID{bindingOwnerID}, 1700000000000, 1700000100000)
-	if err != nil || rows[bindingOwnerID].TimerRuns != 2 || rows[bindingOwnerID].Skips != 1 {
+	if err != nil || rows[bindingOwnerID].TimerRuns != 2 || rows[bindingOwnerID].Skips != 0 {
 		t.Fatalf("timer %+v %v", rows, err)
 	}
 }
@@ -393,14 +389,6 @@ func TestDigestHookRulesObserveOnlyMatches(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	script := base
-	script.Check = core.DigestRuleCheck{Kind: "script", Body: "never"}
-	set("script", script)
-	model := base
-	model.Check = core.DigestRuleCheck{Kind: "nl", Body: "never", Model: "test"}
-	model.Enabled = new(true)
-	set("model", model)
-	has(false)
 	// Rules of the removed shell matcher, as an earlier version stored them.
 	stored := []string{"gui-poll", "poll", "tui-poll"}
 	for _, id := range stored {
@@ -526,4 +514,79 @@ func TestDigestHookRulesObserveOnlyMatches(t *testing.T) {
 	if err != nil || rhythm[bindingOwnerID].Coverage["hook"] != nil || rhythm[bindingOwnerID].Missing["hook"] != "shared_codex_app_server" {
 		t.Fatalf("shared coverage: %+v %v", rhythm, err)
 	}
+}
+
+// Rules with a removed check kind, as an earlier version stored them. They stay
+// readable and deletable, say why they are inactive, and never act.
+func TestStoredCheckRulesAreInactive(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	s := bindingFixture(t)
+	putRoomFixture(t, s, testRoomID, core.RoomWrite{Name: "rules", MemberIDs: []core.IdentityID{bindingOwnerID}})
+	editResumeFixture(t, s, "INSERT INTO orchestration_leads(identity_id) VALUES (?)", bindingOwnerID)
+	const now = 1700000040000 // a whole minute
+	for id, check := range map[string]core.DigestRuleCheck{
+		"script": {Kind: "script", Body: "check-report", TimeoutMs: 5000},
+		"model":  {Kind: "nl", Body: "Changed?", Model: "m", Fields: []string{"kind"}, TimeoutMs: 5000},
+	} {
+		for kind, trigger := range map[string]string{
+			"timer": `{"kind":"timer","cron":"* * * * *","zone":"UTC"}`, "active": `{"kind":"discipline","mode":"active","cron":"* * * * *","zone":"UTC"}`,
+			"passive": `{"kind":"discipline","mode":"passive","n":1}`, "hook": `{"kind":"hook","event":"PreToolUse","tool":"shell"}`,
+		} {
+			document := `{"rule":{"enabled":true,"mode":"enforce","trigger":` + trigger + `,"check":` + string(mustRuleJSON(t, check)) + `,"output":{"prompt":"Go."},"scope":{"seats":["*"]}},` +
+				`"overrides":{"` + string(bindingOwnerID) + `":{"check":{"timeoutMs":9000},"scope":{"seats":null}}},"members":["` + string(bindingOwnerID) + `"]}`
+			editResumeFixture(t, s, `INSERT INTO digest_rule_revisions(team_id,rule_id,revision,actor_id,changed_ms,reason,operation,seat_id,document) VALUES (?,?,1,?,2840,'earlier','set','',?)`,
+				testRoomID, id+"-"+kind, bindingOwnerID, document)
+		}
+	}
+	if timers, err := s.DigestTimers(ctx, now); err != nil || len(timers) != 0 {
+		t.Fatalf("timers = %+v, %v", timers, err)
+	}
+	timer := DigestTimer{testRoomID, bindingOwnerID, "script-timer", core.DigestRule{}, 1, now}
+	if item, err := NewRequestService(s, &requestClock{ms: now}).SendDigestTimer(ctx, timer, 30); err == nil {
+		t.Fatalf("a removed check sent %+v", item)
+	}
+	if has, err := s.HasDigestHookRules(ctx, bindingOwnerID); err != nil || has {
+		t.Fatalf("hook rules = %v, %v", has, err)
+	}
+	listed, err := s.DigestRules(ctx, "list", core.DigestRuleInput{Team: "rules", Seat: string(bindingOwnerID)}, bindingOwnerID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := listed.(map[string]any)["items"].([]any)
+	if len(items) != 8 {
+		t.Fatalf("rules = %d, want 8", len(items))
+	}
+	for _, item := range items {
+		view := item.(map[string]any)
+		id := view["id"].(string)
+		reason, _ := view["inactiveReason"].(string)
+		if *view["enabled"].(*bool) || !strings.Contains(reason, "tmt orch job") {
+			t.Fatalf("%s view: %+v", id, view)
+		}
+		q := core.DigestRuleInput{Team: "rules", Id: id, IfRevision: new(uint64(1)), Reason: "test"}
+		trigger := view["trigger"].(core.DigestRuleTrigger)
+		q.Event = &core.DigestRuleEvent{Id: "e", Kind: trigger.Kind, Tool: "shell", Command: "ls", Count: 1}
+		result, err := s.DigestRules(ctx, "evaluate", q, bindingOwnerID, now)
+		if err != nil || result.(map[string]any)["reason"] != "inactive" || result.(map[string]any)["action"] != "allow" {
+			t.Fatalf("%s evaluated to %+v, %v", id, result, err)
+		}
+		q.Event, q.Enabled = nil, new(true)
+		if _, err := s.DigestRules(ctx, "set", q, bindingOwnerID, now); err == nil || !strings.Contains(err.Error(), "tmt orch job add") {
+			t.Fatalf("%s was saved again: %v", id, err)
+		}
+		q.Enabled = nil
+		if _, err := s.DigestRules(ctx, "delete", q, bindingOwnerID, now); err != nil {
+			t.Fatalf("delete %s: %v", id, err)
+		}
+	}
+}
+
+func mustRuleJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

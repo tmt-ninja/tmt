@@ -38,7 +38,7 @@ func TestTimerPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	const now = 3600000
-	for _, id := range []string{"observe", "script", "send", "active"} {
+	for _, id := range []string{"observe", "send", "active"} {
 		rev := uint64(0)
 		rule := core.DigestRule{Mode: "enforce", Trigger: core.DigestRuleTrigger{Kind: "timer", Cron: "0 * * * *"}, Output: core.DigestRuleOutput{Prompt: id}}
 		if id == "active" {
@@ -47,9 +47,6 @@ func TestTimerPass(t *testing.T) {
 		}
 		if id == "observe" {
 			rule.Mode = "observe"
-		}
-		if id == "script" {
-			rule.Check = core.DigestRuleCheck{Kind: "script", Body: "never"}
 		}
 		if _, err := store.DigestRules(ctx, "set", core.DigestRuleInput{Team: "core", Id: id, IfRevision: &rev, Reason: "test", Rule: &rule}, owner, now); err != nil {
 			t.Fatal(err)
@@ -63,7 +60,7 @@ func TestTimerPass(t *testing.T) {
 	}
 	pass := func(ms uint64) {
 		t.Helper()
-		if err := runTimers(ctx, root, store, ms, nil, func() bool { return true }, func() error { return nil }, send); err != nil {
+		if err := runTimers(ctx, root, store, ms, func() bool { return true }, func() error { return nil }, send); err != nil {
 			t.Fatal(err)
 		}
 	}

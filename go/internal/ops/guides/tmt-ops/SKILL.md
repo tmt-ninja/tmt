@@ -228,7 +228,7 @@ skill and printed by `tmt ops skill show <name>`.
 - [appearance](references/appearance.md) (`tmt ops skill show appearance`): Read when you need the board's shell, bands, panes, Usage and Exchanges views or their look and controls.
 - [snapshots](references/snapshots.md) (`tmt ops skill show snapshots`): Read when you save, list, restore or delete a saved workspace snapshot.
 - [activity](references/activity.md) (`tmt ops skill show activity`): Read when you use the Home dashboard, the Activity tab, Digest time or its owner, observed token usage or observed age.
-- [cron](references/cron.md) (`tmt ops skill show cron`): Use low priority for routine checks. Jobs default to normal. See `tmt ops sq cron` for scheduling and edits.
+- [cron](references/cron.md) (`tmt ops skill show cron`): Use low priority for routine checks. Jobs default to normal. See `tmt ops sq cron` for scheduling and edits. Read "Check jobs" there before you schedule a check that is often "nothing to do".
 - [checklists](references/checklists.md) (`tmt ops skill show checklists`): Read when you keep a member's conversation list or use the board's Checklist.
 - [conversations](references/conversations.md) (`tmt ops skill show conversations`): Read when you pick agents in a message or read, write or edit messages in a board conversation.
 - [keys](references/keys.md) (`tmt ops skill show keys`): Read when you need the terminal's return key, scrolling back in a member's terminal, the tmux wheel, or the board's `?` and `,` settings panel.

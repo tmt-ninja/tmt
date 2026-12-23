@@ -55,6 +55,9 @@ var (
 		{"savings", "Compare periods with Left and Right. Negative wake changes mean fewer interruptions. Avoided input and list prices are estimates."},
 		{"usage", "Space switches between delivery history and token usage. Usage combines whole hourly or daily buckets."},
 	})
+	helpCheckJobs = helpSection("check-jobs", "check jobs", [][2]string{
+		{"late", "The time passed and no run is recorded yet."},
+	})
 	helpChatDelivery = helpSection("chat-delivery", "chat delivery", [][2]string{
 		{"direct message", "A person's eligible message goes straight to the agent's pane. Core settles the oldest open request after delivery; capture hooks do not decide eligibility."},
 		{"request fallback", "If Core cannot offer direct input, the composer explains that it sent a request instead. A refusal keeps the draft; uncertain acceptance never resends."},

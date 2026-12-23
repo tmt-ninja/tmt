@@ -193,8 +193,8 @@ func TestEvaluatorRefusalsComeBeforeTheQuestion(t *testing.T) {
 		"bad name":      {[]string{"add", "My Judge", "--", judge}, "lowercase"},
 		"no program":    {[]string{"add", "local", "--", "nosuchprogram"}, "Could not find"},
 		"no model":      {[]string{"default", "codex"}, "--model"},
-		"option model":  {[]string{"default", "codex", "--model", "Bad Name"}, "not valid"},
-		"extra effort":  {[]string{"default", "agy", "--model", "m", "--effort", "low"}, "takes no --effort"},
+		"option model":  {[]string{"default", "codex", "--model", "Bad Name"}, "must be a model name"},
+		"extra effort":  {[]string{"default", "agy", "--model", "m", "--effort", "low"}, "--effort does not apply"},
 		"wrong effort":  {[]string{"default", "claude", "--model", "m", "--effort", "max"}, "low, medium or high"},
 		"unknown":       {[]string{"default", "gone"}, "No evaluator has this name"},
 		"not an option": {[]string{"default", "pi", "--model", "m"}, "No evaluator has this name"},
@@ -205,10 +205,10 @@ func TestEvaluatorRefusalsComeBeforeTheQuestion(t *testing.T) {
 		}
 	}
 	choice := core.EvaluatorChoice{Name: "codex", Model: "m"}
-	if reason := settleEvaluatorChoice(builtInEvaluators["codex"], &choice); reason != "" || choice.Effort != "low" {
+	if setting, reason := settleEvaluatorChoice(builtInEvaluators["codex"], &choice); setting != "" || choice.Effort != "low" {
 		t.Errorf("default effort = %q %q", choice.Effort, reason)
 	}
-	if reason := settleEvaluatorChoice(nil, &core.EvaluatorChoice{Name: "local", Model: "m"}); reason == "" {
+	if setting, _ := settleEvaluatorChoice(nil, &core.EvaluatorChoice{Name: "local", Model: "m"}); setting != "model" {
 		t.Error("a custom command took a model")
 	}
 }

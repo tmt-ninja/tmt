@@ -22,7 +22,7 @@ func TestDisciplineCrossing(t *testing.T) {
 	putRoomFixture(t, s, testRoomID, core.RoomWrite{Name: "rules", MemberIDs: []core.IdentityID{bindingOwnerID, bindingOtherID}})
 	editResumeFixture(t, s, "INSERT INTO orchestration_leads(identity_id) VALUES (?)", bindingOwnerID)
 	editResumeFixture(t, s, "INSERT INTO digest_counters(identity_id,settled_messages) VALUES (?,4)", bindingOwnerID)
-	for _, id := range []string{"z", "a", "observe", "0disabled", "0skipped", "0script"} {
+	for _, id := range []string{"z", "a", "observe", "0disabled", "0skipped"} {
 		mode := "enforce"
 		if id == "observe" {
 			mode = "observe"
@@ -33,8 +33,6 @@ func TestDisciplineCrossing(t *testing.T) {
 			rule.Enabled = new(false)
 		case "0skipped":
 			rule.Scope.SkipAgentIds = []string{string(bindingOwnerID)}
-		case "0script":
-			rule.Check = core.DigestRuleCheck{Kind: "script", Body: "never"}
 		}
 		if _, err := s.DigestRules(ctx, "set", core.DigestRuleInput{Team: "rules", Id: id, Rule: &rule, IfRevision: new(uint64), Reason: "test"}, bindingOwnerID, 9000); err != nil {
 			t.Fatal(err)

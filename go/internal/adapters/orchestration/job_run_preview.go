@@ -17,6 +17,7 @@ type JobRunPreview struct {
 	Effect          string                   `json:"effect"`
 	Message         string                   `json:"message"`
 	DisplayID       string                   `json:"-"`
+	Check           bool                     `json:"-"`
 }
 
 // ReadJobRunPreview freezes a stored definition and operation before consent.
@@ -35,8 +36,12 @@ func ReadJobRunPreview(ctx context.Context, reader ports.OrchReader, query core.
 		return JobRunPreview{}, missingJob()
 	}
 	job := page.Items[0]
+	effect := "sendOnce"
+	if job.Check != nil {
+		effect = "checkOnce"
+	}
 	return JobRunPreview{
-		SchemaVersion: 1, RequiresConsent: true, Effect: "sendOnce",
+		SchemaVersion: 1, RequiresConsent: true, Effect: effect, Check: job.Check != nil,
 		JobID: job.ID, Revision: job.Revision, OperationID: operation, Message: *page.FullMessage,
 		DisplayID: "j" + strconv.FormatUint(job.Number, 10),
 	}, nil

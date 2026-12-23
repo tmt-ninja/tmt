@@ -37,12 +37,60 @@ type cronLastRun struct {
 	// acceptance is Core's word: queued, recipient_unavailable,
 	// route_restricted or held_for_person.
 	acceptance string
+	check      *cronCheckRun
+}
+
+// cronCheckRun is what a check found. Only some check runs send a message, so
+// acceptance may be empty.
+type cronCheckRun struct {
+	outcome, summary, code string
+	used                   string // what an evaluator used; empty when none ran
+}
+
+// checkUsage states tokens only when they were reported. An unknown cost is
+// never shown as 0.
+func checkUsage(evaluator any) string {
+	if started, _ := Bool(Path(evaluator, "started")); !started {
+		return ""
+	}
+	words := "cost unknown"
+	if usd, ok := Path(evaluator, "costUsd").(Number); ok {
+		if value, err := strconv.ParseFloat(string(usd), 64); err == nil {
+			words = "$" + strconv.FormatFloat(value, 'f', -1, 64)
+		}
+	}
+	in, ok1 := U64(Path(evaluator, "inputTokens"))
+	out, ok2 := U64(Path(evaluator, "outputTokens"))
+	if ok1 && ok2 {
+		words = sourceTokens(in) + " in  ·  " + sourceTokens(out) + " out  ·  " + words
+	}
+	return words
+}
+
+// checkEvaluator names who judges a check, or none for a script alone.
+func checkEvaluator(evaluator any) string {
+	name, ok := Str(Path(evaluator, "name"))
+	if !ok {
+		return "none"
+	}
+	for _, key := range []string{"model", "effort"} {
+		if value, _ := Str(Path(evaluator, key)); value != "" {
+			name += " · " + value
+		}
+	}
+	return singleLine(name)
 }
 
 func readCronLastRun(run any) (cronLastRun, bool) {
 	at, ok1 := U64(Path(run, "recordedAtMs"))
 	acceptance, ok2 := Str(Path(run, "acceptance"))
-	return cronLastRun{at, acceptance}, ok1 && ok2
+	read := cronLastRun{atMS: at, acceptance: acceptance}
+	if outcome, ok := Str(Path(run, "check", "outcome")); ok {
+		summary, _ := Str(Path(run, "check", "summary"))
+		code, _ := Str(Path(run, "check", "errorCode"))
+		read.check, ok2 = &cronCheckRun{outcome, summary, code, checkUsage(Path(run, "check", "evaluator"))}, true
+	}
+	return read, ok1 && ok2
 }
 
 type cronJobRow struct {
@@ -60,6 +108,20 @@ type cronJobRow struct {
 	nextRunMS                 *uint64
 	// recentRuns: up to the 5 newest, newest first.
 	recentRuns []cronLastRun
+	// approved is nil for a message job.
+	approved *bool
+	// evaluator and lateMS belong to a check. lateMS is a passed slot that has not
+	// run yet: the minute had no room for it, or no clock runs.
+	evaluator string
+	lateMS    *uint64
+}
+
+// lastCheck is the newest result of a check job.
+func (j cronJobRow) lastCheck() *cronCheckRun {
+	if len(j.recentRuns) == 0 {
+		return nil
+	}
+	return j.recentRuns[0].check
 }
 
 // name is the title, else the message's first line.
@@ -144,6 +206,13 @@ func readCronJobRow(row any) (cronJobRow, bool) {
 	job.displayID, job.revision, job.schedule = display, revision, ScheduleText(schedule)
 	job.roomID, job.ownerID, job.ownerName = orchOptText(Path(target, "squadRoomId")), orchOptText(Path(target, "identityId")), orchOptText(Path(target, "identityName"))
 	job.title, job.pausedBy = orchOptText(Path(row, "title")), orchOptText(Path(row, "manualPause", "by"))
+	if kind, _ := Str(Path(row, "kind")); kind == "check" {
+		approved, _ := Path(row, "approved").(bool)
+		job.approved, job.evaluator = &approved, checkEvaluator(Path(row, "evaluator"))
+		if late, ok := U64(Path(row, "lateAtMs")); ok {
+			job.lateMS = &late
+		}
+	}
 	if preview, ok := Str(Path(row, "messagePreview")); ok {
 		job.messagePreview = preview
 	}

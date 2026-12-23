@@ -77,6 +77,7 @@ func (app application) runOrchJobSend(ctx context.Context, root home.Root, inv i
 		failure := bindingFailure("ORCH_INPUT_INVALID", "Operation ID must be a non-nil UUID.", 1)
 		return publish(stdout, stderr, jobSendRetry(failure, operation), inv.json)
 	}
+	check := false
 	report := withOrchDatabase(ctx, root, func(store *storage.Storage, now uint64) output.Report {
 		settings, err := loadSettings(root)
 		if err != nil {
@@ -90,9 +91,17 @@ func (app application) runOrchJobSend(ctx context.Context, root home.Root, inv i
 		if failure != nil {
 			return jobWriteCLIFailure(failure)
 		}
-		originator, selectionFailure := app.roomDispatchSender(ctx, store, inv)
-		if selectionFailure != nil {
-			return selectionFailure
+		check = preview.Check
+		if check && inv.has("operation-id") {
+			return talkUsage("--operation-id does not apply to a check job.")
+		}
+		// A check speaks for itself: only a message needs a sender.
+		var originator core.Originator
+		if !check {
+			var selectionFailure *output.Failure
+			if originator, selectionFailure = app.roomDispatchSender(ctx, store, inv); selectionFailure != nil {
+				return selectionFailure
+			}
 		}
 		var explicit *string
 		if value, ok := inv.options["identity"]; ok {
@@ -117,13 +126,20 @@ func (app application) runOrchJobSend(ctx context.Context, root home.Root, inv i
 		result := orchJobSendReport{preview: preview}
 		approved := inv.has("yes")
 		if !approved && !inv.json {
-			approved, err = askOrchWriteConsent(app.stdin, stderr, "Send this job once (its manual pause stays)", "Not sent.")
+			question := "Send this job once (its manual pause stays)"
+			if preview.Check {
+				question = "Run this check once now"
+			}
+			approved, err = askOrchWriteConsent(app.stdin, stderr, question, "Not sent.")
 			if err != nil {
 				return bindingFailure("OUTPUT_ERROR", "Could not read send consent.", 1)
 			}
 		}
 		if !approved {
 			return result
+		}
+		if preview.Check {
+			return app.sendCheck(ctx, root, store, preview)
 		}
 		slot := wallClock{}.NowMs()
 		command := orchestration.JobRunRequest{JobID: preview.JobID, Revision: preview.Revision, SlotMs: slot, ManualOperationID: &operation}
@@ -134,7 +150,7 @@ func (app application) runOrchJobSend(ctx context.Context, root home.Root, inv i
 		result.run = &view
 		return result
 	})
-	if failure, ok := report.(*output.Failure); ok {
+	if failure, ok := report.(*output.Failure); ok && !check {
 		report = jobSendRetry(failure, operation)
 	}
 	return publish(stdout, stderr, report, inv.json)

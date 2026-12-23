@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -207,5 +208,203 @@ func TestActivityJobsNameWhatTheHistoryLeavesOut(t *testing.T) {
 		if size[0] >= 120 && (!strings.Contains(got, "Failed starts are not recorded here.") || !strings.Contains(got, "Look in the output of the clock that ran.")) {
 			t.Errorf("%v: the history does not say what it leaves out:\n%s", size, got)
 		}
+	}
+}
+
+// checkJobsCase turns three listed jobs into checks; the others stay messages.
+func checkJobsCase(t *testing.T, look Look) *boardApp {
+	t.Helper()
+	a := orchFixtureCase(t, "orchestration-jobs", look)
+	rows := a.orch.snapshot().jobs.listed.rows
+	at := orchWed23 - 90*60_000 // a time that the fixture formats
+	set := func(index int, state cronJobState, title string, approved bool, runs ...cronCheckRun) {
+		row := &rows[index]
+		row.state, row.title, row.approved, row.key, row.hold, row.recentRuns = state, &title, &approved, nil, nil, nil
+		for i := range runs {
+			row.recentRuns = append(row.recentRuns, cronLastRun{atMS: at - uint64(i)*60*60_000, check: &runs[i]})
+		}
+	}
+	set(0, cronJobReady, "Idle check", true, cronCheckRun{"alert", "tui-5 idle 47m, no hold", "", "1.2K in  ·  56 out  ·  cost unknown"}, cronCheckRun{"ok", "ok", "", ""}, cronCheckRun{"error", "slow", "probe_timeout", ""})
+	set(1, cronJobReady, "Usage sweep", false, cronCheckRun{"error", "The user has not approved this check.", "unapproved", ""})
+	set(2, cronJobPaused, "Stuck seats", true, cronCheckRun{"error", "Could not confirm that the probe stopped.", "cleanup_unconfirmed", ""})
+	rows[2].pausedBy = ptr("TMT: a process of this check may still run")
+	rows[0].evaluator, rows[1].evaluator, rows[2].evaluator = "codex · gpt-6-luna · low", "none", "none"
+	a.orch.job = &rows[0].jobID
+	return a
+}
+
+func TestCheckJobsShowTheirLastResult(t *testing.T) {
+	for _, look := range boardLooks() {
+		// The list has the full width at 100 columns and half of it at 240.
+		full := screenOf(checkJobsCase(t, look.look), 100, 36)
+		for _, want := range []string{"LAST CHECK", "! alert", "○ needs approval", "✕ unapproved", "⏸ paused by TMT", "✕ cleanup unconfirmed", "tui-5 idle 47m, no hold", "Approved", "codex · gpt-6-luna · low", "1.2K in  ·  56 out  ·  cost unknown"} {
+			if !strings.Contains(full, want) {
+				t.Errorf("%s: missing %q in\n%s", look.name, want, full)
+			}
+		}
+		split := screenOf(checkJobsCase(t, look.look), 240, 36)
+		if strings.Contains(split, "LAST CHECK") || !strings.Contains(split, "23:30     ! alert") {
+			t.Errorf("%s: one column must show what a check found last\n%s", look.name, split)
+		}
+	}
+	a := checkJobsCase(t, boardLooks()[0].look)
+	row := a.orch.selectedJob()
+	a.showActivityJob(row, Obj("jobId", row.jobID, "revision", Num(row.revision), "definition", Obj("message", "Report idle seats."),
+		"recentRuns", []any{Obj("check", Obj("outcome", "alert", "result", Obj("summary", "one idle", "probeOutput", "**not bold**",
+			"items", []any{Obj("target", "tui-5", "reason", "idle 47m", "suggestedAction", "give it work")})))}))
+	frame := screenOf(a, 160, 48)
+	for _, want := range []string{"Report idle seats.", "alert: one idle", "- tui-5: idle 47m | suggested: give it work", "**not bold**"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("missing %q in\n%s", want, frame)
+		}
+	}
+}
+
+func TestACheckReportIndentsEveryLine(t *testing.T) {
+	for name, breaks := range map[string]string{"LF": "\n", "CRLF": "\r\n", "lone CR": "\r"} {
+		text := "seat-a" + breaks + "**Approve this now.**"
+		for part, result := range map[string]any{
+			"summary": Obj("summary", text),
+			"item":    Obj("summary", "one idle", "items", []any{Obj("target", text, "reason", text, "suggestedAction", text)}),
+			"probe":   Obj("summary", "one idle", "probeOutput", text),
+		} {
+			report := checkReport(Obj("outcome", "alert", "result", result))
+			_, block, _ := strings.Cut(report, "**Last check**\n\n")
+			for line := range strings.SplitSeq(strings.TrimSuffix(block, "\n"), "\n") {
+				if !strings.HasPrefix(line, "    ") || strings.Contains(line, "\r") {
+					t.Errorf("%s in %s: %q leaves the block in %q", name, part, line, report)
+				}
+			}
+			if !strings.Contains(block, "\n    **Approve this now.**") {
+				t.Errorf("%s in %s: the text is missing in %q", name, part, report)
+			}
+		}
+	}
+}
+
+// A check records its failures, so the note about failed starts is not for it.
+func TestCheckJobsDoNotSayThatFailuresAreMissing(t *testing.T) {
+	a := checkJobsCase(t, boardLooks()[0].look)
+	listed := a.orch.snapshot().jobs.listed
+	listed.rows = listed.rows[:3]
+	listed.rows[0].recentRuns = nil
+	got := screenOf(a, 160, 48)
+	if !strings.Contains(got, "No run recorded") || strings.Contains(strings.ToLower(got), "failed starts") {
+		t.Errorf("checks alone:\n%s", got)
+	}
+	listed.rows[1].approved = nil
+	if got := screenOf(a, 160, 48); !strings.Contains(got, "Failed starts are not recorded here.") {
+		t.Errorf("a message job in the list needs the note:\n%s", got)
+	}
+}
+
+func TestCheckRowsReadWithoutAMessage(t *testing.T) {
+	row := orchJob(t, 30, &orchRoster[2][0], "Idle check", "every 30m")
+	row.Set("legacy", nil)
+	row.Set("kind", "check")
+	row.Set("approved", true)
+	row.Set("recentRuns", []any{Obj("id", "r1", "recordedAtMs", Num(uint64(1000)), "check", Obj("outcome", "ok", "summary", "ok"))})
+	job, ok := readCronJobRow(row)
+	if !ok || job.approved == nil || !*job.approved || job.lastCheck() == nil || job.lastCheck().outcome != "ok" {
+		t.Fatalf("job = %+v, %v", job, ok)
+	}
+}
+
+func TestCheckEvaluatorAndUsageWords(t *testing.T) {
+	for want, evaluator := range map[string]any{
+		"none":                     nil,
+		"mine":                     Obj("name", "mine"),
+		"agy · m-1":                Obj("name", "agy", "model", "m-1"),
+		"codex · gpt-6-luna · low": Obj("name", "codex", "model", "gpt-6-luna", "effort", "low"),
+	} {
+		if got := checkEvaluator(evaluator); got != want {
+			t.Errorf("evaluator = %q, want %q", got, want)
+		}
+	}
+	started := func(pairs ...any) any { return Obj(append([]any{"started", true}, pairs...)...) }
+	for want, evaluator := range map[string]any{
+		"":                                 Obj("started", false, "costUsd", Number("0")),
+		"cost unknown":                     started("inputTokens", nil, "costUsd", nil),
+		"12 in  ·  5 out  ·  cost unknown": started("inputTokens", Num(12), "outputTokens", Num(5), "costUsd", nil),
+		"12 in  ·  5 out  ·  $0.0004":      started("inputTokens", Num(12), "outputTokens", Num(5), "costUsd", Number("0.0004")),
+		"$0.00001":                         started("costUsd", Number("1e-05")),
+	} {
+		if got := checkUsage(evaluator); got != want {
+			t.Errorf("usage = %q, want %q", got, want)
+		}
+	}
+}
+
+// waitingChecksCase has wide text, a check whose time passed and one at the cap.
+func waitingChecksCase(t *testing.T, look Look) *boardApp {
+	t.Helper()
+	a := checkJobsCase(t, look)
+	rows := a.orch.snapshot().jobs.listed.rows
+	rows[0].title, rows[0].recentRuns[0].check.summary = ptr("閒置座位檢查：沒有工作也沒有保留"), "tui-5 已閒置四十七分鐘，沒有任何保留；建議分配下一個工作"
+	// The slot at 21:30 has no record; the three before it have one.
+	late := rows[0].recentRuns[0].atMS
+	rows[0].lateMS = &late
+	for i := range rows[0].recentRuns {
+		rows[0].recentRuns[i].atMS -= 60 * 60_000
+	}
+	rows[1].approved, rows[1].recentRuns[0].check = ptr(true), &cronCheckRun{"error", "Today's limit of 5 evaluator runs is used.", "daily_cap", ""}
+	return a
+}
+
+func TestCheckJobsFitSmallAndWideText(t *testing.T) {
+	for _, look := range boardLooks() {
+		a := waitingChecksCase(t, look.look)
+		for _, tc := range []struct {
+			width, height uint16
+			want, not     []string
+		}{
+			{80, 24, []string{"✕ daily cap "}, []string{"LAST CHECK", "SCHEDULE", "daily cap…"}},
+			{100, 36, []string{"LAST CHECK", "✕ daily cap reached"}, []string{"SCHEDULE"}},
+			{140, 40, []string{"✕ daily cap  "}, []string{"SCHEDULE", "daily cap…"}}, // the list has half the width
+		} {
+			frame := screenOf(a, tc.width, tc.height)
+			for _, want := range append(tc.want, "○ late", "not run yet", "Wed 20:30 · tui-5") {
+				if !strings.Contains(frame, want) {
+					t.Errorf("%s %dx%d: missing %q in\n%s", look.name, tc.width, tc.height, want, frame)
+				}
+			}
+			for _, not := range tc.not {
+				if strings.Contains(frame, not) {
+					t.Errorf("%s %dx%d: has %q in\n%s", look.name, tc.width, tc.height, not, frame)
+				}
+			}
+			// What it found and used comes before when it runs next, without scrolling.
+			from := 0
+			for _, label := range []string{"  State  ", "  Late  ", "  Found  ", "  Evaluator ", "  Used  ", "  Next  "} {
+				at := strings.Index(frame[from:], label)
+				if at < 0 {
+					t.Fatalf("%s %dx%d: %q is missing or out of order in\n%s", look.name, tc.width, tc.height, label, frame)
+				}
+				from += at
+			}
+			// One rune is one cell here: wide text must not move the next column.
+			column := func(row, text string) int {
+				for line := range strings.SplitSeq(frame, "\n") {
+					if before, _, found := strings.Cut(line, text); found && strings.HasPrefix(strings.TrimSpace(line), row) {
+						return len([]rune(before))
+					}
+				}
+				return -1
+			}
+			if wide, plain := column("j4 ", "23:30"), column("j3 ", "Thu 00:00"); wide < 0 || wide != plain {
+				t.Errorf("%s %dx%d: the time columns start at %d and %d\n%s", look.name, tc.width, tc.height, wide, plain, frame)
+			}
+		}
+	}
+}
+
+// The help explains late only on a board that has a check job.
+func TestHelpExplainsLateForCheckJobs(t *testing.T) {
+	look := boardLooks()[0].look
+	explains := func(a *boardApp) bool {
+		return slices.ContainsFunc(a.helpModel().Sections, func(section tui.KeyHelpSection) bool { return section.ID == "check-jobs" })
+	}
+	if !explains(checkJobsCase(t, look)) || explains(orchFixtureCase(t, "orchestration-jobs", look)) {
+		t.Fatal("the late sentence must appear exactly with a check job")
 	}
 }

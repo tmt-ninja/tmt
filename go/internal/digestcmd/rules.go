@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest/settings"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
@@ -139,7 +138,7 @@ func (c coreClient) rules(ctx context.Context, o options) ([]byte, *operationErr
 		}
 		result := core.TimerResult{RuleID: q.Id, TriggerID: "simulation", Check: view.Check.Kind, Reason: "inactive"}
 		if *view.Enabled && *view.Applicable {
-			result.Reason = digest.CheckTimer(ctx, view.DigestRule, nil, nil)
+			result.Reason = view.Withheld()
 			if result.Reason == "" {
 				result.Reason = "would_send"
 			}

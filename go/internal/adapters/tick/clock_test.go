@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -105,6 +106,46 @@ func TestFinishClockMatchesNativeCleanupOrder(t *testing.T) {
 	}
 }
 
+// The check ends only after Digest, timers and jobs of the same minute are done,
+// so this minute cannot finish if any of them waits for it.
+func TestARunningCheckDelaysNothingElse(t *testing.T) {
+	var others sync.WaitGroup
+	others.Add(3)
+	var jobs sync.Once
+	run := clockWork{
+		time: &scriptedClock{at: clockReading{wallMs: 59_000}}, lease: &recordedClockLease{}, leaseToken: "lease", executable: "/fixture/tmt",
+		digestInstalled: true, cleanupUnconfirmed: func(error) bool { return false },
+		runner: clockProcessFunc(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+			others.Done()
+			return ports.Bounded{}, nil
+		}),
+		timerPass: func(context.Context, uint64, func() bool) error { others.Done(); return nil },
+		jobPass: func(context.Context, *Window, ports.Process, uint64, func() bool) (JobPassReport, error) {
+			jobs.Do(others.Done)
+			return JobPassReport{Accepted: 1, Complete: true}, nil
+		},
+		checkPass: func(ctx context.Context, _ uint64, _ func() time.Duration) (CheckPassReport, error) {
+			done := make(chan struct{})
+			go func() { others.Wait(); close(done) }()
+			select {
+			case <-done:
+				return CheckPassReport{OK: 1, Complete: true}, nil
+			case <-time.After(10 * time.Second):
+				return CheckPassReport{}, errors.New("other work waited for the check")
+			}
+		},
+	}
+	ok, err := run.run(t.Context(), false, func(report MinuteReport) error {
+		if report.Checks.OK != 1 || report.Digest.State != "completed" || report.Jobs.Accepted == 0 {
+			t.Errorf("report = %+v", report)
+		}
+		return nil
+	})
+	if err != nil || !ok {
+		t.Fatalf("clock = %v, %v", ok, err)
+	}
+}
+
 func TestFiniteClockAdmitsOneMinuteAndJoinsBothComponents(t *testing.T) {
 	clock := &scriptedClock{at: clockReading{wallMs: 59_000}}
 	lease := &recordedClockLease{}
@@ -113,7 +154,7 @@ func TestFiniteClockAdmitsOneMinuteAndJoinsBothComponents(t *testing.T) {
 	run := clockWork{
 		time: clock, lease: lease, leaseToken: "lease", executable: "/fixture/tmt", env: []string{"TMT_HOME=/private/tmt"},
 		digestInstalled: true, workspaceCapture: true, cleanupUnconfirmed: func(error) bool { return false },
-		timerPass: func(_ context.Context, now uint64, _ ports.Process, _ func() bool) error {
+		timerPass: func(_ context.Context, now uint64, _ func() bool) error {
 			timers <- now
 			return nil
 		},

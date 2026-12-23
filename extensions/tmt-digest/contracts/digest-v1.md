@@ -171,7 +171,7 @@ window ending now, oldest first, as one document and keeps no state of its own:
   "since": "24h",
   "fromMs": 0,
   "throughMs": 0,
-  "coverage": {"startsAtMs": 0, "complete": true},
+  "coverage": { "startsAtMs": 0, "complete": true },
   "decisions": [
     {
       "atMs": 0,
@@ -780,7 +780,6 @@ scope = { seats = ["*"], skipAgentIds = [] }
 
 [rules.report]
 trigger = { kind = "timer", cron = "0 * * * *", zone = "UTC" }
-check = { kind = "script", body = "check-report", timeoutMs = 5000 }
 output = { prompt = "Review changed issues." }
 
 [rules.handoff]
@@ -791,7 +790,6 @@ output = { prompt = "Check the shared review queue." }
 
 [rules.remind]
 trigger = { kind = "discipline", mode = "passive", n = 5 }
-check = { kind = "nl", body = "Has the issue changed?", model = "configured-model", fields = ["issueRevision", "lastSeenRevision"] }
 output = { prompt = "Bundle related changes." }
 
 [seats.30000000-0000-4000-8000-000000000002.rules.remind]
@@ -804,9 +802,9 @@ The ci example observes calls that would block. It matches a direct
 `cd x && gh run watch 123` and quoted arguments can be missed.
 
 Managed Claude and embedded Codex launches add a separate `__rule-hook`
-when an active team has a `check = "none"` hook rule. The callback observes
+when an active team has a hook rule. The callback observes
 only, even for a definition set to enforce. It never prints a permission
-decision, executes a check, changes provider trust or replaces the Codex
+decision, changes provider trust or replaces the Codex
 wait guard. The provider may require approval of a new hook. Shared Codex
 app-server callbacks lack seat-specific proof and are unsupported.
 
@@ -834,10 +832,10 @@ seats that joined after launch. Relaunch those seats to pick up the hook.
 `shared_codex_app_server`. Relaunching in shared mode cannot enable the hook.
 
 Active discipline uses `mode = "active"` with cron and zone instead of n.
-Defaults are observe, enabled except NL, all team seats, no skips, UTC, passive
-n of 5, no check, 5000 ms for checks and warn for hooks. Skips win.
-Seats may disable, change passive n or override the check timeout.
-NL fields allow kind, issueRevision and lastSeenRevision.
+Defaults are observe, enabled, all team seats, no skips, UTC, passive n of 5
+and warn for hooks. Skips win. Seats may disable or change passive n. A rule runs
+no script or model: `check` may be omitted or `{ kind = "none" }`. Use a
+[check job](../../../contracts/orchestration-v1.md#check-jobs) for a condition.
 
 API input uses team, id (except list), optional seat and the selected rule as
 `rule`. Members read through their verified seat. Agent edits require both
@@ -871,17 +869,16 @@ changedAtMs, reason and revision. List and history return items. History returns
 up to 50 revisions with previous values. Stale writes return DIGEST_RULE_CONFLICT.
 
 An authorized driver calls evaluate as its own seat with ifRevision and event
-{id, kind, tool?, command?, count?, match?, checkError?, action?}. Use a stable
+{id, kind, tool?, command?, count?, action?}. Use a stable
 event ID and successful delivery count. Cron uses Core's current minute.
-The driver checks scope and enabled before collecting evidence and owns any
-approved script or model execution. Core never executes a definition. Evaluate
+The driver checks scope and enabled before collecting evidence. Core never
+executes a definition. Evaluate
 returns action (allow, warn, block or digest) and message. Observe returns allow
-with wouldAct. Enforced reminders return deliver, prompt and includeStdout so
-the caller can prepend script output. Repeated events do not dispatch again.
+with wouldAct. Enforced reminders return deliver and prompt. Repeated events do not dispatch again.
 
 Dry-run takes rule and sinceMs (up to 30 days). It compares at most 10,000
-recent observations using fingerprints. Changed checks without retained evidence
-are unknown. Effect takes revision and windowMs (up to 15 days) and compares
+recent observations using fingerprints. Changed triggers without retained
+evidence are unknown. Effect takes revision and windowMs (up to 15 days) and compares
 adjacent before and after windows for affected members. Partial data has no
 delta. Other changes may overlap. These are observed differences.
 
@@ -893,6 +890,13 @@ rejected. A rule stored by an earlier version stays readable: it is listed with
 be deleted. A seat launched earlier may keep calling the managed rule hook; the
 call exits 0, prints nothing and records nothing.
 
+### Retired check kinds
+
+The `script` and `nl` checks were removed, and a definition that has one is
+rejected. A rule stored by an earlier version stays readable: it is listed with
+`enabled: false` and an `inactiveReason` that names check jobs. It never matches,
+sends or records anything, and can be deleted.
+
 ### Rule counts
 
 The local [team counts read](../../../contracts/extension-api.md#digest-rule-counts)
@@ -903,8 +907,8 @@ discipline reminders are excluded. Reads never create or upgrade history.
 
 - Timers count settled evaluations per seat and scheduled UTC minute in that
   window. `queued` counts `sent=true` with queued acceptance. It establishes
-  no wake. `skipped` counts only `observe`, `script_unapproved` and
-  `empty_stdout`. Settled failures contribute to `run` alone. Interrupted
+  no wake. `skipped` counts `observe`, and `script_unapproved` and
+  `empty_stdout` that earlier versions recorded. Settled failures contribute to `run` alone. Interrupted
   claims and malformed results contribute to no measurement. `lastRunMs` is
   the latest settled scheduled minute within the retained 30 days, even when
   outside the count window.
@@ -916,7 +920,7 @@ for null and offers refresh on unavailable reads.
 ### After compaction
 
 An enforced discipline rule with trigger mode `compact` takes a prompt and
-no check, count, cron expression or zone. A verified Claude or Codex
+no count, cron expression or zone. A verified Claude or Codex
 `SessionStart` with source `compact` appends complete reminders after notes
 in room and rule ID order. They use only the remaining context bytes and
 never wake a seat. A later startup cannot reuse a previous compact transition.
@@ -959,13 +963,11 @@ Evaluate and replay cannot substitute for a verified compact start.
 ### Discipline reminders
 
 Active discipline uses the [timer runner](#timer-rules), including its
-minute claim, scope checks, simulation, default-deny script approval and
-delivery gates. It adds no scheduler. Example trigger for a daily reminder
+minute claim, scope checks, simulation and delivery gates. It adds no scheduler. Example trigger for a daily reminder
 at 09:00 UTC: `{ kind = "discipline", mode = "active", cron = "0 9 * * *", zone = "UTC" }`.
 
-For passive reminders set `trigger = { kind = "discipline", mode = "passive", n = 5 }`,
-`check = { kind = "none" }` and `output = { prompt = "Check the issue before acting." }`.
-Other checks remain inactive for passive delivery. The seat-wide counter
+For passive reminders set `trigger = { kind = "discipline", mode = "passive", n = 5 }`
+and `output = { prompt = "Check the issue before acting." }`. The seat-wide counter
 starts at zero on migration, with no backfill or reset on edits. It counts
 sealed messages across teams, including incoming summaries. Only the first
 delivered or uncertain settlement advances it, including stale recovery.
@@ -976,7 +978,7 @@ Definitely unsent attempts, reads and direct typing add nothing.
 After fitting the original batch, claim compares the count before and after
 adding its sealed size. Crossing one or more multiples of the effective n
 qualifies once. For example, 4 plus 3 crosses 5. Selection considers up to
-256 passive no-check definitions in active teams in team ID then rule ID
+256 passive definitions in active teams in team ID then rule ID
 order, honoring membership, scope and seat overrides. Observe records the
 crossing. The first qualifying enforced rule gets the only reminder slot.
 The remaining qualifying enforced rules are skipped.
@@ -994,16 +996,11 @@ alone reports `no_space` and `skipped`. A missing result cannot prove delivery.
 With Digest installed and enabled, the leased Core clock checks the current
 minute against each timer's five-field cron and zone (UTC by default). There
 is no catch-up. The clock reads current active team membership, seat overrides,
-enabled state and scope. It skips model checks. This internal caller uses the
+enabled state and scope. This internal caller uses the
 same calendar as evaluate and does not grant a seat to the public caller.
 
-An enforced `none` check queues the configured prompt through Core's normal
-automation delivery. Observe never sends. No runtime approval source exists,
-so a script always returns `script_unapproved` without starting a process.
-An approved check requires a successful exit and nonempty stdout within
-`timeoutMs` and the minute deadline. Empty stdout gives `empty_stdout`,
-timeout gives `timeout` and failed or truncated output gives `script_failed`.
-Output is bounded to 8 KiB and never stored in history.
+An enforced rule queues the configured prompt through Core's normal automation
+delivery. Observe never sends.
 
 Digest history stores one JSON result per seat, team-qualified rule ID and
 scheduled UTC minute. Before dispatch, a unique claim commits `interrupted`
@@ -1019,7 +1016,7 @@ regardless of schedule through `digest.rules.show` with `dryRun=true`. This
 verifies the caller without reconciling the pane binding. It prints
 one line, for example
 `{"ruleId":"report","triggerId":"simulation","check":"none","sent":false,"reason":"would_send"}`.
-An excluded or disabled seat gives `inactive`. A matching observe rule gives
+An excluded or disabled seat, and a retired check kind, give `inactive`. A matching observe rule gives
 `observe`. Simulation never claims a slot, writes evidence or sends. Live results
 use the scheduled minute's Unix milliseconds as a decimal string for `triggerId`.
 Historical `dry-run` remains an evidence replay.

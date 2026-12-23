@@ -97,7 +97,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"PRAGMA synchronous", "1"},
 		{"PRAGMA busy_timeout", "5000"},
 		{"PRAGMA journal_size_limit", "4194304"},
-		{"SELECT COUNT(*) FROM _migrations", "111"},
+		{"SELECT COUNT(*) FROM _migrations", "112"},
 		{"SELECT name FROM _migrations WHERE version = 101", "mark confirmation-only replies quiet"},
 		{"SELECT name FROM _migrations WHERE version = 102", "record capture-only replies by their typed text"},
 		{"SELECT name FROM _migrations WHERE version = 103", "hold lines agents ask to type into another member's terminal"},
@@ -109,6 +109,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"SELECT name FROM _migrations WHERE version = 109", "store message priority and low maximum wait on orchestration jobs"},
 		{"SELECT name FROM _migrations WHERE version = 110", "index request turns by their start"},
 		{"SELECT name FROM _migrations WHERE version = 111", "store the user's evaluator commands and default evaluator"},
+		{"SELECT name FROM _migrations WHERE version = 112", "add check jobs, their approval and budget, and one run history"},
 		{"SELECT COUNT(*) FROM pragma_foreign_key_check", "0"},
 	} {
 		var got string
@@ -198,6 +199,121 @@ func TestJobPriorityMigration(t *testing.T) {
 	}
 	if _, err := conn.ExecContext(ctx, "UPDATE orchestration_jobs SET priority='normal'"); err == nil {
 		t.Fatal("normal job accepted a low max wait")
+	}
+}
+
+func TestCheckJobMigrationKeepsRunsSequenceAndCursor(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	conn := predecessor(t, 111)
+	execMigrationTest(t, conn, `INSERT INTO orchestration_jobs(id,revision,message,schedule,pause_by,pause_ms)
+		VALUES('job',1,'send','{}','person',1)`)
+	for i := 1; i <= 4; i++ {
+		execMigrationTest(t, conn, `INSERT INTO office_dispatch_operations(operation_id,intent_digest,receipt)
+			VALUES(?,?,'{}')`, fmt.Sprintf("%036d", i), strings.Repeat("a", 64))
+		execMigrationTest(t, conn, `INSERT INTO orchestration_job_runs(job_id,revision,slot_ms,observed_slot_ms,manual,operation_id,recorded_ms)
+			VALUES('job',1,?1,?1,0,printf('%036d',?1),?1)`, i)
+	}
+	// A gap and a deleted newest run: neither ID may be used again.
+	execMigrationTest(t, conn, "DELETE FROM orchestration_job_runs WHERE id IN (2,4)")
+	readInt := func(query string) (got int64) {
+		t.Helper()
+		if err := conn.QueryRowContext(ctx, query).Scan(&got); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		return got
+	}
+	const cursor = "SELECT value FROM change_cursor WHERE id=1"
+	before := readInt(cursor)
+	if err := migrateThrough(ctx, conn, 112); err != nil {
+		t.Fatal(err)
+	}
+	if got := readInt(cursor); got != before {
+		t.Fatalf("migration advanced the cursor from %d to %d", before, got)
+	}
+	if got := readInt(`SELECT count(*) FROM orchestration_job_runs WHERE id IN (1,3) AND id=slot_ms AND id=observed_slot_ms
+		AND operation_id=printf('%036d',id) AND recorded_ms=id AND manual=0 AND outcome IS NULL`); got != 2 || readInt("SELECT count(*) FROM orchestration_job_runs") != 2 {
+		t.Fatalf("migration changed stored runs: %d kept", got)
+	}
+	if got := readInt("SELECT count(*) FROM orchestration_jobs WHERE id='job' AND kind='message' AND check_definition IS NULL"); got != 1 {
+		t.Fatal("existing job is not a message job")
+	}
+	if got := readInt("SELECT count(*) FROM pragma_foreign_key_check"); got != 0 {
+		t.Fatalf("%d foreign key violations", got)
+	}
+	execMigrationTest(t, conn, `INSERT INTO orchestration_job_runs(job_id,revision,slot_ms,observed_slot_ms,manual,recorded_ms,outcome)
+		VALUES('job',1,9,9,0,9,'running')`)
+	if got := readInt("SELECT id FROM orchestration_job_runs WHERE slot_ms=9"); got != 5 {
+		t.Fatalf("next run ID is %d, want 5", got)
+	}
+	for name, statement := range map[string]string{
+		"second claim of a slot":           `INSERT INTO orchestration_job_runs(job_id,revision,slot_ms,observed_slot_ms,manual,recorded_ms,outcome) VALUES('job',1,9,9,0,9,'running')`,
+		"message run without an operation": `INSERT INTO orchestration_job_runs(job_id,revision,slot_ms,observed_slot_ms,manual,recorded_ms) VALUES('job',1,10,10,0,9)`,
+		"error without a code":             "UPDATE orchestration_job_runs SET outcome='error' WHERE id=5",
+		"check without a definition":       "UPDATE orchestration_jobs SET kind='check'",
+		"message with a check definition":  "UPDATE orchestration_jobs SET check_definition='{}'",
+	} {
+		if _, err := conn.ExecContext(ctx, statement); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	before = readInt(cursor)
+	execMigrationTest(t, conn, "UPDATE orchestration_job_runs SET outcome='ok',finished_ms=10,result='{}',evaluator='a',evaluator_started=1,cost_micro_usd=5 WHERE id=5")
+	if got := readInt(cursor); got != before+1 {
+		t.Fatalf("settling a run advanced the cursor by %d", got-before)
+	}
+}
+
+func TestCheckJobMigrationRefusesCustomRunHistoryUnchanged(t *testing.T) {
+	for name, custom := range map[string]string{
+		"column":        "ALTER TABLE orchestration_job_runs ADD COLUMN note TEXT",
+		"index":         "CREATE INDEX custom_runs ON orchestration_job_runs(recorded_ms)",
+		"other trigger": "CREATE TRIGGER custom_runs AFTER INSERT ON orchestration_jobs BEGIN DELETE FROM orchestration_job_runs; END",
+		"missing index": "DROP INDEX orchestration_job_runs_job",
+	} {
+		t.Run(name, func(t *testing.T) {
+			parallelStorageFixture(t)
+			ctx := t.Context()
+			conn := predecessor(t, 111)
+			execMigrationTest(t, conn, `INSERT INTO orchestration_jobs(id,revision,message,schedule,pause_by,pause_ms)
+				VALUES('job',1,'send','{}','person',1)`)
+			execMigrationTest(t, conn, custom)
+			state := func() (got string) {
+				t.Helper()
+				if err := conn.QueryRowContext(ctx, `SELECT (SELECT group_concat(name||COALESCE(sql,''),char(10)) FROM (SELECT name,sql FROM sqlite_schema ORDER BY name))
+					||(SELECT value FROM change_cursor)||(SELECT count(*) FROM orchestration_jobs)`).Scan(&got); err != nil {
+					t.Fatal(err)
+				}
+				return got
+			}
+			before := state()
+			if err := migrateThrough(ctx, conn, 112); err == nil || !strings.Contains(err.Error(), "check job migration") {
+				t.Fatalf("custom run history was not refused: %v", err)
+			}
+			if got, err := recordedThrough(ctx, conn); err != nil || got != 111 || state() != before {
+				t.Fatalf("refusal changed the store: version %d, %v", got, err)
+			}
+			// The binary that made this store still opens it and records a run.
+			if err := migrateThrough(ctx, conn, 111); err != nil {
+				t.Fatal(err)
+			}
+			execMigrationTest(t, conn, "INSERT INTO office_dispatch_operations(operation_id,intent_digest,receipt) VALUES(?,?,'{}')", fmt.Sprintf("%036d", 1), strings.Repeat("a", 64))
+			execMigrationTest(t, conn, `INSERT INTO orchestration_job_runs(job_id,revision,slot_ms,observed_slot_ms,manual,operation_id,recorded_ms)
+				VALUES('job',1,1,1,0,?,1)`, fmt.Sprintf("%036d", 1))
+		})
+	}
+}
+
+func TestCheckJobMigrationKeepsSequenceOfEmptyHistory(t *testing.T) {
+	parallelStorageFixture(t)
+	conn := predecessor(t, 111)
+	execMigrationTest(t, conn, "INSERT INTO sqlite_sequence(name,seq) VALUES('orchestration_job_runs',7)")
+	if err := migrateThrough(t.Context(), conn, 112); err != nil {
+		t.Fatal(err)
+	}
+	var seq int
+	if err := conn.QueryRowContext(t.Context(), "SELECT seq FROM sqlite_sequence WHERE name='orchestration_job_runs'").Scan(&seq); err != nil || seq != 7 {
+		t.Fatalf("sequence = %d, %v; want 7", seq, err)
 	}
 }
 
@@ -420,7 +536,7 @@ func TestHookFlusherRequiresCurrentSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 111, found 110") {
+	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 112, found 111") {
 		if flusher != nil {
 			_ = flusher.Close()
 		}

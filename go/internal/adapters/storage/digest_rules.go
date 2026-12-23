@@ -69,10 +69,6 @@ func (d ruleDocument) effective(seat core.IdentityID) (core.DigestRule, map[stri
 			v.Trigger.N = patch.Trigger.N
 			src["trigger.n"] = "seat"
 		}
-		if patch.Check.TimeoutMs != 0 {
-			v.Check.TimeoutMs = patch.Check.TimeoutMs
-			src["check.timeoutMs"] = "seat"
-		}
 	}
 	return v, src
 }
@@ -82,7 +78,10 @@ func (h ruleRevision) view(seat core.IdentityID) map[string]any {
 		v.Enabled = new(false)
 	}
 	view := map[string]any{"id": h.ID, "revision": h.Revision, "seat": seat, "actor": h.Actor, "changedAtMs": h.Changed, "reason": h.Reason, "operation": h.Operation, "enabled": v.Enabled, "mode": v.Mode, "trigger": v.Trigger, "check": v.Check, "output": v.Output, "scope": v.Scope, "sources": src, "applicable": seat == "" || v.Applies(seat)}
-	if v.Retired() {
+	switch {
+	case v.Checked():
+		view["inactiveReason"] = "Digest rules no longer run checks. This rule never sends; use a check job (tmt orch job) and delete it."
+	case v.Retired():
 		view["inactiveReason"] = "The shell matcher was removed. This rule never matches; delete it."
 	}
 	if v.Name != "" {
@@ -357,6 +356,9 @@ func (s *Storage) DigestRulesAs(ctx context.Context, op string, q core.DigestRul
 }
 
 func validRule(v *core.DigestRule, now uint64) error {
+	if v.Checked() {
+		return ruleInvalid("Digest rules no longer run checks. Use a check job: tmt orch job add.")
+	}
 	if !v.Normalize() {
 		return ruleInvalid("Invalid trigger, check, output or scope.")
 	}
@@ -410,9 +412,8 @@ func updateDefinition(h *ruleRevision, team *core.MeetingRoom, seat core.Identit
 			rest := patch
 			rest.Enabled = nil
 			rest.Trigger.N = 0
-			rest.Check.TimeoutMs = 0
-			if rest.Name != "" || rest.Trigger != (core.DigestRuleTrigger{}) || rest.Mode != "" || rest.Output != (core.DigestRuleOutput{}) || rest.Check.Kind != "" || rest.Check.Body != "" || rest.Check.Model != "" || rest.Check.Fields != nil || rest.Scope.Seats != nil || rest.Scope.SkipAgentIds != nil {
-				return ruleInvalid("Only enabled, trigger.n and check.timeoutMs can be overridden.")
+			if rest.Name != "" || rest.Trigger != (core.DigestRuleTrigger{}) || rest.Mode != "" || rest.Output != (core.DigestRuleOutput{}) || rest.Check.Kind != "" || rest.Check.Body != "" || rest.Check.Model != "" || rest.Check.Fields != nil || rest.Check.TimeoutMs != 0 || rest.Scope.Seats != nil || rest.Scope.SkipAgentIds != nil {
+				return ruleInvalid("Only enabled and trigger.n can be overridden.")
 			}
 		}
 		if q.Enabled != nil {

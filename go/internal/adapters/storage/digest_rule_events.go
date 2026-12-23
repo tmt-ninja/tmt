@@ -11,12 +11,10 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/jobcalendar"
 )
 
-// Store comparisons, never raw commands, model prompts or script stdout.
+// Store comparisons, never raw commands or prompts.
 type ruleObservation struct {
 	Trigger   string `json:"trigger"`
-	Check     string `json:"check"`
 	Triggered bool   `json:"triggered"`
-	Match     *bool  `json:"match"`
 	Mode      string `json:"mode"`
 	Kind      string `json:"kind"`
 }
@@ -68,7 +66,7 @@ func ruleEvidence(r records, team *core.MeetingRoom, seat, actor core.IdentityID
 	}
 	v, _ := h.Document.effective(seat)
 	result := map[string]any{"action": "allow", "message": "", "revision": h.Revision}
-	if !v.Applies(seat) || !*v.Enabled {
+	if !v.Applies(seat) || !*v.Enabled || v.Retired() {
 		result["reason"] = "inactive"
 		return result, nil
 	}
@@ -88,30 +86,18 @@ func ruleEvidence(r records, team *core.MeetingRoom, seat, actor core.IdentityID
 		}
 		e.Id = fmt.Sprint(now - now%60000)
 	}
-	obs := ruleObservation{Trigger: ruleFingerprint(v.Trigger), Check: ruleFingerprint(v.Check), Triggered: matched, Mode: v.Mode, Kind: e.Kind}
+	obs := ruleObservation{Trigger: ruleFingerprint(v.Trigger), Triggered: matched, Mode: v.Mode, Kind: e.Kind}
 	outcome := "miss"
 	if matched {
-		obs.Match = e.Match
-		switch {
-		case v.Check.Kind != "none" && e.CheckError:
-			outcome = "error"
-			obs.Match = nil
-		case v.Check.Kind != "none" && e.Match == nil:
-			outcome = "unknown"
-		case v.Check.Kind != "none" && !*e.Match:
-			outcome = "skip"
-		case e.Kind == "hook":
+		outcome = "deliver"
+		if e.Kind == "hook" {
 			outcome = v.Output.Action
 			if e.Action != "" && e.Action != outcome && e.Action != "allow" {
 				return nil, ruleInvalid("Hook action differs from policy.")
 			}
 			if e.Action == "allow" {
 				outcome = "allow"
-				no := false
-				obs.Match = &no
 			}
-		default:
-			outcome = "deliver"
 		}
 	}
 	data, err := json.Marshal(obs)
@@ -141,7 +127,6 @@ func ruleEvidence(r records, team *core.MeetingRoom, seat, actor core.IdentityID
 	case "deliver":
 		result["deliver"] = true
 		result["prompt"] = v.Output.Prompt
-		result["includeStdout"] = v.Check.Kind == "script"
 	default:
 		result["reason"] = outcome
 	}
@@ -203,9 +188,6 @@ func replayRule(r records, team *core.MeetingRoom, h ruleRevision, seat core.Ide
 		score := 1
 		if obs.Trigger == ruleFingerprint(v.Trigger) {
 			score++
-			if obs.Check == ruleFingerprint(v.Check) && obs.Match != nil {
-				score++
-			}
 		}
 		if samples[key].score < score {
 			samples[key] = sample{obs, v, score}
@@ -224,11 +206,6 @@ func replayRule(r records, team *core.MeetingRoom, h ruleRevision, seat core.Ide
 			inc("unknown")
 			reasons["trigger_evidence_missing"]++
 		case !obs.Triggered:
-			continue
-		case v.Check.Kind != "none" && (obs.Check != ruleFingerprint(v.Check) || obs.Match == nil):
-			inc("unknown")
-			reasons["check_evidence_missing"]++
-		case v.Check.Kind != "none" && !*obs.Match:
 			continue
 		default:
 			inc("matched")

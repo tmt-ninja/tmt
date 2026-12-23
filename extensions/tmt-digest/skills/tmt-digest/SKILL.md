@@ -103,13 +103,13 @@ a rule. List and show accept `--all` to include retired IDs. History keeps the
 deletion. Create a new ID to reuse the name.
 
 For a reminder after compaction, use enforce mode, a discipline trigger with
-mode `compact`, no check and an output prompt. Claude and Codex receive it
+mode `compact` and an output prompt. Claude and Codex receive it
 after notes when space permits. It never wakes the agent.
 Never put credentials or private content in a rule or change reason.
 
 Use `tmt digest rules try report --team core --seat NAME --json` to simulate
 one timer occurrence without sending or changing history. Only enforced timers
-with no check can send today. Script checks return `script_unapproved`.
+send. Rules run no script or model: use a check job (`tmt orch job`) for a condition.
 
 ```sh
 tmt digest rules dry-run ci --team core --file rules.toml --since 1h --json
@@ -120,7 +120,7 @@ tmt digest usage report --since 1h --json
 ```
 
 Use `trigger = { kind = "discipline", mode = "passive", n = 5 }` with
-`check = { kind = "none" }` and a short, single-line `output.prompt` for
+a short, single-line `output.prompt` for
 a reminder on every fifth settled checklist message. Observe records the
 crossing. Enforce adds one line only when it fits. Direct typing does not
 count. Summaries count but keep their exact text. Read `settledMessages`

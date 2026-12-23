@@ -181,7 +181,7 @@ func (app application) runOrchJobWrite(ctx context.Context, root home.Root, inv 
 		if problem != nil {
 			return jobWriteCLIFailure(problem)
 		}
-		preview, problem := orchestration.PreviewJobWrite(ctx, store, mutation, actor, now)
+		preview, problem := orchestration.PreviewJobWrite(ctx, store, jobEvaluators(store), mutation, actor, now)
 		if problem != nil {
 			return jobWriteCLIFailure(problem)
 		}
@@ -202,7 +202,7 @@ func (app application) runOrchJobWrite(ctx context.Context, root home.Root, inv 
 		if !approved {
 			return result
 		}
-		saved, problem := orchestration.ApplyJobWrite(ctx, store, mutation, preview.Approval(), actor, uint64(time.Now().UnixMilli()))
+		saved, problem := orchestration.ApplyJobWrite(ctx, store, jobEvaluators(store), mutation, preview.Approval(), actor, uint64(time.Now().UnixMilli()))
 		if problem != nil {
 			return jobWriteCLIFailure(problem)
 		}

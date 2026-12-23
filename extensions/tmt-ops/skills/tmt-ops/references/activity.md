@@ -231,10 +231,17 @@ Jobs uses the existing cron actions. Enter shows the selected job's message,
 `p` pauses or resumes it, `x` runs it once and `e` edits an Ops job. A job managed
 by `tmt orch job` stays read-only on the board.
 
-Recent attempts lists the runs Core recorded. A start that failed before Core
-accepted the message is not recorded, so a job that shows no run may still have
-come due. Only the clock that ran names such a failure, once, in `jobs.failures`
-of its JSON output. Running `tmt tick` again starts a new pass and does not show it.
+Recent attempts lists the runs Core recorded. A check job records its failures too.
+For a message job, a start that failed before Core accepted the message is not
+recorded, so a message job that shows no run may still have come due. Only the
+clock that ran names such a failure, once, in `jobs.failures` of its JSON output.
+Running `tmt tick` again starts a new pass and does not show it.
+
+A [check job](cron.md#check-jobs) also shows what it found last: `✓ ok`, `! alert` or
+`✕` with the error. The list has a **LAST CHECK** column when a check job is listed. In a
+narrow list, the state column shows this result for a job that is ready. `needs approval`
+means that the user must run `tmt orch job approve`, and `late` that a passed time has not
+run yet. The detail pane shows the evaluator, the last finding and what it used; Enter adds the full result under the instruction.
 
 ### Digest owner
 

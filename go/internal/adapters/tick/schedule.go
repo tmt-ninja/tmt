@@ -83,6 +83,9 @@ func (w *Window) runJobs(now uint64, port jobPassPort) (JobPassReport, error) {
 
 func (w *Window) runJobSlots(after int64, now uint64, entry tickJob, port jobPassPort, report *JobPassReport) error {
 	job := entry.job
+	if job.Check != nil {
+		return nil // the check lane runs it
+	}
 	_, failedThisMinute := w.failed[job.ID]
 	if job.Pause != nil || !job.OwnerAvailable || failedThisMinute || !port.ready() {
 		return nil

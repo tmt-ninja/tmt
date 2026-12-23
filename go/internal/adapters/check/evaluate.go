@@ -199,6 +199,9 @@ func (r Runner) Evaluate(ctx context.Context, evaluator Evaluator, in Request) (
 	}
 	defer os.RemoveAll(dir)
 	command, err := prepare(evaluator, in)
+	if errors.Is(err, errInputTooLong) {
+		return fail(core.CheckProbeOutput, fmt.Sprintf("The instruction and the probe's output need more than %d bytes as JSON. Control characters take six bytes each.", maxEvaluatorInput))
+	}
 	if err == nil {
 		err = writeFiles(dir, command.Files)
 	}
@@ -246,6 +249,13 @@ func (r Runner) Evaluate(ctx context.Context, evaluator Evaluator, in Request) (
 	return out
 }
 
+// maxEvaluatorInput keeps the input below the 128 KiB that Linux allows for one
+// argument. The longest instruction fits alone, whatever it holds, so only a
+// probe's output can go over it.
+const maxEvaluatorInput = 112 * 1024
+
+var errInputTooLong = errors.New("the evaluator's input is too long")
+
 func prepare(evaluator Evaluator, in Request) (command drivers.EvaluatorCommand, err error) {
 	schema := core.CheckResultSchema(in.Fields)
 	if evaluator.BuiltIn != nil {
@@ -255,6 +265,9 @@ func prepare(evaluator Evaluator, in Request) (command drivers.EvaluatorCommand,
 		}{in.Instruction, in.Facts})
 		if err != nil {
 			return command, err
+		}
+		if len(input) > maxEvaluatorInput {
+			return command, errInputTooLong
 		}
 		return evaluator.BuiltIn.Command(drivers.EvaluatorRequest{Input: input, Schema: schema, Model: in.Model, Effort: in.Effort, MaxBudgetMicroUSD: in.MaxBudgetMicroUSD}), nil
 	}

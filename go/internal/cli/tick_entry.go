@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strconv"
@@ -39,6 +40,7 @@ func (app application) runTick(ctx context.Context, root home.Root, inv invocati
 	complete, err := tick.Run(ctx, root, tick.RunOptions{
 		Executable: executable, Build: Version, Foreground: len(inv.path) == 2,
 		WorkspaceCapture: api.SupportsOperation("workspace.capture"),
+		Checks:           func(store *storage.Storage) tick.CheckLane { return app.checkRuns(root, store) },
 		SendTimer: func(ctx context.Context, store *storage.Storage, timer storage.DigestTimer) (core.DispatchAcceptance, error) {
 			delivery := app.apiDispatchDelivery(root)
 			settings, err := delivery.Settings()
@@ -57,6 +59,8 @@ func (app application) runTick(ctx context.Context, root home.Root, inv invocati
 			{Label: "accepted", Value: strconv.FormatUint(report.Jobs.Accepted, 10)},
 			{Label: "recovered", Value: strconv.FormatUint(report.Jobs.Recovered, 10)},
 			{Label: "held", Value: strconv.FormatUint(report.Jobs.Held, 10)},
+			{Label: "checks", Value: fmt.Sprintf("%d ok, %d alert, %d error, %d deferred",
+				report.Checks.OK, report.Checks.Alerts, report.Checks.Errors, report.Checks.Deferred)},
 			{Label: "complete", Value: strconv.FormatBool(report.Complete)},
 			{Label: "Digest", Value: report.Digest.State},
 		}
