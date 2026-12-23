@@ -609,6 +609,7 @@ export function mountMembersPage(
   }
   function render(): void {
     if (signal.aborted) return;
+    root.dataset.peopleAccess = page.access;
     const view = page.roster;
     footer.replaceChildren(
       node(

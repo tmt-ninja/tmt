@@ -446,6 +446,13 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 					state = tui.LineFromSpans(tui.StyledSpan(marker, look.role(role)), tui.StyledSpan(summary, look.role(summaryRole)))
 					primaryWidth, attention = &width, []bool{true, snapshot.FormsStale}
 				}
+				// So does what Core is doing to the member.
+				if operation := a.operationOf(row.Target.Identity); operation != nil {
+					if shown, ok := a.operationState(operation, stateWidth); ok {
+						width := shown.Width()
+						state, primaryWidth, attention = shown, &width, []bool{true}
+					}
+				}
 			}
 			expanded := at+1 < len(rows) && rows[at+1].Depth > row.Depth
 			switch row.Target.Kind {
@@ -570,7 +577,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 	})
 	if body.Height >= 2 {
 		line := tui.NewRect(body.X, body.Bottom()-1, slotArea.Width, 1)
-		if !a.paintAgentPeek(buffer, line, rows) {
+		if !a.paintAgentPeek(buffer, line, rows) && !a.paintOperationNote(buffer, line) {
 			paintTotals(buffer, line, totals)
 		}
 	}

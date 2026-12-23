@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"strings"
 	"time"
 )
@@ -175,7 +176,7 @@ func launchMember(core *Core, review *memberReview) (string, *string, string, *S
 	if err != nil {
 		return "", nil, "", err
 	}
-	if loaded.executable != review.command[0] || !slicesEqual(again, outer) {
+	if loaded.executable != review.command[0] || !slices.Equal(again, outer) {
 		return "", nil, "", launchUnavailable("Host launch changed; review again.")
 	}
 	// Core owns name canonicalization: an alias is refused too.

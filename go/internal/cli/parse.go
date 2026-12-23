@@ -460,12 +460,13 @@ var clapConstraints = map[string]clapRules{
 		"member-pid": {"terminal-owner"}, "member-start": {"terminal-owner"},
 		"created-ms": {"terminal-owner"}, "terminal-directory": {"terminal-owner"},
 	}},
+	"restart": {conflicts: map[string][]string{"cancel": {"driver", "model", "effort", "new", "when-idle"}}},
 	"resume": {
 		requires: map[string][]string{"driver": {"name"}, "move": {"name"}},
 		conflicts: map[string][]string{
 			"driver":        {"forget", "forget-launch", "show"},
 			"move":          {"forget", "forget-launch", "show"},
-			"new":           {"driver", "move", "retry", "forget", "forget-launch", "show"},
+			"new":           {"move", "retry", "forget", "forget-launch", "show"},
 			"retry":         {"forget"},
 			"show":          {"forget", "forget-launch", "retry", "channel", "no-channel", "model", "effort"},
 			"forget-launch": {"forget", "retry", "channel", "no-channel", "model", "effort"},

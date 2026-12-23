@@ -525,7 +525,7 @@ func identityCompletion(words []string) (identityCompletionSelection, bool) {
 		return selection, len(scan.operands) == 1
 	case "add":
 		return selection, len(scan.operands) == 2
-	case "name", "marked", "rm", "stop", "talk", "check", "focus", "attach", "ls", "answer",
+	case "name", "marked", "rm", "stop", "restart", "talk", "check", "focus", "attach", "ls", "answer",
 		"identity show", "terminal ls", "preamble show", "preamble set", "preamble rm":
 		return selection, len(scan.operands) == 1
 	default:

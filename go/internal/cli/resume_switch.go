@@ -36,7 +36,7 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 	wrap := func(report *output.Failure, effect launchEffect) *output.Failure {
 		return switchLaunchFailure(report, request, name, effect)
 	}
-	fail := func(report *output.Failure) int { return publish(stdout, stderr, wrap(report, effect), false) }
+	fail := func(report *output.Failure) int { return app.refuseLaunch(stdout, stderr, wrap(report, effect)) }
 	if !harnessName.MatchString(name) {
 		return fail(bindingFailure("RESUME_UNSUPPORTED", "Invalid driver name; no new agent was launched.", 1))
 	}
@@ -62,11 +62,17 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 	prior := choice.PriorBinding
 	elsewhere := prior != nil && (prior.Server.Socket != target.socket || prior.PaneID != target.pane)
 	request.name = string(choice.Identity.Name)
-	prepare := app.prepareRecordedSwitch
-	if choice.Selected == nil {
-		prepare = app.prepareSwitchRelaunch
+	var plan runPlan
+	var failure *output.Failure
+	switch {
+	case choice.Selected == nil:
+		plan, failure = app.prepareSwitchRelaunch(ctx, root, inv, bindings, choice, request, name, stderr)
+	case inv.has("new"):
+		// The remembered record stays until the new session's start replaces it.
+		plan, _, failure = app.prepareFreshResume(ctx, root, inv, choice)
+	default:
+		plan, failure = app.prepareRecordedSwitch(ctx, root, inv, bindings, choice, request, name, stderr)
 	}
-	plan, failure := prepare(ctx, root, inv, bindings, choice, request, name, stderr)
 	if failure != nil {
 		return fail(failure)
 	}
@@ -185,7 +191,7 @@ func (app application) launchSwitch(ctx context.Context, root home.Root, store p
 	fail func(*output.Failure) int, wrap func(*output.Failure, launchEffect) *output.Failure, effect *launchEffect,
 	stdout, stderr io.Writer,
 ) int {
-	if choice.Selected != nil {
+	if choice.Selected != nil && plan.resume != nil {
 		replay, sessionModel := choice.ReplayPreset, choice.ResumeModel
 		plan.rebound = func(binding core.BindingID, owner core.ProcessIncarnation) *ports.LaunchPresetCapture {
 			if replay == nil && plan.profile == "" {

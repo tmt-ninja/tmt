@@ -149,6 +149,8 @@ func reboundPreset(preset core.ResumeLaunchPreset, binding core.BindingID, owner
 	return rebound
 }
 
+type launchSettings struct{ model, effort *string }
+
 // recordLaunchPreset is native run.rs:747-813 once the child started: a
 // switch of a remembered record rebinds its replayed preset, a launch that
 // resumes nothing captures its own, and either is remembered; with no preset
@@ -162,6 +164,24 @@ func (app application) recordLaunchPreset(ctx context.Context, store ports.Store
 		preset = plan.rebound(binding.ID, owner)
 	case plan.resume == nil && plan.launcher != "" && !plan.fileSettings:
 		preset = capturePreset(plan.launcher, plan.profile, plan.command.Args, binding.ID, owner, app.caller.lookup)
+	}
+	if plan.settings != nil {
+		// A restart that changes the model or effort of the same session
+		// changes what later resumes replay too.
+		var changed bool
+		err := store.Write(ctx, func(tx ports.StoreTx) error {
+			var err error
+			changed, err = tx.Bindings().ChangeLaunchPreset(binding.IdentityID, plan.settings.model, plan.settings.effort)
+			return err
+		})
+		if err != nil {
+			_ = warn(stderr, flavor.Binary+": could not remember the changed launch settings; this command keeps running.")
+		}
+		if err != nil || changed {
+			return
+		}
+		preset = &ports.LaunchPresetCapture{Executable: plan.provider, Model: plan.settings.model, Effort: plan.settings.effort,
+			Env: presetEnv(app.caller.lookup), Binding: binding.ID, Owner: owner}
 	}
 	clear := plan.resume == nil || plan.rebound != nil
 	if preset == nil && !clear {

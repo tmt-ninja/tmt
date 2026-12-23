@@ -187,22 +187,30 @@ func embeddedCodexHookPlacement(rows map[int]processRow, caller, pane, owner int
 }
 
 // Native fences any app-server word after the independently observed argv[0]
-// because ps cannot recover argument boundaries.
+// because ps cannot recover argument boundaries. Words after "--" are the
+// initial prompt, never a subcommand.
 func embeddedCodexHookCommand(command, args string) (embedded, parsed bool) {
 	if filepath.Base(command) != "codex" {
 		return false, false
 	}
+	served := func(tail string) bool {
+		words := strings.Fields(tail)
+		if end := slices.Index(words, "--"); end >= 0 {
+			words = words[:end]
+		}
+		return slices.Contains(words, "app-server")
+	}
 	for _, prefix := range []string{command, "codex"} {
 		tail, found := strings.CutPrefix(args, prefix)
 		if found && (tail == "" || strings.IndexFunc(tail, unicode.IsSpace) == 0) {
-			return !slices.Contains(strings.Fields(tail), "app-server"), true
+			return !served(tail), true
 		}
 	}
 	executable, tail := splitPSField(args)
 	if filepath.Base(executable) != "codex" {
 		return false, false
 	}
-	return !slices.Contains(strings.Fields(tail), "app-server"), true
+	return !served(tail), true
 }
 
 type CodexDigestHostKind uint8

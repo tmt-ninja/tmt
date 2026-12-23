@@ -82,6 +82,7 @@ export type ShellCase =
   | 'empty'
   | 'no-summary'
   | 'pages-failed'
+  | 'pages-held'
   | 'not-admitted'
   | 'settled'
   | 'named'
@@ -95,6 +96,8 @@ declare global {
   interface Window {
     /** Page IDs asked for chapter details, in order. */
     detailCalls: string[];
+    /** Answers the page lists that `pages-held` holds back. */
+    releasePages: () => void;
     /** Live page bindings the app opened and closed, by page, and the most open at once for a page. */
     bindings: { opened: string[]; closed: string[]; mostAtOnce: number };
   }
@@ -176,6 +179,9 @@ export function mount(kind: ShellCase = 'full') {
         summary: { comments: 0, waiting: true, needsYou: 1, author: 'tmt-feat-lead' },
       });
   window.detailCalls = [];
+  const pagesHeld = new Promise<void>((resolve) => {
+    window.releasePages = resolve;
+  });
   window.bindings = { opened: [], closed: [], mostAtOnce: 0 };
   /** A live binding that only counts: a page opened through it is connected until it is closed. */
   const bind = (id: string) => {
@@ -268,6 +274,7 @@ export function mount(kind: ShellCase = 'full') {
     ...(readingDetails ? { readingDetails } : {}),
     async spaceHome() {
       if (kind === 'pages-failed' && location.hash.endsWith(SHELL)) throw new Error('offline');
+      if (kind === 'pages-held') await pagesHeld;
       return { title: 'Workspace', pages: rows };
     },
     async page(id: string) {
