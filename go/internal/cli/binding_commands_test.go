@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
@@ -234,33 +235,69 @@ func TestRemoveMarkerMismatchedBindingLikeNative(t *testing.T) {
 	}
 }
 
+// respawnAfterList replaces the pane's process right after tmux listed it, as
+// a restore does while it starts that pane's member.
+type respawnAfterList struct {
+	process.Runner
+	respawn func()
+}
+
+func (r respawnAfterList) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+	got, err := r.Runner.Run(ctx, spec)
+	if slices.Contains(spec.Args, "list-panes") {
+		r.respawn()
+	}
+	return got, err
+}
+
 // After a crash the next server hands out the same pane IDs. While a restore
 // starts the member of that pane, its process cannot be observed, and the
 // member that was bound to the ID before must still be free to start: the
 // recorded server is not the one that answers.
 func TestABindingOfAnEndedServerIsLostWhileItsPaneIDIsBeingStarted(t *testing.T) {
 	server := tmuxtest.Start(t)
-	pane := strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}", "/bin/sleep", "30"))
+	cli := newBindingCLI(nil, func(string) (string, bool) { return "", false })
 	server.Run("set-option", "-s", tmux.ServerIDOption, "00000000-0000-4000-8000-000000000002")
-	server.Run("set-option", "-p", "-t", pane, "remain-on-exit", "on")
-	server.Run("respawn-pane", "-k", "-t", pane, "/usr/bin/true")
-	deadline := time.Now().Add(5 * time.Second)
-	for strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pane_dead}")) != "1" {
-		if time.Now().After(deadline) {
-			t.Fatal("the pane's process did not end")
-		}
-		time.Sleep(10 * time.Millisecond)
+	open := func() string {
+		return strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id} #{pane_pid}", "/bin/sleep", "30"))
 	}
-	serverPID, err := strconv.ParseUint(strings.TrimSpace(server.Run("display-message", "-p", "#{pid}")), 10, 32)
+	ended, endedText, _ := strings.Cut(open(), " ")
+	pane, _, _ := strings.Cut(open(), " ")
+	endedPID, err := strconv.ParseUint(endedText, 10, 31)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cli := newBindingCLI(nil, func(string) (string, bool) { return "", false })
+	gone := func(pid int) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			if seen, err := cli.process(t.Context(), pid); err == nil && seen.State == runtime.Gone {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("process %d did not end", pid)
+			}
+		}
+	}
+	server.Run("kill-pane", "-t", ended)
+	gone(int(endedPID))
+	client, ok := cli.host.(tmux.Client)
+	if !ok {
+		t.Fatal("the binding host is not the tmux client")
+	}
+	client.Process = respawnAfterList{respawn: func() {
+		before, err := strconv.Atoi(strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pane_pid}")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		server.Run("respawn-pane", "-k", "-t", pane, "/bin/sleep", "30")
+		gone(before)
+	}}
+	cli.host = client
 	start := "ps-v1:Sat Jan 1 00:00:00 2000"
 	identity := core.Identity{ID: "worker", Name: "Worker", CanonicalName: "worker"}
-	binding := core.Binding{ID: "binding", IdentityID: identity.ID, PaneID: pane, PanePID: 42, PaneIncarnation: &start,
+	binding := core.Binding{ID: "binding", IdentityID: identity.ID, PaneID: pane, PanePID: endedPID, PaneIncarnation: &start,
 		Server: core.ServerEvidence{Host: "tmux", Socket: server.Socket, ID: "00000000-0000-4000-8000-000000000001",
-			PID: serverPID, StartTime: "1"}}
+			PID: endedPID, StartTime: "1"}}
 	if state, _ := core.EvaluateBinding(identity, &binding, cli.recordedProbe(t.Context(), binding)); state != core.BindingEndpointLost {
 		t.Fatalf("binding of an ended server = %v, want its endpoint lost", state)
 	}
