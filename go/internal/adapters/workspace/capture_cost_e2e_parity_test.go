@@ -91,8 +91,9 @@ func resetCaptureAttempt(t *testing.T, directory string) {
 // logCaptureTiming says where a capture's time went when its report is not the
 // expected one (#8695): a report of "deadline" alone cannot tell which part of
 // the product's 200 ms budget ran long. The attempt stamp is written just
-// before the host read; a list-panes missing from the commands means the budget
-// ran out before the read began.
+// before the host read. The commands include the unchanged capture's, so a
+// single list-panes (and a negative time) means the budget ran out before this
+// capture's read began.
 func (w *restoreWorld) logCaptureTiming(t *testing.T, start time.Time, directory, trace string) {
 	t.Helper()
 	elapsed := time.Since(start)
@@ -206,9 +207,6 @@ func TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoReco
 
 		// The positive control: the same api path acquires and publishes.
 		resetCaptureAttempt(t, directory)
-		if err := os.WriteFile(trace, nil, 0600); err != nil {
-			t.Fatal(err)
-		}
 		start := time.Now()
 		published, err := w.captureStage(deadline, meter, true, 4*time.Second, w.captureAPI)
 		if err != nil {
@@ -240,8 +238,8 @@ func TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoReco
 			t.Fatalf("generations.json last entry = %+v, want g:%s", catalogue.Entries, digest)
 		}
 		commands = traceCommands(w.readFile(trace))
-		if reads := len(slices.DeleteFunc(slices.Clone(commands), func(c string) bool { return c != "list-panes" })); reads != 1 {
-			t.Fatalf("publication list-panes = %d, want 1 (%v)", reads, commands)
+		if reads := len(slices.DeleteFunc(slices.Clone(commands), func(c string) bool { return c != "list-panes" })); reads != 2 {
+			t.Fatalf("list-panes after publication = %d, want 2 (%v)", reads, commands)
 		}
 	})
 }
