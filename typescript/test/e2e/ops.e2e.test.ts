@@ -617,7 +617,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       ]);
       fixture.tmux(['send-keys', '-t', board, 'Enter']);
       await searchMember(fixture, board, 'worker');
-      await fixture.waitForCapture((screen) => screen.includes('e rename'), board);
+      await fixture.waitForCapture((screen) => screen.includes('e edit'), board);
       fixture.tmux(['send-keys', '-t', board, 'e']);
       await fixture.waitForCapture(
         (screen) => screen.includes('Edit agent · worker') && /Context\s+continue/.test(screen),
@@ -1063,11 +1063,11 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
 
   it('adds members from the board whatever the button, the lifetime or the other members', async () => {
     await withE2EFixture(async (fixture) => {
-      // Three agents started without --save, and one squad.
-      await squadWithRoster(fixture, 'cat', ['helper', 'late']);
-      await initProduct(fixture);
+      // Four agents started without --save, all in one squad.
+      await squadWithRoster(fixture, 'cat', ['helper', 'late', 'other']);
       const lifetime = (name: string) => durableIdentity(fixture, name).lifetime;
-      for (const name of ['auth-fix', 'helper', 'late']) expect(lifetime(name)).toBe('temporary');
+      for (const name of ['auth-fix', 'helper', 'late', 'other'])
+        expect(lifetime(name)).toBe('temporary');
       const members = async (squad: string) =>
         expectJsonResult<{ room: { memberIds: string[] } }>(
           await fixture.runJsonCli(['room', 'show', `squad-${squad}`])
@@ -1116,7 +1116,10 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       expect(lifetime('auth-fix')).toBe('saved');
       expect(lifetime('helper')).toBe('temporary');
       press('Escape');
-      await fixture.waitForCapture((screen) => screen.includes('m move'), board);
+      await fixture.waitForCapture(
+        (screen) => !screen.includes('Create squad') && screen.includes('/ search'),
+        board
+      );
 
       // Add member: someone else joins between the review and Enter.
       const selectedSquad = (screen: string) =>
@@ -1124,19 +1127,19 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       press('Home');
       await fixture.waitForCapture((screen) => selectedSquad(screen) === 'Common pool', board);
       press('Left');
-      await selectRow(fixture, board, 'product', selectedSquad);
+      await selectRow(fixture, board, 'alpha', selectedSquad);
       press('e');
       await selectRow(fixture, board, 'Add member', menuSelection);
       press('Enter');
-      await fixture.waitForCapture((screen) => screen.includes('Add to product'), board);
+      await fixture.waitForCapture((screen) => screen.includes('Add to alpha'), board);
       await type('late');
       press('Enter');
       await fixture.waitForCapture((screen) => /›Add member[ \t]+Cancel/.test(screen), board);
-      expectJsonResult(await squadCli(fixture, ['add', 'helper', '--squad', 'product']));
+      expectJsonResult(await squadCli(fixture, ['add', 'other', '--squad', 'alpha']));
       press('Enter');
       const late = durableIdentity(fixture, 'late').id;
-      await expect.poll(async () => (await members('product')).includes(late)).toBe(true);
-      expect(await members('product')).toContain(durableIdentity(fixture, 'helper').id);
+      await expect.poll(async () => (await members('alpha')).includes(late)).toBe(true);
+      expect(await members('alpha')).toContain(durableIdentity(fixture, 'other').id);
       expect(lifetime('late')).toBe('temporary');
     });
   });

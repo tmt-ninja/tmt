@@ -39,14 +39,11 @@ exec ${ops} "$@"
           '--json',
         ]);
         expect(initialized.code, initialized.stdout + initialized.stderr).toBe(0);
-        const lead = await fixture.runCli([
-          'ops',
-          'squad',
-          'lead',
-          'Reminder Lead',
-          '--yes',
-          '--json',
-        ]);
+        // The fixture's pane is an agent, so the user names the lead from outside it.
+        const lead = await fixture.runCli(
+          ['ops', 'squad', 'lead', 'Reminder Lead', '--squad', 'product', '--yes', '--json'],
+          { outsideTmux: true }
+        );
         expect(lead.code, lead.stdout + lead.stderr).toBe(0);
         expect(JSON.parse(lead.stdout).coreLeads.status).toBe('applied');
         const config = path.join(fixture.globalDir, 'ops.toml');
