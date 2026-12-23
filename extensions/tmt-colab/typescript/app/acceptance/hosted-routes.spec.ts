@@ -769,7 +769,10 @@ test('hosted routes start below the pill and scroll behind it without clipping o
             }
             await capture('scrolled');
             if (route.name === 'colab') {
-              const title = page.locator('.tmt-ui-shell-bar [data-document-tab]');
+              // Its tab names the page; a phone has the name beside its tabs button (#8814).
+              const title = bar.locator(
+                width === 390 ? '.tmt-ui-topbar-title-current' : '[data-document-tab]',
+              );
               await expect(title).toHaveAttribute(
                 'title',
                 'A long Colab page heading that must leave room beside the pill',
