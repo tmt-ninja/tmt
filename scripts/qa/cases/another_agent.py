@@ -52,17 +52,21 @@ def switch(w):
     w.check(DRAFT in board.text() and DRAFT not in seen['anna'], 'the text begun for anna is still there, and was not sent', board.text()[-2500:])
 
 
-def sentence(w):
-    """A person types to bert at once. The list has the keyboard, so nothing of it may change a member."""
-    panes, board = clicked(w)
-    before = w.must('ls')
-    for key in 'ok yes do it':
-        board.send(key, .06)
-    time.sleep(1)
-    board.send('\r', 2)
-    after = w.must('ls')
-    w.check(before == after, 'a sentence typed right after the click changes no member', f'before:\n{before}\nafter:\n{after}')
+def sentence(text):
+    """A person types to bert at once. The list has the keyboard, so nothing of it may change a member or run anywhere."""
+    def case(w):
+        _, board = clicked(w)
+        before, ran = w.must('ls'), w.home + '/ran'
+        for key in text:
+            board.send(key, .06)
+        time.sleep(1)
+        board.send('\r', 3)
+        after = w.must('ls')
+        w.check(before == after, f'"{text}" and Enter right after the click change no member', f'before:\n{before}\nafter:\n{after}')
+        w.check(not os.path.exists(ran), 'and run nothing in a shell', board.text()[-1500:])
+    return case
 
 
 if __name__ == '__main__':
-    main({'switch': switch, 'sentence': sentence}, __doc__)
+    main({'switch': switch, 'sentence': sentence('ok yes do it'), 'sentence-x': sentence('x-ray the build'),
+          'sentence-t': sentence('try it; echo it >$HOME/ran')}, __doc__)
