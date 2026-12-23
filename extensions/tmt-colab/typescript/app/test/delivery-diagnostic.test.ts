@@ -89,6 +89,10 @@ test('equal totals cannot hide a repeated, failed or unrelated attachment read',
       (row) => row.state,
     ),
   ).toEqual(['awaiting-reply', 'no-grant']);
+  const refused = (code: unknown) =>
+    attachmentReadReport([{ reloaded: true, id: null, code, waitMs: 1004 }], []).rows[0];
+  expect(refused('unavailable')).toMatchObject({ code: 'unavailable', waitMs: 1004 });
+  expect(refused('private text')).toMatchObject({ code: 'other' });
 });
 
 test('a fresh single grant cannot conceal a refused batch read or expose its proof', () => {

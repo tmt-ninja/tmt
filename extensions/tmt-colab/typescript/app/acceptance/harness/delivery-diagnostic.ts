@@ -54,6 +54,8 @@ export function deliveryDiagnostic(
 export type MessageMint = {
   reloaded: boolean;
   id?: string | null; // undefined until the reply, null if the reply granted no read
+  code?: unknown; // why the reply granted no read
+  waitMs?: number; // from the request to its reply
 };
 
 export type ObjectRead = {
@@ -63,14 +65,25 @@ export type ObjectRead = {
   fromServiceWorker?: boolean;
 };
 
+const READ_CODES = new Set<unknown>([
+  'no-object-channel',
+  'unavailable',
+  'unknown',
+  'denied',
+  'invalid',
+  'capacity',
+  'conflict',
+]);
+
 export function attachmentReadReport(mints: MessageMint[], reads: ObjectRead[]) {
   const ids = new Set<string>();
   const byId = new Map<string, ObjectRead | null>();
   for (const read of reads) byId.set(read.id, byId.has(read.id) ? null : read);
-  const rows = mints.map(({ reloaded, id }) => {
+  const rows = mints.map(({ reloaded, id, code, waitMs }) => {
     const load = reloaded ? 'reload' : 'first';
     if (id === undefined) return { load, state: 'awaiting-reply' };
-    if (id === null) return { load, state: 'no-grant' };
+    if (id === null)
+      return { load, state: 'no-grant', code: READ_CODES.has(code) ? code : 'other', waitMs };
     if (ids.has(id)) return { load, state: 'repeated-grant' };
     ids.add(id);
     const read = byId.get(id);
