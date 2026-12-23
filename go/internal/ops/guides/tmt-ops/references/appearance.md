@@ -290,8 +290,8 @@ agent: in a squad it offers Leave squad (focused; only this membership ends) or 
 in Common pool it opens Close and delete. On a squad row, `x` (`delete-squad`) deletes the squad after a
 confirmation: its agents move to Common pool and keep running, its lead setting is cleared and
 any of their timers in it pause; only then does its room close, keeping history (`tmt room rm`).
-If a move fails, the board stops, says who moved, and the squad stays. When the squad had a
-lead, the Core leads publication review follows. Common pool cannot be deleted.
+If a move fails, the board stops, says who moved, and the squad stays. When the squad has a
+lead, the question names whose rights end; only the user or a current lead may delete it. Common pool cannot be deleted.
 The Agents footer shows keys for the selected row.
 On a member row: `↑↓←→ move  ⏎ chat  n new  e edit  m move  x close  / search  ? help  q quit`.
 The selected member's name row shows its effective jump key, for example `z open`, when

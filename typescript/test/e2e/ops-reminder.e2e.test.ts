@@ -39,12 +39,16 @@ exec ${ops} "$@"
           '--json',
         ]);
         expect(initialized.code, initialized.stdout + initialized.stderr).toBe(0);
-        const lead = await fixture.runCli(['ops', 'squad', 'lead', 'Reminder Lead', '--json']);
+        const lead = await fixture.runCli([
+          'ops',
+          'squad',
+          'lead',
+          'Reminder Lead',
+          '--yes',
+          '--json',
+        ]);
         expect(lead.code, lead.stdout + lead.stderr).toBe(0);
-        expect(JSON.parse(lead.stdout).coreLeads).toMatchObject({
-          message: expect.stringContaining('Core leads not updated'),
-        });
-        expect(JSON.parse(lead.stdout).coreLeads.status).not.toBe('applied');
+        expect(JSON.parse(lead.stdout).coreLeads.status).toBe('applied');
         const config = path.join(fixture.globalDir, 'ops.toml');
         // Core owns the user now, so `init --me` no longer creates ops.toml.
         fs.appendFileSync(config, '\n[squad.product.reminders]\nenabled=true\nstale_after="1m"\n');

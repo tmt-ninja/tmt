@@ -78,6 +78,8 @@ func runOrch(ctx context.Context, root home.Root, inv invocation) output.Report 
 		return runOrchWhy(ctx, root, inv)
 	case slices.Equal(inv.path, []string{"orch", "talks"}):
 		return runOrchTalks(ctx, root, inv)
+	case slices.Equal(inv.path, []string{"orch", "leads"}):
+		return runOrchLeads(ctx, root)
 	case slices.Equal(inv.path, []string{"orch", "route"}):
 		command := flavor.Binary + " orch route"
 		return talkUsage("error: '" + command + "' requires a subcommand but one was not provided\n" +
@@ -138,6 +140,7 @@ type orchStore interface {
 	ports.OrchConfigWriter
 	ports.OrchJobWriter
 	ports.Store
+	SquadLeads(context.Context) (map[core.IdentityID][]string, error)
 }
 
 func withOrchStore(ctx context.Context, root home.Root, run func(orchStore, uint64) output.Report) output.Report {

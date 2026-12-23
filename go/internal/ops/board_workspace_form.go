@@ -95,16 +95,15 @@ type workspaceChange struct {
 	membership *workspaceOperation
 	rename     *renameRequest
 	close      bool
-	publish    *LeadsPreview
-	preview    *LeadsPreview
+	// leads is the second question of a lead change: rights that move for
+	// agents the change does not name.
+	leads *LeadsPreview
 }
 
 func (c *workspaceChange) confirmLabel() string {
 	switch {
-	case c.publish != nil:
-		return "Publish leads"
-	case c.preview != nil:
-		return "Preview again"
+	case c.leads != nil:
+		return "Change all"
 	case c.rename != nil:
 		return "Rename"
 	case c.close:
@@ -347,8 +346,8 @@ func contains(values []string, value string) bool {
 }
 
 func (d *workspaceDraft) title() string {
-	if d.operation != nil && (d.operation.publish != nil || d.operation.preview != nil) {
-		return "Publish squad leads to Core"
+	if d.operation != nil && d.operation.leads != nil {
+		return "Other leads change too"
 	}
 	name := "Common pool"
 	if d.room != nil {
@@ -413,11 +412,8 @@ func (d *workspaceDraft) reviewText() string {
 	if d.operation == nil {
 		return ""
 	}
-	if preview := d.operation.publish; preview != nil {
-		return preview.Text()
-	}
-	if preview := d.operation.preview; preview != nil {
-		return preview.Text()
+	if preview := d.operation.leads; preview != nil {
+		return "Nothing has changed yet.\n" + preview.Text()
 	}
 	if request := d.operation.rename; request != nil {
 		return request.expectedName + " becomes " + request.name + ".\nNothing changes if the name changed first."
@@ -562,12 +558,12 @@ func (a *boardApp) workspaceBegin(kind workspaceKind) {
 	if draft := a.form; draft != nil && (!draft.shown || draft.stage == stagePending) {
 		if kind == draft.kind && !(kind == kindRemoveMember && draft.stage != stagePending) {
 			draft.shown = true
-			publication := draft.operation != nil && draft.operation.publish != nil
-			draft.reopened = (draft.stage == stageFields || draft.stage == stageReview) && !publication
+			leads := draft.operation != nil && draft.operation.leads != nil
+			draft.reopened = (draft.stage == stageFields || draft.stage == stageReview) && !leads
 			draft.fieldsButton = nil
 			if draft.stage == stageReview {
 				draft.review = reviewStart(draft.kind, draft.reopened)
-				if publication {
+				if leads {
 					draft.review.Focus = reviewCancel(draft.reopened)
 				}
 			}
@@ -762,8 +758,8 @@ func (a *boardApp) workspaceClose() {
 	if draft == nil {
 		return
 	}
-	if draft.stage == stageReview && draft.operation != nil && draft.operation.publish != nil {
-		message := "Squad changed. Core leads not updated; publication declined."
+	if draft.stage == stageReview && draft.operation != nil && draft.operation.leads != nil {
+		message := "Nothing was changed."
 		draft.stage, draft.result, draft.shown = stageResult, message, false
 		draft.invalidate()
 		a.say(message)

@@ -894,13 +894,13 @@ func crudCase(t *testing.T, scene string, look Look) *boardApp {
 		switch scene {
 		case "leads-publication-conflict", "leads-publication-denied":
 			app.form.stage = stagePending
-			code, message := "ORCH_CONFLICT", "Core configuration changed; preview again."
+			code, message := "SQUAD_LEADS_PREVIEW_CHANGED", "Not changed: who leads changed while this was open. Look again and repeat it."
 			if scene == "leads-publication-denied" {
-				// Permission can refuse while preparing the offer, before any confirmation.
+				// Core refuses at the first check, before any second question.
 				app.form.operation = &workspaceChange{membership: &workspaceOperation{kind: "lead", room: &room, member: ptr(sceneMember)}}
-				code, message = "ORCH_NOT_PERMITTED", "Only a person or a current Core lead may publish leads."
+				code, message = "ORCH_NOT_PERMITTED", "Not changed: worker cannot make itself the lead of product. Only a current lead (external-lead) or the user can, in their own terminal: tmt ops squad lead worker --squad product --yes"
 			}
-			failed, _ := Decode([]byte(`{"coreLeads":{"status":"failed","error":{"code":"` + code + `","message":"` + message + `"}}}`))
+			failed, _ := Decode([]byte(`{"squad":"product","lead":null,"replaced":[],"changed":false,"coreLeads":{"status":"failed","error":{"code":"` + code + `","message":"` + message + `"},"message":"` + message + `"}}`))
 			app.finishedWorkspace(failed, false, nil)
 		case "leads-publication-pending":
 			app.form.stage = stagePending

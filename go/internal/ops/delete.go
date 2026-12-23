@@ -8,7 +8,7 @@ import (
 )
 
 // squad delete (membership/workspace.rs): move every member to Common pool,
-// then retire the emptied room, then offer the Core leads replacement.
+// then retire the emptied room, after its lead steps down.
 
 type roomTarget struct {
 	id, name string
@@ -32,8 +32,18 @@ func deletionTarget(squad *Squad, room any) (roomTarget, *SquadError) {
 	return roomTarget{squad.RoomID, squad.Name, revision}, nil
 }
 
-// DeleteSquad prints the plan, asks, deletes, and offers the leads publication.
-func DeleteSquad(core *Core, name string, print bool, consent, publishConsent Consent, prompt asker) (Outcome, *SquadError) {
+// planDelete is the lead change a deletion needs; nil for a squad without one.
+func planDelete(core *Core, squad *Squad) (*leadPlan, *SquadError) {
+	members, _, err := squad.RosterSnapshot(core, false)
+	if err != nil || len(leadsOf(members)) == 0 {
+		return nil, err
+	}
+	return planLeads(core, squad, nil, "delete "+squad.Name+", because it has a lead",
+		ShellLine([]string{"tmt", "ops", "squad", "delete", squad.Name, "--yes"}))
+}
+
+// DeleteSquad prints the plan, asks, takes the lead's rights and deletes.
+func DeleteSquad(core *Core, name string, print bool, consent Consent, prompt asker) (Outcome, *SquadError) {
 	squad, err := ResolveSquad(core, &name)
 	if err != nil {
 		return Outcome{}, err
@@ -58,21 +68,28 @@ func DeleteSquad(core *Core, name string, print bool, consent, publishConsent Co
 	if print {
 		return done(plan), nil
 	}
-	if err := prompt.ask(consent, strings.TrimRight(deleteText(plan), " \t\n"), "Delete this squad?"); err != nil {
+	question := strings.TrimRight(deleteText(plan), " \t\n")
+	var stepDown *leadPlan
+	if lead {
+		if stepDown, err = planDelete(core, squad); err != nil {
+			return Outcome{}, err
+		}
+		if stepDown != nil {
+			question += "\n" + stepDown.preview.Text()
+		}
+	}
+	if err := prompt.ask(consent, question, "Delete this squad?"); err != nil {
 		return Outcome{}, err
 	}
-	outcome, err := deleteRoom(core, target, ids)
+	outcome, err := deleteRoom(core, target, ids, stepDown)
 	if err != nil {
 		return Outcome{}, err
 	}
 	outcome.Document.Set("plan", plan)
-	if lead && outcome.Complete {
-		return publishLeads(core, outcome, publishConsent, prompt), nil
-	}
 	return outcome, nil
 }
 
-func deleteRoom(core *Core, room roomTarget, members []string) (Outcome, *SquadError) {
+func deleteRoom(core *Core, room roomTarget, members []string, stepDown *leadPlan) (Outcome, *SquadError) {
 	squad := &Squad{Name: room.name, RoomID: room.id}
 	roster, shown, err := squad.RosterSnapshot(core, false)
 	if err != nil {
@@ -95,6 +112,13 @@ func deleteRoom(core *Core, room roomTarget, members []string) (Outcome, *SquadE
 	}
 	moved := []any{}
 	document := Obj("squad", squad.Name, "moved", moved, "failed", nil, "closed", false)
+	if stepDown != nil {
+		applied, _, err := stepDown.apply(core)
+		if err != nil {
+			return Outcome{}, err
+		}
+		document.Set("coreLeads", applied)
+	}
 	for _, id := range members {
 		removed, err := RemoveMember(core, squad, id)
 		if err != nil {
@@ -167,10 +191,7 @@ func deleteText(document any) string {
 	} else if message, ok := Str(Path(object, "failed", "error", "message")); ok {
 		b.WriteString("Deletion of " + squad + " was not confirmed. " + clistyle.Escape(message) + "\n")
 	}
-	publication := object.Get("coreLeads")
-	if preview, err := leadsPreviewFrom(publication); err == nil {
-		b.WriteString(preview.Text() + "\n")
-	} else if message, ok := publicationMessage(publication); ok {
+	if message, ok := Str(Path(object, "coreLeads", "message")); ok {
 		b.WriteString(message + "\n")
 	}
 	return b.String()

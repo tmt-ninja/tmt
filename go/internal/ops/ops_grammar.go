@@ -54,7 +54,7 @@ func Grammar(version string) *Command {
 		command(specLead).args(
 			&Arg{ID: "name", Help: "Saved identity to lead", RequiredUnless: []string{"none"}},
 			&Arg{ID: "none", Long: "none", Action: ActionSetTrue, Conflicts: []string{"name"}, Help: "Clear leadership; former leads remain members"},
-			flag("yes", "Approve the displayed replacement of Core's global leads"),
+			flag("yes", "Answer yes to the question about the lead"),
 			squadOption(),
 		),
 		command(specAdd).args(

@@ -491,7 +491,7 @@ func (a *boardApp) finishedMembershipMove(outcome Outcome, err *SquadError) {
 	case err != nil:
 		lead := "Unknown"
 		switch err.Code {
-		case "ROOM_REVISION_CONFLICT", "SQUAD_ALREADY_EXISTS", "SQUAD_NAME_INVALID", "SQUAD_IDENTITY_NOT_SAVED", "SQUAD_ALREADY_MEMBER", "SQUAD_NOT_MEMBER", "NAME_NOT_FOUND", "IDENTITY_NAME_CONFLICT":
+		case "ROOM_REVISION_CONFLICT", "SQUAD_ALREADY_EXISTS", "SQUAD_NAME_INVALID", "SQUAD_ALREADY_MEMBER", "SQUAD_NOT_MEMBER", "NAME_NOT_FOUND", "IDENTITY_NAME_CONFLICT", "ORCH_NOT_PERMITTED", "SQUAD_LEADS_PREVIEW_CHANGED":
 			lead = "Not applied"
 		}
 		a.say(lead + ": " + err.Message)

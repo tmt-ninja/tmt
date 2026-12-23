@@ -120,8 +120,7 @@ const OrchMaxGrantMs = RetentionDayMs
 func ChangeOrchRouteGrant(before OrchSnapshot, grant OrchRouteGrant, at uint64) (OrchSnapshot, error) {
 	if actor := grant.GrantedBy; actor != nil {
 		if _, active := before.Identities[*actor]; !active || !slices.Contains(before.Leads, *actor) {
-			return OrchSnapshot{}, &RequestFailure{Code: "ORCH_NOT_PERMITTED",
-				Message: "Only a person or a lead may do this; the calling agent is not a lead.", Status: 1}
+			return OrchSnapshot{}, OrchNotPermitted()
 		}
 	}
 	if grant.FromID == grant.ToID || at == 0 || grant.UntilMs <= at ||

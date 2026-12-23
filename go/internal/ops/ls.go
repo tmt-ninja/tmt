@@ -166,6 +166,7 @@ func squadsDocument(core *Core, config *Config, squads []Squad, single, refresh 
 		document = Obj("squads", list)
 	}
 	EnrichDigest(core, []*Object{document}, active)
+	leadRights(core, documents)
 	document.Set("you", youDocument(me, source))
 	return document, nil
 }
@@ -283,7 +284,7 @@ func (a *app) runMembership(command string, sub *Matches) int {
 			return RenameSquad(core, config, RenameRequest{RoomID: room, Old: old, New: new, Repair: sub.Flag("repair")})
 		case "delete":
 			name, _ := sub.Value("name")
-			return DeleteSquad(core, name, sub.Flag("print"), a.consent(sub), NewConsent(false, a.interaction().Prompt()), a.asker())
+			return DeleteSquad(core, name, sub.Flag("print"), a.consent(sub), a.asker())
 		}
 		if command == "jump" && sub.Flag("lead") {
 			squad, err := CallerSquad(core, value("squad"))
@@ -305,11 +306,7 @@ func (a *app) runMembership(command string, sub *Matches) int {
 			return CopyMember(core, squad, config, member, value("format"))
 		}
 		if command == "lead" {
-			outcome, err := SetLead(core, squad, value("name"))
-			if err != nil {
-				return Outcome{}, err
-			}
-			return publishLeads(core, outcome, a.consent(sub), a.asker()), nil
+			return SetLead(core, squad, value("name"), a.consent(sub), a.asker())
 		}
 		if command == "rm" {
 			name, _ := sub.Value("name")

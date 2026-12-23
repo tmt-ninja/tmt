@@ -7,13 +7,13 @@ import (
 )
 
 // A workspace operation's outcome (app/workspace.rs finished_workspace): a
-// lead change that Core offers to publish becomes its own Cancel-first
+// lead change that would move other leads' rights becomes a second Cancel-first
 // review; anything else is the form's result, kept per item.
 
 // membershipNotApplied: membership errors Core proves left nothing applied.
 func membershipNotApplied(code string) bool {
 	switch code {
-	case "ROOM_REVISION_CONFLICT", "SQUAD_ALREADY_EXISTS", "SQUAD_NAME_INVALID", "SQUAD_IDENTITY_NOT_SAVED", "SQUAD_ALREADY_MEMBER", "SQUAD_NOT_MEMBER", "NAME_NOT_FOUND", "IDENTITY_NAME_CONFLICT":
+	case "ROOM_REVISION_CONFLICT", "SQUAD_ALREADY_EXISTS", "SQUAD_NAME_INVALID", "SQUAD_ALREADY_MEMBER", "SQUAD_NOT_MEMBER", "NAME_NOT_FOUND", "IDENTITY_NAME_CONFLICT", "ORCH_NOT_PERMITTED", "SQUAD_LEADS_PREVIEW_CHANGED":
 		return true
 	}
 	return false
@@ -94,8 +94,8 @@ func (a *boardApp) appliedText(document any) string {
 	case "rename-squad":
 		done = op.room.name + " is " + op.name + " now."
 	}
-	if saved, ok := Str(Path(document, "saved")); ok {
-		done += "\nTMT saved " + singleLine(saved) + ", so it stays the lead after its pane closes."
+	if note := savedNote(document); note != "" {
+		done += "\n" + note
 	}
 	return done
 }
@@ -106,25 +106,36 @@ func (a *boardApp) finishedWorkspace(document any, complete bool, err *SquadErro
 		a.finishedDeleteSquad(document, err)
 		return
 	}
-	if err == nil {
-		publication := Path(document, "coreLeads")
-		if status, _ := Str(Path(publication, "status")); status == "preview" {
-			if preview, previewErr := leadsPreviewFrom(publication); previewErr == nil && a.form != nil && a.form.stage == stagePending {
-				draft := a.form
-				draft.operation, draft.stage, draft.reopened = &workspaceChange{publish: preview}, stageReview, false
-				draft.review.Focus = reviewCancel(draft.reopened)
-				draft.invalidate()
-				draft.scroll = tui.ScrollState{}
-				a.say("Squad changed. Review the separate Core leads publication.")
-				return
-			}
+	leads := Path(document, "coreLeads")
+	if err == nil && complete && Path(leads, "status") == "preview" {
+		preview, previewErr := leadsPreviewFrom(leads)
+		if previewErr == nil && a.form != nil && a.form.stage == stagePending && a.form.operation != nil {
+			draft := a.form
+			draft.operation = &workspaceChange{membership: draft.operation.membership, leads: preview}
+			draft.stage, draft.reopened = stageReview, false
+			draft.review.Focus = reviewCancel(draft.reopened)
+			draft.invalidate()
+			draft.scroll = tui.ScrollState{}
+			a.say("Nothing has changed yet. Other leads would change too.")
+			return
 		}
 	}
-	publicationFailed := err == nil && Path(document, "coreLeads", "status") == "failed"
 	var message string
-	switch published, ok := publicationMessage(Path(document, "coreLeads")); {
-	case err == nil && ok:
-		message = published
+	said, answered := Str(Path(leads, "message"))
+	who, named := Str(Path(document, "lead", "name"))
+	squad, _ := Str(Path(document, "squad"))
+	switch {
+	case err == nil && answered && Path(document, "changed") == true && complete:
+		message = squad + " has no lead."
+		if named {
+			message = who + " leads " + squad + "."
+		}
+		message += "\n" + said
+		if note := savedNote(document); note != "" {
+			message += "\n" + note
+		}
+	case err == nil && answered && !complete && Path(document, "created") == nil:
+		message = said
 	case err == nil && complete:
 		message = a.appliedText(document)
 	case err == nil:
@@ -151,15 +162,6 @@ func (a *boardApp) finishedWorkspace(document any, complete bool, err *SquadErro
 	draft := a.form
 	if draft == nil || draft.kind == kindRenameMember {
 		return
-	}
-	if publicationFailed && draft.operation != nil {
-		if preview := draft.operation.publish; preview != nil || draft.operation.preview != nil {
-			if preview == nil {
-				preview = draft.operation.preview
-			}
-			draft.operation = &workspaceChange{preview: preview}
-			draft.review.Focus = reviewCancel(draft.reopened)
-		}
 	}
 	draft.stage, draft.result = stageResult, message
 	draft.invalidate()

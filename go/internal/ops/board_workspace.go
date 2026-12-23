@@ -124,9 +124,12 @@ type OpsSquad struct {
 	RoomID, Name string
 	Members      []string
 	Lead         *string
-	MemberStates map[string]OpsMembershipState
-	Observation  OpsObservation
-	IdleAlert    *IdleAlertSetting
+	// LeadRepair is the command that settles a lead in doubt, and LeadDoubt the
+	// word beside it: without rights, or one of two leads.
+	LeadRepair, LeadDoubt string
+	MemberStates          map[string]OpsMembershipState
+	Observation           OpsObservation
+	IdleAlert             *IdleAlertSetting
 }
 
 type OpsRoster struct {

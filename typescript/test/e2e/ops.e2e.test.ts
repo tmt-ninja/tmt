@@ -166,7 +166,7 @@ async function hostActionBoard(fixture: E2EFixture, action: string, task: string
   expectJsonResult(await fixture.runJsonCli(['add', '--save', left.pane, 'left-agent']));
   expectJsonResult(await fixture.runJsonCli(['add', worker.pane, 'worker']));
   expectJsonResult(await squadCli(fixture, ['init', 'product', '--me', 'Ben']));
-  expectJsonResult(await squadCli(fixture, ['lead', 'left-agent']));
+  expectJsonResult(await squadCli(fixture, ['lead', 'left-agent', '--yes']));
   expectJsonResult(await squadCli(fixture, ['add', 'worker']));
   expectJsonResult(await squadCli(fixture, ['set', 'worker', `task=${task}`]));
   fs.appendFileSync(
@@ -1020,18 +1020,12 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       // The review opens on Create squad, so Enter applies what was reviewed.
       fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
       await fixture.waitForCapture(
-        (screen) =>
-          screen.includes('Publish squad leads to Core') &&
-          /Publish leads[ \t]+›Cancel\b/.test(screen),
+        (screen) => /^[ ▌][▸▾] product {2}· 2/m.test(screen),
         shell.pane
       );
-      // The squad is already created; Cancel is the default for the separate Core offer.
-      fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
-      await fixture.waitForCapture(
-        (screen) => !screen.includes('Publish squad leads to Core') && screen.includes('product'),
-        shell.pane
-      );
-      expect(coreLeadState()).toEqual(beforeCoreLeads);
+      // The squad's lead and the lead's rights changed together.
+      expect(coreLeadState()).not.toEqual(beforeCoreLeads);
+      expect(JSON.stringify(coreLeadState())).toContain(durableIdentity(fixture, 'Ben').id);
       const room = expectJsonResult<{ room: { id: string; memberIds: string[] } }>(
         await fixture.runJsonCli(['room', 'show', 'squad-product'])
       ).room;
@@ -1364,7 +1358,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       const owner = durableIdentity(fixture, 'worker').id;
       const lead = durableIdentity(fixture, 'Sol').id;
       expectJsonResult(await squadCli(fixture, ['init', 'product', '--me', 'Ben']));
-      expectJsonResult(await squadCli(fixture, ['lead', 'Sol']));
+      expectJsonResult(await squadCli(fixture, ['lead', 'Sol', '--yes']));
       expectJsonResult(await squadCli(fixture, ['add', 'worker']));
       let commandNumber = 0;
       const cron = async (args: string[]) => {

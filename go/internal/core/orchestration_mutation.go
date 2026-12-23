@@ -14,9 +14,10 @@ func ValidOrchFocusWindow(startMs, endMs uint64) bool {
 	return startMs > 0 && startMs < endMs && endMs <= MaxJSSafeInteger && endMs-startMs <= OrchMaxFocusMs
 }
 
-func orchNotPermitted() *RequestFailure {
+// OrchNotPermitted refuses an agent without a lead's rights.
+func OrchNotPermitted() *RequestFailure {
 	return &RequestFailure{Code: "ORCH_NOT_PERMITTED",
-		Message: "Only a person or a lead may do this; the calling agent is not a lead.", Status: 1}
+		Message: "Not changed: only a current lead or the user can do this. One of them runs the same command in their own terminal.", Status: 1}
 }
 
 // OrchActorPermitted is native write.rs permitted: an attributed actor must be
@@ -26,7 +27,7 @@ func OrchActorPermitted(snapshot OrchSnapshot, actor *IdentityID) error {
 		return nil
 	}
 	if _, active := snapshot.Identities[*actor]; !active || !slices.Contains(snapshot.Leads, *actor) {
-		return orchNotPermitted()
+		return OrchNotPermitted()
 	}
 	return nil
 }
@@ -81,7 +82,7 @@ func ChangeOrchLeads(before OrchSnapshot, actor *IdentityID, ids []IdentityID) (
 
 // ErrOrchConflict is native OrchError::Conflict.
 var ErrOrchConflict = &RequestFailure{Code: "ORCH_CONFLICT",
-	Message: "Orchestration changed or a plan name or priority conflicts. Preview again before saving.", Status: 5}
+	Message: "Not saved: the settings changed at the same moment, or another plan has this name or priority. Run the command again.", Status: 5}
 
 // ErrOrchPlanNotFound is native OrchError::NotFound.
 var ErrOrchPlanNotFound = &RequestFailure{Code: "ORCH_PLAN_NOT_FOUND", Message: "Orchestration plan was not found.", Status: 3}

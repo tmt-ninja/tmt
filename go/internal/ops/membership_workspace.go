@@ -39,17 +39,6 @@ func (r roomTarget) current(core *Core) (*Squad, *SquadError) {
 	return &Squad{Name: name, RoomID: r.id}, nil
 }
 
-// keepIdentity saves a temporary identity that becomes a lead: a lead must
-// outlive the pane it was named in.
-func keepIdentity(core *Core, lead resolved) (saved bool, err *SquadError) {
-	_, record, err := coreIdentity(core, lead.id)
-	if err == nil && Path(record, "lifetime") == "temporary" {
-		_, err = core.JSON("identity", "create", lead.name)
-		saved = err == nil
-	}
-	return saved, err
-}
-
 func workspaceFailed(document *Object, stage string, err *SquadError) Outcome {
 	document.Set("failed", Obj("stage", stage, "status", "Unknown or partially applied", "error", errorObject(err)))
 	return Outcome{document, false}
@@ -81,10 +70,10 @@ func assignMember(core *Core, source, destination *Squad, name string, move bool
 		return AddMembers(core, destination, layout, []string{member.id})
 	}
 	if source == nil {
-		return Outcome{}, newError("SQUAD_NOT_MEMBER", "Common pool members can be added, not moved from a virtual room.")
+		return Outcome{}, newError("SQUAD_NOT_MEMBER", "Not moved: this agent is in no squad. Add it to one instead.")
 	}
 	if source.RoomID == destination.RoomID {
-		return Outcome{}, newError("SQUAD_ASSIGN_INVALID", "Choose a different destination squad.")
+		return Outcome{}, newError("SQUAD_ASSIGN_INVALID", "Not moved: it is in this squad already. Choose another squad.")
 	}
 	if err := currentRoom(core, source); err != nil {
 		return Outcome{}, err
@@ -98,7 +87,12 @@ func assignMember(core *Core, source, destination *Squad, name string, move bool
 		present = present || candidate.ID == member.id
 	}
 	if !present {
-		return Outcome{}, newError("SQUAD_NOT_MEMBER", "The selected source membership no longer exists.")
+		return Outcome{}, newError("SQUAD_NOT_MEMBER", "Not moved: the agent left the squad in the meantime. Look again.")
+	}
+	stepDown, err := planStepDown(core, source, member, "take "+member.name+", the lead, out of "+source.Name,
+		leadCommand(source.Name, nil))
+	if err != nil {
+		return Outcome{}, err
 	}
 	var added Outcome
 	var addErr *SquadError
@@ -110,6 +104,11 @@ func assignMember(core *Core, source, destination *Squad, name string, move bool
 			return nil, nil
 		}
 		left = true
+		if stepDown != nil {
+			if _, _, err := stepDown.apply(core); err != nil {
+				return nil, err
+			}
+		}
 		return core.JSON("room", "leave", source.RoomID, "--identity", member.id)
 	})
 	if err != nil {
@@ -129,22 +128,6 @@ func assignMember(core *Core, source, destination *Squad, name string, move bool
 	return Outcome{document, removed.Complete}, nil
 }
 
-// applyLeadsAfterDelete publishes the reviewed leads replacement only while
-// Core's leads still match what the operator saw.
-func applyLeadsAfterDelete(core *Core, preview *LeadsPreview) *Object {
-	mutation, _, err := leadIntent(core, "")
-	if err == nil && !sameIntent(Path(preview.document, "preview", "mutation"), mutation) {
-		err = leadsInvalid("Squad leads changed. Review the current leads before publishing.")
-	}
-	if err == nil {
-		var applied *Object
-		if applied, err = preview.apply(core); err == nil {
-			return applied
-		}
-	}
-	return publicationFailure(err)
-}
-
 // applyWorkspace is membership/workspace.rs apply for a reviewed operation.
 func applyWorkspace(core *Core, config *Config, op *workspaceOperation, publication *LeadsPreview) (Outcome, *SquadError) {
 	member := ""
@@ -154,7 +137,7 @@ func applyWorkspace(core *Core, config *Config, op *workspaceOperation, publicat
 	admitted := func() (*Squad, *SquadError) { return op.room.admit(core) }
 	switch op.kind {
 	case "create":
-		return createSquad(core, config, op.name, op.member, op.members)
+		return createSquad(core, config, op.name, op.member, op.members, publication)
 	case "add":
 		squad, err := op.room.current(core)
 		if err != nil {
@@ -179,7 +162,7 @@ func applyWorkspace(core *Core, config *Config, op *workspaceOperation, publicat
 		if err != nil {
 			return Outcome{}, err
 		}
-		return SetLead(core, squad, op.member)
+		return setReviewedLead(core, squad, op.member, publication)
 	case "remove":
 		squad, err := op.room.current(core)
 		if err != nil {
@@ -211,14 +194,23 @@ func applyWorkspace(core *Core, config *Config, op *workspaceOperation, publicat
 		}
 		return assignMember(core, source, destination, member, op.moveMember, layout)
 	case "delete-squad":
-		outcome, err := deleteRoom(core, *op.room, op.members)
+		squad, err := admitted()
 		if err != nil {
 			return Outcome{}, err
 		}
-		if outcome.Complete && publication != nil {
-			outcome.Document.Set("coreLeads", applyLeadsAfterDelete(core, publication))
+		plan, err := planDelete(core, squad)
+		if err != nil {
+			return Outcome{}, err
 		}
-		return outcome, nil
+		if plan != nil {
+			if publication == nil {
+				return Outcome{}, roomChanged("Not deleted: the squad has a lead now. Look again and repeat it.")
+			}
+			if err := plan.sameAs(publication); err != nil {
+				return Outcome{}, err
+			}
+		}
+		return deleteRoom(core, *op.room, op.members, plan)
 	case "rename-squad":
 		if _, err := admitted(); err != nil {
 			return Outcome{}, err
@@ -231,7 +223,7 @@ func applyWorkspace(core *Core, config *Config, op *workspaceOperation, publicat
 
 // createSquad makes a squad with kept members and an optional lead,
 // resolving every identity before anything is created.
-func createSquad(core *Core, config *Config, name string, leader *string, members []string) (Outcome, *SquadError) {
+func createSquad(core *Core, config *Config, name string, leader *string, members []string, reviewed *LeadsPreview) (Outcome, *SquadError) {
 	if !validSquadName(name) {
 		return Outcome{}, squadNameInvalid(name)
 	}
@@ -256,24 +248,32 @@ func createSquad(core *Core, config *Config, name string, leader *string, member
 		lead = &found
 	}
 	if _, err := core.JSON("room", "show", roomName(name)); err == nil {
-		return Outcome{}, newError("SQUAD_ALREADY_EXISTS", "That squad already exists; nothing created.")
+		return Outcome{}, newError("SQUAD_ALREADY_EXISTS", "Nothing was created: a squad with this name exists. Choose another name.")
 	} else if err.Code != "ROOM_NOT_FOUND" {
 		return Outcome{}, err
 	}
-	var leadID *string
-	saved := false
 	if lead != nil {
-		if saved, err = keepIdentity(core, *lead); err != nil {
-			return Outcome{}, err
+		plan := &leadPlan{squad: &Squad{Name: name}, want: []resolved{*lead}, action: "create a squad with a lead",
+			command: ShellLine([]string{"tmt", "ops", "squad", "init", name})}
+		if plan.preview, err = previewLeads(core, leadChange{leads: plan.want}); err != nil {
+			return Outcome{}, plan.refused(core, err)
 		}
-		leadID = &lead.id
+		if reviewed == nil && plan.othersMove() {
+			return done(Obj("coreLeads", plan.preview.document)), nil
+		}
+		if reviewed != nil {
+			if err := plan.sameAs(reviewed); err != nil {
+				return Outcome{}, err
+			}
+		}
+		reviewed = plan.preview
 	}
 	created, err := InitSquad(core, name, nil)
 	if err != nil {
 		return Outcome{}, err
 	}
 	if created.Document.Get("created") != true {
-		return Outcome{}, newError("SQUAD_ALREADY_EXISTS", "That squad now exists; no members were changed.")
+		return Outcome{}, newError("SQUAD_ALREADY_EXISTS", "Nothing was created: a squad with this name was made at the same moment. Choose another name.")
 	}
 	roomID, ok := Str(Path(created.Document, "squad", "roomId"))
 	if !ok || !uuidLike(roomID) {
@@ -281,9 +281,6 @@ func createSquad(core *Core, config *Config, name string, leader *string, member
 	}
 	squad := &Squad{Name: name, RoomID: roomID}
 	document := Obj("created", created.Document, "members", nil, "lead", nil)
-	if saved {
-		document.Set("saved", lead.name)
-	}
 	added, err := AddMembers(core, squad, layout, ids)
 	if err != nil {
 		return workspaceFailed(document, "members", err), nil
@@ -292,9 +289,17 @@ func createSquad(core *Core, config *Config, name string, leader *string, member
 	if !added.Complete {
 		return Outcome{document, false}, nil
 	}
-	changed, err := SetLead(core, squad, leadID)
+	if lead == nil {
+		return done(document), nil
+	}
+	changed, err := setReviewedLead(core, squad, &lead.id, reviewed)
 	if err != nil {
 		return workspaceFailed(document, "lead", err), nil
+	}
+	document.Set("coreLeads", changed.Document.Get("coreLeads"))
+	changed.Document.Remove("coreLeads")
+	if saved := changed.Document.Get("saved"); saved != nil {
+		document.Set("saved", saved)
 	}
 	document.Set("lead", changed.Document)
 	return Outcome{document, changed.Complete}, nil
