@@ -14,6 +14,7 @@ const HEALTHY = {
   swap: 'total = 2048.00M  used = 532.48M  free = 1515.52M  (encrypted)',
   level: '1',
   memory: 'The system has 51539607552 (3145728 pages).\nSystem-wide memory free percentage: 76%',
+  cores: '12',
   physmem: 'PhysMem: 20G used (3G wired, 1G compressor), 12G unused.',
 };
 type Readings = typeof HEALTHY;
@@ -27,7 +28,11 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 /** Runs the gate with fake system commands; `later` answers from the second reading on. */
-function gate(mode: string, first: Partial<Readings> = {}, later: Partial<Readings> = first) {
+function gate(
+  mode: string | string[],
+  first: Partial<Readings> = {},
+  later: Partial<Readings> = first
+) {
   for (const [set, readings] of [
     ['first', { ...HEALTHY, ...first }],
     ['later', { ...HEALTHY, ...later }],
@@ -47,12 +52,13 @@ function gate(mode: string, first: Partial<Readings> = {}, later: Partial<Readin
 case $2 in
   vm.loadavg) cat "$D/$S-load" ;;
   vm.swapusage) cat "$D/$S-swap" ;;
+  hw.ncpu) cat "$D/$S-cores" ;;
   *) cat "$D/$S-level" ;;
 esac`
   );
   tool('memory_pressure', `${set}\ncat "$D/$S-memory"`);
   tool('top', `${set}\ncat "$D/$S-physmem"`);
-  const result = spawnSync(script, [mode], {
+  const result = spawnSync(script, [mode].flat(), {
     encoding: 'utf8',
     env: { ...process.env, PATH: `${root}:${process.env.PATH}` },
   });
@@ -75,7 +81,7 @@ describe('host-health gate', () => {
   });
 
   it.each<[Partial<Readings>, string]>([
-    [{ load: '{ 8.00 1.00 1.00 }' }, 'load1 8.0 >= 8'],
+    [{ load: '{ 12.00 1.00 1.00 }' }, 'load1 12.0 >= 12'],
     [{ memory: 'System-wide memory free percentage: 19%' }, 'memory pressure: free 19%, level 1'],
     [{ level: '2' }, 'memory pressure: free 76%, level 2'],
     [{ swap: 'total = 8192.00M  used = 4096.00M' }, 'swap 4.0 GB >= 4'],
@@ -88,7 +94,7 @@ describe('host-health gate', () => {
 
   it('passes each limit just below its bound', () => {
     const result = gate('--gate-once', {
-      load: '{ 7.99 9.00 9.00 }',
+      load: '{ 11.99 13.00 13.00 }',
       memory: 'System-wide memory free percentage: 20%',
       swap: 'used = 3.99G',
     });
@@ -96,15 +102,26 @@ describe('host-health gate', () => {
   });
 
   it('says WAIT when the second reading fails', () => {
-    const result = gate('--gate', {}, { load: '{ 12.00 3.00 3.00 }' });
+    const result = gate('--gate', {}, { load: '{ 12.50 3.00 3.00 }' });
     expect(result).toMatchObject({ status: 1, naps: '60\n' });
-    expect(result.line).toContain('WAIT load1 12.0 >= 8');
+    expect(result.line).toContain('WAIT load1 12.5 >= 12');
     expect(result.line).toContain('(second reading, 60 s after GO)');
+  });
+
+  it('keeps the limit of 8 for a run that asks for a calm host, on both readings', () => {
+    expect(gate('--gate', { load: '{ 9.00 1.00 1.00 }' }).status).toBe(0);
+    const result = gate(['--gate-once', '--calm'], { load: '{ 8.00 1.00 1.00 }' });
+    expect(result.status).toBe(1);
+    expect(result.line).toContain('WAIT load1 8.0 >= 8');
+    rmSync(path.join(root, 'naps'));
+    const later = gate(['--gate', '--calm'], {}, { load: '{ 9.00 1.00 1.00 }' });
+    expect(later).toMatchObject({ status: 1, naps: '60\n' });
   });
 
   it.each<[keyof Readings, string]>([
     ['load', 'load1 unreadable'],
     ['swap', 'swap unreadable'],
+    ['cores', 'core count unreadable'],
     ['level', 'memory pressure unreadable'],
     ['memory', 'memory pressure unreadable'],
   ])('never says GO when %s cannot be read', (name, why) => {

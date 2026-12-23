@@ -137,7 +137,7 @@ const PRICE = { input: 0.1, output: 0.5 };
 const BUDGET_USD_PER_MONTH = 200;
 const JUDGE_URL = 'https://api.anthropic.com/v1/messages';
 /** The reviewed content of scripts/host-health.sh, at any path; any other content is judged (#6003). */
-const HOST_HEALTH_SHA256 = 'c9e94bb8431d26d6073770129d4fbe92af72ebd845b3742dabc40764e6528ee8';
+const HOST_HEALTH_SHA256 = 'c533f135bc7d8523144cf7c569968082d32fac6e1ce831f3c3fb21fe43f61ac6';
 
 /** The judge endpoint. The test override is honored only on loopback, since the token goes with it. */
 function judgeUrl() {
