@@ -1,0 +1,28 @@
+{
+  "id": "QA-131",
+  "title": "A driver that one terminal approved is used from another terminal",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    8900
+  ],
+  "start": [
+    "Two terminals that are the same, but only A sets XDG_STATE_HOME, to a private folder.",
+    "A fake driver that A installed by its path, and a driver that comes with tmt (Herdr or Rex)."
+  ],
+  "steps": [
+    "In B, run `tmt driver ls` and use a pane of the host of the fake driver.",
+    "A person runs `tmt approve` in B, and tries again in both terminals.",
+    "Do the first step with the driver that comes with tmt."
+  ],
+  "expect": [
+    "The fake driver does not start in B. The message says what did not happen, why, and the next step, `tmt approve`.",
+    "After the approval it works in both terminals.",
+    "The driver that comes with tmt works in B without a question.",
+    "With the variable the same in both terminals no message appears."
+  ],
+  "symptom": [
+    "A driver stops working in a second terminal, and nothing says why."
+  ],
+  "automated_by": "No script yet"
+}

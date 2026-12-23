@@ -12,6 +12,7 @@ import argparse, concurrent.futures, glob, hashlib, json, os, platform, re, sign
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 CASES = HERE + '/cases'
+COLAB = os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', '..', 'extensions', 'tmt-colab', 'qa', 'cases.md')
 RESULTS = os.environ.get('TMT_QA_RESULTS') or os.path.expanduser('~/.local/state/tmt-qa/results.jsonl')
 AREAS = ('restore', 'host', 'board', 'commands', 'messages', 'jobs', 'install', 'remote', 'colab')
 SEVERITIES = ('high', 'medium', 'low')
@@ -86,7 +87,12 @@ def check(_):
         for fault in wrong:
             print(f'{case["file"]}: {fault}')
         bad += bool(wrong)
-    print(f'{len(seen)} cases, {bad} with faults')
+    cases = len(seen)
+    with open(COLAB) as page:  # Colab's list keeps its own file until it moves here; no number may be in both.
+        for number in sorted(set(re.findall(r'^### (QA-\d+)', page.read(), re.M)) & set(seen)):
+            print(f'cases.md: {number} is already used by {seen[number]}')
+            bad += 1
+    print(f'{cases} cases, {bad} with faults')
     return 1 if bad or not seen else 0
 
 

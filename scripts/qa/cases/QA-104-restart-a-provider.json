@@ -80,6 +80,11 @@
       "what": "five restarts, each right after a turn"
     },
     {
+      "name": "after-a-turn-codex",
+      "runs": 3,
+      "what": "the same with Codex"
+    },
+    {
       "name": "failed-start-same-pane",
       "runs": 3,
       "what": "the provider fails once; resume in the same pane"

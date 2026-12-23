@@ -30,7 +30,8 @@
     ],
     "passes_on": [
       "#8854 (db1b3cb18d) for attach, resume and suspended",
-      "#8859 for the board"
+      "80fcaf645c (#8859) for the board",
+      "de3d112967 (#8924) for board-paused*"
     ],
     "by": "qa-claude; the three ways to suspend are from qa-claude-2"
   },
@@ -104,6 +105,21 @@
       "name": "suspended-group",
       "runs": 3,
       "what": "the same, its whole process group is stopped"
+    },
+    {
+      "name": "board-paused",
+      "runs": 3,
+      "what": "Ctrl-Z on the board, and a line typed into the dialog"
+    },
+    {
+      "name": "board-paused-itself",
+      "runs": 3,
+      "what": "the same; the agent stops only itself"
+    },
+    {
+      "name": "board-paused-group",
+      "runs": 3,
+      "what": "the same; the agent stops its group"
     }
   ],
   "automated_by": "TestAnEndedBuiltInMemberStartsAgainInItsTerminal in go/internal/cli, with #8854"

@@ -32,8 +32,7 @@
       "6b4e544c32 for opening, own-terminal and field"
     ],
     "passes_on": [
-      "#8859 for opening",
-      "#8862 (d8585a5ae1) for own-terminal and field"
+      "80fcaf645c (#8859)"
     ],
     "by": "qa-claude; own-terminal and field after tui-claude-12"
   },

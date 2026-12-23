@@ -1,7 +1,7 @@
 """QA-103: the agent of a built-in host member ended. A person starts it again where they are."""
-import os, sys, time
+import os, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
-from world import Board, Failed, Terminal, main, until
+from world import Board, Failed, NotTested, Terminal, main, until
 
 
 def ended(w, how='/exit'):
@@ -124,7 +124,41 @@ def attached_again(w, how):
     w.check(w.took(first['session'], 'typed after it'), 'Ctrl-Z, then attach again: what is typed arrives once', again.text().strip()[-800:])
 
 
+def paused(how):
+    """Ctrl-Z in a member's terminal on the board. Only Enter on the dialog lets the agent run again."""
+    def case(w):
+        first = ended(w, None)
+        with open(w.home + '/suspend', 'w') as way:
+            way.write(how)
+        w.squad('qa', 'worker')
+        view = Board(w, 'worker')
+        view.zoom('READY claude')
+        time.sleep(1)
+        view.send('control\r')
+        if not w.took(first['session'], 'control'):
+            raise NotTested('the control line did not arrive')
+        view.send('\x1a', 0)
+        began = time.time()
+        if not w.check(shows(view, 'Member paused', 10), 'the board says within 10 s that the member is paused, without a key', view.text()[:1200]):
+            return
+        print(f'     seen after {time.time() - began:.1f} s')
+        view.send('after-z\r', 2)
+        w.check('Member paused' in view.text() and stopped(first), 'a line typed into that dialog does not let the agent run again', view.text()[:1200])
+        w.check('Not sent' in view.text(), 'and the board says that it was not sent', view.text()[:1200])
+        view.send('\r', 2)
+        w.check(shows(view, '● connected', 8), 'Enter lets it run again', view.lines()[0])
+        view.send('after-key\r')
+        w.check(w.took(first['session'], 'after-key'), 'and what is typed next arrives once', view.text()[:1200])
+        w.check(not any('after-z' in turn['text'] for turn in w.turns(first['session'])), 'the refused line never arrives')
+    return case
+
+
+def stopped(agent):
+    return subprocess.run(['ps', '-o', 'stat=', '-p', str(agent['pid'])], capture_output=True, text=True).stdout.strip().startswith('T')
+
+
 if __name__ == '__main__':
     main({'attach-exit': attach('/exit'), 'attach-crash': attach('/crash'), 'resume-terminal': resume('a terminal'), 'resume-tmux': resume('tmux'),
           'board-resume': board('resume'), 'board-new': board('new'), 'board-shell': board('shell'), 'board-elsewhere': board('elsewhere'),
-          'suspended': suspended(''), 'suspended-itself': suspended('itself'), 'suspended-group': suspended('group')}, __doc__)
+          'suspended': suspended(''), 'suspended-itself': suspended('itself'), 'suspended-group': suspended('group'),
+          'board-paused': paused(''), 'board-paused-itself': paused('itself'), 'board-paused-group': paused('group')}, __doc__)
