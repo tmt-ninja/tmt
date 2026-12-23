@@ -1,0 +1,124 @@
+package colabschema
+
+import (
+	"maps"
+	"reflect"
+)
+
+// A guest is a person of another household on one page of the owner's. They edit
+// its text and its blocks. What runs code, what owners and agents act on, and
+// what is not on the page already stays as it is. This looks at what a change
+// did, not at the operations that did it, so no operation leads around it.
+
+// guestMoves are the blocks that a guest may move, and nothing else: HTML runs
+// in everyone's page, and a question or a work item is a decision.
+var guestMoves = map[string]bool{"mockup": true, "question": true, "work-bundle": true}
+
+func refuseGuest(id, why string) error {
+	return &BlockRefused{ID: id, Code: "COLAB_GUEST", Reason: why}
+}
+
+// GuestMay checks the result of a guest's change on a page. trash is what was
+// off the page before it, and theirs says whether this guest deleted a block
+// there: they bring nothing else back, or they could read it.
+func GuestMay(before PageState, trash map[string]any, r PageResult, theirs func(id string) bool) error {
+	if r.Page.HTML != before.HTML || !reflect.DeepEqual(guestFixed(before.Meta), guestFixed(r.Page.Meta)) {
+		return refuseGuest("", "a guest changes the page's title and its blocks only")
+	}
+	files := references(before.Blocks, false)
+	for id, now := range r.Page.Blocks {
+		old := before.Blocks[id]
+		if old == nil && trash[id] != nil {
+			if !theirs(id) {
+				return refuseGuest(id, "a guest brings back only what they deleted")
+			}
+			old = trash[id]
+		}
+		if err := guestBlock(id, obj(old), obj(now), files); err != nil {
+			return err
+		}
+	}
+	for id, now := range r.Off {
+		if old := before.Blocks[id]; old != nil {
+			if guestMoves[stringOf(obj(old)["type"])] {
+				return refuseGuest(id, "a guest does not delete this block")
+			}
+			if err := guestBlock(id, obj(old), obj(now), files); err != nil {
+				return err
+			}
+		}
+	}
+	for id, old := range before.Blocks {
+		if r.Page.Blocks[id] == nil && r.Off[id] == nil && guestMoves[stringOf(obj(old)["type"])] {
+			return refuseGuest(id, "a guest does not delete this block")
+		}
+	}
+	return nil
+}
+
+func guestBlock(id string, old, now fieldsMap, files map[string]bool) error {
+	if SameBlock(old, now) {
+		return nil
+	}
+	if guestMoves[stringOf(old["type"])] || guestMoves[stringOf(now["type"])] {
+		if old == nil || !reflect.DeepEqual(unplaced(old), unplaced(now)) {
+			return refuseGuest(id, "a guest only moves this block")
+		}
+		return nil
+	}
+	had := references(fieldsMap{id: old}, true)
+	for token := range references(fieldsMap{id: now}, true) {
+		if !files[token] && !had[token] {
+			return refuseGuest(id, "a guest adds no file")
+		}
+	}
+	return nil
+}
+
+func unplaced(block fieldsMap) fieldsMap {
+	block = maps.Clone(block)
+	delete(block, "parent")
+	delete(block, "pos")
+	return block
+}
+
+func guestFixed(meta map[string]any) map[string]any {
+	meta = maps.Clone(meta)
+	delete(meta, "title")
+	return meta
+}
+
+// GuestMeta is what a guest gets of a page's metadata: how the page looks, and
+// the files that its blocks show.
+func GuestMeta(meta, blocks map[string]any) map[string]any {
+	out := map[string]any{}
+	for _, key := range []string{"title", "icon", "pageType"} {
+		if has(meta, key) {
+			out[key] = meta[key]
+		}
+	}
+	list, _ := meta["attachments"].([]any)
+	shown := []any{}
+	for _, file := range list {
+		if GuestFile(blocks, stringOf(obj(file)["attachmentId"])) {
+			shown = append(shown, file)
+		}
+	}
+	if len(shown) > 0 {
+		out["attachments"] = shown
+	}
+	return out
+}
+
+// GuestFile reports whether a block on the page shows this file.
+func GuestFile(blocks map[string]any, id string) bool {
+	if id == "" {
+		return false
+	}
+	for token := range references(blocks, false) {
+		if matches(token, id) {
+			return true
+		}
+	}
+	return false
+}

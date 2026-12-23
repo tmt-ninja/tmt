@@ -64,6 +64,7 @@ type Writer struct {
 type Who struct {
 	Name  string `json:"name"`
 	Agent bool   `json:"agent,omitempty"`
+	Guest string `json:"guest,omitempty"` // the member, for a guest of the page
 }
 
 // Trashed is a deleted block, and who deleted it.
@@ -88,6 +89,7 @@ type Version struct {
 type Step struct {
 	Change   Change
 	Writer   string // empty for a change that no tab made
+	Guest    string // the member, if the writer is a guest's
 	From     Writer
 	Parts    map[string][]byte
 	Trash    map[string]*Trashed
@@ -215,8 +217,9 @@ func (s *Store) Save(ctx context.Context, p *Page, steps []*Step) error {
 				return err
 			}
 			if step.Writer != "" {
-				result, err = tx.ExecContext(ctx, `UPDATE writers SET number=?1,hash=?2,revision=?3,at=?4 WHERE page=?5 AND writer=?6 AND device=?7 AND number=?1-1
- AND EXISTS(SELECT 1 FROM devices d WHERE d.page=?5 AND d.device=?7)`, step.From.Number, step.From.Hash, step.Change.Revision, step.Change.At, p.ID, step.Writer, step.From.Device)
+				result, err = tx.ExecContext(ctx, "UPDATE writers SET number=@number,hash=@hash,revision=@revision,at=@at WHERE page=@page AND writer=@writer AND device=@device AND number=@number-1 AND "+may(step.Guest),
+					sql.Named("number", step.From.Number), sql.Named("hash", step.From.Hash), sql.Named("revision", step.Change.Revision), sql.Named("at", step.Change.At),
+					sql.Named("page", p.ID), sql.Named("writer", step.Writer), sql.Named("device", step.From.Device), sql.Named("guest", step.Guest))
 				if err = one(result, err, ErrDenied); err != nil {
 					return err
 				}
@@ -362,11 +365,21 @@ func (s *Store) versions(ctx context.Context, p *Page, now uint64, suffix string
 	})
 }
 
-// Know notes a new writer of a device that may change the page.
-func (s *Store) Know(ctx context.Context, p *Page, writer, device string, at uint64) error {
+// may is the SQL that lets a device change a page: one of the owner's, or one of
+// the guest, if there is one.
+func may(guest string) string {
+	if guest != "" {
+		return "EXISTS(SELECT 1 FROM guests g JOIN guest_devices d ON d.member=g.member WHERE g.page=@page AND d.device=@device AND g.member=@guest AND g.live=1 AND g.joined IS NOT NULL)"
+	}
+	return "@guest='' AND EXISTS(SELECT 1 FROM devices d WHERE d.page=@page AND d.device=@device)"
+}
+
+// Know notes a new writer of a device that may change the page. guest is the
+// member whose device it is, or empty for one of the owner's.
+func (s *Store) Know(ctx context.Context, p *Page, writer, device, guest string, at uint64) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `INSERT INTO writers SELECT ?1,?2,?3,0,x'',0,?4 WHERE EXISTS(SELECT 1 FROM devices WHERE page=?1 AND device=?3)
- AND EXISTS(SELECT 1 FROM pages WHERE page=?1 AND owner=?5)`, p.ID, writer, device, int64(at), p.owner)
+		result, err := tx.ExecContext(ctx, "INSERT INTO writers SELECT @page,@writer,@device,0,x'',0,@at WHERE EXISTS(SELECT 1 FROM pages WHERE page=@page AND owner=@owner) AND "+may(guest),
+			sql.Named("page", p.ID), sql.Named("writer", writer), sql.Named("device", device), sql.Named("at", int64(at)), sql.Named("owner", p.owner), sql.Named("guest", guest))
 		return one(result, err, ErrDenied)
 	})
 }
@@ -492,6 +505,10 @@ func (s *Store) Delete(ctx context.Context, pages ...string) error {
 	for _, page := range pages {
 		for _, table := range tables {
 			all = append(all, removal{"DELETE FROM " + table + " WHERE page=?", page})
+		}
+		if s.guests.Load() { // the member stays until Remote revoked them
+			all = append(all, removal{"DELETE FROM guest_devices WHERE member IN (SELECT member FROM guests WHERE page=?)", page},
+				removal{"UPDATE guests SET live=NULL,removed=coalesce(removed,CAST(unixepoch('subsec')*1000 AS INTEGER)),name=NULL WHERE page=?", page})
 		}
 	}
 	return s.remove(ctx, all)

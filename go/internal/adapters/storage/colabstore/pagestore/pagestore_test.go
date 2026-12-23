@@ -560,14 +560,14 @@ func TestAFormerOwnerAndARemovedDeviceCannotSave(t *testing.T) {
 	step := func(p *Page, number uint64) error {
 		return s.Save(ctx, p, []*Step{{Change: Change{Revision: p.Revision + 1, At: now}, Writer: "tab", From: Writer{Device: "laptop", Number: number, Hash: []byte{1}}, Parts: map[string][]byte{"block-0": block("Two")}}})
 	}
-	if err := s.Know(ctx, p, "tab", "laptop", now); !errors.Is(err, ErrDenied) {
+	if err := s.Know(ctx, p, "tab", "laptop", "", now); !errors.Is(err, ErrDenied) {
 		t.Fatal("a device that was never let in", err)
 	}
 	must(t, s.Admit(ctx, p, "laptop", true))
-	if err := s.Know(ctx, former, "tab", "laptop", now); !errors.Is(err, ErrDenied) {
+	if err := s.Know(ctx, former, "tab", "laptop", "", now); !errors.Is(err, ErrDenied) {
 		t.Fatal("a former owner notes a writer", err)
 	}
-	must(t, s.Know(ctx, p, "tab", "laptop", now))
+	must(t, s.Know(ctx, p, "tab", "laptop", "", now))
 	must(t, step(p, 1))
 	if err := step(former, 2); !errors.Is(err, ErrNotOwner) {
 		t.Fatal("a former owner saved", err)

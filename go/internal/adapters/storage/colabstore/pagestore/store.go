@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
 	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
@@ -53,6 +54,8 @@ type Store struct {
 	file  KeyFile
 	keys  *keys
 	saves Together[save]
+	// guests says that the store has the tables of guests.go.
+	guests atomic.Bool
 }
 
 // Open opens the space's page store, or makes it with a new key. While there
@@ -95,7 +98,7 @@ func Open(ctx context.Context, root, space string, file KeyFile) (_ *Store, err 
 		return nil, err
 	}
 	if err = s.migrate(ctx); err == nil {
-		err = s.unlock(ctx)
+		err = errors.Join(s.unlock(ctx), s.findGuests(ctx))
 	}
 	if err != nil {
 		return nil, errors.Join(err, s.db.Close())
