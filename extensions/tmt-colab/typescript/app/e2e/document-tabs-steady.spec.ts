@@ -97,9 +97,11 @@ const shown = async (page: Page, n: number) => {
   await expect(body.getByText(`Body of ${TITLES[n]}`).first()).toBeVisible();
 };
 const tab = (page: Page, n: number) => page.locator(`[data-document-tab="${id(n)}"]`);
-/** What was drawn since the last call. */
-const frames = (page: Page) =>
-  page.evaluate(() => (window as unknown as Recording).tabFrames.splice(0));
+/** What was drawn since the last call, up to a frame after it: a busy machine draws few. */
+const frames = async (page: Page) => {
+  await page.waitForFunction(() => (window as unknown as Recording).tabFrames.length > 2);
+  return page.evaluate(() => (window as unknown as Recording).tabFrames.splice(0));
+};
 
 const moved = (from?: [number, number], to?: [number, number]) =>
   !!from && !!to && (Math.abs(from[0] - to[0]) > 0.5 || Math.abs(from[1] - to[1]) > 0.5);
