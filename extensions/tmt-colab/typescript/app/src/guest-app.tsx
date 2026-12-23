@@ -22,6 +22,7 @@ import { LiveStructuredPage } from './structured-page-live.js';
 import { anchorQuote, isChatThread, threadNumbers, type ThreadView } from './thread-records.js';
 import type { PageBinding } from './transport.js';
 import { useMedia } from './use-media.js';
+import { readerDesignSystem } from './design-system.js';
 import { useMockupMount } from './use-page-renderer.js';
 import './panel-layout.css';
 import './guest-app.css';
@@ -77,7 +78,7 @@ function Page() {
     base: () => location.href,
     inset: () => bar.current?.getBoundingClientRect().bottom ?? 0,
   });
-  const mountMockup = useMockupMount(undefined, links.request, session.images);
+  const mountMockup = useMockupMount(readerDesignSystem, links.request, session.images);
   const numbers = useMemo(
     () => threadNumbers(page.threads.filter((thread) => !isChatThread(thread))),
     [page.threads],

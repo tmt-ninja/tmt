@@ -12,8 +12,8 @@ declare global {
   }
 }
 const at = (n: number) => `40000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-const [INTRO, TODO, HTML, CARD, VIEW, BUNDLE, LINK, QUESTION, LAST, ANSWERED] = [
-  2, 3, 4, 5, 7, 8, 9, 10, 12, 13,
+const [INTRO, TODO, HTML, CARD, VIEW, BUNDLE, LINK, QUESTION, LAST, ANSWERED, OWN] = [
+  2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 14,
 ].map(at) as [string, ...string[]];
 const LOOKS = [1440, 390].flatMap((width) =>
   (['light', 'dark'] as const).map((theme) => ({ width, theme })),
@@ -170,6 +170,16 @@ test.describe('guest page', () => {
     expect(asked).toEqual([]);
   });
 
+  test('a block with HTML in the space’s own design says that the design is not shared', async ({
+    page,
+  }) => {
+    await guest(page, 'others');
+    await block(page, OWN).scrollIntoViewIfNeeded();
+    await expect(block(page, OWN).frameLocator('iframe').getByRole('alert')).toHaveText(
+      'This page uses a design system that is not included in the share.',
+    );
+  });
+
   test('a question and a work item only move, and no new question is offered', async ({ page }) => {
     await guest(page, 'others');
     for (const id of [QUESTION, BUNDLE]) {
@@ -266,7 +276,9 @@ for (const look of LOOKS) {
     await reviewScreenshot(page, `share-remove-${name}.png`);
 
     await guest(page, 'comments&html', look);
-    await expect(block(page, HTML).frameLocator('iframe').getByText('Sketch')).toBeVisible();
+    const html = block(page, HTML).frameLocator('iframe');
+    await expect(html.getByText('Sketch')).toBeVisible();
+    await expect(html.getByRole('alert')).toHaveCount(0);
     expect(await fits(page)).toBe(true);
     await reviewScreenshot(page, `guest-page-${name}.png`);
     await page.getByRole('button', { name: 'Comments (1)' }).click();

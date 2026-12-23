@@ -29,6 +29,7 @@ export const BLOCKS = {
   link: id(9),
   question: id(10),
   answered: id(13),
+  ownDesign: id(14),
   image: id(11),
   last: id(12),
 };
@@ -67,6 +68,7 @@ const others = (): Record<string, BlockEntry> => ({
     kind: 'single',
     choices: ['Yes', 'No'],
   }),
+  [BLOCKS.ownDesign]: entry('mockup', undefined, { system: 'acme', markup: '<p>Own</p>' }),
   [BLOCKS.answered]: entry('question', 'Who writes the notes?', {
     kind: 'single',
     choices: ['Alex', 'Sam'],
