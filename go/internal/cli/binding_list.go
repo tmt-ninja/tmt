@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -783,6 +784,28 @@ func (mode listMode) listedBinding(tx ports.StoreTx, prior, current bindingEntry
 	return row, nil
 }
 
+// keepSavedNames writes into the saved workspace whom a lost binding connects to
+// an unnamed saved pane, before the listing detaches that binding. It answers the
+// sockets where that failed: nothing is detached there in this round.
+func (b bindingCLI) keepSavedNames(ctx context.Context, entries []bindingEntry, observations map[core.ServerEvidence]core.EndpointProbe) map[string]bool {
+	unkept := make(map[string]bool)
+	seen := make(map[string]bool)
+	for _, entry := range entries {
+		binding := entry.binding
+		if binding == nil || binding.Server.Host != "tmux" || seen[binding.Server.Socket] {
+			continue
+		}
+		if state, _ := core.EvaluateBinding(*entry.identity, binding, observations[binding.Server]); state != core.BindingEndpointLost {
+			continue
+		}
+		seen[binding.Server.Socket] = true
+		if workspace.KeepRecordedNames(ctx, b.root, binding.Server.Socket) != nil {
+			unkept[binding.Server.Socket] = true
+		}
+	}
+	return unkept
+}
+
 func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.MeetingRoom, entries []bindingEntry, mode listMode) ([]bindingPresence, error) {
 	withSupport := mode != listTargetOnly
 	var observations map[core.ServerEvidence]core.EndpointProbe
@@ -847,6 +870,10 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		return nil, err
 	}
 
+	unkept := make(map[string]bool)
+	if mode != listBoardSnapshot {
+		unkept = b.keepSavedNames(ctx, entries, observations)
+	}
 	prepare := b.store.Read
 	if mode != listBoardSnapshot && len(observations) != 0 {
 		prepare = b.store.Write
@@ -884,7 +911,11 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 					return err
 				}
 			}
-			row, err := mode.listedBinding(tx, prior, entry, probe, now)
+			entryMode := mode
+			if prior.binding != nil && unkept[prior.binding.Server.Socket] {
+				entryMode = listBoardSnapshot // The same answer, but the record stays.
+			}
+			row, err := entryMode.listedBinding(tx, prior, entry, probe, now)
 			if err != nil {
 				return err
 			}

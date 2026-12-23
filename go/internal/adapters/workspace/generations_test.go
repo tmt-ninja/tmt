@@ -3,6 +3,7 @@ package workspace
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -168,5 +169,36 @@ func TestGenerationsClockRollbackKeepsFiveRecentGenerationsAndTheProtectedBaseli
 	}
 	if got := generationIDs(history.Entries[len(history.Entries)-recentGenerations:]); !reflect.DeepEqual(got, want) {
 		t.Fatalf("recent = %v, want %v", got, want)
+	}
+}
+
+// The generation with the names takes the place and the protection of the one it
+// completes, so a restore opens it, a later small save stays the latest, and the
+// older generation is still there.
+func TestCatalogueFollowKeepsTheChoiceAndTheOlderGeneration(t *testing.T) {
+	generation := func(id string, agents uint16, shrink bool) Generation {
+		return Generation{ID: id, Panes: 9, Agents: agents, Shrink: shrink}
+	}
+	named := generation("named", 9, false)
+	for _, row := range []struct {
+		name      string
+		entries   []Generation
+		protected string
+		want      []string
+	}{
+		{"the latest", []Generation{generation("first", 4, false), generation("old", 6, false)}, "old", []string{"first", "old", "named"}},
+		{"an earlier one", []Generation{generation("old", 6, false), generation("small", 1, true)}, "old", []string{"old", "named", "small"}},
+	} {
+		catalogue := Catalogue{Entries: row.entries, Protected: &row.protected}
+		if !catalogue.follow("old", named) || catalogue.follow("old", named) || catalogue.follow("absent", generation("other", 1, false)) {
+			t.Fatalf("%s: a generation is written once, behind the one it completes", row.name)
+		}
+		var ids []string
+		for _, entry := range catalogue.Entries {
+			ids = append(ids, entry.ID)
+		}
+		if preferred, _ := catalogue.Preferred(); !slices.Equal(ids, row.want) || *catalogue.Protected != "named" || preferred.ID != "named" {
+			t.Errorf("%s: entries %q, protected %s, preferred %s", row.name, ids, *catalogue.Protected, preferred.ID)
+		}
 	}
 }
