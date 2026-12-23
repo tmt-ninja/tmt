@@ -151,11 +151,28 @@ func deviceChain(ctx context.Context, tx *sql.Tx, id string) (*colabmodel.Certif
 }
 
 func (s *Store) LocalWriter(ctx context.Context, key *Keyring) (string, [32]byte, error) {
+	return s.derivedWriter(ctx, key, "")
+}
+
+// GuestWriter is the device that the hub signs a member's comments with. It
+// never speaks for the owner: see PageSnapshot.OwnerDevice.
+func (s *Store) GuestWriter(ctx context.Context, key *Keyring, member string) (string, [32]byte, error) {
+	if !colabmodel.ValidGeneratedID(member) {
+		return "", [32]byte{}, ErrInvalid
+	}
+	return s.derivedWriter(ctx, key, member)
+}
+
+func (s *Store) derivedWriter(ctx context.Context, key *Keyring, guest string) (string, [32]byte, error) {
 	var zero [32]byte
 	if key.closed {
 		return "", zero, ErrDenied
 	}
-	id, seed, enc, err := colabmodel.LocalWriter(key.seed, key.space)
+	derive := func() (string, [32]byte, [32]byte, error) { return colabmodel.LocalWriter(key.seed, key.space) }
+	if guest != "" {
+		derive = func() (string, [32]byte, [32]byte, error) { return colabmodel.GuestWriter(key.seed, key.space, guest) }
+	}
+	id, seed, enc, err := derive()
 	if err != nil {
 		return "", zero, err
 	}
@@ -168,7 +185,7 @@ func (s *Store) LocalWriter(ctx context.Context, key *Keyring) (string, [32]byte
 	defer tx.Rollback()
 	chain, err := deviceChain(ctx, tx, id)
 	if errors.Is(err, sql.ErrNoRows) {
-		if err = s.issueDevice(ctx, tx, key, id, sign, enc, colabmodel.MaxTimestamp); err != nil {
+		if err = s.issueDevice(ctx, tx, key, id, sign, enc, colabmodel.MaxTimestamp, guest); err != nil {
 			return "", zero, err
 		}
 	} else if err != nil {
@@ -304,7 +321,7 @@ func (s *Store) Register(ctx context.Context, key *Keyring, c DeviceContext, r R
 		return nil, ErrConflict
 	}
 	if renew {
-		if err = s.issueDevice(ctx, tx, key, c.ID, sign, enc, now+365*day); err != nil {
+		if err = s.issueDevice(ctx, tx, key, c.ID, sign, enc, now+365*day, ""); err != nil {
 			return nil, err
 		}
 	}

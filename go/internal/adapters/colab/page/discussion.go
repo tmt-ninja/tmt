@@ -37,6 +37,7 @@ type Comment struct {
 	Deleted     bool                `json:"deleted"`
 	Body        string              `json:"body"`
 	DeviceName  string              `json:"deviceName"`
+	Guest       bool                `json:"guest,omitzero"` // not the owner's words
 	At          string              `json:"at"`
 	Attachments []CommentAttachment `json:"attachments,omitempty"`
 }
@@ -54,6 +55,7 @@ type Thread struct {
 	Resolved      bool      `json:"resolved"`
 	Deleted       bool      `json:"deleted"`
 	DeviceName    string    `json:"deviceName"`
+	Guest         bool      `json:"guest,omitzero"`
 	At            string    `json:"at"`
 	Comments      []Comment `json:"comments"`
 	Status        Object    `json:"status,omitempty"`
@@ -250,6 +252,18 @@ func (c *Conversations) project(own map[string]Object, keys map[string][32]byte,
 		t.resolve(actions, notifications)
 	}
 }
+func (c *Conversations) markGuests(guests map[string]bool) {
+	for i := range c.Threads {
+		t := &c.Threads[i]
+		t.Guest = guests[t.Writer]
+		for j := range t.Comments {
+			t.Comments[j].Guest = guests[t.Comments[j].Writer]
+		}
+	}
+	// A guest asks no agent, whatever their stream holds.
+	c.Asks = slices.DeleteFunc(c.Asks, func(a Ask) bool { return guests[a.Writer] })
+}
+
 func (c *Conversations) ask(writer, op string, key [32]byte, roots Object) *Ask {
 	value := object(object(roots["intents"])[op])
 	if value["kind"] != "ask" || colabschema.ValidateOwnRecord("intents", op, value) != nil {

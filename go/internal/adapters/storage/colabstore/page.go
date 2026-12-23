@@ -20,6 +20,7 @@ type PageSnapshot struct {
 	Descriptor, Baseline []byte
 	Revoked              map[string]bool
 	Devices              map[string]*colabmodel.CertificateChain
+	Guests               map[string]bool // the hub's writers for guests
 	Cuts                 []colabmodel.StreamCut
 	Streams              map[string]*PageStream
 	Frozen               bool
@@ -32,11 +33,12 @@ type PageStream struct {
 	Anchors     map[uint64]Envelope
 }
 
-// OwnerDevice reports whether the writer certificate belongs to the owner.
+// OwnerDevice reports whether the writer certificate belongs to the owner. The
+// hub certifies a guest's writer as well, but what it signs is not the owner's.
 // Callers check revocation separately when admitting new writes.
 func (p *PageSnapshot) OwnerDevice(id string) bool {
 	chain := p.Devices[id]
-	if chain == nil {
+	if chain == nil || p.Guests[id] {
 		return false
 	}
 	cert, err := chain.Certificate()
@@ -210,7 +212,7 @@ func (s *Store) OwnerHistory(ctx context.Context, key *Keyring, device DeviceCon
 func loadSnapshot(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (*PageSnapshot, error) {
 	page := a.Page
 	var err error
-	p := &PageSnapshot{Authority: a, Revoked: map[string]bool{}, Devices: map[string]*colabmodel.CertificateChain{}, Streams: map[string]*PageStream{}}
+	p := &PageSnapshot{Authority: a, Revoked: map[string]bool{}, Devices: map[string]*colabmodel.CertificateChain{}, Guests: map[string]bool{}, Streams: map[string]*PageStream{}}
 	epoch := a.Policy.Epoch
 	scope := Stream{Page: page, Epoch: epoch}
 	var secret []byte
@@ -240,6 +242,7 @@ func loadSnapshot(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (*Pa
 		var device struct {
 			Chain   []byte
 			Revoked bool
+			Guest   string
 		}
 		if json.Unmarshal(raw, &device) != nil {
 			return nil, ErrInvalid
@@ -253,6 +256,9 @@ func loadSnapshot(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (*Pa
 			return nil, ErrInvalid
 		}
 		p.Devices[id] = chain
+		if device.Guest != "" {
+			p.Guests[id] = true
+		}
 		if revoked || device.Revoked {
 			p.Revoked[id] = true
 		}

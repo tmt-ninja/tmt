@@ -79,13 +79,15 @@ func (s *Store) RegisterOwnerDevice(ctx context.Context, key *Keyring, id string
 		return err
 	}
 	defer tx.Rollback()
-	if err = s.issueDevice(ctx, tx, key, id, sign, enc, expires); err != nil {
+	if err = s.issueDevice(ctx, tx, key, id, sign, enc, expires, ""); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func (s *Store) issueDevice(ctx context.Context, tx *sql.Tx, key *Keyring, id string, sign, enc [32]byte, expires uint64) error {
+// issueDevice certifies a device of the owner, or the hub's own writer for guest,
+// a member. The record says so: the certificate alone reads as the owner's.
+func (s *Store) issueDevice(ctx context.Context, tx *sql.Tx, key *Keyring, id string, sign, enc [32]byte, expires uint64, guest string) error {
 	a, err := bootstrap(ctx, tx, key, colabmodel.SpaceScopePage)
 	if err != nil {
 		return err
@@ -113,7 +115,11 @@ func (s *Store) issueDevice(ctx context.Context, tx *sql.Tx, key *Keyring, id st
 	for i, b := range raw {
 		list[i] = int(b)
 	}
-	record, err := json.Marshal(map[string]any{"chain": list, "revoked": false})
+	fields := map[string]any{"chain": list, "revoked": false}
+	if guest != "" {
+		fields["guest"] = guest
+	}
+	record, err := json.Marshal(fields)
 	if err != nil {
 		return err
 	}

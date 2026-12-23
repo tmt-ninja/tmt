@@ -101,10 +101,11 @@ func (v *View) conversations() (Conversations, map[string]bool) {
 				continue
 			}
 			keys[id] = cert.SigningKey
-			owners[id] = cert.IssuerKind == "member" && cert.IssuerID == a.Head.OwnerMember.ID
+			owners[id] = v.ownerDevice(id)
 		}
 	}
 	c.project(v.Own, keys, owners)
+	c.markGuests(v.snapshot.Guests)
 	return c, owners
 }
 func (v *View) Export(at uint64, assets ExportAssets) (Bundle, error) {
