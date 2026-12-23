@@ -1697,7 +1697,7 @@ test('an answer the serve never took is not called answered, and a reload keeps 
     const created = createPage(
       world,
       'Reload answer',
-      `<tmt-question data-id="${question}" data-kind="single"><p data-question>Keep the heading?</p><span data-choice>Yes</span><span data-choice>No</span></tmt-question>`,
+      `<h1>Reload answer</h1><tmt-question data-id="${question}" data-kind="single"><p data-question>Keep the heading?</p><span data-choice>Yes</span><span data-choice>No</span></tmt-question>`,
       undefined,
       [{ id: question }],
     );
