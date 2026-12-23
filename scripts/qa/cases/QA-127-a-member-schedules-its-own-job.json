@@ -7,11 +7,12 @@
     7420
   ],
   "start": [
-    "A squad with a lead and two members."
+    "A squad with two members.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
   ],
   "steps": [
-    "A member adds, changes, pauses and removes a job for itself.",
-    "It tries the same for the other member."
+    "One member adds, changes, pauses, resumes and removes a job for itself.",
+    "It tries the same for the other member, and to give its own job to the other."
   ],
   "expect": [
     "Its own jobs work without the lead or the user.",
@@ -20,5 +21,40 @@
   "symptom": [
     "\"Only the recorded user or this squad's lead can change jobs\" for its own job."
   ],
-  "automated_by": "No script yet"
+  "control": "The other member can add its own job.",
+  "proof": {
+    "fails_on": [],
+    "passes_on": [
+      "80fcaf645c"
+    ],
+    "by": "qa-claude; no build is known to fail here"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "own_jobs.py",
+  "variants": [
+    {
+      "name": "by-name",
+      "runs": 3,
+      "what": "the command names the member"
+    },
+    {
+      "name": "by-the-agent",
+      "runs": 3,
+      "what": "the agent runs the command, and TMT finds out who it is"
+    }
+  ],
+  "automated_by": "Go tests of #7420 cover the rule"
 }
