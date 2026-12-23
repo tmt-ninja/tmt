@@ -110,6 +110,7 @@ Our player, `site/src/blog/motion/tmt-animate.js`, plays outline shapes that cha
   control. The still drawing must equal the film's first frame, or the picture jumps on load.
   Several films in one story: name each drawing with a class `part-<name>` and store `{ "<name>": film }`.
   A film whose action changes the scene for good has a third clip, `after`, that loops from its last frame.
+  A page also shows what lies outside a drawing's viewBox. Clip a film whose parts leave the picture.
 - Write one sentence per film that says what the cat does and why. If a stranger cannot tell it from
   the pictures, change the action. Nothing undoes itself: printed paper does not go back into the machine.
 - Count the limbs in every picture: a sitting cat with one paw up shows at most three more. Look at
