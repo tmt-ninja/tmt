@@ -104,6 +104,9 @@ func captureTmuxEvent(ctx context.Context, root home.Root, socket string, comman
 				return false, nil
 			}
 		}
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		// The lock, the previous document and the due decision come first: the
 		// budget bounds only the observation, so a slow disk never spends it.
 		ctx, cancel := context.WithTimeout(ctx, CaptureBudget)

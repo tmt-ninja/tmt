@@ -2,10 +2,8 @@ package workspace
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 
@@ -102,34 +100,30 @@ func TestWorkspaceEventContenderSkipsWithoutObservingAndTheWriterCapturesForIt(t
 
 // #8755: reading the settings, the lock and the previous snapshot from a slow
 // disk used the observation's 200 ms, so an event returned without observing
-// although no other capture was in flight.
-func TestWorkspaceEventObservesAfterASlowDiskReadLongerThanItsBudget(t *testing.T) {
+// although no other capture was in flight. Only the observation has a budget.
+func TestWorkspaceEventBudgetBoundsOnlyTheObservation(t *testing.T) {
 	dir := t.TempDir()
 	root := home.Root{Dir: dir, Config: filepath.Join(dir, "config.json")}
-	if err := syscall.Mkfifo(root.Config, 0600); err != nil {
+	const socket = "/tmp/example/socket"
+	key := digestHex([]byte(socket))
+	if err := ensureWorkspaceStore(root, key); err != nil {
 		t.Fatal(err)
 	}
-	fed := make(chan error, 1)
-	go func() {
-		config, err := os.OpenFile(root.Config, os.O_WRONLY, 0)
-		if err == nil {
-			time.Sleep(CaptureBudget + CaptureBudget/4)
-			_, err = config.WriteString("{}")
-			err = errors.Join(err, config.Close())
+	if _, err := captureRounds(t.Context(), root, key, true, func(ctx context.Context, _ *publicationStore, _ bool) (bool, error) {
+		if deadline, bounded := ctx.Deadline(); bounded {
+			t.Errorf("reading the store must end within %s", time.Until(deadline))
 		}
-		fed <- err
-	}()
-	const socket = "/tmp/example/socket"
+		return false, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	published, err := captureTmuxEvent(t.Context(), root, socket, nil, func(ctx context.Context) (Snapshot, error) {
-		if ctx.Err() != nil {
-			return Snapshot{}, ctx.Err()
+		if _, bounded := ctx.Deadline(); !bounded {
+			t.Error("the observation has no budget")
 		}
 		return DecodeSnapshot(snapshotFixture(t, socket, 1, 1))
 	})
-	if feedErr := <-fed; feedErr != nil {
-		t.Fatal(feedErr)
-	}
 	if err != nil || !published {
-		t.Fatalf("capture after a slow read = %v, %v", published, err)
+		t.Fatalf("capture = %v, %v", published, err)
 	}
 }

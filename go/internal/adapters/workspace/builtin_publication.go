@@ -45,6 +45,9 @@ func publishBuiltinGated(ctx context.Context, root home.Root, admit func(store *
 		if err != nil {
 			return false, err
 		}
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		ctx, cancel := context.WithTimeout(ctx, CaptureBudget)
 		defer cancel()
 		snapshot, err := capture(ctx)

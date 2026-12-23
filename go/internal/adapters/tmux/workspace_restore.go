@@ -566,7 +566,15 @@ func (h *WorkspaceRestoreHost) StartEnded(started RestoredTarget) bool {
 		return true
 	}
 	argv, status := sys.ProcessArgv(started.process.PID)
-	return status == sys.ArgsGone || status == sys.ArgsRead && !slices.Contains(argv, started.command)
+	if status == sys.ArgsGone {
+		return true
+	}
+	if status != sys.ArgsRead || slices.Contains(argv, started.command) {
+		return false
+	}
+	// Between tmux's fork and the shell's exec the process still is tmux.
+	server, status := sys.ProcessArgv(h.server.PID)
+	return status == sys.ArgsRead && !slices.Equal(argv, server)
 }
 
 // IdlePane finds the pane an earlier restore started for the same saved pane

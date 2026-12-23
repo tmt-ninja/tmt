@@ -204,6 +204,7 @@ func TestWorkspaceRestoreLayoutOnlyUsesPrivateSocketAndReportsRepeat(t *testing.
 	original := strings.TrimSpace(server.Run("display-message", "-p", "-t", "=t:", "#{window_id}:#{pane_id}"))
 	snapshot.Server.Socket = server.Socket
 	snapshot.CapturedAtMs++
+	snapshot.Server.Process.PID++
 	snapshot.Sessions[0].Name = "t"
 	snapshot.Sessions = append(snapshot.Sessions, workspace.SnapshotSession{
 		ID: "$2", Name: "linked-fixture", Windows: []workspace.SnapshotLink{{Window: "@7", Active: true}},

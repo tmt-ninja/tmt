@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -13,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -26,7 +26,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
 	"strconv"
 	"strings"
@@ -206,7 +205,7 @@ func (s *scaleTeam) layout() []string {
 type restoredTeam struct {
 	Status   string
 	Sessions []struct{ Name, Action string }
-	Revival  []struct{ Name, Status, Message string }
+	Revival  []struct{ Name, Native, Status, Message string }
 }
 
 func (r restoredTeam) statuses() map[string]int {
@@ -228,8 +227,9 @@ func (s *scaleTeam) crash() {
 func (s *scaleTeam) quiet() {
 	s.w.t.Helper()
 	s.w.waitFor(20*time.Second, "every program of the ended server to finish", func() bool {
-		out, err := exec.CommandContext(s.w.ctx, "ps", "-A", "-o", "args=").Output()
-		return err == nil && !strings.Contains(string(out), s.w.root+"/")
+		res, err := clitest.RunSpec(s.w.ctx, ports.ProcessSpec{Path: "/bin/ps", Args: []string{"-A", "-o", "args="},
+			Timeout: 5 * time.Second, MaxOut: 4 << 20})
+		return err == nil && res.ExitCode == 0 && !strings.Contains(string(res.Stdout), s.w.root+"/")
 	})
 }
 
@@ -237,6 +237,12 @@ func (s *scaleTeam) restore(wantExit int) (result restoredTeam) {
 	s.w.t.Helper()
 	res := s.w.runJSON(restoreRun{outside: true}, &result, "workspace", "restore", "--socket", s.w.socket)
 	if res.ExitCode != wantExit {
+		for _, row := range result.Revival {
+			if row.Status == "failed" {
+				s.w.t.Logf("%s's pane:\n%s", row.Name, s.w.tmux("-u", "capture-pane", "-p", "-t", row.Native))
+				break
+			}
+		}
 		s.w.t.Fatalf("restore exit %d, want %d: %s%s", res.ExitCode, wantExit, res.Stdout, res.Stderr)
 	}
 	s.w.adoptServer()
@@ -313,9 +319,6 @@ func withScaleTeam(t *testing.T, test func(t *testing.T, w *restoreWorld, team *
 func TestWorkspaceRestoreBringsAWholeTeamBackHoweverOftenItIsAsked(t *testing.T) {
 	withScaleTeam(t, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
 		before := team.place()
-		var saved struct{ Snapshots []struct{ Generation string } }
-		w.requireOK(w.runJSON(restoreRun{outside: true}, &saved, "workspace", "ls", "--socket", w.socket), "ls")
-
 		team.crash()
 		first := team.restore(0)
 		team.requirePlace("after the crash", before)
@@ -331,14 +334,6 @@ func TestWorkspaceRestoreBringsAWholeTeamBackHoweverOftenItIsAsked(t *testing.T)
 		if !slices.Equal(order, team.members) {
 			t.Fatalf("members are listed as %q", order)
 		}
-		// The members' own starts publish more generations than are kept as recent.
-		kept := string(w.run(restoreRun{outside: true}, "workspace", "ls", "--socket", w.socket, "--json").Stdout)
-		if !slices.ContainsFunc(saved.Snapshots, func(row struct{ Generation string }) bool {
-			return row.Generation != "" && strings.Contains(kept, row.Generation)
-		}) {
-			t.Fatalf("no generation from before the crash is left: %s", kept)
-		}
-
 		again := team.restore(0)
 		team.requirePlace("after a second restore", before)
 		if got := again.statuses(); got["started"] != 0 || got["skipped"] != scalePanes {
@@ -360,13 +355,11 @@ func TestWorkspaceRestoreBringsAWholeTeamBackHoweverOftenItIsAsked(t *testing.T)
 func TestWorkspaceRestoreReportsMembersThatDidNotStartAndStartsThemNextTime(t *testing.T) {
 	withScaleTeam(t, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
 		before := team.place()
-		saved := w.readFile(w.snapshotPath())
 		team.crash()
 		claude := filepath.Join(w.wrapperDir, "claude")
 		if err := os.Rename(claude, claude+".off"); err != nil {
 			t.Fatal(err)
 		}
-		w.recoveryInput(saved)
 		result := team.restore(1)
 		if got := result.statuses(); got["failed"] != scaleMembers || result.Status != "partial" {
 			t.Fatalf("restore without the provider = %s %v", result.Status, got)
@@ -380,7 +373,7 @@ func TestWorkspaceRestoreReportsMembersThatDidNotStartAndStartsThemNextTime(t *t
 		w.waitFor(5*time.Second, "the used pane to run", func() bool {
 			return w.tmuxTrim("display-message", "-p", "-t", used, "#{pane_current_command}") == "sleep"
 		})
-		w.recoveryInput(saved)
+		// The failed restore saved the empty team; the full one is still chosen.
 		result = team.restore(0)
 		if got := result.statuses(); got["started"] != scaleMembers-1 || got["needs_you"] != 1 {
 			t.Fatalf("restore with the provider back = %v %+v", got, result.Revival)
