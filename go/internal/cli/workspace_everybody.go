@@ -262,17 +262,12 @@ func (e everybody) missingMembers(rows []bindingPresence, outcomes map[string]me
 		switch binding := row.binding; {
 		case row.conflict != nil:
 		case binding == nil:
-			if row.identity.Lifetime != core.LifetimeSaved {
-				continue // A temporary name ends with its pane.
+			if row.identity.Lifetime != core.LifetimeSaved || row.resume == nil && row.driverSupport == "" {
+				continue // No agent of this identity ever ran.
 			}
 			// A pane that is gone is not listed, so the text claims no more than that.
 			missing.Reason, missing.Message = "no_pane", "it is in no pane now, and the saved workspace does not name it"
-			switch {
-			case row.resume == nil && row.driverSupport == "":
-				missing.Reason, missing.Message = "no_agent", "it is in no pane now, and no conversation or agent is recorded for it"
-				next := flavor.Binary + " run " + core.CommandWord(missing.Name) + " <agent>"
-				missing.NextStep = &next
-			case row.resume == nil:
+			if row.resume == nil {
 				missing.Reason, missing.Message = "no_session", "it is in no pane now, and no conversation is recorded for it"
 			}
 		case binding.Session.RuntimeState == "ended" && row.presence == "active":
@@ -358,7 +353,6 @@ func othersText(others []missingMember) string {
 	for _, kind := range []struct{ reason, text, next string }{
 		{"no_pane", "In no pane now, and not named in the saved workspace", "To bring one back, run " + flavor.Binary + " resume <name>"},
 		{"no_session", "In no pane now, and without a recorded conversation", "To start one anew, run " + flavor.Binary + " resume --new <name>"},
-		{"no_agent", "In no pane now, and without a recorded conversation or agent", "To start an agent under a name, run " + flavor.Binary + " run <name> <agent>"},
 	} {
 		names, more := idle[kind.reason], ""
 		if len(names) == 0 {

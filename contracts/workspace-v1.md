@@ -278,7 +278,7 @@ a snapshot of it is refused with the command that starts its members.
   for its host alone. With a selector the snapshot opens on the host that saved it.
 - **At the end** the members are observed as `tmt ls` does. Each member of an opened snapshot that does not run is named with the
   reason and the command that brings it back, then each other known member that runs nowhere: those recorded in a pane, and
-  those that are in no pane, also when no agent or conversation is recorded. Those in no pane are named and not started,
+  those that are in no pane. Those in no pane are named and not started,
   because a person may have taken them out of it.
 
 The JSON document is that of the caller's tmux server, else of the built-in host, else of the newest snapshot, unchanged, with
@@ -286,7 +286,7 @@ two more fields. `others` holds the document of each other host, or `{host, sock
 `failed` and `error`, or `not_opened` and `nextStep`. `missing` holds `{identityId, name, host, reason, message, nextStep}`
 for each member that does not run; `host` is null for a member in no pane, and `nextStep` is null only when nothing can bring the
 member back. `reason` is the status of its restore row, `not_running`, `not_opened`, `unconfirmed`, `conflict`,
-`identity_missing`, `not_in_snapshot`, `server_not_opened`, `host_not_saved`, `no_pane`, `no_session` or `no_agent`. `missingUnknown` says why nobody could be
+`identity_missing`, `not_in_snapshot`, `server_not_opened`, `host_not_saved`, `no_pane` or `no_session`. `missingUnknown` says why nobody could be
 observed. The exit status is 1 when any host was refused or restored in part.
 
 ## Opening a snapshot in another host
