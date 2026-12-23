@@ -1,5 +1,5 @@
 """QA-109: a scheduled job goes on after the board closes, the computer restarts and an upgrade."""
-import json, os, sys, time
+import json, os, signal, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import Failed, NotTested, Terminal, main, until
 
@@ -103,5 +103,26 @@ def over_an_upgrade(w, settled):
     steady(w)
 
 
+def clock_crashed(w):
+    """The clock that the board started dies while the board stays open. The steps are qa-claude-2's."""
+    w.member('worker')
+    w.squad('qa', 'worker')
+    w.must('ops', 'squad', 'cron', 'add', 'qa', 'worker', '--every', '1m', TEXT, '--identity', 'worker')
+    if w.tmt('service', 'status')[0] == 0:
+        w.must('config', 'set', 'service.mode', 'manual', '--global')  # The board starts the clock, as in a build without an installation.
+    clocks = lambda: [pid for pid, line in w.programs().items() if ' tick run' in line]
+    board = Terminal(w, 'tmt', 'ops', 'ui')
+    board.wait('Actions')
+    old = until('the clock of the board', clocks, 60)
+    if not more(w, 1, 130):
+        raise NotTested('control: the job does not run while the board is open:\n' + w.tmt('tick', 'status')[1])
+    time.sleep(5)
+    before = len(ran(w))
+    for pid in old:
+        os.kill(pid, signal.SIGKILL)
+    w.check(more(w, before + 1, 180), 'the job runs again within 3 minutes after the clock crashed',
+            f'clocks now: {clocks()}\n{w.tmt("tick", "status")[1]}\n{board.text()[:600]}')
+
+
 if __name__ == '__main__':
-    main({'board-closed': board_closed, 'restarted': restarted, 'upgraded': upgraded(True), 'upgraded-mid-turn': upgraded(False)}, __doc__)
+    main({'clock-crashed': clock_crashed, 'board-closed': board_closed, 'restarted': restarted, 'upgraded': upgraded(True), 'upgraded-mid-turn': upgraded(False)}, __doc__)

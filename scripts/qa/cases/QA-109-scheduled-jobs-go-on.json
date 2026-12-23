@@ -12,7 +12,7 @@
     "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
   ],
   "steps": [
-    "Close the board, or end everything for 100 s, or install a new version while the clock runs.",
+    "Close the board, or end everything for 100 s, or install a new version while the clock runs, or kill the clock while the board is open.",
     "Wait for two more runs."
   ],
   "expect": [
@@ -27,12 +27,13 @@
   "proof": {
     "fails_on": [
       "6b4e544c32 for board-closed",
-      "e9bee62eb6 for upgraded-mid-turn, in some runs only"
+      "e9bee62eb6 for upgraded-mid-turn, in some runs only",
+      "e1deabfb36 for clock-crashed"
     ],
     "passes_on": [
       "e9bee62eb6 (#8801) for board-closed and restarted, one run each, and upgraded"
     ],
-    "by": "qa-claude"
+    "by": "qa-claude; clock-crashed was found by qa-claude-2"
   },
   "needs": {
     "platform": [
@@ -48,7 +49,7 @@
     "provider": "fake",
     "old": "any older release"
   },
-  "limit_seconds": 420,
+  "limit_seconds": 480,
   "run": "jobs.py",
   "variants": [
     {
@@ -70,6 +71,11 @@
       "name": "upgraded-mid-turn",
       "runs": 6,
       "what": "the new version comes at the moment when the member ends a turn"
+    },
+    {
+      "name": "clock-crashed",
+      "runs": 3,
+      "what": "the clock of an open board dies; the job runs again within 3 minutes"
     }
   ],
   "automated_by": "Tests of #8801 cover the background clock"
