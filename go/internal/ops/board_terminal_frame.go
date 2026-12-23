@@ -387,6 +387,7 @@ func (a *boardApp) frameAct(hit frameHit) bool {
 	case hitDismiss:
 		a.terminal.dismiss()
 	case hitResume:
+		a.terminal.setNotice(identity, nil)
 		a.frameCall("Resuming…", "terminal.resume", Obj("identityId", identity), terminalActWithin)
 	case hitRelaunch:
 		a.relaunchFramed(hit.relaunch)
@@ -501,13 +502,15 @@ func (a *boardApp) renderMemberFrame(buffer *tui.Buffer) {
 		frameSay(buffer, screenArea, text, look)
 	}
 	over := view != nil && view.condition.ended()
-	if !a.noProgram() {
+	if !a.noProgram() && state.kind != framedPaused {
 		t.endShown, t.lifted = false, false
 	}
 	switch {
 	case a.noProgram():
 		a.paintEnded(buffer, screenArea, state, name)
 		over, hasNotice = false, false
+	case a.pausedDialog():
+		over, hasNotice = false, false // the dialog says it
 	case over && hasNotice:
 		notice += " " + streamOver(view.condition) + " ⏎ tries again."
 	case over:
@@ -803,6 +806,10 @@ func reasonRows(reason string, width, room int) []string {
 func (a *boardApp) paintPausedDialog(buffer *tui.Buffer, screen tui.Rect, name string) {
 	look := a.look
 	title, text := "Member paused", name+" got Ctrl-Z and is paused. Resume lets it run again."
+	if _, refused := a.terminal.inputNotice(*a.terminal.framed); refused {
+		text = cardGlyph{a.asciiGlyphs}.pick("◆", "*") + " Not sent: " + name + " is paused. Resume lets it run again."
+	}
+	a.terminal.showEnd()
 	choices := pausedChoices()
 	_, reason := a.frameRestarting(*a.terminal.framed)
 	if reason == "" && a.notice != nil {

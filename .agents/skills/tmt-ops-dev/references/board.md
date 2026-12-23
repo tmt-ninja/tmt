@@ -709,7 +709,8 @@ Every key, a paste and the wheel go to the program through `tmt-tui`'s encoders 
 Ctrl-C and board letters included), except the `member-back` action (default `ctrl-g` in every
 scope), which closes the frame and is never sent; `workspace_keys` warns when that key is bare.
 A paused member shows a dialog over the dimmed screen (Resume, back) that takes the keys until
-Esc closes it; the next typed key brings it back. While no program runs, two lines above the
+Esc closes it; the next typed key brings it back. Text typed there is answered `Not sent`, and `⏎`
+and Esc act only after the pause described below. While no program runs, two lines above the
 dimmed screen say that it ended and how, with the keys: `⏎` resumes the conversation, `n` starts
 a new one, `s` opens a shell and Esc returns to the board. Any other typing changes the line to
 `Not sent`. One of these keys acts only after 700 ms without a key, counted from when the end was

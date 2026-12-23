@@ -125,11 +125,24 @@ func (a *boardApp) noProgram() bool {
 	return a.isFramed() && (kind == framedEnded || kind == framedStarting)
 }
 
+// choosesNow: the key answers what the frame offers. It does not belong to
+// text that the end or the pause of the program interrupted.
+func (a *boardApp) choosesNow(key tui.KeyEvent) bool {
+	t := &a.terminal
+	return key.Modifiers == tui.KeyModNone && t.endShown && time.Since(t.typedAt) >= typingGap
+}
+
+// showEnd notes when the end or the pause of the program was first drawn.
+func (t *terminalTab) showEnd() {
+	if !t.endShown {
+		t.endShown, t.typedAt = true, time.Now()
+	}
+}
+
 // endedKey is a key while no program takes it: a choice, or typing that the
 // lines over the screen answer.
 func (a *boardApp) endedKey(key tui.KeyEvent) bool {
-	t := &a.terminal
-	if !a.noProgram() || key.Modifiers != tui.KeyModNone || !t.endShown || time.Since(t.typedAt) < typingGap {
+	if !a.noProgram() || !a.choosesNow(key) {
 		return false
 	}
 	for _, choice := range a.framedState().choices() {
@@ -235,9 +248,7 @@ func (a *boardApp) paintEnded(buffer *tui.Buffer, area tui.Rect, state framedSta
 		text, role = clistyle.MarkFailed.Symbol()+" Not started: "+state.failed, clistyle.RoleBlocked
 	}
 	band := look.role(clistyle.RoleTrack)
-	if t := &a.terminal; !t.endShown {
-		t.endShown, t.typedAt = true, time.Now()
-	}
+	a.terminal.showEnd()
 	lines := []string{fit(text, int(satSub16(area.Width, 1)))}
 	if role == clistyle.RoleBlocked {
 		lines = reasonRows(text, int(satSub16(area.Width, 2)), int(area.Height)-1)

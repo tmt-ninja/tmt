@@ -183,10 +183,12 @@ func TestAKeyBringsThePausedDialogBack(t *testing.T) {
 	h := newHostedTerminal(t, "old")
 	h.answered(located{kind: locatedStream, term: memberTerm{paused: true}})
 	h.shows("Member paused")
+	h.rested()
 	h.input("\x1b")
 	h.b.Input(tui.KeyInputEvent(tui.CharKey('x'), 0))
-	h.shows("Member paused")
+	h.shows("Member paused", "◆ Not sent: worker is paused.")
 	core, calls := coreCalls(t, "", "")
+	h.rested()
 	h.input("\r")
 	runJobs(t, h.b.app, core)
 	if got := calls(); !strings.Contains(got, `"operation":"terminal.resume"`) || h.sent() != "" {
@@ -226,6 +228,32 @@ func TestTextTypedAcrossTheEndActsOnNothing(t *testing.T) {
 	h.input("n")
 	if len(a.jobs) != 1 {
 		t.Fatal("a key after a pause does nothing")
+	}
+}
+
+// The same for Ctrl-Z: a line typed into the dialog is not lost without a
+// word, and its Enter does not continue the program.
+func TestTextTypedIntoThePausedDialogIsAnswered(t *testing.T) {
+	h := newHostedTerminal(t, "old")
+	a := h.b.app
+	h.answered(located{kind: locatedStream, term: memberTerm{paused: true}})
+	for _, key := range []string{"o", "n", "\r", "\x1b", "\x1b[200~more\x1b[201~"} {
+		a.terminal.typedAt = time.Now().Add(-typingGap / 2)
+		a.terminal.setNotice(sceneMember, nil)
+		h.input(key)
+		h.shows("Member paused", "◆ Not sent: worker is paused. Resume lets it run again.", "› Resume")
+	}
+	if len(a.jobs) != 0 || h.sent() != "" {
+		t.Fatalf("%d jobs", len(a.jobs))
+	}
+	h.rested()
+	h.input("\r")
+	if len(a.jobs) != 1 {
+		t.Fatal("Enter after a pause does not resume")
+	}
+	h.answered(located{kind: locatedStream})
+	if text := strings.Join(frameText(h.draw()), "\n"); strings.Contains(text, "ot sent") || strings.Contains(text, "Member paused") {
+		t.Fatalf("the answer stays:\n%s", text)
 	}
 }
 
