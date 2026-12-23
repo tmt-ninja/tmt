@@ -867,7 +867,10 @@ function isColabAppInput(path, map) {
 /** Empty/unknown diffs do not select advisory work; weekly/manual runs cover shared drift. */
 export function selectColabApp(paths, map = componentMap(), lockfileAffectsApp = () => true) {
   return (
-    paths.some((path) => !STANDALONE_TUI_DOCS.has(path) && isColabAppInput(path, map)) ||
+    paths.some(
+      (path) =>
+        path !== COLAB_APP_README && !STANDALONE_TUI_DOCS.has(path) && isColabAppInput(path, map)
+    ) ||
     (paths.includes(PNPM_LOCKFILE) &&
       (paths.some((path) => PNPM_RESOLUTION_INPUTS.has(path)) || lockfileAffectsApp()))
   );
@@ -933,7 +936,13 @@ const COLAB_ACCEPTANCE_EXCLUDES = ['extensions/tmt-remote/typescript/browser-add
 const COLAB_ACCEPTANCE_PROSE = [
   /^extensions\/tmt-(?:colab|digest|remote)\/contracts\/[^/]+\.md$/,
   /^design\/browser-ui\/(?:docs\/tui\/)?README\.md$/,
+  /^extensions\/tmt-colab\/typescript\/app\/README\.md$/,
 ];
+
+// Prose beside the app that no build, page or spec reads.
+const COLAB_APP_README = 'extensions/tmt-colab/typescript/app/README.md';
+// Every built page reads it, so it selects what an app source does and not the client harness.
+const COLAB_RUNTIME_PIN = 'extensions/tmt-colab/typescript/app/runtime-pin.json';
 
 // Shared CI and tooling trees (#8028). Here a path selects the whole suite only when a Colab job
 // reads it (colabSharedInputs); the rest of these trees is CI, release and native tooling that
@@ -1057,6 +1066,7 @@ function defaultColabSharedInputs() {
 export function selectsColabFull(path, map = componentMap(), inputs = defaultColabSharedInputs()) {
   if (COLAB_FULL_INPUTS.has(path) || [...(inputs ?? [])].some((input) => within(input, path)))
     return true;
+  if (path === COLAB_APP_README || path === COLAB_RUNTIME_PIN) return false;
   if (COLAB_DERIVED_ROOTS.some((root) => within(root, path))) return !inputs;
   // go/ has no component rule; its files are classified by the Go build closure below. The pnpm
   // lockfile and workspace keep their own closure comparison (selectColabApp).
@@ -1079,6 +1089,8 @@ const COLAB_SPEC_DIR = `${COLAB_APP_DIR}/e2e`;
 const COLAB_SPEC_TREES = [
   ...['e2e', 'test', 'acceptance', 'stress'].map((dir) => `${COLAB_APP_DIR}/${dir}`),
   'extensions/tmt-colab/skills',
+  // A vector the app imports is in the shared graph, so it still runs every spec.
+  'extensions/tmt-colab/contracts/vectors',
 ];
 // What the component preview build and its runner load for every spec.
 const COLAB_SPEC_SHARED_ENTRIES = [
@@ -1174,13 +1186,16 @@ export function colabSpecGraph(root = fileURLToPath(new URL('../../', import.met
       .map((name) => [name, reach([`${COLAB_SPEC_DIR}/${name}`])])
   );
   if (specs.size === 0) throw new Error('No Colab component specs found.');
+  // What the acceptance suite and its harness load. A test/ helper only they reach stays unexplained.
+  const acceptance = reach(filesUnder(`${COLAB_APP_DIR}/acceptance`));
   const sources = new Map();
   for (const [name, dirs] of COLAB_SOURCE_SCOPED_SPECS) {
     if (!specs.has(name)) throw new Error(`Source-scoped spec ${name} is missing.`);
     const built = dirs.flatMap((dir) => filesUnder(`${COLAB_APP_DIR}/${dir}`));
     sources.set(name, reach([...specs.get(name), ...built]));
   }
-  return { specs, sources, shared: reach(COLAB_SPEC_SHARED_ENTRIES), exists: kindOf };
+  const shared = reach(COLAB_SPEC_SHARED_ENTRIES);
+  return { specs, sources, shared, acceptance, exists: kindOf };
 }
 
 let defaultSpecGraph;
@@ -1211,8 +1226,10 @@ export function colabSpecsForPath(path, graph = defaultColabSpecGraph()) {
   if (isTest) return specs;
   // A computed name may load anything in its tree: those specs run too, but explain nothing alone.
   if (specs.length > 0) return specsWhere((file) => within(file, path));
-  // Helpers and fixtures no spec names are unexplained; the other suites' own files are not.
-  return ['e2e', 'test'].some((dir) => within(`${COLAB_APP_DIR}/${dir}`, path)) ? null : [];
+  // A test/ helper nothing loads cannot change a browser run. An e2e file no spec names, or a
+  // test/ helper only the acceptance suite loads, stays unexplained.
+  if (within(`${COLAB_APP_DIR}/test`, path)) return [...graph.acceptance].some(names) ? null : [];
+  return within(COLAB_SPEC_DIR, path) ? null : [];
 }
 
 /**
@@ -2502,7 +2519,8 @@ export function runCiScope(
           return null;
         }
       }));
-  const colabHarness = colabFull || (pullRequest && selectColabHarness(colabSpecs.rest));
+  // The harness reads vectors the spec split owns, so it sees the whole diff.
+  const colabHarness = colabFull || (pullRequest && selectColabHarness(selection.paths));
   let colabLockfileFallback;
   const colabWholeApp =
     colabFull ||

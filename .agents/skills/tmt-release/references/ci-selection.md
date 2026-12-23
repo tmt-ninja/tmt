@@ -399,9 +399,12 @@ selector skips an otherwise unrelated lockfile change only when the merge base,
 PR base and head prove the same app importer and resolved package closure.
 Unknown references, parser failures and resolution configuration changes keep
 the suite selected. Standalone TUI docs tests stay in their gallery lane.
-A change to a spec, test helper, acceptance or stress file, or Colab skill text runs only the
-component specs whose import graph loads it (`colabSpecGraph`, #8089), and no other browser job
-unless its own rule matches. App source changes run every spec, except that `design-scenes` is
+A change to a spec, test helper, acceptance or stress file, Colab skill text or contract vector
+runs only the component specs whose import graph loads it (`colabSpecGraph`, #8089), and no other
+browser job unless its own rule matches. A `test/` helper that neither a spec nor the acceptance
+suite loads runs none, a vector the app imports runs all, and the harness and acceptance rules
+still see every vector. The runtime pin is an ordinary served-page input; the app README selects
+nothing. App source changes run every spec, except that `design-scenes` is
 left out when only TypeScript outside its graph changed and none of its guarded inputs
 (`COLAB_GUARDED_INPUTS`) did. A file that no graph explains, an
 unreadable graph and every other input run the whole suite. `colab_component_specs` names a

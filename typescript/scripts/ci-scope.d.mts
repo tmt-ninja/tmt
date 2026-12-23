@@ -152,6 +152,7 @@ export interface ColabSpecGraph {
   readonly specs: ReadonlyMap<string, ReadonlySet<string>>;
   readonly sources: ReadonlyMap<string, ReadonlySet<string>>;
   readonly shared: ReadonlySet<string>;
+  readonly acceptance: ReadonlySet<string>;
   readonly exists: (path: string) => 'file' | 'directory' | undefined;
 }
 export function colabSpecGraph(root?: string): ColabSpecGraph;
