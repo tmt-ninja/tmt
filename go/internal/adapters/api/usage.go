@@ -142,69 +142,95 @@ func consumptionDocument(page core.ConsumptionHistoryPage) any {
 	}{page.AsOfMs, page.ThroughMs, page.RetainedFromMs, page.ResolutionMs, identities}
 }
 
-// consumptionIdentityDocument follows native storage/consumption_history.rs:
-// id, found, reporting, availableFromMs, lastSampleAtMs, latest, windows,
-// then cause and retired as appended.
-func consumptionIdentityDocument(identity core.ConsumptionIdentity) orderedObject {
-	row := orderedObject{{"id", identity.ID}, {"found", identity.Found}}
+// consumptionIdentity follows native storage/consumption_history.rs: id, found,
+// reporting, availableFromMs, lastSampleAtMs, latest, windows, then cause and
+// retired as appended. These documents are plain structs: a history answer has
+// up to 11,520 buckets, and nested marshalers would check each one again at
+// every level.
+type consumptionIdentity struct {
+	ID              core.IdentityID         `json:"id"`
+	Found           bool                    `json:"found"`
+	Reporting       bool                    `json:"reporting"`
+	AvailableFromMs *uint64                 `json:"availableFromMs"`
+	LastSampleAtMs  *uint64                 `json:"lastSampleAtMs"`
+	Latest          *core.ConsumptionLatest `json:"latest"`
+	Windows         []any                   `json:"windows"`
+	Cause           *core.ConsumptionCause  `json:"cause,omitzero"`
+	Retired         bool                    `json:"retired,omitzero"`
+}
+
+func consumptionIdentityDocument(identity core.ConsumptionIdentity) any {
 	if !identity.Found {
-		return row
+		return struct {
+			ID    core.IdentityID `json:"id"`
+			Found bool            `json:"found"`
+		}{identity.ID, false}
 	}
-	windows := make([]orderedObject, 0, len(identity.Windows))
+	row := consumptionIdentity{
+		ID: identity.ID, Found: true, Reporting: identity.Reporting, AvailableFromMs: identity.AvailableFromMs,
+		LastSampleAtMs: identity.LastSampleAtMs, Latest: identity.Latest,
+		Windows: make([]any, 0, len(identity.Windows)), Retired: identity.Retired,
+	}
+	if !identity.Reporting {
+		row.Cause = identity.Cause
+	}
 	for _, window := range identity.Windows {
-		windows = append(windows, consumptionWindow(window))
-	}
-	row = append(row, orderedField{"reporting", identity.Reporting}, orderedField{"availableFromMs", identity.AvailableFromMs},
-		orderedField{"lastSampleAtMs", identity.LastSampleAtMs}, orderedField{"latest", identity.Latest}, orderedField{"windows", windows})
-	if !identity.Reporting && identity.Cause != nil {
-		row = append(row, orderedField{"cause", identity.Cause})
-	}
-	if identity.Retired {
-		row = append(row, orderedField{"retired", true})
+		row.Windows = append(row.Windows, consumptionWindowDocument(window))
 	}
 	return row
 }
 
-// consumptionWindow follows native consumption_history.rs project: the
-// bucket json! order, then the Details fields, rateLimits, credits and
-// serviceTier; a rollup window appends resolutionMs, availableFromMs and
-// retainedFromMs.
-func consumptionWindow(window core.ConsumptionWindow) orderedObject {
-	buckets := make([]orderedObject, 0, len(window.Buckets))
+// consumptionWindow follows native consumption_history.rs project. A rollup
+// window appends resolutionMs, availableFromMs and retainedFromMs.
+type consumptionWindow struct {
+	WindowMs uint64              `json:"windowMs"`
+	FromMs   uint64              `json:"fromMs"`
+	ToMs     uint64              `json:"toMs"`
+	BucketMs uint64              `json:"bucketMs"`
+	Buckets  []consumptionBucket `json:"buckets"`
+}
+
+// consumptionBucket is the bucket json! order, then the Details fields,
+// rateLimits, credits and serviceTier.
+type consumptionBucket struct {
+	FromMs            uint64                `json:"fromMs"`
+	ToMs              uint64                `json:"toMs"`
+	InputTokens       uint64                `json:"inputTokens"`
+	OutputTokens      uint64                `json:"outputTokens"`
+	CachedInputTokens uint64                `json:"cachedInputTokens"`
+	CoveredMs         uint64                `json:"coveredMs"`
+	Complete          bool                  `json:"complete"`
+	Gap               bool                  `json:"gap"`
+	Discontinuous     bool                  `json:"discontinuous"`
+	CacheWriteTokens  *uint64               `json:"cacheWriteTokens,omitzero"`
+	ByModel           []core.UsageModel     `json:"byModel,omitempty"`
+	ByDriver          []core.UsageDriver    `json:"byDriver,omitzero"`
+	RateLimits        *core.UsageRateLimits `json:"rateLimits,omitzero"`
+	Credits           *core.UsageCredits    `json:"credits,omitzero"`
+	ServiceTier       *string               `json:"serviceTier,omitzero"`
+}
+
+func consumptionWindowDocument(window core.ConsumptionWindow) any {
+	document := consumptionWindow{WindowMs: window.WindowMs, FromMs: window.FromMs, ToMs: window.ToMs,
+		BucketMs: window.BucketMs, Buckets: make([]consumptionBucket, 0, len(window.Buckets))}
 	for _, bucket := range window.Buckets {
-		row := orderedObject{
-			{"fromMs", bucket.FromMs}, {"toMs", bucket.ToMs}, {"inputTokens", bucket.InputTokens},
-			{"outputTokens", bucket.OutputTokens}, {"cachedInputTokens", bucket.CachedInputTokens},
-			{"coveredMs", bucket.CoveredMs}, {"complete", bucket.Complete}, {"gap", bucket.Gap},
-			{"discontinuous", bucket.Discontinuous},
-		}
-		for _, optional := range []struct {
-			key     string
-			value   any
-			present bool
-		}{
-			{"cacheWriteTokens", bucket.CacheWriteTokens, bucket.CacheWriteTokens != nil},
-			{"byModel", bucket.ByModel, len(bucket.ByModel) != 0},
-			{"byDriver", bucket.ByDriver, bucket.ByDriver != nil},
-			{"rateLimits", bucket.RateLimits, bucket.RateLimits != nil},
-			{"credits", bucket.Credits, bucket.Credits != nil},
-			{"serviceTier", bucket.ServiceTier, bucket.ServiceTier != nil},
-		} {
-			if optional.present {
-				row = append(row, orderedField{optional.key, optional.value})
-			}
-		}
-		buckets = append(buckets, row)
+		document.Buckets = append(document.Buckets, consumptionBucket{
+			FromMs: bucket.FromMs, ToMs: bucket.ToMs, InputTokens: bucket.InputTokens,
+			OutputTokens: bucket.OutputTokens, CachedInputTokens: bucket.CachedInputTokens,
+			CoveredMs: bucket.CoveredMs, Complete: bucket.Complete, Gap: bucket.Gap, Discontinuous: bucket.Discontinuous,
+			CacheWriteTokens: bucket.CacheWriteTokens, ByModel: bucket.ByModel, ByDriver: bucket.ByDriver,
+			RateLimits: bucket.RateLimits, Credits: bucket.Credits, ServiceTier: bucket.ServiceTier,
+		})
 	}
-	document := orderedObject{
-		{"windowMs", window.WindowMs}, {"fromMs", window.FromMs}, {"toMs", window.ToMs},
-		{"bucketMs", window.BucketMs}, {"buckets", buckets},
+	if window.ResolutionMs == nil {
+		return document
 	}
-	if window.ResolutionMs != nil {
-		document = append(document, orderedField{"resolutionMs", window.ResolutionMs},
-			orderedField{"availableFromMs", window.AvailableFromMs}, orderedField{"retainedFromMs", window.RetainedFromMs})
-	}
-	return document
+	return struct {
+		consumptionWindow
+		ResolutionMs    uint64  `json:"resolutionMs"`
+		AvailableFromMs *uint64 `json:"availableFromMs"`
+		RetainedFromMs  *uint64 `json:"retainedFromMs"`
+	}{document, *window.ResolutionMs, window.AvailableFromMs, window.RetainedFromMs}
 }
 
 // wakeTurnsPage and wakeTurnRow keep native wake_turns.rs json! order.

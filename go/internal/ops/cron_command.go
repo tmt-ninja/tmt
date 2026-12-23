@@ -112,11 +112,13 @@ func runCronCommand(core *Core, sub *Matches) (Outcome, *SquadError) {
 		status := clockStatus(core)
 		return Outcome{Obj("action", "clock", "complete", status.Get("state") != "unknown", "clock", status), status.Get("state") != "unknown"}, nil
 	case "ls":
-		jobs, warnings, err := ListCronJobs(core, cronFlag(flags, "squad"), now)
-		if err != nil {
-			return Outcome{}, err
-		}
-		return done(Obj("action", action, "jobs", jobsDocument(jobs), "warnings", warningsDocument(warnings))), nil
+		return readSession(core, func(core *Core) (Outcome, *SquadError) {
+			jobs, warnings, err := ListCronJobs(core, cronFlag(flags, "squad"), now)
+			if err != nil {
+				return Outcome{}, err
+			}
+			return done(Obj("action", action, "jobs", jobsDocument(jobs), "warnings", warningsDocument(warnings))), nil
+		})
 	}
 	selected, err := ResolveSquad(core, cronFlag(flags, "squad"))
 	if err != nil {
