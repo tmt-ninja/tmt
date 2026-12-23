@@ -203,7 +203,15 @@ func TestAnEndedBuiltInMemberStartsAgainInItsTerminal(t *testing.T) {
 		w.say(first, "/quit")
 		w.shows(first, "worker ended (exit code 0)")
 		w.say(first, "r")
-		w.shows(first, "worker ended (exit code 1)")
+		// Whether resume or the view after it sees the end first decides the
+		// words. Either names the exit status, and then the question is back.
+		w.until("the failed start and the question", func() bool {
+			_, after, failed := strings.Cut(w.screen(first), "(exit status 1)")
+			if !failed {
+				_, after, failed = strings.Cut(w.screen(first), "worker ended (exit code 1)")
+			}
+			return failed && strings.Contains(after, endedQuestion)
+		})
 		w.mode("claude-die", false)
 		starts := len(w.starts())
 		w.say(first, "r")
