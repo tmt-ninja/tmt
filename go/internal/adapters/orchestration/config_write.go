@@ -8,7 +8,6 @@ import (
 	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
-	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
 
 // ConfigMutation is one native orchestration/write.rs OrchMutationDocument
@@ -222,13 +221,6 @@ func ApplyConfig(ctx context.Context, store routeAllowStore, m ConfigMutation, a
 			isFocus && focus.EndMs <= now {
 			return core.OrchSnapshot{}, orchConfigConflict()
 		}
-		// Native refuses receiving changes until the Digest tick has
-		// published its settings (digest revision 0).
-		if current.Snapshot.DigestRevision == 0 && (!sameFocus(current.Snapshot.Focus, next.Focus) ||
-			!reflect.DeepEqual(receivingConfiguration(current.Snapshot), receivingConfiguration(next))) {
-			return core.OrchSnapshot{}, &core.RequestFailure{Code: "ORCH_RECEIVING_UNAVAILABLE",
-				Message: "The Digest tick has not published its settings yet; run " + flavor.Binary + " digest tick or install Digest.", Status: 1}
-		}
 		result = ConfigResult{SchemaVersion: 1, Changed: next.Revision != current.Snapshot.Revision,
 			ConfigurationRevision: next.Revision, Preview: preview}
 		if failure := boundReadOutput(result); failure != nil {
@@ -308,34 +300,4 @@ func configDigest(preview ConfigPreview, current core.OrchSnapshot) (string, err
 		return "", err
 	}
 	return framedOrchDigest("tmt-orchestration-preview-v1", data), nil
-}
-
-func sameFocus(a, b []core.OrchFocus) bool {
-	return len(a) == 0 && len(b) == 0 || reflect.DeepEqual(a, b)
-}
-
-// receivingConfiguration is native write.rs receiving_configuration: the
-// plans as they affect receiving, without names, revisions, sending,
-// routine or talk limits, dropping what is left empty.
-func receivingConfiguration(snapshot core.OrchSnapshot) []core.OrchPlan {
-	strip := func(fields core.OrchPolicyFields) core.OrchPolicyFields {
-		fields.Sending, fields.Routine, fields.TalkLimitPresent, fields.TalkLimit = nil, nil, false, nil
-		return fields
-	}
-	plans := []core.OrchPlan{}
-	for _, plan := range snapshot.Plans {
-		plan.Revision, plan.Name = 0, ""
-		plan.Fields = strip(plan.Fields)
-		members := map[core.IdentityID]core.OrchPolicyFields{}
-		for id, fields := range plan.Members {
-			if fields = strip(fields); fields != (core.OrchPolicyFields{}) {
-				members[id] = fields
-			}
-		}
-		plan.Members = members
-		if plan.Fields != (core.OrchPolicyFields{}) || len(members) > 0 {
-			plans = append(plans, plan)
-		}
-	}
-	return plans
 }

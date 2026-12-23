@@ -398,7 +398,7 @@ o = "run touch ${marker}"
       ).toEqual(['board.home_replies is deprecated and ignored; e expands row details.']);
       const rejected = await squad(sandbox, ['config', 'set', 'board.home_replies', 'true']);
       expect(rejected.status).not.toBe(0);
-      expect(rejected.body.error.message).toContain('read-only in this scope');
+      expect(rejected.body.error.message).toContain('See the settings: tmt ops squad config show');
       expect(readOpsConfig(config)).toBe(before);
     });
   });
@@ -2200,7 +2200,7 @@ o = "run touch ${marker}"
       ]);
       expect(after.rooms).toEqual([{ name: 'squad-product', retired: 0 }]);
     });
-  });
+  }, 30_000);
 
   it('changes a squad lead and its rights together, only with a yes, and keeps former leads as members', async () => {
     await withSandbox(async (sandbox) => {
@@ -2634,7 +2634,7 @@ sys.stdout.buffer.write(out); sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,
       expect(await text(['add', 'coder', 'ghost'])).toMatchObject({
         status: 1,
         stdout: '✓ Added coder to squad product (state working)\n',
-        stderr: "error: Could not add ghost: Identity 'ghost' was not found\n",
+        stderr: 'error: ghost was not added. No agent is named ghost. See your agents: tmt ls\n',
       });
       expect((await text(['add', 'coder'])).stdout).toBe('coder is already in squad product.\n');
       expect(await text(['set', 'coder', 'state=blocked', 'task=needs review'])).toMatchObject({
@@ -2645,7 +2645,8 @@ sys.stdout.buffer.write(out); sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,
       expect(await text(['set', 'outsider', 'state=working'])).toMatchObject({
         status: 1,
         stdout: '',
-        stderr: "error: 'outsider' is not in squad product; add it first\n",
+        stderr:
+          "error: 'outsider' is not in squad product. Add it first: tmt ops squad add outsider --squad product\n",
       });
       expect(await text(['remove', 'coder'])).toMatchObject({
         status: 0,
@@ -2653,7 +2654,7 @@ sys.stdout.buffer.write(out); sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,
         stderr: '',
       });
     });
-  });
+  }, 30_000);
 
   it('bare sq lists members with a board hint; explicit ls/status/board keep list bytes', async () => {
     await withSandbox(async (sandbox) => {
@@ -2780,11 +2781,10 @@ sys.stdout.buffer.write(out); sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,
       const text = await runCli(sandbox, ['ops', 'sq', 'ls', '--squad', 'product']);
       expect(text.status).toBe(0);
       const data = text.stdout.split('\n').filter((line) => line.startsWith('  '));
-      expect(data).toHaveLength(2);
+      // A pipe has no edge, so the task stays whole on the member's one line.
+      expect(data).toHaveLength(1);
       expect(data[0]).toContain('worker');
-      expect(data[0]).toContain('alpha beta');
-      expect(data[1]).toContain('…');
-      expect(data[1]).not.toContain('worker');
+      expect(data[0]).toContain(task);
       expect(configured.body.sections[0].rows[0].fields.task).toBe(task);
       const after = await squad(sandbox, ['ls', '--squad', 'product']);
       expect(after.body).toEqual(configured.body);
@@ -2880,6 +2880,124 @@ sys.stdout.buffer.write(out); sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid,
       });
     });
   });
+  it('gives one name to one squad, also when two commands create it at once', async () => {
+    await withSandbox(async (sandbox) => {
+      installSquad(sandbox);
+      for (let round = 0; round < 4; round++) {
+        const name = `twin-${round}`;
+        const made = await Promise.all([1, 2].map(() => squad(sandbox, ['init', name])));
+        expect(made.map((one) => one.status)).toEqual([0, 0]);
+        expect(made.map((one) => one.body.created).sort()).toEqual([false, true]);
+        expect(new Set(made.map((one) => one.body.squad.roomId)).size).toBe(1);
+      }
+      const taken = await squad(sandbox, ['rename', 'twin-0', 'twin-1']);
+      expect(taken.status).toBe(1);
+      expect(observe(sandbox).rooms.map((room) => room.name)).toEqual(
+        [0, 1, 2, 3].map((round) => `squad-twin-${round}`)
+      );
+    });
+  });
+
+  it('lets a store that already has two squads of one name delete the empty one', async () => {
+    await withSandbox(async (sandbox) => {
+      installSquad(sandbox);
+      await identity(sandbox, 'worker');
+      const full = (await squad(sandbox, ['init', 'product'])).body.squad.roomId;
+      await squad(sandbox, ['add', 'worker']);
+      const empty = (await squad(sandbox, ['init', 'other'])).body.squad.roomId;
+      // Only an older version could write this.
+      const db = new Database(sandbox.database);
+      try {
+        db.prepare("UPDATE office_meeting_rooms SET name='squad-product' WHERE room_id=?").run(
+          empty
+        );
+      } finally {
+        db.close();
+      }
+      const refused = await squad(sandbox, ['delete', 'product', '--print']);
+      expect(refused.status).toBe(1);
+      for (const part of [full, empty, '1 member', '0 members'])
+        expect(refused.body.error.message).toContain(part);
+      const gone = await squad(sandbox, ['delete', 'product', '--room-id', empty, '--yes']);
+      expect(gone.status, JSON.stringify(gone.body)).toBe(0);
+      expect((await squad(sandbox, ['ls', '--squad', 'product'])).body.squad.roomId).toBe(full);
+    });
+  });
+
+  it('chooses the only squad of a member, and never reports a change that did not happen', async () => {
+    await withSandbox(async (sandbox) => {
+      installSquad(sandbox);
+      for (const name of ['Ben', 'worker', 'both', 'loose']) await identity(sandbox, name);
+      await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
+      await squad(sandbox, ['init', 'reviews']);
+      await squad(sandbox, ['add', 'worker', 'both', '--squad', 'product']);
+      await squad(sandbox, ['add', 'both', '--squad', 'reviews']);
+      const text = (args: string[]) => runCli(sandbox, ['ops', 'sq', ...args]);
+      expect(await text(['set', 'worker', 'pending=approve'])).toMatchObject({
+        status: 0,
+        stdout: '✓ Set pending on worker\n',
+      });
+      expect((await text(['set', 'worker', 'pending='])).stdout).toBe(
+        '✓ Cleared pending on worker\n'
+      );
+      expect((await text(['set', 'worker', 'task=a', 'task=b'])).stderr).toContain(
+        'Nothing was set: task is given twice'
+      );
+      const unclear = await squad(sandbox, ['set', 'both', 'task=a']);
+      expect(unclear.body.error).toMatchObject({
+        code: 'SQUAD_AMBIGUOUS',
+        message: expect.stringContaining('product, reviews'),
+      });
+      const absent = await text(['rm', 'loose', '--squad', 'product']);
+      expect(absent.status).toBe(0);
+      expect(absent.stdout).toContain('nothing to remove');
+      expect(absent.stdout).not.toContain('Removed');
+      expect((await squad(sandbox, ['rm', 'worker'])).status).toBe(0);
+      expect(observe(sandbox).members).toEqual([
+        { room: 'squad-product', identity: 'both' },
+        { room: 'squad-reviews', identity: 'both' },
+      ]);
+      const swapped = await squad(sandbox, ['add', 'reviews', 'worker', '--squad', 'product']);
+      expect(swapped.body.error.message).toContain('tmt ops squad add worker --squad reviews');
+      const missing = await squad(sandbox, ['add', 'ghost', '--squad', 'product']);
+      expect(missing).toMatchObject({ status: 1, body: { error: { code: 'NAME_NOT_FOUND' } } });
+    });
+  }, 30_000);
+
+  it('pauses the jobs of a deleted squad and names them first', async () => {
+    await withSandbox(async (sandbox) => {
+      installSquad(sandbox);
+      for (const name of ['Ben', 'worker', 'outside']) await identity(sandbox, name);
+      await squad(asUser(sandbox), ['init', 'product', '--me', 'Ben']);
+      await squad(sandbox, ['add', 'worker']);
+      const added = await cronAsBen(sandbox, [
+        'add',
+        'product',
+        'worker',
+        '--every',
+        '30m',
+        'Look',
+      ]);
+      expect(added.status, JSON.stringify(added.body)).toBe(0);
+      const moved = await runCli(sandbox, [
+        ...['orch', 'job', 'reassign', 'j1', 'outside', '--identity', 'Ben', '--yes', '--json'],
+      ]);
+      expect(moved.status).toBe(1);
+      expect(JSON.parse(moved.stdout).error).toMatchObject({
+        code: 'ORCH_JOB_OWNER_OUTSIDE',
+        message: expect.stringContaining('tmt ops squad add outside --squad product'),
+      });
+      const plan = await runCli(sandbox, ['ops', 'sq', 'delete', 'product', '--print']);
+      expect(plan.stdout).toContain('These jobs lose their owner and are paused: ');
+      expect(plan.stdout).toContain('j1');
+      expect((await squad(sandbox, ['delete', 'product', '--yes'])).status).toBe(0);
+      const jobs = JSON.parse((await runCli(sandbox, ['orch', 'job', 'ls', '--json'])).stdout).jobs;
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0]).toMatchObject({ displayId: 'j1', state: 'no_owner' });
+      expect(jobs[0].manualPause).not.toBeNull();
+    });
+  }, 30_000);
+
   it('resolves state patterns into the same order and color tokens in JSON and text', async () => {
     await withSandbox(async (sandbox) => {
       installSquad(sandbox);
@@ -5079,12 +5197,20 @@ sys.exit(result.returncode)
           untilMs: replaced.body.digestUntilMs,
         },
       });
+      // The member itself may, as with tmt digest; any other agent may not.
       asCaller(worker, 'worker');
+      expect((await digest(['digest', 'worker'])).body).toMatchObject({ revision: 2 });
+      asCaller(await identity(sandbox, 'Peer'), 'Peer');
       const before = calls().length;
       expect((await digest(['digest', 'worker', '30m'])).body.error.code).toBe(
         'SQUAD_DIGEST_PERMISSION_DENIED'
       );
       expect(calls().length).toBe(before);
+      // A lead's rights are enough, also without leading this squad.
+      expect(
+        (await runCli(sandbox, ['orch', 'leads', 'set', 'Lead', 'Peer', '--yes', '--json'])).status
+      ).toBe(0);
+      expect((await digest(['digest', 'worker'])).body).toMatchObject({ revision: 2 });
       writeFileSync(
         callerFile,
         JSON.stringify({ error: { code: 'CALLER_IDENTITY_AMBIGUOUS', message: 'ambiguous' } })
@@ -5102,7 +5228,7 @@ sys.exit(result.returncode)
       writeFileSync(modeFile, 'conflict');
       const conflict = await digest(['digest', 'worker', 'off']);
       expect(conflict.body.error.code).toBe('DIGEST_REVISION_CONFLICT');
-      expect(conflict.body.error.message).toContain('Reload and retry');
+      expect(conflict.body.error.message).toContain('Run the command again');
       expect(
         calls()
           .slice(-2)

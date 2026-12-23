@@ -95,13 +95,13 @@ func selectPlans(plans []core.OrchPlan, selector *string) ([]core.OrchPlan, *cor
 	for _, plan := range plans {
 		if plan.ID == value || !uuid && plan.Name == value {
 			if len(selected) > 0 {
-				return nil, &core.RequestFailure{Code: "ORCH_PLAN_AMBIGUOUS", Message: "Plan name is ambiguous; select its UUID.", Status: 1}
+				return nil, &core.RequestFailure{Code: "ORCH_PLAN_AMBIGUOUS", Message: "Several plans have this name. Use the plan's ID instead; tmt orch plan ls --json shows it.", Status: 1}
 			}
 			selected = []core.OrchPlan{plan}
 		}
 	}
 	if len(selected) == 0 {
-		return nil, &core.RequestFailure{Code: "ORCH_PLAN_NOT_FOUND", Message: "Orchestration plan was not found.", Status: 3}
+		return nil, &core.RequestFailure{Code: "ORCH_PLAN_NOT_FOUND", Message: "No plan is named " + value + ". See the plans: tmt orch plan ls", Status: 3}
 	}
 	return selected, nil
 }

@@ -67,10 +67,10 @@ func sortedKeys[V any](items map[string]V) []string {
 	return keys
 }
 
-func roomName(name string) string { return "squad-" + name }
+func roomName(name string) string { return squadrole.RoomPrefix + name }
 
 func squadNameInvalid(name string) *SquadError {
-	return newError("SQUAD_NAME_INVALID", "Squad name '"+name+"' must match [a-z][a-z0-9-]{0,23}.")
+	return newError("SQUAD_NAME_INVALID", "Squad name '"+name+"' cannot be used. Use up to 24 lowercase letters, digits and dashes, and start with a letter.")
 }
 
 func squadNotFound(name *string) *SquadError {
@@ -98,7 +98,7 @@ func (s *Squad) Prefix() string { return "squad." + s.Name + "." }
 func (s *Squad) Key(field string) (string, *SquadError) {
 	key := s.Prefix() + field
 	if !validField(field) || len(key) > squadKeyLimit {
-		return "", newError("SQUAD_FIELD_INVALID", "Field '"+field+"' must match [a-z][a-z0-9_-]* and fit a "+strconv.Itoa(squadKeyLimit)+"-byte key.")
+		return "", newError("SQUAD_FIELD_INVALID", "'"+field+"' is not a field name. Use small letters, digits, - and _, starting with a letter, and keep it short.")
 	}
 	return key, nil
 }
@@ -110,6 +110,9 @@ func ResolveSquad(core *Core, explicit *string) (*Squad, *SquadError) {
 			return nil, squadNameInvalid(*explicit)
 		}
 		shown, err := core.JSON("room", "show", roomName(*explicit))
+		if err != nil && err.Code == "ROOM_AMBIGUOUS" {
+			return nil, squadTwice(core, *explicit)
+		}
 		return namedRoom(*explicit, shown, err)
 	}
 	squads, err := ListSquads(core)
@@ -126,7 +129,7 @@ func ResolveSquad(core *Core, explicit *string) (*Squad, *SquadError) {
 	for i, squad := range squads {
 		names[i] = squad.Name
 	}
-	return nil, newError("SQUAD_AMBIGUOUS", "Several squads exist ("+strings.Join(names, ", ")+"); choose one with --squad.")
+	return nil, newError("SQUAD_AMBIGUOUS", "Which squad? You have "+andList(names)+". Say which one, for example --squad "+names[0])
 }
 
 func namedRoom(name string, shown any, err *SquadError) (*Squad, *SquadError) {
@@ -139,10 +142,53 @@ func namedRoom(name string, shown any, err *SquadError) (*Squad, *SquadError) {
 		return &Squad{Name: name, RoomID: id}, nil
 	case err.Code == "ROOM_NOT_FOUND":
 		return nil, squadNotFound(&name)
-	case err.Code == "ROOM_AMBIGUOUS":
-		return nil, newError("SQUAD_AMBIGUOUS", "More than one room is named "+roomName(name)+"; rename one with tmt room.")
 	}
 	return nil, err
+}
+
+// squadTwice names every squad of one name, which an older TMT could create. A
+// person sees which one is empty and removes or renames one by its room.
+func squadTwice(core *Core, name string) *SquadError {
+	listed, err := core.API("board.rooms", Obj())
+	if err != nil {
+		return err
+	}
+	rooms, _ := Arr(Path(listed, "rooms"))
+	var found []string
+	emptiest, fewest := "", 0
+	for _, room := range rooms {
+		id, _ := Str(Path(room, "id"))
+		if full, _ := Str(Path(room, "name")); full != roomName(name) || id == "" {
+			continue
+		}
+		members, _ := Arr(Path(room, "memberIds"))
+		noun := " members)"
+		if len(members) == 1 {
+			noun = " member)"
+		}
+		found = append(found, id+" ("+strconv.Itoa(len(members))+noun)
+		if emptiest == "" || len(members) < fewest {
+			emptiest, fewest = id, len(members)
+		}
+	}
+	return hintedError("SQUAD_AMBIGUOUS", "Nothing was changed: "+strconv.Itoa(len(found))+" squads are named "+name+": "+strings.Join(found, " and ")+
+		". Delete the one that you do not need, or rename it with tmt ops squad rename "+name+" <new> --room-id <id>", ". For example: ",
+		"tmt ops squad delete "+name+" --room-id "+emptiest)
+}
+
+// squadByRoom is the squad of this name in exactly this room.
+func squadByRoom(core *Core, name, id string) (*Squad, *SquadError) {
+	if !uuidLike(id) {
+		return nil, newError("SQUAD_NOT_FOUND", "--room-id takes a full room ID. See them: tmt room ls --json")
+	}
+	room, err := activeRoom(core, id)
+	if err != nil {
+		return nil, err
+	}
+	if full, _ := Str(room.Get("name")); full != roomName(name) {
+		return nil, newError("SQUAD_NOT_FOUND", "Nothing was changed: room "+id+" is not the squad "+name+".")
+	}
+	return &Squad{Name: name, RoomID: id}, nil
 }
 
 // ListSquads lists squad rooms in Core's order (board.rooms: the

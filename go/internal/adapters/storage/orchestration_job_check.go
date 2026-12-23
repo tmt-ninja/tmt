@@ -47,7 +47,7 @@ func readJobCheck(r records, grants checkGrants, jobID string) (core.JobCheckSta
 		return state, err
 	}
 	if job == nil {
-		return state, requestFailure("ORCH_JOB_NOT_FOUND", "Job was not found.", 3)
+		return state, requestFailure("ORCH_JOB_NOT_FOUND", "No job has this ID. List them: tmt orch job ls", 3)
 	}
 	if job.Check == nil {
 		return state, requestFailure("ORCH_JOB_NOT_CHECK", "This job sends a message. Only a check job is approved and run.", 1)

@@ -2,6 +2,8 @@ package orchestration
 
 import (
 	"context"
+	"errors"
+	"strconv"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -83,11 +85,21 @@ func overviewSnapshot(ctx context.Context, reader ports.OrchReader, query Overvi
 	}
 	at := now
 	if query.LocalAt != nil {
-		at, err = calendar.ParseAt(*query.LocalAt)
+		at, err = askedTime(calendar, *query.LocalAt)
 	} else if query.AtMs != nil {
 		at = *query.AtMs
 	}
 	return page, calendar, at, err
+}
+
+// askedTime is ParseAt for a time that a person typed.
+func askedTime(calendar Calendar, text string) (uint64, error) {
+	at, err := calendar.ParseAt(text)
+	if errors.Is(err, core.ErrOrchInput) {
+		return 0, &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Status: 1,
+			Message: strconv.Quote(text) + ` is not a time. Use for example "2026-12-23 09:00".`}
+	}
+	return at, err
 }
 
 func overview(page core.OrchSnapshotPage, calendar Calendar, at uint64, days uint8, selector *string, now uint64) (OverviewView, *core.RequestFailure) {

@@ -71,10 +71,9 @@ counts of existing Ops jobs.
 
 Receiving also reports `available`. Before the first configured Digest publication,
 it is false, `value` is null, and `proposedValue` explains the resolver's proposed
-receiving value. Receiving-changing plan/focus apply fails with
-`ORCH_RECEIVING_UNAVAILABLE`: “The Digest tick has not published its settings yet;
-run tmt digest tick or install Digest.” Changes confined to sending, talk limits
-or routine still preview and apply. A published member input identifies that
+receiving value. Plans and focus still save; they take effect with the first
+publication. `orch focus` and `orch plan add|set` then start one detached
+`tmt digest tick`, or say that Digest is not installed. A published member input identifies that
 identity and publication revision in its Base source; the global master switch
 uses the publication revision without a member identity.
 
@@ -126,7 +125,12 @@ complete. `plan set` replaces the selected plan, requires its current revision
 and keeps its UUID; `rm` selects that exact plan. Name/priority collisions refuse,
 never reorder. Focus takes one canonical active identity (offline allowed), a
 positive `ms`/`s`/`m`/`h`/`d` duration of at most 30 days in whole milliseconds, or
-`off`. Bare duration numbers mean seconds. The normalized focus intent has
+`off`. A duration needs its unit here, in `route allow --until` and in
+`talk --max-wait`; a bare number is refused. The member itself, a lead of a squad that
+has the member, every agent with a lead's rights (`tmt orch leads`, so that a PM can
+work across squads) and the user may change its focus, the same rule as for `tmt digest`
+and `tmt ops squad digest`; others get `ORCH_NOT_PERMITTED` and nothing is saved. The
+normalized focus intent has
 explicit start/end instants; approval does not silently extend the captured end.
 
 ### Plan file errors
@@ -516,6 +520,8 @@ owner acting on its own job; an owner of a squad job must still be a member. A
 job without a squad admits the recorded user or its owner, and without either the
 recorded user. The rule applies to the job as it is and to the job the write
 would leave, so an owner cannot reassign its job to another member.
+A new owner of a squad's job must be in that squad; otherwise the write is refused
+with `ORCH_JOB_OWNER_OUTSIDE` and the command that adds it.
 
 Sending a job now (`orch job send`, `squad cron send` and a manual
 `orchestration.job.run`) is narrower in a squad: the recorded user or the lead.

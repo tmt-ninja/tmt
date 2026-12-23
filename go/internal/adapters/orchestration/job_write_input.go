@@ -7,12 +7,17 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
+	"io/fs"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/jobcalendar"
 )
 
 type JobCandidate struct {
@@ -31,114 +36,140 @@ type JobCandidate struct {
 func ReadJobCandidateFile(path string, maximum int) (JobCandidate, *core.RequestFailure) {
 	data, err := readOrchFile(path, maximum)
 	if err != nil {
-		return JobCandidate{}, &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Could not read a bounded regular job definition file.", Status: 1}
+		message := "Could not read the job file. Check that it exists, is a plain file and is not too large."
+		if errors.Is(err, fs.ErrNotExist) {
+			message = "Cannot read " + path + ": there is no such file."
+		}
+		return JobCandidate{}, &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: message, Status: 1}
 	}
-	candidate, ok := decodeJobCandidate(data, func(probe string) ([]byte, error) {
+	candidate, err := decodeJobCandidate(data, func(probe string) ([]byte, error) {
 		if !filepath.IsAbs(probe) {
 			probe = filepath.Join(filepath.Dir(path), probe)
 		}
 		return readOrchFile(probe, core.MaxCheckCodeBytes)
 	})
-	if !ok {
-		return JobCandidate{}, &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Invalid job definition JSON.", Status: 1}
+	if err != nil {
+		failure := &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Status: 1,
+			Message: "The job file needs a change: " + err.Error() + " For an example: tmt orch job add --help"}
+		errors.As(err, &failure.Input)
+		return JobCandidate{}, failure
 	}
-	return candidate, validateJobCheck(candidate)
+	return candidate, validateJobCandidate(candidate)
 }
 
 // DecodeJobCandidate reads a definition that carries its probe's code. Only a
 // local definition file may name a probe file.
-func DecodeJobCandidate(data []byte) (JobCandidate, bool) { return decodeJobCandidate(data, nil) }
-
-func decodeJobCandidate(data []byte, readProbe func(string) ([]byte, error)) (JobCandidate, bool) {
-	var wire struct {
-		OwnerID      *core.IdentityID  `json:"ownerIdentityId"`
-		RoomID       *core.RoomID      `json:"squadRoomId"`
-		Title        *string           `json:"title"`
-		Message      *string           `json:"message"`
-		Schedule     jsontext.Value    `json:"schedule"`
-		Priority     jsontext.Value    `json:"priority"`
-		LowMaxWaitMs *uint64           `json:"lowMaxWaitMs"`
-		Kind         *core.OrchJobKind `json:"kind"`
-		Check        jsontext.Value    `json:"check"`
-	}
-	if !readStrict(data, &wire) || wire.Message == nil {
-		return JobCandidate{}, false
-	}
-	var priority string
-	if len(wire.Priority) != 0 && (!readStrict(wire.Priority, &priority) || priority == "") {
-		return JobCandidate{}, false
-	}
-	if !core.ValidJobPriority(priority, wire.LowMaxWaitMs) {
-		return JobCandidate{}, false
-	}
-	kind := core.OrchJobMessage
-	if wire.Kind != nil {
-		kind = *wire.Kind
-	}
-	var check *jobCheck
-	switch {
-	case kind == core.OrchJobMessage && len(wire.Check) == 0:
-	case kind == core.OrchJobChecks:
-		var ok bool
-		if check, ok = decodeJobCheck(wire.Check, readProbe); !ok {
-			return JobCandidate{}, false
-		}
-	default:
-		return JobCandidate{}, false
-	}
-	schedule, ok := decodeJobSchedule(wire.Schedule)
-	return JobCandidate{Kind: checkKind((*core.JobCheck)(check)), Check: check,
-		OwnerID: wire.OwnerID, RoomID: wire.RoomID, Title: wire.Title, Message: *wire.Message,
-		Schedule: schedule, Priority: priority, LowMaxWaitMs: wire.LowMaxWaitMs}, ok
+func DecodeJobCandidate(data []byte) (JobCandidate, bool) {
+	candidate, err := decodeJobCandidate(data, nil)
+	return candidate, err == nil
 }
 
-func decodeJobSchedule(data jsontext.Value) (jobSchedule, bool) {
-	var tag struct {
-		Kind core.OrchJobScheduleKind `json:"kind"`
-		Zone *string                  `json:"zone"`
+func decodeJobCandidate(data []byte, readProbe func(string) ([]byte, error)) (JobCandidate, error) {
+	if err := candidateSyntax(data); err != nil {
+		return JobCandidate{}, err
 	}
-	if json.Unmarshal(data, &tag) != nil || tag.Zone == nil {
-		return jobSchedule{}, false
+	if jsontext.Value(data).Kind() != '{' {
+		return JobCandidate{}, core.OrchFieldInvalid("the file", "must be a JSON object")
 	}
-	schedule := jobSchedule{Kind: tag.Kind, Zone: *tag.Zone}
-	switch tag.Kind {
-	case core.OrchJobEvery:
-		var every struct {
-			Kind     core.OrchJobScheduleKind `json:"kind"`
-			Zone     string                   `json:"zone"`
-			Seconds  *int64                   `json:"seconds"`
-			AnchorMs *int64                   `json:"anchorMs"`
-			From     *string                  `json:"from"`
+	wire, err := candidateObject(data, "", "ownerIdentityId", "squadRoomId", "title", "message", "schedule",
+		"priority", "lowMaxWaitMs", "kind", "check")
+	if err != nil {
+		return JobCandidate{}, err
+	}
+	candidate := JobCandidate{}
+	if err := candidateValue(wire["message"], "message", "a string", &candidate.Message); err != nil {
+		return JobCandidate{}, err
+	}
+	kind := core.OrchJobMessage
+	for _, member := range []struct {
+		name, kind string
+		out        any
+	}{
+		{"ownerIdentityId", "an agent ID or null", &candidate.OwnerID},
+		{"squadRoomId", "a squad's room ID or null", &candidate.RoomID},
+		{"title", "a string or null", &candidate.Title},
+		{"lowMaxWaitMs", "a whole number of milliseconds", &candidate.LowMaxWaitMs},
+		{"kind", "a string", &kind},
+	} {
+		if raw := wire[member.name]; len(raw) != 0 && raw.Kind() != 'n' {
+			if err := candidateValue(raw, member.name, member.kind, member.out); err != nil {
+				return JobCandidate{}, err
+			}
 		}
-		if !readStrict(data, &every) || every.Seconds == nil || every.AnchorMs == nil {
-			return jobSchedule{}, false
+	}
+	if raw := wire["priority"]; len(raw) != 0 {
+		if candidate.Priority, err = candidateChoice(raw, "priority", "normal", "low", "urgent"); err != nil {
+			return JobCandidate{}, err
 		}
-		schedule.Seconds, schedule.AnchorMs, schedule.From = every.Seconds, every.AnchorMs, &every.From
-	case core.OrchJobAt:
-		var at struct {
-			Kind core.OrchJobScheduleKind `json:"kind"`
-			Zone string                   `json:"zone"`
-			At   *string                  `json:"at"`
-			On   *string                  `json:"on"`
+	}
+	if !core.ValidJobPriority(candidate.Priority, candidate.LowMaxWaitMs) {
+		return JobCandidate{}, core.OrchFieldInvalid("lowMaxWaitMs", "applies only to the priority low, from 30000 to 3600000")
+	}
+	switch {
+	case kind == core.OrchJobMessage && len(wire["check"]) == 0:
+	case kind == core.OrchJobMessage:
+		return JobCandidate{}, core.OrchFieldInvalid("check", `applies only with "kind": "check"`)
+	case kind == core.OrchJobChecks:
+		if candidate.Check, err = decodeJobCheck(wire["check"], readProbe); err != nil {
+			return JobCandidate{}, err
 		}
-		if !readStrict(data, &at) || at.At == nil {
-			return jobSchedule{}, false
-		}
-		schedule.At, schedule.On = *at.At, &at.On
-	case core.OrchJobCron:
-		var cron struct {
-			Kind       core.OrchJobScheduleKind `json:"kind"`
-			Zone       string                   `json:"zone"`
-			Expression *string                  `json:"expression"`
-		}
-		if !readStrict(data, &cron) || cron.Expression == nil {
-			return jobSchedule{}, false
-		}
-		schedule.Expression = *cron.Expression
 	default:
-		return jobSchedule{}, false
+		return JobCandidate{}, core.OrchFieldInvalid("kind", "must be message or check")
 	}
-	return schedule, true
+	candidate.Kind = checkKind((*core.JobCheck)(candidate.Check))
+	candidate.Schedule, err = decodeJobSchedule(wire["schedule"])
+	return candidate, err
+}
+
+func decodeJobSchedule(raw jsontext.Value) (jobSchedule, error) {
+	names := map[core.OrchJobScheduleKind][]string{
+		core.OrchJobEvery: {"seconds", "anchorMs", "from"}, core.OrchJobAt: {"at", "on"}, core.OrchJobCron: {"expression"},
+	}
+	wire, err := candidateObject(raw, "schedule.", "kind", "zone", "seconds", "anchorMs", "from", "at", "on", "expression")
+	if err != nil {
+		return jobSchedule{}, err
+	}
+	var schedule jobSchedule
+	if schedule.Kind, err = candidateChoice(wire["kind"], "schedule.kind", core.OrchJobEvery, core.OrchJobAt, core.OrchJobCron); err != nil {
+		return jobSchedule{}, err
+	}
+	if err := candidateValue(wire["zone"], "schedule.zone", `a time zone such as "Asia/Tokyo"`, &schedule.Zone); err != nil {
+		return jobSchedule{}, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(wire)) {
+		if name != "kind" && name != "zone" && !slices.Contains(names[schedule.Kind], name) {
+			return jobSchedule{}, core.OrchFieldInvalid("schedule."+name, "does not apply to the "+string(schedule.Kind)+" kind")
+		}
+	}
+	const clock = `a string such as "09:30"`
+	optional := func(name, kind string) (*string, error) {
+		if len(wire[name]) == 0 || wire[name].Kind() == 'n' {
+			return nil, nil
+		}
+		var text string
+		return &text, candidateValue(wire[name], "schedule."+name, kind, &text)
+	}
+	switch schedule.Kind {
+	case core.OrchJobEvery:
+		if err := candidateValue(wire["seconds"], "schedule.seconds", "a whole number of seconds", &schedule.Seconds); err != nil {
+			return jobSchedule{}, err
+		}
+		if err := candidateValue(wire["anchorMs"], "schedule.anchorMs", "a whole number of Unix milliseconds", &schedule.AnchorMs); err != nil {
+			return jobSchedule{}, err
+		}
+		from, err := optional("from", clock)
+		schedule.From = &from
+		return schedule, err
+	case core.OrchJobAt:
+		if err := candidateValue(wire["at"], "schedule.at", clock, &schedule.At); err != nil {
+			return jobSchedule{}, err
+		}
+		on, err := optional("on", `a string such as "weekdays" or "mon,thu"`)
+		schedule.On = &on
+		return schedule, err
+	default:
+		return schedule, candidateValue(wire["expression"], "schedule.expression", `a string such as "0 9 * * 1"`, &schedule.Expression)
+	}
 }
 
 type JobMutationKind string
@@ -253,16 +284,40 @@ func (m JobMutation) validate() *core.RequestFailure {
 }
 
 func validateJobCandidate(c JobCandidate) *core.RequestFailure {
-	if !core.ValidJobPriority(c.Priority, c.LowMaxWaitMs) || (c.OwnerID != nil && !canonicalOrchID(string(*c.OwnerID))) ||
-		(c.RoomID != nil && !canonicalOrchID(string(*c.RoomID))) || !validOrchLabel(c.Title, 200) ||
-		strings.TrimSpace(c.Message) == "" || !core.ValidExchangeText(c.Message) || len(c.Schedule.Zone) > 128 {
-		return InvalidJob()
+	switch {
+	case !core.ValidJobPriority(c.Priority, c.LowMaxWaitMs):
+		return invalidJobField("priority", "must be normal, low or urgent, and only low takes lowMaxWaitMs")
+	case c.OwnerID != nil && !canonicalOrchID(string(*c.OwnerID)):
+		return invalidJobField("ownerIdentityId", "must be an agent's ID, as tmt identity ls --json shows it")
+	case c.RoomID != nil && !canonicalOrchID(string(*c.RoomID)):
+		return invalidJobField("squadRoomId", "must be a squad's room ID, as tmt room ls --json shows it")
+	case !validOrchLabel(c.Title, 200):
+		return invalidJobField("title", "must be 1 to 200 bytes of text without control characters")
+	case strings.TrimSpace(c.Message) == "" || !core.ValidExchangeText(c.Message):
+		return invalidJobField("message", "must be text that is not empty and at most 1 MiB")
+	case len(c.Schedule.Zone) > 128:
+		return invalidJobField("schedule.zone", "must be a time zone")
 	}
 	if failure := validateJobCheck(c); failure != nil {
 		return failure
 	}
-	_, failure := parseJobCalendar(c.Schedule)
-	return failure
+	return validateJobSchedule(c.Schedule)
+}
+
+// validateJobSchedule says what is wrong with a schedule that somebody wrote.
+func validateJobSchedule(schedule jobSchedule) *core.RequestFailure {
+	encoded, err := json.Marshal(schedule)
+	if err != nil {
+		return InvalidJob()
+	}
+	if len(encoded) > 4096 {
+		return jobLimit()
+	}
+	var parsed jobcalendar.Schedule
+	if err := parsed.UnmarshalJSON(encoded); err != nil {
+		return invalidJobField("schedule", "is not a schedule: "+strings.TrimSuffix(err.Error(), "."))
+	}
+	return nil
 }
 
 func validJobAttribution(value string) bool {

@@ -201,15 +201,22 @@ func lateCheckSlot(job core.OrchJob, last int64, now uint64) (*int64, *core.Requ
 }
 
 func InvalidJob() *core.RequestFailure {
-	return &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Invalid job input, calendar or page selection.", Status: 1}
+	return &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Not done: one of the job's values is not valid, such as its schedule, a date or a page. Add --help to the same command to see what each value takes.", Status: 1}
 }
 
-func missingJob() *core.RequestFailure {
-	return &core.RequestFailure{Code: "ORCH_JOB_NOT_FOUND", Message: "Job was not found.", Status: 3}
+// MissingJob names the job that a person asked for.
+func MissingJob(query core.OrchJobQuery) *core.RequestFailure {
+	name := "with this ID"
+	if query.Number != nil {
+		name = "j" + strconv.FormatUint(*query.Number, 10)
+	} else if query.JobID != nil {
+		name = *query.JobID
+	}
+	return &core.RequestFailure{Code: "ORCH_JOB_NOT_FOUND", Message: "There is no job " + name + ". See the jobs: tmt orch job ls", Status: 3}
 }
 
 func jobLimit() *core.RequestFailure {
-	return &core.RequestFailure{Code: "ORCH_LIMIT", Message: "Job operation exceeds its bounded expansion.", Status: 1}
+	return &core.RequestFailure{Code: "ORCH_LIMIT", Message: "This asks for too much at once. Choose a shorter time range or fewer jobs.", Status: 1}
 }
 
 // JobFailure is the public form of a job storage error.
@@ -268,7 +275,7 @@ func readJobRows(ctx context.Context, reader ports.OrchReader, query core.OrchJo
 		return core.OrchJobReadPage{}, nil, jobReadFailure(err)
 	}
 	if query.FullMessage && (len(page.Items) != 1 || page.FullMessage == nil) {
-		return core.OrchJobReadPage{}, nil, missingJob()
+		return core.OrchJobReadPage{}, nil, MissingJob(query)
 	}
 	calendar, err := LoadCalendar(page.Policy.TimeZone)
 	if err != nil {

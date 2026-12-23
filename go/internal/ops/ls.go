@@ -293,7 +293,7 @@ func (a *app) runMembership(command string, sub *Matches) int {
 			return RenameSquad(core, config, RenameRequest{RoomID: room, Old: old, New: new, Repair: sub.Flag("repair")})
 		case "delete":
 			name, _ := sub.Value("name")
-			return DeleteSquad(core, name, sub.Flag("print"), a.consent(sub), a.asker())
+			return DeleteSquad(core, name, value("room-id"), sub.Flag("print"), a.consent(sub), a.asker())
 		}
 		if command == "jump" && sub.Flag("lead") {
 			squad, err := CallerSquad(core, value("squad"))
@@ -302,11 +302,25 @@ func (a *app) runMembership(command string, sub *Matches) int {
 			}
 			return JumpLead(core, squad, config)
 		}
-		squad, err := ResolveSquad(core, value("squad"))
+		member, _ := sub.Value("member")
+		if command == "rm" {
+			member, _ = sub.Value("name")
+		}
+		var squad *Squad
+		if command == "add" || command == "lead" {
+			squad, err = CallerSquad(core, value("squad"))
+			if err != nil && command == "add" {
+				if given := squadGivenAsAgent(core, sub.Values("names")); given != nil {
+					err = given
+				}
+			}
+		} else {
+			squad, err = MemberSquad(core, value("squad"), member)
+		}
 		if err != nil {
 			return Outcome{}, err
 		}
-		switch member, _ := sub.Value("member"); command {
+		switch command {
 		case "jump":
 			return Jump(core, squad, config, member)
 		case "open":
@@ -318,8 +332,7 @@ func (a *app) runMembership(command string, sub *Matches) int {
 			return SetLead(core, squad, value("name"), a.consent(sub), a.asker())
 		}
 		if command == "rm" {
-			name, _ := sub.Value("name")
-			return RemoveMember(core, squad, name)
+			return RemoveMember(core, squad, member)
 		}
 		if command == "add" {
 			layout, err := config.Layout(squad.Name)
@@ -328,7 +341,6 @@ func (a *app) runMembership(command string, sub *Matches) int {
 			}
 			return AddMembers(core, squad, layout, sub.Values("names"))
 		}
-		member, _ := sub.Value("member")
 		return SetFields(core, squad, member, sub.Values("fields"))
 	}()
 	return a.finishOutcome(outcome, err, func(term clistyle.Terminal) string {

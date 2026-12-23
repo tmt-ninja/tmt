@@ -104,13 +104,13 @@ func readFailureCode(err error) *core.RequestFailure {
 	}
 	switch {
 	case errors.Is(err, core.ErrOrchInput):
-		return &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Invalid orchestration input or calendar selection.", Status: 1}
+		return &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Not done: one of the values is not valid, such as a time, a date or a page. Add --help to the same command to see what each value takes.", Status: 1}
 	case errors.Is(err, core.ErrOrchLimit):
-		return &core.RequestFailure{Code: "ORCH_LIMIT", Message: "Orchestration query exceeds its bounded expansion.", Status: 1}
+		return &core.RequestFailure{Code: "ORCH_LIMIT", Message: "This asks for too much at once. Choose a shorter time range or fewer agents.", Status: 1}
 	case errors.Is(err, core.ErrOrchZone):
-		return &core.RequestFailure{Code: "ORCH_TIME_ZONE", Message: "A named IANA time zone could not be resolved.", Status: 1}
+		return &core.RequestFailure{Code: "ORCH_TIME_ZONE", Message: "This time zone is not known. Use a name such as Asia/Taipei or UTC.", Status: 1}
 	case errors.Is(err, core.ErrOrchMember):
-		return &core.RequestFailure{Code: "ORCH_MEMBER_NOT_FOUND", Message: "Orchestration member was not found or is retired.", Status: 3}
+		return &core.RequestFailure{Code: "ORCH_MEMBER_NOT_FOUND", Message: "No agent has this name, or it was removed. List them: tmt ls", Status: 3}
 	}
 	return &core.RequestFailure{Code: "ORCH_STORAGE_UNAVAILABLE", Message: "Could not read orchestration storage.", Status: 1}
 }

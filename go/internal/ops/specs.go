@@ -64,7 +64,7 @@ var specChecklistEvents = CommandSpec{
 var specChecklistAdd = CommandSpec{
 	Name:    "add",
 	Summary: "Add an item to your own conversation checklist",
-	Details: "Acts as the calling agent on its own list; the room comes from your squad (--room when you are on several). Prints the item as #Title (short id).",
+	Details: "Works on the list of the agent that runs it; the room comes from your squad (--room when you are on several). Prints the item as #Title (short id).",
 	Examples: []clistyle.Example{
 		{Command: "tmt ops squad checklist add 'Rerun P02 on the final head'", Note: "Add an item"},
 		{Command: "tmt ops squad checklist add 'Read the design' --reference https://example.org/design", Note: "Add with a link"},
@@ -182,7 +182,7 @@ var specChecklistReorder = CommandSpec{
 var specDigest = CommandSpec{
 	Name:    "digest",
 	Summary: "Show, set or clear a member digest window",
-	Details: "Showing, setting and clearing digest all require the recorded user or the current squad lead. Whole s/m/h segments from 1s through 24h; no recurring cadence. Revision conflicts require reload and retry.",
+	Details: "Showing, setting and clearing a digest are for the agent itself, the squad's lead, every agent with a lead's rights (tmt orch leads) and the user. Whole s/m/h segments from 1s through 24h; no recurring cadence. Revision conflicts require reload and retry.",
 	Examples: []clistyle.Example{
 		{Command: "tmt ops squad digest worker 30m", Note: "Digest for thirty minutes"},
 		{Command: "tmt ops squad digest worker", Note: "Inspect the current policy"},
@@ -294,7 +294,7 @@ var specCronReassign = CommandSpec{
 var specCronSend = CommandSpec{
 	Name:    "send",
 	Summary: "Send a job's exact message once now without changing its schedule",
-	Details: "Requires the recorded user or the squad's lead. Paused jobs may be sent; jobs without an owner must be reassigned.",
+	Details: "Only for the user and the squad's lead. Paused jobs may be sent; jobs without an owner must be reassigned.",
 	Examples: []clistyle.Example{
 		{Command: "tmt ops squad cron send product c1", Note: "Send one job now"},
 	},
@@ -352,7 +352,7 @@ var specConfigSet = CommandSpec{
 	Details: "Uses ops.toml only. Refuses changed files and read-only settings. Lists use JSON array syntax.",
 	Examples: []clistyle.Example{
 		{Command: "tmt ops squad config set board.refresh 10s --squad product", Note: "Set one squad’s refresh interval"},
-		{Command: "tmt ops squad config set board.hidden_columns '[\"pr_link\"]' --squad product", Note: "Hide a positional track without changing the grid"},
+		{Command: "tmt ops squad config set board.hidden_columns '[\"model\"]' --squad product", Note: "Hide a column"},
 	},
 }
 

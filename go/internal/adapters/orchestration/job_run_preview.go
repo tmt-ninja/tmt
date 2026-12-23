@@ -33,7 +33,7 @@ func ReadJobRunPreview(ctx context.Context, reader ports.OrchReader, query core.
 		return JobRunPreview{}, jobReadFailure(err)
 	}
 	if len(page.Items) != 1 || page.FullMessage == nil {
-		return JobRunPreview{}, missingJob()
+		return JobRunPreview{}, MissingJob(query)
 	}
 	job := page.Items[0]
 	effect := "sendOnce"

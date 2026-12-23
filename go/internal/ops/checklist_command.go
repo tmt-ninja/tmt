@@ -49,7 +49,7 @@ func parseItemRef(text string) (itemRef, *ChecklistError) {
 		}
 	}
 	if len(prefix) < 4 || len(prefix) > 36 || !shaped {
-		return itemRef{}, checklistInvalid("Expected an item UUID, or a prefix of at least 4 hex characters of one.")
+		return itemRef{}, checklistInvalid("That is not an item's code. Use the short code from tmt ops squad checklist ls, for example 3da1.")
 	}
 	return itemRef{prefix: prefix}, nil
 }
@@ -307,7 +307,7 @@ func ownChecklistTarget(core *Core, room *ChecklistID) (ChecklistID, ChecklistID
 		return "", "", checklistErr(ChecklistForbidden, err.Error())
 	}
 	if caller == nil {
-		return "", "", checklistErr(ChecklistForbidden, "Run this from an agent's pane: no caller is bound here.")
+		return "", "", checklistErr(ChecklistForbidden, "This shows an agent's own list, and this shell is not an agent's terminal. For another list add --room <id> (ids: tmt room ls).")
 	}
 	member, cerr := ParseChecklistID(caller.Me.ID)
 	if cerr != nil {
@@ -338,13 +338,13 @@ func ownChecklistTarget(core *Core, room *ChecklistID) (ChecklistID, ChecklistID
 		id, cerr := ParseChecklistID(rooms[0].RoomID)
 		return id, member, cerr
 	case 0:
-		return "", "", checklistErr(ChecklistRoomUnavailable, caller.Me.Name+" is on no squad roster; pass --room.")
+		return "", "", checklistErr(ChecklistRoomUnavailable, caller.Me.Name+" is in no squad, so it has no list. Add it to a squad first: tmt ops squad add "+ShellWord(caller.Me.Name)+" --squad <name>")
 	}
 	var named []string
 	for _, squad := range rooms {
 		named = append(named, squad.Name+" "+squad.RoomID)
 	}
-	return "", "", checklistInvalid(caller.Me.Name + " is on several squads (" + strings.Join(named, ", ") + "); choose one with --room.")
+	return "", "", checklistInvalid(caller.Me.Name + " is in several squads (" + strings.Join(named, ", ") + "). Say which one with --room <id>.")
 }
 
 func newV4() (string, error) {

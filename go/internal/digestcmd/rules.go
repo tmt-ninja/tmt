@@ -30,7 +30,7 @@ func (o options) validateRules() error {
 		return missing("--seat SEAT")
 	}
 	if !o.has("team") || strings.TrimSpace(o.values["team"]) == "" {
-		return missing("--team TEAM")
+		return fmt.Errorf("Which team? For example: tmt digest rules %s --team one", strings.Join(o.operands, " "))
 	}
 	if op != "list" && len(o.operands) != 2 {
 		return missing("<ID>")

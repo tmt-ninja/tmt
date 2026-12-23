@@ -89,14 +89,25 @@ func cronPriorityFlags(flags *Matches, p CronPriority) (CronPriority, *SquadErro
 	if value := cronFlag(flags, "max-wait"); value != nil {
 		wait, err := digestDuration(*value)
 		if err != nil {
-			return p, newError("SQUAD_CRON_MAX_WAIT_INVALID", "Use a low priority max wait from 30s to 60m.")
+			return p, newError("SQUAD_CRON_MAX_WAIT_INVALID", "--max-wait needs a time with a unit from 30s to 60m, for example 10m.")
 		}
 		p.LowMaxWaitMS = wait
 	}
 	if !p.valid() {
-		return p, newError("SQUAD_CRON_PRIORITY_INVALID", "Use normal, low or urgent. Only low accepts a max wait from 30s to 60m.")
+		return p, newError("SQUAD_CRON_PRIORITY_INVALID", priorityProblem(p))
 	}
 	return p, nil
+}
+
+// priorityProblem says which of the two values does not fit.
+func priorityProblem(p CronPriority) string {
+	switch p.Priority {
+	case "low":
+		return "--max-wait takes a time from 30s to 60m, for example 10m."
+	case "", "normal", "urgent":
+		return "--max-wait works only with --priority low."
+	}
+	return "Use --priority normal, low or urgent."
 }
 
 func runCronCommand(core *Core, sub *Matches) (Outcome, *SquadError) {
@@ -120,7 +131,7 @@ func runCronCommand(core *Core, sub *Matches) (Outcome, *SquadError) {
 			return done(Obj("action", action, "jobs", jobsDocument(jobs), "warnings", warningsDocument(warnings))), nil
 		})
 	}
-	selected, err := ResolveSquad(core, cronFlag(flags, "squad"))
+	selected, err := CallerSquad(core, cronFlag(flags, "squad"))
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -154,15 +165,8 @@ func runCronCommand(core *Core, sub *Matches) (Outcome, *SquadError) {
 	}
 	member := func() (string, *SquadError) {
 		name, _ := flags.Value("member")
-		shown, err := core.JSON("identity", "show", name)
-		if err != nil {
-			return "", err
-		}
-		id, ok := Str(Path(shown, "identity", "id"))
-		if !ok {
-			return "", unavailable("identity show returned no member id.")
-		}
-		return id, nil
+		member, _, err := coreIdentity(core, name)
+		return member.id, err
 	}
 	var change CronChange
 	if action == "add" {
@@ -345,7 +349,11 @@ func cronText(document any, term clistyle.Terminal) string {
 		if verb == "" {
 			verb = "Reassigned"
 		}
-		clistyle.WriteSuccess(&b, term, verb+" "+text(Path(document, "job", "squad"))+" "+text(Path(document, "job", "id")))
+		line := verb + " " + text(Path(document, "job", "squad")) + " " + text(Path(document, "job", "id"))
+		if display := text(Path(document, "job", "displayId")); display != "" {
+			line += " (" + display + " in tmt orch job)"
+		}
+		clistyle.WriteSuccess(&b, term, line)
 	}
 	return b.String()
 }

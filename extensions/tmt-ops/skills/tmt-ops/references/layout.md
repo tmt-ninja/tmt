@@ -82,7 +82,7 @@ providers without projected colors stay dim; stale-row inheritance and reverse
 selection still apply. Spanned cells use the first track's fitting settings. The legacy
 `[squad.<name>.columns]` form remains supported; do not set both forms.
 
-`[squad.<name>.board] hidden_columns = ["pr_link"]` hides named original tracks
+`[squad.<name>.board] hidden_columns = ["model"]` hides named original tracks
 for the board and `ls` text without deleting columns, field values or authored
 lines/spans. Only covered tracks can be hidden and at least one must remain.
 A spanning cell shrinks to the surviving tracks in its original range; hiding

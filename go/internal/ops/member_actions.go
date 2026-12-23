@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -49,7 +50,7 @@ func memberRow(core *Core, squad *Squad, config *Config, name string) (any, *Squ
 			return row, nil
 		}
 	}
-	return nil, newError("SQUAD_NOT_MEMBER", "'"+name+"' is not in squad "+squad.Name+".")
+	return nil, newError("SQUAD_NOT_MEMBER", "'"+name+"' is not in squad "+squad.Name+". See who is: tmt ops squad ls --squad "+squad.Name)
 }
 
 const backStackLimit = 32
@@ -188,18 +189,9 @@ func CallerSquad(core *Core, explicit *string) (*Squad, *SquadError) {
 	if err != nil {
 		return nil, err
 	}
-	var mine []Squad
-	for _, squad := range squads {
-		members, _, err := squad.RosterSnapshot(core, false)
-		if err != nil {
-			return nil, err
-		}
-		for _, member := range members {
-			if member.ID == caller.Me.ID {
-				mine = append(mine, squad)
-				break
-			}
-		}
+	mine, err := joinedSquads(core, squads, caller.Me.ID)
+	if err != nil {
+		return nil, err
 	}
 	switch len(mine) {
 	case 0:
@@ -207,11 +199,63 @@ func CallerSquad(core *Core, explicit *string) (*Squad, *SquadError) {
 	case 1:
 		return &mine[0], nil
 	}
-	names := make([]string, len(mine))
-	for i, squad := range mine {
+	return nil, severalSquads(caller.Me.Name, mine)
+}
+
+// MemberSquad is --squad, else the one squad that has the named member. A
+// member of several, or of none, leaves the choice to CallerSquad.
+func MemberSquad(core *Core, explicit *string, name string) (*Squad, *SquadError) {
+	if explicit != nil {
+		return ResolveSquad(core, explicit)
+	}
+	squads, err := ListSquads(core)
+	if err != nil {
+		return nil, err
+	}
+	if len(squads) < 2 {
+		return ResolveSquad(core, nil)
+	}
+	member, _, err := coreIdentity(core, name)
+	if err != nil {
+		return nil, err
+	}
+	mine, err := joinedSquads(core, squads, member.id)
+	if err != nil {
+		return nil, err
+	}
+	switch len(mine) {
+	case 0:
+		return nil, newError("SQUAD_NOT_MEMBER", member.name+" is in no squad. Add it to one first: tmt ops squad add "+ShellWord(member.name)+" --squad <name>")
+	case 1:
+		return &mine[0], nil
+	}
+	// The caller's own squad settles it only when the member is in it.
+	if own, err := CallerSquad(core, nil); err == nil && slices.ContainsFunc(mine, func(s Squad) bool { return s.RoomID == own.RoomID }) {
+		return own, nil
+	}
+	return nil, severalSquads(member.name, mine)
+}
+
+func joinedSquads(core *Core, squads []Squad, id string) ([]Squad, *SquadError) {
+	var mine []Squad
+	for _, squad := range squads {
+		members, _, err := squad.RosterSnapshot(core, false)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(members, func(m *Member) bool { return m.ID == id }) {
+			mine = append(mine, squad)
+		}
+	}
+	return mine, nil
+}
+
+func severalSquads(name string, squads []Squad) *SquadError {
+	names := make([]string, len(squads))
+	for i, squad := range squads {
 		names[i] = squad.Name
 	}
-	return nil, newError("SQUAD_AMBIGUOUS", caller.Me.Name+" is in several squads ("+strings.Join(names, ", ")+"); choose one with --squad.")
+	return newError("SQUAD_AMBIGUOUS", name+" is in several squads: "+strings.Join(names, ", ")+". Say which one, for example --squad "+names[0])
 }
 
 // Back returns to the pane the last jump left.
@@ -297,7 +341,7 @@ func OpenMember(core *Core, squad *Squad, config *Config, name string, field *st
 	} else {
 		value, ok := defaultLink(row)
 		if !ok {
-			return Outcome{}, actionRefused(name + " has no link field.")
+			return Outcome{}, actionRefused(name + " has no link. Set one: tmt ops squad set " + ShellWord(name) + " link=<url>")
 		}
 		link = value
 	}

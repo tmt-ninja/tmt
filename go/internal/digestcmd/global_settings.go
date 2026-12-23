@@ -12,7 +12,16 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
-func (c coreClient) globalSettings(ctx context.Context, selected options, now func() time.Time, kick func() bool) (string, *operationError) {
+// globalSaved is what tmt digest global --json prints.
+type globalSaved struct {
+	Version int    `json:"version"`
+	Enabled bool   `json:"enabled"`
+	Default string `json:"default"`
+	Applied bool   `json:"applied"`
+	Message string `json:"message"`
+}
+
+func (c coreClient) globalSettings(ctx context.Context, selected options, now func() time.Time, kick func() bool) (*globalSaved, *operationError) {
 	mode := selected.operands[0]
 	edit := settings.GlobalEdit{Mode: mode}
 	switching := mode == "on" || mode == "off"
@@ -20,43 +29,46 @@ func (c coreClient) globalSettings(ctx context.Context, selected options, now fu
 		var failure *operationError
 		edit.Setter, failure = c.setter(ctx)
 		if failure != nil {
-			return "", failure
+			return nil, failure
 		}
 	}
 	path, failure := c.settingsPath(ctx)
 	if failure != nil {
-		return "", failure
+		return nil, failure
 	}
 	if !switching {
 		edit.AtMs = now().UnixMilli()
 		if edit.AtMs < 0 || uint64(edit.AtMs) > settings.MaxMillis {
-			return "", &operationError{"DIGEST_CLOCK_INVALID", "Invalid write timestamp"}
+			return nil, &operationError{"DIGEST_CLOCK_INVALID", "Invalid write timestamp"}
 		}
 	}
 	edit.MaxWaitMs, edit.MaxCount = selected.autoCaps()
 	config, writeFailure := settings.SaveGlobal(ctx, path, edit)
 	if writeFailure != nil {
-		return "", &operationError{writeFailure.Code, writeFailure.Message}
+		return nil, &operationError{writeFailure.Code, writeFailure.Message}
 	}
 	kicked := kick()
+	saved := func(message string) (*globalSaved, *operationError) {
+		return &globalSaved{1, mode != "off", config.Default, kicked, message}, nil
+	}
 	if !switching {
 		message := fmt.Sprintf("Saved the global digest default: %s (Digest is on)", showMode(config.Default))
 		if !kicked {
 			message += ". It is applied by the next tick"
 		}
 		if edit.Setter == "" {
-			message += ". No caller identity was found, so no one is recorded as the setter; only --urgent and a person marked with tmt identity meta set user true pass the hold. Run it from the pane of the person who should reach members directly."
+			message += ". TMT could not tell who set it, so messages from everyone but the user wait for the next digest, unless they are sent with --urgent. To let the one who sets it reach members directly, run the command again in their own pane."
 		}
-		return message, nil
+		return saved(message)
 	}
 	message := "Digest is off for everyone: messages are sent one by one. Member settings and the default are kept"
 	if mode == "on" {
 		message = fmt.Sprintf("Digest is on (default: %s). Member settings apply again", showMode(config.Default))
 	}
 	if kicked {
-		return message + "; the change is applied now.", nil
+		return saved(message + "; the change is applied now.")
 	}
-	return message + "; it is applied by the next tick.", nil
+	return saved(message + "; it is applied by the next tick.")
 }
 
 func showMode(mode string) string {
@@ -84,11 +96,16 @@ func (c coreClient) settingsPath(ctx context.Context) (string, *operationError) 
 }
 
 func (c coreClient) setter(ctx context.Context) (string, *operationError) {
+	id, failure := c.caller(ctx)
+	if failure != nil && (failure.Code == "IDENTITY_REQUIRED" || failure.Code == "CALLER_IDENTITY_AMBIGUOUS") {
+		return "", nil
+	}
+	return id, failure
+}
+
+func (c coreClient) caller(ctx context.Context) (string, *operationError) {
 	data, failure := c.capture(ctx, []string{"identity", "show", "--json"}, nil)
 	if failure != nil {
-		if failure.Code == "IDENTITY_REQUIRED" || failure.Code == "CALLER_IDENTITY_AMBIGUOUS" {
-			return "", nil
-		}
 		return "", failure
 	}
 	var document struct {

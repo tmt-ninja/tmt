@@ -300,7 +300,7 @@ func loadRouteFacts(ctx context.Context, reader ports.OrchReader, query RoutesQu
 	if err != nil || query.LocalAt == nil {
 		return page, calendar, at, err
 	}
-	at, err = calendar.ParseAt(*query.LocalAt)
+	at, err = askedTime(calendar, *query.LocalAt)
 	if err != nil || at != now {
 		return page, calendar, at, err
 	}
@@ -311,7 +311,7 @@ func loadRouteFacts(ctx context.Context, reader ports.OrchReader, query RoutesQu
 	if err != nil {
 		return page, calendar, at, err
 	}
-	at, err = calendar.ParseAt(*query.LocalAt)
+	at, err = askedTime(calendar, *query.LocalAt)
 	return page, calendar, at, err
 }
 
@@ -478,7 +478,7 @@ func ApplyTalkResume(ctx context.Context, store ports.OrchTalkResumer, m TalkRes
 }
 
 func invalidTalkResume() *core.RequestFailure {
-	return &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Invalid orchestration input or calendar selection.", Status: 1}
+	return &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Not done: one of the values is not valid, such as a time, a date or a page. Add --help to the same command to see what each value takes.", Status: 1}
 }
 
 func talkResumeFailure(err error) *core.RequestFailure {

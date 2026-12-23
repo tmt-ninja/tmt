@@ -102,7 +102,7 @@ func coreReplyError(data []byte, requireError bool) *operationError {
 	if response.Error == nil && !requireError {
 		return nil
 	}
-	failure := operationError{"CORE_FAILED", "Core command failed"}
+	failure := operationError{"CORE_FAILED", "A TMT command failed without saying why. Run it again."}
 	if raw := response.Error["code"]; len(raw) != 0 {
 		_ = json.Unmarshal(raw, &failure.Code)
 	}

@@ -34,7 +34,7 @@ type JobStanding struct {
 func (s JobStanding) Admit(actor *JobActor) *RequestFailure {
 	if actor == nil {
 		return &RequestFailure{Code: "ORCH_SENDER_UNKNOWN", Status: 1,
-			Message: "No caller identity. Use a bound pane or specify --identity."}
+			Message: "Not done: TMT cannot tell which agent is asking. Run it in that agent's own pane."}
 	}
 	if actor.RecordedUser || s.Squad != nil && slices.Contains(s.Squad.Leads, actor.ID) ||
 		s.Owner != nil && *s.Owner == actor.ID && (s.Squad == nil || slices.Contains(s.Squad.Members, actor.ID)) {
@@ -43,21 +43,21 @@ func (s JobStanding) Admit(actor *JobActor) *RequestFailure {
 	var message string
 	switch {
 	case s.Squad == nil && s.Owner == nil:
-		message = "Only the recorded user can change this job."
+		message = "Not done: only the user can change this job, in their own terminal."
 	case s.Squad == nil:
-		message = "Only the recorded user or its owner " + s.OwnerName + " can change this job."
+		message = "Not done: only its owner " + s.OwnerName + " or the user can change this job, in their own terminal."
 	default:
 		lead := "the squad lead"
 		if len(s.Squad.LeadNames) > 0 {
 			lead = "the lead " + s.Squad.LeadNames[0]
 		}
 		if slices.Contains(s.Squad.Members, actor.ID) {
-			message = string(actor.Name) + " can change only its own jobs in " + s.Squad.Name + ". The recorded user or " + lead + " can change this one."
+			message = string(actor.Name) + " can change only its own jobs in " + s.Squad.Name + ". For this one, ask " + lead + " or the user."
 			if s.Owner == nil {
-				message = "Only the recorded user or " + lead + " can do this in " + s.Squad.Name + "."
+				message = "Not done: only " + lead + " or the user can do this in " + s.Squad.Name + "."
 			}
 		} else {
-			message = string(actor.Name) + " is not in " + s.Squad.Name + ". The recorded user or " + lead + " can change its jobs."
+			message = string(actor.Name) + " is not in " + s.Squad.Name + ". To change its jobs, ask " + lead + " or the user."
 		}
 	}
 	return &RequestFailure{Code: "ORCH_JOB_NOT_PERMITTED", Status: 1, Message: message}

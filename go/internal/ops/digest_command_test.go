@@ -30,10 +30,10 @@ func TestDigestDurationSegmentsHaveCheckedPositiveBounds(t *testing.T) {
 	}
 }
 
-func TestMembersAmbiguousAndRetiredCallersNeverReachDigestWrites(t *testing.T) {
+func TestAmbiguousAndRetiredCallersNeverReachDigestWrites(t *testing.T) {
 	f := newCronFixture(t)
 	t.Parallel()
-	for _, caller := range []string{cronWorker, "ambiguous", cronLead} {
+	for _, caller := range []string{"ambiguous", cronLead} {
 		f.change(func(m *Object) {
 			m.Set("caller", caller)
 			retired := []any{}

@@ -75,9 +75,10 @@ func (app application) runOrchJobSend(ctx context.Context, root home.Root, inv i
 	}
 	if !operation.Valid() {
 		failure := bindingFailure("ORCH_INPUT_INVALID", "Operation ID must be a non-nil UUID.", 1)
-		return publish(stdout, stderr, jobSendRetry(failure, operation), inv.json)
+		return publish(stdout, stderr, failure, inv.json)
 	}
-	check := false
+	// Only a message that may have gone out has a receipt to look for.
+	attempted := false
 	report := withOrchDatabase(ctx, root, func(store *storage.Storage, now uint64) output.Report {
 		settings, err := loadSettings(root)
 		if err != nil {
@@ -91,13 +92,12 @@ func (app application) runOrchJobSend(ctx context.Context, root home.Root, inv i
 		if failure != nil {
 			return jobWriteCLIFailure(failure)
 		}
-		check = preview.Check
-		if check && inv.has("operation-id") {
+		if preview.Check && inv.has("operation-id") {
 			return talkUsage("--operation-id does not apply to a check job.")
 		}
 		// A check speaks for itself: only a message needs a sender.
 		var originator core.Originator
-		if !check {
+		if !preview.Check {
 			var selectionFailure *output.Failure
 			if originator, selectionFailure = app.roomDispatchSender(ctx, store, inv); selectionFailure != nil {
 				return selectionFailure
@@ -141,6 +141,7 @@ func (app application) runOrchJobSend(ctx context.Context, root home.Root, inv i
 		if preview.Check {
 			return app.sendCheck(ctx, root, store, preview)
 		}
+		attempted = true
 		slot := wallClock{}.NowMs()
 		command := orchestration.JobRunRequest{JobID: preview.JobID, Revision: preview.Revision, SlotMs: slot, ManualOperationID: &operation}
 		view, failure := app.executeOrchJob(ctx, root, store, command, originator, actor, settings)
@@ -150,14 +151,14 @@ func (app application) runOrchJobSend(ctx context.Context, root home.Root, inv i
 		result.run = &view
 		return result
 	})
-	if failure, ok := report.(*output.Failure); ok && !check {
+	if failure, ok := report.(*output.Failure); ok && attempted {
 		report = jobSendRetry(failure, operation)
 	}
 	return publish(stdout, stderr, report, inv.json)
 }
 
 func jobSendRetry(failure *output.Failure, operation core.DispatchOperationID) *output.Failure {
-	failure.Suggestion = fmt.Sprintf("Retain operation ID %s; recover its canonical dispatch receipt before retrying.", operation)
+	failure.Suggestion = fmt.Sprintf("The message may have been sent. Look at the job's last message before you send it again (operation %s).", operation)
 	return failure
 }
 

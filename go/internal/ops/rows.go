@@ -587,7 +587,7 @@ func readRowsWithWindows(squad *TOMLTable, name string, windows [3]TokenWindow) 
 				found = found || result.Columns[i].Field == field
 			}
 			if !found {
-				return Rows{}, invalidConfig("`" + place + "[" + strconv.Itoa(index) + "]` must name a covered column.")
+				return Rows{}, unknownColumn(place, entry, result.Columns[:min(covered, len(result.Columns))])
 			}
 			if containsString(result.HiddenColumns, field) {
 				return Rows{}, invalidConfig("`" + place + "[" + strconv.Itoa(index) + "]` repeats `" + field + "`.")
@@ -599,6 +599,14 @@ func readRowsWithWindows(squad *TOMLTable, name string, windows [3]TokenWindow) 
 		}
 	}
 	return result, nil
+}
+
+func unknownColumn(place string, entry any, columns []Column) *SquadError {
+	names := make([]string, len(columns))
+	for i, column := range columns {
+		names[i] = column.Field
+	}
+	return invalidConfig("`" + place + "`: there is no column " + Encode(entry) + ". The columns are " + strings.Join(names, ", ") + ".")
 }
 
 func readRowsTable(item any, place string, provided func(string) bool, windows [3]TokenWindow) (Rows, *SquadError) {

@@ -16,11 +16,12 @@ import (
 // The squad timer service over Core's canonical orchestration jobs
 // (cron_service.rs and its canonical, owners, notices and retirement parts).
 
-// managementRules are the codes and wording one management surface uses.
+// managementRules are the codes and wording one management surface uses; denial
+// is what only a lead or the user may do.
 type managementRules struct{ unavailable, denied, denial, reference string }
 
 var cronRules = managementRules{"SQUAD_CRON_IDENTITY_UNAVAILABLE", "SQUAD_CRON_PERMISSION_DENIED",
-	"Only the recorded user or this squad's lead can change jobs.", "Core returned an incomplete cron reference."}
+	"change its jobs", "Core returned an incomplete cron reference."}
 
 // ManagementActor is who changes a job: an identity and its name.
 type ManagementActor struct{ ID, Name string }
@@ -35,6 +36,9 @@ func managementText(value any, key string, rules managementRules) (string, *Squa
 
 func managementMember(core *Core, selector string, rules managementRules) (ManagementActor, *SquadError) {
 	shown, err := core.JSON("identity", "show", selector)
+	if err != nil && err.Code == "NAME_NOT_FOUND" {
+		return ManagementActor{}, agentMissing(selector)
+	}
 	if err != nil {
 		return ManagementActor{}, err
 	}
@@ -46,7 +50,7 @@ func managementMember(core *Core, selector string, rules managementRules) (Manag
 	return ManagementActor{id, name}, err
 }
 
-const noCallerIdentity = "No caller identity. Use a bound pane or specify --identity."
+const noCallerIdentity = "Not done: TMT cannot tell who is asking, because this shell is not in a terminal of the user or of an agent. Run it in one."
 
 // An explicit selector or a bound pane takes precedence over the human fallback.
 func managementActor(core *Core, explicit *string, rules managementRules) (ManagementActor, *SquadError) {
@@ -68,7 +72,7 @@ func managementActor(core *Core, explicit *string, rules managementRules) (Manag
 		return ManagementActor{}, err
 	}
 	if user == nil {
-		return ManagementActor{}, newError("SQUAD_SENDER_UNKNOWN", "Record yourself with tmt ops squad me <name>, or supply --identity.")
+		return ManagementActor{}, newError("SQUAD_SENDER_UNKNOWN", "Not done: TMT does not know your name yet. Set it once, then repeat the command: tmt ops squad me <name>")
 	}
 	return ManagementActor{user.ID, user.Name}, nil
 }
@@ -80,7 +84,7 @@ func managementActiveIdentity(core *Core, id string, rules managementRules) (str
 	}
 	value := firstOf(Path(refs, "identities"))
 	if Path(value, "id") != id || Path(value, "found") != true || Path(value, "retired") != false {
-		return "", newError(rules.unavailable, "The selected identity no longer exists or has retired.")
+		return "", newError(rules.unavailable, "Not done: this agent was removed. Choose another: tmt ls")
 	}
 	return managementText(value, "name", rules)
 }
@@ -115,14 +119,26 @@ func managementStanding(core *Core, selected *Squad, actor ManagementActor, rule
 	return managementAccess{roster, false}, nil
 }
 
-// Digest and manual dispatch remain manager-only.
+// denied names who may do it instead. also is anyone else the rule admits.
+func (access managementAccess) denied(selected *Squad, actor ManagementActor, rules managementRules, also string) *SquadError {
+	lead := "the lead of " + selected.Name
+	if leads := leadsOf(access.roster); len(leads) > 0 {
+		lead += " (" + leads[0].name + ")"
+	}
+	if also != "" {
+		lead = also + ", " + lead
+	}
+	return newError(rules.denied, "Not done: "+actor.Name+" does not lead "+selected.Name+". Only "+lead+" or the user can "+rules.denial+", in their own terminal.")
+}
+
+// Manual dispatch remains manager-only.
 func managementAdmit(core *Core, selected *Squad, actor ManagementActor, rules managementRules) ([]*Member, *SquadError) {
 	access, err := managementStanding(core, selected, actor, rules)
 	if err != nil {
 		return nil, err
 	}
 	if !access.manager {
-		return nil, newError(rules.denied, rules.denial)
+		return nil, access.denied(selected, actor, rules, "")
 	}
 	return access.roster, nil
 }
@@ -171,6 +187,9 @@ func (v *JobView) Document() *Object {
 	next := make([]any, len(v.NextMS))
 	for i, ms := range v.NextMS {
 		next[i] = Num(ms)
+	}
+	if v.Job.display != "" {
+		value.Set("displayId", v.Job.display)
 	}
 	return value.Set("squad", v.Squad).Set("owner", optionalText(v.OwnerName)).Set("ownerMissing", v.OwnerMissing).
 		Set("stateLabel", v.StateLabel()).Set("scheduleText", ScheduleText(v.Job.Schedule)).Set("nextMs", next).
@@ -226,19 +245,24 @@ func cronRoom(core *Core, expected string) (*Squad, *SquadError) {
 	full, _ := Str(Path(observed, "name"))
 	name, prefixed := strings.CutPrefix(full, "squad-")
 	if Path(observed, "id") != expected || Path(observed, "retired") != false || !uuidLike(expected) || !prefixed || !validSquadName(name) {
-		return nil, newError("SQUAD_CRON_ROOM_CONFLICT", "The squad room is unavailable; reload the job list.")
+		return nil, newError("SQUAD_CRON_ROOM_CONFLICT", "Not done: this squad was deleted or renamed. List the jobs again: tmt ops squad cron ls")
 	}
 	return &Squad{Name: name, RoomID: expected}, nil
 }
 
-func cronOwner(core *Core, roster []*Member, id string) *SquadError {
-	if _, err := managementActiveIdentity(core, id, cronRules); err != nil {
+func cronOwner(core *Core, squad *Squad, roster []*Member, id string) *SquadError {
+	name, err := managementActiveIdentity(core, id, cronRules)
+	if err != nil {
 		return err
 	}
 	if !slices.ContainsFunc(roster, func(m *Member) bool { return m.ID == id }) {
-		return newError("SQUAD_NOT_A_MEMBER", "The job owner must be a current member of this squad.")
+		return notInSquad("Not saved", squad, name)
 	}
 	return nil
+}
+
+func notInSquad(what string, squad *Squad, name string) *SquadError {
+	return newError("SQUAD_NOT_A_MEMBER", what+": "+name+" is not in squad "+squad.Name+". Add it first: tmt ops squad add "+ShellWord(name)+" --squad "+squad.Name)
 }
 
 // canonicalJob is one Core job projected as a squad timer.
@@ -289,6 +313,7 @@ func decodeCanonical(row any) (canonicalJob, *SquadError) {
 	if err != nil {
 		return canonicalJob{}, err
 	}
+	job.display, _ = Str(Path(row, "displayId"))
 	current := canonicalJob{id: id, title: Path(definition, "title"), job: job, ownerMissing: Path(row, "state") == "no_owner"}
 	if raw := Path(row, "nextRunAtMs"); raw != nil {
 		next, ok := i64Of(raw)
@@ -309,16 +334,13 @@ func cronRead(core *Core, input *Object, deadline time.Time) (any, *SquadError) 
 }
 
 func tooManyTimers() *SquadError {
-	return newError("SQUAD_CRON_STORE_INVALID", "The projected timers exceed 16 MiB; select a squad to narrow the read.")
+	return newError("SQUAD_CRON_STORE_INVALID", "There are too many jobs to read at once. Choose one squad with --squad <name>.")
 }
 
-// canonicalJobs lists the legacy squad timers, of one room when given.
-func canonicalJobs(core *Core, room *string) ([]canonicalJob, *SquadError) {
-	deadline := time.Now().Add(15 * time.Second)
+// eachJobRow reads Core's jobs, of one room when given, page by page.
+func eachJobRow(core *Core, room *string, deadline time.Time, visit func(id string, row any) *SquadError) *SquadError {
 	var cursor any
 	cursors, ids := map[string]bool{}, map[string]bool{}
-	bytes := 0
-	var result []canonicalJob
 	var roomInput any
 	if room != nil {
 		roomInput = *room
@@ -326,53 +348,141 @@ func canonicalJobs(core *Core, room *string) ([]canonicalJob, *SquadError) {
 	for {
 		document, err := cronRead(core, Obj("view", "jobs", "squadRoomId", roomInput, "limit", Num(128), "cursor", cursor), deadline)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		rows, ok := Arr(Path(document, "jobs"))
 		if Encode(Path(document, "schemaVersion")) != "1" || !ok || len(rows) > 128 {
-			return nil, cronMalformed()
+			return cronMalformed()
 		}
 		for _, row := range rows {
-			if bytes += len(Encode(row)); bytes > 16<<20 {
-				return nil, tooManyTimers()
-			}
 			id, ok := Str(Path(row, "jobId"))
 			if !ok || !uuidLike(id) || ids[id] {
-				return nil, cronMalformed()
+				return cronMalformed()
 			}
 			ids[id] = true
-			if Path(row, "legacy") == nil {
-				continue
+			if err := visit(id, row); err != nil {
+				return err
 			}
-			shown, err := cronRead(core, Obj("view", "job", "jobId", id), deadline)
-			if err != nil {
-				return nil, err
-			}
-			if Encode(Path(shown, "schemaVersion")) != "1" || Path(shown, "job", "jobId") != id {
-				return nil, cronMalformed()
-			}
-			current, err := decodeCanonical(Path(shown, "job"))
-			if err != nil {
-				return nil, err
-			}
-			if room != nil && current.job.RoomID != *room {
-				return nil, cronMalformed()
-			}
-			if bytes += len(Encode(current.job.Document())); bytes > 16<<20 {
-				return nil, tooManyTimers()
-			}
-			result = append(result, current)
 		}
 		cursor = Path(document, "nextCursor")
 		if cursor == nil {
-			return result, nil
+			return nil
 		}
 		token, ok := Str(cursor)
 		if !ok || token == "" || len(token) > 512 || len(rows) == 0 || cursors[token] {
-			return nil, cronMalformed()
+			return cronMalformed()
 		}
 		cursors[token] = true
 	}
+}
+
+// canonicalJobs lists the legacy squad timers, of one room when given.
+func canonicalJobs(core *Core, room *string) ([]canonicalJob, *SquadError) {
+	deadline := time.Now().Add(15 * time.Second)
+	bytes := 0
+	var result []canonicalJob
+	err := eachJobRow(core, room, deadline, func(id string, row any) *SquadError {
+		if bytes += len(Encode(row)); bytes > 16<<20 {
+			return tooManyTimers()
+		}
+		if Path(row, "legacy") == nil {
+			return nil
+		}
+		shown, err := cronRead(core, Obj("view", "job", "jobId", id), deadline)
+		if err != nil {
+			return err
+		}
+		if Encode(Path(shown, "schemaVersion")) != "1" || Path(shown, "job", "jobId") != id {
+			return cronMalformed()
+		}
+		current, err := decodeCanonical(Path(shown, "job"))
+		if err != nil {
+			return err
+		}
+		if room != nil && current.job.RoomID != *room {
+			return cronMalformed()
+		}
+		if bytes += len(Encode(current.job.Document())); bytes > 16<<20 {
+			return tooManyTimers()
+		}
+		result = append(result, current)
+		return nil
+	})
+	return result, err
+}
+
+// squadJob is any job of a squad's room, a timer or not.
+type squadJob struct {
+	id, display, owner string
+	revision           uint64
+	paused             bool
+}
+
+func squadJobs(core *Core, room string) ([]squadJob, *SquadError) {
+	var jobs []squadJob
+	err := eachJobRow(core, &room, time.Now().Add(15*time.Second), func(id string, row any) *SquadError {
+		display, ok := Str(Path(row, "displayId"))
+		revision, revisionOK := U64(Path(row, "revision"))
+		if !ok || !revisionOK {
+			return cronMalformed()
+		}
+		owner, _ := Str(Path(row, "target", "identityName"))
+		jobs = append(jobs, squadJob{id: id, display: display, owner: owner, revision: revision, paused: Path(row, "manualPause") != nil})
+		return nil
+	})
+	return jobs, err
+}
+
+// ownerValue is the owner's name, or null for a job that nobody runs.
+func (j squadJob) ownerValue() any {
+	if j.owner == "" {
+		return nil
+	}
+	return j.owner
+}
+
+// pauseSquadJobs pauses what still runs in a squad that nobody is left in, and
+// returns all of its jobs.
+func pauseSquadJobs(core *Core, squad *Squad) ([]any, *SquadError) {
+	jobs, err := squadJobs(core, squad.RoomID)
+	if err != nil {
+		return nil, err
+	}
+	rows := []any{}
+	for _, job := range jobs {
+		if !job.paused {
+			current := canonicalJob{id: job.id, job: CronJob{Revision: job.revision}}
+			if err := departurePause(core, current, "squad "+squad.Name+" deleted"); err != nil {
+				return nil, err
+			}
+		}
+		rows = append(rows, Obj("id", job.display, "jobId", job.id))
+	}
+	return rows, nil
+}
+
+// pausedJobs lists the squad's jobs that are paused at this moment, or nil when
+// they cannot be read.
+func pausedJobs(core *Core, squad *Squad) any {
+	jobs, err := squadJobs(core, squad.RoomID)
+	if err != nil {
+		return nil
+	}
+	rows := []any{}
+	for _, job := range jobs {
+		if job.paused {
+			rows = append(rows, Obj("id", job.display, "jobId", job.id))
+		}
+	}
+	return rows
+}
+
+func cronMissing(core *Core, key JobKey) *SquadError {
+	squad, list := "This squad", "tmt ops squad cron ls"
+	if room, err := cronRoom(core, key.RoomID); err == nil {
+		squad, list = "Squad "+room.Name, list+" --squad "+room.Name
+	}
+	return newError("SQUAD_CRON_NOT_FOUND", squad+" has no job "+key.ID+". See its jobs: "+list)
 }
 
 func selectedJob(core *Core, key JobKey, revision uint64) (canonicalJob, *SquadError) {
@@ -383,12 +493,12 @@ func selectedJob(core *Core, key JobKey, revision uint64) (canonicalJob, *SquadE
 	for _, current := range jobs {
 		if current.job.ID() == key.ID {
 			if current.job.Revision != revision {
-				return canonicalJob{}, newError("SQUAD_CRON_REVISION_CONFLICT", "The job changed; reload before trying again.")
+				return canonicalJob{}, newError("SQUAD_CRON_REVISION_CONFLICT", "Not saved: the job changed at the same moment. Look at it again and repeat.")
 			}
 			return current, nil
 		}
 	}
-	return canonicalJob{}, newError("SQUAD_CRON_NOT_FOUND", "The job no longer exists in this squad room.")
+	return canonicalJob{}, cronMissing(core, key)
 }
 
 // writeJob sends one orchestration.write phase as actor, or as this process's
@@ -471,7 +581,7 @@ func writtenJob(row any) (CronJob, *SquadError) {
 		state = "on"
 	}
 	current, err := decodeCanonical(Obj("jobId", Path(row, "id"), "revision", Path(row, "revision"), "legacy", Path(row, "legacy"),
-		"definition", definition, "state", state, "nextRunAtMs", nil))
+		"displayId", Path(row, "displayId"), "definition", definition, "state", state, "nextRunAtMs", nil))
 	return current.job, err
 }
 
@@ -598,7 +708,7 @@ func projectJobs(core *Core, squad *Squad, count int, nowMS int64) ([]JobView, *
 			}
 		}
 		if missing {
-			view.Warnings = append(view.Warnings, newError("SQUAD_CRON_OWNER_MISSING", "Paused: owner missing from this squad. Reassign if needed, then resume explicitly."))
+			view.Warnings = append(view.Warnings, newError("SQUAD_CRON_OWNER_MISSING", "Paused: its owner is not in this squad. Give it another owner if needed, then resume it."))
 		}
 		if unheld != nil {
 			view.Warnings = append(view.Warnings, unheld)
@@ -643,7 +753,7 @@ func sendCronNotice(core *Core, job *CronJob, action, recipient, message string,
 	}
 	items, ok := Arr(Path(receipt, "items"))
 	if !ok || len(items) != 1 || Path(items[0], "recipientId") != recipient || Path(items[0], "acceptance") != "queued" {
-		return newError("SQUAD_CRON_NOTICE_FAILED", "The job committed, but its change announcement was not queued.")
+		return newError("SQUAD_CRON_NOTICE_FAILED", "The job was saved, but its owner was not told about it.")
 	}
 	return nil
 }
@@ -838,7 +948,7 @@ func admittedJob(core *Core, key JobKey, revision uint64, actor *ManagementActor
 		return CronJob{}, "", err
 	}
 	if current.job.OwnerID == nil {
-		return CronJob{}, "", newError("SQUAD_CRON_NO_OWNER", "Reassign this job before sending or resuming it.")
+		return CronJob{}, "", newError("SQUAD_CRON_NO_OWNER", "Not done: this job has no owner. Give it one first: tmt ops squad cron reassign "+selected.Name+" "+key.ID+" <agent>")
 	}
 	name, err := observeOwner(core, roster, *current.job.OwnerID)
 	if err != nil {
@@ -848,7 +958,7 @@ func admittedJob(core *Core, key JobKey, revision uint64, actor *ManagementActor
 		if _, err := pauseCurrent(core, current, *current.job.OwnerID); err != nil {
 			return CronJob{}, "", err
 		}
-		return CronJob{}, "", newError("SQUAD_NOT_A_MEMBER", "The job owner is missing from this squad; the job remains paused.")
+		return CronJob{}, "", newError("SQUAD_NOT_A_MEMBER", "Not done: the job's owner is not in this squad. The job stays paused; add the owner or choose another.")
 	}
 	return current.job, selected.Name, nil
 }
@@ -975,12 +1085,12 @@ func ShowCronJob(core *Core, key JobKey, nowMS int64) (JobView, *SquadError) {
 			return view, nil
 		}
 	}
-	return JobView{}, newError("SQUAD_CRON_NOT_FOUND", "The job does not exist in this squad room.")
+	return JobView{}, cronMissing(core, key)
 }
 
 func validCronMessage(message string) *SquadError {
 	if strings.TrimSpace(message) == "" || len(message) > 1048576 {
-		return newError("SQUAD_CRON_MESSAGE_INVALID", "Use a nonempty message of at most 1 MiB.")
+		return newError("SQUAD_CRON_MESSAGE_INVALID", "The message is empty or longer than 1 MiB. Write what the agent should get.")
 	}
 	return nil
 }
@@ -1009,7 +1119,7 @@ func ApplyCron(core *Core, actor ManagementActor, change CronChange, nowMS int64
 	var action string
 	var mutation *Object
 	if change.Add {
-		if err := cronOwner(core, roster, change.OwnerID); err != nil {
+		if err := cronOwner(core, selected, roster, change.OwnerID); err != nil {
 			return CronApplied{}, err
 		}
 		if err := validCronMessage(change.Message); err != nil {
@@ -1054,7 +1164,7 @@ func ApplyCron(core *Core, actor ManagementActor, change CronChange, nowMS int64
 			action, kind = "paused", "job.pause"
 		case CronResume:
 			if after.OwnerID == nil {
-				return CronApplied{}, newError("SQUAD_CRON_NO_OWNER", "Reassign this job before resuming it.")
+				return CronApplied{}, newError("SQUAD_CRON_NO_OWNER", "Not resumed: this job has no owner. Give it one first: tmt ops squad cron reassign "+selected.Name+" "+change.Key.ID+" <agent>")
 			}
 			name, err := observeOwner(core, roster, *after.OwnerID)
 			if err != nil {
@@ -1064,11 +1174,11 @@ func ApplyCron(core *Core, actor ManagementActor, change CronChange, nowMS int64
 				if _, err := pauseCurrent(core, current, *after.OwnerID); err != nil {
 					return CronApplied{}, err
 				}
-				return CronApplied{}, newError("SQUAD_NOT_A_MEMBER", "The owner is missing from this squad; the job stays paused.")
+				return CronApplied{}, newError("SQUAD_NOT_A_MEMBER", "Not resumed: the job's owner is not in this squad. Add the owner or choose another.")
 			}
 			action, kind = "resumed", "job.resume"
 		case CronReassign:
-			if err := cronOwner(core, roster, m.OwnerID); err != nil {
+			if err := cronOwner(core, selected, roster, m.OwnerID); err != nil {
 				return CronApplied{}, err
 			}
 			if after.Pause == nil && after.OwnerID != nil {
@@ -1110,7 +1220,7 @@ func ApplyCron(core *Core, actor ManagementActor, change CronChange, nowMS int64
 				return CronApplied{}, unavailable("Core did not propose a squad job number.")
 			}
 			if Path(proposed, "roomId") != selected.RoomID {
-				return CronApplied{}, newError("SQUAD_CRON_ROOM_CONFLICT", "Core proposed a different squad room.")
+				return CronApplied{}, newError("SQUAD_CRON_ROOM_CONFLICT", "Not saved: the squad changed at the same moment. Run the command again.")
 			}
 			key = JobKey{selected.RoomID, "c" + strconv.FormatUint(number, 10)}
 		}

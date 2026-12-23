@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -285,10 +286,10 @@ func candidateSyntax(raw []byte) error {
 			return nil
 		}
 		end += int64(len(raw[end:]) - len(bytes.TrimLeft(raw[end:], " \t\r\n")))
-		return refuse(end, "", "invalid-json", "expected the end of the plan")
+		return refuse(end, "", "invalid-json", "expected the end of the file")
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return refuse(0, "", "empty", "the plan is empty")
+		return refuse(0, "", "empty", "the file is empty")
 	}
 	var syntax *jsontext.SyntacticError
 	if !errors.As(err, &syntax) {
@@ -454,7 +455,10 @@ func ReadNewPlanFile(path, newID string) (core.OrchPlan, *core.RequestFailure) {
 
 func readCandidateFile(path, newID string) (core.OrchPlan, *core.RequestFailure) {
 	data, err := readOrchFile(path, PlanDocumentLimit)
-	if errors.Is(err, core.ErrOrchInput) {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		err = candidateRefusal("--file", "unreadable", "names "+path+", and there is no such file")
+	case errors.Is(err, core.ErrOrchInput):
 		err = candidateRefusal("--file", "unreadable", "must name a readable regular file, not a symbolic link")
 	}
 	var plan core.OrchPlan
@@ -473,7 +477,7 @@ func readOrchFile(path string, maximum int) ([]byte, error) {
 	}
 	parent, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
-		return nil, core.ErrOrchInput
+		return nil, errors.Join(core.ErrOrchInput, err)
 	}
 	defer parent.Close()
 	dir, err := parent.Open(".")
@@ -483,7 +487,7 @@ func readOrchFile(path string, maximum int) ([]byte, error) {
 	defer dir.Close()
 	file, err := sys.OpenEntryNoFollow(dir, filepath.Base(path), os.O_RDONLY, 0)
 	if err != nil {
-		return nil, core.ErrOrchInput
+		return nil, errors.Join(core.ErrOrchInput, err)
 	}
 	defer file.Close()
 	info, err := file.Stat()

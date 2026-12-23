@@ -105,9 +105,9 @@ func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
 	}
 	plan.priority, plan.noReply, plan.fyi = talkIntent(inv)
 	if inv.has("max-wait") {
-		ms, ok := digestsettings.DurationMillis(inv.options["max-wait"])
-		if !ok || !core.ValidLowMaxWaitMs(ms) {
-			return plan, talkUsage("--max-wait must be a duration from 30s to 60m.")
+		ms := orchDuration(inv.options["max-wait"], core.RetentionDayMs)
+		if !core.ValidLowMaxWaitMs(ms) {
+			return plan, talkUsage("--max-wait: " + durationProblem(inv.options["max-wait"], "Use a time from 30s to 60m, for example 10m."))
 		}
 		plan.lowMaxWaitMs = ms
 	}

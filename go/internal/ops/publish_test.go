@@ -168,7 +168,7 @@ func TestNoConsentChangesNothing(t *testing.T) {
 		t.Fatalf("%q %q", message, hint)
 	}
 	outcome, err = f.setLead("two", ConsentAsk, "n\n")
-	if message, _ := leadFailure(t, outcome, err); message != "Declined; nothing was changed." {
+	if message, _ := leadFailure(t, outcome, err); message != "Nothing was changed: you said no." {
 		t.Fatal(message)
 	}
 	f.untouched(t)

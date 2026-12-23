@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,7 +45,7 @@ func (r whyReport) ExitStatus() int            { return 0 }
 func (r whyReport) Human(w io.Writer) error {
 	terminal := outputTerminal(w)
 	if len(r.view.Items) == 0 {
-		return clistyle.WriteHint(w, terminal, "No recorded decision. Slice 1 provides the journal; live producers arrive in slices 2–4.")
+		return clistyle.WriteHint(w, terminal, "Nothing is recorded for this yet.")
 	}
 	table := clistyle.NewTable(clistyle.ColumnFixed, clistyle.ColumnFixed, clistyle.ColumnFixed, clistyle.ColumnName)
 	for _, entry := range r.view.Items {
@@ -120,7 +121,7 @@ func runOrchWhy(ctx context.Context, root home.Root, inv invocation) output.Repo
 		query.Before = &before
 	}
 	if !orchestration.ValidWhy(query) {
-		return bindingFailure("ORCH_INPUT_INVALID", "Invalid orchestration input or calendar selection.", 1)
+		return bindingFailure("ORCH_INPUT_INVALID", "This needs the ID of a message, an agent or a job, for example req_… or job:<id>. "+strconv.Quote(inv.operands[0])+" is none of them.", 1)
 	}
 
 	return withOrchStore(ctx, root, func(reader orchStore, now uint64) output.Report {
@@ -141,6 +142,7 @@ type orchStore interface {
 	ports.OrchJobWriter
 	ports.Store
 	SquadLeads(context.Context) (map[core.IdentityID][]string, error)
+	MemberLeads(context.Context, core.IdentityID) (map[core.IdentityID]string, error)
 }
 
 func withOrchStore(ctx context.Context, root home.Root, run func(orchStore, uint64) output.Report) output.Report {

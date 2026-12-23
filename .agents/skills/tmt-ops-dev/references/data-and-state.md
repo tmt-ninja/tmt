@@ -51,6 +51,9 @@ skill (`extensions/tmt-ops/skills/tmt-ops/SKILL.md`).
   existing member (including a repeated name in one call) and preserves its state and
   task; only a missing state gets the configured initial value. `lead --none` reports
   a null lead and the former leads in `replaced`.
+- `add` looks for a name that nobody has for at most 1 second, for all names of the
+  command together. Core records a name only when `tmt run` binds the agent, so nothing
+  tells a launch in progress from a wrong name, and a wrong name must stay cheap.
 
 ## The user (`me`)
 

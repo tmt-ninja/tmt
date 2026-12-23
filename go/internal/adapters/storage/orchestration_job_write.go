@@ -157,7 +157,7 @@ func validateJobWrite(input core.OrchJobWrite) error {
 		if definition == nil || expected.FullMessage != nil {
 			return invalidJobWrite()
 		}
-		return requestFailure("ORCH_JOB_NOT_FOUND", "Job was not found.", 3)
+		return requestFailure("ORCH_JOB_NOT_FOUND", "No job has this ID. List them: tmt orch job ls", 3)
 	}
 	if job.ID != *q.JobID || !safeTime(job.Revision) || job.Revision >= core.MaxJSSafeInteger || expected.FullMessage == nil {
 		return invalidJobWrite()
@@ -209,7 +209,7 @@ func putJobDefinition(r records, current core.OrchJobWriteFence, d core.OrchJobD
 		return err
 	}
 	if !active {
-		return requestFailure("ORCH_JOB_NO_OWNER", "Job has no current owner.", 1)
+		return requestFailure("ORCH_JOB_NO_OWNER", "Not done: this job has no owner. Give it one first: tmt orch job reassign <job> <member>", 1)
 	}
 	check, err := encodeJobCheck(d.Check)
 	if err != nil {
@@ -384,13 +384,13 @@ func encodeJobWriteSchedule(schedule core.OrchJobSchedule) (string, error) {
 }
 
 func invalidJobWrite() *core.RequestFailure {
-	return requestFailure("ORCH_INPUT_INVALID", "Invalid job input, calendar or page selection.", 1)
+	return requestFailure("ORCH_INPUT_INVALID", "Not done: one of the job's values is not valid, such as its schedule, a date or a page. Add --help to the same command to see what each value takes.", 1)
 }
 
 func jobWriteConflict() *core.RequestFailure {
-	return requestFailure("ORCH_CONFLICT", "Job or policy changed. Preview again before saving.", 5)
+	return requestFailure("ORCH_CONFLICT", "Not saved: the job or the settings changed at the same moment. Run the command again.", 5)
 }
 
 func jobWriteLimit() *core.RequestFailure {
-	return requestFailure("ORCH_LIMIT", "Job operation exceeds its bounded expansion.", 1)
+	return requestFailure("ORCH_LIMIT", "This asks for too much at once. Choose a shorter time range or fewer jobs.", 1)
 }

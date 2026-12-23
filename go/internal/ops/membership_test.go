@@ -154,7 +154,7 @@ func TestTheUserCannotJoinAndOthersStillDo(t *testing.T) {
 		t.Fatal(calls)
 	}
 	failures := membershipFailures("add", outcome.Document)
-	if len(failures) != 1 || failures[0][0] != "Could not add ben: 'ben' is you (Core's user.name), not an agent. Set another name with tmt ops squad me <name> first." {
+	if len(failures) != 1 || failures[0][0] != "ben was not added. 'ben' is your own name, not an agent. To use this name for an agent, choose another for yourself: tmt ops squad me <name>" {
 		t.Fatal(failures)
 	}
 	if text := membershipText("add", outcome.Document, plain); text != "✓ Added worker to squad p (state working)\n" {

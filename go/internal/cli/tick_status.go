@@ -42,7 +42,7 @@ func runTickStatus(root home.Root, inv invocation, stdout, stderr io.Writer) int
 	if err != nil {
 		return publishTickFailure(stdout, stderr, inv.json, err)
 	}
-	holder := "null"
+	holder := "none"
 	if !inv.json && status.Holder != nil {
 		data, err := jsonv2.Marshal(status.Holder)
 		if err != nil {

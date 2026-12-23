@@ -71,6 +71,9 @@ func resolveLaunch(core *Core, name string) (*Squad, *SquadError) {
 	}
 	squad := Squad{Name: name}
 	shown, err := core.API("rooms.roster", Obj("room", roomName(name), "metadataPrefix", squad.Prefix()))
+	if err != nil && err.Code == "ROOM_AMBIGUOUS" {
+		return nil, squadTwice(core, name)
+	}
 	return namedRoom(name, shown, err)
 }
 
