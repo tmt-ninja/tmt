@@ -114,6 +114,16 @@ and storage-only `identity ls` do not gain `driverSupport`. Human `ls` shows a
 dimmed `basic` note after the row of a running agent whose identified driver is
 `basic`, where no action (`stale`, `shell`, a resume hint) takes the slot.
 
+## List person mark
+
+Collection `tmt ls --json` identity rows include `person: true` exactly when the
+identity's stored metadata has the reserved entry `user` = `true`
+([the person's identity](extension-api.md#the-persons-identity)). The key is absent
+otherwise, never `false` or null, and an older Core never writes it. Consumers
+recognize a person by this key alone, never by name, presence or lifetime: an agent
+can have the person's name. The row keeps its other fields, and human `ls` shows the
+person as before. Named or direct-pane inspection and `identity ls` do not gain the key.
+
 ## Plain program
 
 A `tmt run <name> <program>` whose program no built-in driver claims (a shell, a

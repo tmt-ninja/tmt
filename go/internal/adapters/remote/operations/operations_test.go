@@ -630,6 +630,52 @@ func TestAgentsListForwardsOnlyBoundedRuntimeEvidenceWithOneScopedCoreRead(t *te
 	assertOneList(t, door, core, before)
 }
 
+// The first send creates the person's identity in Core. The next list leaves
+// it out by Core's person mark, never by name or presence.
+func TestAgentsListLeavesOutThePersonAfterAFirstSend(t *testing.T) {
+	agent, namesake := remoteprotocol.NewID(), remoteprotocol.NewID()
+	agents := `{"id":"` + agent + `","name":"Agent","presence":"active"},{"id":"` + namesake +
+		`","name":"owner","presence":"offline","person":false}`
+	door := newOwnerDoor(t, doorOptions{kind: "browser"})
+	core := newCoreFixture(t)
+	core.write("agents", `{"identities":[`+agents+`]}`)
+	operations := core.operations()
+	session := door.open()
+	sequence := 0
+	list := func() []string {
+		t.Helper()
+		sequence++
+		var ids []string
+		for _, row := range door.append(operations, door.wire(session, sequence, "agents.list", []byte("{}")))["identities"].([]any) {
+			if has(row.(map[string]any), "person") {
+				t.Fatalf("the mark is Core's, not the client's: %v", row)
+			}
+			ids = append(ids, path(row, "id").(string))
+		}
+		return ids
+	}
+	want := []string{agent, namesake}
+	if got := list(); !slices.Equal(got, want) {
+		t.Fatalf("before the send = %v", got)
+	}
+	sequence++
+	if sent := door.append(operations, door.sendWire(session, sequence, remoteprotocol.NewID(), agent, "first")); sent["state"] != "accepted" || core.asked("user.identity") != 1 {
+		t.Fatalf("send = %v", sent)
+	}
+	row := `,{"id":"` + person + `","name":"owner-user","presence":"offline"`
+	core.write("agents", `{"identities":[`+agents+row+`,"person":true}]}`)
+	for range 2 {
+		if got := list(); !slices.Equal(got, want) {
+			t.Fatalf("after the send = %v, want %v", got, want)
+		}
+	}
+	// A Core older than the mark lists as before.
+	core.write("agents", `{"identities":[`+agents+row+`}]}`)
+	if got := list(); !slices.Equal(got, append(want, person)) {
+		t.Fatalf("unmarked list = %v", got)
+	}
+}
+
 func assertOneList(t *testing.T, door *ownerDoor, core *coreFixture, before string) {
 	t.Helper()
 	if door.journalSnapshot() != before {

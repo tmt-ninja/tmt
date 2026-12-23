@@ -53,6 +53,47 @@ func TestLifetimeListingProcess(t *testing.T) {
 	})
 }
 
+// The listing marks the person by the stored user=true entry alone: an agent
+// that holds the wanted name first, or carries another user value, is no person.
+func TestListingMarksThePersonProcess(t *testing.T) {
+	t.Parallel()
+	forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+		const login = "Ada"
+		w.jsonCommand("config", "set", "user.name", login, "--global")
+		caller, _ := w.paneCaller()
+		caller.jsonCommand("name", login)
+		w.createIdentity("Helper")
+		w.jsonCommand("identity", "meta", "set", "user", "false", "--identity", "Helper")
+		listed := func(document map[string]any) map[string]any {
+			t.Helper()
+			marks := map[string]any{}
+			for _, item := range document["identities"].([]any) {
+				row := item.(map[string]any)
+				marks[row["name"].(string)] = row["person"]
+			}
+			return marks
+		}
+		requireJSONEqual(t, "before the person", listed(w.jsonCommand("ls")), map[string]any{login: nil, "Helper": nil})
+
+		person := w.api("user.identity", map[string]any{}, "").body
+		if person["name"] != login+"-user" || person["renamedFrom"] != login {
+			t.Fatalf("user.identity = %v", person)
+		}
+		want := map[string]any{login: nil, "Helper": nil, login + "-user": true}
+		requireJSONEqual(t, "ls --json", listed(w.jsonCommand("ls")), want)
+		requireJSONEqual(t, "board.members", listed(w.api("board.members", map[string]any{}, "").body), want)
+		// People still see the person, and a named result keeps its shape.
+		w.requireOutput([]string{"ls"}, login+"-user")
+		if _, has := w.jsonCommand("ls", login+"-user")["person"]; has {
+			t.Fatal("a named result gained person")
+		}
+
+		// A rename keeps the mark; it never follows the name.
+		w.jsonCommand("rename", login+"-user", "Someone")
+		requireJSONEqual(t, "renamed", listed(w.jsonCommand("ls")), map[string]any{login: nil, "Helper": nil, "Someone": true})
+	})
+}
+
 func TestUnicodeListingProcess(t *testing.T) {
 	t.Parallel()
 	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {

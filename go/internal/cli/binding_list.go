@@ -160,6 +160,7 @@ type bindingPresence struct {
 	resume        *bindingResumeDocument
 	runningDriver *core.DriverName
 	driverSupport string
+	person        bool
 }
 
 func (b bindingCLI) presence(ctx context.Context, entry bindingEntry) bindingPresence {
@@ -372,6 +373,7 @@ type bindingListDocument struct {
 	Hue           core.DriverHue         `json:"hue,omitempty"`
 	DriverSupport string                 `json:"driverSupport,omitempty"`
 	PlainProgram  *string                `json:"plainProgram,omitempty"`
+	Person        bool                   `json:"person,omitzero"`
 	Address       *string                `json:"address"`
 	Driver        *string                `json:"driver"`
 }
@@ -380,6 +382,7 @@ func (p bindingPresence) listed() bindingListDocument {
 	row := bindingListDocument{
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
 		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
+		Person: p.person,
 	}
 	if row.RunningDriver != nil {
 		row.Hue, _ = core.BuiltinDriverHue(string(*row.RunningDriver))
@@ -719,6 +722,7 @@ type listedBinding struct {
 	display   *core.RuntimeDisplay
 	learning  *core.SessionLearningDisplay
 	preferred *core.DriverName
+	person    bool
 }
 
 type listMode uint8
@@ -832,6 +836,17 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 				current[entry.identity.ID] = entry
 			}
 		}
+		persons := make(map[core.IdentityID]bool)
+		if withSupport {
+			marked := "true"
+			identities, err := tx.Identities().ListMatchingMetadata([]core.MetadataFilter{{Key: "user", Value: &marked}})
+			if err != nil {
+				return err
+			}
+			for _, identity := range identities {
+				persons[identity.ID] = true
+			}
+		}
 		for _, prior := range entries {
 			var probe core.EndpointProbe
 			if prior.binding != nil {
@@ -856,7 +871,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			if err != nil {
 				return rememberedDisplayFailure()
 			}
-			listed := listedBinding{reconciledBinding: row, display: display}
+			listed := listedBinding{reconciledBinding: row, display: display, person: persons[row.entry.identity.ID]}
 			if row.state == core.BindingActive {
 				listed.learning, err = readBindingLearning(tx.Bindings(), row.entry.binding, now)
 				if err != nil {
@@ -908,6 +923,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		if withSupport {
 			row.driverSupport = listingDriverSupport(row, entry.display, entry.preferred)
 		}
+		row.person = entry.person
 		rows = append(rows, row)
 	}
 	slices.SortFunc(rows, func(a, b bindingPresence) int {

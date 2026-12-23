@@ -207,6 +207,19 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     await expect(panel.locator('script')).toHaveCount(0);
     await expect(first.frameLocator('iframe').locator('[data-colab-thread]')).toHaveCount(0);
     await expect(panel.locator('.annotation-compose > details')).toHaveCount(0);
+    // The first send made the person's own identity in Core. The list offers the agent and nobody
+    // else, now and when it is read again (#7122).
+    expect(world.coreCalls().some((call) => call.operation === 'user.identity')).toBe(true);
+    const onlyAgentOption = async () => {
+      const options = first.getByRole('option');
+      const option = first.getByRole('option', {
+        name: `@${agent.name} · This machine`,
+        exact: true,
+      });
+      await expect(option).toBeVisible();
+      await expect(options).toHaveCount(1);
+      return option;
+    };
     for (const width of [1440, 390]) {
       await first.setViewportSize({ width, height: 900 });
       for (const theme of ['light', 'dark']) {
@@ -219,12 +232,7 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
           userTurn.getByRole('button', { name: 'Message actions', exact: true }),
         ).toHaveCount(0);
         await input.fill('@');
-        // The agent's own option. The list also offers the person's own identity once it has been
-        // read again after the first send; that row is tracked in #7122.
-        const option = first.getByRole('option', {
-          name: `@${agent.name} · This machine`,
-          exact: true,
-        });
+        const option = await onlyAgentOption();
         await expect(option).toBeInViewport();
         await expect
           .poll(() =>
@@ -314,6 +322,10 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     await expect(first.getByTestId('chat-thread')).toHaveCount(2);
     await expect(first.getByTestId('chat-panel')).toContainText('Ordinary page comment');
     await expect(askEntry(first, sent.operationId).getByTestId('ask-reply')).toHaveText(reply);
+    await input.fill('@');
+    await onlyAgentOption();
+    await input.press('Escape');
+    await input.fill('');
     await restartColab(world, door);
     await first.reload();
     await openChat(first);

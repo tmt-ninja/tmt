@@ -225,7 +225,8 @@ func (o *Operations) observe(permit *session.Permit, request readRequest) (jsont
 	return nil, invalid()
 }
 
-// agents projects tmt list to the identities this grant may reach.
+// agents projects tmt list to the agents this grant may reach: Core marks the
+// person's own identity, which is nobody to ask.
 func (o *Operations) agents(permit *session.Permit) (jsontext.Value, error) {
 	value, err := o.core.Agents(o.stop)
 	if err != nil {
@@ -252,7 +253,7 @@ func (o *Operations) agents(permit *session.Permit) (jsontext.Value, error) {
 		if !idOK {
 			return nil, invalid()
 		}
-		if !permit.Authority.PermitsAgent(id) {
+		if !permit.Authority.PermitsAgent(id) || get("person").Kind() == 't' {
 			continue
 		}
 		name, nameOK := text(get("name"))
