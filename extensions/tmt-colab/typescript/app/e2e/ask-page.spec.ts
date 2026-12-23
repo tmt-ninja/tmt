@@ -4383,7 +4383,7 @@ test('a long unbroken to-do wraps in the To-dos tab and leaves the others whole 
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(fixturePage);
-    await run(page, 'mount', { structuredOutline: true, todoTexts: texts });
+    await run(page, 'mount', { structuredOutline: true, creator: true, todoTexts: texts });
     await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
     await page
       .locator('.tmt-side-rail')
