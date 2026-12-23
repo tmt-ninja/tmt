@@ -332,7 +332,11 @@ func (d *directory) writeHolder(holder Holder) error {
 	if err != nil {
 		return err
 	}
-	stage := ".clock-" + rand.Text()
+	return d.replace(recordName, ".clock-"+rand.Text(), content)
+}
+
+// replace publishes content under name through a private stage file.
+func (d *directory) replace(name, stage string, content []byte) error {
 	file, err := d.open(stage, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
 	if err != nil {
 		return err
@@ -342,7 +346,7 @@ func (d *directory) writeHolder(holder Holder) error {
 	if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
 		return err
 	}
-	if err := d.root.Rename(stage, recordName); err != nil {
+	if err := d.root.Rename(stage, name); err != nil {
 		return err
 	}
 	return d.file.Sync()
