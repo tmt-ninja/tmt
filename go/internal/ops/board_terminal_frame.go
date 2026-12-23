@@ -466,6 +466,12 @@ func (a *boardApp) renderMemberFrame(buffer *tui.Buffer) {
 	}
 	look := a.look
 	framed, _ := t.framedIdentity()
+	if seen := t.seen[framed]; seen != nil {
+		// Core is asked again with a frame: a still screen needs one too.
+		if wait, ok := t.recheckIn(framed, seen, a.nowMS); ok {
+			a.clock.changesAt(a.nowMS + uint64(wait.Milliseconds()))
+		}
+	}
 	notice, hasNotice := t.inputNotice(framed)
 	if area.Height < 2 || area.Width < 20 {
 		a.paintTinyHeader(buffer, tui.NewRect(area.X, area.Y, area.Width, 1), notice, hasNotice)

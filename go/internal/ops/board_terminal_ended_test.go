@@ -231,6 +231,19 @@ func TestTextTypedAcrossTheEndActsOnNothing(t *testing.T) {
 	}
 }
 
+// Nothing on the screen moves after Ctrl-Z, and Core still is asked.
+func TestAStillScreenLearnsThatItsProgramPaused(t *testing.T) {
+	h := newHostedTerminal(t, "still")
+	h.answered(located{kind: locatedStream})
+	if h.b.Tick(time.Now()) {
+		t.Fatal("a fresh answer asks for a frame")
+	}
+	seen := h.b.app.terminal.seen[sceneMember]
+	if !h.b.Tick(time.UnixMilli(int64(seen.atMS + framedForMS))) {
+		t.Fatal("no frame, so Core is not asked, when its answer is a second old")
+	}
+}
+
 // The same for Ctrl-Z: a line typed into the dialog is not lost without a
 // word, and its Enter does not continue the program.
 func TestTextTypedIntoThePausedDialogIsAnswered(t *testing.T) {
