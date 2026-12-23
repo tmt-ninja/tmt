@@ -207,7 +207,7 @@ for (const { label, viewport, phone } of [
     expect(JSON.parse(first.text)).toMatchObject({ origins: [ORIGIN] });
 
     await page.reload();
-    await expect(page.locator('#status')).toContainText('already has a device for this origin');
+    await expect(page.locator('#status')).toContainText('already paired and signed in');
     expect((await shell(page)).status).toBe(200);
     await expect(page.locator('html')).toHaveJSProperty('scrollWidth', viewport.width);
 
@@ -239,4 +239,7 @@ for (const { label, viewport, phone } of [
     await owner('members', 'remove-machine', machines[0]!.clientId, '--json');
     expect((await shell(other)).status).not.toBe(200);
     expect(await signIn(other)).toBe('revoked');
+    // A removed browser takes a new invitation; nobody has to clear its storage first.
+    await pairBrowser(other, `${label} three`, phone);
+    expect((await shell(other)).status).toBe(200);
   });
