@@ -11,7 +11,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from 'react';
-import { useRouter } from '@tanstack/react-router';
+import { useRouter, useRouterState } from '@tanstack/react-router';
 import { BrowserDocumentTabs, type BrowserDocumentTab } from '@tmt/browser-ui/document-tabs';
 import '@tmt/browser-ui/document-tabs.css';
 import { BrowserTopBarLead } from '@tmt/browser-ui/react';
@@ -63,6 +63,7 @@ export function useDocumentTabs(
   pages: readonly PageSummary[] | undefined,
 ): DocumentTabs | undefined {
   const router = useRouter();
+  const opening = useRouterState({ select: (state) => state.status === 'pending' });
   // A link to a passage opens its tab there, the first time the reader looks at it. The address
   // holds pages only, so a reload before that opens the page at its top.
   const places = useRef(new Map<string, PageHint>());
@@ -140,13 +141,13 @@ export function useDocumentTabs(
       tabs: ids.map((id) => {
         const page = pages?.find((item) => item.id === id);
         const fields = page?.summary?.fields;
-        // A page the list does not hold may be deleted, or only past its end; one it holds may have
-        // no title read yet. Neither is an untitled page.
+        // A page the list does not hold may be deleted, only past its end, or still on its way; one it
+        // holds may have no title read yet. None is an untitled page.
         const own = names.get(id)?.title;
         const listed = !page ? undefined : page.titleMissing ? page.workNumber : pageTitle(page);
         const title =
           (id === current ? (own ?? listed) : (listed ?? own)) ??
-          (pages ? text.teamWork.menu.unlistedPage : text.loading);
+          (pages && !(id === current && opening) ? text.teamWork.menu.unlistedPage : text.loading);
         const same =
           page?.workNumber !== undefined &&
           ids.some((other) => {
@@ -187,7 +188,7 @@ export function useDocumentTabs(
       },
       closeOthers: () => current && keep([current]),
     };
-  }, [current, left, pathname, search, pages, router, names, name]);
+  }, [current, left, pathname, search, pages, router, names, name, opening]);
 }
 export const DocumentTabsContext = createContext<DocumentTabs | undefined>(undefined);
 

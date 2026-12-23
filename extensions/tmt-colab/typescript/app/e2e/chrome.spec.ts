@@ -561,7 +561,9 @@ for (const width of [1440, 390, 320])
         const nav = topbar.querySelector(':scope > .tmt-ui-topbar-navigation')!;
         const title = nav.querySelector(':scope > .tmt-ui-topbar-title')!;
         const boxes = (node: Element): Element[] =>
-          getComputedStyle(node).display === 'contents'
+          // A place the bar only keeps passes the pointer (#8814); what stands in it is a target.
+          getComputedStyle(node).display === 'contents' ||
+          getComputedStyle(node).pointerEvents === 'none'
             ? [...node.children].flatMap(boxes)
             : [node];
         const targets = [
