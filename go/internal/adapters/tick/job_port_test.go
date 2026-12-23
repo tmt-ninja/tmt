@@ -13,7 +13,7 @@ import (
 )
 
 type clockJobStore struct {
-	ports.OrchReader
+	jobStore
 	schema uint64
 	page   core.OrchJobReadPage
 	query  core.OrchJobQuery

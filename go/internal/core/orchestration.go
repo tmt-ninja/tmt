@@ -40,7 +40,22 @@ type OrchJobReadPage struct {
 	// LastCheckSlots is what the clock starts from: see LastCheckSlot.
 	LastCheckSlots map[string]int64
 	Approved       map[string]bool // check jobs whose stored definition the user approved
-	FullMessage    *string
+	// Failures has message jobs only: a check records its failures as runs.
+	Failures    map[string]OrchJobFailure
+	FullMessage *string
+}
+
+// OrchJobFailureMessageMax counts characters.
+const OrchJobFailureMessageMax = 256
+
+// OrchJobFailure is a scheduled start that failed before Core accepted the
+// message. Current ends with the next accepted run of the job.
+type OrchJobFailure struct {
+	SlotMs     int64
+	RecordedMs uint64
+	Code       string
+	Message    string // the cause and what to do, in the words of the refusal
+	Current    bool
 }
 
 type OrchJobWriteQuery struct {

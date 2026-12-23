@@ -804,6 +804,9 @@ func newOrchSnapshot(document *orchOverview, sending orchSending, writes bool, j
 			for _, run := range job.recentRuns {
 				instants[run.atMS] = true
 			}
+			if job.failure != nil {
+				instants[job.failure.slotMS] = true
+			}
 		}
 		rank := func(job cronJobRow) int {
 			switch job.state {

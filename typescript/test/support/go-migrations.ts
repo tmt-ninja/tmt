@@ -142,6 +142,7 @@ export const AFTER_SCHEMA_8 = [
     version: 112,
     name: 'add check jobs, their approval and budget, and one run history',
   },
+  { version: 113, name: 'keep the latest failed start of a scheduled job' },
 ];
 
 export const EXPECTED_GO_SCHEMA_VERSION = 8 + AFTER_SCHEMA_8.length;

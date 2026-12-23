@@ -44,6 +44,9 @@ func (a *boardApp) splitSchedule(l *activityLayout) {
 		detail = 12
 		if j := a.orch.selectedJob(); j != nil {
 			detail = uint16(7 + max(1, len(j.recentRuns)))
+			if j.failure != nil {
+				detail += 2 // the time and code, and the cause
+			}
 			if j.approved != nil {
 				detail += 5 // evaluator, approval, late, what it found and what it used
 			}
@@ -301,7 +304,6 @@ func (a *boardApp) paintJobHistory(b *tui.Buffer, r tui.Rect) {
 	paintSectionRule(b, takeTop(&r, 1), "Recent attempts", tui.RawLine(note), false, a.look)
 	if len(items) == 0 {
 		a.deckText(b, takeTop(&r, 1), "  No runs recorded for these jobs.", clistyle.RoleMuted)
-		a.paintJobFailureNote(b, r)
 		return
 	}
 	const before = 17
@@ -317,19 +319,6 @@ func (a *boardApp) paintJobHistory(b *tui.Buffer, r tui.Rect) {
 		j := s.jobs.listed.rows[it.index]
 		label, role := jobRunWords(it.run)
 		a.paintJobLink(b, takeTop(&r, 1), it.index, j.jobID, tui.StyledSpan(deckCell(s.shortTime(it.run.atMS), before-2), a.role(clistyle.RoleMuted)), tui.StyledSpan(deckCell(label, outcome), a.role(role)), tui.StyledSpan(deckCell(j.displayID+"  "+singleLine(j.name()), int(r.Width)-before-outcome), a.role(clistyle.RoleText)))
-	}
-	a.paintJobFailureNote(b, r)
-}
-
-// paintJobFailureNote says what the history leaves out. Core records a run
-// when it accepts the message; a failed start is only in the clock's report.
-// A check records its failures, so a list of checks alone needs no note.
-func (a *boardApp) paintJobFailureNote(b *tui.Buffer, r tui.Rect) {
-	if !slices.ContainsFunc(a.orch.snapshot().jobs.listed.rows, func(j cronJobRow) bool { return j.approved == nil }) {
-		return
-	}
-	for _, line := range []string{"  Failed starts are not recorded here.", "  Look in the output of the clock that ran."} {
-		a.deckText(b, takeTop(&r, 1), line, clistyle.RoleMuted)
 	}
 }
 

@@ -456,6 +456,20 @@ recorded runs, newest first, each `{id, slotMs, recordedAtMs, acceptance}` with 
 same meaning as in `lastRun`; its first entry is `lastRun`'s run, and it is empty
 when `lastRun` is null.
 
+`lastFailure` is null or the latest scheduled start of a message job that failed
+before Core accepted the message: `{slotMs, recordedAtMs, code, message, current}`.
+`message` says the cause in the words of the refusal, up to 256 characters. The
+failure is never a run, so `lastRun` and `recentRuns` do not include it. The clock
+records it after the failed call. It claims no slot and causes no retry: the job is
+tried again at `nextRunAtMs`, or in the next minute when the slot is its `heldSlot` and
+the hold has ended. A slot that has a run is never recorded as failed, and a later run
+of the same slot removes its failure. `current` is true until any later run of the job
+is accepted. `TICK_CALL_UNCONFIRMED` means that the clock could not tell whether the
+message was accepted. In the clock's report, `recorded` in an entry of `jobs.failures`
+says whether the job read has it. It is false when the clock lost its lease, found
+another schema or stopped before the call, when the slot ran after all, and when the
+write failed. A check job has no `lastFailure`: its failures are runs.
+
 Job pause/resume uses `orchestration.write` preview/apply with the canonical job
 UUID and this revision. Ops reads and actions use its existing background lanes;
 paint/input never calls Core. Legacy room/c-id selectors are a compatibility

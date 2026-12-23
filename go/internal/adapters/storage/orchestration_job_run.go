@@ -194,6 +194,11 @@ func jobRunSender(r records, originator core.Originator) (string, error) {
 	return string(identity.Name), nil
 }
 
+// lowWaitUnavailable covers a file that cannot be read and one that is not valid.
+func lowWaitUnavailable() *core.RequestFailure {
+	return requestFailure("CONFIG_ERROR", "Could not read the Digest settings. Fix digest.toml.", 1)
+}
+
 func jobRunNoOwner() *core.RequestFailure {
 	return requestFailure("ORCH_JOB_NO_OWNER", "Job has no current owner.", 1)
 }
@@ -300,7 +305,7 @@ func acceptJobRun(r records, in core.OrchJobRunInput, job core.OrchJob, text, se
 	// value only on the outgoing message so a config change cannot break replay.
 	if intent.priority == "low" && intent.lowMaxWaitMs == nil {
 		if defaults == nil {
-			return result, requestFailure("CONFIG_ERROR", "Could not read low priority settings.", 1)
+			return result, lowWaitUnavailable()
 		}
 		intent.lowMaxWaitMs = new(defaults.LowMaxWaitMs(string(*job.OwnerID)))
 	}
@@ -316,6 +321,13 @@ func acceptJobRun(r records, in core.OrchJobRunInput, job core.OrchJob, text, se
 		VALUES(?,?,?,?,?,?,?) RETURNING id`, job.ID, job.Revision, slot, in.SlotMs, in.ManualOperationID != nil, operation, now).
 		Scan(&accepted.RunID)
 	if err != nil {
+		return result, err
+	}
+	var ran []int64
+	if in.ManualOperationID == nil {
+		ran = []int64{slot, in.SlotMs}
+	}
+	if err := settleJobFailure(r, job.ID, ran...); err != nil {
 		return result, err
 	}
 	if err := appendOrchJournal(r, event); err != nil {

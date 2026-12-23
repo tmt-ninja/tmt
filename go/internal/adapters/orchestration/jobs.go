@@ -94,6 +94,7 @@ type JobRow struct {
 	Routine        *core.OrchEffectiveField[core.OrchRoutine] `json:"routine"`
 	NextRunAtMs    *int64                                     `json:"nextRunAtMs"`
 	LastRun        *jobLastRun                                `json:"lastRun"`
+	LastFailure    *jobLastFailure                            `json:"lastFailure"`
 	RecentRuns     []jobRecentRun                             `json:"recentRuns"`
 	Definition     *jobDefinition                             `json:"definition,omitempty"`
 }
@@ -276,6 +277,9 @@ func readJobRows(ctx context.Context, reader ports.OrchReader, query core.OrchJo
 		row, failure := jobRow(page.Policy, job, page.RecentRuns[job.ID], query.FullMessage, query.NowMs, calendar)
 		if failure != nil {
 			return core.OrchJobReadPage{}, nil, failure
+		}
+		if last, failed := page.Failures[job.ID]; failed {
+			row.LastFailure = &jobLastFailure{SlotMs: last.SlotMs, RecordedAtMs: last.RecordedMs, Code: last.Code, Message: last.Message, Current: last.Current}
 		}
 		if job.Check != nil {
 			row.Kind, row.Approved = core.OrchJobChecks, new(page.Approved[job.ID])

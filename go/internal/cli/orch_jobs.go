@@ -82,9 +82,14 @@ func (r jobReport) Human(w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	lastFailure, err := json.Marshal(row.LastFailure)
+	if err != nil {
+		return err
+	}
 	return clistyle.WriteDetail(w, outputTerminal(w), "Job", []clistyle.DetailField{
 		{Label: "id", Value: row.DisplayID}, {Label: "owner", Value: owner}, {Label: "state", Value: row.State},
 		{Label: "definition", Value: string(definition)}, {Label: "next run", Value: next}, {Label: "last run", Value: string(lastRun)},
+		{Label: "last failure", Value: string(lastFailure)},
 	})
 }
 

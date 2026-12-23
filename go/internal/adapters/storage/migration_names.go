@@ -114,6 +114,7 @@ var migrationNames = [...]string{
 	"index request turns by their start",
 	"store the user's evaluator commands and default evaluator",
 	"add check jobs, their approval and budget, and one run history",
+	"keep the latest failed start of a scheduled job",
 }
 
 const SchemaVersion = len(migrationNames)

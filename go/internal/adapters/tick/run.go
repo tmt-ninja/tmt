@@ -64,6 +64,7 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 	jobs := ScheduledJobs{
 		Storage: store, Lease: lease, SchemaVersion: uint64(storage.SchemaVersion),
 		Executable: options.Executable, Env: env,
+		Now: func() uint64 { return clock.now().wallMs },
 	}
 	// Verify the immutable token while the clock renews its heartbeat.
 	timerLease := *lease
