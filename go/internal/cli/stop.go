@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -120,7 +121,7 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 			_, _ = io.WriteString(stderr, "Waiting for the agent to stop…\n")
 		}
 	}
-	report, _ := app.verifiedStop(ctx, root, binder, inv.has("close"), *identity, binding, resume, waiting)
+	report, _ := app.verifiedStop(ctx, root, binder, inv.has("close"), *identity, binding, resume, waiting, false)
 	if ended, ok := report.(stopReport); ok && ended.Pane == "kept" {
 		return stopRefusal("PANE_NOT_CLOSED", ended.PaneReason)
 	}
@@ -146,6 +147,8 @@ type stopAPIFence struct {
 	// waiting announces the first wait for the agent to exit (native
 	// stop_command.rs, human output only).
 	waiting func()
+	// once sends one TERM and nothing else, as a restart may.
+	once bool
 }
 
 func (app application) stopBoundIdentity(ctx context.Context, closePane bool, identity core.Identity,
@@ -250,9 +253,41 @@ func (app application) finishAPIStop(ctx context.Context, closePane bool, stoppe
 			}
 		}
 	} else if binding.Server.Host != "pty" {
-		reason = "its host cannot close a pane"
+		return app.closeExternalPane(ctx, fence.root, stopped, identity, binding)
 	}
 	return stopped.withKeptPane(reason)
+}
+
+// closeExternalPane closes a stopped member's own pane through its host driver.
+func (app application) closeExternalPane(ctx context.Context, root home.Root, stopped stopReport,
+	identity core.Identity, binding core.Binding,
+) output.Report {
+	expected := endedCloseBinding(binding)
+	var allowed bool
+	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		allowed, err = tx.Bindings().CanClosePane(expected, uint64(wallClock{}.NowMs()))
+		return err
+	})
+	if err != nil || !allowed {
+		return stopped.withKeptPane("the stopped binding could not be confirmed or has a pending launch")
+	}
+	outcome, err := host.CloseExternalPane(ctx, root, process.Runner{}, identity, expected)
+	switch {
+	case outcome == host.ExternalPaneClosed:
+		stopped.Pane = "closed"
+	case outcome == host.ExternalPaneGone:
+		stopped.Pane = "gone"
+	case outcome == host.ExternalPaneUnsupported:
+		return stopped.withKeptPane("its host cannot close a pane")
+	case outcome == host.ExternalPaneForeign:
+		return stopped.withKeptPane(flavor.Binary + " did not open that pane")
+	case err != nil:
+		return stopped.withKeptPane("the " + binding.Server.Host + " host could not close it safely")
+	default:
+		return stopped.withKeptPane("its pane could not be verified")
+	}
+	return stopped
 }
 
 func (app application) finishStop(ctx context.Context, closePane bool, stopped stopReport, identity core.Identity, binding *core.Binding) output.Report {
@@ -440,6 +475,9 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 	// supervisor proves it for each key (#7252). Other hosts, and an older
 	// supervisor, start at TERM.
 	keys := stopGracefulQuit(fence.resume.Selected.Driver)
+	if fence.once {
+		keys = nil
+	}
 	tmuxQuit := keys != nil && binding.Server.Host == "tmux" && app.tmux != nil
 	builtinQuit := false
 	if keys != nil && binding.Server.Host == "pty" {
@@ -532,7 +570,7 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 		switch err := stopper.WaitExit(ctx, expected, phase.allowance); {
 		case err == nil:
 			return nil
-		case errors.Is(err, verifiedstop.ErrTimedOut) && phase.signal == verifiedstop.Term:
+		case errors.Is(err, verifiedstop.ErrTimedOut) && phase.signal == verifiedstop.Term && !fence.once:
 		default:
 			return stopAtPhase(stopProcessRefusal(err), phase.name)
 		}

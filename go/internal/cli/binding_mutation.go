@@ -492,7 +492,7 @@ func (b bindingCLI) bind(ctx context.Context, ref ports.PaneRef, caller callerCl
 	}
 	selected.markerRead = true
 	if existing.binding != nil && !movedBinding(existing.binding, selected.moving) {
-		switch state, _ := core.EvaluateBinding(*existing.identity, existing.binding, b.recordedProbe(ctx, *existing.binding)); state {
+		switch state, _ := core.EvaluateBinding(*existing.identity, existing.binding, b.probePriorBinding(ctx, b.root, *existing.binding)); state {
 		case core.BindingActive:
 			return bindingEntry{}, bindingFailure("NAME_ALREADY_ACTIVE", "Name is already active on another pane.", 5)
 		case core.BindingEndpointLost:
@@ -1439,12 +1439,8 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 	}
 	var active bool
 	if binding != nil {
-		probe := b.recordedProbe(ctx, *binding)
-		if binding.Server.Host == "pty" {
-			// Native remove observes a binding on its own host
-			// (Host::for_server): a built-in member through its supervisor.
-			probe = b.probePriorBinding(ctx, b.root, *binding)
-		}
+		// Native remove observes a binding on its own host (Host::for_server).
+		probe := b.probePriorBinding(ctx, b.root, *binding)
 		state, _ := core.EvaluateBinding(identity, binding, probe)
 		active = state == core.BindingActive
 		// Native verified_stop.rs agent_ended: only unknown evidence refuses
@@ -1505,7 +1501,7 @@ func (b bindingCLI) retireFailedAutoLaunch(ctx context.Context, entry bindingEnt
 		current.binding == nil || !reflect.DeepEqual(*current.binding, *entry.binding) {
 		return nil
 	}
-	state, _ := core.EvaluateBinding(*current.identity, current.binding, b.recordedProbe(ctx, *current.binding))
+	state, _ := core.EvaluateBinding(*current.identity, current.binding, b.probePriorBinding(ctx, b.root, *current.binding))
 	if state == core.BindingUnknown {
 		return errors.New("the failed launch's host could not be observed")
 	}
@@ -1539,13 +1535,16 @@ func (b bindingCLI) retireIdentity(ctx context.Context, identity core.Identity, 
 	}
 	if active {
 		clear := b.clearMarker
-		if binding.Server.Host == "pty" {
+		if binding.Server.Host != "tmux" {
 			// Native conditional_clear on the binding's own host: a built-in
-			// member through its supervisor.
+			// member through its supervisor, any other through its driver.
 			clear = func(ctx context.Context, binding core.Binding, identity core.Identity) (bool, error) {
 				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 				defer cancel()
-				return pty.ClearMemberBinding(cleanup, b.root, identity, binding)
+				if binding.Server.Host == "pty" {
+					return pty.ClearMemberBinding(cleanup, b.root, identity, binding)
+				}
+				return false, host.ClearExternalBinding(cleanup, b.root, process.Runner{}, binding)
 			}
 		}
 		if _, err := clear(ctx, *binding, identity); markerClearCleanupFailed(err) {

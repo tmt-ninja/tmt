@@ -489,7 +489,13 @@ already-present bearer seed, then reimport private keys non-extractable. Byte
 clearing is best effort. Production HPKE MUST use persisted non-extractable
 recipient handles, not fixture raw-secret APIs. Strip the fragment with
 `history.replaceState` after controlled import; never include it in requests,
-logs, analytics, previews, agent text or renderer messages. Deliberate secret
+logs, analytics, previews, agent text or renderer messages. A device registers only
+keys that its browser read back from IndexedDB. WebKit up to Safari 27.2 does not keep
+an X25519 key. Only there, the browser wraps the private X25519 key in PKCS #8 form with
+a non-extractable AES-GCM key of the same record, and unwraps it as non-extractable on
+each load. Script that runs in Colab's own origin could then take that key away; with a
+kept non-extractable key it could only use it. A device whose stored record is lost pairs
+again; the serve never takes other keys for a known device. Deliberate secret
 sharing/recovery requires trusted UI; a non-extractable key cannot simply be
 exported later. Native secrets belong to the extension keyring, separate from
 configuration, argv, output and logs. Same-user filesystem permissions do not
@@ -6504,7 +6510,8 @@ list or a link takes the current tab's place; opening or closing another tab rep
 entry. Work and the page list show the same tabs (#8723): there `-<page UUID>` is the page the reader
 left, whose place the next page they open takes. A page link Colab copies or hands to page content
 never carries it. Only the page on screen is opened: an inactive tab is a title from the owner's list and holds no connection. A mounted address
-outside the app has no tabs.
+outside the app has no tabs. The window draws one tab bar beside its pages, never inside one: a page that
+opens, loads or leaves neither adds a bar nor moves a tab (#8815).
 
 ### Browser settings reference (#4710)
 
@@ -7008,7 +7015,7 @@ current row with its parents open, and a filter field from a row count. Its styl
 only, requests no host data and creates no navigation.
 
 The tmt GUI document tabs tag (`tmt-ui-document-tabs`, #7522) renders the pages open in a window as
-one row that never wraps, each tab as wide as its title up to a limit: authored entries with a
+one row that never wraps, every tab equally wide whatever its title: authored entries with a
 title, an optional kind (page, team or agent) and
 a needs-you mark, the current one always on the row and the rest behind "+N", or one count button
 and its sheet when the strip is narrower than two tabs. Its tabs switch and close inside the mockup

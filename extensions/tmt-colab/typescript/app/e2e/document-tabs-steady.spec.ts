@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { backToPageList } from '../test/home-list.js';
+import { reviewScreenshot } from './captures.js';
 
 // The tab bar belongs to the window (#8815): one bar in every frame, and no tab moves or changes its
 // width because a page opens, loads slowly, is chosen or gets its title late. Pictures of the ends of
@@ -131,6 +132,9 @@ for (const width of [1440, 980])
           await tab(page, other).click();
           await shown(page, other);
           steady(await frames(page), 'to another page');
+          if (other === 10)
+            // Its chip and its "Shared" are in the bar, beside the tabs and not over them.
+            await expect(page.locator('#tabs-fixture .template-badge')).toBeVisible();
           if (count > 2 && (await tab(page, 3).count())) {
             await tab(page, 3).click();
             await shown(page, 3);
@@ -221,4 +225,90 @@ test('the phone keeps one button in one place (#8815)', async ({ page }) => {
     .click();
   await shown(page, 3);
   steady(await frames(page), 'on a phone');
+});
+
+test('pages with 131 threads move nothing either (#8815)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(4), { large: true });
+  await shown(page, 1);
+  await frames(page);
+  for (const n of [3, 1]) {
+    await tab(page, n).click();
+    await shown(page, n);
+    steady(await frames(page), `to page ${n}`);
+  }
+});
+
+test('an open panel keeps the tabs where they are from page to page (#8815)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // The window opens every page with the panel its reader keeps open.
+  await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'comments'));
+  await mount(page, at(8), { wait: 600 });
+  await shown(page, 1);
+  const panel = page.locator('#tabs-fixture').getByRole('complementary', { name: 'Page panel' });
+  await expect(panel).toBeVisible();
+  await frames(page);
+  for (const n of [3, 1]) {
+    await tab(page, n).click();
+    await shown(page, n);
+    await expect(panel).toBeVisible();
+    steady(await frames(page), `to page ${n}`);
+  }
+});
+
+for (const [width, theme] of [
+  [1440, 'light'],
+  [980, 'dark'],
+] as const)
+  test(`a template's chip, state and action are whole beside the tabs at ${width} (#8815)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    await mount(page, at(8));
+    await shown(page, 1);
+    await frames(page);
+    await tab(page, 10).click();
+    const chip = page.locator('#tabs-fixture .template-badge');
+    await expect(chip).toBeVisible();
+    steady(await frames(page), 'to a template');
+    const parts = await page
+      .locator('#tabs-fixture .tmt-ui-topbar-controls')
+      .evaluate((controls) => {
+        const row = controls.parentElement!.getBoundingClientRect();
+        const strip = controls.parentElement!.querySelector('.tmt-ui-topbar-lead')!;
+        const start = strip.getBoundingClientRect().right;
+        return [
+          ...controls.querySelectorAll('.template-badge, .page-attention, button:not([hidden])'),
+        ]
+          .filter((node) => node.getClientRects().length)
+          .map((node) => {
+            const box = node.getBoundingClientRect();
+            const whole =
+              box.left >= start - 0.5 &&
+              box.right <= row.right + 0.5 &&
+              box.top >= row.top - 0.5 &&
+              box.bottom <= row.bottom + 0.5 &&
+              node.scrollWidth <= Math.ceil(box.width);
+            return `${node.textContent}: ${whole ? 'whole' : JSON.stringify(box)}`;
+          });
+      });
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.filter((part) => !part.endsWith(': whole'))).toEqual([]);
+    await reviewScreenshot(page, `8815-template-${width}-${theme}.png`);
+  });
+
+test('a page chosen from "+N" by keyboard gives its tab the focus (#8815)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(20), { wait: 400 });
+  await shown(page, 1);
+  await page.getByRole('button', { name: /^\d+ more tabs/ }).focus();
+  await page.keyboard.press('Enter');
+  await page
+    .getByRole('list', { name: /more tabs/ })
+    .getByRole('button', { name: 'Topic 20', exact: true })
+    .focus();
+  await page.keyboard.press('Enter');
+  await shown(page, 20);
+  await expect(tab(page, 20)).toBeFocused();
 });

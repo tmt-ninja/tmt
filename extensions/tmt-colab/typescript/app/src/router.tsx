@@ -247,6 +247,7 @@ import { BrowserDrawer } from '@tmt/browser-ui/react';
 import {
   BrowserSidePanel,
   BrowserSideRail,
+  useSideRoom,
   type BrowserSideRailItem,
 } from '@tmt/browser-ui/side-rail';
 import { AgentStatusPanel } from './agent-status-panel.js';
@@ -277,7 +278,7 @@ import { SourceDraft } from './use-page-editor.js';
 import { PageSource } from './page-source.js';
 import { useOwnerActivity } from './owner-activity.js';
 import { PageAgentSend, TidyTodos } from './tidy-panel.js';
-import { usePagePanels } from './use-page-panels.js';
+import { usePagePanels, windowPanel } from './use-page-panels.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
 import { TicketDrawer } from './ticket-drawer.js';
 import { mayContainWorkNumber } from './ticket-links.js';
@@ -1172,6 +1173,9 @@ function PageFrame() {
     opening(true);
     return () => opening(false);
   }, [opening]);
+  // The page's rail and the panel the window keeps open come with it: their room stays (#8815).
+  const [node, setNode] = useState<HTMLElement | null>(null);
+  useSideRoom(node, windowPanel() !== null);
   const pageId = useParams({ strict: false }).pageId;
   // The list the space home last loaded, which the quick switcher also shows at once.
   const listed = new SwitcherSourceStore(transport, space).initial();
@@ -1180,7 +1184,7 @@ function PageFrame() {
   useEffect(() => markOpen(openMarks.frame, openMarks.start), []);
   return (
     // The opening frame has no head row: it keeps the bar's offset until the page draws (#7305).
-    <div data-page-frame="" aria-busy="true" data-shell-head-none>
+    <div ref={setNode} data-page-frame="" aria-busy="true" data-shell-head-none>
       <ColabHeader
         page
         pageRoute

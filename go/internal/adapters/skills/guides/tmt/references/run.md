@@ -73,7 +73,7 @@ preference intact.
 Bare `{{binary}} run <name>` launches the remembered registered executable through PATH
 with no arguments; without one, supply an explicit command.
 
-Outside tmux and Herdr, `{{binary}} run` and named `{{binary}} resume` create a built-in-host
+Outside tmux, Herdr and Rex, `{{binary}} run` and named `{{binary}} resume` create a built-in-host
 member. They report the actual name, host and pane after managed startup is
 confirmed. A fresh `{{binary}} run` from an interactive terminal then attaches to the
 member; `{{binary}} resume`, or a run whose stdin or stdout is not a terminal or whose
@@ -81,7 +81,7 @@ member; `{{binary}} resume`, or a run whose stdin or stdout is not a terminal or
 Closing this terminal leaves it running; `{{binary}} ls`, `talk`, `reply`, `check`,
 `unbind` and `rm` use the same identity and exchange contracts.
 `check` reads only the current screen, with no scrollback. Use
-`--host tmux|herdr|pty` before the name to choose; an unavailable explicit host
+`--host tmux|herdr|rex|pty` before the name to choose; an unavailable explicit host
 refuses and never falls back. `{{binary}} attach <name-or-UUID>` enters a built-in
 member's terminal; plain `{{binary}} focus <name-or-UUID>` does the same. It requires a
 terminal and refuses JSON. Attachment first paints the current screen (no
@@ -128,7 +128,23 @@ a fresh session. Bounded notes and open-request metadata are its first message,
 as in a driver switch; nothing is stopped or asked of an old agent. It replays
 the old session's launch preset. The old session stays remembered until the new
 session starts, so a failed start keeps it for `--retry`. `--new` cannot be
-combined with `--retry`, `--move`, `--driver`, `--show` or `--forget*`.
+combined with `--retry`, `--move`, `--show` or `--forget*`. With `--driver` it starts that
+driver's new session even when one is remembered.
+
+To restart a member where it is, from anywhere, run `{{binary}} restart <name>`. It returns at
+once; `{{binary}} ls --json` shows the progress as `operation`. The same tool continues its
+conversation: TMT stops the old agent with one TERM and its launcher starts the next one
+in the same pane, folder and environment. `--model` and `--effort` change the setting and
+keep it for later resumes. `--driver codex` changes the tool: it continues that tool's own
+remembered conversation, else starts from the notes, after one handoff request to the old
+agent. `--new` starts a new conversation from the notes, and combines with `--driver`.
+`--when-idle` waits for the current turn to end; `--cancel` withdraws a restart that still
+waits. Without `--when-idle` a working agent is stopped mid-turn, so ask the user first.
+A failed restart keeps every remembered conversation; run the same command again after
+fixing the reason it gives. `needs_you` means the new agent waits in its pane, usually for
+a login or trust answer, which only the user gives. When no launcher is left in the pane,
+a tmux member comes back in a new window and a built-in member in its own terminal; on
+Herdr the reason names the command to run in its pane.
 
 To move a member to this pane on the same computer, use `{{binary}} resume <name> --move`.
 TMT verifies the old agent, sends it one TERM, and waits up to three seconds before

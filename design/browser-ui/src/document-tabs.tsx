@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Check, ChevronDown, FileText, Layers, LoaderCircle, UsersRound, X } from 'lucide-react';
 import { BrowserAvatar } from './avatar.js';
 import { browserUiClasses } from './static.js';
@@ -201,6 +201,17 @@ export function BrowserDocumentTabs({
     else if (trigger.current) trigger.current.focus();
     else focus(tabbable);
   });
+  // A page chosen in the list takes the list, and the focus in it, away: its tab gets the focus once
+  // it is on screen, or a phone's button at once.
+  const chosen = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (chosen.current === undefined || (!compact && chosen.current !== current)) return;
+    chosen.current = undefined;
+    const owner = strip.current!.ownerDocument;
+    if (owner.activeElement && owner.activeElement !== owner.body) return;
+    if (compact) trigger.current?.focus();
+    else focus(current);
+  });
   const closeRow = (id: string, at: number) => {
     closed.current = { id, at };
     onClose(id);
@@ -234,6 +245,7 @@ export function BrowserDocumentTabs({
         type="button"
         onClick={() => {
           setListOpen(false);
+          chosen.current = tab.id;
           onSelect(tab.id);
         }}
       >
@@ -296,15 +308,13 @@ export function BrowserDocumentTabs({
     );
   return (
     <div className={c.tabs} ref={strip}>
-      <div
-        className={c.row}
-        style={{ '--tmt-ui-document-tab-width': `${tabWidth}px` } as CSSProperties}
-      >
+      <div className={c.row}>
         <div role="tablist" aria-label={label} onKeyDown={keydown}>
           {shown.map((tab) => (
             <div
               key={tab.id}
               className={c.tab}
+              style={{ width: tabWidth }}
               role="tab"
               data-document-tab={tab.id}
               aria-selected={tab.id === current}

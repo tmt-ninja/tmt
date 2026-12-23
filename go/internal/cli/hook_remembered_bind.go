@@ -129,13 +129,13 @@ func (b bindingCLI) bindRememberedPane(ctx context.Context, root home.Root, clai
 
 // startingHookOffTmux reports a starting callback whose caller names a
 // built-in member (TMT_PTY_*) or an approved external host's pane.
-func (app application) startingHookOffTmux(root home.Root) bool {
+func (app application) startingHookOffTmux(ctx context.Context, root home.Root) bool {
 	if app.caller.lookup == nil {
 		return false
 	}
 	_, pane := app.caller.lookup("TMT_PTY_PANE")
 	_, socket := app.caller.lookup("TMT_PTY_SOCKET")
-	name, unambiguous := host.ReadExternalApprovals(root).HookCallerName(app.caller.lookup)
+	name, unambiguous := app.hookHostName(ctx, host.ReadExternalApprovals(root), app.caller.ancestry)
 	return pane || socket || !unambiguous || name != ""
 }
 

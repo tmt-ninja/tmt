@@ -267,6 +267,9 @@ def watch(child):
 def record_tests(command, timeout, args, skip_notes=None):
     runs, finished = set(), {}
     last_output = {}
+    # A repeated test fails the run only after all output is printed: a second copy
+    # of a package's tests (colabpages.Twice) puts its failure reason after them.
+    repeated = None
     with subprocess.Popen([*command, "-count=1", "-timeout", timeout, *args],
                           stdout=subprocess.PIPE, text=True) as child:
         watchdog = watch(child)
@@ -291,16 +294,18 @@ def record_tests(command, timeout, args, skip_notes=None):
                 continue
             if action == "run":
                 if key in runs:
-                    raise ValueError(f"test started more than once: {key}")
+                    repeated = repeated or f"test started more than once: {key}"
                 runs.add(key)
             elif action in TERMINAL:
                 if key in finished:
-                    raise ValueError(f"test finished more than once: {key}")
+                    repeated = repeated or f"test finished more than once: {key}"
                 # Go omits zero Elapsed values from its JSON stream.
                 finished[key] = (action, elapsed_seconds(event.get("Elapsed", 0)))
         status = child.wait()
         if watchdog:
             watchdog.cancel()
+    if repeated:
+        raise ValueError(repeated)
     return status, runs, finished
 
 

@@ -683,11 +683,11 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 		a.idleAlertMouse(event)
 		return true
 	}
-	if a.switchTool != nil && a.switchTool.shown {
+	if a.restartBatch != nil {
 		if a.outsideInput(event) {
-			a.switchToolClose()
+			a.restartBatch = nil
 		} else {
-			a.switchToolMouse(event)
+			a.restartBatchMouse(event)
 		}
 		return true
 	}

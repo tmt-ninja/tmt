@@ -957,6 +957,13 @@ func newMemberLoaded(t *testing.T) *launchLoaded {
 		choices: map[string]launchChoices{"codex": {models: []string{"gpt-6.1-sol", "gpt-6.1-terra"}, efforts: []string{"low", "medium", "high"}}}}
 }
 
+// bothToolsLoaded also suggests settings for Claude.
+func bothToolsLoaded(t *testing.T) *launchLoaded {
+	loaded := newMemberLoaded(t)
+	loaded.choices["claude"] = launchChoices{models: []string{"claude-opus-5-6", "claude-sonnet-5-6"}, efforts: []string{"low", "medium", "high", "max"}}
+	return loaded
+}
+
 // newMemberCase is new_member/tests/captures.rs case.
 func newMemberCase(t *testing.T, scene string, look Look) *boardApp {
 	app := sceneBoard(t, look)
@@ -1048,9 +1055,17 @@ func editCase(t *testing.T, scene string, look Look) *boardApp {
 			"location":{"host":"tmux","session":"work"},
 			"resume":{"driver":"codex","session":"thread-worker","model":"gpt-6.1-sol","observedModel":{"model":"gpt-6.1-sol","observedAtMs":100}}}]}`))
 		app.references = inventoryFromListed(listed.(*Object))
+		if scene == "edit-member-working" {
+			app.references.agents[sceneMember].parameters.Set("session", Obj("activity", Obj("state", "working")))
+		}
 		app.openMemberEdit()
-		codex := "codex"
-		app.finishedMemberEditLoad(newMemberLoaded(t), &launchPreset{executable: &codex, associated: true}, "")
+		if scene == "edit-member-retry" {
+			operation, _ := Decode([]byte(`{"id":"op","kind":"restart","state":"failed","driver":"codex","from":"codex","effort":"high","sinceMs":1,"reason":"worker did not stop, so nothing changed."}`))
+			app.references.agents[sceneMember].parameters.Set("operation", operation)
+			app.newMember.edit.failed = operation
+		}
+		codex, medium := "codex", "medium"
+		app.finishedMemberEditLoad(bothToolsLoaded(t), &launchPreset{executable: &codex, effort: &medium, associated: true, remembered: []string{"codex"}}, "")
 	}
 	c := app.newMember
 	if c == nil || c.edit == nil {
@@ -1068,23 +1083,26 @@ func editCase(t *testing.T, scene string, look Look) *boardApp {
 			c.draft.set(slotModel, "gpt-6.1-terra")
 			c.reopened = true
 		}
-	case "edit-member-changes", "edit-member-copy-only":
+	case "edit-member-changes":
 		c.draft.set(slotName, "worker-two")
 		c.draft.set(slotModel, "gpt-6.1-terra")
 		c.draft.set(slotEffort, "high")
-		if scene == "edit-member-copy-only" {
-			for index := range c.loaded.hosts {
-				if c.loaded.hosts[index].Name == "tmux" {
-					c.loaded.hosts[index].Argv = nil
-				}
-			}
-		}
+	case "edit-member-working":
+		c.draft.set(slotEffort, "high")
+	case "edit-member-tool":
+		c.draft.set(slotTool, "claude")
+		c.draft.set(slotEffort, "high")
+		c.edit.dialog.Focus = tui.Focus{Kind: tui.FocusField, Index: 1}
+	case "edit-member-new-conversation":
+		c.edit.cycleContext(&c.draft)
+		c.edit.more = true
 	case "edit-member-list":
 		c.openList(slotModel)
 	case "edit-member-kept":
 		c.draft.set(slotName, "worker-two")
 		c.reopened = true
 	case "edit-member-pending":
+		c.draft.set(slotName, "worker-two")
 		c.stage = memberStageLaunching
 	case "edit-member-partial":
 		c.stage, c.result = memberStageResult, "✓ Applied · Name: worker-two\n? Unknown · Runtime launch: no new container was observed.\n— Not run · Remaining steps. Close and refresh before reviewing again; nothing is retried automatically."
@@ -1101,72 +1119,6 @@ func editCase(t *testing.T, scene string, look Look) *boardApp {
 		c.openAfterList()
 	}
 	app.modal = true
-	return app
-}
-
-// switchCase is switch_tool/tests/captures.rs case.
-func switchCase(t *testing.T, scene string, look Look) *boardApp {
-	app := sceneBoard(t, look)
-	app.view.home.workspace.SquadLooks = nil
-	listed, _ := Decode([]byte(`{"identities":[{"id":"` + sceneMember + `","name":"worker","driverSupport":"full","runningDriver":"codex",
-		"location":{"host":"tmux","session":"work","window":"old"},"resume":{"driver":"codex","session":"old-session","staleAtMs":null}}]}`))
-	app.references = inventoryFromListed(listed.(*Object))
-	app.openSwitchTool()
-	c := app.switchTool
-	if c == nil {
-		t.Fatalf("%s: switch did not open: %v", scene, app.notice)
-	}
-	if scene != "switch-tool-loading" {
-		document, _ := Decode([]byte(`{"version":1,"hosts":[{"host":"tmux","state":"builtin","launch":{"argv":["host","{session}","{command}"],"placeholders":["session","command"]}},{"host":"herdr","state":"ok","launch":null}]}`))
-		hosts, problem := LaunchHosts(document)
-		if problem != "" {
-			t.Fatal(problem)
-		}
-		config := &Config{document: mustParseTOML(t, "")}
-		app.finishedSwitchLoad(&launchLoaded{hosts: hosts, config: config, executable: "/tool/tmt", displayExecutable: "tmt", choices: map[string]launchChoices{}})
-		c.fields[0] = tui.NewEditor("claude")
-	}
-	if scene == "switch-tool-copy-only" {
-		Path(app.references.agents[sceneMember].parameters, "location").(*Object).Set("host", "herdr")
-		c.source.observation.Get("location").(*Object).Set("host", "herdr")
-	}
-	c.tools = []string{"codex", "claude"}
-	c.models["claude"] = []string{"opus", "sonnet"}
-	if scene == "switch-tool-model" {
-		c.fields[1], c.focus = tui.NewEditor("opus"), 1
-	}
-	switch scene {
-	case "switch-tool-review", "switch-tool-reopened", "switch-tool-copy-only", "switch-tool-pending", "switch-tool-hidden-pending", "switch-tool-hidden-result":
-		review, problem := newSwitchReview(*c.source, c.fields[0].String(), c.fields[1].String(), c.loaded)
-		if problem != "" {
-			t.Fatal(problem)
-		}
-		c.review, c.stage = review, switchReviewing
-		if scene == "switch-tool-pending" || strings.HasPrefix(scene, "switch-tool-hidden-") {
-			c.stage = switchPending
-		}
-	case "switch-tool-success":
-		c.finish(switchSwitched, "worker is running claude in tmux / work.\nObserved model: opus\nName, UUID, notes and open requests stay.")
-	case "switch-tool-refused":
-		c.finish(switchRefused, "Host launch changed; review again.")
-	case "switch-tool-unknown":
-		c.finish(switchUnknown, "No same-UUID running-driver observation arrived within the observation window.\nCheck the old agent and destination before retrying. Nothing was automatically relaunched or closed.")
-	case "switch-tool-stale":
-		c.finish(switchChanged, "Selected member or session observation changed. Close and review again; nothing launched.")
-	case "switch-tool-load-failed":
-		c.finish(switchRefused, "Host templates unavailable. Close and reopen to retry.")
-	}
-	if strings.HasPrefix(scene, "switch-tool-hidden-") {
-		app.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
-		if scene == "switch-tool-hidden-result" {
-			app.finishedSwitch(switchSwitched, "worker is running claude in tmux / work.\nObserved model: opus")
-		}
-	}
-	if scene == "switch-tool-reopened" {
-		app.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
-		app.openSwitchTool()
-	}
-	app.modal = app.switchTool != nil && app.switchTool.shown
 	return app
 }
 

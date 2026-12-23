@@ -510,3 +510,21 @@ func TestRequestEnvelopeKeepsNativeFieldOrder(t *testing.T) {
 		t.Fatalf("empty envelope = %s, %v", empty, err)
 	}
 }
+
+func TestRequestCarriesTheStateDirectoryBesideTheDeadline(t *testing.T) {
+	body := ClearRequest{Socket: "/s", PaneID: "p1", BindingID: "b"}
+	data, err := json.Marshal(Request[ClearRequest]{DeadlineMs: 5, StateDir: "/state/rex", Body: body})
+	if err != nil || string(data) != `{"deadlineMs":5,"stateDir":"/state/rex","socket":"/s","paneId":"p1","bindingId":"b"}` {
+		t.Fatalf("request = %s, %v", data, err)
+	}
+	var back Request[ClearRequest]
+	if err := json.Unmarshal(data, &back); err != nil || back.StateDir != "/state/rex" || back.Body != body {
+		t.Fatalf("read back %+v, %v", back, err)
+	}
+	if data, err := json.Marshal(Request[ClearRequest]{DeadlineMs: 5, Body: body}); err != nil || strings.Contains(string(data), "stateDir") {
+		t.Fatalf("request without a directory = %s, %v", data, err)
+	}
+	if err := json.Unmarshal([]byte(`{"deadlineMs":5,"stateDir":"relative","socket":"/s","paneId":"p1","bindingId":"b"}`), &back); err == nil {
+		t.Fatal("a relative state directory was accepted")
+	}
+}

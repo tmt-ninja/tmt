@@ -59,20 +59,21 @@ func (a DriverApproval) Entry() DriverInventoryEntry {
 // locations without writing the registry.
 func InspectDriver(ctx context.Context, root home.Root, runner ports.Process, path, userHome string, env []string) (DriverApproval, error) {
 	var expectedName, expectedDigest string
-	if path == "herdr" {
+	if shippedDriver(path) {
+		name := path
 		executable, err := os.Executable()
 		if err != nil {
 			return DriverApproval{}, fmt.Errorf("%w: Could not locate %s.", ErrDriverRefused, flavor.Binary)
 		}
-		companion, digest, err := install.ReadActiveNativeCompanion(executable, "tmt-driver-herdr")
+		companion, digest, err := install.ReadActiveNativeCompanion(executable, "tmt-driver-"+name)
 		if err != nil {
-			return DriverApproval{}, fmt.Errorf("%w: The herdr driver ships only with a managed native installation (%s). Approve a driver executable with: %s driver install <path>",
-				ErrDriverRefused, err, flavor.Binary)
+			return DriverApproval{}, fmt.Errorf("%w: The %s driver ships only with a managed native installation (%s). Approve a driver executable with: %s driver install <path>",
+				ErrDriverRefused, name, err, flavor.Binary)
 		}
 		if companion == "" {
-			return DriverApproval{}, fmt.Errorf("%w: This %s release ships no herdr driver.", ErrDriverRefused, flavor.Binary)
+			return DriverApproval{}, fmt.Errorf("%w: This %s release ships no %s driver.", ErrDriverRefused, flavor.Binary, name)
 		}
-		path, expectedName, expectedDigest = companion, "herdr", digest
+		path, expectedName, expectedDigest = companion, name, digest
 	}
 	approval, err := describeDriver(ctx, runner, path, expectedName, expectedDigest, env)
 	if err != nil {
@@ -200,7 +201,24 @@ type firstPartyDriverGap struct {
 
 func (gap *firstPartyDriverGap) Error() string { return gap.reason }
 
-const shippedHerdr = "herdr"
+// shippedDrivers are the host drivers a release ships, each with the caller
+// variables that together place a process in one of the host's panes.
+var shippedDrivers = [...]struct {
+	name    string
+	present []string
+}{
+	{"herdr", []string{"HERDR_PANE_ID", "HERDR_SOCKET_PATH"}},
+	{"rex", []string{"REX_BLOCK"}},
+}
+
+func shippedDriver(name string) bool {
+	for _, driver := range shippedDrivers {
+		if driver.name == name {
+			return true
+		}
+	}
+	return false
+}
 
 type firstPartyRenewal struct {
 	before    driverRecord
@@ -252,37 +270,45 @@ func describeShippedDriver(ctx context.Context, runner ports.Process, name, path
 	return current, nil
 }
 
-// RefreshShippedHerdr runs the ordinary CLI's compatible renewal and the
-// first/widened approval policy. Its result is a notice for a committed approval.
-func RefreshShippedHerdr(ctx context.Context, root home.Root, runner ports.Process, executable string, env []string) string {
+// RefreshShippedDrivers runs the ordinary CLI's compatible renewal and the
+// first/widened approval policy. It returns a notice for each committed approval.
+func RefreshShippedDrivers(ctx context.Context, root home.Root, runner ports.Process, executable string, env []string) []string {
 	if !flavor.NativeCompatible || flavor.Trial || executable == "" {
-		return ""
+		return nil
 	}
-	_, pane := invoke.EnvValue(env, "HERDR_PANE_ID")
-	_, socket := invoke.EnvValue(env, "HERDR_SOCKET_PATH")
-	return refreshShippedHerdr(ctx, root, runner, executable, env, pane && socket)
+	var notices []string
+	for _, driver := range shippedDrivers {
+		present := !slices.ContainsFunc(driver.present, func(name string) bool {
+			_, set := invoke.EnvValue(env, name)
+			return !set
+		})
+		if notice := refreshShippedDriver(ctx, root, runner, executable, env, driver.name, present); notice != "" {
+			notices = append(notices, notice)
+		}
+	}
+	return notices
 }
 
-func refreshShippedHerdr(ctx context.Context, root home.Root, runner ports.Process, executable string, env []string, hostPresent bool) string {
+func refreshShippedDriver(ctx context.Context, root home.Root, runner ports.Process, executable string, env []string, name string, hostPresent bool) string {
 	registry, err := readDriverRegistryDocument(root)
-	if err != nil || slices.Contains(registry.Declined, shippedHerdr) {
+	if err != nil || slices.Contains(registry.Declined, name) {
 		return ""
 	}
-	index := slices.IndexFunc(registry.Drivers, func(record driverRecord) bool { return record.Name == shippedHerdr })
+	index := slices.IndexFunc(registry.Drivers, func(record driverRecord) bool { return record.Name == name })
 	if index < 0 {
 		if !hostPresent {
 			return ""
 		}
-		path, digest, err := install.ReadActiveNativeCompanion(executable, "tmt-driver-"+shippedHerdr)
+		path, digest, err := install.ReadActiveNativeCompanion(executable, "tmt-driver-"+name)
 		if err != nil || path == "" {
 			return ""
 		}
-		current, err := describeShippedDriver(ctx, runner, shippedHerdr, path, digest, env)
+		current, err := describeShippedDriver(ctx, runner, name, path, digest, env)
 		if err != nil || current.caps == nil || current.admit(registry.Drivers) != nil ||
 			!commitAutomaticDriverApproval(ctx, root, current, nil) {
 			return ""
 		}
-		return "Approved host driver herdr automatically: it ships with this tmt. Remove it with: tmt driver rm herdr"
+		return fmt.Sprintf("Approved host driver %[1]s automatically: it ships with this tmt. Remove it with: tmt driver rm %[1]s", name)
 	}
 	approved := registry.Drivers[index]
 	if approved.Source != "firstParty" {
@@ -299,7 +325,7 @@ func refreshShippedHerdr(ctx context.Context, root home.Root, runner ports.Proce
 	if renewal.after.caps == nil || !commitAutomaticDriverApproval(ctx, root, renewal.after, &approved) {
 		return ""
 	}
-	return fmt.Sprintf("Approved host driver herdr again after an upgrade: %s. Remove it with: tmt driver rm herdr", renewal.expansion)
+	return fmt.Sprintf("Approved host driver %[1]s again after an upgrade: %[2]s. Remove it with: tmt driver rm %[1]s", name, renewal.expansion)
 }
 
 func commitAutomaticDriverApproval(ctx context.Context, root home.Root, approval DriverApproval, expected *driverRecord) bool {
@@ -438,6 +464,9 @@ func firstPartyApprovalExpansion(protocol uint32, approved, current *driverproto
 	}
 	if current.Launch != nil && !reflect.DeepEqual(current.Launch, approved.Launch) {
 		return "it now opens panes with a command you have not approved"
+	}
+	if current.StateDir && !approved.StateDir {
+		return "it now also keeps its own state"
 	}
 	return ""
 }

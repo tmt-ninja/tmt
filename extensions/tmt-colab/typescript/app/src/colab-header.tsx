@@ -17,6 +17,7 @@ import './colab-header.css';
 import { QuickSwitcherControl } from './quick-switcher-control.js';
 import { SharedTopBar } from './shared-top-bar.js';
 import { useDocumentStrip } from './document-tabs.js';
+import { useMedia } from './use-media.js';
 import { getThemeChoice, subscribeTheme } from './theme.js';
 import { setStoredTheme, THEMES } from '@tmt/browser-ui/theme';
 import { Sun } from 'lucide-react';
@@ -203,6 +204,9 @@ export function ColabHeader({
   const scrolled = useWindowScrolled(pageRoute && !structuredPage);
   // The window's document tabs (#8815) stand in the bar in front of this header.
   const tabs = useDocumentStrip() !== undefined && !embedded;
+  // On a wide bar they take the title's whole place, so a page's chips go to the bar's fixed right
+  // side: beside the tabs they would change the tabs' room.
+  const chipsAside = !useMedia('(max-width: 900px)') && tabs;
   if (embedded)
     return (
       <header className="colab-embedded-bar" ref={headerRef} aria-label={title}>
@@ -345,9 +349,9 @@ export function ColabHeader({
                   )}
                 </TitleElement>
               )}
-              {(headingSuffix !== undefined || caption !== undefined) && (
+              {((headingSuffix !== undefined && !chipsAside) || caption !== undefined) && (
                 <div className="tmt-ui-topbar-title-chips">
-                  {headingSuffix}
+                  {!chipsAside && headingSuffix}
                   {caption !== undefined && (
                     <span className="tmt-ui-caption" id={captionId} title={caption}>
                       {caption}
@@ -358,7 +362,16 @@ export function ColabHeader({
             </div>
           ) : undefined
         }
-        status={status}
+        status={
+          chipsAside && headingSuffix !== undefined ? (
+            <>
+              <div className="colab-topbar-chips">{headingSuffix}</div>
+              {status}
+            </>
+          ) : (
+            status
+          )
+        }
         actions={actions}
       />
     );

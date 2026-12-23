@@ -11,6 +11,8 @@ on:
       - 'go/internal/adapters/extserve/**'
       - 'go/internal/adapters/remote/**'
       - 'go/internal/adapters/storage/remotestore/**'
+      - 'go/test/serveproxy/**'
+      - 'go/test/fixtures/serve-proxy-fixture/**'
       - 'extensions/tmt-remote/assets/**'
       - 'extensions/tmt-remote/tests/**'
       - 'extensions/tmt-remote/typescript/remote-client/**'
@@ -55,7 +57,9 @@ jobs:
           go-mod: go/go.mod
       - name: Build Go Remote
         working-directory: go
-        run: CGO_ENABLED=0 go build -trimpath -tags nativecompat -o "$RUNNER_TEMP/tmt-remote" ./cmd/tmt-remote
+        run: |
+          CGO_ENABLED=0 go build -trimpath -tags nativecompat -o "$RUNNER_TEMP/tmt-remote" ./cmd/tmt-remote
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/serve-proxy-fixture" ./test/fixtures/serve-proxy-fixture
       - name: Require the Go refusal queue shutdown proof
         working-directory: go
         run: |
@@ -68,6 +72,7 @@ jobs:
         working-directory: typescript
         env:
           TMT_REMOTE_BINARY: ${{ runner.temp }}/tmt-remote
+          TMT_SERVE_PROXY_BINARY: ${{ runner.temp }}/serve-proxy-fixture
         run: |
           pnpm --filter @tmt/remote-client exec playwright install chromium
           test -x "$TMT_REMOTE_BINARY"

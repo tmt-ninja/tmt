@@ -439,13 +439,7 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 		}
 		expected = &old.ID
 	} else if old := existing.binding; old != nil && !movedBinding(old, selected.moving) {
-		state, _ := core.EvaluateBinding(*existing.identity, old, b.recordedProbe(ctx, *old))
-		if old.Server.Host == "pty" && b.process != nil && old.Server.PID > 0 && old.Server.PID <= 1<<31-1 {
-			recorded := runtime.Incarnation{PID: int(old.Server.PID), Start: old.Server.StartTime}
-			if observed, err := b.process(ctx, recorded.PID); err == nil && observed.Match(recorded) == runtime.Gone {
-				state = core.BindingEndpointLost
-			}
-		}
+		state, _ := core.EvaluateBinding(*existing.identity, old, b.probePriorBinding(ctx, root, *old))
 		if state != core.BindingEndpointLost || existing.identity.Lifetime == core.LifetimeTemporary {
 			return bindingEntry{}, bindingFailure("NAME_ALREADY_ACTIVE", "Could not prove the previous pane is gone. No agent was launched.", 5)
 		}

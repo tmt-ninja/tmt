@@ -1,0 +1,370 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+
+	"golang.org/x/term"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+// memberOperationDocument is a member's operation as every surface reads it
+// (contracts/identity-status-v1.md, "Member operation").
+type memberOperationDocument struct {
+	ID            string                    `json:"id"`
+	Kind          core.MemberOperationKind  `json:"kind"`
+	State         core.MemberOperationState `json:"state"`
+	Driver        core.DriverName           `json:"driver,omitempty"`
+	From          core.DriverName           `json:"from,omitempty"`
+	Model         string                    `json:"model,omitempty"`
+	Effort        string                    `json:"effort,omitempty"`
+	Fresh         bool                      `json:"fresh,omitempty"`
+	Reason        string                    `json:"reason,omitempty"`
+	RequestedAtMs uint64                    `json:"requestedAtMs"`
+	SinceMs       uint64                    `json:"sinceMs"`
+}
+
+func projectOperation(o core.MemberOperation) *memberOperationDocument {
+	return &memberOperationDocument{ID: o.ID, Kind: o.Kind, State: o.State, Driver: o.Driver, From: o.From, Model: o.Model,
+		Effort: o.Effort, Fresh: o.Fresh, Reason: o.Reason, RequestedAtMs: o.RequestedAtMs, SinceMs: o.SinceMs}
+}
+
+func readOperation(tx ports.StoreTx, id core.IdentityID) (*core.MemberOperation, error) {
+	metadata, err := tx.Identities().ReadMetadata(id)
+	if err != nil {
+		return nil, err
+	}
+	return core.ReadMemberOperation(metadata[core.MemberOperationKey]), nil
+}
+
+// readOperations reads the members that have an operation.
+func readOperations(tx ports.StoreTx) (map[core.IdentityID]core.MemberOperation, error) {
+	identities, err := tx.Identities().ListMatchingMetadata([]core.MetadataFilter{{Key: core.MemberOperationKey}})
+	if err != nil {
+		return nil, err
+	}
+	operations := make(map[core.IdentityID]core.MemberOperation, len(identities))
+	for _, identity := range identities {
+		operation, err := readOperation(tx, identity.ID)
+		if err != nil {
+			return nil, err
+		}
+		if operation != nil {
+			operations[identity.ID] = *operation
+		}
+	}
+	return operations, nil
+}
+
+func writeOperation(tx ports.StoreTx, id core.IdentityID, next *core.MemberOperation) error {
+	change := core.MetadataChange{Key: core.MemberOperationKey}
+	if next != nil {
+		document, ok := next.Document()
+		if !ok {
+			return core.ErrMetadataValue
+		}
+		change.Value = &document
+	}
+	_, err := tx.Identities().ApplyMetadata(id, []core.MetadataChange{change})
+	return err
+}
+
+// replaceOperation records next, or removes the record, while the member
+// still has the operation the caller read: false when it moved on.
+func (app application) replaceOperation(ctx context.Context, id core.IdentityID, read, next *core.MemberOperation) (bool, error) {
+	var replaced bool
+	err := app.store.Write(ctx, func(tx ports.StoreTx) error {
+		current, err := readOperation(tx, id)
+		if err != nil {
+			return err
+		}
+		if (current == nil) != (read == nil) || current != nil && (current.ID != read.ID || current.State != read.State) {
+			return nil
+		}
+		replaced = true
+		return writeOperation(tx, id, next)
+	})
+	return replaced && err == nil, err
+}
+
+// updateOperation changes the member's operation when it is still the one
+// named; change answers false to leave it.
+func (app application) updateOperation(ctx context.Context, id core.IdentityID, operationID string, change func(*core.MemberOperation) bool) error {
+	return app.store.Write(ctx, func(tx ports.StoreTx) error {
+		current, err := readOperation(tx, id)
+		if err != nil {
+			return err
+		}
+		if current == nil || current.ID != operationID {
+			return errOperationTaken
+		}
+		state := current.State
+		if !change(current) {
+			return errOperationTaken
+		}
+		if current.State != state {
+			current.SinceMs = uint64(wallClock{}.NowMs())
+		}
+		return writeOperation(tx, id, current)
+	})
+}
+
+func (app application) failOperation(ctx context.Context, id core.IdentityID, operationID, reason string) error {
+	return app.updateOperation(ctx, id, operationID, func(operation *core.MemberOperation) bool {
+		if operation.Finished() {
+			return false
+		}
+		operation.State, operation.Reason, operation.Owner = core.OperationFailed, reason, nil
+		return true
+	})
+}
+
+// startMemberOperation starts one worker. An operation can need several, one
+// for each turn end it waited for, so every worker has a log of its own.
+func startMemberOperation(ctx context.Context, root home.Root, id core.IdentityID, operationID string) error {
+	return startNoticeWorker(ctx, root, "member-operations/"+talkUUID()+".log", "__member-operation", string(id), operationID)
+}
+
+// settledOperation is the record as it reads now. A worker that is gone left
+// its operation unfinished, and an agent that waited for its user reports
+// itself, or ends, after its worker stopped watching.
+func settledOperation(ctx context.Context, view restartView) *memberOperationDocument {
+	if view.operation == nil {
+		return nil
+	}
+	operation := *view.operation
+	settle := func(state core.MemberOperationState, reason string) {
+		operation.State, operation.Reason = state, reason
+	}
+	// A worker that ended before it took the operation left no process here.
+	unclaimed := operation.Worker == nil && uint64(wallClock{}.NowMs()) < operation.SinceMs+uint64(restartLaunchWithin.Milliseconds())
+	switch {
+	case operation.Working() && !unclaimed && !processAlive(ctx, operation.Worker):
+		if operation.State == core.OperationStarting && view.replaced() && view.ready() {
+			settle(core.OperationDone, "")
+		} else {
+			settle(core.OperationFailed, "The restart was interrupted.")
+		}
+	case operation.State == core.OperationNeedsYou && view.replaced() && view.ready():
+		settle(core.OperationDone, "")
+	case operation.State == core.OperationNeedsYou && (view.binding == nil || !processAlive(ctx, view.binding.Session.Runtime)):
+		settle(core.OperationFailed, string(operation.Driver)+" ended before it was ready.")
+	}
+	return projectOperation(operation)
+}
+
+// continueWaitingOperations starts what waited for a turn to end. Every turn
+// end looks at every waiting member, so one missed end is made up by the next.
+// The member whose session just ended its turn may still read as working: its
+// report is published after this, and the worker waits for it.
+func (app application) continueWaitingOperations(ctx context.Context, root home.Root, ended string) {
+	if app.store == nil && !storage.HasWaitingMemberOperation(ctx, root) {
+		return
+	}
+	app, closeStore, failure := app.openRestartStore(ctx, root)
+	if failure != nil {
+		return
+	}
+	defer closeStore()
+	var operations map[core.IdentityID]core.MemberOperation
+	if app.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		operations, err = readOperations(tx)
+		return err
+	}) != nil {
+		return
+	}
+	for id, operation := range operations {
+		if operation.State != core.OperationWaiting {
+			continue
+		}
+		if view, err := readRestartView(ctx, app.store, id); err == nil && view != nil &&
+			(!view.working() || ended != "" && view.binding.Session.ProviderSessionID != nil && *view.binding.Session.ProviderSessionID == ended) {
+			_ = startMemberOperation(ctx, root, id, operation.ID)
+		}
+	}
+}
+
+// operationLaunch is what one run or resume knows for a member operation:
+// the identity it launched and the refusal it printed.
+type operationLaunch struct {
+	identity core.IdentityID
+	refusal  *output.Failure
+}
+
+// refuseLaunch prints a launch refusal, which also names the result of the
+// operation that asked for this launch.
+func (app application) refuseLaunch(stdout, stderr io.Writer, failure *output.Failure) int {
+	if app.operationLaunch != nil {
+		app.operationLaunch.refusal = failure
+	}
+	return publish(stdout, stderr, failure, false)
+}
+
+// runMemberLaunch runs one run or resume. Its agent may end because a restart
+// stopped it: this launcher then runs the resume that starts the next one, in
+// the same pane, folder and environment. Each launch is a process of its own,
+// because Core admits one agent for each launcher.
+func (app application) runMemberLaunch(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer,
+	launch func(application, context.Context, home.Root, invocation, io.Writer, io.Writer) int,
+) int {
+	if app.operationLaunch == nil {
+		app.operationLaunch = &operationLaunch{}
+	}
+	var terminal *term.State
+	if app.stdin != nil {
+		terminal, _ = term.GetState(int(app.stdin.Fd()))
+	}
+	status := launch(app, ctx, root, inv, stdout, stderr)
+	id := app.operationLaunch.identity
+	if operation := inv.options["operation"]; operation != "" && len(inv.operands) > 0 {
+		app.settleOperationLaunch(ctx, root, core.IdentityID(inv.operands[0]), operation, status)
+	}
+	// A relayed resume ends with its agent; the launcher above it goes on, so
+	// a member that restarts often keeps the same two processes.
+	if id == "" || !app.processEntry || inv.has("relayed") {
+		return status
+	}
+	for owner := ownNoticeProcess(ctx); owner != nil; {
+		arguments := app.takeOver(ctx, root, id, *owner)
+		if arguments == nil {
+			break
+		}
+		if terminal != nil {
+			_ = term.Restore(int(app.stdin.Fd()), terminal)
+		}
+		// An agent that a signal ended may leave its input modes behind:
+		// mouse, focus, paste, keyboard protocol, a hidden cursor.
+		_, _ = io.WriteString(stdout, "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[<u\x1b[?25h\x1b[0m\r\n")
+		status, owner = app.relayLaunch(ctx, arguments, stdout, stderr)
+	}
+	return status
+}
+
+// relayLaunch runs one resume as this launcher's child in its place in the
+// terminal, and answers its exit status and which process it was.
+func (app application) relayLaunch(ctx context.Context, arguments []string, stdout, stderr io.Writer) (int, *core.ProcessIncarnation) {
+	executable, err := invoke.CoreExecutable()
+	if err != nil {
+		_ = warn(stderr, fmt.Sprintf("could not start the next agent here: %v", err))
+		return 1, nil
+	}
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
+	held := process.HoldChildSignals()
+	defer held.Release()
+	child := exec.Command(executable, arguments...)
+	child.Stdin, child.Stdout, child.Stderr = app.stdin, stdout, stderr
+	if err := child.Start(); err != nil {
+		_ = warn(stderr, fmt.Sprintf("could not start the next agent here: %v", err))
+		return 1, nil
+	}
+	held.Forward(child.Process)
+	started := noticeProcess(ctx, child.Process.Pid)
+	return process.ForegroundExit(child.Wait()), started
+}
+
+// settleOperationLaunch records why the launch of an operation ended before
+// its agent was ready. A finished operation is left alone.
+func (app application) settleOperationLaunch(ctx context.Context, root home.Root, id core.IdentityID, operationID string, status int) {
+	app, closeStore, failure := app.openOwnRestartStore(ctx, root)
+	if failure != nil {
+		return
+	}
+	defer closeStore()
+	_ = app.updateOperation(ctx, id, operationID, func(operation *core.MemberOperation) bool {
+		if operation.Finished() || operation.Owner != nil {
+			return false
+		}
+		operation.State = core.OperationFailed
+		operation.Reason = fmt.Sprintf("%s ended before it was ready (exit status %d). Its pane shows why.", operation.Driver, status)
+		if refusal := app.operationLaunch.refusal; refusal != nil {
+			operation.Reason = refusal.Message
+		}
+		return true
+	})
+}
+
+// openOwnRestartStore opens a store after a launch closed the invocation's.
+func (app application) openOwnRestartStore(ctx context.Context, root home.Root) (application, func(), *output.Failure) {
+	app.store = nil
+	return app.openRestartStore(ctx, root)
+}
+
+// takeOver claims the member's restart after the agent that owner launched has
+// ended, and answers the resume to run here; nil when none is meant for it.
+func (app application) takeOver(ctx context.Context, root home.Root, id core.IdentityID, owner core.ProcessIncarnation) []string {
+	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), restartStoppedWithin)
+	defer cancel()
+	app, closeStore, failure := app.openOwnRestartStore(bounded, root)
+	if failure != nil {
+		return nil
+	}
+	defer closeStore()
+	view, err := readRestartView(bounded, app.store, id)
+	if err != nil || view == nil || view.operation == nil {
+		return nil
+	}
+	operation := *view.operation
+	waited := operation.State == core.OperationWaiting
+	switch {
+	case operation.State == core.OperationStarting && operation.Owner != nil && *operation.Owner == owner:
+		// The worker is still recording the stop, which the resume builds on.
+		for !view.operation.Stopped {
+			waitForTalkTimer(bounded, restartPoll)
+			if view, err = readRestartView(bounded, app.store, id); err != nil || view == nil || view.operation == nil ||
+				view.operation.ID != operation.ID || view.operation.State != core.OperationStarting {
+				return nil
+			}
+			if !processAlive(bounded, view.operation.Worker) {
+				break
+			}
+		}
+	case waited && view.binding != nil && view.binding.Session.LaunchOwner != nil && *view.binding.Session.LaunchOwner == owner:
+	default:
+		return nil
+	}
+	if app.updateOperation(bounded, id, operation.ID, func(current *core.MemberOperation) bool {
+		if current.State != operation.State || !waited && (current.Owner == nil || *current.Owner != owner) {
+			return false
+		}
+		current.State, current.Owner = core.OperationStarting, nil
+		if view.binding != nil {
+			current.Runtime = view.binding.Session.Runtime
+		}
+		return true
+	}) != nil {
+		return nil
+	}
+	if waited {
+		_ = startMemberOperation(bounded, root, id, operation.ID)
+	}
+	builtin := view.binding != nil && view.binding.Server.Host == "pty"
+	return append(restartArguments(operation, builtin, false), "--relayed", "--", string(id))
+}
+
+// restarting: the member's agent was just replaced by an operation, so an
+// unrecorded exit of the old one is expected.
+func (app application) restarting(ctx context.Context, root home.Root, id core.IdentityID) bool {
+	app, closeStore, failure := app.openOwnRestartStore(context.WithoutCancel(ctx), root)
+	if failure != nil {
+		return false
+	}
+	defer closeStore()
+	view, err := readRestartView(context.WithoutCancel(ctx), app.store, id)
+	return err == nil && view != nil && view.operation != nil && !view.operation.Finished()
+}

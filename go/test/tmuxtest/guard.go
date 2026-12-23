@@ -57,7 +57,13 @@ func GuardEnv() []string {
 
 // BeginGuard arms the test process and returns a final check and cleanup.
 // A re-executed test process shares its parent's marker and never removes it.
-func dropHostTmux(marker string) error {
+func dropHostPane(marker string) error {
+	// No test uses an inherited Rex pane; one would reach the person's server.
+	for _, name := range []string{"REX_SERVER", "REX_BLOCK", "REX_SESSION", "REX_CLIENT", "REX_CONFIG"} {
+		if err := os.Unsetenv(name); err != nil {
+			return err
+		}
+	}
 	socket, _, _ := strings.Cut(os.Getenv("TMUX"), ",")
 	host := socket == ""
 	if !host {
@@ -82,7 +88,7 @@ func BeginGuard() (func() error, error) {
 	// dropped, so in-process caller probes cannot even look at it, whether or
 	// not the suite was started under env -u TMUX -u TMUX_PANE. A re-executed
 	// worker inside a private test pane keeps its private TMUX.
-	if err := dropHostTmux(guard.marker); err != nil {
+	if err := dropHostPane(guard.marker); err != nil {
 		return nil, err
 	}
 	if err := errors.Join(os.Setenv("TMUX_TMPDIR", guard.root), os.Setenv(invoke.TmuxGuardEnv, guard.marker)); err != nil {

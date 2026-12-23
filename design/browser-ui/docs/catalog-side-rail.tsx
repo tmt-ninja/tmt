@@ -174,7 +174,8 @@ export const sideRailDoc: ComponentDoc = {
   description:
     'A page’s own tools along the window’s end, and the Chat and Comments panel they open: it pushes the page from 1280px, lies over it narrower, and is a sheet above a bottom bar on a phone.',
   preview: () => <SideRailExample width={1280} open="chat" />,
-  usage: "import { BrowserSidePanel, BrowserSideRail } from '@tmt/browser-ui/side-rail';",
+  usage:
+    "import { BrowserSidePanel, BrowserSideRail } from '@tmt/browser-ui/side-rail';\n// A frame shown while a page loads keeps the room of both: useSideRoom(node, panelOpen).",
   variants: [
     ['At rest, 1280px', () => <SideRailExample width={1280} />],
     ['Comments over the page, 1024px', () => <SideRailExample width={1024} open="comments" />],

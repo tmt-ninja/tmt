@@ -356,12 +356,14 @@ exit ${'$'}status
       const ambient = { ...process.env };
       // Provider markers: rust/crates/tmt-adapters/src/drivers/{agy,claude,codex,pi}.rs
       // (session_env) and rust/crates/tmt-adapters/src/drivers/codex/channel_context.rs.
-      // Herdr markers: go/internal/adapters/herdr/driver.go (CallerEnv).
+      // Herdr and Rex markers: go/internal/adapters/{herdr,rex}/driver.go (CallerEnv).
       for (const name of [
         'TMUX',
         'TMUX_PANE',
         'HERDR_PANE_ID',
         'HERDR_SOCKET_PATH',
+        'REX_SERVER',
+        'REX_BLOCK',
         'TMT_LAUNCH_OBSERVATION',
         // tmt run's agent marker: whoami's callerKind reads it (#7421).
         'TMT_AGENT',

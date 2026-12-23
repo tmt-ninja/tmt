@@ -3027,7 +3027,6 @@ svg.tmt-ui-tree-chevron {
   flex: none;
   align-items: center;
   gap: var(--tmt-ui-space-xs);
-  width: var(--tmt-ui-document-tab-width);
   height: 26px;
   padding: 0 calc(var(--tmt-ui-space-xs) - var(--tmt-ui-rule-width)) 0
     calc(var(--tmt-ui-space-s) - var(--tmt-ui-rule-width));
@@ -3061,19 +3060,8 @@ svg.tmt-ui-tree-chevron {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.tmt-ui-document-tab-mark {
-  display: grid;
-  flex: none;
-  place-items: center;
-}
-.tmt-ui-document-tab-mark > * {
-  grid-area: 1 / 1;
-}
-.tmt-ui-document-tab-mark[data-syncing] > :first-child {
-  visibility: hidden;
-}
 .tmt-ui-document-tabs .tmt-ui-document-tab-sync {
+  flex: none;
   width: 14px;
   height: 14px;
   color: var(--tmt-ui-color-secondary);

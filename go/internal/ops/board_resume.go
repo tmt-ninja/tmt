@@ -284,7 +284,7 @@ func (a *boardApp) reloadBlocked() bool {
 		a.searching || a.modal || a.settings != nil || a.panels != nil || a.themePicker != nil || a.quotaDetails != nil || a.help != nil || a.menu != nil ||
 		a.labelDraft != nil || a.moving != nil || a.namePrompt != nil || a.confirm != nil || a.terminalKeys != nil ||
 		a.recovery != nil && (a.recovery.active || a.recovery.pending != "" || a.recovery.unknown != nil) ||
-		a.newMember != nil || a.switchTool != nil || a.idleEditor != nil || a.memberSession != nil
+		a.newMember != nil || a.restartBatch != nil || a.idleEditor != nil || a.memberSession != nil
 }
 
 // reloadWaiting: a reload is due and something open holds it back.

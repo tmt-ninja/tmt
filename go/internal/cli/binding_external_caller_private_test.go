@@ -76,6 +76,13 @@ func TestExternalCallerNameWhoamiUnbindMatchesNative(t *testing.T) {
 		} {
 			rows = append(rows, run(inPane, args...))
 		}
+		// A caller outside the host removes a bound member: the recorded host's
+		// driver observes the pane and clears its marker, not tmux.
+		rows = append(rows, run(inPane, "name", "Leaver", "--json"))
+		if marker, err := os.ReadFile(filepath.Join(world, "marker")); err != nil || !strings.Contains(string(marker), `"Leaver"`) {
+			t.Fatalf("the bound pane has marker %s, %v", marker, err)
+		}
+		rows = append(rows, run(base, "rm", "Leaver", "--force", "--json"))
 		marker, _ := os.ReadFile(filepath.Join(world, "marker"))
 		rows = append(rows, "marker: "+herdrOpaque.ReplaceAllString(string(marker), "<id>"))
 		results[rt.name] = strings.Join(rows, "\n")
@@ -85,6 +92,8 @@ func TestExternalCallerNameWhoamiUnbindMatchesNative(t *testing.T) {
 		`"name Member --json" -> 0 {"bound":true`,
 		`"whoami --json" -> 0 {"bound":true,"id":"<id>","name":"Member"`,
 		`"unbind --json" -> 0 {"unbound":true`,
+		`"name Leaver --json" -> 0 {"bound":true`,
+		`"rm Leaver --force --json" -> 0 `,
 		"marker: null",
 	} {
 		if !strings.Contains(results["go"], want) {

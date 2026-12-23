@@ -783,15 +783,14 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
 }
 /* The route's status words and actions come and go inside a place that is always kept, so they never
    change the room of what the window keeps (#8815). */
-@media (min-width: 901px) {
-  .tmt-ui-topbar:has(.tmt-ui-topbar-lead) .tmt-ui-topbar-controls {
-    justify-content: flex-end;
-    inline-size: 200px;
-  }
+.tmt-ui-topbar:has(.tmt-ui-topbar-lead) .tmt-ui-topbar-controls {
+  justify-content: flex-end;
+  inline-size: 240px;
 }
-:is(.tmt-ui-topbar-title, .tmt-ui-topbar-status, .tmt-ui-topbar-actions):not(
-    :has(> :not(.tmt-ui-topbar-route:empty))
-  ) {
+:is(.tmt-ui-topbar-title, .tmt-ui-topbar-status, .tmt-ui-topbar-actions):is(
+  :empty,
+  :has(> .tmt-ui-topbar-route:empty):not(:has(> :not(.tmt-ui-topbar-route:empty)))
+) {
   display: none;
 }
 /* Phone (the shell's own breakpoint): the pill names the module alone, and the open menu fills the
@@ -811,6 +810,9 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   }
   .tmt-ui-topbar {
     padding-inline: var(--tmt-ui-header-compact-padding-inline);
+  }
+  .tmt-ui-topbar:has(.tmt-ui-topbar-lead) .tmt-ui-topbar-controls {
+    inline-size: auto;
   }
   .tmt-ui-topbar-controls,
   .tmt-ui-topbar-actions {

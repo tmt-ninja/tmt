@@ -160,6 +160,7 @@ type bindingPresence struct {
 	resume        *bindingResumeDocument
 	runningDriver *core.DriverName
 	driverSupport string
+	operation     *memberOperationDocument
 }
 
 func (b bindingCLI) presence(ctx context.Context, entry bindingEntry) bindingPresence {
@@ -167,10 +168,10 @@ func (b bindingCLI) presence(ctx context.Context, entry bindingEntry) bindingPre
 		return listedBindingPresence(entry, core.BindingUnknown, nil)
 	}
 	binding := *entry.binding
-	probe := b.recordedProbe(ctx, binding)
+	probe := b.probePriorBinding(ctx, b.root, binding)
 	state, _ := core.EvaluateBinding(*entry.identity, &binding, probe)
 	var pane *ports.PaneEvidence
-	if state == core.BindingActive {
+	if state == core.BindingActive && binding.Server.Host == "tmux" {
 		pane = b.paneDetails(ctx, ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID})
 	}
 	return listedBindingPresence(entry, state, pane)
@@ -374,12 +375,15 @@ type bindingListDocument struct {
 	PlainProgram  *string                `json:"plainProgram,omitempty"`
 	Address       *string                `json:"address"`
 	Driver        *string                `json:"driver"`
+	// Operation is what Core is doing to this member, absent when nothing.
+	Operation *memberOperationDocument `json:"operation,omitempty"`
 }
 
 func (p bindingPresence) listed() bindingListDocument {
 	row := bindingListDocument{
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
 		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
+		Operation: p.operation,
 	}
 	if row.RunningDriver != nil {
 		row.Hue, _ = core.BuiltinDriverHue(string(*row.RunningDriver))
@@ -719,6 +723,7 @@ type listedBinding struct {
 	display   *core.RuntimeDisplay
 	learning  *core.SessionLearningDisplay
 	preferred *core.DriverName
+	operation *core.MemberOperation
 }
 
 type listMode uint8
@@ -819,6 +824,10 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 	var visible []listedBinding
 	now := b.now()
 	err = prepare(ctx, func(tx ports.StoreTx) error {
+		operations, err := readOperations(tx)
+		if err != nil {
+			return bindingFailure("IDENTITY_ERROR", "Could not read member operations.", 1)
+		}
 		// Re-read after probing. Keep the original membership and compare
 		// against the current binding before any touch, detach or retirement.
 		var current map[core.IdentityID]bindingEntry
@@ -857,6 +866,9 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 				return rememberedDisplayFailure()
 			}
 			listed := listedBinding{reconciledBinding: row, display: display}
+			if operation, ok := operations[row.entry.identity.ID]; ok {
+				listed.operation = &operation
+			}
 			if row.state == core.BindingActive {
 				listed.learning, err = readBindingLearning(tx.Bindings(), row.entry.binding, now)
 				if err != nil {
@@ -907,6 +919,8 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		}
 		if withSupport {
 			row.driverSupport = listingDriverSupport(row, entry.display, entry.preferred)
+			row.operation = settledOperation(ctx, restartView{identity: *entry.entry.identity, binding: entry.entry.binding,
+				display: entry.display, operation: entry.operation})
 		}
 		rows = append(rows, row)
 	}

@@ -231,7 +231,7 @@ func (app application) runCodexLifecycle(ctx context.Context, root home.Root, bo
 func (app application) withAttributedIndependentCodex(ctx context.Context, root home.Root, selection *string,
 	pid int, use independentHookUse, start *independentStart,
 ) (output.Report, bool) {
-	if pid <= 1 || !app.independentCallerHasHost(root) || !independentCodexLocatorsAbsent(app.caller.lookup) {
+	if pid <= 1 || !app.independentCallerHasHost(ctx, root) || !independentCodexLocatorsAbsent(app.caller.lookup) {
 		return hookReport{}, false
 	}
 	return app.withIndependentHostHook(ctx, root, "codex", selection, func(caller int) bool { return caller == pid }, use, nil, start)

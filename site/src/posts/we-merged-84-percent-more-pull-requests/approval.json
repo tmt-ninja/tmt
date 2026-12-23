@@ -2,10 +2,10 @@
   "decision": "approved",
   "method": "owner-instruction",
   "approvedBy": "Ben Hsieh",
-  "instruction": "做好就發上去",
-  "pageId": "f231168d-e209-42eb-98fd-8ea65d915eeb",
-  "pageRevision": "v1:6f83d488bcdda5ad1aa8eac0b6d8af33beffec91ce9883f21fbb9fcbb7cc2bef",
-  "sourceSha256": "e2bc99d230b78ade3a810790a7ea6ea9bea1667d2879ca1b4f74a3e19750a7ea",
-  "approvedAt": "2026-12-23T09:49:28.277Z",
-  "artifactSha256": "16d94d704b4eedf528a8a7945227c4c3ae68012ffb4a4c47da203574dee9123f"
+  "instruction": "看起來挺好，寫完就上",
+  "pageId": "9e3e9a3f-c80b-4e4a-8f97-68e9b740422e",
+  "pageRevision": "v1:1fdbc65d9311ab5d4563278af030d073165360a078eb8a5157c7e1c8b7d80348",
+  "sourceSha256": "0f8cb3d4510ae33d8973aa05466199d28b2a1d238e1a87ac68f205ec465290bd",
+  "approvedAt": "2026-12-23T11:18:12.997Z",
+  "artifactSha256": "13e0252453b722de391e1f4c057a378af0771d707e092bd618e4aafbbcfe34b5"
 }

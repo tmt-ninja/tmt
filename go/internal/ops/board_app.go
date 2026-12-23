@@ -259,8 +259,8 @@ type boardApp struct {
 	terminalKeysDraft *terminalKeysForm
 	// offline is the once-per-run offline-resume ask.
 	offline offlineResume
-	// switchTool is the Switch AI tool dialog, shown or kept.
-	switchTool *switchTool
+	// restartBatch is the Restart agents dialog while it is open.
+	restartBatch *restartBatch
 	// newMember is the New member form, shown or kept.
 	newMember *newMemberForm
 	// shell is the board's $SHELL, which a blank plain Command runs.

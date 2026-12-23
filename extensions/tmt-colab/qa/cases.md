@@ -498,6 +498,19 @@ IDs are never reused. A removed case leaves a gap.
   On the block page the right arrow shows the second image, and the file downloads only after the
   confirmation bar's Download.
 
+## Document tabs
+
+### QA-044 Switch between tabs while pages load slowly
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open four pages as tabs, with short, long and Chinese titles, on a slow connection.
+  2. Switch between them, go to Work and back, and use Back and Forward. Watch the top bar.
+  3. Open more tabs until "+N" shows. Choose a page from that list, then a tab on the row.
+- **Expected:** One tab bar shows at all times. Every tab is equally wide and stays where it is during
+  every switch. The page from "+N" takes the row's last place and keeps it when another tab is chosen.
+
 ## Page store and backup
 
 ### QA-034 Two people type in one paragraph with the page store on
@@ -590,3 +603,15 @@ IDs are never reused. A removed case leaves a gap.
   3. Delete one page and make a page again.
 - **Expected:** Step 1 makes nothing, and each refusal says that the space holds at most 1,000 pages and
   that deleting pages makes room. Everything in step 2 works. Step 3 makes the page.
+
+### QA-043 Open Colab again in Safari
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. In Safari on a Mac, and on an iPhone or iPad if you have one, pair a new device. Open a page and
+     type a word.
+  2. Reload the page. Open a second page. Quit Safari, open it again and open both pages.
+- **Expected:** Each page opens with its text and takes an edit. The message "This browser did not
+  keep the key of this device" appears only on a device that was paired before this version. After
+  you run the two commands in the message and pair again, it works.
