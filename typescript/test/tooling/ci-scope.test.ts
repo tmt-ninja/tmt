@@ -79,6 +79,7 @@ import {
   selectColabServed,
   selectColabAcceptance,
   selectsColabFull,
+  componentMap,
   colabSharedInputs,
   readGoTmtSources,
   goTmtSourcesInclude,
@@ -2336,6 +2337,118 @@ describe('component map', () => {
     expect(readers, 'these files read or name inert prose; map the prose to its consumer').toEqual(
       []
     );
+  });
+});
+
+describe('developer tooling scope', () => {
+  const repository = fileURLToPath(new URL('../../../', import.meta.url));
+  const map = componentMap();
+  const tracked = (): string[] =>
+    runPackedCommand('git', ['ls-files', '-z'], { cwd: repository, env: process.env })
+      .split('\0')
+      .filter(Boolean);
+  const toolingPaths = () =>
+    tracked().filter((file) => explainCiSelection([file], map)[0]?.tooling);
+
+  it('runs the tooling tests and nothing else, and fails closed beside other paths', () => {
+    const files = toolingPaths();
+    expect(files).toEqual(
+      expect.arrayContaining([
+        'scripts/browser-slot.py',
+        'scripts/hosted-test.sh',
+        'typescript/test/tooling/host-health.test.ts',
+      ])
+    );
+    for (const file of files) {
+      expect(selectNativeScope([file, 'ARCHITECTURE.md'], map), file).toBe('tooling');
+      expect(selectCiAreas([file], map), file).toEqual({ native: false });
+      expect(selectsColabFull(file), file).toBe(false);
+    }
+    const script = 'scripts/browser-slot.py';
+    expect(scopedChecks('tooling', map)).toEqual({
+      nativeTests: [],
+      e2eFiles: [],
+      unitTests: true,
+    });
+    for (const other of [
+      'go/internal/cli/root.go',
+      'typescript/test/e2e/ops.e2e.test.ts.new',
+      'typescript/scripts/ci-scope.mjs',
+      'scripts/retry-command.sh',
+      `${script}.bak`,
+      'scripts/new-tool.sh',
+    ]) {
+      expect(selectNativeScope([script, other], map), other).toBe('full');
+    }
+    expect(selectNativeScope([script, 'typescript/test/native/ops.test.ts'], map)).toBe('ops');
+  });
+
+  it('passes the gates only when the tooling tests ran and every other native job skipped', () => {
+    const results = {
+      nativeProcess: 'success',
+      unitTests: 'success',
+      e2eShard1: 'skipped',
+      e2eShard2: 'skipped',
+      e2eShard3: 'skipped',
+      runtimeBuild: 'success',
+      packedInstall: 'skipped',
+      macosRuntimeBuild: 'skipped',
+      macosPackedInstall: 'skipped',
+    };
+    expect(nativeGatePasses('tooling', results, 'false', map, 'false')).toBe(true);
+    expect(e2eGatePasses('tooling', results, map, 'false')).toBe(true);
+    expect(processGatePasses('tooling', ['skipped', 'skipped', 'skipped', 'skipped'], map)).toBe(
+      true
+    );
+    for (const job of ['unitTests', 'runtimeBuild'] as const) {
+      const skipped = { ...results, [job]: 'skipped' };
+      expect(nativeGatePasses('tooling', skipped, 'false', map, 'false'), job).toBe(false);
+    }
+  });
+
+  // What makes the narrow scope safe: no job it drops reads one of these paths. A new mention
+  // from product, native, E2E, Colab browser or workflow code fails here.
+  it('keeps every tooling path unread outside the jobs its scope runs', () => {
+    const files = toolingPaths();
+    const mentions: Record<string, string> = {
+      '.github/components.json': 'the map names the paths in its own rule',
+      'typescript/scripts/infra-tick-summary.mjs':
+        'manual Infra report; its tests run with the tooling tests and no job runs it',
+      'typescript/scripts/infra-tick-summary.d.mts': 'types of the same manual report',
+      'typescript/test/fixtures/previous-repository-links.json':
+        'per-file link counts; Code quality runs its test on every change',
+      'typescript/test/fixtures/release-cut-history.json':
+        'immutable historical path data; cut tests compare strings',
+    };
+    const readers: string[] = [];
+    for (const file of files) {
+      const name = path.posix.basename(file);
+      const found = runPackedCommand('git', ['grep', '-l', '-z', '-I', '-F', name, '--', '.'], {
+        cwd: repository,
+        env: process.env,
+      }).split('\0');
+      for (const reader of found) {
+        if (
+          reader &&
+          !files.includes(reader) &&
+          !reader.endsWith('.md') &&
+          !reader.startsWith('typescript/test/tooling/') &&
+          !(reader in mentions)
+        ) {
+          readers.push(`${reader} -> ${name}`);
+        }
+      }
+    }
+    expect(readers, 'these files read or name a tooling-only path').toEqual([]);
+  });
+
+  it('keeps the Go guard that walks the script directories on a tooling-only change', () => {
+    const ci = readFileSync(path.join(repository, '.github/workflows/ci.yml'), 'utf8');
+    const job = ci.split('\n  unit-release:\n')[1].split(/\n {2}[a-z0-9-]+:\n|\n {2}#/)[0];
+    expect(job).toMatch(
+      /if: needs\.changes\.outputs\.native_scope == 'tooling'\n\s+working-directory: go\n\s+run: env -u TMUX -u TMUX_PANE go test -tags nativecompat -count=1 \.\/internal\/archtest/
+    );
+    expect(ci).toContain('tooling:false) checks=skipped; tests=skipped ;;');
   });
 });
 
