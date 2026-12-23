@@ -1018,10 +1018,12 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          # The exact key is never saved, so the newest entry of the prefix is restored:
-          # today's when Go race has saved one, else the last one.
+          # The first restore key ends in `-`, so it takes the newest dated entry. Without it
+          # an entry named exactly like the bare prefix would win over every dated one.
           key: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}-newest
-          restore-keys: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
+          restore-keys: |
+            go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}-
+            go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
       - name: Format, vet every flavour and build
         run: |
           test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }

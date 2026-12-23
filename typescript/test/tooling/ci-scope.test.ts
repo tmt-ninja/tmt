@@ -5251,9 +5251,10 @@ describe('required CI gate', () => {
     ]) {
       const restore = workflow!.split(` - &${anchor}\n`)[1]!.split('\n      - ')[0]!;
       expect(restore).toContain('uses: actions/cache/restore@v4');
-      // A saved exact key would pin every job to that day's sources; the prefix takes the newest.
+      // A saved exact key would pin every job to that day's sources. The dated prefix comes
+      // first: an entry named like the bare prefix would otherwise win over every dated one.
       expect(restore).toContain(`key: ${prefix}-newest\n`);
-      expect(restore).toContain(`restore-keys: ${prefix}`);
+      expect(restore).toContain(`restore-keys: |\n            ${prefix}-\n            ${prefix}`);
       expect(workflow).toContain(`      - *${anchor}`);
     }
     const writer = ci.split('\n  go-race:\n')[1]!.split('\n  unit-tests:')[0]!;
