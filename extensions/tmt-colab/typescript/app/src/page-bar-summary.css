@@ -169,7 +169,7 @@ button.page-bar-status {
 }
 /* The state at the bar's right end (#8814). A phone keeps its dot and count; the word is still read. */
 .page-state-chip {
-  max-width: 100%;
+  max-width: calc(100% - var(--tmt-ui-space-xs));
   min-width: 0;
 }
 .page-state-chip .page-bar-status-label {
