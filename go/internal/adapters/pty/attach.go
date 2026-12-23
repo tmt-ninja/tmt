@@ -29,6 +29,8 @@ const (
 	AttachExited
 	AttachEvicted
 	AttachSignal
+	// AttachPaused is a program that job control stopped during attachment.
+	AttachPaused
 )
 
 type AttachEnd struct {
@@ -144,7 +146,20 @@ func (c *TerminalConnection) relay(ctx context.Context, input, output *os.File, 
 		return AttachEnd{}, err
 	}
 	screen := attachScreen{local: local, outstanding: true}
+	// The last input may have suspended the program (Ctrl-Z) or reached one
+	// that already was. The supervisor knows, so ask it once typing pauses.
+	typed := time.AfterFunc(time.Hour, func() {
+		signals.typed.Store(true)
+		signals.wake()
+	})
+	defer typed.Stop()
 	for {
+		if signals.typed.Swap(false) {
+			if err := c.attachSend(ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientControl,
+				Control: &ptyprotocol.Control{Tag: ptyprotocol.ControlInspect}}); err != nil {
+				return AttachEnd{}, err
+			}
+		}
 		if stopped := int(signals.stopped.Load()); stopped != 0 {
 			return AttachEnd{Kind: AttachSignal, Signal: stopped}, nil
 		}
@@ -175,6 +190,10 @@ func (c *TerminalConnection) relay(ctx context.Context, input, output *os.File, 
 				return AttachEnd{Kind: AttachExited, Exit: frame.Exit}, nil
 			case ptyprotocol.ServerEvicted:
 				return AttachEnd{Kind: AttachEvicted, Eviction: frame.Eviction}, nil
+			case ptyprotocol.ServerControl:
+				if frame.Control != nil && frame.Control.Tag == ptyprotocol.ReplyState && frame.Control.Paused {
+					return AttachEnd{Kind: AttachPaused}, nil
+				}
 			default:
 				if err := screen.frame(frame, output, c.attachSend); err != nil {
 					return AttachEnd{}, err
@@ -198,6 +217,7 @@ func (c *TerminalConnection) relay(ctx context.Context, input, output *os.File, 
 			if err != nil || detached {
 				return AttachEnd{Kind: AttachDetached}, err
 			}
+			typed.Reset(typingPause)
 		}
 		if ready.Socket && !saturated {
 			if err := c.socket.SetReadDeadline(time.Now().Add(terminalBudget)); err != nil {
@@ -228,6 +248,8 @@ func (c *TerminalConnection) attachInput(input *os.File) (bool, error) {
 	}
 	return false, nil
 }
+
+const typingPause = 700 * time.Millisecond
 
 // readAttachInput reads what was typed before a detach key, and whether one
 // (or the end of the input) follows. An extended key can arrive split over
@@ -349,6 +371,7 @@ type attachSignals struct {
 	done, stoppedLoop chan struct{}
 	stopContext       func() bool
 	queued, resized   atomic.Bool
+	typed             atomic.Bool
 	stopped           atomic.Int32
 }
 

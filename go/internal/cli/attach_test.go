@@ -65,7 +65,7 @@ func TestAttachEndMessagesAndStatuses(t *testing.T) {
 	}{
 		{pty.AttachEnd{Kind: pty.AttachDetached}, 0, "Detached from alpha; the member keeps running"},
 		{pty.AttachEnd{Kind: pty.AttachExited, Exit: ptyprotocol.Exit{Kind: ptyprotocol.ExitCode, Value: 7}}, 7,
-			"alpha ended (Code(7)); resume with: " + flavor.Binary + " resume -- alpha"},
+			"alpha ended (exit code 7); resume with: " + flavor.Binary + " resume -- alpha"},
 		{pty.AttachEnd{Kind: pty.AttachEvicted, Eviction: ptyprotocol.EvictionTakenOver}, 0,
 			"Another viewer took sole use; this attachment ended and the member keeps running"},
 		{pty.AttachEnd{Kind: pty.AttachEvicted, Eviction: ptyprotocol.EvictionTooSlow}, 1,
