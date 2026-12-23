@@ -16,17 +16,31 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
+// startsReader reads process starts from the kernel, as the production
+// process.Runner does. A runner with Run alone makes Core ask /bin/ps within
+// one second, so its test depends on how fast this computer starts a process.
+type startsReader struct {
+	externalRunner
+	kernel process.Runner
+}
+
+func (r startsReader) NativeProcessStarts(ctx context.Context, pids []int) ([]sys.ProcessStart, bool) {
+	return r.kernel.NativeProcessStarts(ctx, pids)
+}
+
+// nativeStartsRunner fakes the driver only; a call to ps reaches the driver
+// check and fails the test.
+func nativeStartsRunner(driver externalRunner) ports.Process {
+	return startsReader{externalRunner: driver}
+}
+
 // TestExternalSnapshotOfAnotherServerIsEvidence is native
 // host/external/session.rs snapshot: when the recorded server's process is
 // no longer the incarnation the command resolved, the observation is
 // HostError::Evidence, whose Display names the driver and the reason.
 func TestExternalSnapshotOfAnotherServerIsEvidence(t *testing.T) {
 	root, entry := fixtureDriverApproval(t)
-	runner := externalRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
-		// Core observes process starts itself; only the driver is faked.
-		if spec.Path == "/bin/ps" {
-			return process.Runner{}.Run(ctx, spec)
-		}
+	runner := nativeStartsRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 		if op := fixtureCheckDriverCall(t, spec, entry); op != "snapshot" {
 			t.Fatalf("unexpected driver call %s", op)
 		}
@@ -72,12 +86,9 @@ func TestExternalProbeOfAnEmptySnapshotNeedsTheServersStart(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root, entry := fixtureDriverApproval(t)
 			calls := 0
-			runner := externalRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
-				if spec.Path == "/bin/ps" {
-					if tc.ps != nil {
-						return ports.Bounded{}, tc.ps
-					}
-					return process.Runner{}.Run(ctx, spec)
+			scripted := externalRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+				if spec.Path == "/bin/ps" && tc.ps != nil {
+					return ports.Bounded{}, tc.ps
 				}
 				if op := fixtureCheckDriverCall(t, spec, entry); op != "snapshot" {
 					t.Fatalf("unexpected driver call %s", op)
@@ -85,6 +96,10 @@ func TestExternalProbeOfAnEmptySnapshotNeedsTheServersStart(t *testing.T) {
 				calls++
 				return fixtureHostAnswer(t, driverprotocol.SnapshotResponse{Panes: []driverprotocol.Pane{}}), nil
 			})
+			var runner ports.Process = nativeStartsRunner(scripted)
+			if tc.ps != nil {
+				runner = scripted
+			}
 			server := core.ServerEvidence{Host: "fixture", ID: "11111111-1111-4111-8111-111111111111", Socket: discoverySocket,
 				PID: uint64(os.Getpid()), StartTime: tc.start}
 			probe, _, err := ProbeExternalServer(t.Context(), root, runner, server, []string{"fixture_1"})
@@ -151,10 +166,7 @@ func TestExternalRecipientReadsKeepAPaneWithNoSampledStart(t *testing.T) {
 		} {
 			t.Run(tc.name+"/"+read.name, func(t *testing.T) {
 				root, entry := fixtureDriverApproval(t)
-				runner := externalRunner(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
-					if spec.Path == "/bin/ps" {
-						return process.Runner{}.Run(ctx, spec)
-					}
+				runner := nativeStartsRunner(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 					if op := fixtureCheckDriverCall(t, spec, entry); op != "snapshot" {
 						t.Fatalf("unexpected driver call %s", op)
 					}
