@@ -409,7 +409,7 @@ button.colab-work-number:focus-visible {
     flex: none;
     width: 64px;
   }
-  /* A page passes under the bare bar: its name, once it stands there, has the pill's own surface. */
+  /* A page passes under the bare bar: its name, once it stands there, has the pill's own surface and size. */
   .colab-topbar-identity[data-tabs][data-block-title]:not([data-title-away])
     .tmt-ui-topbar-title-current {
     box-sizing: border-box;
@@ -417,6 +417,7 @@ button.colab-work-number:focus-visible {
     border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
     border-radius: var(--tmt-ui-radius-pill);
     background: var(--tmt-ui-surface-sheet);
+    font-size: var(--tmt-ui-rail-item-size);
     line-height: calc(var(--tmt-ui-control-size) - 2 * var(--tmt-ui-rule-width));
   }
 }
