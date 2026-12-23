@@ -391,7 +391,9 @@ cat "$d/$op"
 		{name: "nearest external", stage: "external-hook-nearer", caller: hostCaller, calls: "caller\nserver\nsnapshot", winner: ext.ID},
 		{name: "null external", stage: "external-hook-nested", caller: `{"ok":{"pane":null}}`, calls: "caller", winner: builtIn.ID},
 		{name: "off-chain external", stage: "external-hook-nested", caller: offChain, calls: "caller", winner: builtIn.ID},
-		{name: "ambiguous locators", stage: "external-hook-ambiguous", caller: hostCaller},
+		// Both hosts name one pane process. The hook asks each for its caller,
+		// twice, and then refuses without a server or pane read.
+		{name: "ambiguous locators", stage: "external-hook-ambiguous", caller: hostCaller, calls: "caller\ncaller\ncaller\ncaller"},
 		{name: "empty second locator", stage: "external-hook-empty", caller: offChain, calls: "caller", winner: builtIn.ID},
 		{name: "same pane", stage: "external-hook-nested", caller: hostCaller, calls: "caller"},
 		{name: "driver failure", stage: "external-hook-nested", caller: `{"error":{"code":"failed","message":"fixture failure"}}`, calls: "caller"},
