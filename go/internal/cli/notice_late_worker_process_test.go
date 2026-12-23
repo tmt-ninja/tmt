@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -406,11 +407,11 @@ func TestNoticeWorkerStartLimit(t *testing.T) {
 	for _, ready := range []bool{false, true} {
 		synctest.Test(t, func(t *testing.T) {
 			var stdout bytes.Buffer
-			expired := false
-			starting := boundNoticeStart(&stdout, func() { expired = true })
+			var expired atomic.Bool
+			starting := boundNoticeStart(&stdout, func() { expired.Store(true) })
 			time.Sleep(noticeWorkerStartLimit - time.Nanosecond)
 			synctest.Wait()
-			if expired {
+			if expired.Load() {
 				t.Fatal("the start ended before its limit")
 			}
 			if ready {
@@ -418,8 +419,8 @@ func TestNoticeWorkerStartLimit(t *testing.T) {
 			}
 			time.Sleep(time.Hour)
 			synctest.Wait()
-			if expired == ready || ready != (stdout.String() == string([]byte{noticeWorkerReady})) {
-				t.Fatalf("ready=%t expired=%t stdout=%q", ready, expired, stdout.String())
+			if expired.Load() == ready || ready != (stdout.String() == string([]byte{noticeWorkerReady})) {
+				t.Fatalf("ready=%t expired=%t stdout=%q", ready, expired.Load(), stdout.String())
 			}
 		})
 	}
