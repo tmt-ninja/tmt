@@ -115,30 +115,13 @@ func (p *editPlan) onlyRename() bool {
 	return p.rename != nil && p.membership == nil && p.runtime == nil && p.alert == nil && p.hiddenAfter == nil
 }
 
+// lines are the commands that a squad's plan runs.
 func (p *editPlan) lines(executable string) []string {
 	var lines []string
 	line := func(words ...string) string { return ShellLine(append([]string{executable}, words...)) }
 	name := p.target.targetName()
 	if p.rename != nil {
-		if p.target.squad != nil {
-			lines = append(lines, line("ops", "sq", "rename", name, *p.rename))
-		} else {
-			lines = append(lines, line("mv", name, *p.rename))
-		}
-	}
-	if op := p.membership; op != nil {
-		if op.kind == "assign" {
-			from := "Common pool"
-			if op.source != nil {
-				from = op.source.name
-			}
-			lines = append(lines, name+": "+from+" → "+op.room.name+".")
-			if op.moveMember {
-				lines = append(lines, "Source squad timers pause and stay in that squad.")
-			}
-		} else {
-			lines = append(lines, name+" leaves "+op.room.name+"; it keeps running.", "Its conversation and other squads stay.")
-		}
+		lines = append(lines, line("ops", "sq", "rename", name, *p.rename))
 	}
 	current := name
 	if p.rename != nil {
@@ -337,7 +320,16 @@ func (e *memberEdit) cycleContext(draft *memberDraft) {
 	e.fresh = !e.fresh && len(e.contexts(draft.text(slotTool))) > 1
 }
 
-// next says in order what a restart does; nothing runs before Save.
+// unchanged reports a form whose values are still the ones it opened with.
+func (e *memberEdit) unchanged(c *newMemberForm) bool {
+	if c.loaded == nil {
+		return true
+	}
+	plan, problem := e.plan(&c.draft, c.loaded)
+	return problem == "" && plan.empty()
+}
+
+// next says in order what Save does; nothing runs before it.
 func (e *memberEdit) next(plan *editPlan) []string {
 	var steps []string
 	if plan.rename != nil {
@@ -346,9 +338,15 @@ func (e *memberEdit) next(plan *editPlan) []string {
 	if op := plan.membership; op != nil {
 		if op.kind == "assign" {
 			steps = append(steps, "it joins "+op.room.name)
+			if op.moveMember && op.source != nil {
+				steps = append(steps, "its timers in "+op.source.name+" pause and stay there")
+			}
 		} else {
-			steps = append(steps, "it leaves "+op.room.name)
+			steps = append(steps, "it leaves "+op.room.name+"; its conversation and other squads stay")
 		}
+	}
+	if plan.runtime == nil {
+		return append(numbered(steps), "Nothing restarts.")
 	}
 	row := e.target.observation
 	old, tool := e.initial[slotTool], plan.runtime.driver
@@ -378,11 +376,15 @@ func (e *memberEdit) next(plan *editPlan) []string {
 		ending = " and continues its last conversation"
 	}
 	steps = append(steps, tool+" starts "+place+ending)
+	return append(numbered(steps), "Name, squad, notes and open requests stay.")
+}
+
+func numbered(steps []string) []string {
 	lines := []string{"Next"}
 	for index, step := range steps {
 		lines = append(lines, strconv.Itoa(index+1)+" "+step)
 	}
-	return append(lines, "Name, squad, notes and open requests stay.")
+	return lines
 }
 
 // changedFrom is the value a changed field had when Edit opened.
@@ -801,7 +803,7 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 	if c.loaded != nil {
 		plan, problem = e.plan(&c.draft, c.loaded)
 	}
-	hasRuns := current && c.stage == memberStageForm && plan != nil && !plan.empty() && plan.runtime == nil
+	hasRuns := current && c.stage == memberStageForm && plan != nil && !plan.empty() && plan.target.squad != nil
 	var preview []string
 	switch {
 	case !current:
@@ -813,7 +815,7 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 		preview = []string{"⠋ Loading edit settings…"}
 	case problem != "":
 		preview = []string{"✕ " + problem}
-	case plan.runtime != nil:
+	case !plan.empty() && plan.target.squad == nil:
 		preview = e.next(plan)
 	case !plan.empty():
 		preview = plan.lines(c.loaded.displayExecutable)

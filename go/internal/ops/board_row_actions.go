@@ -258,7 +258,8 @@ func (a *boardApp) showRowActions() {
 			menu.selected = 0
 		}
 	case TargetSquad:
-		menu.entries = append(menu.entries, boardMenuEntry{label: "Restart agents…", rowAction: &rowAction{target: target, squad: true}})
+		// In view even in a short pane; the first entry and its key stay.
+		menu.entries = slices.Insert(menu.entries, min(1, len(menu.entries)), boardMenuEntry{label: "Restart agents…", rowAction: &rowAction{target: target, squad: true}})
 	}
 	menu.entries = append(menu.entries, boardMenuEntry{label: "Checklist", rowAction: &rowAction{target: target}})
 	a.menu = menu

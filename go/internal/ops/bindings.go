@@ -336,7 +336,7 @@ func buildDefaultBindings(scope OpsKeyScope) Bindings {
 	case ScopeMember:
 		entries = append(entries, [][2]string{{"e", "rename"}, {"enter", "talk"}, {"ctrl-k", "keep-reply"}, {hostActionKey, "jump"},
 			{"o", "open"}, {"x", "remove-member"}, {"ctrl-l", "member-checklist"}, {"m", "order-member"}, {"D", "digest"},
-			{"t", "terminal-new"}}...)
+			{"S", "switch-tool"}, {"t", "terminal-new"}}...)
 	case ScopeTerminal:
 		entries = append(entries, [][2]string{{"t", "terminal-new"}, {"enter", "terminal-type"}, {"double-click", "terminal-type"},
 			{"z", "terminal-full-screen"}, {"e", "terminal-rename"}, {"x", "terminal-close"}}...)

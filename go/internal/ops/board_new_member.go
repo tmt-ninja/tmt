@@ -313,6 +313,11 @@ func (a *boardApp) newMemberClose() {
 	if c == nil {
 		return
 	}
+	if c.edit != nil && c.stage == memberStageForm && c.edit.unchanged(c) {
+		// Nothing to keep: the next Edit reads its own target afresh.
+		a.newMember = nil
+		return
+	}
 	running := ""
 	switch {
 	case c.stage == memberStageLaunching:

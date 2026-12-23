@@ -266,6 +266,8 @@ func (a *boardApp) restartBatchInput(input tui.DialogInput) {
 		a.restartBatch = nil
 	case input.Kind == tui.DialogInputChoose && input.Index == 0 && len(b.chosen()) > 0:
 		a.restartBatch = nil
+		// The members' rows show the progress.
+		a.workspace.Expanded[b.target.Room] = true
 		a.sendRestarts(b)
 	}
 }

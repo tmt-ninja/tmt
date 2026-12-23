@@ -271,3 +271,20 @@ func TestEditGivesTheMembersOwnToolItsSettingsBack(t *testing.T) {
 		t.Fatalf("%q %q %q", c.draft.text(slotTool), c.draft.text(slotModel), c.draft.text(slotEffort))
 	}
 }
+
+func TestEditKeepsOnlyAChangedDraft(t *testing.T) {
+	app := editCase(t, "edit-member-form", boardLooks()[0].look)
+	screenOf(app, 100, 36)
+	escape := plainKey(tui.KeyCode{Kind: tui.KeyEsc})
+	app.newMember.draft.set(slotEffort, "high")
+	app.key(escape)
+	if app.newMember == nil || app.newMember.shown {
+		t.Fatal("a changed draft is kept")
+	}
+	app.newMember.shown = true
+	app.newMember.draft.set(slotEffort, "medium")
+	app.key(escape)
+	if app.newMember != nil {
+		t.Fatal("an unchanged form would hold the next Edit")
+	}
+}

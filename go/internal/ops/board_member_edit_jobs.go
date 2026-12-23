@@ -382,7 +382,7 @@ func (a *boardApp) applyMemberEdit(plan *editPlan) {
 	owner := a.newMember
 	held := *owner.loaded.config
 	preset, preferences := owner.edit.preset, owner.edit.preferences
-	a.submit("Preparing or creating member…", func(core *Core) func(a *boardApp) {
+	a.submit("", func(core *Core) func(a *boardApp) {
 		message, next, err := applyEdit(core, plan, &held, preset, preferences)
 		return func(a *boardApp) {
 			if a.newMember != owner {
