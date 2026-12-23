@@ -141,10 +141,6 @@ shared Codex channel server. If the old agent does not exit, nothing new starts 
 binding stays put. Exit the old agent in its pane, then rerun the exact command
 printed in the error. TMT never force-kills it or falls back to a fresh session.
 
-Plain `tmt resume <name>` never moves a running member. It refuses with
-`ALREADY_RUNNING` (exit 5), names the host and pane, and prints the commands to go
-there or to move it here.
-
 To end a member's agent without moving it, run `{{binary}} stop <name>`: the same verified
 one-TERM stop, no KILL or retry. The identity, binding and remembered session stay, so
 `{{binary}} resume <name>` brings it back. `--close` also closes the pane, only when its host says
