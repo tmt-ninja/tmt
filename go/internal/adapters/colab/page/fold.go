@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	json "encoding/json/v2"
+	"errors"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -366,6 +367,12 @@ func (v *View) TodoIDs() []string {
 	})
 	return ids
 }
+
+// ErrArchived refuses a write to an archived page.
+var ErrArchived = errors.New("COLAB_PAGE_ARCHIVED")
+
+// Archived reports whether the page is archived: it can be read, not written.
+func (v *View) Archived() bool { return v.snapshot.Authority.Policy.Archived }
 
 // ReadHead returns the page epoch and membership head of this exact fold.
 func (v *View) ReadHead() (string, colabmodel.PublicationHead) {

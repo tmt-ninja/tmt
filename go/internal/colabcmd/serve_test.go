@@ -194,3 +194,46 @@ func TestStopWithoutServe(t *testing.T) {
 		t.Fatal("stop created state", err)
 	}
 }
+
+// A command that needs a running Colab starts it, once, and then does its work.
+func TestCommandStartsColabItself(t *testing.T) {
+	c, run := testLocalCommand(t)
+	run("page", "create", "--title", "Files", "--no-open")
+	starts := 0
+	c.start = func(serveOptions) (object, error) {
+		starts++
+		serveLocalCommand(t, c)
+		return object{}, nil
+	}
+	for range 2 {
+		if got := run("attachment", "pending"); len(got["slots"].([]any)) != 0 {
+			t.Fatal(got)
+		}
+	}
+	if starts != 1 {
+		t.Fatalf("Colab was started %d times", starts)
+	}
+}
+
+func TestCommandSaysWhyColabDidNotStart(t *testing.T) {
+	c, run := testLocalCommand(t)
+	run("page", "create", "--title", "Files", "--no-open")
+	args := []string{"attachment", "pending"}
+	for _, tc := range []struct {
+		start    error
+		code, in string
+	}{
+		{extserve.NewStartupError("COLAB_START_FAILED", "No room for the log."), "COLAB_START_FAILED", "No room for the log."},
+		// Something serves, but not at this socket: the second try is the last.
+		{extserve.NewStartupError("COLAB_ALREADY_SERVING", "x"), "COLAB_UNAVAILABLE", "tmt colab serve"},
+	} {
+		c.start = func(serveOptions) (object, error) { return nil, tc.start }
+		err := c.local(t.Context(), args)
+		if err == nil {
+			t.Fatal("answered without a serve")
+		}
+		if code, text := c.refusal(args, err); code != tc.code || !strings.Contains(text, tc.in) || strings.Contains(text, "no such file") {
+			t.Error(code, text)
+		}
+	}
+}

@@ -182,7 +182,7 @@ func (c *command) pageLock(ctx context.Context, verb, selector string, args []st
 		}
 		if prefix != "" {
 			if matches != 1 {
-				return edit, errInputInvalid
+				return edit, says(errInputInvalid, "No lock was given up: the page has no lock %s, or more than one that starts so. tmt colab show PAGE --json lists them under editLocks.", prefix)
 			}
 			if foreign {
 				return edit, errLockHeld

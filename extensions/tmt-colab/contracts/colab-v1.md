@@ -4489,8 +4489,8 @@ retaining owner overrides and the removal flag.
 
 An identified local agent with the existing CLI write access can use
 `tmt colab resource update PAGE KEY --title TITLE --status STATUS` with either or both flags.
-It requires a running Colab door and a key present in the visible resource index at the
-revision it checks. It uses the same revision fence and limits, and stores each changed field as `{value,agent}`
+It needs a running Colab door, which it starts itself when none runs, and a key present in the
+visible resource index at the revision it checks. It uses the same revision fence and limits, and stores each changed field as `{value,agent}`
 with the caller's Core ID and observed display name. The fixed statuses are `open`, `in-progress`,
 `ci-running`, `merged`, and `closed`. The native action derives provenance from the admitted
 write's display attribution. The action body cannot supply it, and the browser owner metadata
@@ -4501,8 +4501,8 @@ title, pin and removal intact. Only an admitted occurrence can add a destination
 The visible index derives from admitted Chat and Comments in the current epoch.
 `tmt colab resource ls PAGE --json` returns the page ID, the revision of that same snapshot,
 and resources with their keys, effective titles, groups, destinations, and first and latest
-provenance. It requires a running Colab door so native classification can use the same
-origin and mount path as the browser, and omits removed resources. The native and browser
+provenance. It needs a running Colab door, and starts one when none runs, so native
+classification can use the same origin and mount path as the browser, and omits removed resources. The native and browser
 readers use the same key vectors. A removal
 survives a rotation even when its older occurrence is no longer in the index. A new
 occurrence in the new epoch is still hidden until explicit restore.
@@ -7176,6 +7176,8 @@ shortest unique IDs and authenticated titles; empty titles read
 unreadable titles read "title unavailable", and tombstones read "Deleted page".
 The catalog and owner head are rechecked after title projection. Link and operation IDs still require their full canonical UUIDs. Successful JSON and
 confirmations always name the resolved full `pageId`, never the input prefix.
+A delete without `--yes` asks a person at a terminal, naming the page's title; an agent, a script or
+`--json` gets `COLAB_CONFIRMATION_REQUIRED` with the exact command.
 Audience widening and link addition/Reset MUST require explicit `--yes`; absent
 confirmation sends and writes nothing. Each refusal is `COLAB_CONFIRMATION_REQUIRED`
 and names the resolved full `pageId`, the consequence of that command alone (a
@@ -9367,8 +9369,9 @@ read has no effect, so it is never retried and any doubt is unavailable.
 `tmt colab attachment attach <page> <file> [--json]` adds one file to a
 page's document attachments, authored by this data root's local writer; `attach <page> --resume
 <slot>` finishes an earlier attempt. Document attachments only: a message attachment needs a native
-message author, which does not exist yet. It needs the running serve, an established object channel
-and a page the local writer may edit now; an archived or deleted page refuses `COLAB_PAGE_INACTIVE`
+message author, which does not exist yet. The attachment commands start a serve in the background
+when none runs, and only then: a request that was sent is never sent again. The serve waits up to
+five seconds for the object channel that Remote opens. The command needs that channel and a page the local writer may edit now; an archived or deleted page refuses `COLAB_PAGE_INACTIVE`
 and a revoked writer `COLAB_DENIED`, before anything is staged. The file is a regular file of the
 caller opened without following a link, at most 8 MiB, checked before and while it streams. Its name
 is a display label only. The serve derives the sealed descriptor's type from the staged plaintext

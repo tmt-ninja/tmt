@@ -36,7 +36,7 @@ func (c *command) export(ctx context.Context, selector string, args []string) er
 	if len(args) == 2 && args[0] == "--dir" {
 		parent = args[1]
 	} else if len(args) != 0 {
-		return errors.New("invalid Colab command")
+		return errUsage
 	}
 	var id string
 	var view *page.View

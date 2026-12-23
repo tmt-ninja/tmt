@@ -55,6 +55,8 @@ esac
 	for _, args := range [][]string{{lockID[:8]}, {lockID, "--stale"}} {
 		if err := c.pageLock(ctx, "unlock", id, args); !errors.Is(err, errLockHeld) {
 			t.Fatal(err)
+		} else if _, text := c.refusal(append([]string{"page", "unlock", id}, args...), err); !strings.Contains(text, "Another agent holds this lock, so it was not given up. Wait") {
+			t.Fatal(text)
 		}
 	}
 	if err := patch("Draft", "Done"); !errors.Is(err, errRegionLocked) {

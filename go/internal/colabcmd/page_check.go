@@ -2,7 +2,6 @@ package colabcmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -33,7 +32,7 @@ func (c *command) pageCheck(ctx context.Context, args []string) error {
 			return err
 		}
 	case len(args) != 1:
-		return errors.New("invalid Colab command")
+		return errUsage
 	}
 	source, err := readSource(c.stdin, file)
 	if err != nil {

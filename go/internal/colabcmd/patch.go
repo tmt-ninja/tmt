@@ -60,7 +60,7 @@ func readSource(stdin io.Reader, file string) (string, error) {
 	if file != "-" {
 		f, err := os.Open(file)
 		if err != nil {
-			return "", err
+			return "", says(err, "The file %s could not be read: %v. Nothing was changed.", file, errors.Unwrap(err))
 		}
 		defer f.Close()
 		source = f
@@ -73,7 +73,7 @@ func readSource(stdin io.Reader, file string) (string, error) {
 		return "", fmt.Errorf("%w: source contains at least %d bytes (2 MiB). A page allows at most 2097152 bytes (2 MiB). Nothing was written.", colabstore.ErrCapacity, len(data))
 	}
 	if !utf8.Valid(data) {
-		return "", colabstore.ErrInvalid
+		return "", says(colabstore.ErrInvalid, "The input is not UTF-8 text. Save it as UTF-8, then run the command again. Nothing was changed.")
 	}
 	return string(data), nil
 }
@@ -261,7 +261,11 @@ func replaceAnchors(source string, finds, replacements []string) (string, error)
 		}
 		start := strings.Index(source, find)
 		if start < 0 || start != strings.LastIndex(source, find) {
-			return "", colabstore.ErrConflict
+			why := "The text to replace is not on the page"
+			if start >= 0 {
+				why = "The text to replace is on the page more than once; add the text around it"
+			}
+			return "", patchConflict(fmt.Sprintf("%s: %.80q.", why, find))
 		}
 		edits = append(edits, sourceChange{start, start + len(find), replacements[i], 0})
 	}
@@ -277,7 +281,7 @@ func applyChanges(source string, edits []sourceChange) (string, error) {
 			if edit.hunk != 0 {
 				return "", patchConflict(fmt.Sprintf("Hunks %d and %d overlap on the page.", edits[i-1].hunk, edit.hunk))
 			}
-			return "", colabstore.ErrConflict
+			return "", patchConflict("Two of the texts to replace overlap on the page.")
 		}
 		if result.Len()+edit.start-offset+len(edit.text) > 2<<20 {
 			return "", colabstore.ErrCapacity
@@ -424,7 +428,7 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 			}
 			hash := sha256.Sum256([]byte(source[start:end]))
 			if hex.EncodeToString(hash[:]) != flags["--range-sha256"] {
-				return edit, colabstore.ErrConflict
+				return edit, patchConflict("These lines are not what --range-sha256 names.")
 			}
 			edit.Source = source[:start] + replacement + source[end:]
 		}
@@ -586,7 +590,11 @@ func (s readSelection) blocks(source string) ([]sourceBlock, int, error) {
 	if s.lines != "" {
 		start, end, err := rangeBytes(source, s.lines)
 		if err != nil {
-			return nil, 0, errors.New("COLAB_READ_RANGE")
+			lines := strings.Count(source, "\n")
+			if source != "" && !strings.HasSuffix(source, "\n") {
+				lines++
+			}
+			return nil, 0, says(errors.New("COLAB_READ_RANGE"), "The page does not have lines %s: its last line is %d. Ask for --lines FIRST:LAST inside 1:%d.", s.lines, lines, max(1, lines))
 		}
 		a, b, _ := strings.Cut(s.lines, ":")
 		first, _ := strconv.Atoi(a)

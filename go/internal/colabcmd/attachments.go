@@ -46,7 +46,7 @@ func (c *command) attachment(ctx context.Context, args []string) error {
 		return c.attachmentRead(ctx, args[1], args[2], args[3:])
 	}
 	if len(args) < 3 || args[0] != "attach" {
-		return errors.New("invalid Colab command")
+		return errUsage
 	}
 	selector, rest := args[1], args[2:]
 	var file, slot string
@@ -157,8 +157,12 @@ func (c *command) post(ctx context.Context, path string, request, reply any) err
 	if err != nil {
 		return err
 	}
-	code, raw, err := serve.Post(ctx, c.root, path, body)
-	if err != nil {
+	var code int
+	var raw []byte
+	if err = c.withServe(func() (err error) {
+		code, raw, err = serve.Post(ctx, c.root, path, body)
+		return err
+	}); err != nil {
 		return err
 	}
 	if code != 200 {
@@ -166,6 +170,9 @@ func (c *command) post(ctx context.Context, path string, request, reply any) err
 		json.Unmarshal(raw, &failure)
 		if codedRefusal.MatchString(failure.Code) {
 			return refusal{code, failure.Code}
+		}
+		if failure.Code == "UNAVAILABLE" {
+			return says(serve.ErrNotServing, "Colab has no connection to Remote, which keeps the files, so this was not done. Look at tmt remote status, then run the command again.")
 		}
 		return fmt.Errorf("COLAB_ATTACHMENT_REFUSED: %d %s %s", code, failure.Code, failure.Message)
 	}
