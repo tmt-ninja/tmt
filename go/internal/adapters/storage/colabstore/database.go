@@ -73,11 +73,11 @@ func (e *BackupError) Unwrap() error { return e.Err }
 
 func (e *BackupError) Code() string { return "COLAB_STORE_BACKUP_FAILED" }
 
-type schemaReader interface {
+type rowReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func checkVersion(ctx context.Context, reader schemaReader, path string) (uint32, error) {
+func checkVersion(ctx context.Context, reader rowReader, path string) (uint32, error) {
 	var version uint32
 	if err := reader.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return 0, err

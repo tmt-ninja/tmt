@@ -121,7 +121,7 @@ type HistoryPreview struct {
 	Discard    *colabstore.HistoryDiscard `json:"discard"`
 }
 
-func (o *Owner) historyBlock(ctx context.Context, v *View, local string) (string, error) {
+func historyBlock(v *View, local, pinned string, seq uint64) (string, error) {
 	a := v.snapshot.Authority
 	p := a.Policy
 	if v.snapshot.Frozen {
@@ -129,10 +129,6 @@ func (o *Owner) historyBlock(ctx context.Context, v *View, local string) (string
 	}
 	if !p.Writable() {
 		return "Page is archived or deleted.", nil
-	}
-	pinned, seq, err := o.Store.PinnedContent(ctx, a.Page)
-	if err != nil {
-		return "", err
 	}
 	switch {
 	case p.Epoch != 1 || len(v.batch.Baseline) > 0:
@@ -153,9 +149,10 @@ func (o *Owner) historyBlock(ctx context.Context, v *View, local string) (string
 	return "", nil
 }
 
-// PreviewHistory measures the same paired replacement as DiscardHistory.
+// PreviewHistory measures the same paired replacement as DiscardHistory, from
+// what was read with the view.
 // Candidate edits only exercise the decoder and admission checks.
-func (o *Owner) PreviewHistory(ctx context.Context, v *View, source *string) (*HistoryPreview, error) {
+func (o *Owner) PreviewHistory(ctx context.Context, v *View, stored colabstore.StoredHistory, source *string) (*HistoryPreview, error) {
 	before, err := v.StoredGzipBytes()
 	if err != nil {
 		return nil, err
@@ -165,7 +162,7 @@ func (o *Owner) PreviewHistory(ctx context.Context, v *View, source *string) (*H
 	if err != nil {
 		return nil, err
 	}
-	reason, err := o.historyBlock(ctx, v, local)
+	reason, err := historyBlock(v, local, stored.Pinned, stored.PinnedSeq)
 	if err != nil {
 		return nil, err
 	}
@@ -230,9 +227,8 @@ func (o *Owner) PreviewHistory(ctx context.Context, v *View, source *string) (*H
 			r.Detail = fmt.Sprintf("The supplied write could not be prepared: %v", err)
 		}
 	}
-	a := snap.Authority
 	// A checkpoint changes neither the history mode nor any grants.
 	r.Changes, r.Recipients = new(bool), new(int)
-	r.Discard, err = o.Store.HistoryDiscardSize(ctx, colabstore.Stream{Page: a.Page, Epoch: a.Policy.Epoch, ID: local}, v.snapshot.Streams[local].Last)
-	return r, err
+	r.Discard = stored.Discard
+	return r, nil
 }

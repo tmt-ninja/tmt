@@ -202,6 +202,10 @@ func (c *command) local(ctx context.Context, args []string) error {
 		args = args[1:]
 	}
 	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
+		// These also read sub-pages, so they take the catalog with the page.
+		if len(args) == 2 && (subpages || args[0] == "show") {
+			return c.inspectPage(ctx, o, args[1], subpages)
+		}
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err
@@ -224,9 +228,6 @@ func (c *command) local(ctx context.Context, args []string) error {
 			}
 			epoch, head := v.ReadHead()
 			return c.print(object{"spaceId": catalog.Space, "pageId": id, "pageType": "shell", "title": meta["title"], "shell": meta["shell"], "epoch": epoch, "membershipHead": head, "revision": v.Revision})
-		}
-		if subpages || args[0] == "show" {
-			return c.inspectPage(ctx, o, catalog, id, v, subpages)
 		}
 		source, _ := v.Content["html"].(string)
 		if meta, _ := v.Content["meta"].(object); selection.legacy && (meta["pageType"] != "blocks" || meta["convertedAt"] == nil) {
@@ -682,12 +683,42 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 	days := expiryDays(settings)
 	cutoff := time.Now().UnixMilli() + 7*dayMS
 	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-		catalog, err := o.Store.Catalog(ctx, o.Key)
+		type pending struct {
+			page colabstore.CatalogPage
+			row  listedPage
+			// read holds the page when its row needs it decoded.
+			read *pageRead
+		}
+		var catalog *colabstore.Catalog
+		var listed []pending
+		err := o.Store.Consistent(ctx, o.Key, func(r *colabstore.Reading) error {
+			var err error
+			if catalog, err = r.Catalog(ctx); err != nil {
+				return err
+			}
+			if project != "" && !slices.Contains(catalog.Projects, project) {
+				return errors.New("COLAB_PROJECT_NOT_FOUND")
+			}
+			for _, p := range catalog.Pages {
+				if p.Archived && !archived || project != "" && !slices.Contains(p.Projects, project) {
+					continue
+				}
+				next := pending{page: p, row: listRow(p, days)}
+				if expiring && !next.row.expiring(cutoff) {
+					continue
+				}
+				// A warm ordinary list needs no page fold. State, Work and
+				// uncached titles share one revision-checked read.
+				if !p.Archived && (state != "" || work || p.Title == "") {
+					read := readPage(ctx, r, p.ID)
+					next.read = &read
+				}
+				listed = append(listed, next)
+			}
+			return ctx.Err()
+		})
 		if err != nil {
 			return err
-		}
-		if project != "" && !slices.Contains(catalog.Projects, project) {
-			return errors.New("COLAB_PROJECT_NOT_FOUND")
 		}
 		out := struct {
 			*colabstore.Catalog
@@ -698,14 +729,8 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 		if state != "" {
 			out.Unavailable = &unavailable
 		}
-		for _, p := range catalog.Pages {
-			if p.Archived && !archived || project != "" && !slices.Contains(p.Projects, project) {
-				continue
-			}
-			row := listRow(p, days)
-			if expiring && !row.expiring(cutoff) {
-				continue
-			}
+		for _, next := range listed {
+			p, row := next.page, next.row
 			if p.Archived {
 				if state != "" {
 					unavailable = append(unavailable, p.ID)
@@ -715,10 +740,8 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 				out.Pages = append(out.Pages, row)
 				continue
 			}
-			// A warm ordinary list needs no page fold. State, Work and
-			// uncached titles share one revision-checked read.
-			if state != "" || work || p.Title == "" {
-				v, err := o.Read(ctx, p.ID)
+			if next.read != nil {
+				v, err := foldPage(ctx, o, *next.read)
 				if err != nil {
 					if ctx.Err() != nil || state == "" {
 						return err
@@ -726,6 +749,7 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 					unavailable = append(unavailable, p.ID)
 					continue
 				}
+				// Only a frozen page, which has no listed revision, differs.
 				if v.Revision != p.Revision {
 					return colabstore.ErrConflict
 				}
