@@ -31,7 +31,7 @@
       "cd431c4e9b"
     ],
     "passes_on": [
-      "the open fix of #8834"
+      "de3d112967 (#8855)"
     ],
     "by": "tui-claude-13, 3 rounds per side; ported and run again by qa-claude"
   },

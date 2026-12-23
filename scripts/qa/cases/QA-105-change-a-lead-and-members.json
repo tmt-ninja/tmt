@@ -29,7 +29,8 @@
       "6b4e544c32"
     ],
     "passes_on": [
-      "eb2e3fe4a6, the open fix of #8849"
+      "de3d112967 for refused, race-lead and race-add",
+      "#8888 (8089cf075f) for race-init"
     ],
     "by": "qa-claude; race-init also by tui-claude-14, 24 of 24 against 0 of 24"
   },

@@ -30,7 +30,8 @@
     ],
     "passes_on": [
       "#8854 (db1b3cb18d) for attach, resume and suspended",
-      "#8859 for the board"
+      "80fcaf645c (#8859) for the board",
+      "de3d112967 (#8924) for board-paused*"
     ],
     "by": "qa-claude; the three ways to suspend are from qa-claude-2"
   },
