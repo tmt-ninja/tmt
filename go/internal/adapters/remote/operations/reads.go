@@ -252,9 +252,7 @@ func (o *Operations) agents(permit *session.Permit) (jsontext.Value, error) {
 		if !idOK {
 			return nil, invalid()
 		}
-		// The person is not an agent to ask. Core marks the row; a list
-		// without the mark keeps every row.
-		if isTrue(get("person")) || !permit.Authority.PermitsAgent(id) {
+		if !permit.Authority.PermitsAgent(id) {
 			continue
 		}
 		name, nameOK := text(get("name"))
@@ -266,6 +264,11 @@ func (o *Operations) agents(permit *session.Permit) (jsontext.Value, error) {
 		projected.set("id", raw(id))
 		projected.set("name", raw(name))
 		projected.set("presence", raw(presence))
+		// Core's mark for the person's own identity: clients decide what it
+		// leaves out, and it grants or removes nothing here.
+		if string(get("person")) == "true" {
+			projected.set("person", raw(true))
+		}
 		if delivery, ok := parsed.get("delivery"); ok {
 			projected.set("delivery", delivery)
 		}
@@ -378,8 +381,6 @@ func resultState(id string, detail jsontext.Value, err error, owner bool) (jsont
 	}
 	return result.encode(), nil
 }
-
-func isTrue(value jsontext.Value) bool { return string(value) == "true" }
 
 func textIs(value jsontext.Value, want string) bool {
 	got, ok := text(value)

@@ -6,6 +6,8 @@ import { DirectoryStore } from '../src/agent-directory.js';
 import { decodeAsk } from '../src/ask-records.js';
 import type { CommentContext } from '../src/thread-store.js';
 import { LiveAsk, pageAsks, type LiveAskOptions } from '../src/live-ask.js';
+import { askable } from '../src/message-recipient.js';
+import { recipientAgents } from '../src/question-recipient.js';
 import { ReadRefusedError, SessionEndedError, SessionEvictedError } from '../src/ask-remote.js';
 import { destination, id, pageLink, RemoteDouble } from './ask-fixtures.js';
 const records = new Map<string, unknown>();
@@ -736,3 +738,18 @@ it.each(['claude', 'codex', undefined] as const)(
     f.ask.close();
   },
 );
+
+it('keeps the marked person in the directory and out of the agents to ask', async () => {
+  const f = await fixture();
+  f.remote.listAgents = async () => [
+    { id: id(70), name: 'same-name', presence: 'offline', person: true },
+    { id: id(71), name: 'same-name', presence: 'offline' },
+  ];
+  // The Creator dialog reads the directory as it is, so the person stays choosable there.
+  const directory = await f.ask.destinations();
+  expect(directory.map((agent) => agent.agent)).toEqual([id(70), id(71)]);
+  // Chat, comment and question recipients leave out the marked row, never one by its name.
+  expect(askable(directory).map((agent) => agent.agent)).toEqual([id(71)]);
+  expect(recipientAgents(directory)).toEqual([{ id: id(71), name: 'same-name' }]);
+  f.ask.close();
+});

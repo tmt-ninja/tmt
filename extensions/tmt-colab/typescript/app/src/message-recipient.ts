@@ -11,6 +11,12 @@ export function recipientMatches(reference: RecipientKey, candidate: RecipientKe
   );
 }
 export const MESSAGE_RECIPIENT_LIMIT = 8;
+/** The one rule for the lists that offer someone to ask (Chat's @ list, comment recipients and
+ * question recipients): Core's person mark leaves the person out. Only the mark counts, never a
+ * name or presence, and every other reader of the directory keeps the row. */
+export function askable<T extends { person?: true }>(agents: readonly T[]): T[] {
+  return agents.filter((agent) => !agent.person);
+}
 export function recipientId(key: RecipientKey) {
   return `${key.machine}:${key.agent}`;
 }

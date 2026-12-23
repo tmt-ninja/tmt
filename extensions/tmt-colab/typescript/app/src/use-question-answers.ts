@@ -1,5 +1,12 @@
 import { askMountUrl } from './short-links.js';
-import { type SetStateAction, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  type SetStateAction,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { AnswerFiles } from './answer-files.js';
 import { text } from './strings.js';
 import { askedForm } from './question-form.js';
@@ -11,6 +18,7 @@ import { useAgentDirectory } from './agent-directory.js';
 import type { MessageSendFailure } from './comment-send.js';
 import type { AgentDestination } from './live-ask.js';
 import {
+  askable,
   messageRecipient,
   recipientEdit,
   recipientId,
@@ -203,7 +211,10 @@ export function useQuestionAnswers({
   const [sending, setSending] = useState<readonly string[]>([]);
   const busy = useRef(false);
   const { directory, retry } = useAgentDirectory(ask);
-  const agents = directory.state === 'ready' ? directory.agents : undefined;
+  const agents = useMemo(
+    () => (directory.state === 'ready' ? askable(directory.agents) : undefined),
+    [directory],
+  );
   // Commit the defaults in the same render as the resolved directory: an effect
   // would briefly expose an enabled comment-only Send before its chips appear.
   const defaultKey = JSON.stringify(

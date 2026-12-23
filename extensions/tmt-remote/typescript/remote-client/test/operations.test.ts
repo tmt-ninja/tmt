@@ -372,6 +372,26 @@ test('agents decode only recognized runningDriver and never remembered driver', 
   );
 });
 
+test('agents keep the person row with its mark and take no other value for one', async () => {
+  const { door, client } = await ready();
+  const marks = [true, undefined, false, 'true', 1, null];
+  door.agents = marks.map((person) => ({
+    id: crypto.randomUUID(),
+    name: 'Same name',
+    presence: 'offline',
+    ...(person === undefined ? {} : { person }),
+  }));
+  assert.deepEqual(
+    await client.listAgents(),
+    door.agents.map((row, index) => ({
+      id: (row as { id: string }).id,
+      name: 'Same name',
+      presence: 'offline',
+      ...(index === 0 ? { person: true } : {}),
+    })),
+  );
+});
+
 test('agents decode bounded activity and owner time independently without rejecting the list', async () => {
   const { door, client } = await ready();
   const validActivity = ['working', 'idle', 'unknown', 'ended'].flatMap((state) =>

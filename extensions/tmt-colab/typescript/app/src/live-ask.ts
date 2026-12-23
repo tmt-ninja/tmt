@@ -31,6 +31,7 @@ export type AgentDestination = AskDestination & {
   runningDriver?: RemoteAgent['runningDriver'];
   activity?: RemoteAgent['activity'];
   observedAtMs?: number;
+  person?: RemoteAgent['person'];
 };
 export type AgentDirectoryObservation =
   | { kind: 'ready'; checkedAt: number; destinations: AgentDestination[] }
@@ -44,6 +45,7 @@ function agentDestinations(snapshot: AskDestinations): AgentDestination[] {
       agent: agent.id,
       agentName: agent.name,
       presence: agent.presence,
+      ...(agent.person ? { person: agent.person } : {}),
       ...(agent.runningDriver ? { runningDriver: agent.runningDriver } : {}),
       ...(agent.activity ? { activity: agent.activity } : {}),
       ...(agent.observedAtMs !== undefined ? { observedAtMs: agent.observedAtMs } : {}),

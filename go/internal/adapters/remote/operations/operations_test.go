@@ -630,17 +630,17 @@ func TestAgentsListForwardsOnlyBoundedRuntimeEvidenceWithOneScopedCoreRead(t *te
 	assertOneList(t, door, core, before)
 }
 
-// Core marks the person, whom the first send resolves; no grant makes them an
-// agent to ask. A row without the mark stays, whatever its name.
-func TestAgentsListOmitsThePersonAfterTheFirstSend(t *testing.T) {
-	door := newOwnerDoor(t, doorOptions{kind: "browser"})
+// Core marks the person, whom the first send resolves. The row stays and keeps
+// its mark; a row without one gains none, whatever its name, and the mark does
+// not widen the grant.
+func TestAgentsListForwardsThePersonMarkAfterTheFirstSend(t *testing.T) {
+	sharing, denied := remoteprotocol.NewID(), remoteprotocol.NewID()
+	door := newOwnerDoor(t, doorOptions{kind: "browser", agents: sortedIDs(person, sharing)})
 	core := newCoreFixture(t)
-	sharing, older := remoteprotocol.NewID(), remoteprotocol.NewID()
-	self := object_("id", person, "name", "owner-user", "presence", "offline", "person", true)
 	core.write("agents", string(mustJSON(object_("identities", []any{
-		self,
-		object_("id", sharing, "name", "owner", "presence", "active"),
-		object_("id", older, "name", "owner-user-2", "presence", "offline"),
+		object_("id", person, "name", "owner-user", "presence", "offline", "person", true),
+		object_("id", sharing, "name", "owner", "presence", "active", "person", false),
+		object_("id", denied, "name", "other", "presence", "active", "person", true),
 	}))))
 	operations := core.operations()
 	session := door.open()
@@ -648,14 +648,12 @@ func TestAgentsListOmitsThePersonAfterTheFirstSend(t *testing.T) {
 		t.Fatalf("first send = %v", sent)
 	}
 	reply := door.append(operations, door.wire(session, 2, "agents.list", []byte("{}")))
-	ids := []any{}
-	for _, row := range reply["identities"].([]any) {
-		ids = append(ids, path(row, "id"))
-		if has(row.(map[string]any), "person") {
-			t.Fatalf("row = %v", row)
-		}
-	}
-	if !equalJSON(t, ids, []any{sharing, older}) {
+	rows := reply["identities"].([]any)
+	observed := path(rows[0], "observedAtMs")
+	if !equalJSON(t, rows, []any{
+		object_("id", person, "name", "owner-user", "presence", "offline", "person", true, "observedAtMs", observed),
+		object_("id", sharing, "name", "owner", "presence", "active", "observedAtMs", observed),
+	}) {
 		t.Fatalf("listed = %v", reply)
 	}
 }

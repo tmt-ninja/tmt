@@ -1585,7 +1585,7 @@ applies its published public Core mapping after narrowing supported operations a
 | Logical operation                                                                               | Scope and public core mapping                                                                                                                                                                                                                             |
 | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `capabilities`                                                                                  | Signed paired discovery of supported subset, fixed suite and core bounds.                                                                                                                                                                                 |
-| `agents.list`                                                                                   | `agents.read`; `tmt ls --json` without [the person](identity-status-v1.md#list-person-mark), projected to permitted UUID/name/presence, delivery status and optional runtime/activity evidence below, without pane address/cwd/process/profile.                                                                         |
+| `agents.list`                                                                                   | `agents.read`; `tmt ls --json` projected to permitted UUID/name/presence, [person mark](identity-status-v1.md#list-person-mark), delivery status and optional runtime/activity evidence below, without pane address/cwd/process/profile.                                                                         |
 | `squads.summary`                                                                                | Native-only one-way metadata, gated by `agents.read` and filtered by the `agents.list` canonical UUID allowlist; never a Core final, agent message or talk grant.                                                                                         |
 | `identities.status`                                                                             | `status.read`; input restricted to permitted UUIDs. Self-report is not readiness or completion.                                                                                                                                                           |
 | `check`                                                                                         | `check.read`; one permitted agent, the bounded capture `tmt check --capture-only --json` returns locally. Read-only; it never writes to a pane.                                                                                                                          |
@@ -1625,10 +1625,11 @@ capture. Remote's generated minimum-CLI declaration requires the published Core
 support for UUID-only capture. Remote provides no compatibility fallback for an
 unsupported Core.
 
-`agents.list` omits every row Core marks with [`person: true`](identity-status-v1.md#list-person-mark),
-whatever the grant's agent allowlist says, so no client offers the person as a recipient and
-clients match nothing themselves. A Core list without the mark is forwarded as before. This
-narrows the list only: `check`, `dispatch.create` and results for that UUID do not change.
+Optional row `person: true` forwards Core's [list person mark](identity-status-v1.md#list-person-mark).
+The row stays in the list; the key is absent otherwise, and on every row from an older Core.
+Clients that offer agents to ask leave marked rows out, reading only the mark, never a name or
+presence; other choosers keep them. SDK `RemoteAgent` keeps the optional `person` field. The mark
+grants and removes nothing: the grant's allowlist alone decides which rows are listed.
 
 Optional `runningDriver` uses Core's [List runtime driver](identity-status-v1.md#list-runtime-driver)
 provenance. Remote forwards only nonempty strings of at most 32 bytes in `[a-z0-9-]`; otherwise

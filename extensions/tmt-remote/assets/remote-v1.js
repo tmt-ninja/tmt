@@ -8722,6 +8722,7 @@ function agents(value) {
 			name: row.name,
 			presence: row.presence,
 			...Object.hasOwn(row, "delivery") ? { delivery: row.delivery } : {},
+			...row.person === true ? { person: true } : {},
 			...row.runningDriver === "claude" || row.runningDriver === "codex" ? { runningDriver: row.runningDriver } : {},
 			...activity !== null && typeof activity === "object" && !Array.isArray(activity) && "state" in activity && "sinceMs" in activity && (activity.state === "working" || activity.state === "idle" || activity.state === "unknown" || activity.state === "ended") && (activity.sinceMs === null || typeof activity.sinceMs === "number" && Number.isSafeInteger(activity.sinceMs) && activity.sinceMs >= 0) ? { activity: {
 				state: activity.state,

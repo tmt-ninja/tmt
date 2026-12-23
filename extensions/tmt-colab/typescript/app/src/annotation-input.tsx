@@ -13,6 +13,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -33,7 +34,7 @@ import {
   type ComposerRecovery,
 } from './components/message-composer-edit.js';
 import type { CreatorTarget } from './creator-default.js';
-import { messageRecipient, recipientEdit, recipientMatches } from './message-recipient.js';
+import { askable, messageRecipient, recipientEdit, recipientMatches } from './message-recipient.js';
 import {
   messageSendRefusal,
   messageSendCopy,
@@ -155,7 +156,10 @@ export function AnnotationInput({
   const pendingMessages = useContext(PendingMessageContext);
   const creatorPreference = useCreatorDefault();
   const { directory, retry } = useAgentDirectory(binding);
-  const agents = directory.state === 'ready' ? directory.agents : undefined;
+  const agents = useMemo(
+    () => (directory.state === 'ready' ? askable(directory.agents) : undefined),
+    [directory],
+  );
   // Legacy preferences contain no label. Keep their existing directory lookup;
   // current creator metadata supplies both identity and presentation immediately.
   const legacyMatches =
@@ -169,8 +173,12 @@ export function AnnotationInput({
       : undefined;
   const legacyCreator = legacyMatches?.length === 1 ? legacyMatches[0] : undefined;
   const creatorName = creationRecipient?.label ?? legacyCreator?.agentName;
+  // The person can be a page's creator, but is nobody to ask: no default mention, no creator row.
+  const creatorIsPerson =
+    directory.state === 'ready' &&
+    directory.agents.some((agent) => agent.person && agent.agent === creationRecipient?.agentId);
   const creator =
-    creationRecipient && creatorName !== undefined
+    creationRecipient && creatorName !== undefined && !creatorIsPerson
       ? {
           agent: creationRecipient.agentId,
           machine: creationRecipient.machineId ?? legacyCreator?.machine,
@@ -331,6 +339,15 @@ export function AnnotationInput({
   }, [value, edit, unsent]); // eslint-disable-line react-hooks/exhaustive-deps
   // The host still sees a send in flight until its Asks are done, as before (#7489).
   useEffect(() => onBusy?.(busy || deliveringCount > 0), [busy, deliveringCount]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A default mention seeded from the creator's metadata goes once the directory marks them.
+  useEffect(() => {
+    if (!creatorIsPerson) return;
+    setEdit((previous) =>
+      !previous.edited && previous.mentions?.some((mention) => mention.defaultCreator)
+        ? freshEdit()
+        : previous,
+    );
+  }, [creatorIsPerson]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (initialized.current || !creator) return;
     initialized.current = true;

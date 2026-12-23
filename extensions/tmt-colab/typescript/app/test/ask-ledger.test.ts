@@ -449,6 +449,7 @@ it('SDK adapter keeps the shared session and observes the original ID and ignore
               activity: { state: 'working', sinceMs: '123' },
             },
             { id: id(63), name: 'Agent', presence: 'active', runningDriver: null },
+            { id: id(64), name: 'Agent', presence: 'offline', person: true },
           ],
           send: async (input) => {
             sends.push(input);
@@ -502,6 +503,7 @@ it('SDK adapter keeps the shared session and observes the original ID and ignore
     { id: id(61), name: 'claude', presence: 'active' },
     { id: id(62), name: 'codex', presence: 'active' },
     { id: id(63), name: 'Agent', presence: 'active' },
+    { id: id(64), name: 'Agent', presence: 'offline', person: true },
   ]);
   expect((await adapter.context()).deviceName).toBe('Fixture browser');
   expect((await adapter.send({ operationId: id(9), agentId: id(6), message: 'exact' })).state).toBe(

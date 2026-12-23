@@ -91,6 +91,9 @@ export interface RemoteAgent {
   activity?: { state: 'working' | 'idle' | 'unknown' | 'ended'; sinceMs: number | null };
   /** Owner wall clock at the Core read; compare sinceMs with this, not the viewer clock. */
   observedAtMs?: number;
+  /** Core's mark for the person's own identity. The row stays listed; a list of agents to ask
+   * leaves it out. */
+  person?: true;
 }
 export interface RemoteOperations {
   /** The operations this grant may call: Remote lists owner-only ones for the owner's browser. */
@@ -430,6 +433,7 @@ function agents(value: unknown): RemoteAgent[] {
       name: row.name as string,
       presence: row.presence as RemoteAgent['presence'],
       ...(Object.hasOwn(row, 'delivery') ? { delivery: row.delivery } : {}),
+      ...(row.person === true ? { person: true as const } : {}),
       ...(row.runningDriver === 'claude' || row.runningDriver === 'codex'
         ? { runningDriver: row.runningDriver }
         : {}),
