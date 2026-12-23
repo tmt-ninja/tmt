@@ -39,6 +39,16 @@ export function openPanel(page: Page): Locator {
   return page.locator(`.tmt-ui-drawer[open], ${tab('chat')}, ${commentsSelector}`);
 }
 
+/** Goes to the end of Comments' list of `count` threads. A long list draws only the cards near the
+ * view (#8490), so an old thread's card is there once the list has moved to it. */
+export async function lastCards(page: Page, count: number) {
+  const rows = commentsRegion(page)
+    .getByTestId('comments-list')
+    .locator(`li[aria-setsize="${count}"]`);
+  await rows.first().getByRole('button').press('End');
+  await rows.and(page.locator(`[aria-posinset="${count}"]`)).waitFor();
+}
+
 /** Comments opens to its thread cards (m3, #7089); this opens the card that quotes `quote`, or the
  * first card, and returns once the thread's view shows. */
 export async function openCard(page: Page, quote?: string | RegExp): Promise<Locator> {
