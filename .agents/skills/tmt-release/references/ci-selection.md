@@ -660,20 +660,22 @@ queries stay strict and other active states stay within the window. A live-listi
 escalating a persistent refusal. Unobserved older reruns
 starting/finishing between ticks and
 workflow `startup_failure` are outside detail coverage, explicitly stated in reports.
+Runs still active at the cursor are read from created-window listing pages (100 per call), and one by one only when no page holds them.
 Only unseen failed attempts incur job/log reads; observed tokens remain for 24-hour recurrence.
 Reviews cover open PRs updated since `since` plus PRs merged in the interval.
 Exhaust open PR pages; discover closed candidates through `issues?state=closed&since=`
 with a one-second overlap before the rounded-down boundary, filtered locally to inclusive
-`since`, then hydrate each PR for its head and merge time. Neither walk stops on an old row.
+`since`, then hydrate only the PRs whose listed `merged_at` falls in the interval, for head and merge time. Neither walk stops on an old row.
 Two fresh passes must agree on page count and identity membership, allowing reordered
 members; duplicates, additions, drops or shrinking pages refuse. This checks observed
 membership, not a transactional snapshot. Reserve all hydration calls plus the review
 batch before reading any candidate; insufficient budget refuses without a partial set.
 
-Quiet one-page acquisition costs `17 + min(P, 2) + H` calls (`P` release pages, `H` recently
-updated closed PR candidates, including unmerged closures), plus tracked/new failure
+Quiet one-page acquisition costs `17 + min(P, 2) + H` calls (`P` release pages, `H` PRs
+merged in the interval), plus tracked/new failure
 details, extra list pages, one nonempty review query and per-PR REST fallbacks.
 `H` grows with merges/closed-PR updates; split a long window with `--until`.
+A call-budget refusal before PR hydration names no split, because those reads do not depend on the interval.
 The shared limits are 80 calls and 120 seconds. If mandatory reads
 exhaust either limit, the tick fails without advancing the cursor. See the
 [observer tests](../../../../typescript/test/tooling/infra-tick-summary.test.ts)
