@@ -290,7 +290,9 @@
     "tmt-ui-topbar",
     "tmt-ui-topbar-actions",
     "tmt-ui-topbar-controls",
+    "tmt-ui-topbar-lead",
     "tmt-ui-topbar-navigation",
+    "tmt-ui-topbar-route",
     "tmt-ui-topbar-status",
     "tmt-ui-topbar-title",
     "tmt-ui-topbar-title-chips",
@@ -750,7 +752,7 @@
   ],
   "System": "tmt-gui",
   "Version": "0.1.0",
-  "Hash": "sha256-f58be98ea32a78d38d6ece95a1269cc2f0481fb077dd695dd32ede6be494943b",
+  "Hash": "sha256-ef953eb8f74f2e4f95b4489d25d046b1daf231c75f680e70d17b8107b772e591",
   "Prefix": "tmt-ui",
   "Components": {
     "tmt-ui-action": {

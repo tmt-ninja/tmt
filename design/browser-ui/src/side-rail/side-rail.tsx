@@ -94,6 +94,13 @@ function useScopeMark(
   }, [node, name, on, scope]);
 }
 
+/** Keeps the room of a rail, and of an open panel, around a frame that draws neither: a page on its
+ * way takes the last one's place, and nothing beside it moves (#8815). */
+export function useSideRoom(node: HTMLElement | null, panel: boolean) {
+  useScopeMark(node, 'data-side-rail', true, undefined);
+  useScopeMark(node, 'data-side-panel', panel, undefined);
+}
+
 /** The page's own tools along the window's end edge (#7026): a floating group in a 56px lane on a wide window, a bar
  * of labelled buttons along the bottom on a phone. Order, state and activation belong to the host. */
 export function BrowserSideRail({ label, items, callout, end, scope }: BrowserSideRailProps) {

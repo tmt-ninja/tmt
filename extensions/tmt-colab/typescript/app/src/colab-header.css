@@ -327,6 +327,13 @@ button.colab-work-number:focus-visible {
   .colab-topbar-identity[data-tabs] > :is(h1, .colab-topbar-label) {
     display: none;
   }
+  /* A page's rail takes its column from the bar too. A list has none: there the bar's right side is
+     wider by that much, so the tabs keep their room. */
+  .tmt-ui-shell:not([data-side-rail])
+    .tmt-ui-topbar:has(.colab-document-tabs)
+    .tmt-ui-topbar-controls {
+    inline-size: calc(240px + var(--tmt-ui-side-rail-width));
+  }
   .tmt-ui-topbar-status:has(> .tmt-ui-topbar-route > .colab-topbar-chips) {
     min-width: 0;
   }
@@ -342,17 +349,6 @@ button.colab-work-number:focus-visible {
     height: 24px;
     min-width: 0;
     overflow: hidden;
-  }
-  .colab-topbar-chips :is(.page-bar-summary, span.page-bar-labels) {
-    display: contents;
-  }
-  .colab-topbar-chips .page-bar-status {
-    max-width: 100%;
-  }
-  .colab-topbar-chips .page-bar-status-label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 }
 @media (max-width: 900px) {

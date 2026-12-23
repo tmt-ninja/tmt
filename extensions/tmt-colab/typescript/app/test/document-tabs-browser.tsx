@@ -6,7 +6,12 @@ import { hostInShell } from '../src/entry.js';
 import type { ManagementPort } from '../src/management.js';
 import { createAppRouter, shellLocation } from '../src/router.js';
 import type { ThreadView } from '../src/thread-records.js';
-import { localTransport, type PageSnapshot, type PageSummary, type PageView } from '../src/transport.js';
+import {
+  localTransport,
+  type PageSnapshot,
+  type PageSummary,
+  type PageView,
+} from '../src/transport.js';
 
 const id = (n: number) => `c01${String(n).padStart(5, '0')}-1111-4111-8111-000000000001`;
 const lead = id(1);
@@ -59,9 +64,6 @@ const crowd = [
   page(14, 'Untitled'),
   ...Array.from({ length: 6 }, (_, at) => page(15 + at, `Topic ${15 + at}`)),
 ];
-/** A team's own page: its status stands in the bar. */
-const teamPage = id(12);
-const EMPTY_SHELL = { version: 1 as const, items: {}, order: [] };
 const WORDS = 'The words of a page that a team has kept for some weeks. '.repeat(4);
 /** 131 threads of a page, one with 281 comments. */
 const discussion = (pageId: string): ThreadView[] =>
@@ -157,7 +159,6 @@ export function mountTabs(
             ),
           }
         : {}),
-      ...(many && row.id === teamPage ? { pageType: 'shell' as const, shell: EMPTY_SHELL } : {}),
       ...(large && [id(1), id(3)].includes(row.id) ? { threads: discussion(row.id) } : {}),
       layout: 'column',
       source: `<h1>${row.title}</h1><p>Body of ${row.title}</p>${row.id === lead ? `<a href="/colab/pages/${id(4)}">Plan</a>` : ''}<div style="height:2400px"></div>`,
@@ -179,22 +180,6 @@ export function mountTabs(
         subscribe: (publish: (view: PageView) => void) => {
           subscribers += 1;
           // One page is a template, so it has a chip of its own in the bar.
-          if (many && pageId === teamPage)
-            queueMicrotask(() =>
-              publish({
-                source: '',
-                title: snapshot.title,
-                pageType: 'shell',
-                shell: EMPTY_SHELL,
-                workFacts: {
-                  asOfMs: 0,
-                  state: 'waiting-release',
-                  known: true,
-                  pulls: [],
-                  activity: null,
-                } as unknown as PageView['workFacts'],
-              }),
-            );
           if (many && pageId === id(10))
             queueMicrotask(() =>
               publish({
@@ -216,10 +201,6 @@ export function mountTabs(
           throw new Error('The fixture binding does not export');
         },
         close,
-        // The owner of a team page reads its computed status.
-        ...(many && pageId === teamPage
-          ? { canWork: () => true, work: async () => ({}) }
-          : {}),
       } as PageSnapshot['binding'],
     };
     bindings.push(new WeakRef(page.binding!));

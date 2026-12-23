@@ -787,8 +787,9 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   justify-content: flex-end;
   inline-size: 240px;
 }
-:is(.tmt-ui-topbar-title, .tmt-ui-topbar-status, .tmt-ui-topbar-actions):not(
-  :has(> :not(.tmt-ui-topbar-route:empty))
+:is(.tmt-ui-topbar-title, .tmt-ui-topbar-status, .tmt-ui-topbar-actions):is(
+  :empty,
+  :has(> .tmt-ui-topbar-route:empty):not(:has(> :not(.tmt-ui-topbar-route:empty)))
 ) {
   display: none;
 }

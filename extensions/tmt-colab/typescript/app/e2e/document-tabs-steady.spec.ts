@@ -109,7 +109,9 @@ function steady(all: readonly Frame[], what: string) {
       ? []
       : [`${frame.at}: ${Object.keys(frame.boxes).length} tabs on the row`]),
   ]);
-  expect(faults.slice(0, 6), `${what}: ${faults.length} faults in ${all.length} frames`).toEqual([]);
+  expect(faults.slice(0, 6), `${what}: ${faults.length} faults in ${all.length} frames`).toEqual(
+    [],
+  );
 }
 
 for (const width of [1440, 980])
@@ -165,12 +167,17 @@ test('a page from the +N list takes one place and the rest stay (#8815)', async 
   const more = page.getByRole('button', { name: /^\d+ more tabs/ });
   await more.click();
   await frames(page);
-  await page.getByRole('list', { name: /more tabs/ }).getByRole('button', { name: 'Topic 20', exact: true }).click();
+  await page
+    .getByRole('list', { name: /more tabs/ })
+    .getByRole('button', { name: 'Topic 20', exact: true })
+    .click();
   await shown(page, 20);
   const all = await frames(page);
   expect([...new Set(all.map((frame) => frame.bars))]).toEqual([1]);
   const places = (frame: Frame) =>
-    Object.values(frame.boxes).map((box) => box.map(Math.round)).sort((a, b) => a[0]! - b[0]!);
+    Object.values(frame.boxes)
+      .map((box) => box.map(Math.round))
+      .sort((a, b) => a[0]! - b[0]!);
   for (const frame of all) expect(places(frame)).toEqual(places(all[0]!));
   const kept = Object.keys(all[0]!.boxes).filter((key) => all.at(-1)!.boxes[key]);
   expect(kept).toHaveLength(Object.keys(all[0]!.boxes).length - 1);
@@ -232,38 +239,63 @@ test('pages with 131 threads move nothing either (#8815)', async ({ page }) => {
   }
 });
 
+test('an open panel keeps the tabs where they are from page to page (#8815)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // The window opens every page with the panel its reader keeps open.
+  await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'comments'));
+  await mount(page, at(8), { wait: 600 });
+  await shown(page, 1);
+  const panel = page.locator('#tabs-fixture').getByRole('complementary', { name: 'Page panel' });
+  await expect(panel).toBeVisible();
+  await frames(page);
+  for (const n of [3, 1]) {
+    await tab(page, n).click();
+    await shown(page, n);
+    await expect(panel).toBeVisible();
+    steady(await frames(page), `to page ${n}`);
+  }
+});
+
 for (const [width, theme] of [
   [1440, 'light'],
   [980, 'dark'],
 ] as const)
-  test(`a team page's status is whole beside the tabs at ${width} (#8815)`, async ({ page }) => {
+  test(`a template's chip, state and action are whole beside the tabs at ${width} (#8815)`, async ({
+    page,
+  }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
-    await mount(page, `/colab/pages/${id(1)}?tabs=-,${[12, 3, 10].map(id).join(',')}`);
+    await mount(page, at(8));
     await shown(page, 1);
     await frames(page);
-    await tab(page, 12).click();
-    const chips = page.locator('#tabs-fixture .colab-topbar-chips');
-    await expect(chips).toContainText('Waiting for release');
-    steady(await frames(page), 'to a team page');
-    // Every part is whole inside the chips' place, or not in it at all.
-    const cut = await chips.evaluate((place) => {
-      const room = place.getBoundingClientRect();
-      return [...place.querySelectorAll('.page-bar-status, .page-bar-label, .template-badge')]
-        .map((node) => ({ box: node.getBoundingClientRect(), text: node.textContent }))
-        .filter(
-          ({ box }) =>
-            box.top < room.bottom &&
-            (box.left < room.left - 0.5 ||
-              box.right > room.right + 0.5 ||
-              box.bottom > room.bottom + 0.5),
-        )
-        .map(({ text }) => text);
-    });
-    expect(cut).toEqual([]);
-    const word = chips.locator('.page-bar-status-label');
-    expect(await word.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-    await reviewScreenshot(page, `8815-team-status-${width}-${theme}.png`);
+    await tab(page, 10).click();
+    const chip = page.locator('#tabs-fixture .template-badge');
+    await expect(chip).toBeVisible();
+    steady(await frames(page), 'to a template');
+    const parts = await page
+      .locator('#tabs-fixture .tmt-ui-topbar-controls')
+      .evaluate((controls) => {
+        const row = controls.parentElement!.getBoundingClientRect();
+        const strip = controls.parentElement!.querySelector('.tmt-ui-topbar-lead')!;
+        const start = strip.getBoundingClientRect().right;
+        return [
+          ...controls.querySelectorAll('.template-badge, .page-attention, button:not([hidden])'),
+        ]
+          .filter((node) => node.getClientRects().length)
+          .map((node) => {
+            const box = node.getBoundingClientRect();
+            const whole =
+              box.left >= start - 0.5 &&
+              box.right <= row.right + 0.5 &&
+              box.top >= row.top - 0.5 &&
+              box.bottom <= row.bottom + 0.5 &&
+              node.scrollWidth <= Math.ceil(box.width);
+            return `${node.textContent}: ${whole ? 'whole' : JSON.stringify(box)}`;
+          });
+      });
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.filter((part) => !part.endsWith(': whole'))).toEqual([]);
+    await reviewScreenshot(page, `8815-template-${width}-${theme}.png`);
   });
 
 test('a page chosen from "+N" by keyboard gives its tab the focus (#8815)', async ({ page }) => {

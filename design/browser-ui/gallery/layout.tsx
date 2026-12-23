@@ -113,7 +113,7 @@ const OPEN_TABS: BrowserDocumentTab[] = [
   { id: 'mkt', title: 'tmt-mkt tracking', kind: 'team', attention: true },
   { id: 'settings', title: 'Settings notes' },
 ];
-export function DocumentTabsFrame({ maxWidth = 1090 }: { maxWidth?: number }) {
+export function DocumentTabsFrame({ maxWidth = 1000 }: { maxWidth?: number }) {
   const [tabs, setTabs] = useState(OPEN_TABS);
   const [current, setCurrent] = useState('gui');
   return (

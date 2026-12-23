@@ -132,11 +132,7 @@ export function useDocumentTabs(
         // A page the list does not hold may be deleted, or only past its end; one it holds may have
         // no title read yet. Neither is an untitled page.
         const own = names.get(id);
-        const listed = !page
-          ? undefined
-          : page.titleMissing
-            ? page.workNumber
-            : pageTitle(page);
+        const listed = !page ? undefined : page.titleMissing ? page.workNumber : pageTitle(page);
         const title =
           (id === current ? (own ?? listed) : (listed ?? own)) ??
           (pages ? text.teamWork.menu.unlistedPage : text.loading);
