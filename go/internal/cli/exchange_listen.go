@@ -123,22 +123,30 @@ func (app application) listenXPage(ctx context.Context, identity *core.Identity,
 	report := listenReport{Reason: "timeout", IdentityID: identity.ID, Items: make([]listenItem, 0, len(page.Items)), NextAfter: page.NextAfter}
 	for _, item := range page.Items {
 		report.Reason = "messages"
-		target := string(item.RequestID)
-		if item.Kind != core.XResponse {
-			target += " --incoming"
-		}
-		selector := " --identity " + core.CommandWord(string(identity.CanonicalName))
+		inspect, ack := exchangeCommands(item.RequestID, item.Revision, identity, item.Kind != core.XResponse)
 		report.Items = append(report.Items, listenItem{
 			RequestID: item.RequestID, RoomID: item.RoomID, Revision: item.Revision, Kind: item.Kind, Direction: "incoming",
 			Sender: listenParticipant(item.Sender, identities), Recipient: listenParticipant(item.Recipient, identities),
 			PreparedAtMs: item.PreparedAtMs, Delivery: item.Delivery, MessageState: deliveryJSON(item.MessageState),
 			FinalStatus: item.Final.Status, Acknowledged: item.Acknowledged, Settled: item.Settled,
 			RetentionExpiresAtMs: item.RetentionExpiresAtMs,
-			InspectCommand:       flavor.Binary + " x show " + target + selector,
-			AckCommand:           fmt.Sprintf("%s x ack %s --revision %d%s", flavor.Binary, target, item.Revision, selector),
+			InspectCommand:       inspect,
+			AckCommand:           ack,
 		})
 	}
 	return report
+}
+
+// exchangeCommands are the commands that read one exchange in full and then
+// acknowledge the revision that was read.
+func exchangeCommands(id core.RequestID, revision uint64, identity *core.Identity, incoming bool) (inspect, ack string) {
+	target := string(id)
+	if incoming {
+		target += " --incoming"
+	}
+	selector := " --identity " + core.CommandWord(string(identity.CanonicalName))
+	return flavor.Binary + " x show " + target + selector,
+		fmt.Sprintf("%s x ack %s --revision %d%s", flavor.Binary, target, revision, selector)
 }
 
 type listenParty struct {

@@ -80,6 +80,7 @@ func readCallerContextOn(r records, endpoint core.EndpointKey, nowMs uint64,
 	if err := contextOpen(r, identity.ID, nowMs, next); err != nil {
 		return nil, nil, err
 	}
+	next.Incoming += next.Open
 	var remembered *core.ResumeSession
 	if includeSelection {
 		preferences, err := (bindingRows{r}).readResumeSelection(*identity)
@@ -117,18 +118,14 @@ func callerContextCounts(r records, id core.IdentityID, nowMs uint64, out *core.
 	if nowMs > math.MaxInt64 {
 		return errors.New("context retention cutoff out of range")
 	}
-	// Match native context.rs::requests. Only counts cross the snapshot,
-	// and a missing bulk acknowledgment row has a watermark of zero.
+	// Only counts cross the snapshot. Incoming holds the unread announcements
+	// here; the caller adds the open requests.
 	return r.one(`SELECT
 		(SELECT COUNT(*) FROM request_attempts a WHERE a.retention_expires_at_ms>?2
 			AND a.originator_identity_id=?1
 			AND a.attention_acknowledged_revision<a.attention_revision
 			AND COALESCE((SELECT acknowledged_through FROM request_attention_identities
 				WHERE identity_id=?1),0)<a.attention_revision),
-		(SELECT COUNT(*) FROM request_attempts a WHERE a.retention_expires_at_ms>?2
-			AND a.recipient_identity_id=?1 AND a.route_kind='inbox' AND a.status='queued'
-			AND a.recipient_attention_acknowledged_revision<a.recipient_attention_revision
-			AND COALESCE((SELECT acknowledged_through FROM request_recipient_attention_identities
-				WHERE identity_id=?1),0)<a.recipient_attention_revision)`,
+		(SELECT COUNT(*) FROM `+unreadAnnouncements+`)`,
 		id, int64(nowMs)).Scan(&out.Originated, &out.Incoming)
 }

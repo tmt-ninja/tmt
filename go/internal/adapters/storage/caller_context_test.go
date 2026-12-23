@@ -55,16 +55,16 @@ func TestReadCallerContextUsesExactEndpointAndNativeAttentionCounts(t *testing.T
 		editResumeFixture(t, store, `INSERT INTO request_attempts(attempt_id,request_id,route_kind,wait_active,status,
 			inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms,originator_kind,
 			originator_identity_id,recipient_identity_id,attention_revision,attention_acknowledged_revision,
-			recipient_attention_revision,recipient_attention_acknowledged_revision,message_text)
-			VALUES(?,?,'inbox',0,?,0,0,100,200,?,'verified',?,?,?,?,?,?,'private fixture body')`,
+			recipient_attention_revision,recipient_attention_acknowledged_revision,message_text,request_kind)
+			VALUES(?,?,'inbox',0,?,0,0,100,200,?,'verified',?,?,?,?,?,?,'private fixture body','announcement')`,
 			fmt.Sprintf("context-attempt-%d", i), fmt.Sprintf("context-request-%d", i), tc.status, tc.expires,
 			tc.sender, tc.target, tc.revision, tc.ack, tc.recipient, tc.seen)
 	}
 	editResumeFixture(t, store, `INSERT INTO request_attempts(attempt_id,request_id,route_kind,wait_active,status,
 		inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms,
-		server_id,socket_path,server_pid,server_start_time,pane_id,pane_pid,recipient_identity_id,recipient_attention_revision)
+		server_id,socket_path,server_pid,server_start_time,pane_id,pane_pid,recipient_identity_id,recipient_attention_revision,response_submitted_at_ms)
 		VALUES('context-pane-attempt','context-pane-request','pane',0,'queued',0,0,100,200,10001,
-			'fixture','/tmp/private-caller-context-pane',1,'fixture','%1',2,?,20)`, bindingOwnerID)
+			'fixture','/tmp/private-caller-context-pane',1,'fixture','%1',2,?,20,150)`, bindingOwnerID)
 
 	check := func(expect uint64) {
 		t.Helper()

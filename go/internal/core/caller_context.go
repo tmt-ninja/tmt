@@ -8,7 +8,8 @@ type CallerContextSnapshot struct {
 	Role          *string
 	RoleTruncated bool
 	Originated    uint64
-	Incoming      uint64
+	// Incoming is what the inbox lists: the open requests and the unread announcements.
+	Incoming uint64
 	// Open counts the requests that still wait for this identity's reply, by
 	// the inbox rule. OldestOpen holds the first few that were already shown.
 	Open       uint64

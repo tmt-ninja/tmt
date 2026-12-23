@@ -156,7 +156,7 @@ func TestCallerSelectionWithPrivateTmuxEvidence(t *testing.T) {
 	assertResponse(t, app, []string{"inbox", "--json"}, 0, map[string]any{
 		"identity": map[string]any{"id": string(identity.ID), "name": "Worker", "canonicalName": "worker", "lifetime": "saved"},
 		"items":    []any{},
-		"more":     false,
+		"more":     false, "announcements": []any{}, "moreAnnouncements": false,
 	})
 
 	// Native pane_presence touched the verified binding before each use.
