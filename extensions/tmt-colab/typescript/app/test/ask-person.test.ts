@@ -70,6 +70,12 @@ async function mount(element: ReactElement) {
   setupPage();
   setupDialog();
   setupLoadedFonts();
+  // jsdom has no layout, and the open Creator list scrolls to its active row.
+  const scroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = () => {};
+  onTestFinished(() => {
+    Element.prototype.scrollIntoView = scroll;
+  });
   const root = createRoot(document.getElementById('root')!);
   onTestFinished(() => act(() => root.unmount()));
   await act(async () => root.render(element));
