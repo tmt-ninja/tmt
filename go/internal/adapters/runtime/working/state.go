@@ -67,7 +67,12 @@ type State struct {
 	Items   []Item
 	Dropped bool
 	Tool    *Tool
-	Turn    uint64
+	// Draft is the newest text no tool has followed yet: it may still be
+	// the final answer, so it is never an item.
+	Draft string
+	Turn  uint64
+	// Steps counts the tools the current turn has started.
+	Steps uint64
 	// Seq numbers items; Generation changes on every reset, so a client
 	// token from before a reset is recognised as stale.
 	Seq, Generation uint64
@@ -81,7 +86,7 @@ func (s *State) Apply(read *Appended, events []Event) {
 		return
 	}
 	if read.Reset || s.Cursor == nil {
-		s.Items, s.Dropped, s.Tool, s.Turn, s.seen, s.pending = nil, false, nil, 0, nil, nil
+		s.Items, s.Dropped, s.Tool, s.Turn, s.Steps, s.seen, s.pending = nil, false, nil, 0, 0, nil, nil
 		s.Generation++
 	}
 	next := read.Next
@@ -93,6 +98,7 @@ func (s *State) Apply(read *Appended, events []Event) {
 		switch event.Kind {
 		case TurnStart:
 			s.Turn++
+			s.Steps = 0
 			s.Tool, s.pending = nil, nil
 		case TurnEnd:
 			s.Tool, s.pending = nil, nil
@@ -105,6 +111,7 @@ func (s *State) Apply(read *Appended, events []Event) {
 				s.add(text)
 			}
 			s.pending = nil
+			s.Steps++
 			if name := ToolName(event.Tool.Name); name != "" {
 				s.Tool = &Tool{Name: name, Label: event.Tool.Label, StartedAtMs: event.AtMs, id: event.ID}
 			}
@@ -116,7 +123,14 @@ func (s *State) Apply(read *Appended, events []Event) {
 			s.add(event)
 		}
 	}
+	s.Draft = ""
+	if len(s.pending) > 0 {
+		s.Draft, _ = capText(s.pending[len(s.pending)-1].Text, MaxItemText)
+	}
 }
+
+// Compacted is the item that marks where the provider compacted its context.
+const Compacted = "◇ Context compacted"
 
 func (s *State) add(event Event) {
 	if event.ID == "" || s.seen[event.ID] {

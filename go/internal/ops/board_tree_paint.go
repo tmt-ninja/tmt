@@ -426,7 +426,25 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			}
 			if row.Target.Kind == TargetMember {
 				// An open provider form stands in for the member's state.
-				if forms := snapshot.memberForms(row.Target.Identity); len(forms) > 0 {
+				glance := a.glanceOf(row.Target.Identity)
+				if quiet, ok := a.glance.quiet(row.Target.Identity, a.nowMS); ok && !stale {
+					text := cardGlyph{ascii: a.asciiGlyphs}.pick("◷", "~") + " quiet " + itoa(int(quiet/60_000)) + "m"
+					width := clistyle.DisplayWidth(text)
+					state = tui.StyledLine(text, look.role(clistyle.RoleWaiting))
+					primaryWidth, attention = &width, []bool{true}
+				}
+				if glance != nil && glance.phase == "compacting" {
+					text := feedbackGlyph(a.nowMS, !snapshot.Preferences.MotionOff) + " compacting"
+					width := clistyle.DisplayWidth(text)
+					state = tui.StyledLine(text, look.role(clistyle.RoleReview).WithModifier(tui.ModifierBold))
+					primaryWidth, attention = &width, []bool{true}
+				}
+				if glance != nil && glance.menu != nil {
+					marker := "◆ " + strings.ToLower(glanceKind(glance.menu))
+					width := clistyle.DisplayWidth(marker)
+					state = tui.LineFromSpans(tui.StyledSpan(marker, look.role(clistyle.RoleWaiting)), tui.StyledSpan(" "+glanceBrief(glance.menu), look.role(clistyle.RoleText)))
+					primaryWidth, attention = &width, []bool{true, false}
+				} else if forms := a.openForms(snapshot, row.Target.Identity); len(forms) > 0 {
 					marker, role := "◆ form", clistyle.RoleWaiting
 					switch {
 					case snapshot.FormsStale:
@@ -505,7 +523,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				}
 			}
 			painted := paintTreeRow(buffer, stripe, slots, &treeRowPaint{
-				lifting: lifting, alignLabels: snapshot.LabelsPresent, size: size, source: row, label: label, expanded: expanded, last: !continues(rows, at+1, row.Depth),
+				lifting: lifting, alignLabels: snapshot.LabelsPresent, labelTrack: labelTrack(snapshot.Preferences.Labels.Definitions), size: size, source: row, label: label, expanded: expanded, last: !continues(rows, at+1, row.Depth),
 				// A member's terminals and standalone saved children join with S6.
 				folds: row.Target.Kind == TargetMember && (expanded || a.workspace.FoldedMembers[row.Target] && (a.workspace.memberHasChildren(row.Target, &snapshot.Roster) || a.hasSavedChildren(row.Target, rows))), state: state, statePrimaryWidth: primaryWidth,
 				stateAttention: attention, tokens: tokens, tokensBold: burning, session: sanitize(session), selected: selected, unread: a.unreadTarget(row.Target).total > 0,
@@ -655,7 +673,7 @@ func (a *boardApp) renderWorkspace(buffer *tui.Buffer, area tui.Rect, layout age
 	if place.list != nil {
 		a.paintTree(buffer, *place.list, split)
 	}
-	a.conversation.pane = place.conversation
+	a.conversation.pane, a.listShown = place.conversation, place.list != nil
 	if place.conversation != nil {
 		if a.tab == TabAgents && a.rightTab == RightMeasure {
 			a.renderMeasure(buffer, *place.conversation)
@@ -664,7 +682,8 @@ func (a *boardApp) renderWorkspace(buffer *tui.Buffer, area tui.Rect, layout age
 		}
 	}
 	if place.list != nil && place.conversation != nil && place.list.Y < place.conversation.Y && !place.conversation.IsEmpty() {
-		// The stacked split keeps a separator stroke at the strip's right end.
+		// The stacked split keeps a stroke at the strip's right end: it is
+		// what the pointer drags to resize the two.
 		detail := *place.conversation
 		start := -1
 		for x, taken := int(detail.Right())-1, 0; x >= int(detail.X) && taken < 8; x, taken = x-1, taken+1 {

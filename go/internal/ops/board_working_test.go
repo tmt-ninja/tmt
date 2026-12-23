@@ -283,13 +283,13 @@ func TestWorkingUpdatesStayReadableAndLive(t *testing.T) {
 		a, b := workingSceneTurns(t, &workingTool{name: "Bash", label: "go test ./internal/ops", startedAtMS: nowMS() - 12000}, 1)
 		s := a.conversation.sessions[*a.conversation.active]
 		s.working.items = []workingItem{
-			{id: "1", text: "First note."}, {id: "2", text: "Second note."},
-			{id: "3", text: "Third note."}, {id: "4", text: "Most recent."},
+			{id: "1", text: "First note."}, {id: "2", text: "Second note."}, {id: "3", text: "Third note."},
+			{id: "4", text: "Fourth note."}, {id: "5", text: "Most recent."},
 		}
 		s.stale = true
 		show := func() string { return strings.Join(frameText(b.Draw(w, 36)), "\n") }
 		compact := show()
-		if strings.Contains(compact, "First note.") || !strings.Contains(compact, "Most recent.") || !strings.Contains(compact, "latest 2 of 4") {
+		if strings.Contains(compact, "First note.") || !strings.Contains(compact, "Most recent.") || !strings.Contains(compact, "latest 4 of 5") {
 			t.Fatalf("compact at %d\n%s", w, compact)
 		}
 		if len(a.conversation.progressHit) == 0 {

@@ -399,6 +399,9 @@ func (a *boardApp) dispatchChip(b *tui.Buffer, area *tui.Rect, label, cmd string
 	style := a.role(clistyle.RoleText).Patch(a.look.wash(clistyle.RoleAccent, 6))
 	if active {
 		style = a.look.focusStyle()
+		if !a.activityUsageOpen() {
+			a.pulse.activity.tab = r
+		}
 	}
 	if r == a.pointerCue {
 		style = a.look.selection().WithModifier(tui.ModifierBold)
@@ -428,6 +431,17 @@ func (a *boardApp) paintDispatchNav(b *tui.Buffer, r tui.Rect) {
 		if keys[p.key] == nil {
 			label = p.key + " " + label
 		}
+		if snap := a.orch.snapshot(); wide && snap != nil {
+			n := 0
+			if p.title == "Rules" {
+				n = len(snap.planRows)
+			} else if p.title == "Jobs" && snap.jobs.listed != nil {
+				n = len(snap.jobs.listed.rows)
+			}
+			if n > 0 {
+				label += " " + itoa(n)
+			}
+		}
 		if wide {
 			label = " " + label + " "
 		}
@@ -438,6 +452,13 @@ func (a *boardApp) paintDispatchNav(b *tui.Buffer, r tui.Rect) {
 	if a.orch.section != sectionChart && r.Width >= 26 {
 		a.dispatchChip(b, &r, "Range  "+a.liveWindowLabel()+" ▾", "range", false)
 	}
+	if blocked := a.blockedRoutes(); blocked > 0 && r.Width >= 40 {
+		label := orchPlural(blocked, "blocked route")
+		if keys["X"] == nil {
+			label = "X  " + label
+		}
+		a.dispatchChip(b, &r, label, "restrictions", false)
+	}
 	if r.Width >= 3 && keys["["] != nil && keys["]"] != nil && uiIs(keys["["], "DeckPrevious") && uiIs(keys["]"], "DeckNext") {
 		label := "[ ]"
 		if r.Width >= 10 {
@@ -445,6 +466,25 @@ func (a *boardApp) paintDispatchNav(b *tui.Buffer, r tui.Rect) {
 		}
 		tui.PaintRight(b, r, tui.StyledLine(label, a.role(clistyle.RoleAccent)))
 	}
+}
+
+// blockedRoutes counts the ordered pairs that may not talk now.
+func (a *boardApp) blockedRoutes() int {
+	snap := a.orch.snapshot()
+	if snap == nil || a.orch.failure != nil || a.orch.unavailable || !a.digestPanels().SideShown() {
+		return 0
+	}
+	group := map[string]bool{}
+	for _, m := range a.scopedMembers(snap, a.senderScope()) {
+		group[m.identityID] = true
+	}
+	count := 0
+	for pair, route := range snap.sending.routes {
+		if pair.from != pair.to && group[pair.from] && group[pair.to] && (route.verdict == verdictBlocked || route.verdict == verdictNeedsPerson) {
+			count++
+		}
+	}
+	return count
 }
 
 func (a *boardApp) paintPolicyClock(b *tui.Buffer, r tui.Rect) {
@@ -775,10 +815,13 @@ func (a *boardApp) deliveryOverview(s *orchSnapshot, width int) (string, []cardR
 		return "Delivery", []cardRow{plainRow("No matching recipients in this report.", clistyle.RoleMuted)}
 	}
 	for _, g := range groups {
-		bars := min(26, max(1, width-23))
+		bars, meaning := min(26, max(1, width-23)), ""
+		if width >= 86 {
+			bars, meaning = 16, deliveryMeaning(g.name)
+		}
 		on := max(1, (bars*g.count+totals/2)/totals)
 		glyph := cardGlyph{ascii: a.asciiGlyphs}
-		lines = append(lines, cardRow{spans: []cardSpan{{deckCell(g.name, 15) + " ", g.ink, true}, {strings.Repeat(glyph.pick("━", "="), on), g.ink, false}, {strings.Repeat(glyph.pick("─", "-"), bars-on), clistyle.RoleDim, false}, {fmt.Sprintf("  %d", g.count), clistyle.RoleText, true}}})
+		lines = append(lines, cardRow{spans: []cardSpan{{deckCell(g.name, 15) + " ", g.ink, true}, {strings.Repeat(glyph.pick("━", "="), on), g.ink, false}, {strings.Repeat(glyph.pick("─", "-"), bars-on), clistyle.RoleDim, false}, {fmt.Sprintf("  %-4d", g.count), clistyle.RoleText, true}, {meaning, clistyle.RoleMuted, false}}})
 	}
-	return fmt.Sprintf("Delivery  /  %d agents", totals), lines
+	return fmt.Sprintf("How messages arrive  /  %d agents", totals), lines
 }

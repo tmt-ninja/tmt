@@ -471,7 +471,7 @@ func TestFreshBoardUsesHourUntilSavedRange(t *testing.T) {
 		for _, tab := range "123" {
 			b.Input(tui.KeyInputEvent(tui.CharKey(tab), 0))
 			if tab == '2' {
-				if !bufferContains(b.Draw(160, 36), "FEWER WAKES") {
+				if !bufferContains(b.Draw(160, 36), "INTERRUPTIONS") {
 					t.Fatal("Activity must open on delivery impact")
 				}
 				a.dispatchCommand("Usage")

@@ -1,0 +1,938 @@
+package ops
+
+import (
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+// A glance is what an agent's own terminal shows now, read by Core through
+// pane.glance: the status line above its prompt and an open choice menu. It
+// is the same for every provider, so the board can show and answer any
+// agent's form without knowing which agent drew it.
+
+const (
+	glanceEvery = time.Second
+	// glanceOthers bounds how many other busy agents one round looks at.
+	glanceOthers = 2
+	// glanceArmMS keeps a key meant for the list from answering a form that
+	// just appeared under it.
+	glanceArmMS = 500
+)
+
+type glanceOption struct {
+	label, description, check string
+	cursor, text              bool
+}
+
+type glanceMenu struct {
+	scope                        string
+	id, state, title, tabs, hint string
+	body                         []string
+	options                      []glanceOption
+}
+
+type memberGlance struct {
+	phase, status, mark string
+	answerable          bool
+	menu                *glanceMenu
+}
+
+type glanceState struct {
+	views       map[string]*memberGlance
+	reading     bool
+	next        time.Time
+	turn        int
+	unsupported bool
+	// member and menu own the choice below; a new question starts it again.
+	member, menu string
+	choice       int
+	armedMS      uint64
+	editing      bool
+	text         tui.Editor
+	sending      string
+	hits         []glanceHit
+	// asking: Esc asked to cancel the form, and waits for the answer.
+	asking       bool
+	confirming   bool
+	visibleScope string
+	// done are recorded forms that this board answered or cancelled. Their
+	// record goes a few seconds after the form itself.
+	done map[string]bool
+	// moved is when each working screen last showed something new.
+	moved map[string]screenMove
+}
+
+type glanceHit struct {
+	area   tui.Rect
+	option int // or one of the buttons below
+}
+
+const (
+	glanceAnswer = -1 - iota
+	glanceCancel
+	glanceKeep
+)
+
+// cancels: the form's own key line offers Escape.
+func (m *glanceMenu) cancels() bool { return strings.Contains(strings.ToLower(m.hint), "esc") }
+
+func parseGlance(document any) *memberGlance {
+	phase, ok := Str(Path(document, "phase"))
+	if !ok {
+		return nil
+	}
+	view := &memberGlance{phase: phase}
+	view.status, _ = Str(Path(document, "status"))
+	view.mark, _ = Str(Path(document, "mark"))
+	view.answerable, _ = Path(document, "answerable").(bool)
+	raw := Path(document, "menu")
+	if raw == nil {
+		return view
+	}
+	menu := &glanceMenu{}
+	menu.scope, _ = Str(Path(raw, "scope"))
+	menu.id, _ = Str(Path(raw, "id"))
+	menu.state, _ = Str(Path(raw, "state"))
+	menu.title, _ = Str(Path(raw, "title"))
+	menu.tabs, _ = Str(Path(raw, "tabs"))
+	menu.hint, _ = Str(Path(raw, "hint"))
+	body, _ := Arr(Path(raw, "body"))
+	for _, line := range body {
+		text, _ := Str(line)
+		menu.body = append(menu.body, sanitize(text))
+	}
+	options, _ := Arr(Path(raw, "options"))
+	for _, row := range options {
+		var option glanceOption
+		option.label, _ = Str(Path(row, "label"))
+		option.description, _ = Str(Path(row, "description"))
+		option.check, _ = Str(Path(row, "check"))
+		option.cursor, _ = Path(row, "cursor").(bool)
+		option.text, _ = Path(row, "text").(bool)
+		menu.options = append(menu.options, option)
+	}
+	if menu.state == "" || len(menu.options) == 0 {
+		return nil
+	}
+	view.menu = menu
+	return view
+}
+
+func (g *memberGlance) equal(other *memberGlance) bool {
+	if g == nil || other == nil {
+		return g == other
+	}
+	if g.phase != other.phase || g.status != other.status || g.answerable != other.answerable || (g.menu == nil) != (other.menu == nil) {
+		return false
+	}
+	return g.menu == nil || g.menu.state == other.menu.state
+}
+
+func (a *boardApp) glanceOf(id string) *memberGlance { return a.glance.views[id] }
+
+func (a *boardApp) menuOf(id string) *glanceMenu {
+	if view := a.glance.views[id]; view != nil {
+		return view.menu
+	}
+	return nil
+}
+
+// glanceJob looks at the open conversation's terminal each round, and takes
+// turns over the other agents that are in a turn.
+func (a *boardApp) glanceJob(now time.Time) (LaneJob, bool) {
+	g := &a.glance
+	snapshot := a.snapshot()
+	if g.unsupported || g.reading || now.Before(g.next) || snapshot == nil {
+		return LaneJob{}, false
+	}
+	var ids, others []string
+	if id, ok := a.conversationMemberID(); ok && canonicalIdentity(id) {
+		if m := snapshot.Roster.Members[id]; m != nil && (m.Presence == nil || *m.Presence) {
+			ids = append(ids, id)
+		}
+	}
+	for _, id := range snapshot.Roster.memberIDs() {
+		m := snapshot.Roster.Members[id]
+		if m == nil || m.Presence != nil && !*m.Presence || slices.Contains(ids, id) || !canonicalIdentity(id) {
+			continue
+		}
+		if held := g.views[id]; m.Activity.Phase == PhaseWorking || m.Activity.Phase == PhaseUnknown || held != nil && held.phase != "" {
+			others = append(others, id)
+		}
+	}
+	for i := 0; i < min(glanceOthers, len(others)); i++ {
+		ids = append(ids, others[(g.turn+i)%len(others)])
+	}
+	g.turn += glanceOthers
+	if len(ids) == 0 {
+		return LaneJob{}, false
+	}
+	g.reading = true
+	return LaneJob{result: func(core *Core) BoardEvent {
+		read := map[string]*memberGlance{}
+		unsupported := false
+		for _, id := range ids {
+			value, err := core.APIWithin("pane.glance", Obj("identityId", id), 2*time.Second)
+			switch {
+			case err == nil:
+				read[id] = parseGlance(value)
+			case err.Code == "API_INPUT_INVALID" || err.Code == "API_OPERATION_UNSUPPORTED":
+				unsupported = true
+			case err.Code == "PANE_NOT_FOUND" || err.Code == "NAME_NOT_FOUND":
+				read[id] = nil
+			}
+		}
+		return BoardEvent{unchanged: true, apply: func(a *boardApp) {
+			g := &a.glance
+			g.reading, g.next, g.unsupported = false, time.Now().Add(glanceEvery), unsupported
+			for id, view := range read {
+				a.setGlance(id, view)
+			}
+		}}
+	}}, true
+}
+
+const (
+	// quietAfterMS without anything new on its screen makes a working agent
+	// quiet. Only the screen says so: it may still think or wait on a tool.
+	quietAfterMS = 3 * 60 * 1000
+	// quietSeenMS is how old the last look at that screen may be.
+	quietSeenMS = 60 * 1000
+)
+
+type screenMove struct {
+	mark         string
+	atMS, seenMS uint64
+}
+
+func (g *glanceState) look(id string, view *memberGlance, now uint64) {
+	if view == nil || view.mark == "" || view.phase != "working" {
+		delete(g.moved, id)
+		return
+	}
+	if g.moved == nil {
+		g.moved = map[string]screenMove{}
+	}
+	move := g.moved[id]
+	if move.mark != view.mark {
+		move = screenMove{mark: view.mark, atMS: now}
+	}
+	move.seenMS = now
+	g.moved[id] = move
+}
+
+// quiet is how long a working agent's screen has shown nothing new, once that
+// is long enough to say.
+func (g *glanceState) quiet(id string, now uint64) (uint64, bool) {
+	move, ok := g.moved[id]
+	if !ok || now < move.seenMS || now-move.seenMS > quietSeenMS || now-move.atMS < quietAfterMS {
+		return 0, false
+	}
+	return now - move.atMS, true
+}
+
+func (a *boardApp) setGlance(id string, view *memberGlance) {
+	g := &a.glance
+	g.look(id, view, nowMS())
+	if g.views[id].equal(view) {
+		return
+	}
+	if g.member == id && (view == nil || view.menu == nil || view.menu.id != g.menu) {
+		g.confirming = false
+		g.visibleScope = ""
+	}
+	if g.views == nil {
+		g.views = map[string]*memberGlance{}
+	}
+	g.views[id] = view
+	a.clock.changesAt(nowMS())
+}
+
+// glanceMember is the agent whose open menu the right pane shows.
+func (a *boardApp) glanceMember() (string, *glanceMenu) {
+	if a.tab != TabAgents || a.rightTab != RightTalk || a.flow.open || a.conversation.screenMode {
+		return "", nil
+	}
+	selected := a.workspace.Selected
+	if selected == nil || selected.Kind != TargetMember {
+		return "", nil
+	}
+	return selected.Identity, a.menuOf(selected.Identity)
+}
+
+func (g *glanceState) follow(member string, menu *glanceMenu, now uint64) {
+	if g.member == member && g.menu == menu.id {
+		g.choice = min(g.choice, len(menu.options)-1)
+		return
+	}
+	g.confirming = false
+	g.visibleScope = ""
+	g.member, g.menu, g.armedMS, g.editing, g.asking, g.text = member, menu.id, now+glanceArmMS, false, false, tui.NewEditor("")
+	g.choice = max(0, slices.IndexFunc(menu.options, func(option glanceOption) bool { return option.cursor }))
+}
+
+func (a *boardApp) glanceKey(key tui.KeyEvent) bool {
+	member, menu := a.glanceMember()
+	if menu != nil && a.input != nil && a.input.draftKey != nil && a.input.text.IsEmpty() && !a.modalOpen() && key.Modifiers == 0 &&
+		(key.Code.Kind == tui.KeyUp || key.Code.Kind == tui.KeyDown) && key.Kind != tui.KeyRelease {
+		// An empty message box gives way to the form above it.
+		a.input = nil
+		a.focus = 1
+		a.glance.armedMS = nowMS() + glanceArmMS
+	}
+	if menu == nil || a.input != nil || a.searching || a.modalOpen() || a.menu != nil || key.Kind == tui.KeyRelease {
+		return false
+	}
+	g := &a.glance
+	g.follow(member, menu, nowMS())
+	if a.focused() != PaneReplies {
+		// From the list, Enter goes to the open form and answers nothing.
+		if key.Code.Kind == tui.KeyEnter && key.Modifiers == 0 && a.focused() == PaneRows {
+			a.focus, g.armedMS = 1, nowMS()+glanceArmMS
+			return true
+		}
+		return false
+	}
+	if g.confirming {
+		switch key.Code {
+		case tui.CharKey('y'):
+			if key.Kind == tui.KeyPress && key.Modifiers == 0 {
+				a.answerGlance(member, menu)
+			}
+		case tui.KeyCode{Kind: tui.KeyEsc}, tui.CharKey('n'):
+			g.confirming = false
+		}
+		return true
+	}
+	if g.asking {
+		switch code := key.Code; {
+		case code == tui.CharKey('y') || code.Kind == tui.KeyEnter:
+			if key.Kind == tui.KeyPress {
+				a.cancelGlance(member, menu)
+			}
+		case code.Kind == tui.KeyEsc || code == tui.CharKey('n'):
+			g.asking = false
+		}
+		return true
+	}
+	if g.editing {
+		switch {
+		case key.Code.Kind == tui.KeyEsc:
+			g.editing = false
+		case key.Code.Kind == tui.KeyUp || key.Code.Kind == tui.KeyDown:
+			// The typed text stays for when the choice comes back.
+			g.choose(menu, g.choice+map[bool]int{true: -1, false: 1}[key.Code.Kind == tui.KeyUp])
+		case key.Code.Kind == tui.KeyEnter:
+			a.answerGlance(member, menu)
+		case key.Code.Kind == tui.KeyChar && unicode.IsControl(key.Code.Char):
+		default:
+			g.text.Key(key, 64, formOtherLimit)
+		}
+		return true
+	}
+	if key.Modifiers != 0 {
+		return false
+	}
+	switch code := key.Code; {
+	case code.Kind == tui.KeyUp || code == tui.CharKey('k'):
+		g.choose(menu, g.choice-1)
+	case code.Kind == tui.KeyDown || code == tui.CharKey('j'):
+		g.choose(menu, g.choice+1)
+	case code.Kind == tui.KeyChar && code.Char >= '1' && code.Char <= '9':
+		if at := int(code.Char - '1'); at < len(menu.options) {
+			g.choose(menu, at)
+		}
+	case code.Kind == tui.KeyEnter || code == tui.CharKey(' ') && menu.options[g.choice].check != "":
+		if key.Kind == tui.KeyPress && nowMS() >= g.armedMS {
+			a.answerGlance(member, menu)
+		}
+	case code.Kind == tui.KeyEsc && menu.cancels() && g.sending == "":
+		g.asking = true
+	case code.Kind == tui.KeyLeft:
+		a.leaveReplies()
+	default:
+		return false
+	}
+	return true
+}
+
+// choose moves the choice. An option that takes text is ready for typing at
+// once, as in the agent's own terminal.
+func (g *glanceState) choose(menu *glanceMenu, at int) {
+	g.confirming = false
+	g.choice = min(max(0, at), len(menu.options)-1)
+	g.editing = menu.options[g.choice].text
+}
+
+// typed: the form that the typed answer belongs to is still open.
+func (g *glanceState) typed() bool {
+	view := g.views[g.member]
+	return view != nil && view.menu != nil && view.menu.id == g.menu
+}
+
+func (a *boardApp) glancePaste(text string) bool {
+	if _, menu := a.glanceMember(); menu == nil || !a.glance.editing || a.input != nil {
+		return false
+	}
+	a.glance.text.Insert(pastedLine(text), formOtherLimit)
+	return true
+}
+
+func (a *boardApp) glanceMouse(event tui.MouseEvent) bool {
+	member, menu := a.glanceMember()
+	if menu == nil || a.modalOpen() || a.menu != nil || !left(event, tui.MouseDown) {
+		return false
+	}
+	for _, hit := range a.glance.hits {
+		if !hit.area.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+			continue
+		}
+		a.focus = 1
+		a.glance.follow(member, menu, nowMS())
+		switch g := &a.glance; {
+		case hit.option == glanceCancel && g.asking:
+			a.cancelGlance(member, menu)
+		case hit.option == glanceCancel:
+			g.asking = true
+		case hit.option == glanceKeep:
+			g.asking = false
+		case hit.option == glanceAnswer:
+			if menu.scope == "" || nowMS() >= g.armedMS {
+				a.answerGlance(member, menu)
+			}
+		default:
+			g.asking = false
+			g.choose(menu, hit.option)
+		}
+		return true
+	}
+	return false
+}
+
+func (a *boardApp) answerGlance(member string, menu *glanceMenu) {
+	g := &a.glance
+	view := g.views[member]
+	if g.sending != "" || view == nil || g.choice >= len(menu.options) {
+		return
+	}
+	if !view.answerable {
+		a.notice = &boardNotice{text: "This terminal host takes no answer from here · press t to answer in the terminal.", failed: true}
+		return
+	}
+	option := menu.options[g.choice]
+	if menu.scope != "" {
+		if menu.scope == "terminal" || g.visibleScope != menu.state {
+			a.say("Press t to review the full permission in the terminal.")
+			return
+		}
+		if option.label == "Allow" || option.label == "Always allow" {
+			if !g.confirming {
+				g.confirming = true
+				g.armedMS = nowMS() + glanceArmMS
+				return
+			}
+			g.confirming = false
+		}
+	}
+	text := ""
+	if option.text {
+		if !g.editing {
+			g.editing = true
+			return
+		}
+		if text = strings.TrimSpace(g.text.String()); text == "" {
+			return
+		}
+	}
+	label := singleLine(option.label)
+	done := "✓ Answered · " + label
+	switch {
+	case menu.scope == "picker":
+		done = "Scope selected · review Allow or Reject"
+	case menu.scope == "decision" && g.choice == 0:
+		done = "Review the permission scope"
+	case option.check == "on":
+		done = "✓ Cleared · " + label
+	case option.check == "off":
+		done = "✓ Marked · " + label + " · choose Submit when done"
+	case text != "":
+		done = "✓ Answered · " + singleLine(text)
+	}
+	a.sendGlance(member, done, Obj("identityId", member, "state", menu.state, "option", Num(uint64(g.choice)), "text", text))
+}
+
+// cancelGlance closes the form with its own Escape key; the agent learns that
+// the person gave no answer.
+func (a *boardApp) cancelGlance(member string, menu *glanceMenu) {
+	g := &a.glance
+	g.asking = false
+	view := g.views[member]
+	if g.sending != "" || view == nil {
+		return
+	}
+	if !view.answerable {
+		a.notice = &boardNotice{text: "This terminal host takes no answer from here · press t to cancel it in the terminal.", failed: true}
+		return
+	}
+	a.sendGlance(member, "✓ Cancelled · the agent got no answer", Obj("identityId", member, "state", menu.state, "cancel", true))
+}
+
+// openForms are the member's recorded forms without the ones that this board
+// has just answered or cancelled.
+func (a *boardApp) openForms(snapshot *OpsWorkspaceSnapshot, member string) []providerForm {
+	return slices.DeleteFunc(snapshot.memberForms(member), func(form providerForm) bool { return a.glance.done[form.formID] })
+}
+
+func (a *boardApp) sendGlance(member, done string, input *Object) {
+	a.glance.sending = member
+	a.submit("", func(core *Core) func(*boardApp) {
+		value, err := core.APIWithin("pane.choose", input, 9*time.Second)
+		return func(a *boardApp) {
+			g := &a.glance
+			g.sending, g.next = "", time.Time{}
+			switch {
+			case err == nil:
+				g.editing, g.text = false, tui.NewEditor("")
+				view := parseGlance(value)
+				a.setGlance(member, view)
+				if snapshot := a.snapshot(); snapshot != nil && (view == nil || view.menu == nil) {
+					g.done = map[string]bool{}
+					for _, form := range snapshot.memberForms(member) {
+						g.done[form.formID] = true
+					}
+				}
+				a.notice = &boardNotice{text: done}
+			case err.Code == "FORM_CLOSED":
+				a.notice = &boardNotice{text: "The form changed in the terminal before the answer; nothing was sent.", failed: true}
+			case err.Code == "FORM_DELIVERY_UNCERTAIN" || err.Code == "SQUAD_CORE_UNAVAILABLE":
+				a.notice = &boardNotice{text: "Answer sent, but the form did not change · press v to check its screen.", failed: true}
+			default:
+				a.notice = &boardNotice{text: "✕ " + singleLine(err.Message), failed: true}
+			}
+		}
+	})
+}
+
+// formCard is one open form as the pane draws it, from a live menu or from
+// what the provider's hook recorded.
+type formCard struct {
+	scopeState           string
+	kind, tabs, question string
+	body                 []string
+	options              []glanceOption
+	choice               int
+	live                 bool
+	foot                 []keyHint
+	button               string
+	note                 string
+	cancels              bool
+}
+
+func glanceKind(menu *glanceMenu) string {
+	if menu.scope != "" {
+		return "PERMISSION"
+	}
+	text := strings.ToLower(menu.title + " " + strings.Join(menu.body, " "))
+	switch {
+	case strings.Contains(text, "plan") && strings.Contains(text, "proceed"):
+		return "PLAN"
+	case strings.Contains(text, "proceed") || strings.Contains(text, "would you like to run") || strings.Contains(text, "allow") || strings.Contains(text, "make this edit"):
+		return "PERMISSION"
+	}
+	return "QUESTION"
+}
+
+// glanceBrief is a menu in a few words for the list: a bare "Do you want to
+// proceed?" says less than the command that it asks about.
+func glanceBrief(menu *glanceMenu) string {
+	if glanceKind(menu) == "PERMISSION" && strings.HasPrefix(strings.TrimSpace(menu.title), "Do you want") {
+		seen := 0
+		for _, line := range menu.body {
+			if line = strings.TrimSpace(line); line != "" {
+				if seen++; seen == 2 {
+					return singleLine(line)
+				}
+			}
+		}
+	}
+	return singleLine(strings.TrimSpace(menu.title))
+}
+
+// openForm is the selected agent's form, the live menu before the record.
+func (a *boardApp) openForm(snapshot *OpsWorkspaceSnapshot, identity string) *formCard {
+	g := &a.glance
+	if menu := a.menuOf(identity); menu != nil {
+		g.follow(identity, menu, nowMS())
+		card := &formCard{kind: glanceKind(menu), tabs: menu.tabs, question: menu.title, body: menu.body, options: menu.options, choice: g.choice, live: true, button: "Answer"}
+		if menu.options[g.choice].check != "" {
+			card.button = "Mark"
+		}
+		card.foot = []keyHint{{"↑↓", "choose"}, {"←", "list"}, {"v", "screen"}, {"t", "terminal"}}
+		card.cancels = menu.cancels()
+		if menu.scope != "" {
+			card.scopeState = menu.state
+			switch menu.scope {
+			case "terminal":
+				card.live = false
+				card.button = ""
+				card.options = nil
+				card.foot = []keyHint{{"t", "review in terminal"}, {"v", "screen"}}
+			case "picker":
+				card.button = "Set scope"
+				card.note = "Choose a scope, then review Allow or Reject."
+			case "decision":
+				card.button = "Open scope"
+				if g.choice > 0 {
+					card.button = menu.options[g.choice].label
+				}
+			}
+			if g.confirming {
+				card.button = "Confirm"
+				card.note = "y confirm · Esc back"
+				card.foot = nil
+			}
+		}
+		switch {
+		case g.sending == identity:
+			card.note, card.button, card.cancels = "Sending…", "", false
+		case a.focused() != PaneReplies:
+			g.asking = false
+			card.cancels, card.foot = false, []keyHint{{"⏎", "go to the form"}, {"v", "screen"}}
+		case g.asking:
+			card.note = "Cancel this " + strings.ToLower(card.kind) + "? The agent gets no answer and stops or goes on without it."
+		case g.editing:
+			card.cancels, card.foot = false, []keyHint{{"↑↓", "choose"}, {"Esc", "stop typing"}}
+		case a.input != nil:
+			card.cancels, card.foot = false, []keyHint{{"↑↓", "answer the form"}}
+		}
+		return card
+	}
+	forms := a.openForms(snapshot, identity)
+	if len(forms) == 0 {
+		return nil
+	}
+	form := forms[0]
+	card := &formCard{kind: "QUESTION", choice: -1}
+	if len(forms) > 1 {
+		card.tabs = "1 of " + itoa(len(forms)) + " open forms"
+	}
+	switch {
+	case form.kind == "permission" && form.tool != nil:
+		card.kind, card.question = "PERMISSION", "Allow "+form.tool.name+"?"
+		card.body = strings.Split(toolRequest(form.tool.summary), "\n")
+	case form.plan != nil:
+		card.kind, card.question, card.body = "PLAN", "Approve this plan?", strings.Split(*form.plan, "\n")
+	}
+	for i, question := range form.questions {
+		if i > 0 {
+			card.options = append(card.options, glanceOption{label: question.text, check: "title"})
+		} else {
+			card.question = question.text
+			if question.header != nil {
+				card.tabs = *question.header
+			}
+		}
+		for _, option := range question.options {
+			row := glanceOption{label: option.label}
+			if option.description != nil {
+				row.description = *option.description
+			}
+			card.options = append(card.options, row)
+		}
+	}
+	if message, ok := a.providerAnswer.message(form); ok {
+		card.note = message
+	}
+	if a.providerAnswerHint() != "" {
+		card.foot, card.button = []keyHint{{"f", "answer"}}, "Answer"
+	} else {
+		card.foot = []keyHint{{"v", "screen"}, {"t", "answer in the terminal"}}
+	}
+	switch {
+	case snapshot.FormsStale && form.truncated:
+		card.note = "Stale and shortened · read it in the terminal."
+	case snapshot.FormsStale:
+		card.note = "Stale · its current state could not be read."
+	case form.truncated:
+		card.note = "Shortened · read all of it in the terminal."
+	}
+	return card
+}
+
+// toolRequest makes a tool's raw JSON input readable: the command or file
+// first, then the reason.
+func toolRequest(summary string) string {
+	value, err := Decode([]byte(summary))
+	object, ok := value.(*Object)
+	if err != nil || !ok {
+		return summary
+	}
+	var lines []string
+	for _, key := range []string{"command", "cmd", "file_path", "notebook_path", "url", "query", "pattern"} {
+		if text, ok := Str(object.Get(key)); ok && text != "" {
+			if key == "command" || key == "cmd" {
+				text = "$ " + text
+			}
+			lines = append(lines, text)
+			break
+		}
+	}
+	for _, key := range []string{"description", "justification", "prompt"} {
+		if text, ok := Str(object.Get(key)); ok && text != "" {
+			lines = append(lines, text)
+			break
+		}
+	}
+	if len(lines) == 0 {
+		return summary
+	}
+	return strings.Join(lines, "\n")
+}
+
+type formRow struct {
+	line   tui.Line
+	option int // -1 for none
+	picked bool
+	caret  int // cells from the row's start; 0 for none
+}
+
+// paintFormCard docks the form above the composer and returns the space left
+// for the chat.
+func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) tui.Rect {
+	a.glance.hits = a.glance.hits[:0]
+	a.glance.visibleScope = ""
+	if area.Width < 24 || area.Height < 4 {
+		return area
+	}
+	look := a.look
+	focused := a.focused() == PaneReplies && a.input == nil
+	inner := int(area.Width) - 4
+	text, muted := look.role(clistyle.RoleText), look.role(clistyle.RoleMuted)
+	ink := look.role(clistyle.RoleWaiting).WithModifier(tui.ModifierBold)
+	var head, rows, foot []formRow
+	add := func(to *[]formRow, option int, picked bool, spans ...tui.Span) {
+		*to = append(*to, formRow{line: tui.LineFromSpans(spans...), option: option, picked: picked})
+	}
+	for _, line := range card.body {
+		style := muted
+		if strings.HasPrefix(strings.TrimSpace(line), "$ ") {
+			style = look.role(clistyle.RoleAccent)
+		}
+		for _, part := range noteWrap(sanitize(line), inner) {
+			add(&head, -1, false, tui.StyledSpan(part, style))
+		}
+	}
+	if len(card.body) > 0 {
+		add(&head, -1, false)
+	}
+	bodyRows := len(head)
+	for _, part := range noteWrap(sanitize(card.question), inner) {
+		add(&head, -1, false, tui.StyledSpan(part, text.WithModifier(tui.ModifierBold)))
+	}
+	add(&head, -1, false)
+	number := 0
+	for i, option := range card.options {
+		if option.check == "title" {
+			number = 0
+			add(&rows, -1, false)
+			for _, part := range noteWrap(sanitize(option.label), inner) {
+				add(&rows, -1, false, tui.StyledSpan(part, text.WithModifier(tui.ModifierBold)))
+			}
+			continue
+		}
+		number++
+		picked := card.live && i == card.choice
+		cap := " " + itoa(number) + " "
+		mark := ""
+		glyph := cardGlyph{ascii: a.asciiGlyphs}
+		switch option.check {
+		case "on":
+			mark = glyph.pick("☑ ", "[x] ")
+		case "off":
+			mark = glyph.pick("☐ ", "[ ] ")
+		}
+		capStyle, labelStyle := look.keycap(false), text
+		if picked {
+			capStyle, labelStyle = look.keycap(true).WithModifier(tui.ModifierBold), text.WithModifier(tui.ModifierBold)
+		}
+		label := mark + option.label
+		indent := clistyle.DisplayWidth(cap) + 1
+		if picked && a.glance.editing {
+			// The real text cursor stands here, so an input method shows what
+			// it composes in the field.
+			editor := &a.glance.text
+			layout := editor.Layout(uint16(max(1, inner-indent)))
+			selected := editor.Selection()
+			for j, line := range *layout.Lines {
+				lead := []tui.Span{tui.StyledSpan(cap, capStyle), tui.RawSpan(" ")}
+				if j > 0 {
+					lead = []tui.Span{tui.RawSpan(strings.Repeat(" ", indent))}
+				}
+				for _, cell := range line.Cells {
+					style := look.role(clistyle.RoleAccent)
+					if cell.Source.Start < selected.End && cell.Source.End > selected.Start {
+						style = look.selection()
+					}
+					lead = append(lead, tui.StyledSpan(cell.Text, style))
+				}
+				if editor.IsEmpty() {
+					lead = append(lead, tui.StyledSpan("Type your answer", muted))
+				}
+				add(&rows, i, true, lead...)
+				if j == layout.Cursor[0] {
+					rows[len(rows)-1].caret = indent + layout.Cursor[1]
+				}
+			}
+			continue
+		}
+		for j, part := range noteWrap(sanitize(label), max(1, inner-indent)) {
+			if j == 0 {
+				add(&rows, i, picked, tui.StyledSpan(cap, capStyle), tui.RawSpan(" "), tui.StyledSpan(part, labelStyle))
+			} else {
+				add(&rows, i, picked, tui.RawSpan(strings.Repeat(" ", indent)), tui.StyledSpan(part, labelStyle))
+			}
+		}
+		if option.description != "" {
+			for _, part := range noteWrap(sanitize(option.description), max(1, inner-indent)) {
+				add(&rows, i, picked, tui.RawSpan(strings.Repeat(" ", indent)), tui.StyledSpan(part, muted))
+			}
+		}
+	}
+	if card.note != "" {
+		add(&foot, -1, false, tui.StyledSpan(fitCaption(card.note, inner), ink))
+	}
+	// The question, the choice and the keys outlive the context above them.
+	limit := int(area.Height) - 2
+	if limit > 16 {
+		limit = max(16, limit*3/4)
+	}
+	if card.scopeState != "" && card.live {
+		if len(head)+len(rows)+len(foot)+1 <= limit && inner >= 24 {
+			a.glance.visibleScope = card.scopeState
+		} else {
+			card.button = ""
+			card.live = false
+			card.foot = []keyHint{{"t", "review in terminal"}}
+			head = []formRow{{line: tui.StyledLine("Permission required", ink), option: -1}}
+			rows = nil
+			foot = nil
+		}
+	}
+	if over := len(head) + len(rows) + len(foot) + 1 - limit; over > 0 && bodyRows > 0 {
+		cut := min(over+1, bodyRows)
+		head = append([]formRow{{line: tui.StyledLine("… "+itoa(cut)+" more lines · v shows the screen", muted), option: -1}}, head[cut:]...)
+	}
+	room := max(1, limit-len(head)-len(foot)-1)
+	if len(rows) > room {
+		at := slices.IndexFunc(rows, func(row formRow) bool { return row.caret > 0 })
+		if at < 0 {
+			at = max(0, slices.IndexFunc(rows, func(row formRow) bool { return row.picked }))
+		}
+		from := min(max(0, at-room/2), len(rows)-room)
+		rows = rows[from : from+room]
+	}
+	all := append(append(head, rows...), foot...)
+	height := min(uint16(len(all)+3), area.Height)
+	outer := tui.NewRect(area.X, area.Bottom()-height, area.Width, height)
+	glyph := cardGlyph{ascii: a.asciiGlyphs}
+	edge := look.role(clistyle.RoleWaiting)
+	if !focused {
+		edge = look.role(clistyle.RoleMuted)
+	}
+	wash := look.wash(clistyle.RoleWaiting, 7)
+	for y := outer.Y; y < outer.Bottom(); y++ {
+		for x := outer.X; x < outer.Right(); x++ {
+			cell := b.At(x, y)
+			cell.Reset()
+			cell.SetStyle(text.Patch(wash))
+		}
+		b.SetString(outer.X, y, glyph.pick("┃", "|"), edge.Patch(wash))
+	}
+	title := []tui.Span{roleChip("◆", clistyle.RoleWaiting, look), tui.StyledSpan("  "+card.kind, ink)}
+	if card.tabs != "" {
+		title = append(title, tui.StyledSpan("   "+singleLine(card.tabs), muted))
+	}
+	put := func(y uint16, line tui.Line) {
+		for i := range line.Spans {
+			if !line.Spans[i].Style.HasBg {
+				line.Spans[i].Style = line.Spans[i].Style.Patch(wash)
+			}
+		}
+		tui.PaintLeft(b, tui.NewRect(outer.X+2, y, outer.Width-3, 1), line)
+	}
+	put(outer.Y, tui.LineFromSpans(title...))
+	for i, row := range all {
+		y := outer.Y + 1 + uint16(i)
+		if y >= outer.Bottom()-1 {
+			break
+		}
+		if row.picked {
+			fill := look.wash(clistyle.RoleWaiting, 24)
+			for x := outer.X + 1; x < outer.Right(); x++ {
+				if fill.HasBg {
+					b.At(x, y).SetStyle(fill)
+				}
+			}
+			for j := range row.line.Spans {
+				if fill.HasBg && !row.line.Spans[j].Style.HasBg {
+					row.line.Spans[j].Style = row.line.Spans[j].Style.Patch(fill)
+				}
+			}
+			if i == 0 || !all[i-1].picked {
+				b.SetString(outer.X+1, y, glyph.pick("▸", ">"), ink.Patch(fill))
+			}
+		}
+		put(y, row.line)
+		if row.caret > 0 && focused && !a.modalOpen() && a.menu == nil {
+			a.inputCaret = &tui.Position{X: min(outer.X+2+uint16(row.caret), outer.Right()-1), Y: y}
+		}
+		if row.option >= 0 && card.live {
+			a.glance.hits = append(a.glance.hits, glanceHit{tui.NewRect(outer.X+1, y, outer.Width-1, 1), row.option})
+		}
+	}
+	last := outer.Bottom() - 1
+	x := outer.X + 2
+	button := func(label string, kind tui.ChipKind, state tui.ChipState, option int) {
+		b.SetString(x, last, label, tui.ScreenChip(look.Theme, kind, state, look.Depth).WithModifier(tui.ModifierBold))
+		hit := tui.NewRect(x, last, uint16(clistyle.DisplayWidth(label)), 1).Intersect(outer)
+		a.glance.hits = append(a.glance.hits, glanceHit{hit, option})
+		x += hit.Width + 1
+	}
+	if card.live && a.glance.asking && card.button != "" {
+		button(" ⏎ Cancel it ", tui.ChipKindSecondary, tui.ChipStateHot, glanceCancel)
+		button(" Esc Keep it ", tui.ChipKindSecondary, tui.ChipStateIdle, glanceKeep)
+		card.button, card.cancels, card.foot = "", false, nil
+	}
+	if card.button != "" {
+		label := " ⏎ " + card.button + " "
+		if card.scopeState != "" && a.glance.confirming {
+			label = " y Confirm "
+		}
+		style := tui.ScreenChip(look.Theme, tui.ChipKindSecondary, tui.ChipStateHot, look.Depth)
+		b.SetString(x, last, label, style.WithModifier(tui.ModifierBold))
+		hit := tui.NewRect(x, last, uint16(clistyle.DisplayWidth(label)), 1)
+		if card.live {
+			a.glance.hits = append(a.glance.hits, glanceHit{hit, glanceAnswer})
+		} else if !a.modalOpen() {
+			a.providerAnswer.actionHit = &hit
+		}
+		x += hit.Width + 1
+	}
+	if card.live && card.cancels && focused {
+		button(" Esc Cancel ", tui.ChipKindSecondary, tui.ChipStateIdle, glanceCancel)
+	}
+	if x++; x < outer.Right() {
+		tui.PaintLeft(b, tui.NewRect(x, last, outer.Right()-x, 1), tui.StyledLine(fitCaption(hintText(card.foot), int(outer.Right()-x)), muted.Patch(wash)))
+	}
+	left := area
+	left.Height -= height
+	if left.Height > 0 {
+		left.Height--
+	}
+	return left
+}

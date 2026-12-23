@@ -34,6 +34,7 @@ func WorkingSource(_ context.Context, root home.Root, target core.RuntimeUsageTa
 func ParseWorking(line []byte) []working.Event {
 	var record struct {
 		Type      string `json:"type"`
+		Subtype   string `json:"subtype"`
 		Sidechain bool   `json:"isSidechain"`
 		UUID      string `json:"uuid"`
 		Timestamp string `json:"timestamp"`
@@ -41,7 +42,13 @@ func ParseWorking(line []byte) []working.Event {
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
 	}
-	if json.Unmarshal(line, &record) != nil || record.Sidechain || record.Type != "user" && record.Type != "assistant" {
+	if json.Unmarshal(line, &record) != nil || record.Sidechain {
+		return nil
+	}
+	if record.Type == "system" && record.Subtype == "compact_boundary" {
+		return []working.Event{{Kind: working.Preamble, ID: record.UUID, Text: working.Compacted, AtMs: working.TimeMs(record.Timestamp)}}
+	}
+	if record.Type != "user" && record.Type != "assistant" {
 		return nil
 	}
 	at := working.TimeMs(record.Timestamp)

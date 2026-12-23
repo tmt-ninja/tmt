@@ -202,6 +202,8 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.conversation.responseArea, a.conversation.pane = nil, nil
 	a.conversation.track = nil
 	a.conversation.progressHit = nil
+	a.conversation.usHits = nil
+	a.glance.hits = a.glance.hits[:0]
 	a.conversation.statusShown = false
 	a.conversation.sendNowHit, a.conversation.jumpHit = nil, nil
 	a.unread.painted = nil
@@ -268,6 +270,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		if a.modalOpen() {
 			a.renderBoardOverlays(buffer, body)
 		}
+		a.paintDigestOver(buffer)
 		return
 	}
 	if a.tab == TabActivity {
@@ -288,7 +291,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	}
 	a.paintComposer(buffer, body)
 	a.paintFooter(buffer, footer)
-	if a.tab == TabAgents && (a.digest.held != nil || a.newMember != nil && a.newMember.shown || a.form != nil && a.form.shown || a.namePrompt != nil || a.confirm != nil || a.menu != nil && a.menu.labelTarget != nil) {
+	if a.tab == TabAgents && (a.digest.held != nil || a.newMember != nil && a.newMember.shown || a.form != nil && a.form.shown || a.namePrompt != nil || a.confirm != nil || a.labelStudio != nil) {
 		// Dim the board before painting the dialog. Buttons, previews and
 		// the text cursor then retain their unmodified contrast.
 		if a.look.Depth == clistyle.TrueColor {
@@ -321,6 +324,9 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.paintUnreadHover(buffer)
 	if a.palette != nil {
 		a.paintPalette(buffer, body)
+	}
+	if a.labelStudio != nil {
+		a.paintLabelStudio(buffer, body)
 	}
 }
 

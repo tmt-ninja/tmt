@@ -58,10 +58,16 @@ type convPaint struct {
 	inputs            []string
 	entries           []string
 	originals         map[string][2]int
-	feedback          []feedbackSpan
-	keepable          []keepableReply
-	paneStart         *int
-	nextLink          int
+	// ours are the messages between the viewer and the agent; hidden counts
+	// the agents' own messages left out since the last painted row.
+	ours      []ourMessage
+	oursOpen  bool
+	hidden    int
+	hiddenAll int
+	feedback  []feedbackSpan
+	keepable  []keepableReply
+	paneStart *int
+	nextLink  int
 	// Keep at most the last transcript while assembling its replacement.
 	previous, bodiesByText map[string]*mdMapped
 	// copy is where each row came from, for copying a selection as source;
@@ -107,6 +113,10 @@ func (p *convPaint) separate() {
 }
 
 func (p *convPaint) header(sender exchangeSender, recipient, stamp string, muted bool, mark keepReplyMark, anchor string) {
+	p.endOurs()
+	if !muted {
+		p.ours, p.oursOpen = append(p.ours, ourMessage{key: "us " + anchor, start: len(p.lines)}), true
+	}
 	show := mark == keepPending || mark == keepKept || mark == keepNotKept
 	width := p.width
 	if show {
@@ -149,6 +159,35 @@ func (p *convPaint) header(sender exchangeSender, recipient, stamp string, muted
 		line.Style = line.Style.Patch(p.look.wash(role, 7))
 	}
 	p.line(line, nil, anchor)
+}
+
+// ourMessage is one message between the viewer and the agent.
+type ourMessage struct {
+	key        string
+	start, end int
+}
+
+func (p *convPaint) endOurs() {
+	if p.oursOpen {
+		p.ours[len(p.ours)-1].end = len(p.lines)
+		p.oursOpen = false
+	}
+}
+
+// folded stands for the agents' messages the viewer left out here.
+func (p *convPaint) folded() {
+	if p.hidden == 0 {
+		return
+	}
+	p.endOurs()
+	p.separate()
+	noun := " messages between agents"
+	if p.hidden == 1 {
+		noun = " message between agents"
+	}
+	p.line(tui.StyledLine(fitCaption("  ⋯ "+itoa(p.hidden)+noun, max(p.width, 1)), p.look.role(clistyle.RoleDim)), nil, "")
+	p.chrome()
+	p.hidden = 0
 }
 
 func muteLine(line tui.Line, look Look) tui.Line {
@@ -275,7 +314,11 @@ func (p *convPaint) finish() *renderedTranscript {
 	if p.clock != nil {
 		deadline = p.clock.deadline
 	}
-	return &renderedTranscript{deadline: deadline, bodiesByText: p.bodiesByText, paneStart: p.paneStart, mapped: mdMapped{lines: p.lines, sources: sources, mentions: p.mentions},
+	p.endOurs()
+	for _, message := range p.ours {
+		p.originals[message.key] = [2]int{message.start, message.end}
+	}
+	return &renderedTranscript{ours: p.ours, hidden: p.hiddenAll, deadline: deadline, bodiesByText: p.bodiesByText, paneStart: p.paneStart, mapped: mdMapped{lines: p.lines, sources: sources, mentions: p.mentions},
 		anchors: p.anchors, liveNotes: p.liveNotes, updateRows: p.updateRows, timelineSpans: p.bodies, timelineInputs: p.inputs, timelineEntries: p.entries,
 		originals: p.originals, feedback: p.feedback, keepable: p.keepable, copy: p.copy, authors: p.authors, sources: p.sources}
 }
@@ -597,6 +640,23 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 			runs = runs[1:]
 		}
 		history.boundary()
+		if s.onlyUs && s.betweenAgents(block, page, inputs, inventory) {
+			if block.kind == committedInputs {
+				inputs = page.entries[block.start:block.end]
+				for _, entry := range inputs {
+					paintedInputs[entry.input.request] = true
+					paint.inputs, paint.entries = append(paint.inputs, entry.input.request), append(paint.entries, entry.id)
+				}
+				paint.hidden += block.end - block.start
+				paint.hiddenAll += block.end - block.start
+			} else {
+				paint.entries = append(paint.entries, page.entries[block.start].id)
+				paint.hidden++
+				paint.hiddenAll++
+			}
+			continue
+		}
+		paint.folded()
 		paint.separate()
 		if paint.paneStart == nil {
 			start := len(paint.lines)
@@ -631,6 +691,12 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 				paintedInputs[input.request] = true
 				paint.inputs = append(paint.inputs, input.request)
 				paint.entries = append(paint.entries, entry.id)
+				if s.onlyUs && !own && context.viewer != nil && input.sender.identity != nil {
+					// One delivery can carry the viewer's message and others'.
+					paint.hidden++
+					paint.hiddenAll++
+					continue
+				}
 				if own && slices.ContainsFunc(s.outgoing, func(send *outgoingEntry) bool { return send.requestIs(input.request) && s.talkRunRepresents(send) }) {
 					previousSender, previousBody = nil, nil
 					continue
@@ -709,6 +775,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 			paint.caption("✕ reply not captured · see the agent's pane")
 		}
 	}
+	paint.folded()
 	history.finish(s, paint)
 	for _, card := range runs {
 		s.timelineRun(paint, card)
@@ -747,6 +814,23 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 	result := paint.finish()
 	result.emptyHistory = empty
 	return result
+}
+
+// betweenAgents: the viewer neither wrote nor asked for this block.
+func (s *convSession) betweenAgents(block committedBlock, page *timelinePage, inputs []timelineEntry, inventory *boardInventory) bool {
+	viewer := s.context.viewer
+	if viewer == nil {
+		return false
+	}
+	switch block.kind {
+	case committedInputs:
+		return !slices.ContainsFunc(page.entries[block.start:block.end], func(entry timelineEntry) bool {
+			return entry.kind != timelineInputKind || entry.input.sender.identity == nil || *entry.input.sender.identity == *viewer
+		})
+	case committedFinal, committedReply:
+		return attribution(page.entries[block.start], inputs, viewer, inventory) != nil
+	}
+	return false
 }
 
 func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage, entry timelineEntry, inputs []timelineEntry, inventory *boardInventory) {

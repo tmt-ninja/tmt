@@ -24,7 +24,7 @@ func (a *boardApp) splitSchedule(l *activityLayout) {
 		if l.deck.Width >= 82 {
 			h = 6
 		}
-		floor := max(3, 1+4*len(a.orch.ruleRows()))
+		floor := max(8, 1+6*len(a.orch.ruleRows()))
 		if int(l.deck.Height) >= floor+int(h) {
 			l.patterns = tui.NewRect(l.deck.X, l.deck.Bottom()-h, l.deck.Width, h)
 			l.deck.Height -= h
@@ -34,7 +34,7 @@ func (a *boardApp) splitSchedule(l *activityLayout) {
 		return
 	}
 	if a.orch.deck == deckRules {
-		if n := max(4, 1+4*len(a.orch.ruleRows())); int(l.deck.Height) >= n+6 {
+		if n := max(8, 1+6*len(a.orch.ruleRows())); int(l.deck.Height) >= n+6 {
 			l.timeline = l.deck
 			l.deck = takeTop(&l.timeline, uint16(n))
 		}

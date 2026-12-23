@@ -68,6 +68,10 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		a.paletteMouse(event)
 		return
 	}
+	if a.labelStudio != nil {
+		a.labelMouse(event)
+		return
+	}
 	if a.kept.picker != nil && !a.modalOpen() {
 		a.keepPickerMouse(event)
 		return
@@ -174,6 +178,12 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		}
 	}
 	if a.flow.open {
+		if a.digestMouse(event) {
+			return
+		}
+		if event.Kind == tui.MouseMoved {
+			a.hoverHeld(atPointer)
+		}
 		if a.overlayMouse(event) || a.leaderboard.mouse(event) {
 			return
 		}
@@ -284,6 +294,12 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 				return
 			}
 		}
+	}
+	if a.usMouse(event) {
+		return
+	}
+	if a.glanceMouse(event) {
+		return
 	}
 	if a.seekTalk(event) {
 		return

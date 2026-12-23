@@ -1740,7 +1740,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           .find((line) => /^▌ [├└]─ auth-fix\b/.test(line))
           ?.split('│')[0];
       const checklistChip = (screen: string) =>
-        screen.match(/\bTalk[^\n]*\^L[ \t]+(Checklist(?: [0-9]+)?)[ \t]+[─━]+/m)?.[1];
+        screen.match(/\bauth-fix\b[^\n]*\^L[ \t]+(Checklist(?: [0-9]+)?)[ \t]*(?:─|$)/m)?.[1];
       await fixture.waitForCapture(
         (screen) => screen.includes('OPS / UI') && screen.includes('Scope: product'),
         shell.pane

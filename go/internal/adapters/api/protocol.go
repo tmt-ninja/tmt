@@ -476,6 +476,12 @@ func (s *requestSession) respondContext(ctx context.Context, body []byte) (Sessi
 			return encodeFault(fault)
 		}
 		value = result
+	case opsPaneGlance, opsPaneChoose:
+		result, fault := s.respondOpsPaneGlance(ctx, request)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
 	case opsTerminalSavedOpenShell, opsTerminalSavedRemove:
 		result, fault := s.respondOpsSavedShell(ctx, request)
 		if fault != nil {
@@ -887,7 +893,7 @@ var nativeOperationOrder = []string{
 	"references.resolve", "identities.status", "identity.meta.apply", "identity.rename", "identity.stop",
 	"identity.remove", "user.identity", "user.person", "consumption.history", "consumption.changes",
 	"consumption.retired", "consumption.limits", "drivers.models", "extensions.uses",
-	boardFlow, boardMembers, boardConfig, boardRooms, boardInbox, opsWorkingRead,
+	boardFlow, boardMembers, boardConfig, boardRooms, boardInbox, opsWorkingRead, opsPaneGlance, opsPaneChoose,
 	boardService, serviceStart, serviceStop, serviceEnsure, serviceDuty,
 }
 

@@ -39,9 +39,11 @@ type convState struct {
 	sendNowHit     *sendNowHit
 	// jumpHit is the Jump to latest button painted this frame; pane the
 	// conversation pane's bounds.
-	jumpHit      *tui.Rect
-	track        *talkTrack
-	progressHit  []tui.Rect
+	jumpHit     *tui.Rect
+	track       *talkTrack
+	progressHit []tui.Rect
+	// usHits are the painted filter and jump controls of the header.
+	usHits       []usHit
 	statusShown  bool
 	pane         *tui.Rect
 	responseArea *tui.Rect
@@ -129,11 +131,15 @@ type renderedTranscript struct {
 	timelineInputs  []string
 	timelineEntries []string
 	originals       map[string][2]int
-	feedback        []feedbackSpan
-	keepable        []keepableReply
-	copy            copyMap
-	authors         []string
-	sources         []noteSource
+	// ours are the viewer's messages with the agent; hidden the agents' own
+	// messages this transcript leaves out.
+	ours     []ourMessage
+	hidden   int
+	feedback []feedbackSpan
+	keepable []keepableReply
+	copy     copyMap
+	authors  []string
+	sources  []noteSource
 }
 
 // exchangesState is what the transcript may say about exchanges it lacks.
@@ -171,9 +177,15 @@ func (c transcriptContext) equal(other transcriptContext) bool {
 // convSession is one viewer's conversation with one agent.
 type convSession struct {
 	// working is the in-memory preamble and running tool (#8040).
-	working       *workingView
-	beforeInput   map[string]workingBoundary
-	allUpdates    bool
+	working     *workingView
+	beforeInput map[string]workingBoundary
+	allUpdates  bool
+	// draft is the text the agent is writing now, not yet known as an update
+	// or as its answer. onlyUs leaves out messages between agents; ourAt is
+	// the message the last jump landed on.
+	draft         string
+	onlyUs        bool
+	ourAt         string
 	resumeUpdates bool
 	reply         *convReply
 	finals        []convReply
@@ -441,6 +453,9 @@ func (s *convSession) prepare(a *boardApp, width int) bool {
 	if !slices.Equal(kept, s.keptKeys) {
 		s.keptKeys = kept
 		s.stale = true
+	}
+	if s.onlyUs != a.onlyUs {
+		s.onlyUs, s.stale = a.onlyUs, true
 	}
 	look, glyphs, inventory, work := a.look, a.glyphs(), &a.references, a.work.references()
 	rendered := s.rendered
@@ -891,6 +906,9 @@ func (a *boardApp) renderedSelectionHint(width int) string {
 	if selection := a.conversation.selection; selection != nil && selection.hasRange() {
 		return "select text to copy · y copy · q quote · Esc clear"
 	}
+	if _, menu := a.glanceMember(); menu != nil {
+		return "" // the open form shows its own keys
+	}
 	// The live screen joins only when all of it fits; keeping a recent
 	// reply joins first when Core can keep it.
 	keep := a.keepMessageCapable()
@@ -925,7 +943,7 @@ func (a *boardApp) scrollPane(pane Pane, step scrollStep) {
 	if session == nil || !step.top && !step.bottom && step.lines == 0 && step.pages == 0 {
 		return
 	}
-	session.keptAnchor = nil
+	session.keptAnchor, session.ourAt = nil, ""
 	// Manual navigation wins over an earlier request to seek an old reply.
 	if a.kept.jump != nil {
 		a.kept.cancelReading()

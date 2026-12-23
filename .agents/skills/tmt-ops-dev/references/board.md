@@ -55,10 +55,9 @@ The Agents list is a squad tree without filter chips or pins. `T`, `M` and `C`
 open Talk, Measure and the selected member's Checklist. In a chat editor with a
 Checklist target, Ctrl+L opens Checklist without losing the draft or caret; Esc
 returns to the editor. The strip and input hint name Ctrl+L only for that target.
-On a member, `l` opens the board label menu; `0` clears, `1`–`9` choose the first
-nine, and later choices use navigation or a click. The editor owns definitions,
-order and confirmed deletion. Clicking a painted label opens the same menu. No
-label action applies to squad, pool or terminal rows.
+On a member, `l` opens the label studio (`board_label_studio.go`), the one dialog for
+assigning, adding, changing, ordering, deleting and resetting labels. Clicking a
+painted label opens it too. No label action applies to squad, pool or terminal rows.
 A retained list selection keeps its cursor but loses the active highlight
 and dims while content has focus. App's effective table owns Tab/backtab pane
 switching; text and modal owners handle their raw events first. The same
@@ -501,12 +500,14 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   does the clipboard work. Do not handle these chords in a surface. `editChord`
   runs before Ctrl-C quits. Read-only response selection retains Ctrl-A select-all. Authored Alt bindings
   match their modifier exactly; unbound Alt letters reach the editor.
-- The selected member's header paints tabs and the refresh spinner above one
-  metadata row. The provider chip and model share the jump action; the state
-  and clickable unread count align right. The row drops the unread word,
-  driver, then model as space narrows. The member composer owns context
-  usage, with percentage only for an observed window, and omits its duplicate
-  unread count.
+- The selected member's header is one row, also the stacked separator: focus mark or
+  refresh spinner, name, scope, label, provider and model, then the controls of
+  `board_only_us.go` and Checklist. It drops the driver and scope, shortens the controls,
+  then drops the model and label as space narrows. State and unread stay on the list.
+  The provider chip and model share the jump action. The member composer owns context
+  usage, with percentage only for an observed window.
+- `board_glance.go` owns what the member's screen shows now: a lane job reads
+  `pane.glance`, and the form card, compaction and quiet time derive from that reading.
 - Message fields use the same editor for grapheme-safe multiline
   editing, source-preserving bracketed paste and cached cell geometry. Enter
   submits; distinct Shift+Enter, Alt+Enter, Ctrl+J or retained Ctrl+N inserts a newline, and Escape

@@ -131,6 +131,12 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 	if r.IsEmpty() {
 		return
 	}
+	// What Digest holds shows before, and without, any traffic.
+	f.held = a.heldNow()
+	branches := f.view == flowLines && len(f.held) > 0 && r.Width >= 72 && r.Height >= 12 && f.traffic != nil && len(f.projectRoutes().history) > 0
+	if !branches && len(f.held) > 0 && r.Height >= 5 && r.Width >= 24 {
+		a.paintFlowBay(b, takeTop(&r, 1), f.held)
+	}
 	if f.traffic == nil {
 		label := " Reading exchange traffic…"
 		if f.failed {
@@ -160,8 +166,22 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 	}
 	stamp := time.UnixMilli(int64(f.traffic.observedAtMS)).UTC().Format("15:04:05")
 	summary := fmt.Sprintf(" %s   ╱   %s%d messages%s · %d routes", mode, status, total, extra, len(edges))
+	summaryWidth := int(r.Width)
+	if branches {
+		var held uint64
+		for _, h := range f.held {
+			held += h.count
+		}
+		hint := fmt.Sprintf("◷ %d held", held)
+		if a.bindings()["h"] == nil {
+			hint += " · h open"
+		}
+		summaryWidth -= clistyle.DisplayWidth(hint) + 2
+		b.SetString(r.Right()-uint16(clistyle.DisplayWidth(hint))-1, r.Y, hint, a.role(clistyle.RoleWaiting).WithModifier(tui.ModifierBold))
+		summary = fitCaption(summary, summaryWidth)
+	}
 	for _, part := range []string{fmt.Sprintf("   ╱   %d senders → %d receivers", len(sent), len(received)), "   ╱   " + stamp + " UTC"} {
-		if clistyle.DisplayWidth(summary+part) <= int(r.Width) {
+		if clistyle.DisplayWidth(summary+part) <= summaryWidth {
 			summary += part
 		}
 	}
@@ -267,6 +287,17 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 		side = min(r.Width/4, 38)
 	}
 	x, right := r.X+side, r.Right()-side-1
+	// All incoming curves meet before the receiver. A stopped queue
+	// belongs to that receiver, never to an arbitrary sender.
+	fork := right
+	if a.flow.view == flowLines && r.Width >= 72 && len(a.flow.held) > 0 && rows >= 2*len(shown) {
+		for _, e := range shown {
+			if slices.ContainsFunc(a.flow.held, func(h flowHeld) bool { return h.target.Identity == e.to }) {
+				fork -= min(14, r.Width/7)
+				break
+			}
+		}
+	}
 	axis := fmt.Sprintf(" %d/%d routes  ‹ %d/%d › ", len(shown), len(edges), a.flow.page+1, a.flow.pages)
 	mid := x + satSub16(right-x, uint16(utf8.RuneCountInString(axis)))/2
 	b.SetString(mid, r.Y+2, axis, a.role(clistyle.RoleMuted))
@@ -313,7 +344,16 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 			b.SetString(col, y, fit(a.flowName(id), int(width)), strong)
 			b.SetString(col+side-9, y, fmt.Sprintf("%7s", liveCompact(counts[id])), strong)
 			b.SetString(at, y, arrow, strong)
-			a.flowMember(b, tui.NewRect(col, y, width, 1), id)
+			nameArea := tui.NewRect(col, y, width, 1)
+			if fork == right {
+				a.flowMember(b, nameArea, id)
+			} else {
+				a.flowEndpoint(b, nameArea, id, false)
+				if k == 1 {
+					b.SetString(fork+1, y, strings.Repeat("─", int(right-fork)), hue)
+					a.paintLineQueue(b, tui.NewRect(fork+1, y-1, right-fork, 1), id)
+				}
+			}
 			a.flowMember(b, tui.NewRect(at, y, 1, 1), id)
 			reading, known := u.rows[id]
 			if wide {
@@ -366,7 +406,12 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 				hue = a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold)
 			}
 		}
-		path := drawFlowPath(b, x, right, r.Y, positions[0][e.from], positions[1][e.to], hue)
+		path := drawFlowPath(b, x, fork, r.Y, positions[0][e.from], positions[1][e.to], hue)
+		for col := fork + 1; col <= right; col++ {
+			if at, ok := b.IndexOf(col, positions[1][e.to]); ok {
+				path = append(path, at)
+			}
+		}
 		if len(path) > 0 {
 			a.addFlowRoute(path, e, live, tracing && e.flowRoute != pick)
 		}
@@ -416,4 +461,38 @@ func flowDot(cell *tui.BufferCell, px, py int, hue tui.Style) {
 	bit := [...]rune{1, 2, 4, 64, 8, 16, 32, 128}[px%2*4+py%4]
 	cell.SetSymbol(flowBraille[(prev-0x2800)|bit])
 	cell.SetStyle(hue)
+}
+
+func (a *boardApp) paintLineQueue(b *tui.Buffer, r tui.Rect, id string) {
+	for _, h := range a.flow.held {
+		if h.target.Identity != id {
+			continue
+		}
+		ink := a.role(h.role).WithModifier(tui.ModifierBold)
+		if a.digest.hover != nil && *a.digest.hover == h.target {
+			ink = ink.WithModifier(tui.ModifierUnderlined)
+		}
+		count := fmt.Sprint(h.count)
+		if len(count) > int(r.Width)-5 {
+			count = liveCompact(h.count)
+		}
+		// Each stationary envelope represents one message. Overflow keeps
+		// the numeric total visible even on a crowded graph.
+		capacity := min(6, int(r.Width)-4-len(count))
+		if capacity < 1 {
+			return
+		}
+		n := int(min(h.count, uint64(capacity)))
+		packets := strings.Repeat("◇", n)
+		if h.count > uint64(n) {
+			packets = strings.Repeat("◇", n-1) + "…"
+		}
+		label := "╭─" + packets + " " + h.mark + count
+		b.SetString(r.X, r.Y, label, ink)
+		b.SetString(r.X, r.Y+1, "┴", ink)
+		r.Width = uint16(clistyle.DisplayWidth(label))
+		a.digest.painting = append(a.digest.painting, heldCell{r, r, h.target, h.name})
+		a.pulse.queues = append(a.pulse.queues, tui.NewRect(r.X+2, r.Y, uint16(n), 1))
+		return
+	}
 }

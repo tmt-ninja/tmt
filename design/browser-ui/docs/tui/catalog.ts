@@ -363,7 +363,7 @@ const recordedExamples: Omit<RecordedComponent, 'source'>[] = [
     section: 'empty-loading-and-error-states',
     anatomy: sample('conversation-loading', [16, 25]),
     parts: [
-      { name: 'Active detail tab', row: 17, text: 'Talk' },
+      { name: 'Selected conversation', row: 17, text: 'worker' },
       { name: 'Loading content', row: 24, text: 'Loading conversation' },
     ],
     states: [

@@ -820,6 +820,7 @@ type savingsValuation struct {
 }
 
 type savingsSummary struct {
+	unpricedTokens               uint64
 	tokens                       *uint64
 	included, total              int
 	earliestFromMS, latestFromMS *uint64
@@ -856,6 +857,9 @@ func summarizeSavings(status *digestStatus, stale, held bool, identities []strin
 			overflow = true
 		} else {
 			sum = next
+			if savings.cost == nil {
+				summary.unpricedTokens += *savings.tokens
+			}
 		}
 		if summary.earliestFromMS == nil || savings.fromMS < *summary.earliestFromMS {
 			summary.earliestFromMS = ptr(savings.fromMS)

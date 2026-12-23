@@ -201,7 +201,7 @@ func readRequestHistoryItem(d *deliveryProjector, row requestHistoryKey) (Reques
 		item.ResponsePrefixTruncated = *row.responseBytes > uint64(len(text))
 	}
 	if item.Summary.Mode == string(core.RequestDeliveryPassthrough) {
-		item.Passthrough, err = readHistoryPassthrough(d.r, id, d.now)
+		item.Passthrough, err = d.readHistoryPassthrough(id)
 	}
 	return item, err
 }

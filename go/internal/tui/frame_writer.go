@@ -113,6 +113,18 @@ func WriteUpdates(out *strings.Builder, updates []CellUpdate) {
 			scratch = appendColorSGR(scratch, cell.Bg, true)
 			bg = cell.Bg
 		}
+		if strings.Contains(cell.Symbol, "\ufe0f") {
+			// Terminals disagree on whether this selector makes a symbol two
+			// cells wide. Fill both cells first, so none keeps old text.
+			for range symbolWidth(cell.Symbol) {
+				scratch = append(scratch, ' ')
+			}
+			scratch = append(scratch, "\x1b["...)
+			scratch = strconv.AppendInt(scratch, int64(update.Y)+1, 10)
+			scratch = append(scratch, ';')
+			scratch = strconv.AppendInt(scratch, int64(update.X)+1, 10)
+			scratch = append(scratch, 'H')
+		}
 		out.Write(scratch)
 		out.WriteString(cell.Symbol)
 	}

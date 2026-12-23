@@ -1544,7 +1544,7 @@ func TestDispatchSavingsBalance(t *testing.T) {
 		a.labels.replaceSettled(a.reportWindow(), d)
 		draw := func() string { return screenOf(a, 188, 53) }
 		text := draw()
-		for _, want := range []string{"FEWER WAKES", "Partial", "7 fewer", "3 extra", "4 net avoided", "MAX P50", "Wake balance", "70 messages → 17 deliveries"} {
+		for _, want := range []string{"% fewer", "18 wakes", "14 wakes", "INTERRUPTIONS · 1D · partial", "7 fewer", "3 extra", "4 net avoided", "Wake balance", "70 messages → 17 deliveries"} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("missing %s: %s", want, text)
 			}
@@ -1642,13 +1642,13 @@ func TestDispatchBannerHoverHasNoUnderlinedRows(t *testing.T) {
 		screenOf(a, 188, 53)
 		var r tui.Rect
 		for _, hit := range a.orch.hits {
-			if (hit.control.command == "Routes" || hit.control.command == "restrictions") && hit.area.Height > 1 {
+			if hit.control.kind == controlDispatch && hit.area.Height > 1 {
 				r = hit.area
 				break
 			}
 		}
 		if r.IsEmpty() {
-			t.Fatal("no Routes banner")
+			t.Fatal("no card in the head")
 		}
 		a.mouse(tui.MouseEvent{Kind: tui.MouseMoved, Column: r.X + 1, Row: r.Y + 1})
 		b := tui.EmptyBuffer(tui.NewRect(0, 0, 188, 53))

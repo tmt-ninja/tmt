@@ -2,6 +2,7 @@ package ops
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -65,6 +66,10 @@ const (
 	labelUpsert labelEditKind = iota
 	labelMove
 	labelDelete
+	// labelReset puts the standard labels back; labelClear only takes every
+	// label off its agent.
+	labelReset
+	labelClear
 )
 
 // labelEdit is one confirmed definition edit: the label to upsert, or the
@@ -127,10 +132,34 @@ func (c *Config) SaveLabelEdit(expected WorkspaceLabels, edit labelEdit) *SquadE
 			return nil
 		}
 	}
+	standard := defaultLabels().Definitions
 	return c.write(func(document *editDocument) *SquadError {
 		labels := document.ensureTable([]string{"workspace", "labels"})
 		if labels == nil {
 			return invalidConfig("`workspace.labels` must be a table.")
+		}
+		if edit.kind == labelReset || edit.kind == labelClear {
+			if edit.kind == labelReset {
+				array := &editArray{}
+				for _, definition := range standard {
+					array.insert(len(array.elements), labelInline(definition))
+				}
+				if item := labels.get("definitions"); item == nil {
+					labels.insert(&editKey{name: "definitions"}, &editItem{value: &editValue{raw: array.String()}})
+				} else if item.value == nil {
+					return invalidConfig("`workspace.labels.definitions` must be an array.")
+				} else {
+					item.value.raw, item.value.inline = array.String(), nil
+				}
+			}
+			if members := labels.get("members").tableLike(); members != nil {
+				for member, label := range expected.Members {
+					if edit.kind == labelClear || !slices.ContainsFunc(standard, func(l BoardLabel) bool { return l.ID == label }) {
+						members.remove(member)
+					}
+				}
+			}
+			return nil
 		}
 		item := labels.get("definitions")
 		if item == nil {

@@ -139,7 +139,7 @@ func TestAgentsColorMixerPreviewAndUndo(t *testing.T) {
 	a.openPalette()
 	draw()
 	p := a.palette
-	clickAt(a, p.swatches[0])
+	clickAt(a, p.swatches[1]) // its red is not at an end of the slider
 	draw()
 	r := p.strips[0]
 	if r.IsEmpty() {
