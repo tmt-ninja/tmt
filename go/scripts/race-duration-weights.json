@@ -744,7 +744,6 @@
     "TestTickCompetingClockLeavesHolderAndCoreDatabaseUntouched": 0.01,
     "TestTickReportPreservesRenderAndFlushErrors": 0.0,
     "TestTickStatusReadsClockWithoutOpeningCoreDatabase": 0.0,
-    "TestTickTimerCLIUsesOnlyInjectedManager": 0.01,
     "TestTrialWorkerDeclinesFormerNameAndAcceptsNativeLink": 0.0,
     "TestUnbindDetachesSavedAndRetiresTemporaryOnPrivateTmux": 0.39,
     "TestUnboundCallerFailureOutputMatchesNative": 0.0,

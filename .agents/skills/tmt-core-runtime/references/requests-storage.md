@@ -130,13 +130,15 @@ two for the clock and for a manual run. Only an approval that matches the stored
 definition may run. [Check jobs](../../../../contracts/orchestration-v1.md#check-jobs)
 owns the rules.
 
-Adapter `tick` owns the explicit finite/foreground process lifetime and kernel
-lease. All component children are joined before release, and one increasing
-minute gate covers jobs, checks, Digest and capture. Optional user-unit file validation
-belongs to `tick::timer`; the CLI owns consent, while the user manager invokes
-finite ticks. A loaded manager label is not proof of matching unit configuration.
-Ops keeps idle alerts in its independent worker. The
-[orchestration contract](../../../../contracts/orchestration-v1.md#unified-clock-and-optional-user-timer)
+Adapter `tick` owns the finite, foreground and background clock lifetimes and their one
+kernel lease. All component children are joined before release, and one increasing
+minute gate covers jobs, checks, Digest and capture. `tick.MayStart` is the cheap test
+that every automatic start passes first; the CLI's `ensureClock` is the only automatic
+starter, and `service.go` owns the record beside the lock. A new kind of scheduled work
+belongs in `ReadServiceNeed`, or the clock never starts for it. `timer.go` only finds and
+removes the unit of earlier releases. Ops keeps idle alerts in its independent worker
+until it sets the `idle-scan` duty. The
+[orchestration contract](../../../../contracts/orchestration-v1.md#unified-clock)
 owns commands, limits, status and recovery behavior.
 
 ## Request service

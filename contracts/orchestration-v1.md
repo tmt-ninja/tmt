@@ -649,7 +649,7 @@ reading one job adds `result`, its path, version and sign-in method. A null `cos
 or token count is unknown.
 `lastRun` stays null until a run has sent a message.
 
-## Unified clock and optional user timer
+## Unified clock
 
 `tmt tick [--json]` observes jobs, checks, Digest and workspace capture until the current
 minute ends. `tmt tick run [--json]` keeps that clock in the foreground until
@@ -671,35 +671,88 @@ UI reoffers clock ownership on the next minute after a competing owner or a join
 child exit; consecutive failures back off to at most one attempt per five minutes.
 Unconfirmed child cleanup remains fatal and cannot start a replacement.
 
-The optional commands are:
+### Background clock
+
+`tmt` starts one clock by itself when work needs it, and shows it. No launchd or
+systemd unit is involved, and the clock never opens Remote or listens on a port.
 
 ```text
-tmt tick timer preview [--json]
-tmt tick timer status [--json]
-tmt tick timer install [--yes] [--json]
-tmt tick timer remove [--yes] [--json]
+tmt service status [--json]
+tmt service start [--json]
+tmt service stop [--json]
+tmt config set service.mode auto|manual --global
 ```
 
-`timer` alone means preview. Preview creates no files and contacts no manager.
-Install and remove use the existing CLI whole-plan consent; noninteractive or
-JSON mutations require explicit `--yes`. Installation writes only derived user
-LaunchAgents files on macOS, or user systemd service/timer files on Linux. The
-unit invokes finite `tmt tick --json` once per minute with the selected data root,
-HOME, executable and PATH; it does not start a resident worker, enable linger,
-install a system timer or run Ops idle alerts. Managed installations use their
-stable launcher. The systemd timer has no absent-time replay, and stopping it
-also stops its currently active oneshot service.
+**Start.** A session hook, a job write and `service.ensure` (a board that opens) each
+try a start as their last step. It happens only when the mode is `auto`, no stop is in
+force, work is scheduled, the lock is free, the last attempt is over a minute old, the
+binary is a managed installation and the caller is outside a provider sandbox. The
+caller neither waits nor fails. Scheduled work is a job that is not paused, Digest
+delivery, a timer rule, an extension duty, or automatic workspace snapshots
+(`workspace.snapshotEnabled`) with at least one recorded workspace.
+`workspace.snapshotIntervalMs` limits only the refresh by commands. Turning Digest on
+runs one finite tick at once; the next session hook after it starts the clock.
 
-A typed manifest is embedded in each generated unit. Ownership requires bounded,
-regular, user-owned files whose complete bytes match regeneration from that
-manifest. Edited, mixed or unknown files are preserved. An older generated plan
-can be reviewed and removed after an executable or PATH change; changing a plan
-requires explicit removal before installation. Mutations serialize under the
-selected root's timer lock and revalidate before removing files. A manager error
-can follow a partial effect: files remain for inspection and no automatic retry
-or rollback is attempted. Status reports manager registration only after a
-positive manager response; failure to query remains unconfirmed. Removal does
-not claim completion if stopping the user manager cannot be confirmed.
+**Self-test.** A new clock holds the lock, then proves that it can write the store and
+reach the recorded hosts. A clock that fails releases the lock and records the error.
+Until it passes, the state is `starting`.
+
+**Stop.** `tmt service stop` records the stop first, then asks the background clock to
+end after its current call, at most 20 seconds. The stop stays in force across
+upgrades, until `tmt service start`. It leaves a foreground clock alone. Any program
+of the same user can run `tmt service start` or `tmt tick run`, so a stop is a
+convention that agents follow, not a protection against them.
+
+**End.** The clock also ends after ten minutes without scheduled work, when its record
+names another clock, or when `tmt upgrade` or `tmt uninstall` asks it to. The latter
+two are not a stop: the next use starts the new build.
+
+**Environment.** The clock receives a fixed list of variables, not its caller's
+environment. `tmt-digest` and `tmt-ops` come from its own installation. PATH for
+approved checks is the one of the terminal where a person last ran
+`tmt service start`; an agent's PATH is never recorded. Without a record it is the
+installation's folder, the system folders and the folder of a running host's own
+program.
+
+`board.service`, `service.start`, `service.stop` and `service.ensure` take `{}`.
+`service.duty` takes `{"name":"idle-scan","active":true|false}`. Each answers with:
+
+| Field           | Meaning                                                                    |
+| --------------- | -------------------------------------------------------------------------- |
+| `schemaVersion` | 1                                                                          |
+| `observedAtMs`  | Time of this read                                                          |
+| `mode`          | `auto` or `manual`                                                         |
+| `state`         | One of the states below                                                    |
+| `scheduled`     | Whether work needs a clock                                                 |
+| `holder`        | Null, or `kind`, `pid`, `build`, `startedAtMs` and `heartbeatAtMs`         |
+| `stoppedAtMs`   | When a person stopped it, else null                                        |
+| `lastError`     | Null, or `code`, `message` and `atMs` of the last failed start or run      |
+
+The first match wins:
+
+| `state`           | When                                                                     |
+| ----------------- | ------------------------------------------------------------------------ |
+| `running`         | A clock holds the lock, passed its self-test and has a fresh heartbeat   |
+| `unconfirmed`     | The lock is held without a fresh, readable heartbeat; nothing is started |
+| `stopped_by_user` | A stop is in force                                                       |
+| `starting`        | A start began under 15 seconds ago and has not reported                  |
+| `failed`          | The last start or run ended with an error, and work is scheduled         |
+| `stopped`         | None of these; normal when nothing is scheduled                          |
+
+`holder.kind` is `background`, `foreground` (a program that a person keeps open) or
+`once` (one `tmt tick`). The stop, the last attempt and error, the clock's token, the
+duties and the PATH live in one file beside the lock, not in SQLite. A damaged file
+means stopped with an error, never permission to start.
+
+**Idle alerts.** Ops sets the `idle-scan` duty when an idle alert is configured. The
+clock then runs `tmt ops squad cron idle-scan --json` once a minute, but not in its
+first minute or after a gap of more than five minutes.
+
+**Old timers.** Earlier releases could install a launchd or systemd unit that ran
+`tmt tick` each minute. `tmt upgrade` stops and removes an unchanged one and reports
+it. Ownership requires bounded, regular, user-owned files whose complete bytes match
+regeneration from the manifest inside them. An edited, mixed or unknown file, or one
+whose manager does not confirm the stop, is left in place and named.
 
 ## Calendar
 

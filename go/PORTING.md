@@ -6077,9 +6077,8 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   `TestPrivateTickForegroundReceiptAndCancellationMatchNative` compares
   native-style competing clocks, the exact accepted job receipt and lease
   release after interruption. The finite-minute clock uses the existing
-  deterministic clock fixture. User timer status and mutations are tested
-  exclusively with injected fake managers, with exact owned files and
-  consent ordering.
+  deterministic clock fixture. The timer commands are gone since #7862: the
+  background clock replaces them, and `tmt upgrade` removes an unchanged unit.
 - [x] `CLI-35a`. Apply the native 8192-byte clock component stderr cap.
   `TestFiniteClockAdmitsOneMinuteAndJoinsBothComponents` pins that cap for
   both the Digest and workspace child, with a separate 1 MiB stdout limit.
@@ -6861,8 +6860,7 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     (all under the flavor's namespace, no hooks set), driver registry,
     channel records, sockets, leases, hints, allowance store and notes
     (all under the root), launches (provider arguments only). Outside the
-    root by design: `tick timer install` writes its own launchd or systemd
-    user unit, labelled by the root, after consent; `init` and local
+    root by design: `init` and local
     `config` write the workspace file in the current directory. `terminal`,
     the terminal-send request kind, `mcp`, `orch` and the api operations
     stay in the root's store and directories; `providers show` reads. The
@@ -8921,6 +8919,7 @@ both runtimes after receiving sync was added.
   send-now, API flush; 500 ms cap: dispatch wake, API send-now, MCP direct,
   job send).
 - [x] Port the native finite user timer preview, status, install and remove.
+  (Since #7862 only discovery and removal remain, for `tmt upgrade`.)
   `TestTickTimerPreviewMatchesNative` compares generated manifests and units
   against the guarded native preview. Private managers pin the exact launchd
   and systemd call order, consent refusal, no-follow ownership, lock contention,

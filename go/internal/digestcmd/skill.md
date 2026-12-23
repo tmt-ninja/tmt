@@ -53,7 +53,7 @@ The recipient receives one paste with every batched message in full, each framed
 tmt digest tick
 ```
 
-When the Ops board clock is running, it runs the tick for you. Without Ops, run `tmt digest tick` once a minute from cron or launchd (child timeout 90 s). Each invocation stays until the next minute boundary; another invocation exits quietly while the first holds the lock. A Core call already in progress may finish within its existing bound before tick exits.
+TMT's background clock runs the tick for you while Digest is on; `tmt service status` shows it. In manual mode (`service.mode`), an open Ops board or `tmt tick run` does it. Each invocation stays until the next minute boundary; another invocation exits quietly while the first holds the lock. A Core call already in progress may finish within its existing bound before tick exits.
 
 In interval mode, tick offers delivery when the oldest ordinary message reaches the interval or the ordinary message count reaches the flush threshold. Low messages do not advance the interval or auto caps. A due message still needs Core's live readiness checks; a busy or approval-blocked member can wait longer. Core may still deliver at the end of the member's turn.
 
@@ -66,7 +66,7 @@ Successful ticks are silent unless Core needs an upgrade for orchestration recei
 ## Read status
 
 Decision rows record changes, so gaps alone do not imply missed ticks.
-Check `tmt tick status --json` for clock ownership.
+Check `tmt service status --json` for the clock.
 
 With Go Digest enabled, status warns on standard error if the last recorded
 tick is over three minutes old or a backlog that old has no tick record.
