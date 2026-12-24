@@ -4,6 +4,7 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -30,11 +31,24 @@ func TestRunSessionFromScript(t *testing.T) {
 	panes := func() string {
 		return server.Run("list-panes", "-a", "-F", "#{session_name} #{window_name} #{pane_id}")
 	}
-	before := panes()
+	ids := func() string {
+		return server.Run("list-panes", "-a", "-F", "#{session_id} #{window_id} #{pane_id}")
+	}
+	before := ids()
 	args := []string{"run", "--host", "tmux", "--session", "Team 7", "--json", "--save"}
+	online := w.env
+	empty := t.TempDir()
+	w.env = invoke.OverlayEnv(online, []string{"TMUX_TMPDIR=" + empty})
+	if refusal := w.run(3, append(args, "Worker", "claude")...); !strings.Contains(refusal, "Open tmux first") {
+		t.Fatalf("missing server: %s", refusal)
+	}
+	if entries, err := os.ReadDir(empty); err != nil || len(entries) != 0 {
+		t.Fatalf("changed empty server directory: %v, %v", entries, err)
+	}
+	w.env = online
 	w.run(1, append(args, "--model", "bad!", "Worker", "claude")...)
 	w.run(1, append(args, "Worker", "/does-not-exist/command")...)
-	if after := panes(); after != before {
+	if after := ids(); after != before {
 		t.Fatalf("refused launch opened a pane: %s", after)
 	}
 	tail := []string{"--session-id", "f91a9473-391b-4056-a862-50f8dfbcab03", "a 'quoted' $word"}
@@ -52,10 +66,11 @@ func TestRunSessionFromScript(t *testing.T) {
 		t.Fatalf("member %+v", got)
 	}
 	opened := panes()
+	openedIDs := ids()
 	if !strings.Contains(opened, "Team 7 Worker "+report.Pane+"\n") {
 		t.Fatalf("windows: %s", opened)
 	}
-	if refusal := w.run(5, append(args, "Worker", "claude")...); !strings.Contains(refusal, "resume --move") || !strings.Contains(refusal, report.Pane) || panes() != opened {
+	if refusal := w.run(5, append(args, "Worker", "claude")...); !strings.Contains(refusal, "resume --move") || !strings.Contains(refusal, report.Pane) || ids() != openedIDs {
 		t.Fatalf("repeat: %s, panes %s", refusal, panes())
 	}
 
