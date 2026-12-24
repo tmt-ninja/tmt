@@ -393,7 +393,11 @@ func TestAPageWithTooManyMarksCanShrink(t *testing.T) {
 	for n := range 6 {
 		blocks[id(100+n)] = Object{"type": "paragraph", "parent": "root", "pos": string(rune('a'+n)) + "V", "props": Object{}, "text": text}
 	}
-	f := typistWith(t, setup(t), blocks)
+	// No page gets this many marks at once any more, so making it may take longer.
+	space := setup(t)
+	check(t, space.Decoder.SetDeadline(time.Minute))
+	f := typistWith(t, space, blocks)
+	check(t, space.Decoder.SetDeadline(colabdecoder.Deadline))
 	v, err := f.Read(t.Context(), id(typedPage))
 	check(t, err)
 	bundle, err := v.Export(10, ExportAssets{RenderBlocks: RenderBlocksHTML})
