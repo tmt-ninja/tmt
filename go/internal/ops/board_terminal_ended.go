@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -62,6 +63,8 @@ func (a *boardApp) framedState() framedState {
 	switch {
 	case term.paused:
 		state.kind = framedPaused
+	case term.ended == nil && term.shell && starting:
+		state.kind = framedStarting
 	case term.ended == nil:
 		state.failed = failed
 	case starting:
@@ -156,8 +159,9 @@ func (a *boardApp) endedKey(key tui.KeyEvent) bool {
 
 // relaunchFramed starts a program in the framed member's terminal. An agent
 // starts through `tmt restart`, as from Edit and Actions; a running one is
-// replaced when its turn ends.
-func (a *boardApp) relaunchFramed(kind ptyprotocol.RelaunchKind) {
+// replaced when its turn ends. A shell is ended first; force also ends what
+// runs in it, which Core names and the frame asks about.
+func (a *boardApp) relaunchFramed(kind ptyprotocol.RelaunchKind, force bool) {
 	t := &a.terminal
 	identity, _ := t.framedIdentity()
 	state := a.framedState()
@@ -165,6 +169,7 @@ func (a *boardApp) relaunchFramed(kind ptyprotocol.RelaunchKind) {
 		return
 	}
 	t.setNotice(identity, nil)
+	term, _ := a.framedTerm()
 	ended := state.kind == framedEnded
 	if kind == ptyprotocol.RelaunchShell {
 		t.restart = nil
@@ -173,7 +178,7 @@ func (a *boardApp) relaunchFramed(kind ptyprotocol.RelaunchKind) {
 	}
 	asked := &frameRestart{identity: identity, sentMS: a.nowMS}
 	t.restart = asked
-	request := restartRequest{identity: identity, fresh: kind == ptyprotocol.RelaunchNew, whenIdle: !ended}
+	request := restartRequest{identity: identity, fresh: kind == ptyprotocol.RelaunchNew, whenIdle: !ended && !term.shell, force: force}
 	a.submit("", func(core *Core) func(*boardApp) {
 		// Another viewer may have started it since the last answer, and a
 		// restart would stop that agent. Without an answer nothing starts.
@@ -188,11 +193,115 @@ func (a *boardApp) relaunchFramed(kind ptyprotocol.RelaunchKind) {
 		}
 		return func(a *boardApp) {
 			asked.id = id
-			if err != nil {
+			switch {
+			case err != nil && err.Code == terminalBusy && !force:
+				a.terminal.restart = nil
+				a.askRestart(request, err)
+			case err != nil:
 				asked.failed = refusalText(err.Message)
 			}
 			a.refreshWanted = true
 			a.terminal.recheck(identity)
+		}
+	})
+}
+
+// terminalBusy is Core's code for a terminal that --force would free.
+const terminalBusy = "TERMINAL_BUSY"
+
+// frameAsk is one question over the framed terminal: what would be ended, and
+// the choice that goes on.
+type frameAsk struct {
+	title, text, label string
+	then               frameHit
+	// silent: the terminal's own process has to be ended too.
+	silent bool
+}
+
+func (q *frameAsk) choices() []dialogChoice {
+	return []dialogChoice{{"Cancel", frameHit{kind: hitDismiss}}, {q.label, frameHit{kind: hitConfirm, ask: q}}}
+}
+
+func (a *boardApp) askFramed(identity string, ask *frameAsk) {
+	if framed, _ := a.terminal.framedIdentity(); framed == identity {
+		a.terminal.setMenu(nil)
+		a.terminal.ask, a.terminal.endShown = ask, false
+	}
+}
+
+// askRestart asks before a start ends what Core named in the terminal.
+func (a *boardApp) askRestart(request restartRequest, busy *SquadError) {
+	label, kind := "End it and resume", ptyprotocol.RelaunchResume
+	if request.fresh {
+		label, kind = "End it and start new", ptyprotocol.RelaunchNew
+	}
+	a.askFramed(request.identity, &frameAsk{title: "The terminal is in use", text: a.noticeNames(refusalText(busy.Message)), label: label,
+		then: frameHit{kind: hitRelaunch, relaunch: kind}})
+}
+
+// confirmFramed goes on with what the question was about.
+func (a *boardApp) confirmFramed(ask *frameAsk) {
+	a.terminal.ask = nil
+	if ask.then.kind == hitRelaunch {
+		a.relaunchFramed(ask.then.relaunch, true)
+		return
+	}
+	identity, _ := a.terminal.framedIdentity()
+	input := Obj("identityId", identity)
+	if ask.silent {
+		input = Obj("identityId", identity, "silent", true)
+	}
+	a.frameCall("Resetting the terminal…", "terminal.reset", input, terminalResetWithin)
+}
+
+// terminalResetWithin is longer than Core takes to end a program that ignores
+// its hangup.
+const terminalResetWithin = 20 * time.Second
+
+// resetFramed asks Core what runs in the framed terminal and names it before
+// anything ends.
+func (a *boardApp) resetFramed() {
+	identity, _ := a.terminal.framedIdentity()
+	name := a.terminalMemberName()
+	a.submit("", func(core *Core) func(*boardApp) {
+		found, err := core.APIWithin("terminal.reset", Obj("identityId", identity, "check", true), terminalActWithin)
+		return func(a *boardApp) {
+			if framed, _ := a.terminal.framedIdentity(); framed != identity {
+				return
+			}
+			if err != nil {
+				a.terminal.restart = &frameRestart{identity: identity, failed: a.noticeNames(refusalText(err.Message))}
+				return
+			}
+			if Path(found, "reset") == true {
+				a.say("Nothing runs in this terminal. Choose what to start.")
+				a.terminal.recheck(identity)
+				return
+			}
+			var running []string
+			names, _ := Arr(Path(found, "running"))
+			for _, each := range names {
+				if text, ok := Str(each); ok {
+					running = append(running, singleLine(text))
+				}
+			}
+			silent, shell := Path(found, "silent") == true, Path(found, "shell") == true
+			if shell {
+				running = append(running, "the shell")
+			}
+			what := "the program in it"
+			if last := len(running) - 1; last >= 0 {
+				what = running[last]
+				if last > 0 {
+					what = strings.Join(running[:last], ", ") + " and " + what
+				}
+			}
+			text := "This ends " + what + ". "
+			if silent {
+				text = "The terminal does not answer. This ends it and everything in it. "
+			}
+			a.askFramed(identity, &frameAsk{title: "Reset terminal", text: text + name + " stays, with its conversation, notes and messages.",
+				label: "Reset terminal", then: frameHit{kind: hitReset}, silent: silent})
 		}
 	})
 }

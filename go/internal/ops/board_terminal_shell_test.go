@@ -1,0 +1,162 @@
+package ops
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/tui"
+)
+
+const shellBusy = `printf '%s\n' '{"error":{"code":"TERMINAL_BUSY","message":"sleep runs in the shell. Nothing was ended."}}'; exit 1`
+
+func (h *hostedTerminal) click(label string) {
+	h.t.Helper()
+	for y, line := range frameText(h.draw()) {
+		if before, _, found := strings.Cut(line, label); found {
+			h.b.Input(tui.Event{Kind: tui.EventMouse, Mouse: tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft,
+				Column: uint16(len([]rune(before))) + 1, Row: uint16(y)}})
+			return
+		}
+	}
+	h.t.Fatalf("no %q to press", label)
+}
+
+func (h *hostedTerminal) lacks(text string) {
+	h.t.Helper()
+	if screen := strings.Join(frameText(h.draw()), "\n"); strings.Contains(screen, text) {
+		h.t.Fatalf("%q is shown in\n%s", text, screen)
+	}
+}
+
+// A shell on a member's terminal has its way back on the bar. What runs in it
+// is named and asked about once, with the mouse alone (#9080).
+func TestAShellOnTheBoardGoesBackToTheAgent(t *testing.T) {
+	h := newHostedTerminal(t, "$ ")
+	h.answered(located{kind: locatedStream, term: memberTerm{shell: true}})
+	h.shows("○ shell", " Resume ", " New ")
+	core, calls := coreCalls(t, `,"foreground":"shell"`, shellBusy)
+	h.click(" New ")
+	h.shows("◌ starting…")
+	runJobs(t, h.b.app, core)
+	h.shows("The terminal is in use", "sleep runs in the shell.", "› Cancel", "End it and start new")
+	if got := calls(); !strings.Contains(got, "restart --new --json -- "+sceneMember) || strings.Contains(got, "--force") {
+		t.Fatalf("calls %s", got)
+	}
+	h.click("Cancel")
+	h.lacks("The terminal is in use")
+	h.click(" Resume ")
+	runJobs(t, h.b.app, core)
+	h.click("End it and resume")
+	accepted, forced := coreCalls(t, `,"foreground":"shell"`, restartAccepted)
+	runJobs(t, h.b.app, accepted)
+	if got := forced(); !strings.Contains(got, "restart --force --json -- "+sceneMember) {
+		t.Fatalf("calls %s", got)
+	}
+}
+
+// The question takes the keys, and none of them reaches the shell.
+func TestTheQuestionAboutAShellIsAnsweredWithKeys(t *testing.T) {
+	h := newHostedTerminal(t, "$ ")
+	h.answered(located{kind: locatedStream, term: memberTerm{shell: true}})
+	h.sent()
+	core, _ := coreCalls(t, `,"foreground":"shell"`, shellBusy)
+	h.b.app.relaunchFramed(ptyprotocol.RelaunchResume, false)
+	runJobs(t, h.b.app, core)
+	h.rested()
+	h.input("x")
+	h.shows("The terminal is in use")
+	h.rested()
+	h.input("\x1b[B")
+	h.shows("› End it and resume")
+	h.rested()
+	// Frames that come meanwhile do not start the pause again.
+	h.draw()
+	h.draw()
+	h.input("\r")
+	accepted, forced := coreCalls(t, `,"foreground":"shell"`, restartAccepted)
+	runJobs(t, h.b.app, accepted)
+	if got := forced(); !strings.Contains(got, "restart --force --json -- "+sceneMember) || h.sent() != "" {
+		t.Fatalf("calls %s", got)
+	}
+}
+
+func resetCore(t *testing.T, check, reset string) (*Core, func() string) {
+	calls := filepath.Join(t.TempDir(), "calls")
+	core := fakeTMT(t, `request=$(cat); printf '%s\n' "$request" >> '`+calls+`'
+case "$request" in
+*capabilities*) printf '%s\n' '{"operations":["terminal.stream","terminal.reset"]}' ;;
+*'"check":true'*) printf '%s\n' '`+check+`' ;;
+*terminal.reset*) printf '%s\n' '`+reset+`' ;;
+*) printf '%s\n' '{"identityId":"`+sceneMember+`","host":"pty","socket":"/private/test.sock","pane":"pty_test","paused":false}' ;;
+esac`)
+	return core, func() string { return readText(t, calls) }
+}
+
+// Reset says what it ends before it does, and a silent terminal says so.
+func TestResetNamesWhatItEnds(t *testing.T) {
+	for name, each := range map[string]struct{ check, says, sends string }{
+		"agent":  {`{"identityId":"i","reset":false,"silent":false,"shell":false,"running":["claude"]}`, "This ends claude.", ""},
+		"shell":  {`{"identityId":"i","reset":false,"silent":false,"shell":true,"running":["vim"]}`, "This ends vim and the shell.", ""},
+		"silent": {`{"identityId":"i","reset":false,"silent":true,"shell":false,"running":[]}`, "The terminal does not answer.", `"silent":true`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHostedTerminal(t, "ready")
+			h.answered(located{kind: locatedStream})
+			core, calls := resetCore(t, each.check, `{"identityId":"i","reset":true,"silent":false,"shell":false,"running":[]}`)
+			h.click("▾ Session")
+			h.click("Reset terminal…")
+			runJobs(t, h.b.app, core)
+			h.shows(each.says, "worker stays, with its", "› Cancel", "Reset terminal")
+			if got := calls(); strings.Count(got, "terminal.reset") != 1 {
+				t.Fatalf("calls before the answer: %s", got)
+			}
+			h.rested()
+			h.input("\x1b[B")
+			h.rested()
+			h.input("\r")
+			runJobs(t, h.b.app, core)
+			if got := calls(); strings.Count(got, "terminal.reset") != 2 || strings.Contains(got, `"silent":true`) != (each.sends != "") {
+				t.Fatalf("calls %s", got)
+			}
+		})
+	}
+}
+
+// Core gets no answer from the terminal: the bar says so and has the way out.
+func TestATerminalThatDoesNotAnswerOffersReset(t *testing.T) {
+	h := newHostedTerminal(t, "still here")
+	h.answered(located{kind: locatedStream})
+	h.b.app.terminal.silent = sceneMember
+	h.shows("◌ no answer", "Reset terminal…", "still here")
+	// Reset ended it: the member can be started from here.
+	h.b.app.applyTerminalLocated(sceneMember, located{kind: locatedNoStream})
+	h.b.app.terminal.silent = ""
+	h.shows("○ ended", " Resume ", " New ")
+}
+
+// An input method draws its text at the real cursor, which stands at the
+// program's while the terminal takes the typing (#5590, #9080).
+func TestTheRealCursorFollowsTheProgram(t *testing.T) {
+	h := newHostedTerminal(t, "\x1b[2J\x1b[4;7H")
+	h.answered(located{kind: locatedStream})
+	want := func(shown bool) {
+		t.Helper()
+		h.draw()
+		// The program's screen is below the bar.
+		if at := h.b.Cursor(); at == nil || at.X != 6 || at.Y != 4 || at.Shown != shown {
+			t.Fatalf("cursor %+v, want 6,4 shown %v", at, shown)
+		}
+	}
+	want(true)
+	h.output("\x1b[?25l")
+	want(false)
+	h.click("▾ Session")
+	h.draw()
+	if at := h.b.Cursor(); at != nil {
+		t.Fatalf("a menu takes the keys, but the cursor is at %+v", at)
+	}
+	h.input("\x1b")
+	want(false)
+}

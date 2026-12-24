@@ -151,6 +151,8 @@ func (a *boardApp) shortcut(is func(*Action) bool) string {
 type restartRequest struct {
 	identity, driver, model, effort string
 	fresh, whenIdle, cancel         bool
+	// force ends what runs in a shell on the member's terminal.
+	force bool
 }
 
 func (r restartRequest) args() []string {
@@ -168,6 +170,9 @@ func (r restartRequest) args() []string {
 	}
 	if r.whenIdle {
 		args = append(args, "--when-idle")
+	}
+	if r.force {
+		args = append(args, "--force")
 	}
 	return args
 }
@@ -205,16 +210,60 @@ func (a *boardApp) operationChoices(identity string) []boardMenuEntry {
 	return nil
 }
 
+// startChoices are the Actions that start or restart the member's agent, and
+// the way out of its terminal. Edit has the restart of an agent that runs.
+func (a *boardApp) startChoices(target OpsTarget) []boardMenuEntry {
+	agent, ok := a.references.agents[target.Identity]
+	if !ok || a.references.err != nil || readMemberConflict(agent.parameters) != nil {
+		return nil
+	}
+	var choices []boardMenuEntry
+	add := func(label string, item rowAction) {
+		item.target = target
+		choices = append(choices, boardMenuEntry{label: label, rowAction: &item})
+	}
+	o := a.operationOf(target.Identity)
+	free := o == nil || o.state == "done" || o.state == "failed"
+	if tool := agent.lastTool(); free && tool != "" && tool != plainTool {
+		if a.agentGone(target, agent.parameters) {
+			add("Resume", rowAction{restart: &restartRequest{identity: target.Identity, driver: tool}})
+			add("New conversation", rowAction{restart: &restartRequest{identity: target.Identity, driver: tool, fresh: true}})
+		} else {
+			add("Restart…", rowAction{edit: true})
+		}
+	}
+	if Path(agent.parameters, "location", "host") == builtInHost {
+		add("Reset terminal…", rowAction{reset: true})
+	}
+	return choices
+}
+
+// agentGone: the member's agent ended, and its terminal is closed or shows a
+// shell or its last screen.
+func (a *boardApp) agentGone(target OpsTarget, observed any) bool {
+	if Path(observed, "presence") == "offline" {
+		return true
+	}
+	row := a.snapshot().Roster.memberTargetRow(target)
+	return row != nil && row.Activity != nil && !a.activityStale() &&
+		(row.Activity.Activity.Phase == PhaseEnded || row.Activity.Activity.Phase == PhaseShell)
+}
+
 func (a *boardApp) runOperationChoice(item *rowAction) {
 	request := *item.restart
-	if o := a.operationOf(request.identity); o == nil || o.id != item.operation {
+	if o := a.operationOf(request.identity); item.operation != "" && (o == nil || o.id != item.operation) {
 		a.say("Nothing changed: the restart has moved on since this menu opened. Open Actions again.")
 		return
 	}
 	a.submit("", func(core *Core) func(a *boardApp) {
 		_, err := request.send(core)
 		return func(a *boardApp) {
-			if err != nil {
+			switch {
+			case err != nil && err.Code == terminalBusy && !a.isFramed() && !a.modalOpen():
+				// The question stands over the terminal that it is about.
+				a.openMemberFrame(request.identity)
+				a.askRestart(request, err)
+			case err != nil:
 				a.say(err.Message)
 			}
 			a.refreshWanted = true

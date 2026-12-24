@@ -13,7 +13,7 @@ type boardOutput struct {
 	previous   *tui.Buffer
 	updates    []tui.CellUpdate
 	links      map[tui.Position]string
-	caret      *tui.Position
+	caret      *ops.Caret
 	hyperlinks bool
 }
 
@@ -59,9 +59,13 @@ func (o *boardOutput) spinner(update tui.CellUpdate) string {
 	return o.finish(&text, o.caret)
 }
 
-func (o *boardOutput) finish(text *strings.Builder, pos *tui.Position) string {
+func (o *boardOutput) finish(text *strings.Builder, pos *ops.Caret) string {
 	if pos != nil && (text.Len() != 0 || o.caret == nil || *pos != *o.caret) {
-		fmt.Fprintf(text, "\x1b[%d;%dH\x1b[?25h", pos.Y+1, pos.X+1)
+		show := "\x1b[?25l"
+		if pos.Shown {
+			show = "\x1b[?25h"
+		}
+		fmt.Fprintf(text, "\x1b[%d;%dH%s", pos.Y+1, pos.X+1, show)
 	} else if pos == nil && o.caret != nil {
 		text.WriteString("\x1b[?25l")
 	}

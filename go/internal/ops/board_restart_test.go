@@ -322,6 +322,47 @@ func TestSwitchToolOpensEditOnTheTool(t *testing.T) {
 	}
 }
 
+// A member's Actions restarts its agent, or starts one that ended (#9080).
+func TestAMembersActionsStartItsAgent(t *testing.T) {
+	open := func(phase Phase) *boardApp {
+		app := restartCase(t, "restart-rows", boardLooks()[0].look, [2]uint16{160, 40})
+		target := memberTarget(ptr(sceneRoom), restartMemberID(4))
+		app.workspace.Selected = &target
+		app.snapshot().Roster.Members[target.Identity].Activity = ObservedActivity{Phase: phase}
+		screenOf(app, 160, 40)
+		app.openRowActions()
+		return app
+	}
+	entry := func(app *boardApp, label string) *boardMenuEntry {
+		for index := range app.menu.entries {
+			if app.menu.entries[index].label == label {
+				return &app.menu.entries[index]
+			}
+		}
+		return nil
+	}
+	app := open(PhaseIdle)
+	restart := entry(app, "Restart…")
+	if restart == nil || entry(app, "Resume") != nil {
+		t.Fatalf("a running agent's actions %+v", app.menu.entries)
+	}
+	app.menu = nil
+	app.chooseRowAction(*restart)
+	if app.newMember == nil || app.newMember.edit == nil {
+		t.Fatal("Restart… did not open Edit")
+	}
+	for label, want := range map[string]string{"Resume": "restart --driver=", "New conversation": "--new"} {
+		app := open(PhaseEnded)
+		choice := entry(app, label)
+		if choice == nil || entry(app, "Restart…") != nil {
+			t.Fatalf("an ended agent's actions %+v", app.menu.entries)
+		}
+		if got := strings.Join(choice.rowAction.restart.args(), " "); !strings.Contains(got, want) || strings.Contains(got, "--when-idle") {
+			t.Fatalf("%s sends %q", label, got)
+		}
+	}
+}
+
 func TestASquadsActionsOfferRestartAgents(t *testing.T) {
 	app := restartCase(t, "restart-rows", boardLooks()[0].look, [2]uint16{160, 40})
 	target := squadTarget(sceneRoom)

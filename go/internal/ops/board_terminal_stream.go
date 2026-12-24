@@ -22,12 +22,12 @@ func locateMember(core *Core, identity string) located {
 	if !slices.Contains(operations, any("terminal.stream")) {
 		return located{kind: locatedFailed, failed: "This version of tmt cannot open a member terminal."}
 	}
-	row, err := core.APIWithin("terminal.stream", Obj("identityId", identity), terminalListWithin)
+	row, err := core.APIWithin("terminal.stream", Obj("identityId", identity), terminalStreamWithin)
 	if err != nil {
 		if err.Code == "TERMINAL_STREAM_UNAVAILABLE" || err.Code == "NAME_NOT_FOUND" {
 			return located{kind: locatedNoStream, unknown: err.Code == "NAME_NOT_FOUND"}
 		}
-		return located{kind: locatedFailed, failed: err.Message}
+		return located{kind: locatedFailed, failed: err.Message, silent: err.Code == "TERMINAL_SILENT"}
 	}
 	socket, _ := Str(Path(row, "socket"))
 	pane, _ := Str(Path(row, "pane"))
@@ -65,6 +65,9 @@ func (a *boardApp) memberStreamJob() (LaneJob, bool) {
 			if seen := a.terminal.seen[id]; seen == nil || seen.stale {
 				a.terminal.repaint = true
 			}
+			if result.silent {
+				a.terminal.silent = id
+			}
 			if result.kind == locatedFailed {
 				if a.terminalView() != nil {
 					// The open terminal stays; Core is asked again.
@@ -82,6 +85,8 @@ func (a *boardApp) memberStreamJob() (LaneJob, bool) {
 				return
 			}
 			a.applyTerminalLocated(id, result)
+			// Another failure would not say that the terminal answers.
+			a.terminal.silent = ""
 			a.settleHeld()
 		}
 	}}, true

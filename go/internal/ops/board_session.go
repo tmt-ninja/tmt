@@ -209,6 +209,7 @@ func (l *BoardLaunch) Configure(core *Core, startProgram func([]string) error) (
 		opener:       opener,
 		startProgram: startProgram,
 		popup:        options.Popup,
+		shell:        invoke.LoginShell(),
 		nowMS:        nowMS(),
 	}
 	app.look = studioLook(app.look)
@@ -301,8 +302,30 @@ func (b *BoardSession) draw(width, height uint16, hover bool) *tui.Buffer {
 	return b.capturePulse(buffer)
 }
 
-// Cursor returns the visible editor caret from the last paint.
-func (b *BoardSession) Cursor() *tui.Position { return b.app.inputCaret }
+// Cursor is the text cursor of the last paint: the board's own field first,
+// else the program's while a terminal takes the typing.
+func (b *BoardSession) Cursor() *Caret {
+	a := b.app
+	if a.inputCaret != nil {
+		return &Caret{Position: *a.inputCaret, Shown: true}
+	}
+	at := a.terminal.caret
+	if at == nil || !a.isFramed() && (!a.typingSelectedTerminal() || a.modalOpen()) {
+		return nil
+	}
+	if _, open := a.frameDialog(); open || a.isFramed() && a.terminal.menu != nil {
+		return nil
+	}
+	return &Caret{Position: tui.Position{X: at.x, Y: at.y}, Shown: at.shown}
+}
+
+// Caret is where the outer terminal's real cursor stands. An input method
+// draws its uncommitted text there, so it follows a program that hides its
+// cursor too (#5590).
+type Caret struct {
+	tui.Position
+	Shown bool
+}
 
 // SetKeyboardEnhanced updates the composer's newline hint.
 func (b *BoardSession) SetKeyboardEnhanced(on bool) { b.app.keyboardEnhanced = on }

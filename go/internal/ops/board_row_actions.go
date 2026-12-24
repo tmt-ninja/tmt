@@ -21,6 +21,8 @@ type rowAction struct {
 	operation string
 	restart   *restartRequest
 	squad     bool
+	// edit opens the member's Edit, where its restart is; reset its terminal.
+	edit, reset bool
 }
 
 func (a *boardApp) openMessageActions(at tui.Position) bool {
@@ -257,6 +259,8 @@ func (a *boardApp) showRowActions() {
 		if conflict := a.conflictOf(target.Identity); conflict != nil {
 			choices = []boardMenuEntry{conflict.choice()}
 		}
+		// In view even in a short pane; the first entry and its key stay.
+		menu.entries = slices.Insert(menu.entries, min(1, len(menu.entries)), a.startChoices(target)...)
 		if len(choices) > 0 {
 			menu.entries = append(choices, menu.entries...)
 			menu.selected = 0
@@ -281,6 +285,15 @@ func (a *boardApp) chooseRowAction(entry boardMenuEntry) {
 	}
 	if item.restart != nil {
 		a.runOperationChoice(item)
+		return
+	}
+	if item.edit {
+		a.openMemberEdit()
+		return
+	}
+	if item.reset {
+		a.openMemberFrame(item.target.Identity)
+		a.resetFramed()
 		return
 	}
 	if item.squad {

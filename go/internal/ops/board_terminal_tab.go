@@ -50,6 +50,8 @@ type located struct {
 	address streamAddress
 	term    memberTerm
 	failed  string
+	// silent: its supervisor gave Core no answer.
+	silent bool
 	// unknown: Core has no such member any more.
 	unknown bool
 }
@@ -107,6 +109,8 @@ const (
 	hitChecklist
 	hitAddItem
 	hitDismiss
+	hitReset
+	hitConfirm
 	hitKinds // the number of kinds
 )
 
@@ -116,6 +120,8 @@ type frameHit struct {
 	menu     frameMenu
 	relaunch ptyprotocol.RelaunchKind
 	member   string
+	// ask is what a dialog's choice goes on with.
+	ask *frameAsk
 }
 
 // terminalView is what the frame shows of one terminal.
@@ -199,6 +205,10 @@ type terminalTab struct {
 	// gather collects input instead of sending it.
 	gather  *[]byte
 	restart *frameRestart
+	// ask is the one question before something that runs is ended.
+	ask *frameAsk
+	// silent is the member whose terminal gave Core no answer.
+	silent string
 	// typedAt is the last key or paste for the terminal, or the drawing of its
 	// program's end or pause (endShown).
 	typedAt  time.Time
@@ -304,7 +314,7 @@ func (t *terminalTab) openFrame(identity string) {
 		t.notice = nil
 	}
 	t.framed = &identity
-	t.dismissed, t.menu, t.cursor, t.restart = false, nil, 0, nil
+	t.dismissed, t.menu, t.cursor, t.restart, t.ask, t.silent = false, nil, 0, nil, nil, ""
 	t.endShown, t.lifted = false, false
 	t.recheck(identity)
 }
@@ -315,7 +325,7 @@ func (t *terminalTab) closeFrame() {
 	t.hits, t.area, t.caret = nil, nil, nil
 }
 
-func (t *terminalTab) dismiss() { t.dismissed, t.cursor = true, 0 }
+func (t *terminalTab) dismiss() { t.dismissed, t.cursor, t.ask = true, 0, nil }
 
 func (t *terminalTab) setMenu(menu *frameMenu) { t.menu, t.cursor = menu, 0 }
 
