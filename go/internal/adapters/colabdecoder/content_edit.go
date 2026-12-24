@@ -66,7 +66,7 @@ func patchMap(m *crdt.YMap, kind string, before, after object) ([]mutation, erro
 				text = crdt.NewTextPrelim()
 				ops = append(ops, mutation{itemBytes + len(k), func(tx *crdt.Transaction) { m.Set(tx, k, text) }})
 			}
-			ops = append(ops, patchText(text, asObject(old), asObject(v)))
+			ops = append(ops, patchText(text, asObject(old), asObject(v))...)
 		default:
 			value, ok := anyFromJSON(v)
 			if !ok {
@@ -78,18 +78,18 @@ func patchMap(m *crdt.YMap, kind string, before, after object) ([]mutation, erro
 	return ops, nil
 }
 
-func patchText(text *crdt.YText, old, next object) mutation {
+// patchText changes the text first and then sets each mark, so that a text with
+// very many marks can be written in several updates.
+func patchText(text *crdt.YText, old, next object) []mutation {
 	marks := next["marks"].([]any)
-	// A mark is two structs, one at each end, that both name its value.
-	size := itemBytes + 2*(itemBytes*len(marks)+len(appendJSON(nil, marks)))
 	if old == nil && len(marks) == 0 {
 		// Fresh plain text needs neither a diff nor a UTF-16 mark index.
 		s := next["s"].(string)
-		return mutation{size + len(s), func(tx *crdt.Transaction) {
+		return []mutation{{itemBytes + len(s), func(tx *crdt.Transaction) {
 			if s != "" {
 				text.Insert(tx, 0, s, crdt.Attributes{})
 			}
-		}}
+		}}}
 	}
 	prev, _ := old["s"].(string)
 	a, b := []rune(prev), []rune(next["s"].(string))
@@ -111,7 +111,7 @@ func patchText(text *crdt.YText, old, next object) mutation {
 	for _, mark := range previous {
 		reset[asObject(mark)["mark"].(string)] = nil
 	}
-	return mutation{size + len(inserted), func(tx *crdt.Transaction) {
+	ops := []mutation{{itemBytes + len(inserted), func(tx *crdt.Transaction) {
 		if removed > 0 {
 			text.Delete(tx, offsets[left], removed)
 		}
@@ -121,17 +121,21 @@ func patchText(text *crdt.YText, old, next object) mutation {
 		if len(reset) > 0 && len(b) > 0 {
 			text.Format(tx, 0, offsets[len(b)], reset)
 		}
-		for _, raw := range marks {
-			mark := asObject(raw)
-			from, _ := mark["from"].(json.Number).Int64()
-			to, _ := mark["to"].(json.Number).Int64()
-			value := mark["value"]
-			if value == nil {
-				value = true
-			}
-			text.Format(tx, offsets[from], offsets[to]-offsets[from], crdt.Attributes{mark["mark"].(string): value})
+	}}}
+	for _, raw := range marks {
+		mark := asObject(raw)
+		from, _ := mark["from"].(json.Number).Int64()
+		to, _ := mark["to"].(json.Number).Int64()
+		value := mark["value"]
+		if value == nil {
+			value = true
 		}
-	}}
+		// A mark is two structs, one at each end, that both name its value.
+		ops = append(ops, mutation{2 * (itemBytes + len(appendJSON(nil, mark))), func(tx *crdt.Transaction) {
+			text.Format(tx, offsets[from], offsets[to]-offsets[from], crdt.Attributes{mark["mark"].(string): value})
+		}})
+	}
+	return ops
 }
 
 func contentDoc(inputs [][]byte) (*crdt.Doc, object, error) {
@@ -247,10 +251,20 @@ func pack(ops []mutation, limit int) []mutation {
 // changeContent replays every emitted delta in a second fresh document before
 // release.
 func changeContent(d *crdt.Doc, inputs [][]byte, before, next object, chunk int) ([][]byte, error) {
+	return replayedChange(d, inputs, len(inputs) == 0, before, next, chunk)
+}
+
+// changeInSteps is changeContent for a change of blocks that may take several
+// updates.
+func changeInSteps(d *crdt.Doc, inputs [][]byte, before, next object, chunk int) ([][]byte, error) {
+	return replayedChange(d, inputs, true, before, next, chunk)
+}
+
+func replayedChange(d *crdt.Doc, inputs [][]byte, steps bool, before, next object, chunk int) ([][]byte, error) {
 	if colabschema.ValidateContent(next) != nil {
 		return nil, ErrInvalidInput
 	}
-	updates, err := contentUpdates(d, len(inputs) == 0, before, next, chunk)
+	updates, err := contentUpdates(d, len(inputs) == 0, steps, before, next, chunk)
 	if err != nil {
 		return nil, err
 	}
@@ -262,10 +276,12 @@ func changeContent(d *crdt.Doc, inputs [][]byte, before, next object, chunk int)
 }
 
 // contentUpdates makes the change from before to next, a checked view, in d,
-// which shows before, and returns it as updates. An edit of blocks is one update, so a reader never shows half of it. Nobody
-// reads the steps of a fresh document: a page of blocks over one update is
-// written in several.
-func contentUpdates(d *crdt.Doc, fresh bool, before, next object, chunk int) ([][]byte, error) {
+// which shows before, and returns it as updates. An edit of blocks is one
+// update, so a reader never shows half of it. With steps, a change of blocks
+// over one update is written in several: nobody reads the steps of a fresh
+// document, and those of a write-back were edits of their own, which one update
+// may not hold together.
+func contentUpdates(d *crdt.Doc, fresh, steps bool, before, next object, chunk int) ([][]byte, error) {
 	if chunk < 1024 || chunk > updateBytes-1024 {
 		return nil, ErrInvalidInput
 	}
@@ -287,7 +303,7 @@ func contentUpdates(d *crdt.Doc, fresh bool, before, next object, chunk int) ([]
 	if fresh {
 		limit = MaxStateBytes // the one baseline update, not a recent tail
 	}
-	if fresh && next["blocks"] != nil {
+	if steps && next["blocks"] != nil {
 		// Half the cap leaves room for what the estimate misses.
 		ops = pack(ops, chunk/2)
 	} else if len(next["html"].(string)) <= chunk {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -445,6 +446,42 @@ func TestBaselineOfTheLargestBlockPage(t *testing.T) {
 	decoded, err := owner.Decode(Batch{Namespace: "content", Baseline: baseline}, nil)
 	if err != nil || !reflect.DeepEqual(decoded.Projection, map[string]any(view)) {
 		t.Fatal("the baseline is not the page", err)
+	}
+}
+
+// The marks of one text alone can be more than one update holds.
+func TestAWriteBackSplitsTheMarksOfOneText(t *testing.T) {
+	block := func(text string, marks []any) object {
+		return object{"type": "paragraph", "parent": "root", "pos": "V", "props": object{}, "text": object{"s": text, "marks": marks}}
+	}
+	const pairs = 7000
+	text := strings.Repeat("ab", pairs)
+	var marks []any
+	for n := range pairs {
+		marks = append(marks, object{"from": json.Number(strconv.Itoa(2 * n)), "to": json.Number(strconv.Itoa(2*n + 1)), "mark": "bold"})
+	}
+	id := "00000000-0000-4000-8000-000000000001"
+	view := func(b object) object {
+		return object{"html": "", "meta": object{"title": "Page", "pageType": "blocks"}, "blocks": object{id: b}}
+	}
+	d, empty, err := contentDoc(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, next := view(block(text, []any{})), view(block(text, marks))
+	inputs, err := changeContent(d, nil, empty, before, updateBytes-1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates, err := changeInSteps(d, inputs, before, next, updateBytes-1024) // it replays them
+	if err != nil || len(updates) < 2 {
+		t.Fatal(len(updates), err)
+	}
+	if d, _, err = contentDoc(inputs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = changeContent(d, inputs, before, next, updateBytes-1024); err != ErrRejected {
+		t.Fatal("an edit is still one update", err)
 	}
 }
 
