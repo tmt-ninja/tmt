@@ -543,6 +543,26 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .tmt-block[data-chosen='surface']::after {
   inset: 2px 8px;
 }
+/* The editor that waits for typing over the selected blocks (#9186): in the window, so the focus
+   moves nothing, and out of sight until an input method composes in it, in their place. */
+.tmt-block[data-waiting=''] {
+  position: fixed;
+  inset: var(--waiting-top, 0) auto auto var(--waiting-left, 0);
+  width: 1px;
+  height: 1lh;
+  margin: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+[data-composing] .tmt-block[data-chosen] {
+  display: none;
+}
+.tmt-block:has(> * > .tmt-block-question)
+  + [data-waiting='']
+  + .tmt-block:has(> * > .tmt-block-question) {
+  margin-top: 16px;
+}
 /* What is in a selected card is under the card's own tint. */
 .tmt-block[data-chosen] .tmt-block[data-chosen] {
   background: none;

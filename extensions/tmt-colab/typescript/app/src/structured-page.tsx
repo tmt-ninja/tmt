@@ -117,6 +117,9 @@ import { OWN_CLICK, useBlockRange } from './use-block-range.js';
 import {
   BLOCK_MENU_ACTIONS,
   blockMenuActions,
+  focusWaiting,
+  inWaiting,
+  type WaitingEditor,
   guestMay,
   type GuestMay,
   type BlockMenuAction,
@@ -146,6 +149,9 @@ const KIND: Partial<Record<BlockRecord['type'], BlockKind>> = {
   table: 'table',
   mockup: 'mockup',
 };
+
+/** Keys that scroll the page while blocks are selected. */
+const SCROLL_KEYS: ReadonlySet<string> = new Set([' ', 'PageUp', 'PageDown', 'Home', 'End']);
 
 /** Blocks that draw a surface over their whole box: a selection is tinted over it (#9057). A card
  * and a picture have theirs further in. */
@@ -335,6 +341,8 @@ export interface StructuredPageProps {
   /** The selected blocks, and the one keyboard focus sits on. */
   selected?: readonly string[];
   selectionFocus?: string;
+  /** The editor that waits for typing over the selected blocks. */
+  waiting?: WaitingEditor;
   /** The selection moved without moving the page. */
   selectionStill?: boolean;
   onSelectBlock?(id: string): void;
@@ -570,7 +578,7 @@ export function StructuredPage(props: StructuredPageProps) {
     [props.onMove],
   );
   const { drag, start, wasDrag } = useBlockDrag(props.tree, () => root.current, drop);
-  const range = useBlockRange(rootElement, props.onSelectRange, props.onMarkLetters);
+  const range = useBlockRange(rootElement, props.onSelectRange, props.onMarkLetters, focusWaiting);
   // A block selected on purpose from its own handle (the ⋯ menu's items keep focus on the handle)
   // takes keyboard focus. Only a new request does: a handle a person tabbed to keeps focus while
   // the page redraws (#6221).
@@ -601,7 +609,7 @@ export function StructuredPage(props: StructuredPageProps) {
       focus.inBlocks =
         target instanceof Element &&
         !!root.current?.contains(target) &&
-        !!target.closest('[data-block-id]');
+        !!target.closest('[data-block-id], [data-waiting]');
     };
     document.addEventListener('focusin', note, true);
     document.addEventListener('pointerdown', note, true);
@@ -610,16 +618,46 @@ export function StructuredPage(props: StructuredPageProps) {
       document.removeEventListener('pointerdown', note, true);
     };
   }, [focus]);
+  const waiting = useRef(props.waiting);
+  waiting.current = props.waiting;
+  // The input method's list opens at the editor that waits: beside the first selected block, but in
+  // the window, so that the focus does not move the page.
+  const after = props.waiting?.after;
+  const count = props.waiting?.count;
+  useLayoutEffect(() => {
+    const page = root.current;
+    if (!page || after === undefined) return;
+    const first = page.querySelector(`[data-block-id="${CSS.escape(after)}"]`);
+    if (!first) return;
+    const { left, top } = first.getBoundingClientRect();
+    const within = (at: number, size: number) => `${Math.max(0, Math.min(at, size - 40))}px`;
+    page.style.setProperty('--waiting-left', within(left, innerWidth));
+    page.style.setProperty('--waiting-top', within(top, innerHeight));
+  }, [after, count]);
+  // Heard on the way down: at a composition's start the editor puts a character of its own first,
+  // and React hears of it only after that.
+  useEffect(() => {
+    const page = root.current;
+    const started = (event: Event) => {
+      if (inWaiting(event.target)) waiting.current?.onCompose(waiting.current.id);
+    };
+    page?.addEventListener('compositionstart', started, true);
+    return () => page?.removeEventListener('compositionstart', started, true);
+  }, []);
   if (!props.selectionFocus) focus.applied = undefined;
   // Blocks that go away with the focus and leave none selected (a whole page was cut) leave it to
   // the page, so undo and paste still have where to go (#9057).
   useLayoutEffect(() => {
     const page = root.current;
     const active = document.activeElement;
+    // The editor that waits lost the focus to a redraw (its place is after another block now).
+    if (props.waiting && focus.inBlocks && active === document.body) focusWaiting(page);
     if (!page || props.selectionFocus || props.editing || !focus.inBlocks) return;
     if (active && active !== document.body) return;
     page.tabIndex = -1;
     page.focus({ preventScroll: true });
+    // A caret left by an editor that went away would take the paste.
+    getSelection()?.removeAllRanges();
     page.addEventListener('blur', () => page.removeAttribute('tabindex'), { once: true });
   });
   const pointer: Pointer = {
@@ -641,6 +679,58 @@ export function StructuredPage(props: StructuredPageProps) {
     props.onAnnotateBlock(record.text?.trim() || undefined, node, true);
   };
   const narrow = useNarrow();
+  const pageKey = (event: KeyboardEvent<HTMLElement>) => {
+    if ((event.target as HTMLElement).closest('[data-deleted-draft]')) return;
+    // The input method's own key, also the one that starts a composition.
+    if (inWaiting(event.target) && (event.nativeEvent.isComposing || event.keyCode === 229)) return;
+    if (typesInto(event)) setHovered(undefined);
+    if (event.key === 'Enter' && props.blockMenu?.active === 'comment') {
+      event.preventDefault();
+      act('comment', props.blockMenu.id);
+      return;
+    }
+    if (props.onPageKey?.(event)) event.preventDefault();
+  };
+  const pageClipboard = (event: ClipboardEvent<HTMLElement>) => {
+    if (props.onPageClipboard?.(event)) event.preventDefault();
+  };
+  // The editor that waits only takes typing. What else reaches it is the page's, before the editor
+  // hears of it.
+  // Zhuyin ends a composition at Escape with its letters, and the same press comes once more after
+  // that. It is given up here too: the letters go, and the press ends nothing else.
+  const escaped = useRef<'composing' | 'ended'>(undefined);
+  const waitingKey = (event: KeyboardEvent<HTMLElement>) => {
+    const again = escaped.current === 'ended' && event.key === 'Escape';
+    const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+    escaped.current = composing && event.key === 'Escape' ? 'composing' : undefined;
+    if (again && !composing) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (!inWaiting(event.target) || composing) return;
+    pageKey(event);
+    const command = event.altKey || event.ctrlKey || event.metaKey;
+    const typing = !command && [...event.key].length === 1 && event.key !== ' ';
+    if (typing && !event.defaultPrevented) return;
+    event.stopPropagation();
+    if (event.key === 'Enter') event.preventDefault();
+    if (event.defaultPrevented || command || !SCROLL_KEYS.has(event.key)) return;
+    // The browser scrolls the page for a key on a block, not for one in an editor.
+    const page = event.currentTarget;
+    const id = props.selectionFocus;
+    if (id === undefined) return;
+    page
+      .querySelector<HTMLElement>(`[data-block-id="${CSS.escape(id)}"]`)
+      ?.focus({ preventScroll: true });
+    document.addEventListener('keyup', () => focusWaiting(page), { once: true });
+  };
+  const waitingClipboard = (event: ClipboardEvent<HTMLElement>) => {
+    if (!inWaiting(event.target)) return;
+    pageClipboard(event);
+    event.preventDefault();
+    event.stopPropagation();
+  };
   return (
     <CommentTooltips>
       {!!props.recoveryProblems?.length && (
@@ -680,20 +770,21 @@ export function StructuredPage(props: StructuredPageProps) {
         // The page takes the gutter away at phone width: the design system then draws the handle
         // at the block's end (#6742).
         data-narrow={narrow ? '' : undefined}
-        onKeyDown={(event) => {
-          if ((event.target as HTMLElement).closest('[data-deleted-draft]')) return;
-          if (typesInto(event)) setHovered(undefined);
-          if (event.key === 'Enter' && props.blockMenu?.active === 'comment') {
-            event.preventDefault();
-            act('comment', props.blockMenu.id);
-            return;
-          }
-          if (props.onPageKey?.(event)) event.preventDefault();
+        data-composing={props.waiting?.composing ? '' : undefined}
+        onKeyDownCapture={waitingKey}
+        onKeyDown={pageKey}
+        onCompositionEnd={(event) => {
+          if (!inWaiting(event.target)) return;
+          const givenUp = escaped.current === 'composing';
+          escaped.current = givenUp && event.data ? 'ended' : undefined;
+          props.waiting?.onCompose(props.waiting.id, givenUp ? '' : event.data);
         }}
         {...range}
-        onCopy={(event) => props.onPageClipboard?.(event) && event.preventDefault()}
-        onCut={(event) => props.onPageClipboard?.(event) && event.preventDefault()}
-        onPaste={(event) => props.onPageClipboard?.(event) && event.preventDefault()}
+        onCopyCapture={waitingClipboard}
+        onCutCapture={waitingClipboard}
+        onCopy={pageClipboard}
+        onCut={pageClipboard}
+        onPaste={pageClipboard}
         // The handle follows the last block the pointer entered and stays when the pointer leaves
         // it (toward the handle, or into the space between blocks); only entering another block
         // moves it (#6283). Going back out from a nested block to its parent enters nothing.
@@ -728,7 +819,7 @@ export function StructuredPage(props: StructuredPageProps) {
         }}
         onPasteCapture={(event) => {
           const files = carried(event.clipboardData);
-          if (!files.length) return;
+          if (!files.length) return waitingClipboard(event);
           const takes = props.onAttach && !props.readonly;
           if (!takes) props.onFilesRefused?.();
           // The text beside files that a guest cannot add now still pastes.
@@ -988,9 +1079,26 @@ function Blocks({
       run = undefined;
     }
   }
+  // The editor that waits for typing over the selected blocks is drawn as the paragraph it becomes,
+  // in its place: a composition does not outlive a move to another one (#9186).
+  const { waiting } = rest;
+  const first = waiting && siblings.findIndex(({ id }) => id === waiting.after);
+  const drawn =
+    waiting && first !== undefined && first >= 0
+      ? siblings.toSpliced(first + 1, 0, {
+          id: waiting.id,
+          type: 'paragraph',
+          parent,
+          pos: '',
+          props: {},
+          text: '',
+          deleted: false,
+        })
+      : siblings;
+  const waits = (id: string) => waiting?.id === id && drawn !== siblings;
   // Keep the focusable blocks keyed in one flat DOM run (#6221). ARIA ownership gives each
   // consecutive list a semantic parent without reparenting or remounting its active editor.
-  return siblings.flatMap((block) => [
+  return drawn.flatMap((block) => [
     lists.has(block.id) && (
       <div
         key={`list-${block.id}`}
@@ -1002,7 +1110,8 @@ function Blocks({
     drag?.target?.lineBefore === block.id && <BlockDropLine key={`drop-${block.id}`} />,
     <Block
       key={block.id}
-      data-block-id={block.id}
+      data-block-id={waits(block.id) ? undefined : block.id}
+      data-waiting={waits(block.id) ? (waiting!.composing ? 'shown' : '') : undefined}
       {...(indents.has(block.id) && {
         id: itemId(block.id),
         role: 'listitem',
@@ -1011,8 +1120,9 @@ function Blocks({
       data-block-file-failure={JSON.stringify(rest.uploads?.get(block.id)?.diagnostic)}
       data-deleted-draft={rest.drafts?.has(block.id) || undefined}
       data-topic={topics?.get(block.id)}
-      label={blockLabel(block)}
-      kind={KIND[block.type]}
+      label={waits(block.id) ? '' : blockLabel(block)}
+      // Out of sight it stands for the block before it, so the space between two blocks stays.
+      kind={KIND[waits(block.id) && !waiting!.composing ? siblings[first!]!.type : block.type]}
       level={block.type === 'heading' ? headingLevel(block) : undefined}
       depth={parent === PAGE_PARENT ? 0 : 1}
       selected={
@@ -1023,7 +1133,13 @@ function Blocks({
       }
       // Whole blocks a person selected, unlike the one they type in (#9057).
       data-chosen={
-        rest.selected?.includes(block.id) ? (SURFACE.has(block.type) ? 'surface' : '') : undefined
+        rest.selected?.includes(block.id)
+          ? SURFACE.has(block.type)
+            ? 'surface'
+            : ''
+          : waits(block.id) && !waiting!.composing
+            ? ''
+            : undefined
       }
       state={drag?.id === block.id ? 'dragging' : undefined}
       // A selected block takes keyboard focus, so Delete, the arrows and ⌘Z reach the page; focus
@@ -1059,6 +1175,13 @@ function Blocks({
       }}
       ref={(node: HTMLDivElement | null) => {
         if (!node || rest.selectionFocus !== block.id) return;
+        if (waiting) {
+          // The editor that waits has the focus.
+          if (pointer.focus.applied === block.id) return;
+          pointer.focus.applied = block.id;
+          if (!rest.selectionStill) node.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+          return;
+        }
         const active = document.activeElement;
         // A block selected from another inside it (a card from its text) takes the focus over.
         const inner =
@@ -1139,6 +1262,14 @@ function Blocks({
         {...(rest.drafts?.has(block.id) && {
           editing: rest.drafts.get(block.id)!.editing,
           onTyped: rest.onDraftChange,
+          onKey: undefined,
+          onPasteUrl: undefined,
+          onSetLink: undefined,
+          onPasteStructure: undefined,
+        })}
+        {...(waits(block.id) && {
+          editing: { id: block.id, text: '', caret: 0, version: 0 },
+          onTyped: waiting!.onTyped,
           onKey: undefined,
           onPasteUrl: undefined,
           onSetLink: undefined,
@@ -2502,7 +2633,11 @@ function Content({
     <BlockTextEditor
       textFits={rest.textFits}
       onFull={() => rest.onFull?.()}
-      label={blockLabel(block)}
+      label={
+        rest.waiting?.id === block.id
+          ? strings.blockEdit.typeOver(rest.waiting.count)
+          : blockLabel(block)
+      }
       text={editing.text}
       references={references}
       // Marks drawn for the text the page holds; for other text they wait until it does.

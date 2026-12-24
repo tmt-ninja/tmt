@@ -7,7 +7,9 @@ import {
   useMemo,
   useRef,
   useState,
+  useLayoutEffect,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { blockKeyAction, insertGroups, nextBlockMenuItem } from '@tmt/browser-ui/blocks';
 import {
   type BlockOp,
@@ -524,9 +526,40 @@ const overPage = ({ currentTarget, target }: { currentTarget: Element; target: E
     at?.closest('[role="dialog"], [role="alertdialog"]'),
   );
 
+/** In the editor that waits for typing over selected blocks (#9186). */
+export const inWaiting = (target: EventTarget | null): boolean =>
+  target instanceof Element && !!target.closest('[data-waiting]');
+
 /** ⌘A, or Ctrl+A. */
 const allKey = (event: KeyboardEvent) =>
   (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'a';
+
+/** A finger is this device's pointer: a field with the focus would open its keyboard. */
+const coarsePointer = () => matchMedia('(pointer: coarse)').matches;
+
+/** Gives the focus and the caret to the editor that waits, without moving the page. */
+export function focusWaiting(page: Element | null) {
+  const editor = page?.querySelector<HTMLElement>('[data-waiting] .tmt-block-editor-text');
+  if (!editor) return;
+  editor.focus({ preventScroll: true });
+  if (!editor.contains(getSelection()?.anchorNode ?? null)) getSelection()?.collapse(editor, 0);
+}
+
+/** An empty editor, out of sight, that has the focus while several blocks are selected (#9186). A
+ * browser gives a key to the input method before the page hears of it, so an editor made at the key
+ * would miss the first one. */
+export interface WaitingEditor {
+  /** The block it becomes with the first text. */
+  readonly id: string;
+  /** The first selected block: the new one takes the place after it. */
+  readonly after: string;
+  readonly count: number;
+  /** Letters are being composed in it: it is in sight, in the place of the selected blocks. */
+  readonly composing: boolean;
+  onTyped(id: string, text: string, at: number): void;
+  /** A composition starts, or ends with `text` (empty when it was given up). */
+  onCompose(id: string, text?: string): void;
+}
 
 /** Undo or redo from the keyboard, with the platform's command key: ⌘Z and ⌘⇧Z (or ⌘Y) on macOS,
  * Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) elsewhere. Ctrl+Y on macOS stays the text field's own. */
@@ -730,10 +763,17 @@ export function useBlockEditing(
     setSettledTree(tree);
     setSelection(settleSelection(tree, selection));
   }
+  /** The next block to come from typing over selected ones, and its composition (`WaitingEditor`). */
+  const [standIn, setStandIn] = useState<string>(() => crypto.randomUUID());
+  const [composedOver, setComposedOver] = useState(false);
+  const composingOver = useRef(false);
+  /** The selection a key asked the editor for, where it does not wait by itself. */
+  const [called, setCalled] = useState<typeof selection>();
   // One selection at a time (#9057): blocks that are selected end the marking of letters, and
   // letters that are marked end the selection of blocks (`useBlockRange`).
   useEffect(() => {
-    if (selection && !sync.current) getSelection()?.removeAllRanges();
+    if (selection && !sync.current && !inWaiting(document.activeElement))
+      getSelection()?.removeAllRanges();
   }, [selection]);
   const endSelection = useCallback(() => setSelection(undefined), []);
   const [toast, setToast] = useState<DeleteToast>();
@@ -2953,6 +2993,7 @@ export function useBlockEditing(
       if (!selection || sync.current || overPage(event)) return [];
       if (
         own instanceof Element &&
+        !inWaiting(own) &&
         own.closest('input, textarea, select, [contenteditable="true"]')
       )
         return [];
@@ -3061,11 +3102,12 @@ export function useBlockEditing(
     },
     [edit, open, out, leave],
   );
-  /** Typing over several selected blocks puts one new paragraph in their place (#9057). */
+  /** Typing over several selected blocks puts one new paragraph in their place (#9057). `id` is the
+   * editor that waited for it, which goes on as the paragraph's own (#9186). */
   const typeOver = useCallback(
-    (text: string, ids: readonly string[]) => {
+    (id: string, text: string, ids: readonly string[]) => {
       const before = treeRef.current;
-      const id = crypto.randomUUID();
+      setStandIn(crypto.randomUUID());
       const ops = [
         insertBlock(before, { id, type: 'paragraph', after: ids[0], text }),
         ...deleteBlocks(before, ids),
@@ -3092,6 +3134,35 @@ export function useBlockEditing(
       });
     },
     [edit, open, out, guestRefused],
+  );
+  const replaceChosen = useCallback(
+    (id: string, text: string, page: Element | null | undefined) => {
+      if (!page || !selection) return;
+      const drawn = drawnBlocks(page, treeRef.current).map((block) => block.dataset.blockId!);
+      typeOver(id, text, selectedIds(treeRef.current, selection, drawn));
+    },
+    [selection, typeOver],
+  );
+  /** The editor that waits took text. Letters that are being composed replace nothing yet. */
+  const typedOver = useCallback(
+    (id: string, text: string, at: number) => {
+      if (sync.current?.id === id) typed(id, text, at);
+      else if (text && !composingOver.current)
+        replaceChosen(id, text, document.querySelector('[data-slot="block-doc"]'));
+    },
+    [typed, replaceChosen],
+  );
+  /** A composition over the selected blocks: they are only out of sight until it ends with a text,
+   * and there again when the person gives it up. */
+  const composeOver = useCallback(
+    (id: string, text?: string) => {
+      composingOver.current = text === undefined;
+      setComposedOver(text === undefined);
+      if (text) typedOver(id, text, [...text].length);
+      // The editor may still hold letters that were given up: another one waits.
+      else if (text === '') setStandIn(crypto.randomUUID());
+    },
+    [typedOver],
   );
   /** Add opens the picker without creating a block until a type is chosen. */
   const insertAfter = useCallback(
@@ -3193,16 +3264,19 @@ export function useBlockEditing(
       }
       // One typed character; Space keeps scrolling the page.
       if (!command && !control && [...event.key].length === 1 && event.key !== ' ') {
-        const over = selectedIds(tree, at, ids);
-        if (over.length < 2) return false;
-        typeOver(event.key, over);
-        return true;
+        // The key itself goes to the editor that waits, as any typing does: an input method needs it
+        // there. Under a finger the editor waits only from this key on.
+        if (selectedIds(tree, at, ids).length > 1 && !inWaiting(target)) {
+          flushSync(() => setCalled(selection));
+          focusWaiting(event.currentTarget);
+        }
+        return false;
       }
       if (
         event.key === 'Tab' &&
         !command &&
         target instanceof HTMLElement &&
-        target.dataset.blockId === at.focus
+        (target.dataset.blockId === at.focus || inWaiting(target))
       ) {
         const items = selectedIds(tree, at, ids).filter((id) => {
           const type = tree.get(id)?.type;
@@ -3288,10 +3362,31 @@ export function useBlockEditing(
       guest,
       enter,
       selectAll,
-      typeOver,
     ],
   );
   const selected = useMemo(() => selectedIds(tree, selection), [tree, selection]);
+  const waits =
+    selected.length > 1 && !editing && !blockMenu && (called === selection || !coarsePointer());
+  // A click elsewhere takes the editor away in the middle of a composition, whose end is not heard.
+  useLayoutEffect(() => {
+    if (waits) return;
+    composingOver.current = false;
+    setComposedOver(false);
+  }, [waits]);
+  const waiting = useMemo<WaitingEditor | undefined>(
+    () =>
+      waits
+        ? {
+            id: standIn,
+            after: selected[0]!,
+            count: selected.length,
+            composing: composedOver,
+            onTyped: typedOver,
+            onCompose: composeOver,
+          }
+        : undefined,
+    [waits, standIn, selected, composedOver, typedOver, composeOver],
+  );
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
   const menu = useMemo((): InsertMenu | undefined => {
@@ -3403,6 +3498,7 @@ export function useBlockEditing(
     hover,
     closeMenu,
     selected,
+    waiting,
     selectionFocus: selection?.focus,
     selectionStill: selection?.still,
     selectForKeyboard,

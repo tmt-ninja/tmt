@@ -1507,6 +1507,7 @@ export function mount(
       hover,
       closeMenu,
       selected,
+      waiting,
       selectionFocus,
       selectionStill,
       selectionRequest,
@@ -1632,6 +1633,7 @@ export function mount(
             onHover={hover}
             onCloseMenu={closeMenu}
             selected={selected}
+            waiting={blocked ? undefined : waiting}
             selectionFocus={selectionFocus}
             selectionStill={selectionStill}
             selectionRequest={selectionRequest}

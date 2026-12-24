@@ -319,7 +319,8 @@ test('#7104 keyboard selection skips a closed Toggle and Delete leaves its child
   await expect(detail).toBeHidden();
   await selectToggle();
   await page.keyboard.press('Shift+ArrowDown');
-  await expect(after).toBeFocused();
+  // Several selected blocks: the editor that waits for typing over them has the focus (#9186).
+  await expect(host.locator('[data-waiting] [contenteditable="true"]')).toBeFocused();
   await expect(toggle).toHaveAttribute('data-selected', '');
   await expect(after).toHaveAttribute('data-selected', '');
   await page.keyboard.press('ArrowUp');

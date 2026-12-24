@@ -23,7 +23,9 @@ const where = (page: Page) =>
     const active = document.activeElement;
     const selected = [...document.querySelectorAll<HTMLElement>('[data-block-id][data-selected]')];
     const editor = active?.closest('[contenteditable="true"]');
-    if (!editor) return { blocks: selected.map((one) => one.dataset.blockId) };
+    // The editor that waits for typing over selected blocks is not a caret (#9186).
+    if (!editor || editor.closest('[data-waiting]'))
+      return { blocks: selected.map((one) => one.dataset.blockId) };
     const cell = editor.closest<HTMLElement>('[data-cell-row]')?.dataset;
     const selection = getSelection()!;
     const before = document.createRange();
@@ -728,6 +730,158 @@ test('undo right after typing over selected blocks brings them back', async ({ p
   await page.keyboard.type('xyz');
   await press(page, 'ControlOrMeta+z');
   await expect.poll(() => drawn(page)).toEqual(before);
+});
+
+test.describe('an input method over selected blocks', () => {
+  const chosen = ['short', 'blank', 'blank2', 'item'];
+  /** Selects `chosen`, and gives what an input method does to the field with the focus. */
+  const select = async (page: Page) => {
+    await mount(page);
+    const before = await drawn(page);
+    await block(page, 'short').click();
+    await press(page, 'Shift+ArrowDown', 3);
+    expect(await at(page)).toEqual(chosen);
+    const ime = await page.context().newCDPSession(page);
+    const compose = (text: string) =>
+      ime.send('Input.imeSetComposition', {
+        text,
+        selectionStart: text.length,
+        selectionEnd: text.length,
+      });
+    return { before, compose, commit: (text: string) => ime.send('Input.insertText', { text }) };
+  };
+
+  test('composes from the first key, and one undo brings the blocks back', async ({ page }) => {
+    const { before, compose, commit } = await select(page);
+    for (const text of ['ㄋ', 'ㄋㄧ', '你']) await compose(text);
+    const made = page.locator('[data-waiting="shown"]');
+    await expect(made).toHaveText('你');
+    await expect(made).toBeInViewport({ ratio: 1 });
+    for (const id of chosen) await expect(block(page, id)).toBeHidden();
+    expect(await page.evaluate(() => window.serveText('item')), 'nothing is written yet').toContain(
+      'An item',
+    );
+    await commit('你');
+    const id = (await at(page)) as string;
+    await compose('好');
+    await commit('好');
+    await expect(block(page, id)).toHaveText('你好');
+    await expect.poll(() => page.evaluate((id) => window.serveText(id), id)).toBe('你好');
+    await expect
+      .poll(() => drawn(page))
+      .toEqual(
+        before.flatMap((one) => (one === 'short' ? [id] : chosen.includes(one!) ? [] : [one])),
+      );
+    await press(page, 'ControlOrMeta+z');
+    await expect.poll(() => drawn(page)).toEqual(before);
+    expect(await at(page)).toEqual(chosen);
+  });
+
+  test('a composition given up leaves the blocks and the keys as they were', async ({ page }) => {
+    const { before, compose } = await select(page);
+    await compose('ㄋ');
+    await expect(block(page, 'item')).toBeHidden();
+    await compose('');
+    await expect(page.locator('[data-composing]')).toHaveCount(0);
+    expect(await drawn(page)).toEqual(before);
+    await expect(block(page, 'item')).toBeVisible();
+    expect(await at(page)).toEqual(chosen);
+    await press(page, 'Shift+ArrowUp');
+    expect(await at(page)).toEqual(chosen.slice(0, 3));
+    await press(page, 'Delete');
+    await expect
+      .poll(() => drawn(page))
+      .toEqual(before.filter((id) => !chosen.slice(0, 3).includes(id!)));
+  });
+
+  test('Escape gives a composition up where the input method ends it with its letters', async ({
+    page,
+  }) => {
+    const { before, compose, commit } = await select(page);
+    await compose('ㄋ');
+    // What Chrome tells the page for one press of Escape with the Zhuyin of macOS.
+    const escape = (keyCode: number) =>
+      page.evaluate((keyCode) => {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', keyCode, bubbles: true, cancelable: true }),
+        );
+      }, keyCode);
+    await escape(229);
+    await commit('ㄋ');
+    await escape(27);
+    await expect(page.locator('[data-composing]')).toHaveCount(0);
+    expect(await drawn(page)).toEqual(before);
+    expect(await at(page)).toEqual(chosen);
+    await compose('你');
+    await commit('你');
+    await expect(block(page, (await at(page)) as string)).toHaveText('你');
+    await expect(block(page, 'item')).toHaveCount(0);
+  });
+
+  test('a click elsewhere keeps the letters of a composition, as in any text', async ({ page }) => {
+    const { before, compose } = await select(page);
+    await compose('ㄋ');
+    await expect(block(page, 'item')).toBeHidden();
+    await block(page, 'han').click();
+    expect(await at(page)).toBe('han');
+    for (const id of chosen) await expect(block(page, id)).toHaveCount(0);
+    await expect.poll(async () => (await drawn(page)).length).toBe(before.length - 3);
+    const made = (await drawn(page)).find((id) => !before.includes(id))!;
+    await expect(block(page, made)).toHaveText('ㄋ');
+    await press(page, 'ControlOrMeta+z');
+    await expect.poll(() => drawn(page)).toEqual(before);
+    for (const id of chosen) await expect(block(page, id)).toBeVisible();
+  });
+
+  test('the editor that waits moves nothing, and says what is selected', async ({ page }) => {
+    await mount(page);
+    const tops = () =>
+      page.evaluate(() => [
+        scrollY,
+        ...[...document.querySelectorAll('[data-block-id]')].map(
+          (one) => one.getBoundingClientRect().top,
+        ),
+      ]);
+    await block(page, 'short').click();
+    await press(page, 'Escape');
+    const before = await tops();
+    await press(page, 'Shift+ArrowDown', 2);
+    expect(await tops()).toEqual(before);
+    const waiting = page.locator('[data-waiting] [contenteditable="true"]');
+    await expect(waiting).toBeFocused();
+    await expect(waiting).toHaveAccessibleName('3 blocks selected. Type to replace them');
+    expect(
+      await waiting.evaluate((one) => getComputedStyle(one.closest('[data-waiting]')!).opacity),
+    ).toBe('0');
+    // The list of an input method opens beside the first selected block.
+    const [box, first] = await Promise.all([
+      page.locator('[data-waiting]').boundingBox(),
+      block(page, 'short').boundingBox(),
+    ]);
+    expect(Math.abs(box!.y - first!.y)).toBeLessThan(2);
+    expect(Math.abs(box!.x - first!.x)).toBeLessThan(2);
+    // Space scrolls the page, as it does with one block selected.
+    await page.setViewportSize({ width: 1000, height: 300 });
+    const from = await page.evaluate(() => scrollY);
+    await press(page, 'Space');
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(from);
+    expect(await at(page)).toEqual(['short', 'blank', 'blank2']);
+    await expect(waiting).toBeFocused();
+  });
+
+  test.describe('under a finger', () => {
+    test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+    test('no field has the focus before a key', async ({ page }) => {
+      await mount(page);
+      await block(page, 'short').click();
+      await press(page, 'Shift+ArrowDown', 2);
+      expect(await at(page)).toEqual(['short', 'blank', 'blank2']);
+      await expect(page.locator('[data-waiting]')).toHaveCount(0);
+      await page.keyboard.type('new');
+      await expect(block(page, (await at(page)) as string)).toHaveText('new');
+      await expect(block(page, 'short')).toHaveCount(0);
+    });
+  });
 });
 
 for (const over of ['picture', 'mock'])
