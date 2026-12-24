@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import { blockKeyAction, insertGroups, nextBlockMenuItem } from '@tmt/browser-ui/blocks';
 import {
   type BlockOp,
@@ -81,7 +89,7 @@ import {
   AttachmentUploadError,
   type StoredAttachment,
 } from './attachment-service.js';
-import { type DirectorySource, useAgentDirectory } from './agent-directory.js';
+import { AgentPresentation, type DirectorySource, useAgentDirectory } from './agent-directory.js';
 import { AttachmentReadError } from './attachments.js';
 import {
   BlockFileRefused,
@@ -707,17 +715,21 @@ export function useBlockEditing(
     query: string;
     topic?: true;
     active?: string;
+    agents: readonly string[];
   }>();
   const mentionRef = useRef(mentionAt);
   mentionRef.current = mentionAt;
-  // Opening a block page alone needs no Ask admission for the closed @ menu.
-  const { directory } = useAgentDirectory(mentionAt && !mentionAt.topic ? agentSource : undefined);
+  // Start the binding's read at the first text caret, never just for visiting a page.
+  // The admitted page already has display names while that read is in flight.
+  const presented = useContext(AgentPresentation);
+  const { directory } = useAgentDirectory(editing && !editing.column ? agentSource : undefined);
+  const candidates = directory.state === 'ready' ? directory.agents : presented;
   const agents = useMemo(
     () => [
       ...(creator ? [creator] : []),
-      ...(directory.state === 'ready' ? directory.agents.map((agent) => agent.agentName) : []),
+      ...(agentSource ? candidates.map((agent) => agent.agentName) : []),
     ],
-    [creator, directory],
+    [creator, agentSource, candidates],
   );
   const agentsRef = useRef(agents);
   agentsRef.current = agents;
@@ -1285,10 +1297,14 @@ export function useBlockEditing(
       // An @ at a word's start opens the @ menu in a block that takes marks; what follows filters it.
       const block = treeRef.current.get(id);
       const found = block && !current.cell && richType(block.type) ? mentionQuery(text, at) : null;
+      // Drawing and Enter use the same names until the person edits the query. A late
+      // directory answer must not insert rows above the highlighted choice.
+      const names = agentsRef.current;
       setMentionAt((now) =>
         found
           ? {
               id,
+              agents: names,
               ...found,
               ...(now?.id === id && now.from === found.from && { active: now.active }),
             }
@@ -2115,7 +2131,7 @@ export function useBlockEditing(
     (at: NonNullable<typeof mentionAt>) =>
       at.topic
         ? topicMentionEntries(treeRef.current, at.query)
-        : mentionEntries(treeRef.current, agentsRef.current, at.query, at.id, otherRef.current),
+        : mentionEntries(treeRef.current, at.agents, at.query, at.id, otherRef.current),
     [],
   );
   /** The @ menu's choice (#6203): the @ and what followed it become the chip text and a space, and
@@ -2897,11 +2913,11 @@ export function useBlockEditing(
     if (!mentionAt || editing?.id !== mentionAt.id) return undefined;
     const entries = mentionAt.topic
       ? topicMentionEntries(tree, mentionAt.query)
-      : mentionEntries(tree, agents, mentionAt.query, mentionAt.id, other);
+      : mentionEntries(tree, mentionAt.agents, mentionAt.query, mentionAt.id, other);
     const active = activeMention(entries, mentionAt.active);
     const reading = !mentionAt.topic && other && 'open' in other && other.state === 'loading';
     return { id: mentionAt.id, entries, ...(active && { active }), ...(reading && { reading }) };
-  }, [mentionAt, editing?.id, tree, agents, other]);
+  }, [mentionAt, editing?.id, tree, other]);
   const hoverMention = useCallback((entry: string) => {
     setMentionAt((at) => (at ? { ...at, active: entry } : at));
   }, []);

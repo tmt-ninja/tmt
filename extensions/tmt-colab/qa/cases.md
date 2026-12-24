@@ -691,11 +691,15 @@ IDs are never reused. A removed case leaves a gap.
      two windows on the same device. Count signed calls to `/append` across both windows.
   3. Open another page by its address. Start an agent, open Agents, stop the agent and choose
      Recheck status.
-  4. In an isolated test device, exhaust the call budget and open another page. Leave it open.
+  4. Focus a text block. Type @ while the directory answer is held for 500 ms. Observe the first
+     highlighted row and the blocks below it, release the answer and press Enter.
+  5. In an isolated test device, exhaust the call budget and open another page. Leave it open.
 - **Expected:** Switching stays below 120 calls per minute. Agents shows the running agent and
-  Recheck shows it offline. At exhaustion the page explains the possible limit and opens by
+  Recheck shows it offline. The directory answer moves no visible rows and Enter inserts the
+  highlighted choice. At exhaustion the page explains the possible limit and opens by
   itself after one minute. A second refusal offers Reload without further automatic attempts.
 - **Automated by:** `acceptance/agent-status.spec.ts` covers switching and agent changes.
+  `e2e/structured-page.spec.ts` covers late mention answers and the saved choice.
   `e2e/mounted.spec.ts` covers delayed recovery and repeated refusal.
 - **Origin:** #9123
 

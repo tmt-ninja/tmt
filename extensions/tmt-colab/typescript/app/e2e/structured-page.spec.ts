@@ -7026,6 +7026,48 @@ async function atMenu(
   return { item, editor, menu: page.getByRole('listbox', { name: '@ mention' }) };
 }
 
+test('a late agent list leaves every @ row and the Enter choice in place', async ({ page }) => {
+  await page.goto(fixturePage);
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', { holdMentionAgents: true });
+  });
+  const item = page.locator('#structured-page-fixture [data-block-id="l2"]');
+  await expect(item).toBeVisible();
+  expect(await page.evaluate(() => window.mentionReads)).toBe(0);
+  await item.getByText('滑過或選取是淡色底。').click();
+  const editor = item.locator('[contenteditable="true"]');
+  await expect.poll(() => page.evaluate(() => window.mentionReads)).toBe(1);
+  await editor.press(lineEnd);
+  await editor.pressSequentially(' @');
+  const menu = page.getByRole('listbox', { name: '@ mention' });
+  const marked = menu.getByRole('option', { selected: true });
+  await expect(marked).toHaveText('@tmt-gui-lead');
+  await expect(menu.getByRole('option', { name: 'Release checklist' })).toBeVisible();
+  const rows = () =>
+    menu
+      .getByRole('option')
+      .evaluateAll((options) =>
+        options.map((row) => [row.textContent, row.getBoundingClientRect().y]),
+      );
+  const before = await rows();
+  await page.evaluate(async () => {
+    window.releaseMentionAgents();
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+  expect(await rows()).toEqual(before);
+  await expect(marked).toHaveText('@tmt-gui-lead');
+  await editor.press('Enter');
+  await expect
+    .poll(() => page.evaluate(() => window.serveMarks('l2')))
+    .toEqual([expect.objectContaining({ mark: 'agent', value: 'tmt-gui-lead' })]);
+  await editor.pressSequentially('@');
+  await expect(marked).toHaveText('@new-agent');
+  expect(await page.evaluate(() => window.mentionReads)).toBe(1);
+});
+
 test('@ opens another page by keyboard and marks its block with the page', async ({ page }) => {
   const host = await mountFixture(page, 'spec');
   const { item, editor, menu } = await atMenu(page, host);
