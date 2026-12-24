@@ -1,3 +1,4 @@
+import { watchMeasure } from '../../../../../design/browser-ui/src/measure.js';
 import './edit-lock-layer.css';
 import { shareView } from './share-view.js';
 import { AgentChip } from './components/agent-chip.js';
@@ -102,23 +103,23 @@ export function useEditLockLayer({
           node.offsetTop +
           Math.max(8, toolbarInset(toolbar.current) + 8 - node.getBoundingClientRect().top),
       };
-      setBounds((old) =>
-        Object.keys(next).every(
-          (key) => old[key as keyof typeof old] === next[key as keyof typeof next],
-        )
-          ? old
-          : next,
-      );
+      return () =>
+        setBounds((old) =>
+          Object.keys(next).every(
+            (key) => old[key as keyof typeof old] === next[key as keyof typeof next],
+          )
+            ? old
+            : next,
+        );
     };
-    measure();
-    window.addEventListener('scroll', measure, { passive: true });
-    window.addEventListener('resize', measure);
-    const observer = new ResizeObserver(measure);
-    if (host.current) observer.observe(host.current);
+    if (!host.current) return;
+    const { refresh, dispose } = watchMeasure(host.current, measure);
+    window.addEventListener('scroll', refresh, { passive: true });
+    window.addEventListener('resize', refresh);
     return () => {
-      window.removeEventListener('scroll', measure);
-      window.removeEventListener('resize', measure);
-      observer.disconnect();
+      window.removeEventListener('scroll', refresh);
+      window.removeEventListener('resize', refresh);
+      dispose();
     };
   }, [host, toolbar, page, state]);
   const positions = located?.page === page ? located.positions : [];

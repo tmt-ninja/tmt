@@ -1,3 +1,4 @@
+import { watchMeasure } from '../../../../../design/browser-ui/src/measure.js';
 import { RemoteHeaderChip, RemoteMoreMenu, useRemoteHeaderAvailable } from './remote-header.js';
 import {
   useContext,
@@ -385,10 +386,15 @@ function useWindowScrolled(enabled: boolean) {
   const [scrolled, setScrolled] = useState(false);
   useLayoutEffect(() => {
     if (!enabled) return;
-    const update = () => setScrolled(window.scrollY > 0);
-    update();
-    window.addEventListener('scroll', update, { passive: true });
-    return () => window.removeEventListener('scroll', update);
+    const { refresh, dispose } = watchMeasure(document.documentElement, () => {
+      const next = window.scrollY > 0;
+      return () => setScrolled(next);
+    });
+    window.addEventListener('scroll', refresh, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', refresh);
+      dispose();
+    };
   }, [enabled]);
   return enabled && scrolled;
 }

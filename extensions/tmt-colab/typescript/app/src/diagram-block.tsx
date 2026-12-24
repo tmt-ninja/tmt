@@ -1,3 +1,4 @@
+import { watchMeasure } from '../../../../../design/browser-ui/src/measure.js';
 import { BrowserAction } from '@tmt/browser-ui/react';
 import { CodeTextBlock } from '@tmt/browser-ui/blocks';
 import {
@@ -46,7 +47,7 @@ const ROLES: Readonly<Record<string, string>> = {
 
 /** The theme a diagram is drawn in: each role resolved to the colour it shows now. All of them
  * are written before the first is read, so the browser computes them once. */
-function diagramTheme(host: Element, dark: boolean): DiagramTheme {
+function diagramTheme(host: Element, dark: boolean, ready: (theme: DiagramTheme) => void) {
   const doc = host.ownerDocument;
   const probe = doc.createElement('span');
   probe.hidden = true;
@@ -58,13 +59,22 @@ function diagramTheme(host: Element, dark: boolean): DiagramTheme {
     return [name, one] as const;
   });
   host.append(probe);
-  const variables = Object.fromEntries(
-    probes.map(([name, one]) => [name, getComputedStyle(one).color]),
-  );
-  const { fontFamily } = getComputedStyle(probe);
-  const { font } = getComputedStyle(doc.body);
-  probe.remove();
-  return { dark, variables, fontFamily, font };
+  const { dispose } = watchMeasure(host, () => {
+    const variables = Object.fromEntries(
+      probes.map(([name, one]) => [name, getComputedStyle(one).color]),
+    );
+    const { fontFamily } = getComputedStyle(probe);
+    const { font } = getComputedStyle(doc.body);
+    return () => {
+      dispose();
+      probe.remove();
+      ready({ dark, variables, fontFamily, font });
+    };
+  });
+  return () => {
+    dispose();
+    probe.remove();
+  };
 }
 
 let drawer: Promise<typeof import('./diagram-draw.js')> | undefined;
@@ -126,25 +136,29 @@ export function DiagramBlock({
     if (!admitted.ok || !host) return;
     let live = true;
     drawer ??= import('./diagram-draw.js');
-    void drawer
-      .then(({ drawDiagram }) =>
-        drawDiagram(`diagram-${id}-${++draws}`, admitted.source, diagramTheme(host, dark), () =>
-          live ? awayFromScreen(host) : Infinity,
-        ),
-      )
-      .then(
-        (drawn) => {
-          const size = 'svg' in drawn && /\sviewBox="([-\d.e ]+)"/.exec(drawn.svg)?.[1];
-          if (size) sizes.set(source, size);
-          if (live) keepReadingPlace(host, () => flushSync(() => setView({ key, drawn })));
-        },
-        () => {
-          // A drawer that did not load is asked again next time.
-          drawer = undefined;
-          if (live) setView({ key, failed: true });
-        },
-      );
+    const renderer = drawer;
+    const cancel = diagramTheme(host, dark, (theme) => {
+      void renderer
+        .then(({ drawDiagram }) =>
+          drawDiagram(`diagram-${id}-${++draws}`, admitted.source, theme, () =>
+            live ? awayFromScreen(host) : Infinity,
+          ),
+        )
+        .then(
+          (drawn) => {
+            const size = 'svg' in drawn && /\sviewBox="([-\d.e ]+)"/.exec(drawn.svg)?.[1];
+            if (size) sizes.set(source, size);
+            if (live) keepReadingPlace(host, () => flushSync(() => setView({ key, drawn })));
+          },
+          () => {
+            // A drawer that did not load is asked again next time.
+            drawer = undefined;
+            if (live) setView({ key, failed: true });
+          },
+        );
+    });
     return () => {
+      cancel();
       live = false;
     };
     // `admitted` follows `source`; `key` holds both inputs.
@@ -271,18 +285,17 @@ function DiagramDrawing({ svg, label, hint }: { svg: string; label: string; hint
     const mounted = mountDiagram(node, svg);
     if (!mounted) return;
     const { drawing } = mounted;
-    const natural = drawing.viewBox.baseVal?.width || drawing.getBBox().width;
-    const measure = () => {
+    const { dispose } = watchMeasure(node, () => {
+      const natural = drawing.viewBox.baseVal?.width || drawing.getBBox().width;
       const fits = natural * FIT_SCALE <= node.clientWidth;
-      drawing.style.width = fits ? '100%' : `${natural}px`;
-      drawing.style.maxWidth = `${natural}px`;
-      setWide(!fits);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
+      return () => {
+        drawing.style.width = fits ? '100%' : `${natural}px`;
+        drawing.style.maxWidth = `${natural}px`;
+        setWide(!fits);
+      };
+    });
     return () => {
-      observer.disconnect();
+      dispose();
       mounted.clear();
     };
   }, [svg]);

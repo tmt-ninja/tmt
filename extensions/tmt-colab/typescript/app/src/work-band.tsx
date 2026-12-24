@@ -1,3 +1,4 @@
+import { watchMeasure } from '../../../../../design/browser-ui/src/measure.js';
 import { WorkChipOwner } from '@tmt/browser-ui/work-display';
 import { ChevronDown, ChevronRight, FileText, Plus } from 'lucide-react';
 import { browserUiClasses as ui } from '@tmt/browser-ui/static';
@@ -304,14 +305,15 @@ export function MobileWorkTitle({
     if (!node) return;
     const measure = () => {
       const height = node.getBoundingClientRect().height;
-      if (node.hasAttribute('data-editable') && height > 0) setEditableHeight(height);
-      onSize(height);
+      const editable = node.hasAttribute('data-editable');
+      return () => {
+        if (editable && height > 0) setEditableHeight(height);
+        onSize(height);
+      };
     };
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    measure();
+    const watcher = watchMeasure(node, measure);
     return () => {
-      observer.disconnect();
+      watcher.dispose();
       onSize(0);
     };
   }, [onSize]);

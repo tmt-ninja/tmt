@@ -131,28 +131,30 @@ export function placeStructuredComments(
       },
     ];
   });
-  let next = -Infinity;
-  for (const marker of markers.sort((a, b) => a.top - b.top)) {
-    marker.top = Math.max(marker.top, next);
-    next = marker.top + FRAME_MARKER_TARGET;
-    marker.node.style.setProperty('--colab-comment-top', `${marker.top - marker.rowTop}px`);
-  }
-  let firstMarker = 0;
-  for (const { lane, action, top, inline, bridge } of rows.sort((a, b) => a.top - b.top)) {
-    lane?.style.setProperty('--colab-comment-inline', `${inline}px`);
-    if (!action) continue;
-    action.style.setProperty('--colab-comment-inline', `${inline}px`);
-    while (firstMarker < markers.length && markers[firstMarker]!.top + FRAME_MARKER_TARGET <= top)
-      firstMarker++;
-    let place = top;
-    for (let i = firstMarker; i < markers.length; i++) {
-      const marker = markers[i]!;
-      if (marker.top >= place + FRAME_MARKER_TARGET) break;
-      place = Math.max(place, marker.top + FRAME_MARKER_TARGET);
+  return () => {
+    let next = -Infinity;
+    for (const marker of markers.sort((a, b) => a.top - b.top)) {
+      marker.top = Math.max(marker.top, next);
+      next = marker.top + FRAME_MARKER_TARGET;
+      marker.node.style.setProperty('--colab-comment-top', `${marker.top - marker.rowTop}px`);
     }
-    action.style.setProperty('--colab-comment-top', `${place - top}px`);
-    action.style.setProperty('--colab-comment-bridge', `${bridge}px`);
-  }
+    let firstMarker = 0;
+    for (const { lane, action, top, inline, bridge } of rows.sort((a, b) => a.top - b.top)) {
+      lane?.style.setProperty('--colab-comment-inline', `${inline}px`);
+      if (!action) continue;
+      action.style.setProperty('--colab-comment-inline', `${inline}px`);
+      while (firstMarker < markers.length && markers[firstMarker]!.top + FRAME_MARKER_TARGET <= top)
+        firstMarker++;
+      let place = top;
+      for (let i = firstMarker; i < markers.length; i++) {
+        const marker = markers[i]!;
+        if (marker.top >= place + FRAME_MARKER_TARGET) break;
+        place = Math.max(place, marker.top + FRAME_MARKER_TARGET);
+      }
+      action.style.setProperty('--colab-comment-top', `${place - top}px`);
+      action.style.setProperty('--colab-comment-bridge', `${bridge}px`);
+    }
+  };
 }
 
 export const OUTLINE_STRIP_WIDTH = 40;

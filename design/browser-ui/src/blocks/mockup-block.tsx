@@ -1,3 +1,4 @@
+import { watchMeasure } from '../measure.js';
 import {
   useCallback,
   useEffect,
@@ -329,11 +330,10 @@ export function MockupBlock({
   useLayoutEffect(() => {
     const node = well.current;
     if (!node) return;
-    const update = () => setAvailable(contentWidth(node));
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
-    return () => observer.disconnect();
+    return watchMeasure(node, () => {
+      const width = contentWidth(node);
+      return () => setAvailable(width);
+    }).dispose;
   }, [unavailable]);
   const openFull = (screen = at) => {
     show(screen);
@@ -866,8 +866,8 @@ function MockupStage({
     const update = () => {
       if (fit) {
         if (measure) fillCollapsingRoots(node);
-        needRef.current?.(measure ? Math.max(reported, minContentWidth(node)) : reported);
       }
+      const need = fit && measure ? Math.max(reported, minContentWidth(node)) : reported;
       const stage = node.parentElement;
       const drawn = Math.min(
         8192,
@@ -880,25 +880,31 @@ function MockupStage({
       // measures nothing and keeps its height too.
       const busy = node.querySelector('[aria-busy="true"]') !== null;
       const sized = drawn > 1;
-      setHeight((now) => ((busy || !sized) && drawn < now ? now : drawn));
-      if (!busy && sized && heightKey) rememberHeight(heightKey, Math.round(drawn));
+      return () => {
+        if (fit) needRef.current?.(need);
+        setHeight((now) => ((busy || !sized) && drawn < now ? now : drawn));
+        if (!busy && sized && heightKey) rememberHeight(heightKey, Math.round(drawn));
+      };
     };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
+
     // A frame holds its own overlays and reports its own size: watch only its busy state so a
     // height reported before `aria-busy` clears still sizes the stage once the frame is ready (#8043).
     if (!measure) {
-      const busyObserver = new MutationObserver(update);
+      const { refresh, dispose } = watchMeasure(node, update);
+      const busyObserver = new MutationObserver(refresh);
       busyObserver.observe(node, { subtree: true, attributeFilter: ['aria-busy'] });
       return () => {
-        observer.disconnect();
+        dispose();
         busyObserver.disconnect();
       };
     }
     // Any change deep in the stage can change its content's width or height, or open an overlay in
     // the stage's portal beside the content.
-    const mutations = new MutationObserver(update);
+    const refresh = () => update()();
+    refresh();
+    const observer = new ResizeObserver(refresh);
+    observer.observe(node);
+    const mutations = new MutationObserver(refresh);
     mutations.observe(node.parentElement ?? node, {
       childList: true,
       subtree: true,

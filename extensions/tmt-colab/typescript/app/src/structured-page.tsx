@@ -1,3 +1,4 @@
+import { watchMeasure } from '../../../../../design/browser-ui/src/measure.js';
 import { usePageFact } from './page-facts.js';
 import { markBlockArrival } from './reply-block-references.js';
 import {
@@ -753,46 +754,24 @@ function CommentPlaces({
   tree: BlockTree;
 }) {
   const annotations = usePageFact('annotations');
+  const anchors = annotationKey(annotations);
   const commentInput = useRef({ tree, annotations });
   commentInput.current = { tree, annotations };
   useLayoutEffect(() => {
-    const documentBox = root.current;
-    if (!documentBox) return;
-    const layout = () => {
+    const box = root.current;
+    if (!box) return;
+    const { refresh, dispose } = watchMeasure(box, () => {
       const { annotations, tree } = commentInput.current;
-      placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
-    };
-    let frame = 0;
-    const schedule = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        layout();
-      });
-    };
-    const resize = new ResizeObserver(schedule);
-    // A block's text or a new row places its markers before the frame paints, not a frame later.
-    // Placing writes only styles, which this observer does not watch.
-    const mutations = new MutationObserver(layout);
-    resize.observe(documentBox);
-    mutations.observe(documentBox, { childList: true, subtree: true, characterData: true });
-    documentBox.ownerDocument.fonts.addEventListener('loadingdone', schedule);
-    layout();
+      return placeStructuredComments(box, annotations, (id) => tree.get(id)?.text);
+    });
+    const mutations = new MutationObserver(refresh);
+    mutations.observe(box, { childList: true, subtree: true, characterData: true });
+    box.ownerDocument.fonts.addEventListener('loadingdone', refresh);
     return () => {
-      cancelAnimationFrame(frame);
-      resize.disconnect();
+      dispose();
       mutations.disconnect();
-      documentBox.ownerDocument.fonts.removeEventListener('loadingdone', schedule);
+      box.ownerDocument.fonts.removeEventListener('loadingdone', refresh);
     };
-  }, [root]);
-  // A new or resolved comment, or text an agent changed, moves the markers before the frame paints.
-  // The host builds its anchors anew on every render, so the markers follow what the anchors say:
-  // placing them reads layout, which a render that changed nothing must not pay for.
-  const anchors = annotationKey(annotations);
-  useLayoutEffect(() => {
-    const documentBox = root.current;
-    const { annotations, tree } = commentInput.current;
-    if (documentBox) placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
   }, [anchors, tree, root]);
   return null;
 }

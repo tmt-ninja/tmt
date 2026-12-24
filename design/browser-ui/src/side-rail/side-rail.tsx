@@ -1,3 +1,4 @@
+import { watchMeasure } from '../measure.js';
 import {
   useLayoutEffect,
   useRef,
@@ -106,11 +107,10 @@ export function BrowserSideRail({ label, items, callout, end, scope }: BrowserSi
   const [bar, setBar] = useState(false);
   useLayoutEffect(() => {
     if (!node) return;
-    const read = () => setBar(getComputedStyle(node).flexDirection === 'row');
-    read();
-    const observer = new ResizeObserver(read);
-    observer.observe(node);
-    return () => observer.disconnect();
+    return watchMeasure(node, () => {
+      const next = getComputedStyle(node).flexDirection === 'row';
+      return () => setBar(next);
+    }).dispose;
   }, [node]);
   return (
     <div ref={setNode} className="tmt-side-rail" role="group" aria-label={label}>
