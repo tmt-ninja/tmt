@@ -8,7 +8,11 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
+
+func TestMain(m *testing.M) { os.Exit(clitest.RunGuarded(m, false)) }
 
 func TestOnlyAWorkersHostIsTaken(t *testing.T) {
 	for text, want := range map[string]string{
