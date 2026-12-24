@@ -52,7 +52,7 @@ type visitor struct {
 	page   string
 	member string // whom the page store checks with each change
 	device string
-	name   string // empty where each comment brings its own
+	name   string // empty at a share service, where each comment brings one
 	signer string // the member whose writer signs their comments
 	view   bool   // may only read
 	// check asks again whether they may do this now.
@@ -405,12 +405,15 @@ func (p *guestPeer) comment(ctx context.Context, f guestFrame) error {
 	}
 	defer s.admitted.Done()
 	name := p.who.name
-	if name == "" {
+	if s.files != nil {
 		name = f.Name
 	} else if f.Name != "" {
 		return colabstore.ErrInvalid
 	}
-	err := s.guestComment(ctx, p.who, name, f.Operation, f.Comment)
+	err := page.ErrInvalid
+	if s.files == nil || validPersonName(name) {
+		err = s.guestComment(ctx, p.who, name, f.Operation, f.Comment)
+	}
 	answer := object{"operation": f.Operation}
 	switch {
 	case err == nil:

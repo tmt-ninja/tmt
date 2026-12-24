@@ -391,6 +391,11 @@ func TestCommentsBelongToAPersonAtAnAddress(t *testing.T) {
 	second.joinAs(id(82))
 	viewer.joinAs("")
 	comment := page.GuestComment{Block: id(typedBlock), Body: "Why?"}
+	for i, name := range []string{"", " ", "Sam\nKim", strings.Repeat("x", nameLength+1)} {
+		if answer := say(first, 94+i, name, comment); answer["code"] != "COLAB_INVALID" {
+			t.Fatal(name, answer)
+		}
+	}
 	for range 2 { // the first answer may be lost
 		if answer := say(first, 90, "Sam", comment); answer["code"] != nil {
 			t.Fatal(answer)
@@ -463,6 +468,9 @@ func TestAnAddressOpensOnePageUntilItEnds(t *testing.T) {
 	s.owner("DELETE", "pages/"+id(sharedPageID), nil, 409)
 	s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses", nil, 204)
 	viewer.closed()
+	if code, _ := s.tool(mcpAddress(sharedPageID, mcpLink), "read_page", object{}); code != 404 {
+		t.Fatal(code)
+	}
 	if _, err = visit.Read(t.Context()); !errors.Is(err, pageops.ErrEnded) {
 		t.Fatal(err)
 	}

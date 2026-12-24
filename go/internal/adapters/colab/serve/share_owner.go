@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -123,11 +125,16 @@ func tooLarge(err error) error {
 	return errors.Join(errShareInvalid, err)
 }
 
+// validPersonName admits what a person or an agent is called, on one line.
+func validPersonName(name string) bool {
+	return utf8.ValidString(name) && name != "" && strings.TrimSpace(name) == name && utf8.RuneCountInString(name) <= nameLength && !strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
 func readAddresses(page string, given []givenAddress) (hashes [][32]byte, list []pagestore.Address, err error) {
 	now := uint64(time.Now().UnixMilli())
 	for _, g := range given {
 		hash, ok := colabmodel.Binary(g.Hash, 32)
-		if !ok || len(hash) != 32 || !colabmodel.ValidGeneratedID(g.ID) || g.Kind != pagestore.BrowserAddress && g.Kind != pagestore.MCPAddress || len([]rune(g.Name)) > nameLength || g.Kind == pagestore.BrowserAddress && g.Name != "" {
+		if !ok || len(hash) != 32 || !colabmodel.ValidGeneratedID(g.ID) || g.Kind != pagestore.BrowserAddress && g.Kind != pagestore.MCPAddress || g.Name != "" && (g.Kind == pagestore.BrowserAddress || !validPersonName(g.Name)) {
 			return nil, nil, errShareInvalid
 		}
 		hashes = append(hashes, [32]byte(hash))

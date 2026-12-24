@@ -86,7 +86,7 @@ Any other failure means: try again.
 On the WebSocket a tab first sends `{type:"open", secret, person}`. `person` is a random UUID that this browser keeps. Then the messages
 of a guest follow as they are, with these differences:
 
-- A `comment` also has `name`: what the person calls themself, at most 64 characters.
+- A `comment` also has `name`: what the person calls themself, 1 to 64 characters on one line, without space around it.
 - In `threads`, a thread and a comment that this `person` made through this address have `own:true`. Only such a comment can be
   changed or deleted. Nobody gets the `person` of somebody else. This separates people who hold one address. It is a convenience, no
   protection: the service believes whoever holds the address.
