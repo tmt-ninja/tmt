@@ -98,7 +98,7 @@ func TestDigestExplainPriceExecutable(t *testing.T) {
 		}
 		return got.stdout
 	}
-	const explanation = `"priceExplanation":[{"modelId":"claude-opus-5-5","rows":[{"effectiveFrom":null,"source":"https://platform.claude.com/docs/en/about-claude/pricing","asOf":"2026-11-27","pricingVersion":"2026-12-18"}],"costUnavailable":[]},` +
+	const explanation = `"priceExplanation":[{"modelId":"claude-opus-5-5","rows":[{"effectiveFrom":null,"source":"https://platform.claude.com/docs/en/about-claude/pricing","asOf":"2026-11-27","pricingVersion":"2026-12-24"}],"costUnavailable":[]},` +
 		`{"modelId":"future-model","rows":[],"costUnavailable":["no_price"]}],`
 	clock := regexp.MustCompile(`"observedAtMs":\d+`)
 	plain, explained := run("--json"), run("--json", "--explain-price")
@@ -109,8 +109,8 @@ func TestDigestExplainPriceExecutable(t *testing.T) {
 		t.Fatalf("the flag changed more than its own field:\n%s\n%s", got, plain)
 	}
 	want := "PRICES USED 2\n" +
-		"  claude-opus-5-5  no start date  as of 2026-11-27  table 2026-12-18  https://platform.claude.com/docs/en/about-claude/pricing\n" +
-		"  future-model     no_price                         table 2026-12-18\n"
+		"  claude-opus-5-5  no start date  as of 2026-11-27  table 2026-12-24  https://platform.claude.com/docs/en/about-claude/pricing\n" +
+		"  future-model     no_price                         table 2026-12-24\n"
 	if got := run("--explain-price"); got != want {
 		t.Fatalf("text = %q, want %q", got, want)
 	}

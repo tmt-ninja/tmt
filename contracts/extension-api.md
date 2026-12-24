@@ -1878,7 +1878,7 @@ free-form entry and never refuses a value that is missing from the list.
   symlinks. A missing, oversized, symlinked or malformed cache, or one that lists nothing,
   as on a first run, gives `source: "fallback"` with TMT's maintained Codex list.
 - **Claude** keeps no readable list. Its fallback holds the aliases and full names its
-  `--model` accepts.
+  `--model` accepts, newest first.
 - **agy** reports empty lists, because TMT passes it no effort.
 
 Each driver supplies its own entry through the lifecycle slot `launch_choices`, whose default

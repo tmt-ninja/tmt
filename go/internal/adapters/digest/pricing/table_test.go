@@ -57,18 +57,28 @@ func TestQuotesNameTheRowThatPricedThem(t *testing.T) {
 	}
 }
 
-func TestListPricesCoverCurrentAstraAndNeonModels(t *testing.T) {
+func TestListPricesCoverTheOfferedModels(t *testing.T) {
 	writes := uint64(0)
 	tokens := Tokens{Input: 2_000_000, Cached: 1_000_000, Write: &writes, Output: 1_000_000}
 	for model, want := range map[string]uint64{
 		"gpt-6.3-astra": 48_400_000, "gemini-4-neon": 18_150_000, "gemini-4-neon-low": 18_150_000,
-		"gemini-4-neon-medium": 18_150_000, "gemini-4-neon-high": 18_150_000,
+		"gemini-4-neon-medium": 18_150_000, "gemini-4-neon-high": 18_150_000, "gemini-4-neon-xhigh": 18_150_000,
+		"claude-fable-5-2": 48_200_000, "claude-opus-5-6": 24_200_000, "claude-sonnet-5-6": 12_100_000,
+		"claude-fable-5-1": 60_250_000, "claude-opus-5-5": 24_200_000, "claude-sonnet-5-5": 12_100_000,
+		"gpt-6.2-astra": 48_400_000, "gpt-6.2-sol": 12_100_000, "gpt-6.1-terra": 6_050_000, "gpt-6-luna": 610_000,
+		"gpt-5.6-sol": 35_500_000, "gpt-5.6-terra": 14_200_000, "gpt-5.6-luna": 1_420_000,
+		"gemini-4-carbon": 24_200_000, "gemini-4-carbon-high": 24_200_000, "gemini-4-hydrogen-xhigh": 9_075_000,
+		"gemini-helium": 9_075_000, "gemini-helium-xhigh": 9_075_000,
 	} {
 		if quote, reason := BuiltIn().Quote(model, 7, tokens); reason != "" || quote.USDMicros != want || quote.LowerBound {
 			t.Errorf("%s: got %+v, %q, want %d", model, quote, reason, want)
 		}
 	}
-	if _, reason := BuiltIn().Quote("gpt-6.4-astra", 7, tokens); reason != NoPrice {
-		t.Errorf("an unlisted version borrowed a price: %q", reason)
+	// Haiku 5.5 costs five times as much in requests over 100,000 tokens, and
+	// Digest does not know the size of a request, so its cost stays unknown.
+	for _, model := range []string{"gpt-6.4-astra", "claude-haiku-5-5"} {
+		if _, reason := BuiltIn().Quote(model, 7, tokens); reason != NoPrice {
+			t.Errorf("%s has a price: %q", model, reason)
+		}
 	}
 }
