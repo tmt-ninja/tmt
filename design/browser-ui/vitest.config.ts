@@ -17,5 +17,9 @@ export default defineConfig({
     sortImports: false,
     sortPackageJson: false,
   },
-  test: { include: ['test/**/*.test.ts', 'test/**/*.test.tsx'], passWithNoTests: false },
+  test: {
+    passWithNoTests: false,
+    // Vitest 5.0.1 leaves its transform cache in the temporary folder without a project.
+    projects: [{ extends: true, test: { name: 'browser-ui', include: ['test/**/*.test.ts', 'test/**/*.test.tsx'] } }],
+  },
 });

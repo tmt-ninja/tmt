@@ -17,5 +17,10 @@ export default defineConfig({
       output: { entryFileNames: '[name].js' },
     },
   },
-  test: { clearMocks: false, include: ['src/**/*.test.ts'], passWithNoTests: false },
+  test: {
+    clearMocks: false,
+    passWithNoTests: false,
+    // Vitest 5.0.1 leaves its transform cache in the temporary folder without a project.
+    projects: [{ extends: true, test: { name: 'browser-addon', include: ['src/**/*.test.ts'] } }],
+  },
 });
