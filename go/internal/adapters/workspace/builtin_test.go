@@ -67,8 +67,8 @@ func TestWorkspaceBuiltinCodecAndGenerationInventory(t *testing.T) {
 	if err := os.WriteFile(path, index(2), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := InventoryBuiltin(root); err == nil {
-		t.Fatal("accepted generation with mismatched distinct-member count")
+	if rows, err := InventoryBuiltin(root); err != nil || len(rows) != 0 || len(DamagedFiles(root, "pty", "")) != 1 {
+		t.Fatalf("a generation with mismatched distinct-member count is listed as %+v, %v", rows, err)
 	}
 }
 

@@ -622,9 +622,10 @@ func skipRunningMembers(ctx context.Context, rows []preparedRevival, records []P
 	}
 	live := make(map[string]bool)
 	for _, record := range records {
-		if record.Binding == nil || record.Binding.Session.RuntimeState != "running" {
+		if record.Binding == nil || record.Binding.Session.RuntimeState == "ended" {
 			continue
 		}
+		// "unknown" is a live member too, such as one between two conversations.
 		// An unreadable host decides nothing: resume itself refuses a live agent.
 		observed, err := running(ctx, record.Identity, *record.Binding)
 		live[string(record.Identity.ID)] = observed && err == nil

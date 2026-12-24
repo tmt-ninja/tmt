@@ -14,8 +14,8 @@ import (
 // tmux store (workspace.rs capture_builtin_event :186-188, :477-537): before
 // its capture it reads latest.json, the index and the latest generation, and
 // a changed snapshot's publication checks the retained generations and reads
-// the protected baseline (generations.rs :203-227). An explicit stop needs
-// the baseline at once and keeps refusing a damaged one.
+// the protected baseline (generations.rs :203-227). A damaged one refuses
+// neither a changed capture nor an explicit stop (#8960).
 func TestWorkspaceBuiltinUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations(t *testing.T) {
 	for name, damage := range map[string]func(t *testing.T, path string){
 		"the protected generation is gone": func(t *testing.T, path string) {
@@ -77,15 +77,15 @@ func TestWorkspaceBuiltinUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations
 			if published || !captured || err != nil {
 				t.Errorf("an unchanged capture = published %v, captured %v, %v; want the capture taken and nothing published or refused", published, captured, err)
 			}
-			published, captured, err = capture(members(4, "a", "e"))
-			if published || !captured || err == nil {
-				t.Errorf("a changed capture = published %v, captured %v, %v; want it refused after the capture", published, captured, err)
-			}
-			if forgot, err := ForgetBuiltinMember(t.Context(), root, "a", 5); forgot || err == nil {
-				t.Errorf("an explicit stop on the damaged baseline = %v, %v; want it refused", forgot, err)
-			}
 			if after, err := os.ReadFile(latest); err != nil || !bytes.Equal(after, before) {
 				t.Errorf("latest.json changed: %v", err)
+			}
+			published, captured, err = capture(members(4, "a", "e"))
+			if !published || !captured || err != nil {
+				t.Errorf("a changed capture = published %v, captured %v, %v; want it published", published, captured, err)
+			}
+			if _, err := ForgetBuiltinMember(t.Context(), root, "a", 5); err != nil {
+				t.Errorf("an explicit stop on the damaged baseline = %v", err)
 			}
 		})
 	}

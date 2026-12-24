@@ -185,22 +185,27 @@ describe('when the runs happen (#8939)', () => {
 describe('the ten runs (#8939)', () => {
   const root = fileURLToPath(new URL('../../../', import.meta.url));
   // What `go test -list` names in each build.
-  const commandsFor = (tests: string[], native: string[], standalone: string[] | string) =>
+  const commandsFor = (
+    tests: string[],
+    native: string[],
+    standalone: string[] | string,
+    sharing: string[] = []
+  ) =>
     commands(
       { ...none, go: [{ dir: 'go/internal/adapters/storage', tests }] },
       root,
       {},
       os.tmpdir(),
       (command) => {
-        const names = command.build === 'nativecompat' ? native : standalone;
+        const names = { nativecompat: native, standalone }[command.build] ?? sharing;
         return typeof names === 'string'
           ? { status: 1, output: '', errors: names }
           : { status: 0, output: [...names, 'ok'].join('\n'), errors: '' };
       }
     );
   const list = commandsFor(['TestOpens'], ['TestOpens'], ['TestOpens']);
-  const shape = (tests: string[], native: string[], standalone: string[] | string) =>
-    commandsFor(tests, native, standalone).map((command) => [
+  const shape = (...builds: Parameters<typeof commandsFor>) =>
+    commandsFor(...builds).map((command) => [
       command.build,
       command.once,
       command.args[command.args.indexOf('-run') + 1],
@@ -244,6 +249,15 @@ describe('the ten runs (#8939)', () => {
     ]);
     const only = 'build constraints exclude all Go files in storage';
     expect(shape(['TestA'], ['TestA'], only)).toEqual([['nativecompat', false, '^(TestA)$']]);
+  });
+
+  it('runs a test that only the build with page sharing has ten times there', () => {
+    expect(shape(['TestA', 'TestShare'], ['TestA'], [], ['TestA', 'TestShare'])).toEqual([
+      ['nativecompat', false, '^(TestA)$'],
+      ['nativecompat,colabshare', false, '^(TestShare)$'],
+    ]);
+    const [command] = commandsFor(['TestShare'], [], [], ['TestShare']);
+    expect(command.args.join(' ')).toContain('-tags nativecompat,colabshare');
   });
 
   it('keeps a test that no build has, so that it is red as not run', () => {
