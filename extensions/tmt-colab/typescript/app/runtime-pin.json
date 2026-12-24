@@ -11,10 +11,10 @@
   "chunks": [
     {
       "name": "base",
-      "path": "assets/colab-runtime-base-dd13dc5ec3dc3df7.js",
-      "sha256": "dd13dc5ec3dc3df7e4b17d659ad1e5fed940c07243c97de83c0147d1f31c5d79",
-      "length": 24935,
-      "gzip": 9130
+      "path": "assets/colab-runtime-base-a4e2b1e9b6a85d00.js",
+      "sha256": "a4e2b1e9b6a85d00685e345c91abc30af994c26d187ff6a7d351e7bfd8eda1e0",
+      "length": 24978,
+      "gzip": 9156
     },
     {
       "name": "tailwind",
@@ -80,7 +80,7 @@
   },
   "binder": {
     "path": "assets/colab-standalone-binder.js",
-    "sha256": "6a5298d684afc20129fdd3eef8f321f853d49994cad84d3b8baa4c06ac90aeb3",
+    "sha256": "271107f339945288a3d3b45e1d581d242d785615a09f9fbbff8be36cbb60354c",
     "length": 118622
   }
 }
