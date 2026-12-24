@@ -34,7 +34,7 @@ import {
   joinTarget,
   moveBlock,
   newQuestionProps,
-  nudgeBlock,
+  nudgeBlocks,
   QUESTION_TITLE_POINTS,
   type QuestionEdit,
   questionRefusal,
@@ -2870,8 +2870,14 @@ export function useBlockEditing(
         return;
       }
       if (action === 'move-up' || action === 'move-down') {
-        gesture(nudgeBlock(tree, id, action === 'move-up' ? 'up' : 'down'));
-        setSelection(selectBlock(id));
+        const range = selectedIds(tree, selection);
+        gesture(
+          nudgeBlocks(
+            tree,
+            range.includes(id) ? range : [id],
+            action === 'move-up' ? 'up' : 'down',
+          ),
+        );
         return;
       }
       // Duplicate: a copy right after it, a card with copies of its blocks.
@@ -2879,7 +2885,7 @@ export function useBlockEditing(
       const copy = gesture(ops) && ops[0]?.op === 'insert' ? ops[0].id : undefined;
       if (copy) setSelection(selectBlock(copy));
     },
-    [canCopyBlockLink, copyBlockLink, deleteIds, gesture],
+    [canCopyBlockLink, copyBlockLink, deleteIds, gesture, selection],
   );
 
   /** A drop from the handle: `id` goes to `index` among `parent`'s children. */
@@ -2996,10 +3002,11 @@ export function useBlockEditing(
   );
   const openBlockMenu = useCallback(
     (id: string) => {
-      selectForKeyboard(id);
+      // Opening a handle within the selection keeps both ends for Move up and Move down.
+      if (!selectedIds(treeRef.current, selection).includes(id)) selectForKeyboard(id);
       setBlockMenu({ id, active: BLOCK_MENU_ACTIONS[0] });
     },
-    [selectForKeyboard],
+    [selectForKeyboard, selection],
   );
 
   /** Insert a paragraph and move the one editor to it while the batch settles. */

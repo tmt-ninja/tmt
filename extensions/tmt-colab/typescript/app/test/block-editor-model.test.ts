@@ -24,7 +24,7 @@ import {
   listNumber,
   moveBlock,
   newQuestionProps,
-  nudgeBlock,
+  nudgeBlocks,
   QUESTION_CHOICE_BYTES,
   QUESTION_CHOICES,
   questionChoice,
@@ -282,13 +282,40 @@ describe('gestures to ops, and undo', () => {
     const tree = new BlockTree(page());
     const order = (ops: BlockOp[], parent: Parent = PAGE_PARENT) =>
       ids(new BlockTree(apply(page(), ops)).children(parent));
-    expect(order(nudgeBlock(tree, 'two', 'up'))).toEqual(['one', 'two', 'box']);
-    expect(order(nudgeBlock(tree, 'one', 'down'))).toEqual(['box', 'one', 'two']);
-    expect(order(nudgeBlock(tree, 'in-a', 'up'))).toEqual(['one', 'in-a', 'box', 'two']);
-    expect(order(nudgeBlock(tree, 'in-b', 'down'))).toEqual(['one', 'box', 'in-b', 'two']);
-    expect(nudgeBlock(tree, 'one', 'up')).toEqual([]);
-    expect(nudgeBlock(tree, 'two', 'down')).toEqual([]);
-    roundTrip(page(), nudgeBlock(tree, 'in-a', 'up'));
+    expect(order(nudgeBlocks(tree, ['two'], 'up'))).toEqual(['one', 'two', 'box']);
+    expect(order(nudgeBlocks(tree, ['one'], 'down'))).toEqual(['box', 'one', 'two']);
+    expect(order(nudgeBlocks(tree, ['in-a'], 'up'))).toEqual(['one', 'in-a', 'box', 'two']);
+    expect(order(nudgeBlocks(tree, ['in-b'], 'down'))).toEqual(['one', 'box', 'in-b', 'two']);
+    expect(nudgeBlocks(tree, ['one'], 'up')).toEqual([]);
+    expect(nudgeBlocks(tree, ['two'], 'down')).toEqual([]);
+    roundTrip(page(), nudgeBlocks(tree, ['in-a'], 'up'));
+  });
+  it('moves the direct children of the nearest shared parent and undoes them together', () => {
+    const records = [...page(), block('in-c', 't', 'box'), block('three', 't')];
+    const tree = new BlockTree(records);
+    const check = (
+      selection: string[],
+      direction: 'up' | 'down',
+      top: string[],
+      inside: string[],
+    ) => {
+      const ops = nudgeBlocks(tree, selection, direction);
+      const moved = new BlockTree(apply(records, ops));
+      expect(ids(moved.children())).toEqual(top);
+      expect(ids(moved.children('box'))).toEqual(inside);
+      roundTrip(records, ops);
+    };
+    const top = ['one', 'box', 'two', 'three'];
+    const inside = ['in-a', 'in-b', 'in-c'];
+    check(['in-a', 'in-b'], 'down', top, ['in-c', 'in-a', 'in-b']);
+    check(['in-b', 'in-c'], 'up', top, ['in-b', 'in-c', 'in-a']);
+    check(['in-a', 'in-b'], 'up', ['one', 'in-a', 'in-b', 'box', 'two', 'three'], ['in-c']);
+    check(['in-b', 'in-c'], 'down', ['one', 'box', 'in-b', 'in-c', 'two', 'three'], ['in-a']);
+    check(['in-b', 'in-c', 'two'], 'down', ['one', 'three', 'box', 'two'], inside);
+    check(['one', 'box', 'in-a'], 'down', ['two', 'one', 'box', 'three'], inside);
+    check(['in-c', 'two'], 'up', ['box', 'two', 'one', 'three'], inside);
+    expect(nudgeBlocks(tree, ['one', 'box', 'in-a'], 'up')).toEqual([]);
+    expect(nudgeBlocks(tree, ['two', 'three'], 'down')).toEqual([]);
   });
   it('deletes each selected block once, in reading order, and undo restores them', () => {
     const tree = new BlockTree(page());
