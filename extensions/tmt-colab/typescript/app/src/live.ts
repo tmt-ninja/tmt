@@ -813,7 +813,7 @@ export class Live implements PageBinding {
               this.#progress = null;
               void this.#progressReads.refresh();
             }
-            this.#showDocument(value);
+            this.#showDocument(this.#admitted);
             this.#pendingView = { value: this.#admitted, admission: a, open };
             if (!this.#processingViews) {
               this.#processingViews = true;
