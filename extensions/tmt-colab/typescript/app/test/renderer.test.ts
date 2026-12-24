@@ -370,7 +370,10 @@ test('late headings skip preceding text and quotes retain normalized DOM offsets
   };
   const selector = runInNewContext(
     `${collect}\n${match}
-    const map = collect();
+    const work = collecting(document.body);
+    let step = work.next();
+    while (!step.done) step = work.next();
+    const map = step.value;
     const selector = headingSelector(map, heading, 'Last 🌍');
     for (const step of quoting(map, selector));
     selector`,

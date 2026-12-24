@@ -1104,7 +1104,7 @@
           const sizeObserver = new ResizeObserver(() => {
             scheduleHeight();
             schedule();
-            capture();
+            selectionMoved();
             scheduleOutline();
           });
           // BEGIN FRAME LINKS
@@ -1638,15 +1638,30 @@
             range.setEnd(map.nodes[end], map.offsets[end] + map.points[end].length);
             return range;
           }
-          /** The text at once, for a selection, which has to answer at once. */
-          function collect() {
-            const deadline = performance.now() + 20,
-              work = collecting(document.body);
-            for (;;) {
-              const step = work.next();
-              if (performance.now() > deadline) throw new Error('text budget');
-              if (step.done) return step.value;
-            }
+          /** The quote of the text in `range`, or null where it holds none. */
+          function* quoted(range) {
+            const map = yield* collecting(document.body);
+            // The points stand in document order, so each end is found by halving.
+            const first = (after) => {
+              let low = 0,
+                high = map.points.length;
+              while (low < high) {
+                const middle = (low + high) >> 1;
+                if (after(middle)) high = middle;
+                else low = middle + 1;
+              }
+              return low;
+            };
+            const start = first((i) => range.comparePoint(map.nodes[i], map.offsets[i]) >= 0),
+              end = first(
+                (i) => range.comparePoint(map.nodes[i], map.offsets[i] + map.points[i].length) > 0,
+              );
+            if (end <= start) return null;
+            return {
+              exact: map.points.slice(start, end).join(''),
+              prefix: map.points.slice(Math.max(0, start - 32), start).join(''),
+              suffix: map.points.slice(end, end + 32).join(''),
+            };
           }
           /** Puts the range of each item found at that item's own index. */
           function* locating(map, items, ranges) {
@@ -1850,9 +1865,9 @@
               getSelection()?.removeAllRanges();
               getSelection()?.addRange(range);
             }
-            const quote = capture();
-            if (quote) parent.postMessage({ type: 'colab.render.annotate', renderId }, '*');
-            else {
+            captureFor((quote) => {
+              if (quote)
+                return parent.postMessage({ type: 'colab.render.annotate', renderId }, '*');
               clearTarget();
               hint = frameNode('span');
               hint.dataset.colabHighlight = '';
@@ -1863,65 +1878,78 @@
               hint.style.cssText = `position:absolute;pointer-events:none;z-index:2147483646;max-width:calc(100vw - 32px);padding:4px 8px;border:1px solid #888;background:#fff;color:#555;font:12px/1.4 sans-serif;left:${Math.max(8, Math.min(innerWidth - 220, event.clientX)) + scrollX}px;top:${event.clientY + scrollY + 12}px`;
               document.body.append(hint);
               hintTimer = setTimeout(clearTarget, 2000);
-            }
+            });
           }
           let selected = JSON.stringify({ selector: null, rect: null });
           let pointerSelecting = false,
             keyboardSelecting = false,
             selectionFrame;
+          let stopReading, afterReading;
+          /** Reads the selection and tells the page. A long page or a busy computer takes several
+           * slices, and what the page knows stands until the end: only a selection that is gone is
+           * reported as none, never one that could not be read (#9049). */
           function capture() {
-            if (stopped || pointerSelecting || keyboardSelecting) return;
-            let selector = null,
-              rect = null;
-            try {
-              const selection = getSelection();
-              if (selection?.rangeCount === 1 && !selection.isCollapsed) {
-                const range = selection.getRangeAt(0),
-                  map = collect();
-                let start = -1,
-                  end = -1;
-                const deadline = performance.now() + 20;
-                for (let i = 0; i < map.points.length; i++) {
-                  if ((i & 127) === 0 && performance.now() > deadline)
-                    throw new Error('selection budget');
-                  const a = range.comparePoint(map.nodes[i], map.offsets[i]),
-                    b = range.comparePoint(map.nodes[i], map.offsets[i] + map.points[i].length);
-                  if (a === 1) break;
-                  if (a === 0 && b === 0) {
-                    if (start < 0) start = i;
-                    end = i + 1;
-                  }
-                }
-                if (start >= 0 && end > start)
-                  selector = {
-                    exact: map.points.slice(start, end).join(''),
-                    prefix: map.points.slice(Math.max(0, start - 32), start).join(''),
-                    suffix: map.points.slice(end, end + 32).join(''),
-                  };
-                if (!validQuote(selector)) selector = null;
-                if (selector) {
-                  // Place the affordance at the focus end, including backward selections.
-                  const end = document.createRange();
-                  end.setStart(selection.focusNode, selection.focusOffset);
-                  end.collapse(true);
-                  let box = end.getBoundingClientRect();
-                  if (!box.height) {
-                    const boxes = range.getClientRects();
-                    const forward =
-                      selection.anchorNode === range.startContainer &&
-                      selection.anchorOffset === range.startOffset;
-                    box = boxes[forward ? boxes.length - 1 : 0] ?? range.getBoundingClientRect();
-                  }
-                  if (box.height > 0)
-                    rect = { x: box.x, y: box.y, width: box.width, height: box.height };
-                  else selector = null;
-                }
-              }
-            } catch {
-              selector = null;
+            stopReading?.();
+            stopReading = undefined;
+            const selection = getSelection(),
+              held = stopped || pointerSelecting || keyboardSelecting;
+            if (held || selection?.rangeCount !== 1 || selection.isCollapsed) {
+              const then = afterReading;
+              afterReading = undefined;
+              if (!held) publishSelection(null, null);
+              then?.(null);
+              return;
             }
-            publishSelection(selector, rect);
-            return selector;
+            const range = selection.getRangeAt(0);
+            let read = false,
+              ended = false,
+              selector = null,
+              rect = null;
+            function* reading() {
+              selector = yield* quoted(range);
+              if (!validQuote(selector)) selector = null;
+              if (selector) {
+                // Place the affordance at the focus end, including backward selections.
+                const end = document.createRange();
+                end.setStart(selection.focusNode, selection.focusOffset);
+                end.collapse(true);
+                let box = end.getBoundingClientRect();
+                if (!box.height) {
+                  const boxes = range.getClientRects();
+                  const forward =
+                    selection.anchorNode === range.startContainer &&
+                    selection.anchorOffset === range.startOffset;
+                  box = boxes[forward ? boxes.length - 1 : 0] ?? range.getBoundingClientRect();
+                }
+                if (box.height > 0)
+                  rect = { x: box.x, y: box.y, width: box.width, height: box.height };
+                else selector = null;
+              }
+              read = true;
+            }
+            const stop = inSlices(reading(), () => {
+              const then = afterReading;
+              ended = true;
+              stopReading = afterReading = undefined;
+              if (read) publishSelection(selector, rect);
+              then?.(selector);
+            });
+            if (!ended) stopReading = stop;
+          }
+          /** Reads the selection for a step that needs its quote, or null where there is none. */
+          function captureFor(then) {
+            afterReading = then;
+            capture();
+          }
+          /** The place of the selection changed, not its text: a reading under way measures it. */
+          const selectionMoved = () => {
+            if (!stopReading) capture();
+          };
+          /** Nothing is selected, or a new selection begins: a reading under way is void. */
+          function dropSelection() {
+            stopReading?.();
+            stopReading = afterReading = undefined;
+            publishSelection(null, null);
           }
           function publishSelection(selector, rect) {
             const next = JSON.stringify({ selector, rect });
@@ -1953,16 +1981,13 @@
           // Always let the next selection report through, even when its matching up event was lost.
           const endGesture = () => {
             resetGesture();
-            return capture();
+            capture();
           };
           const selectionChanged = () => {
             // A new drag collapses the previous range before extending it. Its endpoint, not
             // that intermediate selectionchange, owns completion and annotation admission.
             if (stopped || pointerSelecting || keyboardSelecting) return;
-            if (getSelection()?.isCollapsed) {
-              endGesture();
-              return;
-            }
+            if (getSelection()?.isCollapsed) return dropSelection();
             scheduleCapture();
           };
           // The reader's own input lands in this frame, where the page never sees it: one notice at
@@ -1990,12 +2015,12 @@
               moved: false,
             };
             pointerSelecting = true;
-            publishSelection(null, null);
+            dropSelection();
           };
           const finishSelection = (event) => {
             if (!pointerSelecting) return;
-            const quote = endGesture();
-            if (
+            // The click of this same press belongs to the selection, also while it is being read.
+            completedSelection =
               selecting &&
               event.isTrusted &&
               !event.altKey &&
@@ -2004,24 +2029,26 @@
               !event.shiftKey &&
               (!gesture || gesture.moved || performance.now() - gesture.startedAt < 500) &&
               !editingTarget(event.target) &&
-              !getSelection()?.isCollapsed &&
-              quote
-            ) {
-              completedSelection = true;
-              parent.postMessage({ type: 'colab.render.annotate', renderId }, '*');
-            }
+              !getSelection()?.isCollapsed;
+            resetGesture();
+            if (!completedSelection) return capture();
+            captureFor((quote) => {
+              if (quote) parent.postMessage({ type: 'colab.render.annotate', renderId }, '*');
+            });
           };
           const cancelSelection = () => {
             gesture = undefined;
             pointerSelecting = false;
             keyboardSelecting = false;
-            publishSelection(null, null);
+            dropSelection();
           };
           const finishKeyboardSelection = (event) => {
             if (!keyboardSelecting) return;
-            const quote = endGesture();
-            if (selecting && event.isTrusted && !editingTarget(event.target) && quote)
-              parent.postMessage({ type: 'colab.render.annotate', renderId }, '*');
+            resetGesture();
+            if (!selecting || !event.isTrusted || editingTarget(event.target)) return capture();
+            captureFor((quote) => {
+              if (quote) parent.postMessage({ type: 'colab.render.annotate', renderId }, '*');
+            });
           };
           // The selected thread's passage takes the stronger tint and a solid 2 px underline, above the
           // hover look, so it holds while the pointer crosses it; its lane marker, or the `+n`
@@ -3444,7 +3471,7 @@
               // A sent annotation's passage is marked now; the text selection and its control go.
               getSelection()?.removeAllRanges();
               resetGesture();
-              publishSelection(null, null);
+              dropSelection();
               return;
             }
             if (
@@ -3844,7 +3871,7 @@
               ((event.ctrlKey || event.metaKey) && event.code === 'KeyA')
             ) {
               keyboardSelecting = true;
-              publishSelection(null, null);
+              dropSelection();
               return;
             }
             if (isColabShortcut(event, editing)) {
@@ -3856,11 +3883,16 @@
                 }
                 parent.postMessage({ type: 'colab.render.key', renderId, key: event.key }, '*');
               } else {
-                const type =
-                  !selecting && capture()
-                    ? 'colab.render.annotate'
-                    : 'colab.render.toggle-selection';
-                parent.postMessage({ type, renderId }, '*');
+                const tell = (quote) =>
+                  parent.postMessage(
+                    {
+                      type: quote ? 'colab.render.annotate' : 'colab.render.toggle-selection',
+                      renderId,
+                    },
+                    '*',
+                  );
+                if (selecting) tell(null);
+                else captureFor(tell);
               }
               return;
             }
@@ -3873,8 +3905,9 @@
               event.key === 'Enter'
             ) {
               event.preventDefault();
-              capture();
-              parent.postMessage({ type: 'colab.render.annotate', renderId }, '*');
+              captureFor(() =>
+                parent.postMessage({ type: 'colab.render.annotate', renderId }, '*'),
+              );
             }
           };
           document.addEventListener('keydown', annotate);
@@ -3884,8 +3917,8 @@
           if (!inlinePreview) {
             addEventListener('resize', clearTarget);
             addEventListener('scroll', clearTarget, { passive: true });
-            addEventListener('resize', capture);
-            addEventListener('scroll', capture, { passive: true });
+            addEventListener('resize', selectionMoved);
+            addEventListener('scroll', selectionMoved, { passive: true });
             addEventListener('scroll', scheduleLocks, { passive: true });
             addEventListener('resize', schedule);
             addEventListener('resize', scheduleOutline);
@@ -3977,6 +4010,7 @@
               stopped = true;
               clearTimeout(timer);
               stopPass?.();
+              stopReading?.();
               clearTimeout(heightTimer);
               clearTimeout(schemeTimer);
               cancelAnimationFrame(selectionFrame);
@@ -4007,8 +4041,8 @@
               document.removeEventListener('keydown', annotate);
               removeEventListener('resize', clearTarget);
               removeEventListener('scroll', clearTarget);
-              removeEventListener('resize', capture);
-              removeEventListener('scroll', capture);
+              removeEventListener('resize', selectionMoved);
+              removeEventListener('scroll', selectionMoved);
               removeEventListener('scroll', scheduleLocks);
               CSS.highlights?.delete('colab-edit-locks');
               removeEventListener('resize', schedule);
