@@ -87,15 +87,24 @@ for (const [name,path,target] of [['list','/work/list',list],['work','/',work]])
 }
 test('measure production',async({browser})=>{
   test.setTimeout(120000);
-  for (const [name,path,target] of [['list','/work/list?stage=all',list],['work','/',work],['direct','/pages/welcome','iframe']]) {
+  for (const [name,path,target] of [['direct','/pages/welcome','iframe'],['list','/work/list?stage=all',list],['work','/',work]]) {
     const results=[];
-    for(let i=0;i<12;i++){
+    for(let i=0;i<(name==="direct"?24:12);i++){
       const p=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
       p.on('pageerror',e=>console.log('production',e.message.slice(0,160)));
       await p.addInitScript((target)=>{
         function frame(){
           const el=document.querySelector(target);
-          if(el?.getBoundingClientRect().height)performance.mark('first-view');
+          if(el?.getBoundingClientRect().height) {
+            performance.mark('first-view');
+            if(target==='iframe'){
+              function ready(){
+                if(document.querySelector('.page-connection.live'))performance.mark('content-ready');
+                else requestAnimationFrame(ready);
+              }
+              ready();
+            }
+          }
           else requestAnimationFrame(frame);
         }
         requestAnimationFrame(frame);
@@ -104,6 +113,12 @@ test('measure production',async({browser})=>{
       await expect(p.locator(target).first()).toBeVisible({timeout:5000});
       await p.waitForFunction(()=>performance.getEntriesByName('first-view').length>0);
       const t=await p.evaluate(()=>performance.getEntriesByName('first-view')[0].startTime);
+      if(name==='direct'){
+        await p.waitForFunction(()=>performance.getEntriesByName('content-ready').length>0,undefined,{timeout:5000});
+        const ready=await p.evaluate(()=>performance.getEntriesByName('content-ready')[0].startTime);
+        console.log('direct sample',i,t,ready);
+        writeFileSync(out+'-ready-'+i+'.json',JSON.stringify({frame:t,ready}));
+      }
       if(i===0){
         await p.screenshot({path:out+'-production-'+name+'.png'});
         if(name==='work')await p.evaluate(async()=>{const path='/assets/colab-module.js'; await import(path);});

@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 22
     env:
       BASE: ed674a812f7122029bf26a35d85764b7aac04258
-      CANDIDATE: 6075050ca7e7ecafa4d4253e510e86d290e09d92
+      CANDIDATE: df506d49bedd7625adf59509d1f2555386888cd7
     steps:
       - uses: actions/checkout@v4
         with:
