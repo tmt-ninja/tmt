@@ -1,672 +1,864 @@
 name: Colab browser verification
-run-name: ${{ inputs.release_cut && format('Colab pinned release cut {0}', inputs.release_cut) || '' }}
-
-# Advisory evidence for L1 acceptance and the app component specs; never part of the required CI aggregates.
-# Release cuts dispatch the Linux suite for the exact cut SHA, isolated by run ID. An alpha cut runs
-# the real flows only; the app component specs run on pull requests and once a day.
-on:
-  pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
-  schedule:
-    # Monday stress shares the weekly suite's binary build.
-    - cron: '23 5 * * 1'
-    - cron: '37 2 * * 0,2-6'
-  workflow_dispatch:
-    inputs:
-      release_cut:
-        description: Exact main commit requested by the release cut
-        required: false
-        type: string
-      component_specs:
-        description: Also run the app component specs for this release cut (a cut with a non-alpha version)
-        required: false
-        default: false
-        type: boolean
-
+run-name: Published Colab .768 QA-060 and Comments vs .767
+on: workflow_dispatch
 permissions: {}
-
 jobs:
-  changes:
-    name: Select affected Colab browser checks
-    # Adding the acceptance label reads the selection too, so a selected head never runs twice.
-    if: github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')
-    concurrency:
-      group: colab-browser-changes-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && '-label' || '' }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+  published:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ['1440 light','390 light','1440 dark','390 dark','before','after']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
     permissions:
       contents: read
-    outputs:
-      colab_harness: ${{ steps.scope.outputs.colab_harness || 'false' }}
-      colab_app: ${{ steps.scope.outputs.colab_app || 'false' }}
-      colab_component_specs: ${{ steps.scope.outputs.colab_component_specs }}
-      colab_component_shards: ${{ steps.shards.outputs.matrix }}
-      colab_served: ${{ steps.scope.outputs.colab_served || 'false' }}
-      colab_acceptance: ${{ steps.scope.outputs.colab_acceptance || 'false' }}
-      colab_smoke: ${{ steps.scope.outputs.colab_smoke || 'false' }}
+    env:
+      VERSION: ${{ matrix.suite == 'before' && '767' || '768' }}
+      SUITE: ${{ matrix.suite }}
+      GOFLAGS: -trimpath
+      TMT_ACCEPTANCE_KEEP: '1'
+      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/public
     steps:
-      - name: Verify the dispatched release commit
-        if: inputs.release_cut != ''
+      - run: echo "TMT_ACCEPTANCE_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: The public binaries
         env:
-          CUT: ${{ inputs.release_cut }}
           GH_TOKEN: ${{ github.token }}
-        shell: bash
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF" == refs/heads/main && "$CUT" =~ ^[0-9a-f]{40}$ ]] || exit 1
-          # Only a commit already on main may supply code to these jobs.
-          if [[ "$CUT" != "$GITHUB_SHA" ]]; then
-            base=$(gh api "repos/$GITHUB_REPOSITORY/compare/$CUT...$GITHUB_SHA" --jq '.merge_base_commit.sha')
-            test "$base" = "$CUT"
-          fi
-      - if: github.event_name == 'pull_request'
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - if: github.event_name == 'pull_request'
-        uses: ./.github/actions/setup-tooling
-      # Acceptance selection reads all three Go executable closures with go list.
-      - if: github.event_name == 'pull_request'
-        uses: ./.github/actions/setup-go-toolchain
-        with:
-          go-mod: go/go.mod
-      # See ci.yml: the one-commit checkout gains the history that selection compares.
-      - name: Fetch the pull request's selection history
-        if: github.event_name == 'pull_request'
-        timeout-minutes: 3
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: sh scripts/retry-command.sh 3 5 node typescript/scripts/ci-scope.mjs fetch-history "$BASE_SHA" "$HEAD_SHA"
-      - name: Select consumers from both sides of the diff
-        if: github.event_name == 'pull_request'
-        id: scope
-        env:
-          GIT_NO_LAZY_FETCH: 1
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node typescript/scripts/ci-scope.mjs "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
-      - name: Size the component shards for the selected specs
-        if: steps.scope.outputs.colab_app == 'true'
-        id: shards
-        env:
-          COLAB_COMPONENT_SPECS: ${{ steps.scope.outputs.colab_component_specs }}
-        run: |
-          matrix="$(node typescript/scripts/colab-acceptance-shards.mjs plan)"
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-
-  colab-browser:
-    name: Colab browser (${{ github.event_name == 'pull_request' && 'Chromium' || 'Chromium, Firefox; WebKitGTK refusal' }})
-    needs: changes
-    concurrency:
-      group: colab-browser-interop-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    if: github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && needs.changes.outputs.colab_harness == 'true')
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.release_cut }}
-          persist-credentials: false
-      - &verify-release-cut
-        name: Verify checked out release cut
-        if: inputs.release_cut != ''
-        env:
-          CUT: ${{ inputs.release_cut }}
-        run: test "$(git rev-parse HEAD)" = "$CUT"
-      - uses: ./.github/actions/setup-tooling
-      - name: Prepare browser evidence and binary paths
-        run: |
-          mkdir -p "$RUNNER_TEMP/colab-browser-results"
-          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-browsers" >> "$GITHUB_ENV"
-          echo "COLAB_REPORT=$RUNNER_TEMP/colab-browser-results/report.json" >> "$GITHUB_ENV"
-      - name: Install frozen browser tooling
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-client --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - name: Install frozen app tooling for the refusal proof
-        if: github.event_name != 'pull_request'
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - name: Build the normal app for the refusal proof
-        if: github.event_name != 'pull_request'
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app --fail-if-no-match build
-      - name: Read pinned Playwright version
-        id: playwright
-        working-directory: extensions/tmt-colab/typescript/colab-client
-        run: node -p '"version=" + require("playwright/package.json").version' >> "$GITHUB_OUTPUT"
-      - name: Restore browser binaries
-        id: browsers
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
-          key: colab-playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-      - name: Install Linux dependencies for PRs
-        if: github.event_name == 'pull_request'
-        uses: ./.github/actions/install-chromium-deps
-      - name: Install Chromium for PRs
-        if: github.event_name == 'pull_request'
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-client exec playwright install chromium
-      # Playwright 1.63.0 tools + Chromium, Firefox and WebKit on ubuntu-latest x64.
-      - name: Select safety net libraries for Ubuntu
-        id: safety-deps
-        if: github.event_name != 'pull_request'
-        shell: bash
-        run: |
-          source /etc/os-release
-          case "$ID:$VERSION_ID" in
-            ubuntu:24.04) echo 'packages=libavcodec60 libicu74 libvpx9 libxml2 libx264-164' ;;
-            ubuntu:26.04) echo 'packages=libavcodec62 libicu78 libvpx12 libxml2-16 libx264-165' ;;
-            *) echo "Unsupported Playwright image: $ID $VERSION_ID" >&2; exit 1 ;;
-          esac >> "$GITHUB_OUTPUT"
-      - name: Install Linux dependencies for the safety net
-        if: github.event_name != 'pull_request'
-        uses: ./.github/actions/apt-install
-        with:
-          packages: >-
-            xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6
-            xfonts-cyrillic xfonts-scalable fonts-liberation fonts-ipafont-gothic
-            fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf libasound2t64
-            libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64
-            libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6
-            libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
-            libcairo-gobject2 libgdk-pixbuf-2.0-0 libgtk-3-0t64 libpangocairo-1.0-0 libx11-xcb1
-            libxcb-shm0 libxcursor1 libxi6 libxrender1 gstreamer1.0-libav
-            gstreamer1.0-plugins-bad gstreamer1.0-plugins-base gstreamer1.0-plugins-good
-            libatomic1 libenchant-2-2 libepoxy0 libevent-2.1-7t64 libflite1 libgles2
-            libgstreamer-gl1.0-0 libgstreamer-plugins-bad1.0-0 libgstreamer-plugins-base1.0-0
-            libgstreamer1.0-0 libgtk-4-1 libharfbuzz-icu0 libharfbuzz0b libhyphen0
-            libjpeg-turbo8 liblcms2-2 libmanette-0.2-0 libopus0 libpng16-16t64 libsecret-1-0
-            libwayland-client0 libwayland-egl1 libwayland-server0 libwebp7 libwebpdemux2
-            libwoff1 libxslt1.1 libavif16
-            ${{ steps.safety-deps.outputs.packages }}
-      - name: Install all three engines for the safety net
-        if: github.event_name != 'pull_request'
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-client exec playwright install chromium firefox webkit
-      - name: Set up Go for the checkout-built browser peer
-        uses: ./.github/actions/setup-go-toolchain
-        with:
-          go-mod: go/go.mod
-      - name: Verify Chromium corpus and interop for PRs
-        if: github.event_name == 'pull_request'
-        working-directory: typescript
-        shell: bash
-        run: pnpm --filter @tmt/colab-client --fail-if-no-match test:browser --engines chromium 2>&1 | tee "$RUNNER_TEMP/colab-browser-results/harness.log"
-      - name: Verify strict Chromium and Firefox plus WebKitGTK refusal for the safety net
-        if: github.event_name != 'pull_request'
-        working-directory: typescript
-        shell: bash
-        env:
-          COLAB_EXPECT_REFUSED_ENGINES: webkit
-        run: pnpm --filter @tmt/colab-client --fail-if-no-match test:browser --engines chromium,firefox,webkit 2>&1 | tee "$RUNNER_TEMP/colab-browser-results/harness.log"
-      - name: Upload available browser evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: colab-browser-results
-          path: ${{ runner.temp }}/colab-browser-results
-          if-no-files-found: warn
-          retention-days: 7
-      - name: Save browser binaries on main only
-        if: github.ref == 'refs/heads/main' && steps.browsers.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
-          key: ${{ steps.browsers.outputs.cache-primary-key }}
-
-  colab-webkit-macos:
-    name: Colab WebKit conformance (macOS)
-    if: github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
-    concurrency:
-      group: colab-browser-webkit-macos-${{ github.ref }}
-      cancel-in-progress: false
-    runs-on: macos-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-tooling
-      - name: Prepare browser evidence and binary paths
-        run: |
-          mkdir -p "$RUNNER_TEMP/colab-webkit-macos-results"
-          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-browsers" >> "$GITHUB_ENV"
-          echo "COLAB_REPORT=$RUNNER_TEMP/colab-webkit-macos-results/report.json" >> "$GITHUB_ENV"
-      - name: Install frozen browser tooling
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-client --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - name: Read pinned Playwright version
-        id: playwright
-        working-directory: extensions/tmt-colab/typescript/colab-client
-        run: node -p '"version=" + require("playwright/package.json").version' >> "$GITHUB_OUTPUT"
-      - name: Restore browser binaries
-        id: browsers
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
-          key: colab-playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-      - name: Install WebKit for macOS conformance
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-client exec playwright install webkit
-      - name: Set up Go for the checkout-built browser peer
-        uses: ./.github/actions/setup-go-toolchain
-        with:
-          go-mod: go/go.mod
-      - name: Verify strict WebKit corpus and interop
-        working-directory: typescript
-        shell: bash
-        run: pnpm --filter @tmt/colab-client --fail-if-no-match test:browser --engines webkit 2>&1 | tee "$RUNNER_TEMP/colab-webkit-macos-results/harness.log"
-      - name: Upload available browser evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: colab-webkit-macos-results
-          path: ${{ runner.temp }}/colab-webkit-macos-results
-          if-no-files-found: warn
-          retention-days: 7
-      - name: Save browser binaries on main only
-        if: github.ref == 'refs/heads/main' && steps.browsers.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
-          key: ${{ steps.browsers.outputs.cache-primary-key }}
-
-  colab-app:
-    name: Colab app component specs (Chromium, shard ${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: changes
-    concurrency:
-      group: colab-browser-app-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}-${{ matrix.shard }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    # One of the two crons fires each day, so every day runs all shards on main.
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (!inputs.release_cut || inputs.component_specs)) || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    # Whole files are balanced by measured duration (#3618), using the acceptance helper.
-    # Every file runs once; each shard owns its concurrency group and evidence.
-    strategy:
-      fail-fast: false
-      matrix:
-        # Daily runs, dispatches and whole-suite PRs run all fifteen; a PR that names specs runs fewer.
-        shard: ${{ fromJSON(needs.changes.outputs.colab_component_shards || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]') }}
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.release_cut }}
-          persist-credentials: false
-      - *verify-release-cut
-      - uses: ./.github/actions/setup-tooling
-      - name: Prepare evidence and browser directories
-        run: |
-          mkdir -p "$RUNNER_TEMP/colab-app-results"
-          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
-      - name: Install frozen app tooling
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - &app-playwright-version
-        name: Read pinned Playwright version
-        id: playwright
-        working-directory: extensions/tmt-colab/typescript/app
-        run: node -p '"version=" + require("@playwright/test/package.json").version' >> "$GITHUB_OUTPUT"
-      - &app-chromium-restore
-        name: Restore Chromium from the main-owned cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
-          key: colab-chrome-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-      - uses: ./.github/actions/install-chromium-deps
-      - name: Install Chromium
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app exec playwright install chromium
-      # One worker and no retries, as configured. The native-fixture specs (cli, chrome) skip
-      # with a named reason here; the real-binary job below owns native behavior, and ci.yml's
-      # gating `colab-chrome` job runs the chrome spec with its fixture.
-      - name: Run the app component specs
-        env:
-          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/colab-app-results/results.json
-          COLAB_COMPONENT_SPECS: ${{ needs.changes.outputs.colab_component_specs }}
-        working-directory: typescript
-        shell: bash
-        run: |
-          set -euo pipefail
-          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} ${{ strategy.job-total }} component)"
-          read -r -a files <<< "$shard_files"
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo 'No component spec files selected for this shard.' >&2
-            exit 1
-          fi
-          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${files[@]}" --reporter=dot,json,../../../../design/browser-ui/e2e/web-server-reporter.ts --output "$RUNNER_TEMP/colab-app-results/traces" 2>&1 | tee "$RUNNER_TEMP/colab-app-results/run.log"
-      - name: Upload run log and failure traces
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: colab-app-results-${{ matrix.shard }}
-          path: ${{ runner.temp }}/colab-app-results
-          if-no-files-found: warn
-          retention-days: 7
-
-  # One job builds what the served and acceptance jobs run; they download it and check its digests.
-  colab-binaries:
-    name: Colab real executables (built once)
-    needs: changes
-    if: >-
-      !cancelled() && (!inputs.release_cut || needs.changes.result == 'success') && (
-      (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' &&
-       (needs.changes.outputs.colab_acceptance == 'true' ||
-        (github.event.action != 'opened' && contains(github.event.pull_request.labels.*.name, 'colab-acceptance')))) ||
-      (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
-       github.event.label.name == 'colab-acceptance' &&
-       (needs.changes.outputs.colab_acceptance != 'true' || needs.changes.outputs.colab_smoke == 'true')))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.release_cut }}
-          persist-credentials: false
-      - *verify-release-cut
-      - uses: ./.github/actions/setup-tooling
-      - name: Install frozen app tooling
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - name: Build the app before embedding it
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app --fail-if-no-match build
-      - name: Set up Go for the shipped executables
-        uses: ./.github/actions/setup-go-toolchain
-        with:
-          go-mod: go/go.mod
-      - name: Build all three real executables once
-        # The release and its acceptance shards use the same Go products.
-        run: |
-          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
-          sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab-unpackaged-page-store-on "$(cat go/internal/colabcmd/VERSION)"
-          sh go/scripts/build-cli.sh go/bin/tmt
-          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
-          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,networkcolab -o bin/tmt-remote-unpackaged-network-colab ./cmd/tmt-remote)
-          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,colabshare -o bin/tmt-colab-unpackaged-share ./cmd/tmt-colab)
-      - name: Build Core's interpreted provider fixture and the proxy stand-in
-        working-directory: go
-        run: |
-          CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture
-          CGO_ENABLED=0 go build -trimpath -o bin/examples/serve-proxy-fixture ./test/fixtures/serve-proxy-fixture
-      - name: Package the executables and the embedded app with their digests
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/colab-binaries"
-          mkdir -p "$out/real-binaries/examples"
-          cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab "$out/real-binaries/"
-          cp go/bin/tmt-colab-unpackaged-page-store-on go/bin/tmt-colab-unpackaged-share go/bin/tmt-remote-unpackaged-network-colab "$out/real-binaries/"
-          cp go/bin/examples/provider-script-fixture go/bin/examples/serve-proxy-fixture "$out/real-binaries/examples/"
-          cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
-          (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
-          mv "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: colab-binaries
-          path: ${{ runner.temp }}/colab-binaries
-          if-no-files-found: error
-          retention-days: 1
-
-  colab-served:
-    name: Colab native served specs (Chromium)
-    needs: [changes, colab-binaries]
-    if: >-
-      !cancelled() && needs.colab-binaries.result == 'success' &&
-      (github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true'))
-    concurrency:
-      group: colab-served-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    env:
-      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
-      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
-      # The isolated door runs the verified executables from the shared artifact.
-      TMT_REMOTE_BINARY: ${{ github.workspace }}/go/bin/real-binaries/tmt-remote
-      TMT_COLAB_BINARY: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.release_cut }}
-          persist-credentials: false
-      - *verify-release-cut
-      - uses: ./.github/actions/setup-tooling
-      - uses: ./.github/actions/apt-install
-        with:
-          packages: tmux
-      - name: Install frozen app tooling
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - name: Point Playwright at the shared Chromium directory
-        run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
-      - *app-playwright-version
-      - *app-chromium-restore
-      - uses: ./.github/actions/install-chromium-deps
-      - name: Install Chromium
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app exec playwright install chromium
-      - &download-colab-binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: colab-binaries
-          path: ${{ runner.temp }}/colab-binaries
-      - &place-colab-binaries
-        name: Check the once-built digests and place the executables and app
-        run: |
-          set -euo pipefail
-          src="$RUNNER_TEMP/colab-binaries"
-          (cd "$src" && sha256sum --strict --quiet --check SHA256SUMS)
-          # Exactly the listed files arrived: nothing extra rides along unchecked.
-          test "$(cd "$src" && find real-binaries app-dist -type f | LC_ALL=C sort)" = "$(cut -c67- "$src/SHA256SUMS" | LC_ALL=C sort)"
-          rm -rf go/bin/real-binaries extensions/tmt-colab/typescript/app/dist
-          mkdir -p go/bin
-          cp -R "$src/real-binaries" go/bin/real-binaries
-          cp -R "$src/app-dist" extensions/tmt-colab/typescript/app/dist
-          # Artifacts drop the executable bit.
-          chmod 0755 go/bin/real-binaries/tmt go/bin/real-binaries/tmt-remote go/bin/real-binaries/tmt-colab go/bin/real-binaries/tmt-colab-unpackaged-page-store-on go/bin/real-binaries/tmt-colab-unpackaged-share go/bin/real-binaries/tmt-remote-unpackaged-network-colab go/bin/real-binaries/examples/provider-script-fixture go/bin/real-binaries/examples/serve-proxy-fixture
-      # The share service is behind a build tag (#8980), so it has an executable of its own.
-      - name: Run the browser against the real share service
-        env:
-          COLAB_SHARE_BIN: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab-unpackaged-share
-          COLAB_SHARE_APP: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app --fail-if-no-match test:share --output "$RUNNER_TEMP/colab-served-results/share-traces"
-      # The embedded proof temporarily hides checkout dist, always restoring it on exit.
-      - name: Run native served specs without skips
-        env:
-          TMT_AGENT: '1'
-          BROWSER: /usr/bin/true
-          COLAB_SERVE_REQUIRED: '1'
-          COLAB_SERVE_EMBEDDED: '1'
-          COLAB_SERVE_EXECUTABLE: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab
-          COLAB_SERVE_APP_DIR: ${{ runner.temp }}/colab-served-app
-          COLAB_CAPTURE_DIR: ${{ runner.temp }}/colab-served-results/captures
-          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/colab-served-results/results.json
-        working-directory: typescript
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/colab-served-results"
-          cp -R ../extensions/tmt-colab/typescript/app/dist "$COLAB_SERVE_APP_DIR"
-          mv ../extensions/tmt-colab/typescript/app/dist "$RUNNER_TEMP/colab-served-checkout"
-          trap 'mv "$RUNNER_TEMP/colab-served-checkout" ../extensions/tmt-colab/typescript/app/dist' EXIT
-          native_specs=(e2e/served.spec.ts e2e/spa-links.spec.ts
-            --grep ' served\.spec\.ts | spa-links\.spec\.ts the door serving the TMT app ')
-          PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/colab-served-results/list.json" \
-            pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${native_specs[@]}" --list --reporter=json
-          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${native_specs[@]}" --workers=1 --reporter=list,json,../../../../design/browser-ui/e2e/web-server-reporter.ts --output "$RUNNER_TEMP/colab-served-results/traces"
-          node scripts/colab-native-spec-report.mjs "$RUNNER_TEMP/colab-served-results/list.json" "$PLAYWRIGHT_JSON_OUTPUT_FILE"
-      - name: Upload native served failure evidence
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: colab-served-results
-          path: ${{ runner.temp }}/colab-served-results
-          if-no-files-found: warn
-          retention-days: 7
-
-  colab-acceptance:
-    name: Colab real-binary ${{ matrix.shard == 'smoke' && 'smoke (Chromium)' || format('acceptance (Chromium, shard {0}/8)', matrix.shard) }}
-    needs: [changes, colab-binaries]
-    if: >-
-      !cancelled() && needs.colab-binaries.result == 'success' && (
-      github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' &&
-       (needs.changes.outputs.colab_acceptance == 'true' ||
-        (github.event.action != 'opened' && contains(github.event.pull_request.labels.*.name, 'colab-acceptance')))) ||
-      (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
-       github.event.label.name == 'colab-acceptance' &&
-       (needs.changes.outputs.colab_acceptance != 'true' || needs.changes.outputs.colab_smoke == 'true')))
-    # Each head is tested once (#3054). A PR whose diff selects all eight runs on `opened`,
-    # `synchronize` and `reopened`, and adding the label then starts nothing. Otherwise, a smoke
-    # head included, the label admits the eight: `labeled` starts the wave (a PR created with the label gets `opened` and
-    # `labeled` for the same head, and only `labeled` runs), and later heads run on `synchronize`.
-    concurrency:
-      group: colab-acceptance-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}-${{ matrix.shard }}
-      # A label edit must never cancel a running acceptance check.
-      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    # Eight single-worker jobs run whole spec files. The allocator balances measured test time
-    # against each setup-inclusive cutoff.
-    strategy:
-      fail-fast: false
-      matrix:
-        # A Core-only PR runs the smoke group. The label asks for all eight: its `labeled` run and
-        # every later head, while the `opened` run stays on smoke so a labelled PR never runs eight twice.
-        shard: ${{ fromJSON(needs.changes.outputs.colab_smoke == 'true' && github.event.action != 'labeled' && (github.event.action == 'opened' || !contains(github.event.pull_request.labels.*.name, 'colab-acceptance')) && '["smoke"]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
-    permissions:
-      contents: read
-    env:
-      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
-      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
-    steps:
-      - name: Record acceptance job start
-        run: echo "TMT_ACCEPTANCE_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.release_cut }}
-          persist-credentials: false
-      - *verify-release-cut
-      - uses: ./.github/actions/setup-tooling
-      - uses: ./.github/actions/apt-install
-        with:
-          packages: tmux
-      - name: Prepare public evidence and private browser output
-        run: |
-          mkdir -p "$RUNNER_TEMP/colab-acceptance-results" "$RUNNER_TEMP/colab-acceptance-private"
-          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+          mkdir -p public/examples dl "$RUNNER_TEMP/colab-acceptance-results"
+          mkdir -p "$RUNNER_TEMP/colab-acceptance-private"
           echo "PLAYWRIGHT_JSON_OUTPUT_FILE=$RUNNER_TEMP/colab-acceptance-private/results.json" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+          get() { mkdir -p "dl/$2"; gh release download "$1" -R "$GITHUB_REPOSITORY" -p "$2-x86_64-unknown-linux-musl.tar.gz" -D "dl/$2"; tar -xzf "dl/$2/$2-x86_64-unknown-linux-musl.tar.gz" -C "dl/$2"; install -m 755 "$(find "dl/$2" -type f -name "$3" | head -1)" "public/$3"; }
+          get v5.0.0-alpha.951 tmt-cli tmt
+          get tmt-colab-v0.1.0-alpha."$VERSION" tmt-colab tmt-colab
+          get tmt-remote-v0.1.0-alpha.472 tmt-remote tmt-remote
+          public/tmt --version; public/tmt-colab --version; sha256sum public/tmt* | tee "$RUNNER_TEMP/colab-acceptance-results/binaries.sha256"
       - name: Install frozen app tooling
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - *app-playwright-version
-      - *app-chromium-restore
+      - name: Set up Go for the test's own provider
+        uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      - run: cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o ../public/examples/provider-script-fixture ./test/fixtures/provider-script-fixture
       - uses: ./.github/actions/install-chromium-deps
       - name: Install Chromium
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app exec playwright install chromium
-      - *download-colab-binaries
-      - *place-colab-binaries
-      - name: Record the tested source and exact build hashes
-        shell: bash
-        env:
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          printf 'pr-head: %s\ntested-merge: %s\n' "$PR_HEAD_SHA" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/colab-acceptance-results/tested-head.txt"
-          (cd go/bin/real-binaries && sha256sum tmt tmt-remote tmt-colab examples/provider-script-fixture) > "$RUNNER_TEMP/colab-acceptance-results/binaries.sha256"
-          find extensions/tmt-colab/typescript/app/dist -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/colab-acceptance-results/assets.sha256"
-      - name: Run this shard of the real-binary suite with one worker
-        working-directory: typescript
-        shell: bash
+
+      - name: Prepare temporary acceptance scenarios
+        working-directory: extensions/tmt-colab/typescript/app/acceptance
         run: |
           set -euo pipefail
-          filter=()
-          if [ "${{ matrix.shard }}" = smoke ]; then
-            smoke="$(node scripts/colab-acceptance-shards.mjs smoke)"
-            { read -r -a files; IFS= read -r pattern; } <<< "$smoke"
-            filter=(--grep "$pattern")
-          else
-            shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 8)"
-            read -r -a files <<< "$shard_files"
-          fi
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo "Shard ${{ matrix.shard }} has no spec files; refusing to run the whole suite." >&2
-            exit 1
-          fi
-          node scripts/colab-acceptance-run.mjs ${{ matrix.shard }} pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list,json --output "$RUNNER_TEMP/colab-acceptance-private/traces" ${filter[@]+"${filter[@]}"} "${files[@]}"
-      - name: Retain only test outcomes without credentials or trace payloads
-        if: always()
-        shell: bash
+          test ! -e try-9114.spec.ts
+          cat > try-9114.spec.ts <<'PROBE'
+          // A try by hand of #9114, not for the repository.
+          import { randomUUID } from 'node:crypto';
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import { chromium, test } from '@playwright/test';
+          import { pairBrowser, startDoor } from './harness/browser.js';
+          import { freePort, run } from './harness/ask.js';
+          import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
+
+          const OUT = process.env.TRY_OUT!;
+          const ONLY = process.env.TRY_ONLY?.split(',');
+          const PNG = process.env.TRY_PNG!;
+          if (process.platform === 'darwin' && !chromium.executablePath().includes('headless')) {
+            // The headless shell has a clipboard of its own; any other build would use the Mac's.
+            const shell = fs.readdirSync(path.join(process.env.HOME!, 'Library/Caches/ms-playwright'));
+            if (!shell.some((one) => one.startsWith('chromium_headless_shell')))
+              throw new Error('no headless shell: the clipboard would be the real one');
+          }
+          test.afterEach(disposeActiveWorlds);
+
+          type Op = Record<string, unknown>;
+          const LONG =
+            'The first paragraph is long enough to wrap on a wide window and on a phone, with **bold words**, [a green highlight]{.highlight-green}, [red words]{.color-red}, `code` and [a link](https://example.com/a) in it, so that the caret has several lines to walk over before it leaves the text for the next block.';
+          const ZH =
+            '這一段是中文，長度足以在寬螢幕和手機上換行。方向鍵要一行一行走，不能跳過任何一行，也不能停在字的中間 👨‍👩‍👧‍👦 或是表情符號 🇹🇼 裡面，最後才離開這一段到下一個區塊。這裡再補一些字，讓它在寬螢幕上也一定會換到第二行，甚至第三行。';
+
+          for (const [width, scheme] of [
+            [1440, 'light'],
+            [390, 'dark'],
+            [1440, 'dark'],
+            [390, 'light'],
+          ] as const)
+            test(`${width} ${scheme}`, async () => {
+              test.setTimeout(480_000);
+              const dir = path.join(OUT, `${width}-${scheme}`);
+              fs.mkdirSync(dir, { recursive: true });
+              const log = (name: string, data: unknown) =>
+                fs.appendFileSync(path.join(dir, 'log.txt'), `## ${name}\n${typeof data === 'string' ? data : JSON.stringify(data)}\n`);
+              await withWorld(async (world) => {
+                const door = await startDoor(world, await freePort());
+                const owner = await pairBrowser(world, `try-${width}-${scheme}`);
+                await owner.context.grantPermissions(['clipboard-read','clipboard-write']);
+                const cli = (...args: string[]) => JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+                const page = await owner.context.newPage();
+                page.setDefaultTimeout(8000); page.on('pageerror', () => log('PAGE ERROR', 'see private output'));
+                await page.setViewportSize({ width, height: 844 });
+                await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+
+                let pageId = '';
+                let names = new Map<string, string>();
+                let ids: Record<string, string> = {};
+                const make = async (kind: 'all' | 'big' | 'text') => {
+                  const made = cli('page', 'create', '--title', `Try ${kind}`, '--no-open') as { pageId: string; path: string };
+                  pageId = made.pageId;
+                  names = new Map();
+                  ids = {};
+                  const ops: Op[] = [];
+                  const add = (name: string, type: string, text?: string, props?: Op, more: Op = {}) => {
+                    ids[name] = randomUUID();
+                    names.set(ids[name]!, name);
+                    ops.push({ op: 'insert', id: ids[name], type, ...(text !== undefined && { text }), ...(props && { props }), ...more });
+                  };
+                  if (kind === 'big') for (let n = 1; n <= 210; n++) add(`b${n}`, 'paragraph', `Paragraph ${n} of a long page.`);
+                  else {
+                    add('title', 'heading', 'Release plan', { level: 2 });
+                    add('p1', 'paragraph', LONG);
+                    add('p2', 'paragraph', 'Short one.');
+                    add('empty', 'paragraph', '');
+                    add('l1', 'list', 'First item', { style: 'bullet' });
+                    add('l2', 'list', 'Nested item', { style: 'bullet', indent: 1 });
+                    add('n1', 'list', 'Step one', { style: 'number' });
+                    add('n2', 'list', 'Step two', { style: 'number' });
+                    add('todo', 'todo', 'Write the notes', { checked: true, due: '2026-12-30', assignee: 'ann' });
+                    add('topic', 'heading', 'A topic', { level: 2, topic: true });
+                    add('quote', 'quote', 'Somebody said this.');
+                    add('call', 'callout', 'Waiting on review.', { tone: 'waiting', heading: 'Blocked' });
+                    add('code', 'code', 'tmt colab ls\n\ntmt ls', { language: 'sh', filename: 'try.sh' });
+                    if (kind === 'all') {
+                      add('card', 'card', undefined, { title: 'Details', collapsible: true });
+                      add('c1', 'paragraph', 'Inside the card.', undefined, { parent: ids.card });
+                      add('c2', 'todo', 'A task in the card', undefined, { parent: ids.card });
+                      add('shut', 'card', undefined, { title: 'Closed card', collapsible: true, collapsed: true });
+                      add('s1', 'paragraph', 'Hidden text.', undefined, { parent: ids.shut });
+                      add('table', 'table', undefined, { columns: [{ id: 'a', name: 'Item' }, { id: 'b', name: 'Owner' }] });
+                      for (const [a, b] of [['Alpha', 'Ann'], ['Beta', 'Bob']])
+                        ops.push({ op: 'table', id: ids.table, action: 'add-row', row: randomUUID(), cells: { a, b } });
+                      add('line', 'divider');
+                      add('ask', 'question', 'Ready to ship?', { kind: 'single', choices: ['Ship now', 'Wait'], other: true, description: 'The notes are ready.' });
+                      add('mock', 'mockup', undefined, { system: 'tmt-gui', markup: '<tmt-ui-card heading="Preview"></tmt-ui-card>' });
+                    }
+                    add('he', 'paragraph', 'שלום עולם');
+                    add('zh', 'paragraph', ZH);
+                    add('end', 'paragraph', 'The last words.');
+                  }
+                  const file = path.join(world.root, 'ops.json');
+                  for (let at = 0; at < ops.length; at += 60) {
+                    fs.writeFileSync(file, JSON.stringify(ops.slice(at, at + 60)));
+                    cli('block', 'batch', pageId, '--file', file);
+                  }
+                  if (kind === 'all') {
+                    const { attachment } = cli('attachment', 'attach', pageId, PNG);
+                    ids.pic = randomUUID();
+                    names.set(ids.pic, 'pic');
+                    fs.writeFileSync(file, JSON.stringify([{ op: 'insert', id: ids.pic, type: 'image', after: ids.line, props: { images: [{ src: `colab-attachment:${attachment.attachmentId}`, alt: 'A board' }] } }]));
+                    cli('block', 'batch', pageId, '--file', file);
+                  }
+                  await page.goto(new URL(made.path, `${door.address}/`).href);
+                  await page.locator(`[data-block-id="${ids.end ?? ids.b1}"]`).waitFor();
+                  await page.evaluate(()=>document.fonts.ready.then(()=>true));
+                };
+                const b = (name: string) => page.locator(`[data-block-id="${ids[name]}"]`);
+                const key = async (what: string, times = 1, wait = 0) => {
+                  for (let n = 0; n < times; n++) {
+                    await page.keyboard.press(what);
+                    if (wait) await page.waitForTimeout(wait);
+                  }
+                };
+                const settle = async () => {
+                  await page.waitForFunction(()=>!document.querySelector('[data-save-state="saving"]'),undefined,{timeout:5000});
+                  let prior='',since=Date.now();
+                  for(let i=0;i<16;i++){
+                    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))));
+                    const next=JSON.stringify(stored());
+                    if(prior!==next){prior=next;since=Date.now();}
+                    else if(Date.now()-since>=420)return;
+                  }
+                  throw new Error('No stable stored snapshot');
+                };
+                const text = (name: string, at?: { x: number; y: number }) => b(name).click({ position: at ?? { x: 60, y: 14 } });
+                /** What the person sees: caret or selected blocks, and whether that is in sight. */
+                const now = async () => {
+                  const raw = await page.evaluate(() => {
+                    const active = document.activeElement as HTMLElement | null;
+                    const editor = active?.closest<HTMLElement>('[contenteditable="true"]');
+                    const chosen = [...document.querySelectorAll<HTMLElement>('[data-block-id][data-chosen]')].map((one) => one.dataset.blockId!);
+                    const letters = getSelection()?.toString().slice(0, 60) ?? '';
+                    if (!editor) return { chosen, letters, focus: active?.closest<HTMLElement>('[data-block-id]')?.dataset.blockId ?? active?.tagName, top: Math.round(active?.getBoundingClientRect().top ?? 0) };
+                    const s = getSelection()!;
+                    const before = document.createRange();
+                    before.setStart(editor, 0);
+                    if (s.focusNode && editor.contains(s.focusNode)) before.setEnd(s.focusNode, s.focusOffset);
+                    const at = document.createRange();
+                    if (s.focusNode) at.setStart(s.focusNode, s.focusOffset);
+                    const box = [...at.getClientRects()].at(-1) ?? editor.getBoundingClientRect();
+                    const cell = editor.closest<HTMLElement>('[data-cell-row]')?.dataset.cellColumn;
+                    return { in: editor.closest<HTMLElement>('[data-block-id]')?.dataset.blockId ?? 'page title', cell, at: before.toString().length, x: Math.round(box.left), y: Math.round(box.top), bottom: Math.round(innerHeight - box.bottom), chosen, letters };
+                  });
+                  const n = (id?: string) => (id ? (names.get(id) ?? (id.length > 30 ? 'NEW' : id)) : id);
+                  return { ...raw, ...('in' in raw && { in: n(raw.in) }), ...('focus' in raw && { focus: n(raw.focus as string) }), chosen: raw.chosen.map((id) => n(id)).join(' ') };
+                };
+                /** The page as it is stored. */
+                const stored = () => {
+                  const { blocks } = cli('block', 'ls', pageId) as { blocks: Array<Record<string, any>> };
+                  return blocks.map((one) => {
+                    const t = typeof one.text === 'string' ? one.text : one.text?.s;
+                    const marks = one.marks ?? one.text?.marks ?? [];
+                    return `${names.get(one.id) ?? 'NEW'}:${one.type}${one.parent && one.parent !== 'root' ? `<${names.get(one.parent) ?? 'NEW'}` : ''} ${JSON.stringify(one.props ?? {})} ${JSON.stringify(t ?? '')} ${marks.map((m: any) => `${m.mark}${m.value === undefined || m.value === true ? '' : `=${m.value}`}@${m.from}-${m.to}`).join(',')}${one.rows ? ` rows=${JSON.stringify(one.rows).length}` : ''}`;
+                  });
+                };
+                const same = (a: string[], z: string[]) => (JSON.stringify(a) === JSON.stringify(z) ? 'SAME' : { lost: a.filter((one) => !z.includes(one)), added: z.filter((one) => !a.includes(one)), order: a.length === z.length });
+                const status = () => page.evaluate(() => [...document.querySelectorAll('[role="status"], [role="alert"]')].map((one) => (one as HTMLElement).innerText.trim()).filter(Boolean).join(' | '));
+                const clip = () => page.evaluate(() => (window as any).__clip);
+                await owner.context.addInitScript(() => {
+                  for (const type of ['copy', 'cut'])
+                    window.addEventListener(type, (event) => {
+                      const data = (event as ClipboardEvent).clipboardData;
+                      (window as any).__clip = { type, prevented: event.defaultPrevented, text: data?.getData('text/plain'), html: data?.getData('text/html') };
+                    });
+                });
+                const shot = (name: string, full = false) => page.screenshot({ path: path.join(dir, `${name}.png`), fullPage: full });
+                const mod = 'ControlOrMeta';
+                const drag = async (from: string, to: string, steps = 8) => {
+                  const a = (await b(from).boundingBox())!;
+                  const z = (await b(to).boundingBox())!;
+                  await page.mouse.move(a.x + 70, a.y + 16);
+                  await page.mouse.down();
+                  await page.mouse.move(z.x + 90, z.y + Math.min(16, z.height / 2), { steps });
+                  await page.mouse.up();
+                };
+
+                const stopped=[];
+                const cases: Record<string, () => Promise<void>> = {
+                  look: async () => {
+                    await make('all');
+                    await text('p1');
+                    await key(`${mod}+a`);
+                    await key(`${mod}+a`);
+                    log('mod+a twice', await now());
+                    await page.evaluate(() => scrollTo(0, 0));
+                    await shot('all-selected', true);
+                    await text('p2');
+                    await key('Shift+ArrowDown', 3);
+                    log('shift down 3 from p2', await now());
+                    await b('p1').hover();
+                    await shot('some-selected');
+                  },
+                  walk: async () => {
+                    await make('all');
+                    await text('title');
+                    const way: string[] = [];
+                    let out = 0;
+                    for (const [dirKey, stop] of [['ArrowDown', 'end'], ['ArrowUp', 'title']] as const) {
+                      let last = '';
+                      let still = 0;
+                      for (let n = 0; n < 90 && still < 2; n++) {
+                        await page.keyboard.down(dirKey);
+                        const at = (await now()) as any;
+                        const line = at.in ? `${at.in}${at.cell ? `.${at.cell}` : ''}@${at.at}x${at.x}` : `[${at.chosen}]`;
+                        if (at.in && (at.y < 0 || at.bottom < 0)) { out++; way.push('OUT OF SIGHT'); }
+                        if (line === last) still++; else still = 0;
+                        last = line;
+                        way.push(line);
+                      }
+                      await page.keyboard.up(dirKey);way.push(`-- ${stop}`);
+                    }
+                    log('walk', way.join(' > '));
+                    log('out of sight', out);
+                  },
+                  sides: async () => {
+                    await make('text');
+                    await text('zh');
+                    await key('Home');
+                    const way: string[] = [];
+                    await key('ArrowUp', 6);
+                    log('up from zh', await now());
+                    await text('zh', { x: 200, y: 14 });
+                    for (let n = 0; n < 6; n++) { await key('ArrowDown'); const at = (await now()) as any; way.push(`${at.in}@${at.at}x${at.x}`); }
+                    log('zh down', way.join(' > '));
+                    await text('code', { x: 40, y: 60 });
+                    const c: string[] = [];
+                    for (let n = 0; n < 5; n++) { await key('ArrowUp'); const at = (await now()) as any; c.push(`${at.in}@${at.at}`); }
+                    log('code up', c.join(' > '));
+                  },
+                  cutPasteBack: async () => {
+                    await make('all');
+                    const before = stored();
+                    await text('todo');
+                    await key('Shift+ArrowDown', 4);
+                    log('selected', await now());
+                    await key(`${mod}+x`);
+                    await key(`${mod}+v`);
+                    await settle();
+                    log('todo..code cut and pasted back', same(before.map((one) => one.replace(/^[^:]+:/, '')), stored().map((one) => one.replace(/^[^:]+:/, ''))));
+                    log('status', await status());
+                    await b('table').scrollIntoViewIfNeeded();
+                    await b('table').locator('[data-cell-row]').first().click();
+                    await key('Escape');
+                    log('table', await now());
+                    const table = stored();
+                    await key(`${mod}+x`);
+                    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))));
+                    log('table cut status', await status());
+                    await key(`${mod}+v`);
+                    await settle();
+                    log('table cut and pasted back', same(table, stored()));
+                    await key(`${mod}+z`, 2, 300);
+                    await settle();
+                    log('two undos', same(table, stored()));
+                  },
+                  quick: async () => {
+                    await make('text');
+                    const before = stored();
+                    await text('p2');
+                    await key('Shift+ArrowDown', 3);
+                    const chosen = await now();
+                    await key(`${mod}+x`);
+                    await key(`${mod}+v`);
+                    await key(`${mod}+z`);
+                    await key(`${mod}+z`);
+                    await settle();
+                    log('quick cut paste undo undo', [chosen, same(before, stored()), await now()]);
+                    await key(`${mod}+Shift+z`, 2, 200);
+                    await settle();
+                    await key(`${mod}+z`, 2, 200);
+                    await settle();
+                    log('redo redo undo undo', same(before, stored()));
+                  },
+                  typeOver: async () => {
+                    await make('all');
+                    const before = stored();
+                    await drag('p2', 'todo');
+                    log('drag p2 to todo', await now());
+                    await page.keyboard.type('New words here', { delay: 15 });
+                    await settle();
+                    log('typed', [await now(), stored().filter((one) => one.startsWith('NEW'))]);
+                    await key(`${mod}+z`);
+                    await settle();
+                    log('one undo', same(before, stored()));
+                    await b('line').scrollIntoViewIfNeeded();
+                    await drag('line', 'ask');
+                    log('drag line to ask', await now());
+                    await page.keyboard.type('x');
+                    await settle();
+                    log('one letter over picture and question: status', await status());
+                    log('gone', same(before, stored()));
+                    await key(`${mod}+z`);
+                    await settle();
+                    log('undo', same(before, stored()));
+                  },
+                  viewer: async () => {
+                    await make('all');
+                    const before = stored();
+                    await b('line').scrollIntoViewIfNeeded();
+                    await text('n2');
+                    await key('Shift+ArrowDown', 16);
+                    log('selected', await now());
+                    await b('pic').locator('img').first().click();
+                    await page.locator('[role="dialog"]:visible').first().waitFor();
+                    log('picture open', [await page.locator('[role="dialog"]').count(), await now()]);
+                    await shot('viewer');
+                    for (const one of ['ArrowDown', 'Shift+ArrowUp', 'x', 'Delete', 'Backspace', `${mod}+c`, `${mod}+x`, `${mod}+v`]) await key(one);
+                    await key('Escape');
+                    await settle();
+                    log('keys behind a full-size picture', [await page.locator('[role="dialog"]').count(), await now(), same(before, stored())]);
+                  },
+                  mouse: async () => {
+                    await make('all');
+                    const a = (await b('p1').boundingBox())!;
+                    await page.mouse.move(a.x + 80, a.y + 16);
+                    await page.mouse.down();
+                    await page.mouse.move(a.x + 140, 840, { steps: 6 });
+                    const start=Date.now(), positions=[];
+                    do{await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>done(true))));positions.push(await page.evaluate(()=>[scrollY,document.querySelectorAll('[data-chosen]').length]));}while(Date.now()-start<1500);
+                    log('edge scroll frames',positions);
+                    log('drag resting at the lower edge', [await page.evaluate(() => scrollY), await now()]);
+                    await page.mouse.move(a.x + 140, a.y + 120, { steps: 6 });
+                    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))));
+                    log('and back up', await now());
+                    await page.mouse.up();
+                    await shot('drag-end');
+                    await b('p2').scrollIntoViewIfNeeded();
+                    await drag('p2', 'p2');
+                    log('a drag that stays in one short text', await now());
+                    await drag('l1', 'p2');
+                    log('drag upward', await now());
+                    await b('l1').click({ button: 'right', position: { x: 60, y: 10 } });
+                    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))));
+                    log('right click on the selection', await now());
+                    await key('Escape');
+                    await drag('l1', 'n1');
+                    const at = (await b('l1').boundingBox())!;
+                    await page.mouse.move(at.x + 80, at.y + 10);
+                    await page.evaluate(()=>document.fonts.ready.then(()=>true));
+                    await shot('hover-selected');
+                  },
+                  hebrew: async () => {
+                    await make('text');
+                    await text('he', { x: 300, y: 14 });
+                    await key('End');
+                    log('end of Hebrew', await now());
+                    await key('ArrowLeft');
+                    log('left', await now());
+                    await text('he', { x: 300, y: 14 });
+                    await key('Home');
+                    await key('ArrowRight');
+                    log('home then right', await now());
+                    await text('empty', { x: 20, y: 10 });
+                    const word = process.platform === 'darwin' ? 'Alt' : 'Control';
+                    for (const one of ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp']) {
+                      await key(`${word}+${one}`);
+                      log(`word ${one}`, await now());
+                    }
+                    await text('p1');
+                    for (let n = 0; n < 4; n++) await key(`${word}+ArrowDown`);
+                    log('word down 4 from p1', await now());
+                  },
+                  mockup: async () => {
+                    await make('all');
+                    const before = stored();
+                    await b('line').scrollIntoViewIfNeeded();
+                    await text('n2');
+                    await key('Shift+ArrowDown', 18);
+                    log('selected', await now());
+                    log('buttons', await b('mock').locator('button').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label') ?? one.textContent)));
+                    await b('mock').hover();
+                    await b('mock').getByRole('button', { name: /full/i }).first().click();
+                    await page.locator('[role="dialog"]:visible').first().waitFor();
+                    log('open', [await page.locator('[role="dialog"]').count(), await now()]);
+                    await shot('mockup-full');
+                    for (const one of ['ArrowDown', 'Shift+ArrowUp', 'x', 'Delete', `${mod}+c`, `${mod}+x`, `${mod}+v`]) await key(one);
+                    await key('Escape');
+                    await settle();
+                    log('keys behind a full-size mockup', [await page.locator('[role="dialog"]').count(), await now(), same(before, stored())]);
+                  },
+                  everything: async () => {
+                    await make('all');
+                    const before = stored();
+                    await text('p1');
+                    await key('Escape');
+                    await key(`${mod}+a`);
+                    log('escape, mod+a', await now());
+                    await shot('everything', true);
+                    await key(`${mod}+c`);
+                    log('clipboard', await clip());
+                    await key(`${mod}+v`);
+                    await settle();
+                    log('new blocks', stored().filter((one) => one.startsWith('NEW')).join('\n'));
+                    await key(`${mod}+z`);
+                    await settle();
+                    log('undo', same(before, stored()));
+                    await key(`${mod}+a`);
+                    await key(`${mod}+x`);
+                    await settle();
+                    log('cut: status', [await status(), await now()]);
+                    await shot('everything-cut');
+                    await settle();
+                    log('stays', stored().join('\n'));
+                    await key(`${mod}+z`);
+                    await settle();
+                    log('undo of the cut', same(before, stored()));
+                    await key(`${mod}+a`);
+                    await key('Delete');
+                    await settle();
+                    log('delete everything', [await status(), stored().length, await now()]);
+                    await key(`${mod}+z`);
+                    await settle();
+                    log('undo of the delete', same(before, stored()));
+                  },
+                  closedCard: async () => {
+                    await make('all');
+                    const before = stored();
+                    const cell = b('table').locator('[data-cell-row]').first();
+                    await cell.scrollIntoViewIfNeeded();
+                    await cell.click();
+                    await key('Escape');
+                    await key(`${mod}+x`);
+                    await settle();
+                    log('table cut', await now());
+                    await key(`${mod}+v`);
+                    await settle();
+                    log('pasted', await now());
+                    await key(`${mod}+z`);
+                    await settle();
+                    log('first undo', await now());
+                    await key(`${mod}+z`);
+                    await settle();
+                    log('second undo', [await now(), same(before, stored())]);
+                    await b('shut').locator('summary').scrollIntoViewIfNeeded();
+                  },
+                  stale: async () => {
+                    for (const last of ['Delete', 'x', `${mod}+c`]) {
+                      await make('text');
+                      const before = stored();
+                      await drag('p2', 'n1');
+                      log('blocks selected', await now());
+                      const q = (await b('quote').boundingBox())!;
+                      await page.mouse.move(q.x + 30, q.y + 14);
+                      await page.mouse.down();
+                      await page.mouse.move(q.x + 110, q.y + 14, { steps: 5 });
+                      await page.mouse.up();
+                      log('then letters dragged in the quote', await now());
+                      await shot('stale');
+                      await key(last);
+                      await settle();
+                      log(`then ${last}`, [await now(), same(before, stored()), last.endsWith('c') ? await clip() : '']);
+                    }
+                  },
+                  margin: async () => {
+                    await make('text');
+                    const before = stored();
+                    for (const [what, dx, dy] of [['left of the text', -14, 14], ['in the gap above', 60, -5], ['far left', -40, 14], ['right of the text', 700, 14]] as const) {
+                      await key('Escape');
+                      const a = (await b('p2').boundingBox())!;
+                      const z = (await b('todo').boundingBox())!;
+                      await page.mouse.move(a.x + Math.min(dx, a.width + 20), a.y + dy);
+                      await page.mouse.down();
+                      await page.mouse.move(z.x + 90, z.y + 14, { steps: 8 });
+                      await page.mouse.up();
+                      log(`drag that starts ${what}`, await now());
+                      await shot(`margin-${what.replaceAll(' ', '-')}`);
+                      await page.mouse.click(a.x + 60, a.y - 60);
+                    }
+                    log('page', same(before, stored()));
+                  },
+                  after: async () => {
+                    await make('text');
+                    for (const way of ['ArrowDown', 'ArrowUp', 'ArrowRight', 'Enter']) {
+                      await text('p2');
+                      await key('Shift+ArrowDown', 3);
+                      await key('Escape');
+                      await key(way);
+                      log(`selection, escape, ${way}`, await now());
+                    }
+                    for (const way of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight']) {
+                      await text('p2');
+                      await key('Shift+ArrowDown', 3);
+                      await key(way);
+                      log(`selection, ${way}`, await now());
+                      await key('Enter');
+                      log('then enter', await now());
+                    }
+                  },
+                  emptyPage: async () => {
+                    await make('all');
+                    const before = stored();
+                    const all = async () => { await text('p1'); await key('Escape'); await key(`${mod}+a`); };
+                    await all();
+                    await key('Delete');
+                    await settle();
+                    log('deleted', [stored().length, await now(), await status()]);
+                    await shot('empty-page');
+                    await key(`${mod}+z`);
+                    await settle();
+                    log('undo', [same(before, stored()), await now()]);
+                    await key(`${mod}+Shift+z`);
+                    await settle();
+                    log('redo', [stored().length, await now()]);
+                    await key(`${mod}+z`);
+                    await settle();
+                    log('undo again', same(before, stored()));
+                    await all();
+                    await key('Delete');
+                    await settle();
+                    await page.getByRole('button', { name: /^Undo/ }).first().click();
+                    await settle();
+                    log('the Undo button', same(before, stored()));
+                    await make('text');
+                    const texts = stored();
+                    await all();
+                    await key(`${mod}+x`);
+                    await settle();
+                    log('cut everything', [stored().length, await status(), await now()]);
+                    await key(`${mod}+v`);
+                    await settle();
+                    log('pasted on the empty page', [same(texts.map((one) => one.replace(/^[^:]*/, '')), stored().map((one) => one.replace(/^[^:]*/, ''))), await status(), await now()]);
+                    await key(`${mod}+z`, 2);
+                    await settle();
+                    log('undo twice', same(texts, stored()));
+                    await all();
+                    await key('Delete');
+                    await settle();
+                    await page.keyboard.type('hello');
+                    await settle();
+                    log('typed on the empty page', [stored(), await now()]);
+                  },
+                  navigate: async () => {
+                    await make('text');
+                    for(const arrow of ['ArrowRight','ArrowLeft']){
+                      await text(arrow==='ArrowRight'?'l1':'l2');await key(arrow==='ArrowRight'?'End':'Home');
+                      try{for(let i=0;i<10;i++){await page.keyboard.down(arrow); log('repeat '+arrow,await now());}}finally{await page.keyboard.up(arrow);}
+                    }
+                    await text('l1'); await key('End'); await key('ArrowRight'); log('right from end of l1',await now());
+                    await key('ArrowLeft'); log('left from start of l2',await now());
+                    for(const arrow of ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown']){
+                      await text('empty'); await key('Control+'+arrow); log('empty '+arrow,await now());
+                    }
+                    await text('p2'); await key('Home'); await key('ArrowRight',3);
+                    for(const dir of ['Down','Up'])for(let n=0;n<4;n++){await key('Shift+Arrow'+dir);log('extend '+dir,await now());}
+                    await text('p2'); await b('n1').click({modifiers:['Shift'],position:{x:50,y:14}});log('shift click',await now());
+                    await key('Escape');await drag('p2','n1'); log('equivalent drag',await now());
+                    await key('Escape');log('escape',await now());await key('ArrowDown');log('down',await now());await key('Enter');log('enter',await now());
+                  },
+                  compose: async () => {
+                    await make('text');await text('p2');await key('End');
+                    const ime=await page.context().newCDPSession(page);
+                    await ime.send('Input.imeSetComposition',{text:'ㄓㄨ',selectionStart:2,selectionEnd:2});
+                    for(const k of ['ArrowDown','ArrowUp','ArrowLeft','ArrowRight']){
+                      await key(k);log('composition '+k,await now());
+                    }
+                    await ime.send('Input.insertText',{text:'中'});await settle();log('composition saved',stored().filter(x=>x.startsWith('p2:')));
+                  },
+                  replace: async () => {
+                    await make('text');const before=stored();
+                    await text('l1'); await key('Shift+ArrowDown');log('copy two',await now());await key(mod+'+c');
+                    await text('todo');await key('Shift+ArrowDown',2);log('replace three',await now());await key(mod+'+v');await settle();
+                    log('stored after replacement',same(before,stored()));await key(mod+'+z');await settle();log('undo replacement',same(before,stored()));
+                    await text('p2');await key('Shift+ArrowDown',3);log('cut selection',await now());await key(mod+'+x');await settle();log('cut',same(before,stored()));await key(mod+'+z');await settle();log('undo cut',same(before,stored()));
+                    await text('p2');await key('Shift+ArrowDown',3);await page.keyboard.type('Write this sentence.',{delay:20});await settle();log('sentence',same(before,stored()));await key(mod+'+z');await settle();log('undo sentence',same(before,stored()));
+                  },
+                  across: async () => {
+                    await make('all');const before=stored();await text('call');
+                    for(let n=0;n<32;n++){await key('Shift+ArrowDown');if((await now()).chosen.split(' ').includes('he'))break;}
+                    log('mixed selection',[await now(),await page.getByTestId('selection-ask').isVisible()]);await shot('mixed',true);
+                    await key(mod+'+x');await settle();log('mixed cut',[await status(),same(before,stored())]);
+                    await text('end');await key('Escape');await key(mod+'+v');await settle();log('mixed paste',stored());
+                    await key(mod+'+z',2);await settle();log('mixed restored',same(before,stored()));
+                  },
+                  beside:async()=>{
+                    await make('all');
+                    ids.beside=randomUUID();names.set(ids.beside,'beside');
+                    const file=path.join(world.root,'beside.json');
+                    fs.writeFileSync(file,JSON.stringify([{op:'insert',id:ids.beside,after:ids.shut,type:'paragraph',text:'Following the closed card.'}]));
+                    cli('block','batch',pageId,'--file',file);await page.reload();await text('beside');
+                    const before=stored();await key('Escape');log('after shut',await now());
+                    await key(mod+'+x');await settle();log('cut after shut',[same(before,stored()),await now()]);
+                    await key(mod+'+v');await settle();log('paste after shut',stored());
+                    await key(mod+'+z',2);await settle();log('restore after shut',same(before,stored()));
+                  },
+                  plainCopy:async()=>{
+                    await make('text');const before=stored();
+                    await text('p2');await key('Shift+ArrowDown',3);log('copy source',await now());await key(mod+'+c');
+                    await text('end');await key('Escape');await key(mod+'+v');await settle();log('copy paste',same(before,stored()));
+                    await key(mod+'+z');await settle();log('copy restored',same(before,stored()));
+                  },
+                  twoPresses: async () => {
+                    for(const cmd of ['Delete',mod+'+x']){
+                      await make('text');const before=stored();await text('p2');await key(mod+'+a');log('first select all',await now());await key(mod+'+a');log('second select all',await now());
+                      await key(cmd);await settle();log('all removed',[cmd,stored().length]);
+                      if(cmd!=='Delete'){await key(mod+'+v');await settle();log('all pasted',stored());}
+                      await key(mod+'+z',cmd==='Delete'?1:2);await settle();log('all restored',same(before,stored()));
+                    }
+                  },
+                  marked: async () => {
+                    await make('text');const before=stored();await text('p1');await key('Shift+ArrowDown',2);
+                    for(let n=0;n<24;n++){if((await now()).chosen.split(' ').includes('code'))break;await key('Shift+ArrowDown');}
+                    log('marked before',[await now(),before]);await key(mod+'+x');await settle();log('marked cut',[await status(),stored()]);
+                    await key(mod+'+v');await settle();log('marked paste',stored());await key(mod+'+z',2);await settle();log('marked restored',same(before,stored()));
+                  },
+                };
+                for (const [name, body] of Object.entries(cases)) {
+                  if (ONLY && !ONLY.includes(name)) continue;
+                  log(`######## ${name}`, '');
+                  const started = Date.now();
+                  try {
+                    await body();
+                  } catch (error) {
+                    log('STOPPED', [name, error.name, String(error.stack).match(/try-9114.spec.ts:\d+/)?.[0]]); stopped.push(name);
+                    await shot(`stopped-${name}`).catch(() => {});
+                  }
+                  log('ms', Date.now() - started);
+                }
+                await page.close();if(stopped.length)throw new Error(stopped.join(", "));
+              });
+            });
+          PROBE
+          test ! -e cards.spec.ts
+          cat > cards.spec.ts <<'PROBE'
+          // A try by hand of #9114, not for the repository.
+          import { randomUUID } from 'node:crypto';
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import { chromium, test, expect, type Page } from '@playwright/test';
+          import { pairBrowser, startDoor } from './harness/browser.js';
+          import { freePort, run } from './harness/ask.js';
+          import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
+
+          const OUT = process.env.TRY_OUT!;
+          const ONLY = process.env.TRY_ONLY?.split(',');
+          const PNG = process.env.TRY_PNG!;
+          if (process.platform === 'darwin' && !chromium.executablePath().includes('headless')) {
+            // The headless shell has a clipboard of its own; any other build would use the Mac's.
+            const shell = fs.readdirSync(path.join(process.env.HOME!, 'Library/Caches/ms-playwright'));
+            if (!shell.some((one) => one.startsWith('chromium_headless_shell')))
+              throw new Error('no headless shell: the clipboard would be the real one');
+          }
+          test.afterEach(disposeActiveWorlds);
+
+          async function seed(page:Page,start:number,end:number){
+           await page.evaluate(async({start,end})=>{
+                const find = (): any => {
+                  const seen = new Set<unknown>();
+                  const look = (value: any, depth: number): any => {
+                    if (!value || typeof value !== 'object' || seen.has(value) || depth > 4) return;
+                    if (value instanceof Node || value === window) return;
+                    seen.add(value);
+                    const own = value.discussion;
+                    if (own && typeof own.reply === 'function' && typeof own.create === 'function') return own;
+                    for (const key of Object.keys(value)) {
+                      if (key === '_owner' || key === 'return' || key === 'stateNode') continue;
+                      let next;
+                      try {
+                        next = value[key];
+                      } catch {
+                        continue;
+                      }
+                      const found = look(next, depth + 1);
+                      if (found) return found;
+                    }
+                  };
+                  for (const node of document.querySelectorAll('*')) {
+                    const key = Object.keys(node).find((name) => name.startsWith('__reactFiber$'));
+                    let fiber = key && (node as any)[key];
+                    while (fiber) {
+                      const found = look(fiber.memoizedProps, 0);
+                      if (found) return found;
+                      fiber = fiber.return;
+                    }
+                  }
+                };
+
+             const binding=find();
+             if(!binding)throw Error('no binding');
+             for(let i=start;i<end;i++)await binding.create('Comment '+(i+1)+' on the selected text.',null);
+           },{start,end});
+          }
+          import {commentsRegion,commentsClose} from '../test/comments-region.js';
+          import {pageAction} from '../test/page-actions.js';
+          test('Comments comparison',async()=>{
+           test.setTimeout(22*60_000);
+           await withWorld(async world=>{
+            const door=await startDoor(world,await freePort());
+            const owner=await pairBrowser(world,'cards');
+            world.linkExtensions();
+            const cli=(...args:string[])=>JSON.parse(run(world,world.binaries.colab,[...args,'--json']));
+            const made=cli('page','create','--title','Release plan','--no-open');
+            const file=path.join(world.root,'cards.json');
+            fs.writeFileSync(file,JSON.stringify([{op:'insert',type:'paragraph',text:'A sentence on the page for discussion.'}]));
+            cli('block','batch',made.pageId,'--file',file);
+            const address=new URL(made.path,door.address+'/').href;
+            const log=(...args:any[])=>fs.appendFileSync(path.join(OUT,'cards.ndjson'),JSON.stringify(args)+'\n');
+            const page=await owner.context.newPage();
+            await page.setViewportSize({width:1440,height:900});
+            await page.goto(address);
+            await expect(page.locator('[data-block-id]').first()).toBeVisible({timeout:60000});
+            for(const [start,end] of [[0,200],[200,201],[201,500]]){
+             await seed(page,start,end);
+             log('made',end);
+             if(end===500)break;
+             await (await pageAction(page,'Comments')).click();
+             const cards=commentsRegion(page).locator('.tmt-thread-card');
+             await expect(cards.first()).toBeVisible();
+             if(end===200||process.env.VERSION==='767')await expect.soft(cards).toHaveCount(end);
+             else await expect.soft(commentsRegion(page).locator('li[aria-setsize="201"]').first()).toBeAttached();
+             log('count',end,await cards.count());
+             await commentsClose(page,'empty').click();
+            }
+            await page.close();
+            for(const width of [1440,390])for(const colorScheme of ['light','dark'] as const){
+             const p=await owner.context.newPage();
+             const label=width+'-'+colorScheme;
+             let at='load';
+             try{
+              p.setDefaultTimeout(10000);
+              await p.setViewportSize({width,height:width===390?844:900});
+              await p.emulateMedia({colorScheme,reducedMotion:'reduce'});
+              await p.addInitScript(theme=>localStorage.setItem('tmt-ui-theme',theme),colorScheme);
+              await p.goto(address);
+              await expect(p.locator('[data-block-id]').first()).toBeVisible({timeout:60000});
+              const panel=commentsRegion(p);
+              if(!await panel.isVisible())await (await pageAction(p,'Comments')).click();
+              const list=panel.getByTestId('comments-list');
+              const cards=list.locator('.tmt-thread-card');
+              const region=panel.locator('.discussion-region[data-panel="comments"]');
+              await expect(cards.first()).toBeVisible({timeout:30000});
+              await p.evaluate(()=>document.fonts.ready.then(()=>true));
+              const shot=(s:string)=>p.screenshot({path:path.join(OUT,label+'-'+s+'.png')});
+              const snap=()=>region.evaluate(r=>{
+               const b=r.getBoundingClientRect();
+               const visible=[...r.querySelectorAll('.tmt-thread-card')].filter(c=>{const rect=c.getBoundingClientRect();return rect.top<b.bottom&&rect.bottom>b.top});
+               return [r.scrollTop,r.scrollHeight,r.clientHeight,visible.map(c=>[c.querySelector('.tmt-thread-card-message')?.textContent,Math.round(c.getBoundingClientRect().top-b.top)])];
+              });
+              const frame=()=>p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>done(true))));
+              at='opened';
+              const count=await cards.count(),elements=await panel.evaluate(r=>r.querySelectorAll('*').length);
+              log(label,at,count,elements,await snap());
+              await shot('opened');
+              if(process.env.VERSION==='768'){
+               expect.soft(elements).toBeLessThanOrEqual(1500);
+               await expect.soft(list.locator('li[aria-setsize="500"]').first()).toBeAttached();
+              }else expect.soft(count).toBe(500);
+              const box=(await region.boundingBox())!;
+              await p.mouse.move(box.x+box.width/2,box.y+box.height/2);
+              for(const distance of [2400,await region.evaluate(r=>r.scrollHeight-r.clientHeight)]){
+               at='wheel '+distance;
+               const steps=[];
+               for(let i=1;i<=120;i++){
+                await p.mouse.wheel(0,Math.round(distance*i/120)-Math.round(distance*(i-1)/120));
+                await frame();steps.push(await snap());
+                if(i===60)await shot('half-'+(distance===2400?'short':'long'));
+               }
+               await frame();await frame();log(label,at,steps,await snap());
+               await shot(distance===2400?'short':'end');
+               await p.mouse.wheel(0,-distance*2);
+               await expect.poll(()=>region.evaluate(r=>r.scrollTop)).toBe(0);
+              }
+              at='keyboard';
+              await cards.first().focus();
+              for(const k of ['End','ArrowUp','Home',...Array(60).fill('ArrowDown')]){
+               await p.keyboard.press(k);
+               if(k!=='ArrowDown'){await frame();await frame();log(label,k,await snap(),await p.evaluate(()=>document.activeElement?.textContent?.slice(0,90)));}
+              }
+              await frame();await frame();log(label,'60 Down',await snap(),await p.evaluate(()=>document.activeElement?.textContent?.slice(0,90)));
+              if(process.env.VERSION==='768')await expect.soft(list.locator('li[aria-posinset="61"] .tmt-thread-card')).toBeFocused();
+             }catch(e){log(label,'STOPPED',at,e.name,String(e.stack).match(/cards.spec.ts:\d+/)?.[0]);expect.soft(false,label+' '+at).toBe(true);}
+             finally{await p.close();}
+            }
+           });
+          });
+          PROBE
+          sed -i '/const owner = await pairBrowser(world, .cut-paste.);/,$ { /const page = await owner.context.newPage();/a\
+                  const [width,scheme]=process.env.SUITE!.split(" ");await page.setViewportSize({width:Number(width),height:844});await page.emulateMedia({colorScheme:scheme as "light"|"dark"});
+          }' structured-page-editing.spec.ts
+      - name: Run against published binaries
+        working-directory: typescript
+        env:
+          TRY_OUT: ${{ runner.temp }}/colab-acceptance-results
+          TRY_PNG: ${{ github.workspace }}/site/dark-dark-light.png
         run: |
-          node typescript/scripts/colab-acceptance-report.mjs
-      - name: Upload public acceptance evidence
-        if: always()
+          set -euo pipefail
+          case "$SUITE" in
+            before|after) set -- cards.spec.ts ;;
+            *) set -- try-9114.spec.ts structured-page-editing.spec.ts --grep "$SUITE|9057" --grep-invert 'on the page store' ;;
+          esac
+          env -u TMUX -u TMUX_PANE node scripts/colab-acceptance-run.mjs 1 pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --retries=0 --trace off --reporter=json "$@" > "$RUNNER_TEMP/colab-acceptance-private/run.log" 2>&1
+      - if: always()
+        run: node typescript/scripts/colab-acceptance-report.mjs
+      - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: colab-acceptance-results-${{ matrix.shard }}
+          name: qa768-${{ strategy.job-index }}
           path: ${{ runner.temp }}/colab-acceptance-results
-          if-no-files-found: warn
           retention-days: 7
-
-  colab-stress:
-    name: Colab nightly real-binary stress (Chromium)
-    needs: colab-binaries
-    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
-      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-tooling
-      - uses: ./.github/actions/apt-install
-        with:
-          packages: tmux
-      - name: Install frozen app tooling
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - name: Point Playwright at the shared Chromium directory
-        run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
-      - *app-playwright-version
-      - *app-chromium-restore
-      - uses: ./.github/actions/install-chromium-deps
-      - name: Install Chromium
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app exec playwright install chromium
-      - *download-colab-binaries
-      - *place-colab-binaries
-      - name: Run real-binary stress with private traces
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app --fail-if-no-match test:stress --workers=1 --output "$RUNNER_TEMP/colab-stress-private"
-
-  # The daily run's stress and component specs. A component job that did not run counts as failed.
-  report-scheduled:
-    needs: [colab-binaries, colab-stress, colab-app]
-    if: >-
-      !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' &&
-      (contains(needs.*.result, 'failure') || needs.colab-app.result != 'success')
-    permissions:
-      issues: write
-    uses: ./.github/workflows/report-scheduled-failure.yml
