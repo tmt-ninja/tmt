@@ -1,0 +1,59 @@
+package host
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+// ErrPaneInUse says that a pane is gone, or holds more than an unused shell.
+var ErrPaneInUse = errors.New("the pane is no longer an unused shell")
+
+// RunInUnusedShell types one command line into a pane that this server had
+// before, when nothing but a shell that nobody used is in it. The caller's own
+// evidence is read by ready after that and right before the text. An outcome
+// other than DeliveryNotStarted may have run the command.
+func (r ExternalLayoutReader) RunInUnusedShell(ctx context.Context, socket, serverID, pane, command string, ready func(context.Context) bool) (ports.DeliveryOutcome, error) {
+	if !r.driver.supports(driverprotocol.OpInput) || !r.driver.grammar.IsPaneID(pane) || serverID == "" {
+		return ports.DeliveryNotStarted, ErrPaneInUse
+	}
+	shell, err := r.unusedShell(ctx, socket, serverID, pane)
+	if err != nil {
+		return ports.DeliveryNotStarted, err
+	}
+	if !ready(ctx) || !sys.TerminalUnused(ctx, shell.PID) {
+		return ports.DeliveryNotStarted, ErrPaneInUse
+	}
+	return r.driver.inputStaged(ctx, socket, pane, command, inPlaceSubmitDelay, func() error {
+		observed, err := (runtime.Observer{Process: r.driver.runner}).Observe(ctx, shell.PID)
+		if err != nil || !observed.Incarnation.Same(shell) {
+			return ErrPaneInUse
+		}
+		return nil
+	})
+}
+
+// inPlaceSubmitDelay lets a shell take the pasted line before its Enter.
+const inPlaceSubmitDelay = 100 * time.Millisecond
+
+func (r ExternalLayoutReader) unusedShell(ctx context.Context, socket, serverID, pane string) (runtime.Incarnation, error) {
+	none := runtime.Incarnation{}
+	found, err := r.Read(ctx, socket)
+	if err != nil {
+		return none, err
+	}
+	if found == nil || found.ID == nil || *found.ID != serverID {
+		return none, ErrPaneInUse
+	}
+	row, exists := found.Panes[pane]
+	if !exists || row.Incarnation == nil || !core.ShellCommand(row.Command) || !sys.TerminalUnused(ctx, int(row.PID)) {
+		return none, ErrPaneInUse
+	}
+	return runtime.Incarnation{PID: int(row.PID), Start: *row.Incarnation}, nil
+}

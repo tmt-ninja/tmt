@@ -105,6 +105,33 @@ func (h templateHost) Open(ctx context.Context, session, directory, command stri
 	return pane, nil
 }
 
+// SameServer and StartAt use the host's own server, so a snapshot of another one
+// opens in new tabs.
+func (h templateHost) SameServer(ctx context.Context, saved workspace.SnapshotServer) bool {
+	if h.name == "tmux" || h.name == "pty" || saved.ID == nil {
+		return false
+	}
+	seen, err := host.DiscoverExternal(ctx, h.root, process.Runner{}, h.name, "", "")
+	if err != nil || seen.Source != "ok" || seen.Socket != saved.Socket {
+		return false
+	}
+	reader, err := host.OpenExternalLayout(ctx, h.root, process.Runner{}, h.name)
+	if err != nil {
+		return false
+	}
+	found, err := reader.Read(ctx, saved.Socket)
+	return err == nil && found != nil && found.ID != nil && *found.ID == *saved.ID
+}
+
+func (h templateHost) StartAt(ctx context.Context, saved workspace.SnapshotServer, pane, command string, ready func(context.Context) bool) (bool, error) {
+	reader, err := host.OpenExternalLayout(ctx, h.root, process.Runner{}, h.name)
+	if err != nil {
+		return false, err
+	}
+	outcome, err := reader.RunInUnusedShell(ctx, saved.Socket, *saved.ID, pane, command, ready)
+	return outcome != ports.DeliveryNotStarted, err
+}
+
 // restoreHosts are the hosts a snapshot can open in on this machine, in the
 // order tmt host templates lists them. The built-in host is always one.
 //
@@ -198,7 +225,7 @@ func restoreCommand(inv invocation, choice string) string {
 func snapshotMissing(selector string) *output.Failure {
 	if selector == "" {
 		return bindingFailure("WORKSPACE_SNAPSHOT_NOT_FOUND", "No workspace has been saved yet, so nothing was restored. "+
-			flavor.Binary+" saves one by itself while members run in tmux or the built-in host.", 3)
+			flavor.Binary+" saves one by itself while members run in tmux, Rex or the built-in host.", 3)
 	}
 	return bindingFailure("WORKSPACE_SNAPSHOT_NOT_FOUND", fmt.Sprintf(
 		"No saved workspace is called %s, so nothing was restored. To pick one from the list, run %s workspace restore.", selector, flavor.Binary), 3)
@@ -216,24 +243,29 @@ func (app application) restoreSource(root home.Root, inv invocation) (workspace.
 	if named && (!filepath.IsAbs(socket) || strings.ContainsRune(socket, 0)) {
 		return workspace.Source{}, bindingFailure("USAGE_ERROR", "--socket needs the path of a tmux socket. Nothing was restored.", 1)
 	}
+	server := workspace.RecordedServer{Host: "tmux", Socket: socket}
 	if !named {
-		sockets, builtin := workspace.RecordedSockets(root), true
+		servers, builtin := workspace.AllServers(root), true
 		if selector != "" {
 			var err error
-			if sockets, builtin, err = workspace.SelectorSources(root, selector); err != nil {
+			if servers, builtin, err = workspace.SelectorSources(root, selector); err != nil {
 				return workspace.Source{}, workspaceSnapshotFailure(err, "WORKSPACE_RESTORE_UNAVAILABLE", false)
 			}
-			if strings.HasPrefix(selector, "g:") && len(sockets) > 1 {
-				sockets = sockets[:1]
+			if strings.HasPrefix(selector, "g:") && len(servers) > 1 {
+				servers = servers[:1]
 			}
 		}
+		// A host that saved a workspace itself opens that one.
+		if own := slices.DeleteFunc(slices.Clone(servers), func(server workspace.RecordedServer) bool { return server.Host != inv.options["host"] }); len(own) != 0 {
+			servers = own
+		}
 		// The built-in host opens its own snapshot first, as it always has.
-		if builtin && (inv.options["host"] == "pty" || len(sockets) == 0) {
+		if builtin && (inv.options["host"] == "pty" || len(servers) == 0) {
 			source, err := workspace.AcquireBuiltinSource(root, selector, expect)
 			if err == nil {
 				return source, nil
 			}
-			if errors.Is(err, fs.ErrNotExist) && len(sockets) == 0 {
+			if errors.Is(err, fs.ErrNotExist) && len(servers) == 0 {
 				return workspace.Source{}, snapshotMissing(selector)
 			}
 			if !errors.Is(err, fs.ErrNotExist) {
@@ -241,37 +273,44 @@ func (app application) restoreSource(root home.Root, inv invocation) (workspace.
 			}
 			builtin = false
 		}
-		if len(sockets) == 0 {
+		if len(servers) == 0 {
 			return workspace.Source{}, snapshotMissing(selector)
 		}
 		lookup := app.caller.lookup
 		if lookup == nil {
 			lookup = invoke.LookupEnv
 		}
-		socket = sockets[0]
-		if own := callerTmuxSocket(lookup); slices.Contains(sockets, own) {
-			socket = own
-		} else if len(sockets) > 1 {
+		server = servers[0]
+		if own := (workspace.RecordedServer{Host: "tmux", Socket: callerTmuxSocket(lookup)}); slices.Contains(servers, own) {
+			server = own
+		} else if len(servers) > 1 {
 			var choices strings.Builder
-			for _, choice := range sockets {
-				fmt.Fprintf(&choices, "\n  %s", restoreCommand(inv, "--socket "+core.CommandWord(choice)))
+			for _, choice := range servers {
+				fmt.Fprintf(&choices, "\n  %s", restoreCommand(inv, serverChoice(choice)))
 			}
 			return workspace.Source{}, bindingFailure("WORKSPACE_SELECTION_REQUIRED",
-				"Several tmux servers have a saved workspace that fits. Nothing was restored. Run the one you want:"+choices.String(), 1)
+				"Several terminal servers have a saved workspace that fits. Nothing was restored. Run the one you want:"+choices.String(), 1)
 		}
 	}
-	document, err := workspace.Acquire(root, socket, selector, expect)
+	source, err := workspace.AcquireSource(root, server.Host, server.Socket, selector, expect)
 	if errors.Is(err, fs.ErrNotExist) {
 		return workspace.Source{}, snapshotMissing(selector)
 	}
 	if err != nil {
 		return workspace.Source{}, workspaceSnapshotFailure(err, "WORKSPACE_RESTORE_UNAVAILABLE", false)
 	}
-	source := workspace.Source{Host: "tmux", Socket: socket, Document: document}
 	if selector != "" {
 		source.Name = &selector
 	}
 	return source, nil
+}
+
+// serverChoice names one saved server in a command.
+func serverChoice(server workspace.RecordedServer) string {
+	if server.Host == "tmux" {
+		return "--socket " + core.CommandWord(server.Socket)
+	}
+	return "--host " + server.Host
 }
 
 // openSource is where the opened snapshot was saved.
@@ -314,7 +353,11 @@ func (r workspaceOpenReport) Human(w io.Writer) error {
 	for _, pane := range r.Panes {
 		counts[pane.Status]++
 	}
-	fmt.Fprintf(&text, "Workspace opened in %s, one tab for each saved pane: %d resumed", r.Host, counts["started"])
+	how := "one tab for each saved pane"
+	if r.Host == r.From.Host {
+		how = "each member in its own pane if that is unused, else in a new tab"
+	}
+	fmt.Fprintf(&text, "Workspace opened in %s, %s: %d resumed", r.Host, how, counts["started"])
 	for _, count := range []struct{ status, text string }{
 		{"unconfirmed", "still starting"}, {"relaunched", "TMT commands started"}, {"opened", "plain shells"},
 		{"skipped", "skipped"}, {"needs_you", "need you"}, {"failed", "failed"},
@@ -384,12 +427,7 @@ func (app application) runWorkspaceOpen(ctx context.Context, root home.Root, inv
 	}
 	index := slices.IndexFunc(hosts, func(host templateHost) bool { return host.name == name })
 	if index < 0 {
-		reason := unusable[name]
-		if reason == "" {
-			reason = fmt.Sprintf("no approved driver knows it; run %s driver install %s, then this command again", flavor.Binary, name)
-		}
-		return bindingFailure("WORKSPACE_HOST_UNSUPPORTED", fmt.Sprintf(
-			"The workspace cannot open in %s: %s. Nothing was restored. To open it in another host now, run:%s", name, reason, hostChoices(hosts, inv)), 1)
+		return hostUnusable(name, unusable[name], hosts, inv)
 	}
 	if source.Document.RequiresConfirmation {
 		if failure := app.confirmSmallerWorkspace(inv, source.Document, inv.selector(), source.Socket, stderr); failure != nil {
@@ -397,6 +435,15 @@ func (app application) runWorkspaceOpen(ctx context.Context, root home.Root, inv
 		}
 	}
 	return app.openSource(ctx, root, inv, source, hosts[index], stderr)
+}
+
+// hostUnusable says why a workspace cannot open in this host, and what to do.
+func hostUnusable(name, reason string, hosts []templateHost, inv invocation) *output.Failure {
+	if reason == "" {
+		reason = fmt.Sprintf("no approved driver knows it; run %s driver install %s, then this command again", flavor.Binary, name)
+	}
+	return bindingFailure("WORKSPACE_HOST_UNSUPPORTED", fmt.Sprintf(
+		"The workspace cannot open in %s: %s. Nothing was restored. To open it in another host now, run:%s", name, reason, hostChoices(hosts, inv)), 1)
 }
 
 // openSource opens a frozen snapshot after every question was answered.

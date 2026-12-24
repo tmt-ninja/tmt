@@ -48,10 +48,27 @@ func driverStoreKey(key string) bool {
 	return index > 0 && hostgrammar.ValidName(key[:index]) && validGenerationID("g:"+key[index+1:])
 }
 
-// RecordedServer is a saved server of a host with a driver.
+// RecordedServer is a server with a saved workspace.
 type RecordedServer struct{ Host, Socket string }
 
-// RecordedServers lists them, as RecordedSockets does for tmux.
+// AcquireSource is Acquire for any host with a server; no host is tmux.
+func AcquireSource(root home.Root, host, socket, selector, expect string) (Source, error) {
+	if host == "" {
+		host = "tmux"
+	}
+	document, err := Acquire(root, ServerAddress(host, socket), selector, expect)
+	return Source{Host: host, Socket: socket, Document: document}, err
+}
+
+// AllServers lists every saved server, those of tmux first.
+func AllServers(root home.Root) (servers []RecordedServer) {
+	for _, socket := range RecordedSockets(root) {
+		servers = append(servers, RecordedServer{"tmux", socket})
+	}
+	return append(servers, RecordedServers(root)...)
+}
+
+// RecordedServers lists the servers of hosts with a driver, as RecordedSockets does for tmux.
 func RecordedServers(root home.Root) (servers []RecordedServer) {
 	directory, err := openWorkspaceDirectory(root)
 	if err != nil {

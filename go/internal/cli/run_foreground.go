@@ -971,8 +971,8 @@ func (app application) retireFailedAutoLaunch(ctx context.Context, plan runPlan,
 	}
 }
 
-// Native run.rs refreshes the committed marker before spawning. Only tmux
-// also refreshes workspace state and can display a border hint.
+// Native run.rs refreshes the committed marker before spawning. The workspace is
+// saved again with it, and only tmux can display a border hint.
 func (app application) refreshForegroundPane(ctx context.Context, root home.Root, entry bindingEntry, stderr io.Writer) {
 	if entry.binding.Server.Host == "pty" {
 		return
@@ -983,9 +983,7 @@ func (app application) refreshForegroundPane(ctx context.Context, root home.Root
 	} else if hint {
 		writePaneBorderHint(stderr, entry.binding)
 	}
-	if entry.binding.Server.Host == "tmux" {
-		app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
-	}
+	app.refreshBoundWorkspace(ctx, root, entry.binding.Server)
 }
 
 // launchPlainForeground is native run.rs for a command no driver claims

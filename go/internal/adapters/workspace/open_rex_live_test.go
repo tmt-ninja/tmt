@@ -8,6 +8,8 @@ package workspace
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,15 +52,27 @@ func TestWorkspaceSavedInTmuxOpensInRex(t *testing.T) {
 		if err := os.Symlink(rex, filepath.Join(w.wrapperDir, "rex")); err != nil {
 			t.Fatal(err)
 		}
-		server := exec.Command(rex, "server", "run", "--listen", w.rex, "--state-dir", filepath.Join(short, "state"),
-			"--config", filepath.Join(short, "init.lua"))
-		server.Env = append(w.env(restoreRun{outside: true}), "TERM=xterm-256color")
-		if err := clitest.Start(server); err != nil {
-			t.Fatal(err)
+		var server *exec.Cmd
+		var ended chan struct{}
+		startServer := func() {
+			t.Helper()
+			server = exec.Command(rex, "server", "run", "--listen", w.rex, "--state-dir", filepath.Join(short, "state"),
+				"--config", filepath.Join(short, "init.lua"))
+			server.Env = append(w.env(restoreRun{outside: true}), "TERM=xterm-256color")
+			if err := clitest.Start(server); err != nil {
+				t.Fatal(err)
+			}
+			ended = make(chan struct{})
+			go func(server *exec.Cmd, ended chan struct{}) { _ = server.Wait(); close(ended) }(server, ended)
+			w.waitFor(10*time.Second, "the Rex server", func() bool {
+				connection, err := net.Dial("unix", socket)
+				if err == nil {
+					_ = connection.Close()
+				}
+				return err == nil
+			})
 		}
-		ended := make(chan struct{})
-		go func() { _ = server.Wait(); close(ended) }()
-		defer func() {
+		stopServer := func() {
 			_ = server.Process.Signal(os.Interrupt)
 			select {
 			case <-ended:
@@ -67,10 +81,13 @@ func TestWorkspaceSavedInTmuxOpensInRex(t *testing.T) {
 				<-ended
 				t.Error("the private Rex server did not stop by itself")
 			}
+		}
+		startServer()
+		defer func() {
+			stopServer()
 			w.stop() // Still up when the test ended early.
 			team.quiet()
 		}()
-		w.waitFor(10*time.Second, "the Rex server", func() bool { _, err := os.Stat(socket); return err == nil })
 		client := func(args ...string) []byte {
 			t.Helper()
 			res, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: rex, Dir: w.root, Env: w.env(restoreRun{outside: true}),
@@ -110,12 +127,17 @@ func TestWorkspaceSavedInTmuxOpensInRex(t *testing.T) {
 			} else {
 				want["relaunched"], want[others] = 1, scalePanes-scaleMembers-1
 			}
+			if opened.From.Host == "rex" {
+				want[members] = len(opened.Panes) // It holds what Rex has now.
+				if want[members] < scaleMembers {
+					t.Fatalf("the workspace that Rex saved holds %d panes", want[members])
+				}
+			}
 			if fmt.Sprint(counts) != fmt.Sprint(want) {
 				shown := 0
 				for _, pane := range opened.Panes {
 					if pane.Status == "unconfirmed" || pane.Status == "failed" {
-						block := pane.Native[4:]
-						block = "block:" + block[:8] + "-" + block[8:12] + "-" + block[12:16] + "-" + block[16:20] + "-" + block[20:]
+						block := rexBlock(pane.Native)
 						shown++
 						t.Logf("%s's pane:\n%s", pane.Name, client("capture", "-b", block, "--trim"))
 						if shown == 3 {
@@ -154,7 +176,37 @@ func TestWorkspaceSavedInTmuxOpensInRex(t *testing.T) {
 			client("kill", session.name)
 		}
 		open("first", "started", "opened")
-		open("second", "skipped", "skipped")
+		second := open("second", "skipped", "skipped")
+		if second.From.Host != "rex" {
+			t.Fatalf("Rex did not save its members: the second open is of %+v", second.From)
+		}
+
+		// A restart ends every agent and keeps every pane. One plain restore
+		// brings all of them back, each where it was.
+		places := memberPlaces(t, w)
+		stopServer()
+		startServer()
+		var back openedTeam
+		began = time.Now()
+		res = w.runJSON(restoreRun{outside: true, limit: 60 * time.Second}, &back, "workspace", "restore")
+		t.Logf("the restore after a Rex restart took %s", time.Since(began).Round(time.Millisecond))
+		started := 0
+		for _, pane := range back.Panes {
+			if pane.Status == "started" {
+				started++
+				if pane.Message != "resumed in its own pane" {
+					t.Errorf("%s: %s", pane.Name, pane.Message)
+				}
+			} else if pane.Status == "failed" && !t.Failed() {
+				t.Errorf("%s's pane:\n%s", pane.Name, client("capture", "-b", rexBlock(pane.Native), "--trim"))
+			}
+		}
+		if res.ExitCode != 0 || back.From.Host != "rex" || started != scaleMembers {
+			t.Fatalf("restore after a restart: exit %d, %d started: %s%s", res.ExitCode, started, res.Stdout, res.Stderr)
+		}
+		if got := memberPlaces(t, w); !maps.Equal(got, places) {
+			t.Fatalf("members are in %v, and were in %v", got, places)
+		}
 
 		out := client("ls", "--json")
 		var listed any
@@ -163,4 +215,31 @@ func TestWorkspaceSavedInTmuxOpensInRex(t *testing.T) {
 		}
 		t.Logf("Rex sessions: %s", out)
 	})
+}
+
+// memberPlaces is the pane of every member that runs.
+func memberPlaces(t *testing.T, w *restoreWorld) map[string]string {
+	t.Helper()
+	var listed struct {
+		Identities []struct {
+			Name, Presence string
+			Pane           *string
+		}
+	}
+	res := w.runJSON(restoreRun{outside: true}, &listed, "ls")
+	places := make(map[string]string)
+	for _, row := range listed.Identities {
+		if row.Pane != nil {
+			places[row.Name] = *row.Pane
+		}
+	}
+	if len(places) != scaleMembers {
+		t.Fatalf("%d members have a pane: %s", len(places), res.Stdout)
+	}
+	return places
+}
+
+func rexBlock(pane string) string {
+	id := pane[4:]
+	return "block:" + id[:8] + "-" + id[8:12] + "-" + id[12:16] + "-" + id[16:20] + "-" + id[20:]
 }

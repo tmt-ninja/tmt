@@ -24,7 +24,8 @@ type ExternalLayout struct {
 
 type ExternalLayoutPane struct {
 	core.PaneObservation
-	Cwd *string
+	Cwd     *string
+	Command string
 }
 
 // ErrNoExternalLayout says that this host has no approved driver that can read
@@ -84,7 +85,7 @@ func (r ExternalLayoutReader) Read(ctx context.Context, socket string) (*Externa
 	found := &ExternalLayout{ID: arranged.ServerID, Sessions: arranged.Sessions, Panes: make(map[string]ExternalLayoutPane, len(snapshot.Panes)),
 		Server: core.ServerEvidence{Host: r.driver.record.Name, Socket: socket, PID: server.Server.PID, StartTime: start.Start}}
 	for _, pane := range snapshot.Panes {
-		row := ExternalLayoutPane{core.PaneObservation{ID: pane.ID, PID: pane.PanePID, Marker: externalMarker(pane.Marker)}, pane.Cwd}
+		row := ExternalLayoutPane{core.PaneObservation{ID: pane.ID, PID: pane.PanePID, Marker: externalMarker(pane.Marker)}, pane.Cwd, pane.Command}
 		if start := starts[int(pane.PanePID)]; start.Valid() {
 			row.Incarnation = &start.Start
 		}

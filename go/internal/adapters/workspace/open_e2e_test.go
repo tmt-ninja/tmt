@@ -18,6 +18,7 @@ import (
 // openedTeam is the part of an open's report these scenarios read.
 type openedTeam struct {
 	Status     string
+	From       struct{ Host, Socket string }
 	Generation string
 	NotOpened  int
 	Members    []restoredMember

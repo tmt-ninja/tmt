@@ -205,7 +205,8 @@ func (b bindingCLI) guardedRecordedProbe(ctx context.Context, binding core.Bindi
 	// A returned pane whose process start could not be sampled is kept, as
 	// native's observation keeps it: read as lost, a saved name would be
 	// bound to another pane while its own pane is there.
-	probe, err := host.SnapshotExternalBinding(ctx, b.root, process.Runner{}, binding)
+	// A server that ended is told from one that cannot be read.
+	probe, err := host.ProbeExternalRecipient(ctx, b.root, process.Runner{}, binding)
 	if err != nil {
 		return core.EndpointProbe{}
 	}

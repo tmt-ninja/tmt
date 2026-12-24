@@ -64,10 +64,10 @@ func (p restorePart) plain() bool { return p.source.Document.PlainOf != "" }
 func (p restorePart) savedAt() uint64 { return p.source.Document.Snapshot.CapturedAtMs }
 
 // everybody is what a restore without options opens: for the built-in host and
-// for each tmux server the snapshot that its own restore would take.
+// for each other server the snapshot that its own restore would take.
 type everybody struct {
 	parts []restorePart
-	// later are saved tmux servers that this restore only names.
+	// later are saved servers that this restore only names.
 	later []restorePart
 	// notOpened are windows with a plain pane that stay closed.
 	notOpened []*workspace.WindowsNotOpened
@@ -79,23 +79,22 @@ type everybody struct {
 func (app application) findEverybody(root home.Root, asked bool) everybody {
 	var found everybody
 	var servers []restorePart
-	for _, socket := range workspace.RecordedSockets(root) {
-		part := restorePart{source: workspace.Source{Host: "tmux", Socket: socket}}
-		document, err := workspace.Acquire(root, socket, "", "")
+	for _, server := range workspace.AllServers(root) {
+		source, err := workspace.AcquireSource(root, server.Host, server.Socket, "", "")
+		part := restorePart{source: source}
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			part.failure = storeFailure(root, "tmux", socket, err, "WORKSPACE_RESTORE_UNAVAILABLE")
+			part.failure = storeFailure(root, server.Host, server.Socket, err, "WORKSPACE_RESTORE_UNAVAILABLE")
 		}
-		part.source.Document = document
 		servers = append(servers, part)
 	}
 	newest := func(a, b restorePart) int { return cmp.Compare(b.savedAt(), a.savedAt()) }
 	slices.SortStableFunc(servers, newest)
 	main := 0
 	if own := app.ownTmuxSocket(); own != "" {
-		main = max(0, slices.IndexFunc(servers, func(part restorePart) bool { return part.source.Socket == own }))
+		main = max(0, slices.IndexFunc(servers, func(part restorePart) bool { return part.source.Host == "tmux" && part.source.Socket == own }))
 	}
 	now := wallClock{}.NowMs()
 	for i, part := range servers {
@@ -340,9 +339,12 @@ func (e everybody) missingMembers(rows []bindingPresence, outcomes map[string]me
 			doubted[member.ID] = true
 		}
 	}
-	servers := make(map[string]bool)
+	servers, saves := make(map[string]bool), make(map[string]bool)
+	for _, part := range e.parts {
+		saves[part.source.Host] = true
+	}
 	for _, part := range e.later {
-		servers[part.source.Socket] = true
+		servers[workspace.ServerAddress(part.source.Host, part.source.Socket)] = true
 	}
 	for _, row := range rows {
 		if held[string(row.identity.ID)] || memberRuns(row) {
@@ -362,9 +364,9 @@ func (e everybody) missingMembers(rows []bindingPresence, outcomes map[string]me
 			}
 		case row.presence == "active":
 			missing.Reason, missing.Message = "pane_without_agent", "its pane is open, but no agent runs in it"
-		case binding.Server.Host == "tmux" && servers[binding.Server.Socket]:
-			missing.Reason, missing.Message = "server_not_opened", "its tmux server was not opened"
-		case binding.Server.Host == "tmux" || binding.Server.Host == "pty":
+		case servers[workspace.ServerAddress(binding.Server.Host, binding.Server.Socket)]:
+			missing.Reason, missing.Message = "server_not_opened", "its "+binding.Server.Host+" server was not opened"
+		case binding.Server.Host == "tmux" || binding.Server.Host == "pty" || saves[binding.Server.Host]:
 			missing.Reason, missing.Message = "not_in_snapshot", "it is not in the snapshot"
 		default:
 			missing.Reason, missing.Message = "host_not_saved", flavor.Binary+" does not save members of this host"
@@ -480,7 +482,7 @@ func (e everybody) laterText() string {
 }
 
 func laterCommand(part restorePart) string {
-	return flavor.Binary + " workspace restore --socket " + core.CommandWord(part.source.Socket)
+	return flavor.Binary + " workspace restore " + serverChoice(workspace.RecordedServer{Host: part.source.Host, Socket: part.source.Socket})
 }
 
 func savedAge(at uint64) string {
@@ -792,6 +794,16 @@ func (app application) restorePart(ctx context.Context, root home.Root, inv invo
 		if host = *target; host.name != source.Host {
 			source = part.elsewhere
 		}
+	} else if source.Host != "tmux" && source.Host != "pty" {
+		hosts, _, unusable, failure := app.restoreHosts(ctx, root)
+		if failure != nil {
+			return failure
+		}
+		index := slices.IndexFunc(hosts, func(host templateHost) bool { return host.name == source.Host })
+		if index < 0 {
+			return hostUnusable(source.Host, unusable[source.Host], hosts, inv)
+		}
+		host = hosts[index]
 	}
 	source.Progress = progress
 	inv.operands = nil
@@ -799,7 +811,7 @@ func (app application) restorePart(ctx context.Context, root home.Root, inv invo
 	if part.source.Document.RequiresConfirmation {
 		// Nobody saw the counts. The refusal names the exact command.
 		inv.json = true
-		if source.Host == "pty" {
+		if source.Host != "tmux" {
 			inv.options["host"] = source.Host
 		}
 		selector := ""

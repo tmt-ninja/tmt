@@ -31,6 +31,18 @@ type OpenHost interface {
 	Open(ctx context.Context, session, directory, command string) (string, error)
 }
 
+// InPlaceHost can also start a member in the pane that it had, on a host whose
+// panes outlive a restart of its server.
+type InPlaceHost interface {
+	OpenHost
+	// SameServer reports whether the server that Open uses is the saved one.
+	SameServer(ctx context.Context, saved SnapshotServer) bool
+	// StartAt runs the command in this pane if only a shell that nobody used is
+	// there. It asks ready right before it types. started is true also when
+	// nobody can tell whether the command arrived.
+	StartAt(ctx context.Context, saved SnapshotServer, pane, command string, ready func(context.Context) bool) (started bool, err error)
+}
+
 // Source is an acquired snapshot of any host, as every other host can open it.
 type Source struct {
 	Host     string
@@ -254,9 +266,38 @@ func (s Source) Plan(ctx context.Context, root home.Root, running MemberRunning)
 	return plan, nil
 }
 
-// Open opens the snapshot in a host that did not save it. A member that runs
-// anywhere stays there. Panes an earlier open made and that still exist are not
-// made again.
+// ownPane reports, from the records as they are now, that this pane is still the
+// last place of the saved member and of nobody else, and that its agent runs
+// nowhere.
+func (s Source) ownPane(ctx context.Context, root home.Root, saved SnapshotPane, running MemberRunning) bool {
+	server := s.Document.Snapshot.Server
+	rows, err := storage.ReadWorkspaceSocket(ctx, root, server.Socket)
+	if err != nil || saved.Identity == nil || running == nil {
+		return false
+	}
+	own := false
+	for _, row := range rows {
+		binding := row.Binding
+		if binding == nil || binding.Server.Host != server.Host || binding.PaneID != saved.Native {
+			continue
+		}
+		if own || string(row.Identity.ID) != saved.Identity.ID || string(binding.ID) != saved.Identity.Binding ||
+			binding.Server.PID != server.Process.PID || binding.Server.StartTime != server.Process.StartIdentity {
+			return false
+		}
+		live, err := running(ctx, row.Identity, *binding)
+		if err != nil || live {
+			return false
+		}
+		own = true
+	}
+	return own
+}
+
+// Open opens the snapshot in a host, pane by pane. A member that runs anywhere
+// stays there. Panes an earlier open made and that still exist are not made
+// again. The host that saved it keeps its panes: there a member starts in its
+// own one if that is unused, and a pane that is still open is not opened twice.
 func (s Source) Open(ctx context.Context, root home.Root, hostName string, host OpenHost, executable string, running MemberRunning) (OpenResult, error) {
 	snapshot := s.Document.Snapshot
 	rows, records, err := s.plan(ctx, root, executable, running)
@@ -276,6 +317,10 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 		return OpenResult{}, err
 	}
 	opened := readOpened(root, hostName, server)
+	place, inPlace := host.(InPlaceHost)
+	inPlace = inPlace && s.Host == hostName && snapshot.Server.ID != nil && place.SameServer(ctx, snapshot.Server)
+	sameRun := inPlace && server == snapshot.Server.Process
+	notes := make(map[int]string)
 	// A start that ends with an error says so here, whatever shell the host runs.
 	ended, err := os.MkdirTemp("", "tmt-open-")
 	if err != nil {
@@ -310,7 +355,7 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 			pane.Status, pane.Message = "failed", "failed (not attempted: the host stopped answering; start it and restore again, which opens only what is missing)"
 		case member && known:
 			pane.Status, pane.Message = "needs_you", "needs you (its pane is open, but it is not running; "+row.retry("")+")"
-		case known:
+		case known || !member && inPlace && (sameRun || live[row.saved.Native] || !complete):
 			pane.Status, pane.Message = "skipped", "skipped (already open)"
 		default:
 			command, mark := openCommand(root, row.argv), ""
@@ -319,7 +364,18 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 				command += " || touch " + core.CommandWord(mark) + " 2>/dev/null"
 			}
 			asked := stepTime(time.Now())
-			native, err := host.Open(ctx, pane.Session, restoreDirectory(row.saved.Cwd), command)
+			native, there := row.saved.Native, false
+			if member && inPlace {
+				there, _ = place.StartAt(ctx, snapshot.Server, native, command, func(ctx context.Context) bool { return s.ownPane(ctx, root, row.saved, running) })
+				notes[len(result.Panes)] = " in its own pane"
+				if !there {
+					notes[len(result.Panes)] = " in a new tab, as its old pane is closed or in use"
+				}
+			}
+			var err error
+			if !there {
+				native, err = host.Open(ctx, pane.Session, restoreDirectory(row.saved.Cwd), command)
+			}
 			if err != nil {
 				pane.Status, pane.Message = "failed", "failed (its pane did not open: "+strings.TrimRight(err.Error(), ".")+")"
 				_, _, _, observeErr := host.Observe(ctx)
@@ -358,6 +414,9 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 	}) {
 		pane := &result.Panes[index]
 		pane.Status, pane.Message, pane.retry, pane.Steps = start.Status, start.Message, start.Retry, start.Steps
+		if start.Status == "started" {
+			pane.Message += notes[index]
+		}
 	}
 	return result, nil
 }
@@ -486,13 +545,12 @@ func WriteOpenReport(root home.Root, hostName string, value any) (string, error)
 	return writeRestoreReport(root, "restore-last-"+hostName+".json", value)
 }
 
-// SelectorSources lists the stores that hold a selector: tmux sockets, and
-// whether the built-in store does. A generation names its bytes, so any one of
+// SelectorSources lists the stores that hold a selector: servers, and whether the built-in store does. A generation names its bytes, so any one of
 // its stores is right; a manual name can mean different snapshots.
-func SelectorSources(root home.Root, selector string) (sockets []string, builtin bool, err error) {
-	for _, socket := range RecordedSockets(root) {
-		if _, err := Acquire(root, socket, selector, ""); err == nil {
-			sockets = append(sockets, socket)
+func SelectorSources(root home.Root, selector string) (servers []RecordedServer, builtin bool, err error) {
+	for _, server := range AllServers(root) {
+		if _, err := AcquireSource(root, server.Host, server.Socket, selector, ""); err == nil {
+			servers = append(servers, server)
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return nil, false, err
 		}
@@ -501,5 +559,5 @@ func SelectorSources(root home.Root, selector string) (sockets []string, builtin
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, false, err
 	}
-	return sockets, err == nil, nil
+	return servers, err == nil, nil
 }

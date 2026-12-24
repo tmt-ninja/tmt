@@ -263,7 +263,9 @@ func (b bindingCLI) guardedOwner(ctx context.Context, target discoveryCandidate,
 		default:
 			return bindingEntry{}, false, bindingUnverified()
 		}
-		if existing.binding.Server.Host == fence.server.Host && existing.binding.Server.Socket == fence.server.Socket && existing.binding.PaneID == pane {
+		// The panes of some hosts outlive a restart of the server. The old run is
+		// proved gone here, so the same pane of a new run is free.
+		if sameServerRun(existing.binding.Server, fence.server) && existing.binding.PaneID == pane {
 			return bindingEntry{}, false, guardedHostPaneChanged(fence.server.Host)
 		}
 	}
@@ -358,10 +360,16 @@ func guardedHostPaneChanged(name string) *output.Failure {
 func guardedDiscoveryMatches(page storage.DiscoveryPage, candidate discoveryCandidate, expect string) bool {
 	var owners []storage.DiscoveryEntry
 	for _, owner := range page.Entries {
-		if owner.Binding.PaneID == candidate.row.Pane {
+		// A binding of an earlier run of the server says nothing about this pane:
+		// a host can give the same ID to the shell that it starts there again.
+		if owner.Binding.PaneID == candidate.row.Pane && sameServerRun(owner.Binding.Server, candidate.fence.server) {
 			owners = append(owners, owner)
 		}
 	}
 	row := classifyDiscovery(candidate, owners)
 	return !page.Truncated && row.Adoptable && row.Expect != nil && *row.Expect == expect
+}
+
+func sameServerRun(a, b core.ServerEvidence) bool {
+	return a.Host == b.Host && a.Socket == b.Socket && a.PID == b.PID && a.StartTime == b.StartTime
 }
