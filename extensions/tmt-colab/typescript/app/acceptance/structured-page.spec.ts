@@ -614,6 +614,7 @@ test('the collapsed desktop board uses one centered column for all block types a
                 commentLeft: edges(
                   node.querySelector(':scope > .structured-comment-action button')!,
                 ).left,
+                inherited: style.getPropertyValue('--colab-comment-inline'),
               },
             ];
           }),
@@ -675,6 +676,8 @@ test('the collapsed desktop board uses one centered column for all block types a
         near(box.left, content.left, `${type} left`);
         near(box.right, content.right, `${type} right`);
         near(box.commentLeft, content.right + 4, `${type} comment lane start`);
+        // On the block it would style everything inside again with each change of width (#9128).
+        expect(box.inherited, `${type} passes no lane offset to what it holds`).toBe('');
       }
       // The title, icon and blocks start at the same reading gutter.
       expect(titleRow.left).toBe(content.left);
