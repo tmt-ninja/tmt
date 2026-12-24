@@ -233,6 +233,56 @@ func TestTalkRechecksTheDraftPairAfterRosterChanges(t *testing.T) {
 	}
 }
 
+func TestTalkDraftSurvivesOpeningAnotherForm(t *testing.T) {
+	for _, which := range []string{"new", "idle", "notes", "add", "room", "unkeyed", "field"} {
+		t.Run(which, func(t *testing.T) {
+			a := sceneBoard(t, boardLooks()[0].look)
+			a.composeMessage()
+			input := a.input
+			input.text, input.keepReply = tui.NewEditor("held message"), true
+			original := *input.target
+			switch which {
+			case "new":
+				a.openNewMember()
+			case "idle":
+				a.openIdleAlert(nil)
+			case "notes":
+				a.openNotes()
+			case "add":
+				a.openNotesAdding(*a.conversationChecklistKey())
+			case "room":
+				a.openRoomChecklist(sceneRoom)
+			default:
+				if which == "unkeyed" {
+					input.draftKey = nil
+				} else {
+					input.compose = composeWorkspace
+				}
+				a.openNewMember()
+				if a.newMember != nil || a.input != input || input.text.String() != "held message" {
+					t.Fatal("unrestorable field lost")
+				}
+				return
+			}
+			if !a.overlayOpen() || a.input != nil {
+				t.Fatalf("form did not open over a kept message: %+v", a.notice)
+			}
+			pressKey(a, tui.KeyEsc, 0)
+			if which == "add" && a.notesModal() {
+				pressKey(a, tui.KeyEsc, 0)
+			}
+			if a.overlayOpen() {
+				t.Fatal("Esc did not close form")
+			}
+			a.workspace.Selected = &original
+			a.composeMessage()
+			if a.input == nil || !sameDraftKey(a.input.draftKey, input.draftKey) || a.input.text.String() != "held message" || !a.input.keepReply {
+				t.Fatal("original draft did not come back")
+			}
+		})
+	}
+}
+
 func TestTalkKeepsTheDraftPerRecipientAcrossEscAndReopen(t *testing.T) {
 	app := sceneBoard(t, boardLooks()[0].look)
 	app.tab = TabAgents

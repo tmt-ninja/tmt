@@ -1573,21 +1573,23 @@ type roomCountHit struct {
 
 func (a *boardApp) openRoomChecklist(room string) {
 	target := squadTarget(room)
-	if a.snapshot() == nil || a.modalOpen() || a.input != nil || !slices.ContainsFunc(a.rows(), func(row OpsTreeRow) bool { return row.Target == target }) {
+	if a.snapshot() == nil || a.modalOpen() || !slices.ContainsFunc(a.rows(), func(row OpsTreeRow) bool { return row.Target == target }) {
 		return
 	}
 	if c := a.roomChecklist; c != nil && (c.room == nil || string(*c.room) != room) && c.holdsIntent() {
 		a.say("Finish the retained Checklist in its original room before opening another.")
 		return
 	}
-	a.workspace.Selected = &target
-	if a.selectionVisible() {
-		a.openChecklist()
+	if a.setAsideTalk() {
+		a.workspace.Selected = &target
+		if a.selectionVisible() {
+			a.openChecklist()
+		}
 	}
 }
 
 func (a *boardApp) openChecklist() {
-	if a.input != nil || a.settings != nil || a.coreSettings != nil || a.panels != nil || a.themePicker != nil {
+	if a.settings != nil || a.coreSettings != nil || a.panels != nil || a.themePicker != nil || !a.setAsideTalk() {
 		a.say("Close the current input or overlay before opening Checklist.")
 		return
 	}

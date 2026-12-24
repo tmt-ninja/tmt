@@ -76,7 +76,7 @@ func (a *boardApp) openIdleAlert(room *string) {
 		a.menu = nil
 		return
 	}
-	if a.tab != TabAgents || a.input != nil || a.searching || a.overlayOpen() {
+	if a.tab != TabAgents || a.searching || a.overlayOpen() {
 		a.say("Close the current input or overlay before opening Idle alert.")
 		return
 	}
@@ -107,6 +107,10 @@ func (a *boardApp) openIdleAlert(room *string) {
 	}
 	if scope == nil {
 		a.say("Common pool has no squad idle-alert setting.")
+		return
+	}
+	if !a.setAsideTalk() {
+		a.say("Finish the current field before opening Idle alert.")
 		return
 	}
 	a.idleGeneration++

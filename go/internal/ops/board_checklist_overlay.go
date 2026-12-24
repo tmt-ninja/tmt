@@ -642,13 +642,17 @@ func (a *boardApp) addToNotes(seed notesSeed) {
 		a.say("The conversation changed; open Add to checklist again.")
 		return
 	}
-	if a.input != nil || a.searching || a.overlayOpen() {
+	if a.searching || a.overlayOpen() {
 		a.say("Close the current input or overlay before adding to the checklist.")
 		return
 	}
 	key := seed.key
 	if a.notes.draft(key) == nil && (len(seed.title) > searchMaxBytes || len(seed.reference) > searchMaxBytes) {
 		a.say("That selection or link is too long for the checklist form; select a shorter title.")
+		return
+	}
+	if !a.setAsideTalk() {
+		a.say("Finish the current field before adding to the checklist.")
 		return
 	}
 	controller := newNotesController(key)
@@ -668,13 +672,17 @@ func (a *boardApp) openNotes() { a.openNotesWith(false) }
 func (a *boardApp) openNotesFromInput() { a.openNotesWith(true) }
 
 func (a *boardApp) openNotesWith(keepInput bool) {
-	if a.input != nil && !keepInput || a.searching || a.overlayOpen() {
+	if a.searching || a.overlayOpen() {
 		a.say("Close the current input or overlay before opening the checklist.")
 		return
 	}
 	key := a.conversationChecklistKey()
 	if key == nil {
 		a.say("Select a squad member before opening the checklist.")
+		return
+	}
+	if !keepInput && !a.setAsideTalk() {
+		a.say("Finish the current field before opening the checklist.")
 		return
 	}
 	a.menu = nil
@@ -699,7 +707,7 @@ func (a *boardApp) openChecklistItem(key checklistKey, id ChecklistID) {
 // openNotesAdding opens key's checklist straight into a new item: the
 // member frame's `+ Add item`.
 func (a *boardApp) openNotesAdding(key checklistKey) {
-	if a.input != nil || a.searching || a.overlayOpen() {
+	if a.searching || a.overlayOpen() || !a.setAsideTalk() {
 		a.say("Close the current input or overlay before opening the checklist.")
 		return
 	}

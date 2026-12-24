@@ -294,7 +294,7 @@ func (a *boardApp) finishMemberForm(owner *newMemberForm, finish func()) {
 
 // startMemberForm opens a new form and reports it.
 func (a *boardApp) startMemberForm(destination memberDestination) bool {
-	if destination == destinationMember && a.tab != TabAgents || a.input != nil || a.searching {
+	if destination == destinationMember && a.tab != TabAgents || a.searching || !a.setAsideTalk() {
 		a.say("Close the current input or overlay before opening this form.")
 		return false
 	}
