@@ -248,6 +248,23 @@ func TestARebuiltIndexBringsNobodyBackWhoWasTakenOut(t *testing.T) {
 	}
 }
 
+// The index and the list are gone together: the rebuilt index has a protected
+// generation, so the fullest save still comes back whole.
+func TestWithoutIndexAndListTheFullestSaveComesBack(t *testing.T) {
+	w := newOwedWorld(t)
+	w.save(owedServerA, "a", "b", "c")
+	w.save(owedServerB, "a") // The others did not come back yet.
+	w.write(indexFile, "{")
+	w.write(owedFile, "{")
+	if got := w.restored(); got != "a b c" {
+		t.Errorf("before a save: %q", got)
+	}
+	w.save(owedServerB, "a", "new")
+	if got := w.restored(); got != "a b c new" {
+		t.Errorf("after a save: %q", got)
+	}
+}
+
 // Damaged files stay in the index for a week, and never take the place of a
 // good one: at most ten, beside the 25 that the readable ones may have.
 func TestDamagedGenerationsTakeNoPlaceFromReadableOnes(t *testing.T) {
