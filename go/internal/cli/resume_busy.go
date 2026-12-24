@@ -3,9 +3,11 @@ package cli
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"reflect"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -53,7 +55,7 @@ func (b bindingCLI) startedElsewhere(ctx context.Context, selection identitySele
 		bound.Session.LaunchOwner.PID != uint64(os.Getpid()) && !b.processGone(ctx, *bound.Session.LaunchOwner):
 		target = *bound
 	case starting != nil && bound.Session.Runtime == nil && bound.Session.LaunchOwner == nil &&
-		starting.PID != uint64(os.Getpid()) && !b.processGone(ctx, *starting):
+		starting.PID != uint64(os.Getpid()) && !b.launcherDead(ctx, *starting):
 		// Its agent may run already and only its record be late (#9066).
 		target = *bound
 	case starting != nil && bound.Session.Runtime != nil && starting.PID != uint64(os.Getpid()) &&
@@ -68,7 +70,8 @@ func (b bindingCLI) startedElsewhere(ctx context.Context, selection identitySele
 func (b bindingCLI) startingElsewhere(name core.Name, target core.Binding) *output.Failure {
 	failure := bindingFailure("ALREADY_RUNNING", fmt.Sprintf(
 		"Another command is starting %s in %s pane %s."+noAgentLaunched, name, target.Server.Host, target.PaneID), 5)
-	failure.Suggestion = "Go to it with: " + b.reachCommand(name, target)
+	failure.Suggestion = "If no agent comes up there, press Ctrl-C in that pane and run this command again. Go to it with: " +
+		b.reachCommand(name, target)
 	return failure
 }
 
@@ -114,4 +117,17 @@ func (b bindingCLI) slowStart(failure *output.Failure) *output.Failure {
 	}
 	slow.Suggestion = "Run the same command again when the computer is less busy."
 	return &slow
+}
+
+// launcherDead needs proof: a launch that is suspended or cannot be observed may
+// still have an agent. One that ended and is not reaped has none.
+func (b bindingCLI) launcherDead(ctx context.Context, owner core.ProcessIncarnation) bool {
+	if b.processGone(ctx, owner) {
+		return true
+	}
+	if owner.PID == 0 || owner.PID > math.MaxInt32 {
+		return false
+	}
+	observed, err := b.process(ctx, int(owner.PID))
+	return err == nil && observed.State == runtime.UnreapedZombie
 }

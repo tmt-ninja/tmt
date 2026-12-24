@@ -39,9 +39,6 @@ const foregroundStartupBudget = 3 * time.Second
 // time. Without the record the member counts as not running, while its agent
 // works in the pane (#9066).
 const (
-	// startPatience is how long a start waits for a busy store before its agent
-	// runs. It ends before a restore gives a start up (30 s without a change).
-	startPatience          = 25 * time.Second
 	foregroundRecordWithin = 5 * time.Minute
 	foregroundRecordBudget = 10 * time.Second
 	foregroundRecordFirst  = time.Second
@@ -66,6 +63,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	// A switch reports each refusal with what it did (native run_command.rs
 	// launch_failure); every other launch publishes the refusal unchanged.
 	refuse := func(failure *output.Failure) int {
+		failure = calledOff(ctx, failure)
 		if plan.launchFailure != nil {
 			failure = plan.launchFailure(failure, processSpawned)
 		}
@@ -224,6 +222,9 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	if err := ctx.Err(); err != nil {
 		return refuse(bindingFailure("INTERRUPTED", "Interrupted before launching the agent.", 1))
 	}
+	if failure := stillThisStart(ctx, store, *entry.binding, &intent.Owner, uint64(wallClock{}.NowMs())); failure != nil {
+		return refuse(failure)
+	}
 	held := process.HoldChildSignals()
 	defer held.Release()
 	child := exec.Command(command.Path, command.Args...)
@@ -237,7 +238,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	defer releaseTerminal()
 	held.Forward(child.Process)
 	processSpawned = true
-	ctx = storage.WithPatience(ctx, time.Time{})
+	ctx = storage.WithoutPatience(ctx)
 	app.recordLaunchPreset(ctx, store, *entry.binding, intent.Owner, plan, stderr)
 	startup, cancel := context.WithTimeout(ctx, foregroundStartupBudget)
 	defer cancel()
@@ -992,6 +993,9 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 	if err := ctx.Err(); err != nil {
 		return refuse(bindingFailure("INTERRUPTED", "Interrupted before launching the agent.", 1))
 	}
+	if failure := stillThisStart(ctx, store, *entry.binding, nil, uint64(wallClock{}.NowMs())); failure != nil {
+		return refuse(failure)
+	}
 	builtin := entry.binding.Server.Host == "pty"
 	held := process.HoldChildSignals()
 	defer held.Release()
@@ -1004,7 +1008,7 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 		return refuse(bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1))
 	}
 	defer releaseTerminal()
-	ctx = storage.WithPatience(ctx, time.Time{})
+	ctx = storage.WithoutPatience(ctx)
 	held.Forward(child.Process)
 	app.recordLaunchPreset(ctx, store, *entry.binding, owner, plan, stderr)
 	// Native run.rs startup_live: a built-in launch first gives the owned

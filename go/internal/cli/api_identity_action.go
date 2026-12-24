@@ -109,7 +109,7 @@ func (app application) verifiedStop(ctx context.Context, root home.Root, binder 
 			stopped.Pane = "none"
 		}
 		if !once {
-			stopped.StillListed = takeOut(ctx, root, identity.ID)
+			stopped.StillListed = takeOut(ctx, root, identity.ID, identity.Name)
 		}
 		return stopped, nil
 	}
@@ -135,15 +135,18 @@ func (app application) verifiedStop(ctx context.Context, root home.Root, binder 
 	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root, waiting: waiting, once: once}
 	report := app.stopWithAuxiliaryCleanup(ctx, root, closePane, identity, binding, fence)
 	if stopped, ok := report.(stopReport); ok && !once {
-		stopped.StillListed = takeOut(ctx, root, identity.ID)
+		stopped.StillListed = takeOut(ctx, root, identity.ID, identity.Name)
 		return stopped, fence
 	}
 	return report, fence
 }
 
-// takeOut keeps every later restore from starting a member that a person took
+// takeOut calls off a start that still waits, and keeps every later restore from starting a member that a person took
 // out. It answers the lists that could not be written.
-func takeOut(ctx context.Context, root home.Root, id core.IdentityID) []string {
+func takeOut(ctx context.Context, root home.Root, id core.IdentityID, name core.Name) []string {
+	if err := workspace.CallOffStarts(root, id, name); err != nil {
+		return []string{filepath.Join(root.Dir, "starting")}
+	}
 	err := workspace.ForgetMember(context.WithoutCancel(ctx), root, id, uint64(wallClock{}.NowMs()))
 	var kept *workspace.TakenOutError
 	if errors.As(err, &kept) {

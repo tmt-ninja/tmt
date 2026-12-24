@@ -1,0 +1,70 @@
+package cli
+
+import (
+	"context"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+)
+
+// startPatience is how long one start waits for a busy store in all, until its
+// agent runs. With the last try it ends before a restore gives the start up,
+// which is after 30 s without a change (#9066).
+const startPatience = 20 * time.Second
+
+// waitForStore gives a start its patience. A stop, unbind or removal of the
+// member meanwhile calls the start off. done removes the start's mark.
+func waitForStore(ctx context.Context, root home.Root, selector string) (_ context.Context, done func()) {
+	var wanted func() bool
+	done = func() {}
+	if selector != "" {
+		if mark, err := workspace.MarkWaitingStart(root, selector); err == nil {
+			wanted, done = mark.Wanted, mark.Done
+		}
+	}
+	return storage.WithPatience(ctx, time.Now().Add(startPatience), wanted), done
+}
+
+// calledOff replaces the refusal of a start that a person has called off.
+func calledOff(ctx context.Context, failure *output.Failure) *output.Failure {
+	if storage.StillWanted(ctx) {
+		return failure
+	}
+	return bindingFailure("START_CALLED_OFF",
+		"This member was stopped, unbound or removed while the start waited, so no agent was launched.", 5)
+}
+
+// stillThisStart is the last look before the agent runs: the member is wanted,
+// has the same binding, and no newer start has taken it. owner is nil for a
+// plain program, which records no launch.
+func stillThisStart(ctx context.Context, store ports.Store, binding core.Binding, owner *core.ProcessIncarnation, nowMs uint64) *output.Failure {
+	if !storage.StillWanted(ctx) {
+		return calledOff(ctx, nil)
+	}
+	same := false
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		current, err := tx.Bindings().FindByIdentity(binding.IdentityID)
+		if err != nil || current == nil || current.ID != binding.ID {
+			return err
+		}
+		if owner == nil {
+			same = true
+			return nil
+		}
+		starting, err := tx.Bindings().FindStartingLaunch(binding.ID, nowMs)
+		same = err == nil && starting != nil && *starting == *owner
+		return err
+	}); err != nil {
+		return bindingFailure("RUN_LAUNCH_FAILED", "Could not check whether this member is still to be started here. No agent was launched.", 1)
+	}
+	if !same {
+		return bindingFailure("RUNTIME_CONFLICT",
+			"The member was unbound or started by another command before launch. No agent was launched; inspect the member and rerun this command.", 1)
+	}
+	return nil
+}

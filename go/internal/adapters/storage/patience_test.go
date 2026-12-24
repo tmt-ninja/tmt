@@ -3,6 +3,7 @@ package storage_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func TestAPatientWriteOutwaitsABusyStore(t *testing.T) {
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		t.Fatal(err)
 	}
-	patient := storage.WithPatience(ctx, time.Now().Add(30*time.Second))
+	patient := storage.WithPatience(ctx, time.Now().Add(30*time.Second), nil)
 	type result struct {
 		runs int
 		err  error
@@ -51,9 +52,13 @@ func TestAPatientWriteOutwaitsABusyStore(t *testing.T) {
 		return done
 	}
 	waits := write(patient)
-	gives := write(storage.WithPatience(patient, time.Time{}))
+	gives := write(storage.WithoutPatience(patient))
+	off := write(storage.WithPatience(ctx, time.Now().Add(30*time.Second), func() bool { return false }))
 	if got := <-gives; !storage.IsBusy(got.err) || got.runs != 0 {
 		t.Errorf("without patience: %+v", got)
+	}
+	if got := <-off; !errors.Is(got.err, storage.ErrNotWanted) || got.runs != 0 {
+		t.Errorf("called off: %+v", got)
 	}
 	select {
 	case got := <-waits:

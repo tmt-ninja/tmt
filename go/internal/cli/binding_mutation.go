@@ -1613,7 +1613,7 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		// removed member's kept terminal, advisory.
 		_ = pty.CloseRemovedMember(ctx, b.root, *binding)
 	}
-	still := takeOut(ctx, b.root, identity.ID)
+	still := takeOut(ctx, b.root, identity.ID, identity.Name)
 	return bindingReport{
 		server: workspaceBindingServer(binding), badge: &paneBadgeUpdate{binding: binding, identity: identity, ended: true},
 		document: struct {

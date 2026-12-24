@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
@@ -536,12 +535,13 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		}
 	}
 	after := ctx
-	ctx = storage.WithPatience(ctx, time.Now().Add(startPatience))
+	ctx, started := waitForStore(ctx, root, string(plan.binding.name.DisplayName()))
+	defer started()
 	store := app.store
 	if store == nil {
 		opened, err := storage.Open(ctx, root)
 		if err != nil {
-			return publish(stdout, stderr, launchStorageFailure(root, err), false)
+			return publish(stdout, stderr, calledOff(ctx, launchStorageFailure(root, err)), false)
 		}
 		plan.closeStore = sync.OnceValue(opened.Close)
 		store = opened
@@ -568,7 +568,7 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		entry, failure = bindings.bindPTY(ctx, root, *member, plan.binding)
 	}
 	if failure != nil {
-		return publish(stdout, stderr, failure, false)
+		return publish(stdout, stderr, calledOff(ctx, failure), false)
 	}
 	if retiresFailedAutoLaunch(plan.binding.autoNamed, entry) {
 		created := entry

@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
@@ -127,7 +126,14 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	}
 
 	after := ctx
-	ctx = storage.WithPatience(ctx, time.Now().Add(startPatience))
+	selector := ""
+	if selection.explicit != nil {
+		selector = *selection.explicit
+	}
+	ctx, started := waitForStore(ctx, root, selector)
+	defer started()
+	unwaited := fail
+	fail = func(failure *output.Failure) int { return unwaited(calledOff(ctx, failure)) }
 	store := app.store
 	var closeStore func() error
 	if store == nil {

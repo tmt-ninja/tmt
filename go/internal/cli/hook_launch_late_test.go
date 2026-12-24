@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
@@ -92,24 +94,69 @@ func TestALateRecordNeedsTheSameLaunch(t *testing.T) {
 			alive := bindingCLI{store: store, lookup: func(string) (string, bool) { return "", false }, now: func() uint64 { return 2300 }, process: func(_ context.Context, pid int) (runtime.Observation, error) {
 				return runtime.Observation{State: runtime.Alive, Incarnation: runtime.Incarnation{PID: pid, Start: hookStart}}, nil
 			}}
-			if _, failure := alive.startedElsewhere(ctx, identitySelection{explicit: new("fixture")}); failure == nil || failure.Code != "ALREADY_RUNNING" {
+			if _, failure := alive.startedElsewhere(ctx, identitySelection{explicit: new("fixture")}); failure == nil || failure.Code != "ALREADY_RUNNING" ||
+				!strings.Contains(failure.Message, "pane %1") || !strings.Contains(failure.Suggestion, "Ctrl-C") {
 				t.Errorf("a resume beside a live launch: %+v", failure)
 			}
-			ended := alive
-			ended.process = func(context.Context, int) (runtime.Observation, error) {
-				return runtime.Observation{State: runtime.Gone}, nil
+			held := alive
+			held.process = func(context.Context, int) (runtime.Observation, error) {
+				return runtime.Observation{State: runtime.Suspended, Incarnation: runtime.Incarnation{PID: 12, Start: hookStart}}, nil
 			}
-			if _, failure := ended.startedElsewhere(ctx, identitySelection{explicit: new("fixture")}); failure != nil {
-				t.Errorf("a resume after the launch ended: %+v", failure)
+			if _, failure := held.startedElsewhere(ctx, identitySelection{explicit: new("fixture")}); failure == nil {
+				t.Error("a resume beside a suspended launch was let through")
+			}
+			for name, seen := range map[string]runtime.Observation{
+				"ended":             {State: runtime.Gone},
+				"nobody has reaped": {State: runtime.UnreapedZombie},
+				"has another's PID": {State: runtime.Alive, Incarnation: runtime.Incarnation{PID: 12, Start: "ps-v1:Thu Dec 24 10:00:00 2026"}},
+			} {
+				dead := alive
+				dead.process = func(context.Context, int) (runtime.Observation, error) { return seen, nil }
+				if _, failure := dead.startedElsewhere(ctx, identitySelection{explicit: new("fixture")}); failure != nil {
+					t.Errorf("a resume after a launch that %s: %+v", name, failure)
+				}
 			}
 
 			if err := store.Write(ctx, func(tx ports.StoreTx) error { return tc.since(tx, intent.Expected) }); err != nil {
 				t.Fatal(err)
+			}
+			for _, owner := range []*core.ProcessIncarnation{&owner, nil} {
+				// A newer start of the same pane shows only in the launches.
+				want := tc.want || owner == nil && tc.name == "a newer start in the same pane"
+				if failure := stillThisStart(ctx, store, intent.Expected, owner, uint64(now.UnixMilli())); (failure == nil) != want {
+					t.Errorf("the last look before the agent (launch %v): %+v; wanted a start: %v", owner != nil, failure, want)
+				}
 			}
 			got, err := hookLaunchCoordinator{store: store, now: func() time.Time { return now }, late: true}.admit(ctx, &intent, child, "", nil)
 			if (got != nil) != tc.want || !tc.want && !errors.Is(err, errHookLaunchChanged) {
 				t.Errorf("a late record: %+v, %v; wanted one: %v", got, err, tc.want)
 			}
 		})
+	}
+}
+
+// A stop, unbind or removal calls off the waiting starts of that member only,
+// whether they were asked for by name or by ID.
+func TestTakingAMemberOutCallsOffItsWaitingStart(t *testing.T) {
+	t.Parallel()
+	root := home.Root{Dir: t.TempDir()}
+	id := core.IdentityID("04de7153-8b12-4665-8fba-718e358fa68c")
+	byName, nameDone := waitForStore(t.Context(), root, "FIXTURE")
+	byID, idDone := waitForStore(t.Context(), root, string(id))
+	other, otherDone := waitForStore(t.Context(), root, "Other")
+	defer nameDone()
+	defer idDone()
+	if left := takeOut(t.Context(), root, id, "Fixture"); len(left) != 0 {
+		t.Fatal(left)
+	}
+	if storage.StillWanted(byName) || storage.StillWanted(byID) || !storage.StillWanted(other) {
+		t.Errorf("wanted: by name %v, by ID %v, another member %v", storage.StillWanted(byName), storage.StillWanted(byID), storage.StillWanted(other))
+	}
+	if failure := calledOff(byName, bindingUnverified()); failure.Code != "START_CALLED_OFF" {
+		t.Errorf("the start says %+v", failure)
+	}
+	otherDone()
+	if left, err := filepath.Glob(filepath.Join(root.Dir, "starting", "*")); err != nil || len(left) != 0 {
+		t.Errorf("marks left: %v, %v", left, err)
 	}
 }

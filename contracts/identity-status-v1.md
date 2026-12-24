@@ -337,7 +337,13 @@ probe; activity retains its existing runtime observation.
 A row has `starting: true` while a launch lives in the member's pane whose agent is not recorded, which can
 last on a busy computer although the agent runs already. The launch goes on trying for 5 minutes, and records the agent only
 while that exact process, pane and binding are unchanged and no newer launch began there. Such a row counts as running,
-advises no `tmt resume`, and a resume is refused with `ALREADY_RUNNING`. Otherwise the field is absent.
+advises no `tmt resume`, and a resume is refused with `ALREADY_RUNNING`, which names the pane, until that launch's process has
+ended. Otherwise the field is absent.
+
+Before its agent runs, a start waits up to 20 seconds in all for a store that another command holds. A stop, unbind or removal
+of the member meanwhile calls the start off (`START_CALLED_OFF`): the start keeps a mark in `starting/` of the state directory,
+and gives up when the mark is gone. Right before the agent runs, the start checks that the binding is still its own and that no
+newer launch has begun.
 
 A refused SessionStart in an existing bound pane records only the driver, provider
 session ID, bounded reason code and observation time, fenced to the exact binding.
