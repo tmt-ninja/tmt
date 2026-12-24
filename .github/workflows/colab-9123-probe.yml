@@ -11,8 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [before, after]
-        blocks: [30,600]
+        version: [after]
+        blocks: [30]
     env:
       VERSION_SIDE: ${{ matrix.version }}
       TABS: ${{ matrix.blocks }}
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ matrix.version == 'before' && '17baf8a5274cdd74374b1028f476a75c7846448a' || '8fb352baf649caf8afea6e98fd7657dd1e9bfeb9' }}
+          ref: fe3d80cef1db9e6d8184615499d9e19343899e24
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -81,7 +81,53 @@ jobs:
           git rev-parse HEAD
           cd typescript
           env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off zz-oldpage.spec.ts
-      - name: Controlled admission clock
-        if: always() && steps.chrome.outcome == 'success' && matrix.version == 'after'
+      - name: Controlled admission clock and block mentions
+        if: always() && steps.chrome.outcome == 'success'
         working-directory: typescript
-        run: env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:browser mounted.spec.ts -g 'unconfirmed admission|registration failure stays blocked' --trace off
+        run: env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:browser mounted.spec.ts structured-page.spec.ts -g 'unconfirmed admission|registration failure stays blocked|@ in a block offers|@ picks an agent' --trace off
+      - name: Compare notice text in the same shell
+        if: always() && steps.chrome.outcome == 'success'
+        run: |
+          cat >> extensions/tmt-colab/typescript/app/e2e/mounted.spec.ts <<'VISUAL'
+          for (const width of [390,1440]) for (const theme of ['light','dark'] as const) {
+            test('paired notice pair '+width+' '+theme,async({page})=>{
+              await page.setViewportSize({width,height:900});
+              await page.emulateMedia({colorScheme:theme});
+              await fixture(page);
+              await page.clock.install();
+              await page.addInitScript(()=>sessionStorage.setItem('test:refusals','2'));
+              await page.goto(mount);
+              await expect(page.getByRole('alert')).toContainText(text.registrationRetry);
+              await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
+              const shot=async()=> (await page.screenshot({animations:'disabled'})).toString('base64');
+              const retry=await shot();
+              await page.clock.fastForward(60000);
+              await expect(page.getByRole('alert')).toContainText(text.registrationFailed);
+              const reference=await shot();
+              const pair=await page.evaluate(async({width,retry,reference})=>{
+                const canvas=document.createElement('canvas');
+                canvas.width=width*2;
+                canvas.height=900;
+                const paint=canvas.getContext('2d')!;
+                for(const [i,png] of [reference,retry].entries()){
+                  const image=new Image();
+                  image.src='data:image/png;base64,'+png;
+                  await image.decode();
+                  paint.drawImage(image,i*width,0);
+                }
+                return canvas.toDataURL().split(',')[1];
+              },{width,retry,reference});
+              const {writeFile}=await import('node:fs/promises');
+              await writeFile(process.env.SPEED_DIR+'/'+width+'-'+theme+'.png',Buffer.from(pair,'base64'));
+            });
+          }
+          VISUAL
+          cd typescript
+          env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:browser mounted.spec.ts -g 'paired notice pair' --trace off
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.chrome.outcome == 'success'
+        with:
+          name: notice-pairs
+          path: ${{ runner.temp }}/speed/*.png
+          if-no-files-found: error
+          retention-days: 7
