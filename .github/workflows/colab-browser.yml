@@ -1,5 +1,5 @@
 name: Colab browser verification
-run-name: "Single style and layout pass on #9109 and returning frame height on main"
+run-name: "Single pass over the fully loaded DOM on #9109"
 on:
   workflow_dispatch:
     inputs:
@@ -92,32 +92,6 @@ jobs:
         working-directory: typescript
         run: |
           DETAIL=yes env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off zz-tabs.spec.ts
-      - name: Resize while the current main frame is returning
-        if: "!cancelled() && steps.browser.outcome == 'success'"
-        working-directory: base
-        run: |
-          set -euo pipefail
-          export TMT_COLAB_APP_DIR="$PWD/extensions/tmt-colab/typescript/app/dist" TMT_ACCEPTANCE_BIN_DIR="$PWD/go/bin/real-binaries"
-          cp ../extensions/tmt-colab/typescript/app/acceptance/tab-place.spec.ts extensions/tmt-colab/typescript/app/acceptance/
-          test_resize() {
-            (cd typescript && env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off tab-place.spec.ts)
-          }
-          if test_resize 2>&1 | tee "$SPEED_DIR/main-resize.log"; then
-            echo 'No reproduction on main'
-            exit 0
-          fi
-          grep -F 'expect(resized).toBe(2600)' "$SPEED_DIR/main-resize.log"
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path('extensions/tmt-colab/typescript/app/src/renderer.ts')
-          s=p.read_text()
-          assert s.count('let reportedHeight = 0,') == 1
-          p.write_text(s.replace('let reportedHeight = 0,','let reportedHeight = Math.min(MAX_RENDER_HEIGHT, options.startHeight ?? 0),'))
-          PY
-          (cd typescript && pnpm --filter @tmt/colab-app --fail-if-no-match build)
-          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
-          cp go/bin/tmt-colab go/bin/real-binaries/
-          test_resize 2>&1 | tee "$SPEED_DIR/fixed-resize.log"
       - name: Map identical modules for attribution
         if: "!cancelled() && steps.browser.outcome == 'success'"
         working-directory: extensions/tmt-colab/typescript/app

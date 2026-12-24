@@ -86,6 +86,14 @@ test('first words on both page sizes',async()=>{
       const stage=page.locator('.structured-page-stage');
       await expect(stage.locator('.tmt-block-doc-body > [data-block-id]')).toHaveCount(522);
       await expect(stage.locator('.structured-diagram-drawing:has(svg)')).toHaveCount(5,{timeout:60000});
+      const mockups=stage.locator('.tmt-block-mockup-frame');
+      await expect(mockups).toHaveCount(4);
+      for(const mockup of await mockups.all()){
+        await mockup.evaluate(node=>node.scrollIntoView({block:'center',behavior:'instant'}));
+        await expect(mockup).not.toHaveAttribute('aria-busy','true',{timeout:30000});
+        await expect(mockup.locator('iframe')).toBeAttached();
+      }
+      await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
       await expect(stage.locator('.tmt-block-mockup-frame[aria-busy="true"]')).toHaveCount(0,{timeout:60000});
       await ready(2);
       await page.screenshot({path:join(out,rate+'-finished.png')});
