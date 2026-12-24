@@ -385,6 +385,9 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   binding reconciliation: live or stopped evidence names the old pane and the command that goes to it
   from the caller; unknown evidence refuses with a look-at-the-pane next step.
   Only conclusive exit or a different native process incarnation permits continuing.
+  Every resume of a remembered session, `--driver` and `--move` too, also checks the processes that
+  no binding names: the one of the session's last hook, and the one that a removed binding recorded
+  (metadata `resume.detached`, for each session that the member can still resume).
   Fresh launches keep their existing degraded-evidence policy.
 - Before an exact resume without `--retry` or `--move`, the session's first-party driver probes
   for its transcript by exact UUID only (`runtime::session_presence`): Claude
@@ -881,12 +884,18 @@ or X acknowledgment. There is no Digest timer, polling worker or settings instal
   incarnation and launch owner. Storage diagnostics never replace the child's exit code, and
   admission failure never kills a launched child. `HookObserver` runs only for committed
   observations, outside transactions.
-- The foreground launcher masks only SIGTSTP during the post-spawn storage close and restores
-  its exact prior mask on return or unwind. A pending terminal stop takes effect after close;
-  dispositions, SIGSTOP and other signals stay unchanged. The already-spawned provider retains
-  normal signal state. The close-gate regression sends real Ctrl-Z while the lock is held,
-  proves the child stops first, then the launcher stops with database descriptors closed.
-  Ordinary suspension scenarios wait for descriptor closure before Ctrl-Z: committed Running
+- A Ctrl-Z never stops `tmt` while it holds the store lock. The process catches SIGTSTP from
+  its start (`process.SuspendBetweenWrites`), and stops with the default action once no store
+  step holds it (`sys.HoldSuspend`: a write, the close checkpoint, opening and compaction).
+  A step that locks the store without `transactOn` needs its own hold. Never catch SIGTSTP
+  for one step only: Go drops the signal after `signal.Stop`. SIGSTOP and other signals stay
+  unchanged, and a spawned provider has normal signal state.
+- On macOS, SIGCONT also continues the direct children that have left the process group
+  (`process.ContinueSuspendedChildren`): a Ctrl-Z that meets their start holds them before
+  their program runs, and fg does not reach them. On Linux a child held there would freeze
+  `tmt` for good, so `sys` has its own SIGTSTP handler, which keeps the child from stopping
+  before its program runs. Never use `signal.Notify` for SIGTSTP in `tmt`: it replaces it.
+- Ordinary suspension scenarios wait for descriptor closure before Ctrl-Z: committed Running
   can precede SQLite's exclusive WAL-close lock release. All suspension scenarios require shell
   continuation before submitting the conflict command.
 - `Storage::identity_candidates` (completion, pickers) opens read-only without migration or

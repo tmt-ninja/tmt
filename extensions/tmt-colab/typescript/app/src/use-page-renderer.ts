@@ -5,7 +5,13 @@ import type { MountMockup } from './structured-page.js';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ImageDownload } from './image-download.js';
 import { pageMarkup } from './page-markup.js';
-import { followedSystem, readerDesignSystem, type DesignSystemSource } from './design-system.js';
+import {
+  followedSystem,
+  loadDesignFrame,
+  readerDesignSystem,
+  type DesignSystemSource,
+} from './design-system.js';
+import { whenIdle } from './when-idle.js';
 import { mountRenderer, sourceFrameKey } from './renderer.js';
 import type {
   AnchorCheck,
@@ -15,6 +21,7 @@ import type {
   SelectionRect,
 } from './renderer.js';
 import type { QuoteSelector } from './thread-records.js';
+import { framedLayout } from './page-layout.js';
 import type { DocumentImageInput } from './document-images.js';
 import { toolbarInset } from './toolbar-inset.js';
 import type { PageSnapshot, PageTransport, PageView } from './transport.js';
@@ -48,6 +55,8 @@ export interface RendererLayers {
   onQuestions: RendererOptions['onQuestions'];
   onReadings: RendererOptions['onReadings'];
 }
+
+const NO_PLACES: ReadonlyMap<string, SelectionRect> = new Map();
 
 /**
  * The page's frame: mounts the renderer for the page and layout, tears it down and mounts it again
@@ -114,6 +123,7 @@ export function usePageRenderer({
   }, [renderer, taskCheckboxes]);
   const [resolved, setResolved] = useState<string[]>([]);
   const [anchorsChecked, setAnchorsChecked] = useState<AnchorCheck>(false);
+  const [anchorPlaces, setAnchorPlaces] = useState<ReadonlyMap<string, SelectionRect>>(NO_PLACES);
   // Until the frame reports what its page paints, the cards keep the app theme.
   const [pageScheme, setPageScheme] = useState<PageScheme>();
   const [outline, setOutline] = useState<OutlineSnapshot>();
@@ -204,11 +214,14 @@ export function usePageRenderer({
     // state keep the original quote and rectangle even if that quote is now stale.
     setResolved([]);
     setAnchorsChecked(false);
+    setAnchorPlaces(NO_PLACES);
     setPageScheme(undefined);
     frameSource.current = latestSource.current;
     void mountRenderer(host.current!, latestSource.current, {
       signal: controller.signal,
       layout: view.layout,
+      sheet: !framedLayout(view.layout),
+      onAnchorPlaces: setAnchorPlaces,
       pageView,
       workBundle,
       designSystem: {
@@ -234,6 +247,10 @@ export function usePageRenderer({
       // The phone title block scrolls away; it takes viewport room but is not a fixed inset.
       viewportInset: () => toolbarInset(toolbar.current),
       frameLead: () => bandSize.current,
+      frameTail: () => {
+        const canvas = host.current?.closest<HTMLElement>('.canvas[data-sheet]');
+        return canvas ? Number.parseFloat(getComputedStyle(canvas).paddingBlockEnd) || 0 : 0;
+      },
       outlineInset: () =>
         window.innerWidth <= 640
           ? (host.current?.parentElement?.querySelector<HTMLElement>('.html-outline')
@@ -339,7 +356,15 @@ export function usePageRenderer({
     });
   }, [renderSource, renderer]);
 
-  return { resolved, anchorsChecked, pageScheme, missingAnchor, outline, rendererMounts };
+  return {
+    resolved,
+    anchorsChecked,
+    anchorPlaces,
+    pageScheme,
+    missingAnchor,
+    outline,
+    rendererMounts,
+  };
 }
 
 export function useMockupMount(
@@ -347,6 +372,8 @@ export function useMockupMount(
   requestPageLink: NonNullable<RendererOptions['onLink']>,
   images: DocumentImageInput,
 ) {
+  // An open page has what a frame draws a design system with before a frame first asks (#9095).
+  useEffect(() => whenIdle(loadDesignFrame), []);
   // A mockup's markup and screens read the page's own `colab-attachment:` images through the same
   // gated binding and list as the page frame (#8036): every open mockup frame follows each change.
   const imageInput = useRef(images);

@@ -102,7 +102,7 @@ func TestInspectFootprintReadsAllNativeColabBackups(t *testing.T) {
 	dir := filepath.Join(root.Dir, "colab")
 	count := footprintEntryLimit + 1
 	backup := func(number int) string {
-		return filepath.Join(dir, fmt.Sprintf("space.db.pre-v%05d.bak", number))
+		return filepath.Join(dir, fmt.Sprintf("space.db.pre-v%d.bak", 10000+number))
 	}
 	for i := count - 1; i >= 0; i-- {
 		if err := os.WriteFile(backup(i), []byte("x"), 0600); err != nil {

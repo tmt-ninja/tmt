@@ -75,9 +75,37 @@ describe('which Go tests changed (#8939)', () => {
     );
 
   it('names a changed test, and the tests that reach a changed helper', () => {
-    expect(select(9)).toEqual({ tests: ['TestCloses'], untraced: [] });
-    expect(select(3)).toEqual({ tests: ['TestOpens'], untraced: [] });
-    expect(select(10)).toEqual({ tests: [], untraced: ['alone'] });
+    expect(select(9)).toEqual({ tests: ['TestCloses'], untraced: [], wide: [] });
+    expect(select(3)).toEqual({ tests: ['TestOpens'], untraced: [], wide: [] });
+    expect(select(10)).toEqual({ tests: [], untraced: ['alone'], wide: [] });
+  });
+
+  it('leaves the tests of a helper that many use to the ordinary shards', () => {
+    const source = (users: number) =>
+      [
+        'func serve() {}',
+        ...Array.from({ length: users }, (_, n) => `func TestUser${n}(t *testing.T) { serve() }`),
+      ].join('\n');
+    const both = (users: number) =>
+      selectGoTests(
+        [{ path: 'a_test.go', source: source(users) }],
+        new Map([['a_test.go', lines(1, 2)]])
+      );
+    expect(both(5)).toMatchObject({ wide: [] });
+    expect(both(5).tests).toHaveLength(5);
+    expect(both(6)).toEqual({
+      tests: ['TestUser0'],
+      untraced: [],
+      wide: ['serve (6 tests use it)'],
+    });
+    const suite = [
+      'const start = () => 1;',
+      ...Array.from({ length: 6 }, (_, n) => `it('t${n}', () => start());`),
+    ].join('\n');
+    expect(selectTsTests(suite, lines(1, 3))).toMatchObject({
+      tests: [{ line: 3 }],
+      wide: ['start (6 tests use it)'],
+    });
   });
 });
 
@@ -185,22 +213,29 @@ describe('when the runs happen (#8939)', () => {
 describe('the ten runs (#8939)', () => {
   const root = fileURLToPath(new URL('../../../', import.meta.url));
   // What `go test -list` names in each build.
-  const commandsFor = (tests: string[], native: string[], standalone: string[] | string) =>
+  const commandsFor = (
+    tests: string[],
+    native: string[],
+    standalone: string[] | string,
+    sharing: string[] = []
+  ) =>
     commands(
       { ...none, go: [{ dir: 'go/internal/adapters/storage', tests }] },
       root,
       {},
       os.tmpdir(),
       (command) => {
-        const names = command.build === 'nativecompat' ? native : standalone;
+        const names = { nativecompat: native, standalone, 'nativecompat,colabshare': sharing }[
+          command.build
+        ];
         return typeof names === 'string'
           ? { status: 1, output: '', errors: names }
           : { status: 0, output: [...names, 'ok'].join('\n'), errors: '' };
       }
     );
-  const list = commandsFor(['TestOpens'], ['TestOpens'], ['TestOpens']);
-  const shape = (tests: string[], native: string[], standalone: string[] | string) =>
-    commandsFor(tests, native, standalone).map((command) => [
+  const work = commandsFor(['TestOpens'], ['TestOpens'], ['TestOpens']);
+  const shape = (...builds: Parameters<typeof commandsFor>) =>
+    commandsFor(...builds).list.map((command) => [
       command.build,
       command.once,
       command.args[command.args.indexOf('-run') + 1],
@@ -211,7 +246,7 @@ describe('the ten runs (#8939)', () => {
     let loaded = 0;
     let calls = 0;
     const builds: string[] = [];
-    const code = repeat(list, {
+    const code = repeat(work, {
       execute: (command) => {
         builds.push(command.build);
         return { status: status(++calls), output, errors: 'trace' };
@@ -246,8 +281,27 @@ describe('the ten runs (#8939)', () => {
     expect(shape(['TestA'], ['TestA'], only)).toEqual([['nativecompat', false, '^(TestA)$']]);
   });
 
-  it('keeps a test that no build has, so that it is red as not run', () => {
-    expect(shape(['TestGone'], [], [])).toEqual([['nativecompat', false, '^(TestGone)$']]);
+  it('runs a test that only the build with page sharing has ten times there', () => {
+    expect(shape(['TestA', 'TestShare'], ['TestA'], [], ['TestA', 'TestShare'])).toEqual([
+      ['nativecompat', false, '^(TestA)$'],
+      ['nativecompat,colabshare', false, '^(TestShare)$'],
+    ]);
+    const [command] = commandsFor(['TestShare'], [], [], ['TestShare']).list;
+    expect(command.args.join(' ')).toContain('-tags nativecompat,colabshare');
+  });
+
+  it('names a test that needs a build tag of its own, and does not run it', () => {
+    const { list, unbuilt } = commandsFor(['TestA', 'TestLive'], ['TestA'], []);
+    expect(list.map((command) => command.args.at(-2))).toEqual(['^(TestA)$']);
+    expect(unbuilt).toEqual([expect.stringContaining('TestLive (needs a build tag of its own)')]);
+  });
+
+  it('is not red for a test that skips itself, but says that nothing is proved', () => {
+    const result = run(() => 0, JSON.stringify({ Action: 'skip', Test: 'TestOpens' }));
+    expect(result.code).toBe(0);
+    expect(result.printed.match(/::warning title=Not proved/g)).toHaveLength(1);
+    expect(result.printed).toContain('TestOpens (skips itself here)');
+    expect(result.printed).toContain('without the 1 tests named above');
   });
 
   it('is red when a build does not compile', () => {
@@ -276,7 +330,7 @@ describe('the ten runs (#8939)', () => {
         process.env,
         temp,
         () => ({ status: 1, output: '', errors: '' })
-      );
+      ).list;
       // The job starts it with `pnpm exec`; the arguments after that are the subject here.
       expect(command!.args.slice(0, 2)).toEqual(['exec', 'vp']);
       const result = spawnSync(
@@ -285,7 +339,7 @@ describe('the ten runs (#8939)', () => {
         { cwd: command!.cwd, encoding: 'utf8' }
       );
       expect(result.status, result.stdout + result.stderr).toBe(0);
-      expect(command!.ran(result.stdout)).toEqual([]);
+      expect(command!.ran(result.stdout)).toEqual({ missing: [], skipped: [] });
     } finally {
       rmSync(temp, { recursive: true, force: true });
     }

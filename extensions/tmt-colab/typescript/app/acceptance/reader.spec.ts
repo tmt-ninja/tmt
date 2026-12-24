@@ -385,7 +385,7 @@ test('a shared page that cannot be reached says so and opens on another try', as
       },
     );
     const card = page.getByRole('heading', { name: copy.readerFailedTitle, level: 2 });
-    const again = page.getByRole('button', { name: copy.guest.again, exact: true });
+    const again = page.getByRole('button', { name: copy.crashRetry, exact: true });
     const shared = page.frameLocator('iframe').locator('#text');
     await expect(card).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText(copy.readerFailed)).toBeVisible();

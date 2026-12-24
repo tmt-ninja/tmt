@@ -17,6 +17,12 @@ const migrationWriterSlice = 100 * time.Millisecond
 const createMigrationHistory = `CREATE TABLE IF NOT EXISTS _migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`
 
 func migrateThrough(ctx context.Context, conn *sql.Conn, last int) error {
+	return migrateCopied(ctx, conn, last, nil)
+}
+
+// migrateCopied migrates a store and calls before, when there is one, in the
+// transaction of the first step that changes an existing store.
+func migrateCopied(ctx context.Context, conn *sql.Conn, last int, before func(version int) error) error {
 	current, err := recordedThrough(ctx, conn)
 	if err != nil || current >= last {
 		return err
@@ -25,12 +31,17 @@ func migrateThrough(ctx context.Context, conn *sql.Conn, last int) error {
 		if _, err := applyBaseline(ctx, conn, last); err != nil {
 			return err
 		}
+		before = nil // Nothing was there before.
 	}
-	return migrateVersions(ctx, conn, last)
+	return migrateSteps(ctx, conn, last, before)
 }
 
 // migrateVersions applies each unrecorded migration through last in order.
 func migrateVersions(ctx context.Context, conn *sql.Conn, last int) error {
+	return migrateSteps(ctx, conn, last, nil)
+}
+
+func migrateSteps(ctx context.Context, conn *sql.Conn, last int, before func(version int) error) error {
 	current, err := recordedThrough(ctx, conn)
 	if err != nil || current >= last {
 		return err
@@ -59,9 +70,10 @@ func migrateVersions(ctx context.Context, conn *sql.Conn, last int) error {
 		return err
 	}
 	for version := current + 1; version <= last; version++ {
-		if err := applyMigration(ctx, conn, version); err != nil {
+		if err := applyMigration(ctx, conn, version, before); err != nil {
 			return err
 		}
+		before = nil
 	}
 	return nil
 }
@@ -80,7 +92,7 @@ func (e *MigrationError) Unwrap() error { return e.cause }
 
 func (e *MigrationError) Retryable() bool { return IsBusy(e.cause) }
 
-func applyMigration(ctx context.Context, conn *sql.Conn, version int) (err error) {
+func applyMigration(ctx context.Context, conn *sql.Conn, version int, before func(version int) error) (err error) {
 	var hostReference []schemaObject
 	if version == 41 {
 		current, err := recordedThrough(ctx, conn)
@@ -116,6 +128,11 @@ func applyMigration(ctx context.Context, conn *sql.Conn, version int) (err error
 		}
 		if current != version-1 {
 			return fmt.Errorf("migration %d requires recorded version %d", version, version-1)
+		}
+		if before != nil {
+			if err := before(current); err != nil {
+				return err
+			}
 		}
 		body, err := migrationSQL(version)
 		if err != nil {

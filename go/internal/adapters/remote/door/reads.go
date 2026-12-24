@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/coresettings"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
@@ -18,7 +19,7 @@ const (
 	commandBytes = 2 << 20
 	digestBytes  = 1 << 20
 	limitsBytes  = 512 << 10
-	configBytes  = 256 << 10
+	configBytes  = coresettings.CatalogBytes
 )
 
 // readTarget is one fixed read; the zero value is limits.
@@ -47,6 +48,15 @@ func parseRead(path string) (readTarget, bool) {
 	}
 	return t, slices.Contains([]string{"24h", "7d", "30d"}, t.since)
 }
+
+// fresh is how long a finished answer serves other requests. Settings are never
+// kept: a page that is loaded again after a change shows the change.
+func (t readTarget) fresh() time.Duration {
+	if t.config {
+		return 0
+	}
+	return readFresh
+}
 func (t readTarget) args() []string {
 	if t.config {
 		return []string{"config", "ls", "--json"}
@@ -58,6 +68,35 @@ func (t readTarget) args() []string {
 		return []string{"digest", "usage", "report", "--since", t.since, "--json"}
 	}
 	return []string{"digest", "decisions", "--report", "--since", t.since, "--recompute", t.interval, "--json"}
+}
+
+// withAccess adds to an answered settings read what the browser that asks may
+// change. The answer is shared between tabs, so this part never is.
+func withAccess(answer []byte, chosen func() (bool, error)) ([]byte, error) {
+	var document map[string]jsontext.Value
+	if err := json.Unmarshal(answer, &document); err != nil {
+		return nil, err
+	}
+	rows, ok := document["groups"]
+	if !ok {
+		return answer, nil
+	}
+	groups, ok := coresettings.Project(rows)
+	if !ok {
+		return unavailable("read_failed"), nil
+	}
+	allowed, err := chosen()
+	if err != nil {
+		return nil, err
+	}
+	access, err := json.Marshal(groups.Access(allowed))
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(access, &document); err != nil {
+		return nil, err
+	}
+	return json.Marshal(document, json.Deterministic(true))
 }
 
 type flight struct {
@@ -85,7 +124,7 @@ func (r *Reads) body(ctx context.Context, key readTarget) (data []byte) {
 	ctx, cancel := context.WithTimeout(parent, r.wait)
 	defer cancel()
 	r.mu.Lock()
-	if f := r.slots[key]; f != nil && (f.at.IsZero() || time.Since(f.at) < readFresh) {
+	if f := r.slots[key]; f != nil && (f.at.IsZero() || time.Since(f.at) < key.fresh()) {
 		r.mu.Unlock()
 		select {
 		case <-f.done:
@@ -148,7 +187,7 @@ func (t readTarget) answer(out *invoke.Output) []byte {
 	limit := digestBytes
 	if t.config {
 		limit = configBytes
-		groups, ok := browserSettings(report["groups"])
+		groups, ok := coresettings.Project(report["groups"])
 		if !ok {
 			return unavailable("read_failed")
 		}

@@ -72,7 +72,7 @@ func (p *page) advance(event string) {
 	p.events = append(p.events, event)
 	p.Writer.Revision = fmt.Sprintf("v1:%064x", len(p.events)+1)
 }
-func (p *page) PublishProof(ctx context.Context, base string, proof model.AttachmentPublication) error {
+func (p *page) PublishProof(ctx context.Context, base string, proofs ...model.AttachmentPublication) error {
 	if p.edits > 0 {
 		p.edits--
 		p.Writer.Base = fmt.Sprintf("v1:%064x", 100+p.edits)
@@ -80,10 +80,12 @@ func (p *page) PublishProof(ctx context.Context, base string, proof model.Attach
 	if p.Writer.Base != base {
 		return client.ErrStale
 	}
-	if proof.Validate() != nil {
-		return client.ErrInvalid
+	for _, proof := range proofs {
+		if proof.Validate() != nil {
+			return client.ErrInvalid
+		}
+		p.Proofs = append(p.Proofs, client.Proof{Sequence: uint64(len(p.Proofs) + 1), Publication: proof})
 	}
-	p.Proofs = append(p.Proofs, client.Proof{Sequence: uint64(len(p.Proofs) + 1), Publication: proof})
 	p.advance("proof")
 	return nil
 }

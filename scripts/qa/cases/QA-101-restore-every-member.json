@@ -10,7 +10,8 @@
     8927,
     8948,
     8959,
-    8960
+    8960,
+    9066
   ],
   "start": [
     "21 members in one team: tmux and built-in host, Claude and Codex.",
@@ -122,58 +123,37 @@
     {
       "name": "busy",
       "runs": 5,
-      "what": "a reboot, and each tmux call takes 0.3 s longer, as on a busy computer (#8948)",
-      "open": [
-        8948
-      ]
+      "what": "a reboot, and each tmux call takes 0.3 s longer, as on a busy computer (#8948)"
     },
     {
       "name": "busier",
       "runs": 5,
-      "what": "the same with 0.6 s",
-      "open": [
-        8948
-      ]
+      "what": "the same with 0.6 s"
     },
     {
       "name": "partial",
       "runs": 5,
-      "what": "most of the team came back by hand and was saved, then the computer went down again (#8959)",
-      "open": [
-        8959
-      ]
+      "what": "most of the team came back by hand and was saved, then the computer went down again (#8959)"
     },
     {
       "name": "newteam",
       "runs": 5,
-      "what": "two new members start before the restore (#8959)",
-      "open": [
-        8959
-      ]
+      "what": "two new members start before the restore (#8959)"
     },
     {
       "name": "unboundtmux",
       "runs": 5,
-      "what": "a member detached on purpose, in a team of two (#8959)",
-      "open": [
-        8959
-      ]
+      "what": "a member detached on purpose, in a team of two (#8959)"
     },
     {
       "name": "unboundpty",
       "runs": 5,
-      "what": "the same on the built-in host (#8959)",
-      "open": [
-        8959
-      ]
+      "what": "the same on the built-in host (#8959)"
     },
     {
       "name": "moved",
       "runs": 5,
-      "what": "a member moved from the built-in host to tmux (#8959)",
-      "open": [
-        8959
-      ]
+      "what": "a member moved from the built-in host to tmux (#8959)"
     },
     {
       "name": "badlatest",
@@ -210,26 +190,25 @@
     {
       "name": "together",
       "runs": 5,
-      "what": "two terminals restore at the same moment (#8960)",
+      "what": "two terminals restore at the same moment (#8960)"
+    },
+    {
+      "name": "locked",
+      "runs": 5,
+      "what": "the store takes no write for 4.5 s while sixteen members start",
       "open": [
-        8960
+        9066
       ]
     },
     {
       "name": "interrupted",
       "runs": 5,
-      "what": "Ctrl-C after the layout and before the first start, then a second restore (#8948)",
-      "open": [
-        8948
-      ]
+      "what": "Ctrl-C after the layout and before the first start, then a second restore (#8948)"
     },
     {
       "name": "pruned",
       "runs": 5,
-      "what": "eight new members start, one save each, before the restore (#8959)",
-      "open": [
-        8959
-      ]
+      "what": "eight new members start, one save each, before the restore (#8959)"
     },
     {
       "name": "unknown",
@@ -242,10 +221,7 @@
     {
       "name": "midreboot",
       "runs": 5,
-      "what": "a provider cannot start during the restore, the person works on with the others, then the whole computer restarts (#8959)",
-      "open": [
-        8959
-      ]
+      "what": "a provider cannot start during the restore, the person works on with the others, then the whole computer restarts (#8959)"
     },
     {
       "name": "stores",

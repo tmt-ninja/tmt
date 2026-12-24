@@ -2,6 +2,7 @@
  * settings; Identities has a read-only table and local detail; Modules and Drivers & hooks list
  * read-only records. SettingsSource owns the records; only the shared browser theme choice is
  * persisted. */
+import { coreSettings, type CoreSettings } from './core-settings.js';
 import { coreSettingsView } from './tmt-settings-core.js';
 import { driversView } from './tmt-settings-drivers.js';
 import { identitiesView } from './tmt-settings-identities.js';
@@ -161,7 +162,12 @@ function generalView(appearance: HTMLElement, core: readonly HTMLElement[]): HTM
 }
 
 /** The page in its route; everything it starts ends on the route's `shell.signal`. */
-export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = settingsSource): void {
+export function tmtSettingsPage(
+  shell: RemoteShell,
+  source: SettingsSource = settingsSource,
+  remote: CoreSettings | undefined = shell.session &&
+    coreSettings(shell.session, shell.forgetSession),
+): void {
   const main = document.getElementById('tmt-settings-section');
   const note = document.getElementById('tmt-settings-note');
   if (!main || !note || shell.signal.aborted) return;
@@ -193,7 +199,7 @@ export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = set
     if (!settings) return [pageLoading()];
     if (section === 'general') {
       appearance ??= appearanceCard(shell.signal);
-      core ??= coreSettingsView(settings.general);
+      core ??= coreSettingsView(settings.general, remote, shell.signal);
       return generalView(appearance, core);
     }
     if (section === 'identities') return identitiesView(settings);

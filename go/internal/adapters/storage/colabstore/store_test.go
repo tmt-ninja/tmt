@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"modernc.org/sqlite"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/schemacopy"
 )
 
 func previousStore(t *testing.T) (string, string) {
@@ -83,15 +85,15 @@ func TestColabUpgradeSnapshotsOnceOwnerOnlyAndKeepsNewestOtherCopy(t *testing.T)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	copy := filepath.Join(filepath.Dir(path), backupName(path, 29))
+	copy := filepath.Join(filepath.Dir(path), schemacopy.Name(path, 29))
 	info, err := os.Lstat(copy)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
 		t.Fatalf("backup file info = %v, %v", info, err)
 	}
 	readStoreShape(t, copy, 29, 0, 0)
 	readStoreShape(t, path, 30, 1, 1)
-	backups := schemaBackups(path)
-	if len(backups) != 2 || backups[0].version != 41 || backups[1].version != 29 {
+	backups := schemacopy.List(path)
+	if len(backups) != 2 || backups[0].Version != 41 || backups[1].Version != 29 {
 		t.Fatalf("kept backups = %+v; want 41 and 29", backups)
 	}
 }
@@ -126,7 +128,7 @@ func TestColabSchema30CommitFailureRollsBackLedgerAuditAndVersion(t *testing.T) 
 		t.Fatal(err)
 	}
 	readStoreShape(t, path, 29, 0, 0)
-	readStoreShape(t, filepath.Join(filepath.Dir(path), backupName(path, 29)), 29, 0, 0)
+	readStoreShape(t, filepath.Join(filepath.Dir(path), schemacopy.Name(path, 29)), 29, 0, 0)
 	s, err = Open(ctx, root, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +167,7 @@ func TestColabNewerStoreNamesNewestOpenableCopy(t *testing.T) {
 			t.Fatal("opened a newer schema")
 		}
 		var failure *SchemaError
-		want := filepath.Join(filepath.Dir(path), backupName(path, 30))
+		want := filepath.Join(filepath.Dir(path), schemacopy.Name(path, 30))
 		// The store names the backup under the resolved directory; compare
 		// both sides resolved (macOS's temp dir is /var -> /private/var).
 		if !errors.As(err, &failure) || failure.Version != 31 || realPath(t, failure.Backup) != realPath(t, want) ||
@@ -178,7 +180,7 @@ func TestColabNewerStoreNamesNewestOpenableCopy(t *testing.T) {
 
 func makePriorBackup(t *testing.T, path string, version uint32) {
 	t.Helper()
-	fixture := filepath.Join(filepath.Dir(path), backupName(path, version))
+	fixture := filepath.Join(filepath.Dir(path), schemacopy.Name(path, version))
 	if err := os.WriteFile(fixture, []byte("retained backup"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +255,7 @@ func TestLegacyConversionReclaimsSpaceWithoutSchemaBackup(t *testing.T) {
 	}
 	openAndClose(t, root)
 	// Turning the log on and off again counts in SQLite's header of 100 bytes.
-	if !bytes.Equal(after[100:], storeBytes(t, path)[100:]) || len(schemaBackups(path)) != 0 {
+	if !bytes.Equal(after[100:], storeBytes(t, path)[100:]) || len(schemacopy.List(path)) != 0 {
 		t.Fatal("reopening current store changed bytes or created backup")
 	}
 }
@@ -304,7 +306,7 @@ func TestBusyConversionKeepsStoreUsableAndRetriesOnOpen(t *testing.T) {
 	defer current.Close()
 	assertCount(t, current, "PRAGMA auto_vacuum", 2)
 	assertCount(t, current, "SELECT count(*) FROM marker WHERE value='saved'", 1)
-	if len(schemaBackups(path)) != 0 {
+	if len(schemacopy.List(path)) != 0 {
 		t.Fatal("physical conversion created a backup")
 	}
 }
@@ -312,7 +314,7 @@ func TestBusyConversionKeepsStoreUsableAndRetriesOnOpen(t *testing.T) {
 func TestBlockedSnapshotPreservesPriorDatabase(t *testing.T) {
 	root, path := previousStore(t)
 	dir := filepath.Dir(path)
-	blocker := filepath.Join(dir, backupName(path, 29)+".partial")
+	blocker := filepath.Join(dir, schemacopy.Name(path, 29)+".partial")
 	if err := os.Mkdir(blocker, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +328,7 @@ func TestBlockedSnapshotPreservesPriorDatabase(t *testing.T) {
 	if !errors.As(err, &failure) || failure.Code() != "COLAB_STORE_BACKUP_FAILED" || failure.Error() != "Colab could not save a backup of this space before updating it. Nothing was changed." {
 		t.Fatalf("wrong backup error: %v", err)
 	}
-	if !bytes.Equal(storeBytes(t, path), before) || len(schemaBackups(path)) != 0 {
+	if !bytes.Equal(storeBytes(t, path), before) || len(schemacopy.List(path)) != 0 {
 		t.Fatal("failed snapshot changed store or published backup")
 	}
 	readStoreShape(t, path, 29, 0, 0)
@@ -346,8 +348,8 @@ func TestSameSchemaReplacesCopyAndLeavesUnrelatedNames(t *testing.T) {
 	openAndClose(t, root)
 	check := func() {
 		t.Helper()
-		backups := schemaBackups(path)
-		if len(backups) != 2 || backups[0].version != 29 || backups[1].version != 7 {
+		backups := schemacopy.List(path)
+		if len(backups) != 2 || backups[0].Version != 29 || backups[1].Version != 7 {
 			t.Fatalf("unexpected backups %+v", backups)
 		}
 		for _, name := range others {
@@ -361,7 +363,7 @@ func TestSameSchemaReplacesCopyAndLeavesUnrelatedNames(t *testing.T) {
 	PRAGMA user_version=29; CREATE TABLE marker(x); INSERT INTO marker VALUES(42);`)
 	openAndClose(t, root)
 	check()
-	snapshot := filepath.Join(dir, backupName(path, 29))
+	snapshot := filepath.Join(dir, schemacopy.Name(path, 29))
 	readStoreShape(t, snapshot, 29, 0, 0)
 	db, err := openColabSQLite(snapshot, false)
 	if err != nil {
@@ -390,11 +392,11 @@ func TestMidMigrationFailureRetainsSnapshotAndOlderCopies(t *testing.T) {
 		t.Fatalf("wrong failure: %v", err)
 	}
 	for _, version := range []uint32{3, 7} {
-		if string(storeBytes(t, filepath.Join(filepath.Dir(path), backupName(path, version)))) != "retained backup" {
+		if string(storeBytes(t, filepath.Join(filepath.Dir(path), schemacopy.Name(path, version)))) != "retained backup" {
 			t.Fatal("pruned older copy")
 		}
 	}
-	for _, file := range []string{path, filepath.Join(filepath.Dir(path), backupName(path, 17))} {
+	for _, file := range []string{path, filepath.Join(filepath.Dir(path), schemacopy.Name(path, 17))} {
 		readStoreShape(t, file, 17, 0, 0)
 		db, err := openColabSQLite(file, false)
 		if err != nil {

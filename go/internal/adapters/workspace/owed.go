@@ -47,8 +47,9 @@ type owedPiece[S savedCapture[S]] struct {
 
 // owedList has each member in exactly one piece, the newest that has it.
 type owedList[S savedCapture[S]] struct {
-	// generation is the last one the list has taken in.
+	// generation is the last one the list has taken in, and at is its time.
 	generation string
+	at         uint64
 	pieces     []owedPiece[S] // newest first
 }
 
@@ -203,7 +204,7 @@ func (l *owedList[S]) take(saved S, generation string) {
 	if cut, some := saved.only(func(id string) bool { return present[id] }); some {
 		l.pieces = slices.Insert(l.pieces, 0, owedPiece[S]{saved: cut})
 	}
-	l.generation = generation
+	l.generation, l.at = generation, saved.savedAt()
 }
 
 // add puts chosen members of an older generation on the list, unless they are
@@ -248,9 +249,11 @@ func savedInPane(list owedList[Snapshot], marks ...string) *SnapshotIdentity {
 }
 
 type owedWire struct {
-	Version    uint64          `json:"version"`
-	Generation string          `json:"generation"`
-	Pieces     []owedPieceWire `json:"pieces"`
+	Version    uint64 `json:"version"`
+	Generation string `json:"generation"`
+	// CapturedAtMs is the time of that generation. The first lists lack it.
+	CapturedAtMs uint64          `json:"capturedAtMs"`
+	Pieces       []owedPieceWire `json:"pieces"`
 }
 
 type owedPieceWire struct {
@@ -267,13 +270,14 @@ func readOwed[S savedCapture[S]](store *os.File, codec owedCodec[S]) (list owedL
 	if json.Unmarshal(data, &wire) != nil || wire.Version != 1 || !validGenerationID(wire.Generation) {
 		return list, errOwed
 	}
-	list.generation = wire.Generation
+	list.generation, list.at = wire.Generation, wire.CapturedAtMs
 	for _, piece := range wire.Pieces {
 		saved, err := codec.decode(piece.Saved)
 		if err != nil {
 			return owedList[S]{}, errOwed
 		}
 		list.pieces = append(list.pieces, owedPiece[S]{saved, piece.Doubted})
+		list.at = max(list.at, saved.savedAt())
 	}
 	return list, nil
 }
@@ -295,7 +299,7 @@ func (s *publicationStore) writeOwed(encode func() (owedWire, error)) error {
 
 func (l owedList[S]) wire(codec owedCodec[S]) func() (owedWire, error) {
 	return func() (owedWire, error) {
-		wire := owedWire{Version: 1, Generation: l.generation}
+		wire := owedWire{Version: 1, Generation: l.generation, CapturedAtMs: l.at}
 		for _, piece := range l.pieces {
 			saved, err := codec.encode(piece.saved)
 			if err != nil {
@@ -316,6 +320,9 @@ func (l owedList[S]) wire(codec owedCodec[S]) func() (owedWire, error) {
 // ended before its list was written. One of an older release is different: that
 // release may have taken members out without the list, so whoever is not in it
 // is named and no longer started.
+//
+// The generation that the list names can be gone. Then only later ones are new:
+// an older one would put back whoever was taken out since.
 func loadOwed[S savedCapture[S]](store *os.File, catalogue *Catalogue, codec owedCodec[S]) (list owedList[S], stale bool, problem error) {
 	list, err := readOwed(store, codec)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -325,6 +332,7 @@ func loadOwed[S savedCapture[S]](store *os.File, catalogue *Catalogue, codec owe
 		return list, err != nil, problem
 	}
 	from := slices.IndexFunc(catalogue.Entries, func(entry Generation) bool { return entry.ID == list.generation }) + 1
+	gone := err == nil && from == 0
 	doubtUntil := -1
 	if err != nil {
 		doubtUntil = len(catalogue.Entries) - 1
@@ -339,6 +347,9 @@ func loadOwed[S savedCapture[S]](store *os.File, catalogue *Catalogue, codec owe
 	}
 	older := false
 	for index, entry := range catalogue.Entries[from:] {
+		if gone && entry.CapturedAtMs <= list.at {
+			continue
+		}
 		stale = true
 		saved, readErr := codec.generation(store, catalogue, entry)
 		if readErr != nil {

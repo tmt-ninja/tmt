@@ -152,6 +152,9 @@ func (r bindingRows) Activate(reservation core.BindingReservation, expected *cor
 		if err := endDigestContinuation(r.records, current.IdentityID, nowMs); err != nil {
 			return nil, err
 		}
+		if err := r.keepDetachedAgent(*current); err != nil {
+			return nil, err
+		}
 		ok, err := affectedOne(r.exec("DELETE FROM bindings WHERE id = ? AND identity_id = ?", current.ID, current.IdentityID))
 		if err != nil || !ok {
 			return nil, requiredMutation(ok, err, "binding changed before activation")
@@ -226,6 +229,9 @@ func (r bindingRows) Detach(expected core.Binding, observedAtMs uint64) (bool, e
 		return false, err
 	}
 	if err := endDigestContinuation(r.records, current.IdentityID, observedAtMs); err != nil {
+		return false, err
+	}
+	if err := r.keepDetachedAgent(*current); err != nil {
 		return false, err
 	}
 	return affectedOne(r.exec("DELETE FROM bindings WHERE id = ? AND identity_id = ?", expected.ID, expected.IdentityID))

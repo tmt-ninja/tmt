@@ -1,0 +1,157 @@
+{
+  "id": "QA-144",
+  "title": "A member can be deleted in every state, the first time",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    9085,
+    8865,
+    8032,
+    7249,
+    5648
+  ],
+  "start": [
+    "A member on the board, in the built-in terminal or in tmux, in one of these states: idle, working, an agent that goes on after /exit, paused, ended, a shell open, a program in that shell, process gone, a member without an agent."
+  ],
+  "steps": [
+    "Select it, press x, choose Close and delete, then Delete.",
+    "Twenty members, one after another."
+  ],
+  "expect": [
+    "The member, its row and its agent are gone after one confirmation.",
+    "Where TMT cannot end the agent, the dialog says why and has a choice that ends in a deleted member.",
+    "The board takes keys afterwards.",
+    "Twenty of twenty go the first time."
+  ],
+  "symptom": [
+    "\"Core could not confirm it stopped\", and the only button asks the same again."
+  ],
+  "control": "An idle member is deleted, and other members go on.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.940 (e473817152) for stays-*, paused-*, plain-shell"
+    ],
+    "passes_on": [
+      "the same for the others"
+    ],
+    "by": "qa-claude, 3 runs of each"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 240,
+  "run": "delete_member.py",
+  "variants": [
+    {
+      "name": "idle-built-in",
+      "runs": 3,
+      "what": "idle, in the built-in terminal"
+    },
+    {
+      "name": "working-built-in",
+      "runs": 3,
+      "what": "in the middle of a turn, in the built-in terminal"
+    },
+    {
+      "name": "stays-built-in",
+      "runs": 3,
+      "what": "the agent goes on after /exit, in the built-in terminal",
+      "open": [
+        9085
+      ]
+    },
+    {
+      "name": "paused-built-in",
+      "runs": 3,
+      "what": "the agent is suspended, in the built-in terminal",
+      "open": [
+        9085
+      ]
+    },
+    {
+      "name": "ended-built-in",
+      "runs": 3,
+      "what": "the agent ended, in the built-in terminal"
+    },
+    {
+      "name": "gone-built-in",
+      "runs": 3,
+      "what": "the process was killed, in the built-in terminal"
+    },
+    {
+      "name": "idle-tmux",
+      "runs": 3,
+      "what": "idle, in tmux"
+    },
+    {
+      "name": "working-tmux",
+      "runs": 3,
+      "what": "in the middle of a turn, in tmux"
+    },
+    {
+      "name": "stays-tmux",
+      "runs": 3,
+      "what": "the agent goes on after /exit, in tmux",
+      "open": [
+        9085
+      ]
+    },
+    {
+      "name": "paused-tmux",
+      "runs": 3,
+      "what": "the agent is suspended, in tmux",
+      "open": [
+        9085
+      ]
+    },
+    {
+      "name": "ended-tmux",
+      "runs": 3,
+      "what": "the agent ended, in tmux"
+    },
+    {
+      "name": "gone-tmux",
+      "runs": 3,
+      "what": "the process was killed, in tmux"
+    },
+    {
+      "name": "shell",
+      "runs": 3,
+      "what": "a shell is open after the agent"
+    },
+    {
+      "name": "program",
+      "runs": 3,
+      "what": "a program runs in that shell"
+    },
+    {
+      "name": "plain-shell",
+      "runs": 3,
+      "what": "a member without an agent",
+      "open": [
+        9085
+      ]
+    },
+    {
+      "name": "twenty-built-in",
+      "runs": 1,
+      "what": "twenty in a row, built-in terminal"
+    },
+    {
+      "name": "twenty-tmux",
+      "runs": 1,
+      "what": "twenty in a row, tmux"
+    }
+  ],
+  "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: Herdr, and Rex, which QA-130 has"
+}

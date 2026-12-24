@@ -103,8 +103,8 @@ func TestEveryScopedOperationHasAnExplicitClass(t *testing.T) {
 			t.Fatalf("%s does not look up to itself", operation.Name)
 		}
 	}
-	if len(Operations) != 30 {
-		t.Fatalf("registered operations = %d; native admits 30", len(Operations))
+	if len(Operations) != 32 {
+		t.Fatalf("registered operations = %d, want 32", len(Operations))
 	}
 	for _, name := range []string{"future.operation", "requests.list", "orchestration.read", "orchestration.write",
 		"forms.list", "forms.answer", "changes.cursor", "terminal.command.targets", "terminal.command.run"} {

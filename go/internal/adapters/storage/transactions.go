@@ -13,6 +13,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 const usageCursorSQL = "SELECT value FROM usage_cursor WHERE id=1"
@@ -216,8 +217,22 @@ func transactOn(ctx context.Context, begin func(context.Context, *sql.TxOptions)
 		}
 		return err
 	}
-	tx, err := begin(ctx, &sql.TxOptions{ReadOnly: readOnly})
-	if err != nil {
+	var tx *sql.Tx
+	release := func() {}
+	defer func() { release() }()
+	// A transaction that never began has read and written nothing.
+	if err := patiently(ctx, func() (err error) {
+		if !readOnly {
+			// Stopped in the write, this process would keep the store locked. A
+			// Ctrl-Z counts again between two tries.
+			release = sys.HoldSuspend()
+		}
+		if tx, err = begin(ctx, &sql.TxOptions{ReadOnly: readOnly}); err != nil {
+			release()
+			release = func() {}
+		}
+		return err
+	}); err != nil {
 		return failed("begin", err)
 	}
 	defer tx.Rollback()

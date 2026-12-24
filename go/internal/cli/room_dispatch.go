@@ -116,8 +116,8 @@ func roomDispatchFailure(err error, operationID core.DispatchOperationID) *outpu
 	if errors.As(err, &typed) {
 		return roomDispatchRetry(responseServiceFailure(typed), operationID)
 	}
-	return roomDispatchRetry(bindingFailure("STORAGE_UNAVAILABLE",
-		"Dispatch could not be confirmed. Do not create a new operation merely to retry.", 1), operationID)
+	return roomDispatchRetry(updateFailure(err, bindingFailure("STORAGE_UNAVAILABLE",
+		"Dispatch could not be confirmed. Do not create a new operation merely to retry.", 1)), operationID)
 }
 
 func roomDispatchRetry(failure *output.Failure, operationID core.DispatchOperationID) *output.Failure {

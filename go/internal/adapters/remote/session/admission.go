@@ -57,8 +57,41 @@ func (p *Permit) Release() { p.busy.Store(false) }
 // OwnerBrowser reports whether the grant is the owner's own paired browser
 // on the loopback door, whose pairing was confirmed at this machine's terminal.
 // A device of the network entry never counts, whatever its member's role is.
-func (p *Permit) OwnerBrowser() bool {
-	return p.Grant.Kind == "browser" && p.Grant.Origin == p.sessions.cfg.DoorOrigin && !remoteprotocol.NetworkOrigin(p.Grant.Origin)
+func (p *Permit) OwnerBrowser() bool { return p.sessions.ownerBrowser(p.Grant) }
+
+func (s *Sessions) ownerBrowser(grant remoteprotocol.Grant) bool {
+	return grant.Kind == "browser" && grant.Origin == s.cfg.DoorOrigin && !remoteprotocol.NetworkOrigin(grant.Origin)
+}
+
+// chosenBrowser is the one answer to whether grant is the owner browser that
+// the owner chose, now. It describes; an effect checks again in its own fence.
+func (s *Sessions) chosenBrowser(ctx context.Context, store *remotestore.Store, grant remoteprotocol.Grant) (bool, error) {
+	if !s.ownerBrowser(grant) {
+		return false, nil
+	}
+	return store.Administers(ctx, grant)
+}
+
+// ChosenBrowser answers chosenBrowser for the message's live session.
+func (p *Permit) ChosenBrowser(ctx context.Context) (chosen bool, err error) {
+	_, err = p.WithStore(ctx, func(store *remotestore.Store) error {
+		var err error
+		chosen, err = p.sessions.chosenBrowser(ctx, store, p.Grant)
+		return err
+	})
+	return chosen, err
+}
+
+// ChosenBrowser answers chosenBrowser for an owner request that a live session
+// admitted.
+func (s *Sessions) ChosenBrowser(ctx context.Context, device DeviceContext) (bool, error) {
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	grant, exists, err := s.cfg.Store.Grant(ctx, device.DeviceID)
+	if err != nil || !exists || grant.Revision != device.GrantRevision {
+		return false, err
+	}
+	return s.chosenBrowser(ctx, s.cfg.Store, grant)
 }
 
 // Response signs a reply to the permitted message.

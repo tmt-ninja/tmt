@@ -330,6 +330,8 @@ export class Door {
         case 'remote.members.sending':
         case 'remote.members.revoke':
         case 'remote.name.set':
+        case 'core.settings.show':
+        case 'core.settings.set':
         case 'remote.management.operation':
           assert.ok(this.managementReply, 'Management fixture is explicitly configured.');
           result = this.managementReply(body.operation as string, payload);

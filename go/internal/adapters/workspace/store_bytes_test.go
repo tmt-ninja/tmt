@@ -20,8 +20,9 @@ import (
 // unchanged repeat. The same sample published by Go must give the same
 // digest, which pins Go's store to native's bytes without a tmux server.
 func TestWorkspaceTmuxStoreBytesAreNativeBytes(t *testing.T) {
-	// Native's documents with "listed" at their end, and the list of owed members.
-	const native = "92973c8d3498b547be83c7c5fed3c6045cd157af088ed18335e26710959ce5ff"
+	// Native's documents with "listed" at their end, and the list of owed
+	// members with the time of its generation.
+	const native = "9f7092a56196ad4931eacf3998b5c8bf31923c59500ee78f70ed06ac2066ea99"
 	// Native sample() (tests.rs:4-43).
 	sample := func() Snapshot {
 		return Snapshot{

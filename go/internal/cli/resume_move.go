@@ -118,15 +118,8 @@ func (app application) runResumeMove(ctx context.Context, root home.Root, inv in
 	fail := func(report *output.Failure) int {
 		return app.refuseLaunch(stdout, stderr, moveLaunchFailure(report, name, effect))
 	}
-	snapshot, failure := readResumeSnapshot(ctx, store, selection, false)
-	if failure != nil {
-		return fail(failure)
-	}
-	name = string(snapshot.Identity.Name)
-	checked := snapshot.PriorBinding
-	if ended != nil {
-		checked = ended.PriorBinding
-	}
+	var snapshot *core.ResumeSnapshot
+	var checked *core.Binding
 	// lost answers for a start that came first, else for the failure itself.
 	lost := func(failure *output.Failure) int {
 		if other := bindings.startedInstead(ctx, snapshot.Identity.ID, checked); other != nil {
@@ -137,11 +130,25 @@ func (app application) runResumeMove(ctx context.Context, root home.Root, inv in
 		}
 		return fail(failure)
 	}
-	if ended != nil && (checked == nil || !sameMovedAttachment(snapshot.PriorBinding, *checked)) {
-		return lost(resumeConflict())
-	}
-	if failure := moveSelectFailure(snapshot); failure != nil {
-		return fail(failure)
+	for waited := true; waited; {
+		var failure *output.Failure
+		if snapshot, failure = readResumeSnapshot(ctx, store, selection, false); failure != nil {
+			return fail(failure)
+		}
+		name = string(snapshot.Identity.Name)
+		checked = snapshot.PriorBinding
+		if ended != nil {
+			checked = ended.PriorBinding
+		}
+		if ended != nil && (checked == nil || !sameMovedAttachment(snapshot.PriorBinding, *checked)) {
+			return lost(resumeConflict())
+		}
+		if failure = moveSelectFailure(snapshot); failure != nil {
+			return fail(failure)
+		}
+		if waited, failure = bindings.awaitUnboundAgent(ctx, *snapshot, endingAgentLimit, resumeCommand(snapshot.Identity.Name), stderr); failure != nil {
+			return fail(failure)
+		}
 	}
 	if failure := target.builtinDriverRefusal(snapshot.Selected.Driver); failure != nil {
 		return fail(failure)
@@ -161,6 +168,10 @@ func (app application) runResumeMove(ctx context.Context, root home.Root, inv in
 	moving, failure := app.moveBinding(ctx, bindings, store, target, *snapshot, &effect, nil)
 	if failure != nil {
 		return lost(failure)
+	}
+	// The binding may have gone since the first look, and its agent run on.
+	if failure := bindings.unboundSessionRunning(ctx, *snapshot, resumeCommand(snapshot.Identity.Name)); failure != nil {
+		return fail(failure)
 	}
 	// No old binding: the ordinary bind (run.rs:486-494).
 	unresumed := plan.binding
@@ -227,12 +238,12 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 	if failure != nil {
 		return nil, failure
 	}
-	if refreshed.Fence != captured.Fence {
+	if !captured.SameConversation(*refreshed) {
 		return nil, moveRefusal("IDENTITY_CONFLICT", "The session preferences changed before moving.")
 	}
 	old := refreshed.PriorBinding
 	if old == nil {
-		return nil, bindings.unboundSessionRunning(ctx, refreshed)
+		return nil, nil
 	}
 	if captured.PriorBinding == nil || !sameMovedAttachment(old, *captured.PriorBinding) {
 		return nil, moveRefusal("IDENTITY_CONFLICT", "The old binding changed before moving, so nothing was stopped.")
@@ -305,6 +316,39 @@ func moveByHand(code string, snapshot core.ResumeSnapshot, old core.Binding, rea
 	return failure
 }
 
+// movePaneWithoutMark refuses a stop in a pane that runs on without the member's
+// mark. A pane without any mark is settled by a command in that pane; with the
+// mark of another member it is no longer this one's, which `tmt ls` records.
+func movePaneWithoutMark(identity core.Identity, old core.Binding, probe core.EndpointProbe) *output.Failure {
+	for _, pane := range probe.Panes {
+		if pane.ID == old.PaneID && pane.Marker != nil {
+			failure := moveRefusal("RUNTIME_CONFLICT", fmt.Sprintf(
+				"The %s pane %s, recorded for %s, now carries the mark of another member, '%s', so no agent was stopped there.",
+				old.Server.Host, old.PaneID, identity.Name, pane.Marker.Name))
+			failure.Suggestion = fmt.Sprintf("Clear the old record with: %s ls; then run: %s", flavor.Binary, resumeCommand(identity.Name))
+			return failure
+		}
+	}
+	failure := moveRefusal("RUNTIME_CONFLICT", fmt.Sprintf(
+		"The %s pane %s lost the mark that shows it is %s's, so its agent was not stopped.", old.Server.Host, old.PaneID, identity.Name))
+	failure.Suggestion = contestedNextStep(identity, old) + ". Then run here: " + resumeCommand(identity.Name)
+	return failure
+}
+
+// moveWithoutSession answers for an agent that runs, but not provably with the
+// remembered session: it is not stopped, since that session would start instead.
+func (b bindingCLI) moveWithoutSession(name core.Name, old core.Binding) *output.Failure {
+	reason := "runs another session than the one that TMT remembers"
+	next := ""
+	if old.Session.ProviderSessionID == nil {
+		reason, next = "has not reported its session yet", "; it can be moved after its first turn"
+	}
+	failure := bindingFailure("ALREADY_RUNNING", fmt.Sprintf(
+		"%s is already running in %s pane %s and %s, so it was not stopped.", name, old.Server.Host, old.PaneID, reason), 5)
+	failure.Suggestion = "Go to it with: " + b.reachCommand(name, old) + next
+	return failure
+}
+
 // moveSource is native verified_stop::Source: the exact recorded agent and
 // what a fresh observation of it and its binding showed.
 type moveSource struct {
@@ -336,19 +380,16 @@ func proveMoveSource(ctx context.Context, bindings bindingCLI, snapshot core.Res
 			old.Server.Host, snapshot.Identity.Name, strings.TrimSuffix(err.Error(), ".")), 1)
 	}
 	evidence, _ := core.EvaluateBinding(snapshot.Identity, &old, probe)
+	if evidence == core.BindingMarkerMismatch {
+		return moveSource{}, movePaneWithoutMark(snapshot.Identity, old, probe)
+	}
 	if evidence == core.BindingUnknown {
 		return moveSource{}, moveRefusal("RUNTIME_CONFLICT", fmt.Sprintf(
 			"The %s host did not give a usable answer for %s's old pane, so its agent was not stopped. Make sure that %s is running and responds.",
 			old.Server.Host, snapshot.Identity.Name, old.Server.Host))
 	}
-	if evidence != core.BindingActive && evidence != core.BindingEndpointLost {
-		return moveSource{}, moveRefusal("RUNTIME_CONFLICT", fmt.Sprintf(
-			"The %s host could not confirm that pane %s is still %s's, so its agent was not stopped. Exit the agent there.",
-			old.Server.Host, old.PaneID, snapshot.Identity.Name))
-	}
 	session := snapshot.Selected
-	if old.Session.Runtime == nil || session != nil && (old.Session.ProviderSessionID == nil || *old.Session.ProviderSessionID != session.ProviderSession) ||
-		old.Session.Runtime.PID == 0 || old.Session.Runtime.PID > math.MaxInt32 {
+	if old.Session.Runtime == nil || old.Session.Runtime.PID == 0 || old.Session.Runtime.PID > math.MaxInt32 {
 		return moveSource{}, moveByHand("RESUME_UNAVAILABLE", snapshot, old,
 			"TMT did not record which process runs %s's remembered session in pane %s, so nothing was stopped.")
 	}
@@ -361,18 +402,19 @@ func proveMoveSource(ctx context.Context, bindings bindingCLI, snapshot core.Res
 	source := moveSource{old: old, expected: expected, evidence: evidence}
 	switch observed.Match(expected) {
 	case runtime.Alive:
-		if session == nil {
-			return moveSource{}, moveRefusal("RESUME_UNAVAILABLE", "There is no remembered session to move.")
+		if evidence != core.BindingActive {
+			return moveSource{}, moveRefusal("RUNTIME_CONFLICT", fmt.Sprintf(
+				"%s's agent still runs in process %d, but no longer in the pane that TMT recorded, so it was not stopped. Exit it there.",
+				snapshot.Identity.Name, expected.PID))
+		}
+		// Only a stop needs to know that this agent runs the session to move.
+		if running := old.Session.ProviderSessionID; session == nil || running == nil || *running != session.ProviderSession {
+			return moveSource{}, bindings.moveWithoutSession(snapshot.Identity.Name, old)
 		}
 		if old.Session.Runtime.PID == old.PanePID {
 			return moveSource{}, moveRefusal("RUNTIME_CONFLICT", fmt.Sprintf(
 				"%s's agent is the only process of pane %s, and stopping it would close that pane. It was not stopped. Exit it there.",
 				snapshot.Identity.Name, old.PaneID))
-		}
-		if evidence != core.BindingActive {
-			return moveSource{}, moveRefusal("RUNTIME_CONFLICT", fmt.Sprintf(
-				"%s's agent still runs in process %d, but no longer in the pane that TMT recorded, so it was not stopped. Exit it there.",
-				snapshot.Identity.Name, expected.PID))
 		}
 		if main, err := movableProcess(ctx, observer, *session, old, expected); err != nil || !main.Same(expected) {
 			return moveSource{}, moveByHand("RESUME_UNSUPPORTED", snapshot, old,
@@ -381,9 +423,12 @@ func proveMoveSource(ctx context.Context, bindings bindingCLI, snapshot core.Res
 		source.alive = true
 	case runtime.Gone:
 	default:
+		if observed.State != runtime.Suspended {
+			return moveSource{}, moveRefusal("RUNTIME_CONFLICT", fmt.Sprintf(
+				"TMT could not check whether %s's agent in pane %s has ended, so it was not stopped.", snapshot.Identity.Name, old.PaneID))
+		}
 		return moveSource{}, moveRefusal("RUNTIME_CONFLICT", fmt.Sprintf(
-			"%s's agent in pane %s is suspended or could not be checked, so it was not stopped. Continue it there with fg.",
-			snapshot.Identity.Name, old.PaneID))
+			"%s's agent in pane %s is suspended, so it was not stopped. Continue it there with fg.", snapshot.Identity.Name, old.PaneID))
 	}
 	return source, nil
 }

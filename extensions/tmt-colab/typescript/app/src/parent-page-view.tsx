@@ -64,13 +64,10 @@ export function shareParentPageViews(source: ParentPageViewSource): ParentPageVi
 export function ParentPageView({
   spec,
   source,
-  closed,
   onHeight,
 }: {
   spec: ParentPageViewSpec;
   source?: ParentPageViewSource;
-  /** Why this person gets no list, in place of one: a guest of the page (#8764). */
-  closed?: string;
   /** The view's drawn height, for a frame slot that follows it; a page of blocks needs none. */
   onHeight?: (height: number) => void;
 }) {
@@ -140,9 +137,8 @@ export function ParentPageView({
     { id: 'owner', label: 'Owner' },
     { id: 'updated', label: 'Updated' },
   ].map((column) => ({ ...column, visible: visible.includes(column.id) }));
-  const state = closed
-    ? 'empty'
-    : spec.state === 'auto'
+  const state =
+    spec.state === 'auto'
       ? rows === undefined
         ? 'loading'
         : rows === null
@@ -189,7 +185,7 @@ export function ParentPageView({
                 return next;
               })
             }
-            empty={closed ?? 'No matching pages'}
+            empty="No matching pages"
             error="Page list unavailable"
           />
         </section>

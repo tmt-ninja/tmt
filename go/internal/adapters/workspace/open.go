@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -139,7 +140,7 @@ func builtinSource(choice BuiltinRestoreChoice) Source {
 	}
 	snapshot.Sessions = []SnapshotSession{session}
 	document := Document{Snapshot: snapshot, Bytes: saved.bytes, Digest: saved.entry.Digest,
-		Baseline: saved.baseline, Unreadable: saved.unreadable, RequiresConfirmation: choice.RequiresConsent}
+		Baseline: saved.baseline, Unreadable: saved.unreadable, IndexRebuilt: saved.rebuilt, RequiresConfirmation: choice.RequiresConsent}
 	if saved.entry.Generation != nil {
 		document.Generation = &Generation{ID: *saved.entry.Generation, Agents: uint16(saved.entry.Agents), Panes: uint16(saved.entry.Panes)}
 	}
@@ -313,6 +314,7 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 				mark = filepath.Join(ended, strconv.Itoa(len(result.Panes)))
 				command += " || touch " + core.CommandWord(mark) + " 2>/dev/null"
 			}
+			asked := stepTime(time.Now())
 			native, err := host.Open(ctx, pane.Session, restoreDirectory(row.saved.Cwd), command)
 			if err != nil {
 				pane.Status, pane.Message = "failed", "failed (its pane did not open: "+strings.TrimRight(err.Error(), ".")+")"
@@ -333,7 +335,9 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 					here: func(binding core.Binding) bool {
 						return binding.Server.Host == hostName && (server.PID == 0 || binding.Server.PID == server.PID) && binding.PaneID == native
 					},
-					ended: func() bool { _, err := os.Stat(mark); return err == nil }, look: "its pane shows why", retry: row.retry})
+					ended: func() bool { _, err := os.Stat(mark); return err == nil }, look: "its pane shows why", retry: row.retry,
+					// This host opens a pane with its command in it.
+					steps: StartSteps{PaneOpenedAtMs: stepTime(time.Now()), CommandSentAtMs: asked}})
 				pane.Status, pane.Message = "unconfirmed", "still starting (not confirmed yet; look in its pane)"
 			case row.saved.Command != nil:
 				pane.Status, pane.Message = "relaunched", "relaunch started"
@@ -349,7 +353,7 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 		}
 	}) {
 		pane := &result.Panes[index]
-		pane.Status, pane.Message, pane.retry = start.Status, start.Message, start.Retry
+		pane.Status, pane.Message, pane.retry, pane.Steps = start.Status, start.Message, start.Retry, start.Steps
 	}
 	return result, nil
 }

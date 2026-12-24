@@ -186,6 +186,9 @@ func Failure(err error) (code, message string, status int) {
 	case errors.Is(err, ErrInvalid):
 		return "TICK_INPUT_INVALID", ErrInvalid.Error(), 1
 	case errors.Is(err, errClockStorage):
+		if problem, ok := storage.UpdateProblem(err); ok {
+			return "TICK_STORAGE_UNAVAILABLE", problem, 1
+		}
 		return "TICK_STORAGE_UNAVAILABLE", errClockStorage.Error(), 1
 	default:
 		return "TICK_IO", fmt.Sprintf("Tick I/O failed: %v", err), 1

@@ -1,7 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { captureDirectory, capturePath } from './captures.js';
-import { readFrameStyle } from './frame-style.js';
 import { destination } from '../test/ask-fixtures.js';
 import { commentsClose, commentsRegion, discussionThread } from '../test/comments-region.js';
 import {
@@ -11,6 +10,7 @@ import {
   selectDiscussion,
 } from '../test/page-actions.js';
 import { rgb, tokens } from './tokens.js';
+import { sheetMarkers } from './sheet-markers.js';
 
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
@@ -53,7 +53,7 @@ for (const width of [1440, 390])
       const app = page.locator('#ask-page-fixture');
       const frame = page.frameLocator('#ask-page-fixture iframe');
       // The two notes on one line share the right lane as one `+2` marker (#4489).
-      const markers = frame.locator('.annotation-number');
+      const markers = sheetMarkers(page, '.annotation-number');
       await expect(markers).toHaveCount(3);
       await expect(markers).toHaveText(['1', '2', '+2']);
       for (const marker of await markers.all()) {
@@ -157,7 +157,7 @@ for (const width of [1440, 390])
       await expect.poll(selectedPassages).toEqual(['Check the mobile layout before release.']);
       // The open thread's marker, and only that one, wears the ring: 2 px in the selected rule colour,
       // drawn inside the 24 px target.
-      const ringed = frame.locator('.annotation-number[data-colab-selected]');
+      const ringed = sheetMarkers(page, '.annotation-number[data-colab-selected]');
       await expect(ringed).toHaveText(['1']);
       await expect(ringed).toHaveCSS('outline-width', '2px');
       await expect(ringed).toHaveCSS('outline-style', 'solid');
@@ -189,7 +189,7 @@ for (const width of [1440, 390])
       await page.screenshot({ path: `${captures}/annotation-thread-${width}-${theme}.png` });
       await commentsClose(page, 'discussion').click();
       await expect.poll(selectedPassages).toBeNull();
-      await expect(frame.locator('.annotation-number[data-colab-selected]')).toHaveCount(0);
+      await expect(sheetMarkers(page, '.annotation-number[data-colab-selected]')).toHaveCount(0);
       const comments = await pageAction(app, 'Comments');
       await comments.click();
       const panel = page.getByTestId('comments-panel');
@@ -454,7 +454,7 @@ for (const width of [1440, 1024, 390])
       ).toBeHidden();
       await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
       // A marker opens the thread's Discussion view; its number circle and agent byline are shared.
-      const marker = frame.locator('[data-colab-thread]').filter({ hasText: /^1$/ });
+      const marker = sheetMarkers(page).filter({ hasText: /^1$/ });
       await marker.click();
       const thread = page.getByTestId('comment-thread');
       await expect(thread).toBeVisible();
@@ -492,17 +492,11 @@ for (const width of [1440, 1024, 390])
         'justify-items': 'center',
       });
       expect(
-        await readFrameStyle(page.frameLocator('#ask-page-fixture iframe'), (body) => {
-          const node = [...body.ownerDocument.querySelectorAll('[data-colab-thread]')].find(
-            (candidate) => candidate.textContent?.trim() === '1',
-          );
-          if (!node?.isConnected) return undefined;
-          return {
-            children: node.children.length,
-            before: getComputedStyle(node, '::before').content,
-            after: getComputedStyle(node, '::after').content,
-          };
-        }),
+        await marker.evaluate((node) => ({
+          children: node.children.length,
+          before: getComputedStyle(node, '::before').content,
+          after: getComputedStyle(node, '::after').content,
+        })),
       ).toEqual({ children: 0, before: 'none', after: 'none' });
       // Chat's turns and composer are the shared chat components (#7026), not these.
       await sharedAgentByline(thread);

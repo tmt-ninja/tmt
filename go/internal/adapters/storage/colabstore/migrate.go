@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/schemacopy"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
@@ -34,8 +35,8 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 		return err
 	}
 	if start != 0 {
-		if err := snapshotBeforeMigration(ctx, path, start); err != nil {
-			return err
+		if err := schemacopy.Take(ctx, path, start); err != nil {
+			return &BackupError{Err: err}
 		}
 	}
 	for i, step := range steps[start:] {
@@ -61,7 +62,7 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 		return err
 	}
 	if start != 0 {
-		tidySchemaBackups(path, start)
+		schemacopy.Tidy(path, start)
 	}
 	return nil
 }

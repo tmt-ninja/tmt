@@ -507,6 +507,9 @@ func applyBlockOp(blocks, op, attr fieldsMap, receipt *BlockReceipt) error {
 func putBlock(blocks fieldsMap, id string, block fieldsMap, title int) error {
 	blocks[id] = block
 	if !validBlock(id, block, blocks) {
+		if n := len(stringOf(obj(block["text"])["s"])); n > blockTextBytes {
+			return refuse(fmt.Sprintf("the text of the %s block has %d bytes, and a block takes at most 64 KiB (%d bytes)", stringOf(block["type"]), n, blockTextBytes))
+		}
 		return refuse(fmt.Sprintf("the %s block would not be valid: check its parent, props and text against tmt colab block types", stringOf(block["type"])))
 	}
 	// A title from before the limit stays and can be shortened, moved or deleted.

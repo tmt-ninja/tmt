@@ -11,10 +11,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -174,6 +175,18 @@ func (w *restartWorld) database() *sql.DB {
 	return db
 }
 
+// readThenChanged changes the store right after each read of it.
+type readThenChanged struct {
+	ports.Store
+	change func()
+}
+
+func (s readThenChanged) Read(ctx context.Context, fn func(ports.StoreTx) error) error {
+	err := s.Store.Read(ctx, fn)
+	s.change()
+	return err
+}
+
 // beforeStop runs one change together with the write that begins the stop.
 func (w *restartWorld) beforeStop(change string) {
 	w.t.Helper()
@@ -224,7 +237,7 @@ func (w *restartWorld) mode(name string, on bool) {
 // agent has reported itself.
 func (w *restartWorld) start(name, tool string) string {
 	w.t.Helper()
-	pane := strings.TrimSpace(w.server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", name, "-c", w.dir, "-e", "PATH="+w.path, "/bin/sh"))
+	pane := w.shell()
 	w.say(pane, w.tmt+" run --save --effort medium "+name+" "+tool)
 	if tool == "codex" {
 		// Codex reports its session in its first turn.
@@ -401,7 +414,13 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			t.Fatalf("two went %q", got)
 		}
 	})
-	run("a refused stop changes nothing", func(t *testing.T, w *restartWorld) {
+	run("an agent that ends after the stop's limit is still replaced", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		w.mode("claude-late", true)
+		check(t, w, w.restart("worker", "--effort", "high"), pane,
+			fakeAgentRecord{Name: "claude", Session: w.starts()[0].Session, Resumed: true, Model: "claude-opus-5-6", Effort: "high"})
+	})
+	run("an agent that does not stop keeps running", func(t *testing.T, w *restartWorld) {
 		pane := w.start("worker", "claude")
 		w.mode("claude-stubborn", true)
 		member := w.restart("worker", "--effort", "high")
@@ -411,7 +430,7 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 				ignored++
 			}
 		}
-		if member.Operation.State != "failed" || member.Operation.Reason != "worker did not stop, so nothing changed." ||
+		if member.Operation.State != "failed" || member.Operation.Reason != "worker was asked to stop, but still runs. Once it has ended, bring it back in its pane with: "+flavor.Binary+" resume --effort high -- worker" ||
 			member.Pane != pane || member.RunningDriver != "claude" || len(w.starts()) != 1 || ignored != 1 {
 			t.Fatalf("member %+v operation %+v, %d TERM, starts %+v", member, member.Operation, ignored, w.starts())
 		}
@@ -432,32 +451,59 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			t.Fatalf("operation %+v, ended %+v", member.Operation, w.ended())
 		}
 	})
+	// A hook of the agent that has just ended can still write until the start that
+	// follows has its own launch (#9006). It changes only what the agent did last.
+	for _, late := range []struct{ when, event string }{
+		{"while the new agent is prepared", `UPDATE OF last_verified_at ON bindings WHEN EXISTS (SELECT 1 FROM identity_metadata
+			WHERE key = 'member.operation' AND json_extract(value, '$.stopped') = 1
+			AND NOT EXISTS (SELECT 1 FROM launch_observations WHERE created_at_ms > json_extract(value, '$.requestedAtMs')))`},
+		{"when the old agent has just stopped", "UPDATE ON identity_metadata WHEN NEW.key = 'member.operation' AND json_extract(NEW.value, '$.stopped') = 1"},
+	} {
+		for _, options := range [][]string{nil, {"--driver", "codex"}, {"--new"}} {
+			run(strings.Join(append([]string{"a late hook", late.when}, options...), " "), func(t *testing.T, w *restartWorld) {
+				w.start("worker", "claude")
+				w.between(late.event, "UPDATE identity_session_preferences SET driver_state = driver_state || ' '")
+				member := w.restart("worker", options...)
+				if member.Operation.State != "done" || len(w.starts()) != 2 || len(w.ended()) != 1 {
+					t.Fatalf("operation %+v, starts %+v, ended %+v\n%s", member.Operation, w.starts(), w.ended(), w.screens())
+				}
+			})
+		}
+	}
 	run("a record that never settles stops nothing and says so", func(t *testing.T, w *restartWorld) {
 		w.start("worker", "claude")
-		db := w.database()
-		done := make(chan struct{})
-		var writer sync.WaitGroup
-		writer.Go(func() {
-			for {
-				select {
-				case <-done:
-					return
-				case <-time.After(5 * time.Millisecond):
-					_, _ = db.ExecContext(w.ctx, "UPDATE identity_session_preferences SET stale_at_ms = COALESCE(stale_at_ms, 0) + 1")
-				}
-			}
-		})
-		member := w.restart("worker")
-		close(done)
-		writer.Wait()
-		const reason = "worker's record changed at each of 5 tries to stop its agent, so nothing was stopped."
-		if member.Operation.State != "failed" || member.Operation.Reason != reason || len(w.ended()) != 0 {
-			t.Fatalf("operation %+v, ended %+v", member.Operation, w.ended())
+		store, err := storage.Open(w.ctx, w.root)
+		if err != nil {
+			t.Fatal(err)
 		}
-		for _, args := range [][]string{{"ls"}, {"ls", "--", "worker"}} {
-			if text := w.run(0, args...); !strings.Contains(text, "worker: the last restart failed. "+strings.TrimSuffix(reason, ".")) || !strings.Contains(text, flavor.Binary+" restart -- worker") {
-				t.Errorf("%q does not say what happened:\n%s", args, text)
+		defer store.Close()
+		var id core.IdentityID
+		if err := w.database().QueryRowContext(w.ctx, "SELECT id FROM identities WHERE name = 'worker'").Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		app, changes := systemApplication(), 0
+		app.store = readThenChanged{store, func() {
+			changes++
+			if _, err := w.database().ExecContext(w.ctx, "UPDATE identity_session_preferences SET stale_at_ms = ?", changes); err != nil {
+				t.Error(err)
 			}
+		}}
+		worker := restartWorker{app: app, root: w.root, id: id, operationID: "operation", self: ownNoticeProcess(w.ctx)}
+		value, err := json.Marshal(core.MemberOperation{ID: worker.operationID, Kind: "restart", State: core.OperationStarting, Worker: worker.self})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.database().ExecContext(w.ctx, "INSERT INTO identity_metadata VALUES (?, 'member.operation', ?)", worker.id, string(value)); err != nil {
+			t.Fatal(err)
+		}
+		view, err := worker.view(w.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again, failure := worker.stop(w.ctx, view, false)
+		const reason = "worker's record changed at each of 5 tries to stop its agent, so nothing was stopped."
+		if again || failure == nil || failure.Message != reason || changes != 5 || len(w.ended()) != 0 {
+			t.Fatalf("again %v, failure %+v, %d changes, ended %+v", again, failure, changes, w.ended())
 		}
 	})
 	run("a failed start loses no conversation", func(t *testing.T, w *restartWorld) {

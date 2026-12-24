@@ -167,8 +167,11 @@ type bindingPresence struct {
 	runningDriver *core.DriverName
 	driverSupport string
 	person        bool
-	operation     *memberOperationDocument
-	conflict      *bindingConflictDocument
+	// starting says that a launch lives in the pane whose agent is not recorded
+	// yet. It may run already, so nobody should start the member again.
+	starting  bool
+	operation *memberOperationDocument
+	conflict  *bindingConflictDocument
 }
 
 // bindingConflictDocument names the pane that TMT recorded for a member and
@@ -271,6 +274,14 @@ func bindingResumeJSON(display *core.RuntimeDisplay) *bindingResumeDocument {
 
 func (b bindingCLI) withRuntimeDisplay(ctx context.Context, row bindingPresence, display *core.RuntimeDisplay) bindingPresence {
 	return projectBindingRuntime(row, display, b.observeListedRuntime(ctx, row))
+}
+
+func (b bindingCLI) launcherLives(ctx context.Context, owner *core.ProcessIncarnation) bool {
+	if owner == nil || owner.PID == 0 || owner.PID > math.MaxInt32 || b.process == nil {
+		return false
+	}
+	observed, err := b.process(ctx, int(owner.PID))
+	return err == nil && observed.Match(runtime.Incarnation{PID: int(owner.PID), Start: owner.StartIdentity}) == runtime.Alive
 }
 
 func (b bindingCLI) observeListedRuntime(ctx context.Context, row bindingPresence) runtime.State {
@@ -404,6 +415,9 @@ type bindingListDocument struct {
 	Operation *memberOperationDocument `json:"operation,omitempty"`
 	// Conflict is set while the recorded pane does not prove the member.
 	Conflict *bindingConflictDocument `json:"conflict,omitempty"`
+	// Starting is set while a launch lives in the pane and its agent, which may
+	// run already, is not recorded.
+	Starting bool `json:"starting,omitzero"`
 	// Person marks the person's own identity; absent for every other row.
 	Person bool `json:"person,omitzero"`
 }
@@ -412,7 +426,7 @@ func (p bindingPresence) listed() bindingListDocument {
 	row := bindingListDocument{
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
 		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
-		Operation: p.operation, Conflict: p.conflict, Person: p.person,
+		Operation: p.operation, Conflict: p.conflict, Person: p.person, Starting: p.starting,
 	}
 	if row.RunningDriver != nil {
 		row.Hue, _ = core.BuiltinDriverHue(string(*row.RunningDriver))
@@ -758,6 +772,7 @@ type listedBinding struct {
 	learning  *core.SessionLearningDisplay
 	preferred *core.DriverName
 	operation *core.MemberOperation
+	starting  *core.ProcessIncarnation
 	person    bool
 }
 
@@ -963,6 +978,11 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 				if err != nil {
 					return bindingFailure("IDENTITY_ERROR", "Could not read session learning diagnostics.", 1)
 				}
+				if row.entry.binding.Session.RuntimeState != "running" {
+					if listed.starting, err = tx.Bindings().FindStartingLaunch(row.entry.binding.ID, now); err != nil {
+						return bindingFailure("IDENTITY_ERROR", "Could not read the start of a member.", 1)
+					}
+				}
 			}
 			if withSupport && display == nil {
 				listed.preferred, err = tx.Bindings().ReadPreferredDriver(row.entry.identity.ID)
@@ -1000,7 +1020,12 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		}
 		row.person = entry.person
 		row = b.withRuntimeDisplay(ctx, row, entry.display)
+		row.starting = b.launcherLives(ctx, entry.starting)
 		row.session.Learning = projectBindingLearning(entry.learning, *row.identity, entry.display)
+		if row.starting {
+			// Nothing about its session is settled, and no resume may be advised.
+			row.session.Learning = nil
+		}
 		if row.session.Learning == nil && waitingForProviderEvent(row) {
 			row.session.Learning = &bindingLearningDocument{Step: "input", Reason: "in_progress", NextStep: "Waiting for the first verified provider event.",
 				sessionless: row.binding.Session.ProviderSessionID == nil}
@@ -1262,6 +1287,8 @@ func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
 		{Text: cwd},
 	}
 	switch {
+	case p.starting:
+		table.AddNote("starting, agent not recorded yet", cells...)
 	case p.resume != nil && p.resume.StaleAtMs != nil:
 		table.AddAction("stale", cells...)
 	case p.resume != nil && mark != clistyle.MarkRunning:
@@ -1337,7 +1364,7 @@ func (p bindingPresence) mark() clistyle.Mark {
 	if p.pane == nil {
 		return clistyle.MarkOffline
 	}
-	if (p.binding != nil && p.binding.Session.RuntimeState == "running") || !bindingShell(p.pane.Command) {
+	if p.starting || (p.binding != nil && p.binding.Session.RuntimeState == "running") || !bindingShell(p.pane.Command) {
 		return clistyle.MarkRunning
 	}
 	return clistyle.MarkIdle

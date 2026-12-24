@@ -331,6 +331,10 @@ func (a *agent) run(args []string) error {
 		}
 		select {
 		case <-terminated.Done():
+			if a.is("late") {
+				// It saves its conversation for longer than a stop waits.
+				time.Sleep(13 * time.Second)
+			}
 			if !a.is("stubborn") {
 				return a.end()
 			}

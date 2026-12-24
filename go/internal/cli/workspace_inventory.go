@@ -49,6 +49,7 @@ type workspaceInventory struct {
 	Socket       string                    `json:"socket,omitempty"`
 	Snapshots    []workspace.SnapshotEntry `json:"snapshots"`
 	SocketStores []string                  `json:"socketStores,omitempty"`
+	Damaged      []workspace.DamagedFile   `json:"damaged,omitempty"`
 	unsavedMembers
 }
 
@@ -58,8 +59,8 @@ func (r workspaceInventory) ExitStatus() int            { return 0 }
 func (r workspaceInventory) Human(w io.Writer) error {
 	var lines strings.Builder
 	if len(r.SocketStores) != 0 {
-		_, err := fmt.Fprintf(w, "No built-in member snapshots. tmux workspace snapshots exist; select one with %s workspace ls --socket %s.\n%s",
-			flavor.Binary, core.CommandWord(r.SocketStores[0]), r.unsavedMembers.text())
+		_, err := fmt.Fprintf(w, "No built-in member snapshots. tmux workspace snapshots exist; select one with %s workspace ls --socket %s.\n%s%s",
+			flavor.Binary, core.CommandWord(r.SocketStores[0]), damagedFilesText(r.Damaged), r.unsavedMembers.text())
 		return err
 	}
 	label, nouns := "Built-in member snapshots:", "members"
@@ -84,8 +85,39 @@ func (r workspaceInventory) Human(w io.Writer) error {
 		fmt.Fprintf(&lines, "  %s (captured %s; %d %s, %d agents%s)\n", label,
 			clistyle.RelativeTime(age), entry.Panes, nouns, entry.Agents, note)
 	}
-	_, err := io.WriteString(w, lines.String()+r.unsavedMembers.text())
+	_, err := io.WriteString(w, lines.String()+damagedFilesText(r.Damaged)+r.unsavedMembers.text())
 	return err
+}
+
+// damagedFilesText names what a restore cannot use. Nothing waits for a person:
+// later saves and restores go on with the other files.
+func damagedFilesText(files []workspace.DamagedFile) string {
+	if len(files) == 0 {
+		return ""
+	}
+	var text strings.Builder
+	text.WriteString("Damaged files. Saves and restores go on without them; " + flavor.Binary + " never deletes one that it cannot read:\n")
+	for _, file := range files {
+		what := file.Problem
+		if file.CapturedAtMs != nil {
+			what += fmt.Sprintf("; saved %s with %s", savedAge(*file.CapturedAtMs), counted(int(*file.Agents), "agent", "agents"))
+		}
+		fmt.Fprintf(&text, "  %s (%s)\n", clistyle.Escape(file.File), what)
+	}
+	return text.String()
+}
+
+// storeFailure names the damaged files of a store that gives no saved workspace.
+func storeFailure(root home.Root, host, socket string, err error, code string) *output.Failure {
+	failure := workspaceSnapshotFailure(err, code, false)
+	var names []string
+	for _, file := range workspace.DamagedFiles(root, host, socket) {
+		names = append(names, file.File+" ("+file.Problem+")")
+	}
+	if len(names) != 0 {
+		failure.Message = strings.TrimRight(failure.Message, ".") + ". Damaged: " + strings.Join(names, ", ")
+	}
+	return failure
 }
 
 func runWorkspaceInventory(ctx context.Context, root home.Root, inv invocation, builtin, implicit bool) output.Report {
@@ -93,9 +125,9 @@ func runWorkspaceInventory(ctx context.Context, root home.Root, inv invocation, 
 	if builtin {
 		entries, err := workspace.InventoryBuiltin(root)
 		if err != nil {
-			return workspaceSnapshotFailure(err, "WORKSPACE_LIST_UNAVAILABLE", false)
+			return storeFailure(root, "pty", "", err, "WORKSPACE_LIST_UNAVAILABLE")
 		}
-		report := workspaceInventory{Version: 1, Host: "pty", Snapshots: entries, unsavedMembers: readUnsaved(ctx, root)}
+		report := workspaceInventory{Version: 1, Host: "pty", Snapshots: entries, Damaged: workspace.DamagedFiles(root, "pty", ""), unsavedMembers: readUnsaved(ctx, root)}
 		if implicit && len(entries) == 0 {
 			report.SocketStores = workspace.RecordedSockets(root)
 		}
@@ -106,7 +138,7 @@ func runWorkspaceInventory(ctx context.Context, root home.Root, inv invocation, 
 	}
 	entries, err := workspace.Inventory(root, socket)
 	if err != nil {
-		return workspaceSnapshotFailure(err, "WORKSPACE_LIST_UNAVAILABLE", false)
+		return storeFailure(root, "tmux", socket, err, "WORKSPACE_LIST_UNAVAILABLE")
 	}
-	return workspaceInventory{Version: 1, Host: "tmux", Socket: socket, Snapshots: entries, unsavedMembers: readUnsaved(ctx, root)}
+	return workspaceInventory{Version: 1, Host: "tmux", Socket: socket, Snapshots: entries, Damaged: workspace.DamagedFiles(root, "tmux", socket), unsavedMembers: readUnsaved(ctx, root)}
 }

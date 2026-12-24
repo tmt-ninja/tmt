@@ -3,6 +3,7 @@ package cli
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
@@ -395,8 +397,10 @@ func TestIdentityCommandProcessValidation(t *testing.T) {
 			next := history[len(history)-1]["version"].(int64) + 1
 			w.mutate("INSERT INTO _migrations (version, name, applied_at) VALUES (" + encode(next) + ", 'unsupported future migration', '2026-01-07T00:00:00.000Z')")
 			failure := w.errorOf(w.run("identity", "show", created["canonicalName"].(string), "--json"), 1, "IDENTITY_ERROR")
-			if failure["message"] != "Could not complete the identity operation." {
-				t.Fatalf("%v", failure)
+			want := fmt.Sprintf("A newer %[1]s has updated %[2]s to store version %[3]d; this one reads up to %[4]d. Run %[1]s upgrade to use it.",
+				flavor.Binary, flavor.DatabaseName, next, next-1)
+			if failure["message"] != want {
+				t.Fatalf("%v, want %q", failure, want)
 			}
 			history = append(history, map[string]any{"version": next, "name": "unsupported future migration", "applied_at": "2026-01-07T00:00:00.000Z"})
 			if got := w.rows("SELECT version, name, applied_at FROM _migrations ORDER BY version"); !reflect.DeepEqual(got, history) {

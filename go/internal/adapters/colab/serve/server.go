@@ -70,6 +70,8 @@ type Server struct {
 	holds       chan struct{}
 	typed       typedPages
 	switched    pageSwitch
+	sharing     pageLocks
+	filesWithin time.Duration // of one stop, see filesHome
 	rekeyDue    chan struct{}
 	endedDue    chan struct{}
 }
@@ -97,7 +99,7 @@ func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...open
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{lock: lock, owner: &page.Owner{}, peers: map[*peer]bool{}, pending: map[string]pendingSave{}, closed: make(chan struct{}), door: "unavailable"}
+	s := &Server{lock: lock, owner: &page.Owner{}, peers: map[*peer]bool{}, pending: map[string]pendingSave{}, closed: make(chan struct{}), door: "unavailable", edits: pageLocks{rank: pageRank}, sharing: pageLocks{rank: sharingRank}, filesWithin: 30 * time.Second}
 	ok := false
 	defer func() {
 		if !ok {
@@ -127,6 +129,9 @@ func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...open
 	s.owner.Folded = s.folded
 	if err = s.startPages(ctx, root, copy...); err != nil {
 		return nil, err
+	}
+	if len(copy) == 0 {
+		s.knowShared(root)
 	}
 	ok = true
 	return s, nil

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -221,6 +222,8 @@ func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree 
 		var refusal struct{ Code string }
 		if json.Unmarshal(data, &refusal) == nil {
 			switch refusal.Code {
+			case sharedCode:
+				return "", nil, pageowner.ErrShared
 			case spaceFull:
 				return "", nil, colabstore.ErrSpaceFull
 			case "STOPPED":
@@ -376,6 +379,9 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 		var response struct {
 			Outcome  json.RawMessage `json:"outcome"`
 			Revision string          `json:"revision"`
+		}
+		if code == 409 && refusalCode(reply) == sharedCode {
+			return nil, pageowner.ErrShared
 		}
 		if code != 200 || strict(reply, &response) != nil {
 			return nil, ErrUnavailable

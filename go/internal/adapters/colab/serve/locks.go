@@ -2,11 +2,12 @@ package serve
 
 import "sync"
 
-// The serve's three locks are always taken in this order:
+// The serve's four locks are always taken in this order:
 //
-//  1. a page's edit lock: one edit of a page is prepared at a time;
-//  2. the write lock: what the owner signs, for all pages;
-//  3. the broadcast lock: commits and what the open tabs are sent.
+//  1. a page's sharing lock: one change of where a page is shared at a time;
+//  2. a page's edit lock: one edit of a page is prepared at a time;
+//  3. the write lock: what the owner signs, for all pages;
+//  4. the broadcast lock: commits and what the open tabs are sent.
 //
 // An edit that concerns one page reads and decodes under its page's lock only,
 // so it delays no other page. Work on several pages holds the write lock
@@ -14,7 +15,8 @@ import "sync"
 type lockRank int
 
 const (
-	pageRank lockRank = iota + 1
+	sharingRank lockRank = iota + 1
+	pageRank
 	writeRank
 	broadcastRank
 )
@@ -59,9 +61,10 @@ func (l *broadcastLock) TryLock() bool {
 	return taken
 }
 
-// pageLocks holds a lock only for pages with an edit running or waiting, so it
-// has at most one entry for each admitted edit.
+// pageLocks holds a lock only for pages with work running or waiting, so it has
+// at most one entry for each admitted request.
 type pageLocks struct {
+	rank  lockRank
 	mu    sync.Mutex
 	pages map[string]*pageLock
 }
@@ -71,9 +74,9 @@ type pageLock struct {
 	users int
 }
 
-// lock waits for the page's running edit and returns the release.
+// lock waits for the page's running work and returns the release.
 func (l *pageLocks) lock(page string) func() {
-	pageRank.take()
+	l.rank.take()
 	l.mu.Lock()
 	if l.pages == nil {
 		l.pages = map[string]*pageLock{}
@@ -93,6 +96,6 @@ func (l *pageLocks) lock(page string) func() {
 			delete(l.pages, page)
 		}
 		l.mu.Unlock()
-		pageRank.release()
+		l.rank.release()
 	}
 }

@@ -58,23 +58,38 @@ func (r storageReport) JSON() any {
 		}
 		database = (&orderedDocument{}).put("path", f.DatabasePath).put("present", true).put("bytes", db.Bytes).
 			put("walBytes", db.WALBytes).put("pageSize", pageSize).put("pageCount", pageCount).put("freePages", freePages).
-			put("freeBytes", freeBytes).put("autoVacuum", autoVacuum).put("error", db.PageError).value()
+			put("freeBytes", freeBytes).put("autoVacuum", autoVacuum).put("error", db.PageError).put("backups", storeFilesDocument(db.Backups)).value()
 	}
 	if n := f.Notes; n != nil {
 		notes = (&orderedDocument{}).put("path", f.NotesPath).put("present", true).put("bytes", n.Bytes).
 			put("files", n.Files).put("complete", n.Complete).value()
 	}
 	if c := f.Colab; c != nil {
-		backups := make([]jsontext.Value, 0, len(c.Backups))
-		for _, backup := range c.Backups {
-			backups = append(backups, (&orderedDocument{}).put("path", backup.Path).put("bytes", backup.Bytes).value())
-		}
 		colab = (&orderedDocument{}).put("path", f.ColabPath).put("present", true).put("bytes", c.Bytes).
-			put("walBytes", c.WALBytes).put("backups", backups).value()
+			put("walBytes", c.WALBytes).put("backups", storeFilesDocument(c.Backups)).value()
 	}
 	pending, command := r.compaction()
 	return (&orderedDocument{}).put("dataRoot", f.DataRoot).put("database", database).put("notes", notes).put("colab", colab).
 		put("compaction", (&orderedDocument{}).put("pending", pending).put("command", command)).value()
+}
+
+func storeFilesDocument(files []storage.StoreFile) []jsontext.Value {
+	rows := make([]jsontext.Value, 0, len(files))
+	for _, file := range files {
+		rows = append(rows, (&orderedDocument{}).put("path", file.Path).put("bytes", file.Bytes).value())
+	}
+	return rows
+}
+
+func storeFilesField(files []storage.StoreFile) clistyle.DetailField {
+	rows := make([]string, 0, len(files))
+	for _, file := range files {
+		rows = append(rows, filepath.Base(file.Path)+" "+clistyle.FormatBytes(file.Bytes))
+	}
+	if len(rows) == 0 {
+		rows = []string{"none"}
+	}
+	return clistyle.DetailField{Label: "backups", Value: strings.Join(rows, " · ")}
 }
 
 func (r storageReport) Human(w io.Writer) error {
@@ -103,17 +118,9 @@ func (r storageReport) Human(w io.Writer) error {
 
 	var colab []clistyle.DetailField
 	if c := f.Colab; c != nil {
-		backups := make([]string, 0, len(c.Backups))
-		for _, backup := range c.Backups {
-			backups = append(backups, filepath.Base(backup.Path)+" "+clistyle.FormatBytes(backup.Bytes))
-		}
-		display := "none"
-		if len(backups) > 0 {
-			display = strings.Join(backups, " · ")
-		}
 		colab = []clistyle.DetailField{
 			{Label: "size", Value: storageSize(c.Bytes, c.WALBytes)},
-			{Label: "backups", Value: display},
+			storeFilesField(c.Backups),
 		}
 	}
 	if err := storageSection(w, term, "Colab", shown(f.ColabPath), colab); err != nil {
@@ -130,7 +137,7 @@ func (r storageReport) databaseFields() []clistyle.DetailField {
 	if db == nil {
 		return nil
 	}
-	fields := []clistyle.DetailField{{Label: "size", Value: storageSize(db.Bytes, db.WALBytes)}}
+	fields := []clistyle.DetailField{{Label: "size", Value: storageSize(db.Bytes, db.WALBytes)}, storeFilesField(db.Backups)}
 	if pages := db.Pages; pages != nil {
 		compaction := "pending"
 		if pages.AutoVacuum == storage.AutoVacuumIncremental {
@@ -215,7 +222,17 @@ func (r storageCompactionReport) Human(w io.Writer) error {
 	return err
 }
 
+// runStorageCompaction is what an upgrade runs with the new program once the
+// files are replaced, also an upgrade that an older version started. So it
+// brings the store to this version too, with a copy first: the person sees a
+// problem there and not later in a hook. Another program's store lock is no
+// problem of the upgrade; the next command that opens the store does the step.
 func runStorageCompaction(ctx context.Context, root home.Root) output.Report {
+	if !root.TrialNative {
+		if message, ok := storage.UpdateProblem(storage.Upgrade(ctx, root)); ok {
+			return bindingFailure("DATABASE_COMPACTION_FAILED", message, 1)
+		}
+	}
 	result, err := storage.CompactDatabase(ctx, root)
 	if err != nil {
 		return bindingFailure("DATABASE_COMPACTION_FAILED", err.Error(), 1)

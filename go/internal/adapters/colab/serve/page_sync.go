@@ -175,6 +175,8 @@ func (s *Server) changeRefused(c colabschema.PageChange, err error) (object, err
 		refusal["code"] = "COLAB_INVALID"
 	case errors.Is(err, colabstore.ErrCapacity):
 		refusal["code"] = "COLAB_CAPACITY"
+	case errors.Is(err, pageowner.ErrShared):
+		refusal["code"] = sharedCode
 	default:
 		s.owner.Pages.Report(err)
 	}

@@ -79,7 +79,11 @@ type BindingRepo interface {
 	Activate(reservation core.BindingReservation, expectedBinding *core.Binding, nowMs uint64) (*core.Binding, error)
 	ReleaseReservation(expected core.BindingReservation) (bool, error)
 	Touch(expected core.Binding, nowMs uint64) (bool, error)
+	// Detach removes the binding and remembers its agent process and session.
 	Detach(expected core.Binding, observedAtMs uint64) (bool, error)
+	// FindDetachedAgent answers the recorded process of a session whose
+	// binding was removed. It is no evidence that the process still runs.
+	FindDetachedAgent(id core.IdentityID, session string) (*core.ProcessIncarnation, error)
 	ObserveDigestPrompt(DigestPromptObservation) (bool, error)
 	CreateLaunchIntent(LaunchIntent) (bool, error)
 	BeginResumeLaunch(LaunchIntent) (*LaunchIntent, error)

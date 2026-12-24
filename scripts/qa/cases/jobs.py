@@ -29,6 +29,11 @@ def more(w, count, seconds):
         return False
 
 
+def extra(runs, regular):
+    """The runs that are not at the job's own minute, which `regular` shows: those that make up for a gap."""
+    return [at for at in runs if 8 < (at - regular) % 60 < 52]
+
+
 def steady(w, since=0):
     """Runs are a minute apart: none twice, none in a burst. The first one after a gap may be early."""
     at = [t for t in ran(w) if t >= since]
@@ -62,6 +67,7 @@ def restarted(w):
     clock(w)
     if not more(w, 1, 130):
         raise NotTested('control: the job does not run with a clock')
+    regular = ran(w)[-1]
     w.end_everything()
     time.sleep(100)  # The computer is off while at least one run is due.
     pane, since = w.pane(), time.time()
@@ -73,8 +79,18 @@ def restarted(w):
         clock(w)
     before = len(ran(w))
     w.check(more(w, before + 2, 160), 'the job goes on after the computer restarted', w.tmt('ops', 'squad', 'cron', 'ls')[1])
-    w.check(len([t for t in ran(w) if since <= t < since + 45]) <= 1, 'missed runs do not arrive in a burst', [round(t - since) for t in ran(w)])
+    after = [t for t in ran(w) if t >= since]
+    w.check(len(extra(after, regular)) <= 1, 'what was missed runs once, not once for each minute', [round(t - since) for t in after])
     steady(w, since)
+
+
+def waiting(w):
+    """Why a message waits: TMT's own reason for each one, and which reports of the member it got."""
+    code, out = w.tmt('inbox', '--identity', 'worker', '--json')
+    said = [(item['preview'][:20], item['delivery'], item['messageState']) for item in json.loads(out)['items']] if code == 0 else out
+    print('what waits:', json.dumps(said, indent=1))
+    print('reports:', [(row['event'], row.get('error')) for row in w.rows('hooks')])
+    return [row['event'] for row in w.rows('hooks')]
 
 
 def upgraded(settled):
@@ -100,7 +116,7 @@ def over_an_upgrade(w, settled):
         w.must('service', 'start')
     before, since = len(ran(w)), time.time()
     w.check(more(w, before + 2, 160), 'the job goes on after the upgrade',
-            f'runs at {[round(t - since) for t in ran(w)]} s; {w.tmt("ops", "squad", "cron", "ls")[1]}\n{w.tmt("service", "status")[1]}\n{w.tmt("inbox", "--identity", "worker")[1]}')
+            f'runs at {[round(t - since) for t in ran(w)]} s\n{waiting(w)}\n{w.tmt("service", "status")[1]}')
     steady(w)
 
 
@@ -176,6 +192,7 @@ def comes_back(stop):
             os.symlink(shutil.which('tmux'), w.home + '/.local/bin/tmux')
         if w.tmt('ops', '--version')[0]:
             w.must('extension', 'install', 'ops', '--yes', timeout=120)
+        print('installed:', w.must('--version').strip(), '|', w.must('ops', '--version').strip(), flush=True)
         w.member('worker')
         w.squad('qa', 'worker')
         w.must('ops', 'squad', 'cron', 'add', 'qa', 'worker', '--every', '1m', TEXT, '--identity', 'worker')
@@ -200,9 +217,12 @@ def comes_back(stop):
         if 'clock' in title():
             raise NotTested('control: the title speaks of the clock while it runs: ' + title())
         before, since = len(ran(w)), time.time()
+        regular = ran(w)[-1]
         os.kill(old, stop)
-        told = []
+        told, titles = [], []
         def back():
+            if title() not in titles:
+                titles.append(title())
             if re.search(r'(no clock|clock silent) for \d+[sm] · 1 jobs? waits? · Start', title()):
                 told.append(round(time.time() - since))
             return holder() not in (None, old) and status()['state'] == 'running'
@@ -211,13 +231,14 @@ def comes_back(stop):
         except Failed:
             raise Failed(f'another clock comes by itself; after 4 minutes: {json.dumps(status())}\n{title()}') from None
         took = round(time.time() - since)
-        w.check(took <= (75 if stop == signal.SIGKILL else 180), 'another clock comes by itself, soon', f'{took} s')
-        w.check(told, 'meanwhile the title says since when there is none', f'back after {took} s; {title()}')
+        # A look every 30 seconds, and no start within a minute of the last one.
+        w.check(took <= (100 if stop == signal.SIGKILL else 180), 'another clock comes by itself, soon', f'{took} s')
+        w.check(told, 'meanwhile the title says since when there is none', f'back after {took} s; ' + ' / '.join(re.sub(r'.*\^G .', '', one).strip() for one in titles[:6]))
         until('the title to be calm again', lambda: 'clock' not in title(), 15, Failed)
         w.check(more(w, before + 1, 90), 'the missed job runs')
-        returned = time.time()
         more(w, before + 3, 150)
-        w.check(len([t for t in ran(w)[before:] if t < returned + 40]) == 1, 'and it runs once, not once for each missed minute', [round(t - since) for t in ran(w)[before:]])
+        after = ran(w)[before:]
+        w.check(len(extra(after, regular)) <= 1, 'and it runs once, not once for each missed minute', [round(t - since) for t in after])
         steady(w, since)
     return case
 

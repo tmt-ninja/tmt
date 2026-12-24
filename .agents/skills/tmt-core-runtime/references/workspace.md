@@ -30,7 +30,7 @@ Built-in capture reads the bound built-in identities through the same read-only 
 checks each member through the host adapter. The built-in snapshot owns its
 baseline merge, which only older releases need.
 `owed.go` owns the list of [owed members](../../../../contracts/workspace-v1.md#owed-members) for both
-hosts: each save judges its shrink by it and then takes the save in, and `loadOwed` makes it again when it is missing, damaged or behind. Stop, unbind and rm
+hosts: each save judges its shrink by it and then takes the save in, and `loadOwed` makes it again when it is missing, damaged or behind. `damaged.go` owns what happens to [damaged files](../../../../contracts/workspace-v1.md#damaged-files). Stop, unbind and rm
 go through `ForgetMember` after their own effect; restart does not.
 Built-in restore (`go/internal/cli/workspace_builtin_restore.go`) is a sequential loop over the
 recorded members: it rechecks each through `builtin_member_check` (that member alone, on

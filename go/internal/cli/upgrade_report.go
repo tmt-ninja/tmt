@@ -96,7 +96,7 @@ func (r *upgradeCompactionReport) hint() string {
 		return "The one-time " + flavor.DatabaseName + " compaction did not run: " + *r.Reason +
 			"; nothing changed. Check " + storage + ", then finish it with: " + command
 	case "failed":
-		return "The one-time " + flavor.DatabaseName + " compaction did not run: " + *r.Reason +
+		return "The one-time " + flavor.DatabaseName + " compaction did not run: " + strings.TrimSuffix(*r.Reason, ".") +
 			". Check " + storage + ", then retry with: " + command
 	}
 	return ""

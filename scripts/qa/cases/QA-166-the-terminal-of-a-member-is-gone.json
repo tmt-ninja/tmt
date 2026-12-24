@@ -1,0 +1,67 @@
+{
+  "id": "QA-166",
+  "title": "A member whose terminal is gone, as after a reboot, comes back where it was",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    9084
+  ],
+  "start": [
+    "A member of the built-in terminal; the process of its terminal is killed."
+  ],
+  "steps": [
+    "Look at its row on the board.",
+    "Press z and choose Resume; or press e and choose Restart."
+  ],
+  "expect": [
+    "The row says that it has ended.",
+    "The same conversation works again, in the built-in terminal."
+  ],
+  "symptom": [
+    "The row says unknown, z does nothing, and Restart puts the member into tmux, where nobody looks."
+  ],
+  "control": "Restart brings the conversation back.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.941 (907deebff5) for all"
+    ],
+    "passes_on": [
+      "the same for the control, where there is one"
+    ],
+    "by": "qa-claude, 3 runs of each"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 150,
+  "run": "dead_ends.py",
+  "variants": [
+    {
+      "name": "gone-open",
+      "runs": 3,
+      "what": "z, then Resume",
+      "open": [
+        9084
+      ]
+    },
+    {
+      "name": "gone-restart",
+      "runs": 3,
+      "what": "e, then Restart",
+      "open": [
+        9084
+      ]
+    }
+  ],
+  "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: Herdr, Rex, and a real Claude or Codex"
+}

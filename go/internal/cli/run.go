@@ -534,16 +534,19 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 			return publish(stdout, stderr, bindings.slowStart(launchCallerUnverified()), false)
 		}
 	}
+	after := ctx
+	ctx, started := waitForStore(ctx, root, string(plan.binding.name.DisplayName()))
+	defer started()
 	store := app.store
 	if store == nil {
 		opened, err := storage.Open(ctx, root)
 		if err != nil {
-			return publish(stdout, stderr, launchStorageFailure(root, err), false)
+			return publish(stdout, stderr, calledOff(ctx, launchStorageFailure(root, err)), false)
 		}
 		plan.closeStore = sync.OnceValue(opened.Close)
 		store = opened
 	}
-	defer app.finishObservedRun(ctx, root, member == nil && external == nil, plan.closeStore, stderr,
+	defer app.finishObservedRun(after, root, member == nil && external == nil, plan.closeStore, stderr,
 		"could not close launch state cleanly; inspect identity status before retrying")
 	bindings.store, bindings.root = store, root
 	// Native create_or_resolve and create_auto_named both validate the
@@ -565,7 +568,7 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		entry, failure = bindings.bindPTY(ctx, root, *member, plan.binding)
 	}
 	if failure != nil {
-		return publish(stdout, stderr, failure, false)
+		return publish(stdout, stderr, calledOff(ctx, failure), false)
 	}
 	if retiresFailedAutoLaunch(plan.binding.autoNamed, entry) {
 		created := entry

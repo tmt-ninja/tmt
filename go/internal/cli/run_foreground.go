@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -33,6 +34,24 @@ import (
 
 const foregroundStartupBudget = 3 * time.Second
 
+// A computer that is too busy to prove and record a running agent within
+// foregroundStartupBudget gets more tries, further apart and each with more
+// time. Without the record the member counts as not running, while its agent
+// works in the pane (#9066).
+const (
+	foregroundRecordWithin = 5 * time.Minute
+	foregroundRecordBudget = 10 * time.Second
+	foregroundRecordFirst  = time.Second
+	foregroundRecordMost   = 15 * time.Second
+)
+
+// nextRecordWait is the pause after a try that failed. It doubles, and a random
+// part keeps the members of a whole team from trying in step.
+func nextRecordWait(last time.Duration) time.Duration {
+	base := max(foregroundRecordFirst, min(2*last, foregroundRecordMost))
+	return base + rand.N(base/2)
+}
+
 func (app application) launchForeground(ctx context.Context, root home.Root, store ports.Store,
 	entry bindingEntry, plan runPlan, stdout, stderr io.Writer,
 ) int {
@@ -44,6 +63,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	// A switch reports each refusal with what it did (native run_command.rs
 	// launch_failure); every other launch publishes the refusal unchanged.
 	refuse := func(failure *output.Failure) int {
+		failure = calledOff(ctx, failure)
 		if plan.launchFailure != nil {
 			failure = plan.launchFailure(failure, processSpawned)
 		}
@@ -92,7 +112,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	// Native run.rs updates the pane cosmetics (badge, border hint) right
 	// after can_admit, before the channel lease and the launch intent.
 	app.refreshForegroundPane(ctx, root, entry, stderr)
-	prepared, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume)
+	prepared, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume, plan.binding.resume)
 	command, intent, hooksInstalled := prepared.Spec, prepared.Intent, prepared.HooksInstalled
 	if err == nil && prepared.HooksUnavailable != nil {
 		// Native run.rs:643-655: the one diagnostic, then the original command.
@@ -202,6 +222,9 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	if err := ctx.Err(); err != nil {
 		return refuse(bindingFailure("INTERRUPTED", "Interrupted before launching the agent.", 1))
 	}
+	if failure := stillThisStart(ctx, store, *entry.binding, &intent.Owner, uint64(wallClock{}.NowMs())); failure != nil {
+		return refuse(failure)
+	}
 	held := process.HoldChildSignals()
 	defer held.Release()
 	child := exec.Command(command.Path, command.Args...)
@@ -215,6 +238,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	defer releaseTerminal()
 	held.Forward(child.Process)
 	processSpawned = true
+	ctx = agentStarted(ctx)
 	app.recordLaunchPreset(ctx, store, *entry.binding, intent.Owner, plan, stderr)
 	startup, cancel := context.WithTimeout(ctx, foregroundStartupBudget)
 	defer cancel()
@@ -234,6 +258,16 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	var ownedForeground core.ProcessIncarnation
 	if directChannel || plainDirect || piDirect || intent.Resume != nil && npmLauncher == nil && inspectionErr == nil {
 		owned, _ = observer.ObserveOwnedChild(startup, child.Process)
+		for until := time.Now().Add(foregroundRecordBudget); plainOwned && owned.State == runtime.Unknown &&
+			ctx.Err() == nil && time.Now().Before(until); {
+			// Nothing may wait on the child before it was seen once.
+			again, stop := context.WithDeadline(ctx, until)
+			owned, _ = observer.ObserveOwnedChild(again, child.Process)
+			stop()
+			if owned.State == runtime.Unknown {
+				time.Sleep(25 * time.Millisecond)
+			}
+		}
 		if owned.Incarnation.Valid() && owned.Incarnation.PID == child.Process.Pid {
 			ownedForeground = core.ProcessIncarnation{PID: uint64(owned.Incarnation.PID), StartIdentity: owned.Incarnation.Start}
 		}
@@ -277,7 +311,13 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	// Only now may anything reap the child: the admissions above use the
 	// exact unreaped incarnation observed before Wait (run.rs:868-918).
 	exited := make(chan error, 1)
-	go func() { exited <- child.Wait() }()
+	// A late try to record the agent never holds up its exit.
+	running, ended := context.WithCancel(ctx)
+	defer ended()
+	go func() {
+		exited <- child.Wait()
+		ended()
+	}()
 	if lease != nil || claudeLease != nil || piLease != nil {
 		defer func() {
 			processReaped = child.ProcessState != nil && foreground.PID != 0 &&
@@ -285,8 +325,33 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 		}()
 	}
 	// An invalid npm shim still runs, without any path to direct admission.
+	// undecided says that the last try ended without an answer: it ran out of
+	// time or met a busy store. Only such a launch is tried again.
+	undecided := (plainOwned || piDirect) && !plan.admissionOff
+	var undecidedErr error
+	recordUntil := time.Now().Add(foregroundRecordWithin)
+	var late bool
+	var pause time.Duration
 observeLaunch:
-	for inspectionErr == nil && startup.Err() == nil && admitted == nil {
+	for inspectionErr == nil && admitted == nil {
+		if startup.Err() != nil {
+			if !undecided || ctx.Err() != nil || !time.Now().Before(recordUntil) {
+				break
+			}
+			cancel()
+			pause = nextRecordWait(pause)
+			select {
+			case waited = <-exited:
+				waitDone = true
+				break observeLaunch
+			case <-ctx.Done():
+				break observeLaunch
+			case <-time.After(pause):
+			}
+			late = true
+			startup, cancel = context.WithTimeout(running, foregroundRecordBudget)
+			tick.Reset(foregroundRecordFirst)
+		}
 		select {
 		case waited = <-exited:
 			waitDone = true
@@ -305,9 +370,11 @@ observeLaunch:
 			}
 			probe, probeErr := probeBinding(startup, pane)
 			state, observed := core.EvaluateBinding(*entry.identity, entry.binding, probe)
+			undecided = probeErr != nil
 			if probeErr == nil && state == core.BindingActive && observed.Incarnation != nil &&
 				*observed.Incarnation == *entry.binding.PaneIncarnation {
 				current, err := observer.Observe(startup, child.Process.Pid)
+				undecided = err != nil || current.State == runtime.Unknown
 				if err == nil && current.Match(owned.Incarnation) == runtime.Alive {
 					main = ownedForeground
 				}
@@ -360,7 +427,19 @@ observeLaunch:
 				// Native admit_foreground with can_admit false admits nothing.
 				break
 			}
-			admitted, err = app.admitHookLaunchWithChannel(admitCtx, root, intent, main, thread, plan.channelChoice)
+			admitted, err = app.admitHookLaunchWithChannel(admitCtx, late, intent, main, thread, plan.channelChoice)
+			if admitted == nil && (piDirect || plainOwned) {
+				if admissionUndecided(err) {
+					// Each further write waits longer.
+					undecided, undecidedErr = true, err
+					cancel()
+					continue
+				}
+				if undecidedErr != nil {
+					// The write that seemed to fail may have been committed.
+					admitted = recordedLaunch(ctx, store, entry.identity.ID, intent.Owner, main)
+				}
+			}
 			if plan.resume != nil && admitted == nil {
 				admissionFailure = resumeAdmissionFailure(err)
 			}
@@ -376,6 +455,9 @@ observeLaunch:
 	}
 	cancel()
 	tick.Stop()
+	if !waitDone && admitted == nil && admissionFailure == nil && undecidedErr != nil && plan.resume != nil {
+		admissionFailure = resumeAdmissionFailure(undecidedErr)
+	}
 	if !waitDone && admitted == nil && admissionFailure == nil {
 		// Native observes the unreaped child before anything waits on it
 		// (child.observe_runtime, run.rs:868-900), so a command that exits at
@@ -452,7 +534,11 @@ observeLaunch:
 	if !waitDone {
 		if admitted == nil && admissionFailure == nil {
 			// Native run.rs:936-940 reports it through diagnostic(), naming tmt.
-			_ = warn(stderr, flavor.Binary+": command started, but runtime ownership could not be recorded; automatic delivery is not established.")
+			why := "command started, but runtime ownership could not be recorded; automatic delivery is not established."
+			if late && errors.Is(err, errHookLaunchChanged) {
+				why = "command started, but another command changed this member before its agent was recorded; automatic delivery is not established."
+			}
+			_ = warn(stderr, flavor.Binary+": "+why)
 		}
 		var request usageSampleRequest
 		if launchStoreClosed && closeErr == nil && admitted != nil &&
@@ -558,6 +644,31 @@ func ownedChildIsForeground(intent hookLaunchIntent, leased, npm bool) bool {
 		return intent.Resume == nil || intent.Expected.Server.Host == "tmux"
 	}
 	return false
+}
+
+// admissionUndecided says that recording a running agent failed for a reason
+// that can pass, not because another command changed the member.
+func admissionUndecided(err error) bool {
+	var typed *core.RequestFailure
+	return err != nil && !errors.As(err, &typed) && !errors.Is(err, errHookLaunchChanged)
+}
+
+// recordedLaunch reads back whether this launch's exact agent is recorded as
+// running.
+func recordedLaunch(ctx context.Context, store ports.Store, id core.IdentityID, owner, child core.ProcessIncarnation) *core.Binding {
+	var current *core.Binding
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		current, err = tx.Bindings().FindByIdentity(id)
+		return err
+	}); err != nil || current == nil {
+		return nil
+	}
+	if session := current.Session; session.RuntimeState == "running" && session.Runtime != nil && *session.Runtime == child &&
+		session.LaunchOwner != nil && *session.LaunchOwner == owner {
+		return current
+	}
+	return nil
 }
 
 func settleFreshReapedLaunch(ctx context.Context, store ports.Store, intent hookLaunchIntent,
@@ -882,6 +993,9 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 	if err := ctx.Err(); err != nil {
 		return refuse(bindingFailure("INTERRUPTED", "Interrupted before launching the agent.", 1))
 	}
+	if failure := stillThisStart(ctx, store, *entry.binding, nil, uint64(wallClock{}.NowMs())); failure != nil {
+		return refuse(failure)
+	}
 	builtin := entry.binding.Server.Host == "pty"
 	held := process.HoldChildSignals()
 	defer held.Release()
@@ -894,6 +1008,7 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 		return refuse(bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1))
 	}
 	defer releaseTerminal()
+	ctx = agentStarted(ctx)
 	held.Forward(child.Process)
 	app.recordLaunchPreset(ctx, store, *entry.binding, owner, plan, stderr)
 	// Native run.rs startup_live: a built-in launch first gives the owned

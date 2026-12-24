@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -53,9 +54,9 @@ func (e *BusyError) Error() string   { return "storage is busy" }
 func (e *BusyError) Unwrap() error   { return e.cause }
 func (e *BusyError) Retryable() bool { return true }
 
-// Native deadline diagnostics use a private, per-run Unix socket. The runtime
-// also copies its fatal dump there because an extension can capture Core's
-// stderr. Never send SQL, paths or command data in a phase marker.
+// Native deadline diagnostics use a private, per-run Unix socket. A deadline's
+// stacks, and the runtime's own fatal dump, are copied there because an extension
+// can capture Core's stderr. Never send SQL, paths or command data in a phase marker.
 var debugStorage = sync.OnceValue(func() func(string) {
 	path := os.Getenv("TMT_TEST_STORAGE_TRACE")
 	if path == "" || os.Getenv("TMT_TEST_ROOT") == "" {
@@ -77,6 +78,7 @@ var debugStorage = sync.OnceValue(func() func(string) {
 		_ = debug.SetCrashOutput(file, debug.CrashOptions{})
 		_ = file.Close()
 	}
+	process.DumpStacksOnQuit(conn)
 	var count atomic.Uint32
 	return func(phase string) {
 		if count.Add(1) <= 256 {
@@ -106,7 +108,15 @@ func Upgrade(ctx context.Context, root home.Root) error {
 	return store.Close()
 }
 
-func Open(ctx context.Context, root home.Root) (*Storage, error) {
+func Open(ctx context.Context, root home.Root) (store *Storage, err error) {
+	err = patiently(ctx, func() (err error) {
+		store, err = openStorage(ctx, root, sys.AvailableFilesystemBytes)
+		return err
+	})
+	return store, err
+}
+
+func openStorage(ctx context.Context, root home.Root, available func(string) (uint64, error)) (*Storage, error) {
 	storagePhase("open")
 	if !filepath.IsAbs(root.Dir) || !home.IsDatabaseOf(root.Dir, root.Database) {
 		return nil, errors.New("invalid tmt-go database path")
@@ -129,8 +139,8 @@ func Open(ctx context.Context, root home.Root) (*Storage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open storage: %w", err)
 	}
-	if err := prepareStorage(ctx, db, root.Database); err != nil {
-		cause := errors.Join(err, db.Close())
+	if err := prepareStorage(ctx, db, root.Database, available); err != nil {
+		cause := errors.Join(withWayBack(err, root.Database), db.Close())
 		if isBusy(err) {
 			return nil, &BusyError{cause: cause}
 		}
@@ -200,7 +210,8 @@ func singleConnectionPool(db *sql.DB) *sql.DB {
 	return db
 }
 
-func prepareStorage(ctx context.Context, db *sql.DB, path string) error {
+func prepareStorage(ctx context.Context, db *sql.DB, path string, available func(string) (uint64, error)) error {
+	defer sys.HoldSuspend()()
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("open storage connection: %w", err)
@@ -214,7 +225,7 @@ func prepareStorage(ctx context.Context, db *sql.DB, path string) error {
 		return fmt.Errorf("SQLite runtime does not provide FTS5: %w", err)
 	}
 	storagePhase("history")
-	if err := migrateThrough(ctx, conn, SchemaVersion); err != nil {
+	if err := migrateStore(ctx, conn, path, SchemaVersion, available); err != nil {
 		return err
 	}
 	if err := provisionMissingHookQueue(ctx, conn, path); err != nil {
@@ -362,6 +373,7 @@ func (s *Storage) checkpoint() error {
 }
 
 func checkpointSQLite(db *sql.DB) error {
+	defer sys.HoldSuspend()()
 	ctx := context.Background()
 	conn, err := db.Conn(ctx)
 	if err != nil {

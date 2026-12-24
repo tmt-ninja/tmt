@@ -7,7 +7,8 @@ import type { BrowserTab } from '@tmt/browser-ui/static';
 import type { Bundle } from '../../../../../design/systems/compiler.mjs';
 import { mountRenderer } from './renderer.js';
 import type { DesignSystemSource } from './design-system.js';
-import { writePin, type DesignSystemEntry, type DesignTreeNode } from './design-system-pages.js';
+import { writePin } from './design-system-pages.js';
+import type { DesignSystemEntry, DesignTreeNode } from './design-system-changes.js';
 import { docsPageTag } from './design-docs-tag.js';
 
 export type DesignTab = 'components' | 'tokens' | 'principles' | 'versions';

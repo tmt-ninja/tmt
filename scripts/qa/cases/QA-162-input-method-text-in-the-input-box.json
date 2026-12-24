@@ -1,0 +1,84 @@
+{
+  "id": "QA-162",
+  "title": "Text that the input method has not committed appears in the input box",
+  "area": "board",
+  "severity": "medium",
+  "origin": [
+    9080,
+    5590
+  ],
+  "start": [
+    "A member whose program has an input box and draws elsewhere on the screen all the time, as Claude Code does while it works."
+  ],
+  "steps": [
+    "Type Chinese with an input method in the terminal of the member on the board, and in `tmt attach`.",
+    "The same in the message field of the board."
+  ],
+  "expect": [
+    "The text that is not committed yet is in the input box: the real cursor of the terminal is there after every paint, also when the program hides it."
+  ],
+  "symptom": [
+    "The text appears somewhere else on the screen."
+  ],
+  "control": "A program that draws nothing else has the cursor in its box.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.940 (e473817152) for board-spinner"
+    ],
+    "passes_on": [
+      "the same for the others"
+    ],
+    "by": "qa-claude, 3 runs of each"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 90,
+  "run": "input_method.py",
+  "variants": [
+    {
+      "name": "board",
+      "runs": 3,
+      "what": "the terminal on the board"
+    },
+    {
+      "name": "board-hidden",
+      "runs": 3,
+      "what": "the program hides its cursor"
+    },
+    {
+      "name": "board-spinner",
+      "runs": 3,
+      "what": "the program draws somewhere else ten times a second",
+      "open": [
+        9080
+      ]
+    },
+    {
+      "name": "attach",
+      "runs": 3,
+      "what": "`tmt attach`"
+    },
+    {
+      "name": "attach-hidden",
+      "runs": 3,
+      "what": "`tmt attach`, the program hides its cursor"
+    },
+    {
+      "name": "field",
+      "runs": 3,
+      "what": "the message field of the board"
+    }
+  ],
+  "automated_by": "A script cannot start an input method; it checks the place where the terminal draws its text. Try it by hand before a release of the board"
+}

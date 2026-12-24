@@ -4,7 +4,7 @@ import {
   designSystemCreation,
   type CreationProgress,
   type DesignSystemCreation,
-} from './design-system-pages.js';
+} from './design-system-changes.js';
 import { text } from './strings.js';
 import type { PageTransport } from './transport.js';
 import { ManagementError } from './management.js';

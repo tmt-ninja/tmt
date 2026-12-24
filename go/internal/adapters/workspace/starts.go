@@ -41,6 +41,7 @@ type startedMember struct {
 	// starts the member again with one more flag.
 	look  string
 	retry func(flag string) string
+	steps StartSteps
 
 	alive core.ProcessIncarnation
 	since time.Time
@@ -50,7 +51,19 @@ type startedMember struct {
 type startResult struct {
 	Status, Message string
 	Retry           *string // only for a start that failed
+	Steps           *StartSteps
 }
+
+// StartSteps are the times at which a restore saw each step of one start. An
+// absent step was not seen, so the first absent one names where a start stands.
+type StartSteps struct {
+	PaneOpenedAtMs    uint64 `json:"paneOpenedAtMs,omitzero"`
+	CommandSentAtMs   uint64 `json:"commandSentAtMs,omitzero"`
+	LaunchBegunAtMs   uint64 `json:"launchBegunAtMs,omitzero"`
+	AgentRecordedAtMs uint64 `json:"agentRecordedAtMs,omitzero"`
+}
+
+func stepTime(at time.Time) uint64 { return uint64(at.UnixMilli()) }
 
 type startPhase uint8
 
@@ -101,10 +114,12 @@ func confirmStarts(ctx context.Context, root home.Root, started []startedMember,
 	if len(started) == 0 {
 		return results
 	}
+	asked := started
 	started = slices.Clone(started)
 	changed := time.Now()
 	observer := runtime.Observer{Process: process.Runner{}}
 	settle := func(member startedMember, result startResult) {
+		result.Steps = &member.steps
 		results[member.row] = result
 		if tell != nil {
 			tell(member.row, result.Message)
@@ -126,6 +141,9 @@ func confirmStarts(ctx context.Context, root home.Root, started []startedMember,
 			for _, member := range started {
 				record, seen, waited := current[member.id], member.since, waiting[member.row]
 				phase := member.phase(ctx, observer, record.Binding, now)
+				if member.steps.AgentRecordedAtMs == 0 && !member.since.IsZero() {
+					member.steps.AgentRecordedAtMs = stepTime(member.since)
+				}
 				if phase == startRuns || phase == startEnded || member.since != seen || (phase == startWaiting) != waited {
 					changed = now
 				}
@@ -152,14 +170,56 @@ func confirmStarts(ctx context.Context, root home.Root, started []startedMember,
 			break
 		}
 	}
+	launches := readLaunches(root, asked)
+	for _, member := range asked {
+		if result, settled := results[member.row]; settled {
+			result.Steps.LaunchBegunAtMs = member.launchBegun(launches)
+		}
+	}
 	for _, member := range started {
+		launch := launches[member.id]
+		member.steps.LaunchBegunAtMs = member.launchBegun(launches)
 		message := "still starting (not seen running yet; check tmt ls)"
-		if waiting[member.row] {
+		switch {
+		case waiting[member.row]:
 			message = "still starting (its old agent has not ended yet, so do not start it again; check tmt ls)"
+		case member.steps.LaunchBegunAtMs != 0 && launch.Pending && launcherLives(observer, launch.Owner):
+			message = "still starting (its agent may run already, but is not recorded yet, so do not start it again; check tmt ls)"
 		}
 		settle(member, startResult{Status: "unconfirmed", Message: message})
 	}
 	return results
+}
+
+// readLaunches is what is known of the newest launch of each member. It is
+// told only, so a store that cannot be read now leaves it out.
+func readLaunches(root home.Root, members []startedMember) map[core.IdentityID]storage.LaunchBegun {
+	ids := make([]core.IdentityID, 0, len(members))
+	for _, member := range members {
+		ids = append(ids, member.id)
+	}
+	launches, _ := readSettled(context.Background(), func(ctx context.Context) (map[core.IdentityID]storage.LaunchBegun, error) {
+		return storage.ReadLaunchesBegun(ctx, root, ids)
+	})
+	return launches
+}
+
+// launchBegun is 0 unless this start's own launch is recorded.
+func (m startedMember) launchBegun(launches map[core.IdentityID]storage.LaunchBegun) uint64 {
+	if launch, begun := launches[m.id]; begun && launch.BegunAtMs >= m.steps.CommandSentAtMs {
+		return launch.BegunAtMs
+	}
+	return 0
+}
+
+func launcherLives(observer runtime.Observer, owner core.ProcessIncarnation) bool {
+	if owner.PID == 0 || owner.PID > 1<<31-1 {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), identityReadWithin)
+	defer cancel()
+	observed, err := observer.Observe(ctx, int(owner.PID))
+	return err == nil && observed.Match(runtime.Incarnation{PID: int(owner.PID), Start: owner.StartIdentity}) == runtime.Alive
 }
 
 func (m startedMember) failure(remembered *core.ResumeSession) startResult {

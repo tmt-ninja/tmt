@@ -104,7 +104,6 @@ import {
   Library,
   ListChecks,
   MessageCircle,
-  MessageSquarePlus,
   MessagesSquare,
   MousePointer2,
   X,
@@ -233,9 +232,11 @@ import { getTheme, subscribeTheme } from './theme.js';
 import './about-drawer.css';
 import { mountRenderer, MAX_RENDER_SOURCE_BYTES } from './renderer.js';
 import { framedLayout } from './page-layout.js';
-import type { RenderState, SelectionRect } from './renderer.js';
+import { SheetMarkers } from './sheet-markers.js';
+import type { RenderState } from './renderer.js';
 import { localTime } from './expiry.js';
 import { FAILED_MARK, text } from './strings.js';
+import { SharedNotice, useShared } from './shared-notice.js';
 import {
   htmlOutlineStripFits,
   pinnedOutlineFits,
@@ -245,7 +246,7 @@ import type { ConnectionState, EndedAction } from './connection-model.js';
 import { useConnection } from './use-connection.js';
 import { RetentionHint } from './retention-hint.js';
 import { terminalFailure } from './terminal-failure.js';
-import { buildWatch, usePageStoreStopped } from './app-build.js';
+import { buildWatch, usePageStoreStopped, useSharing } from './app-build.js';
 import { SessionEvictedError } from './ask-remote.js';
 import { SessionLimitError } from './session-limit-error.js';
 import { SessionLimitBody } from './session-limit.js';
@@ -297,6 +298,12 @@ import {
   type WindowPanel,
 } from './use-page-panels.js';
 import { usePanelPush } from './panel-push.js';
+import {
+  blockQuoteOf,
+  markQuote,
+  selectedWords,
+  SelectionAnnotation,
+} from './selection-annotation.js';
 import { StillBlocks } from './still-blocks.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
 import { TicketDrawer } from './ticket-drawer.js';
@@ -488,116 +495,6 @@ function PageFloatingActions({
   );
 }
 
-/** The Annotate control beside a selection (#7026): it hangs from the selection's lower right
- * corner, or beside or under it on a phone. Pressing it opens the new thread at the top of
- * Comments; nothing else is drawn over the page. */
-function SelectionAnnotation({
-  element,
-  host,
-  structured,
-  rectangle,
-  inset,
-  open,
-  control,
-}: {
-  element: React.RefObject<HTMLDivElement | null>;
-  host: HTMLDivElement | null;
-  /** Structured pages are rendered in the parent rather than an author iframe. */
-  structured?: boolean;
-  rectangle: SelectionRect | null;
-  inset: number;
-  open(): void;
-  control: boolean;
-}) {
-  const [position, setPosition] = useState<{ left: number; top?: number; bottom?: number } | null>(
-    null,
-  );
-  useEffect(() => {
-    const size = 34;
-    const place = () => {
-      const frame = (structured ? host : host?.querySelector('iframe'))?.getBoundingClientRect();
-      if (!frame || !rectangle) {
-        setPosition(null);
-        return;
-      }
-      // A phone's bar of page tools runs along the bottom: the control stays above it.
-      const bar = document.querySelector('.tmt-side-rail')?.getBoundingClientRect();
-      const edge = bar && bar.top > innerHeight / 2 ? bar.top - 8 : innerHeight - 8;
-      const selectionTop = frame.top + Math.max(0, Math.min(frame.height, rectangle.y)),
-        selectionBottom =
-          frame.top + Math.max(0, Math.min(frame.height, rectangle.y + rectangle.height)),
-        left = frame.left + Math.max(0, Math.min(frame.width, rectangle.x)),
-        right = frame.left + Math.max(0, Math.min(frame.width, rectangle.x + rectangle.width));
-      if (selectionBottom < inset || selectionTop > innerHeight) {
-        setPosition(null);
-        return;
-      }
-      if (innerWidth > 640) {
-        // No line to the text; with no room under the selection it sits just above it.
-        const below = selectionBottom + 2 + size <= edge;
-        setPosition({
-          left: Math.max(
-            8,
-            frame.left,
-            Math.min(innerWidth - size - 8, frame.right - size - 8, right - 6),
-          ),
-          ...(below ? { top: selectionBottom + 2 } : { bottom: innerHeight - selectionTop + 2 }),
-        });
-        return;
-      }
-      // On a phone the system's selection handles and menu hold the lower right corner, so the
-      // control keeps its place beside or under the selection.
-      const beside = right + size + 24 <= Math.min(frame.right, innerWidth - 8);
-      const below = selectionBottom + size + 8 <= edge;
-      setPosition({
-        left: Math.max(
-          8,
-          Math.min(innerWidth - size - 8, frame.right - size - 8, beside ? right + 24 : left),
-        ),
-        top: Math.max(
-          inset + 4,
-          Math.min(
-            edge - size,
-            beside ? selectionTop : below ? selectionBottom + 6 : selectionTop - size - 6,
-          ),
-        ),
-      });
-    };
-    place();
-    window.addEventListener('scroll', place, { passive: true });
-    window.addEventListener('resize', place);
-    return () => {
-      window.removeEventListener('scroll', place);
-      window.removeEventListener('resize', place);
-    };
-  }, [host, structured, rectangle, inset]);
-  return (
-    <div
-      ref={element}
-      className="selection-control"
-      data-testid={control ? 'selection-ask' : undefined}
-      // The control never takes the pointer from the selection it annotates.
-      onPointerDown={(event) => event.preventDefault()}
-      style={{
-        ...(position ? { left: position.left, top: position.top, bottom: position.bottom } : {}),
-        visibility: position && control ? 'visible' : 'hidden',
-      }}
-    >
-      {control && (
-        <BrowserIconAction
-          type="button"
-          variant="primary"
-          label={text.annotationTitle}
-          icon={<MessageSquarePlus aria-hidden />}
-          ariaKeyShortcuts={structured ? undefined : 'c Alt+Enter'}
-          onActivate={(event) => {
-            if (event.isTrusted) open();
-          }}
-        />
-      )}
-    </div>
-  );
-}
 const managementChanged = 'Management changed. Reopen the page to load its latest state.';
 
 /** A terminal refusal as a sentence; its raw code stays as a small reference. */
@@ -1998,7 +1895,13 @@ function OpenPage({
     close();
     if (marker)
       requestAnimationFrame(() => {
-        if (panelsRef.current.panel === null) currentRenderer?.focusThread(marker);
+        if (panelsRef.current.panel !== null) return;
+        // A sheet's markers are beside its frame (#9003).
+        const beside = document.querySelector<HTMLElement>(
+          `[data-sheet-marker="${CSS.escape(marker)}"]`,
+        );
+        if (beside) beside.focus({ preventScroll: true });
+        else currentRenderer?.focusThread(marker);
       });
   };
   const activateChat = useRef<() => boolean>(() => false);
@@ -2571,6 +2474,10 @@ function OpenPage({
   const statusCoordinator =
     archived || liveError?.message === managementChanged ? undefined : snapshot.binding?.status;
   const [state, setState] = useState<RenderState | 'loading'>('loading');
+  // The Colab tells after the page opened that it can share.
+  useSharing();
+  // Read again when the Share dialog closes.
+  const shared = useShared(transport.management?.shares, snapshot.id, panel !== 'manage');
   // Metadata admission precedes the body renderer's readiness. The icon tile belongs to the
   // admitted title row, so a history restore does not first lay the row out without it.
   const canSetIcon =
@@ -2579,6 +2486,7 @@ function OpenPage({
     !!snapshot.binding?.metadata &&
     !!snapshot.binding?.metadataRevision &&
     !archived &&
+    !shared &&
     !liveError;
   // The owner renames a ready page, here or from More (#6709).
   const canRename = canSetIcon && state === 'ready';
@@ -2776,11 +2684,11 @@ function OpenPage({
   const selectBlock = (value: string | undefined, block: HTMLElement, rect: DOMRect) => {
     const surface = host.current?.parentElement;
     const id = block.dataset.blockId;
-    const exact = [...(value ?? '').replace(/\s+/gu, ' ').trim()].slice(0, 512).join('');
+    const quote = blockQuoteOf(value);
     if (!surface || !id) return false;
     const bounds = surface.getBoundingClientRect();
     onSelection(
-      { block: id, ...(exact ? { quote: { exact, prefix: '', suffix: '' } } : {}) },
+      { block: id, ...(quote && { quote }) },
       {
         x: rect.left - bounds.left,
         y: rect.top - bounds.top,
@@ -2805,20 +2713,11 @@ function OpenPage({
     const change = () => {
       // An open window moves focus to its composer; that is not a new selection.
       if (annotationRef.current || document.activeElement?.closest('.selection-control')) return;
-      const selection = document.getSelection();
-      const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
-      const stage = structuredStage.current;
-      const start = range?.startContainer;
-      const element = start instanceof Element ? start : start?.parentElement;
-      const block = element?.closest<HTMLElement>('[data-block-id]');
-      // A selection across blocks anchors to its first block, its quote cut to that block.
-      const own = range && block ? range.cloneRange() : null;
-      if (own && block && !block.contains(own.endContainer))
-        own.setEnd(block, block.childNodes.length);
-      const value = own?.toString().trim();
-      if (own && !own.collapsed && value && block && stage?.contains(block)) {
-        reported = selectBlockRef.current(value, block, own.getBoundingClientRect());
-        if (reported) blockQuote.current = own;
+      const words = selectedWords(structuredStage.current);
+      if (words) {
+        const { block, range } = words;
+        reported = selectBlockRef.current(range.toString(), block, range.getBoundingClientRect());
+        if (reported) blockQuote.current = range;
       } else if (reported) {
         reported = false;
         onSelection(null, null);
@@ -2846,14 +2745,10 @@ function OpenPage({
   // The composer takes focus from the editor, which drops the selection; a decoration keeps the
   // quoted text marked while its window is open, as an HTML page's frame keeps its selection.
   const quoting = !!annotation && blockPage;
-  useEffect(() => {
-    const range = blockQuote.current;
-    if (!quoting || !range || range.collapsed || typeof Highlight === 'undefined') return;
-    CSS.highlights.set('colab-annotating', new Highlight(range));
-    return () => {
-      CSS.highlights.delete('colab-annotating');
-    };
-  }, [quoting, annotation?.key]);
+  useEffect(
+    () => (quoting ? markQuote(blockQuote.current) : undefined),
+    [quoting, annotation?.key],
+  );
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       const target = event.target;
@@ -3036,9 +2931,23 @@ function OpenPage({
     return mentionPages(pageViewSource, (id, signal) => transport.page(id, signal), admitted);
   }, [pageViewSource, transport]);
   const taskCheckbox = useTaskCheckbox(view, snapshot.binding);
+  const openFromMarker = (id: string) => {
+    const thread = latest.current.threads?.find(
+      (value) => `${value.ref.writer}:${value.threadId}` === id && !value.deleted,
+    );
+    if (!thread) return;
+    if (panelsRef.current.panel !== 'comments') discussionMarkerOpener.current = id;
+    openReferenced.current(thread.ref);
+  };
+  const openListFromMarker = (id: string) => {
+    if (panelsRef.current.panel !== 'comments') discussionMarkerOpener.current = id;
+    if (annotationRef.current) closeRef.current(false);
+    panelsRef.current.showList();
+  };
   const {
     resolved: frameResolved,
     anchorsChecked: frameAnchorsChecked,
+    anchorPlaces,
     pageScheme,
     missingAnchor,
     outline: frameOutline,
@@ -3086,20 +2995,8 @@ function OpenPage({
         else if (key === '@') activateChat.current();
         else quickSwitcherOwner.current?.activate();
       },
-      onOpenThread: (id) => {
-        const thread = latest.current.threads?.find(
-          (value) => `${value.ref.writer}:${value.threadId}` === id && !value.deleted,
-        );
-        if (thread) {
-          if (panelsRef.current.panel !== 'comments') discussionMarkerOpener.current = id;
-          openReferenced.current(thread.ref);
-        }
-      },
-      onOpenList: (id) => {
-        if (panelsRef.current.panel !== 'comments') discussionMarkerOpener.current = id;
-        if (annotationRef.current) closeRef.current(false);
-        panelsRef.current.showList();
-      },
+      onOpenThread: openFromMarker,
+      onOpenList: openListFromMarker,
       onAttachmentDownload: (id) => attachmentDownload.request(id),
       onImageDownload: (image) => attachmentDownload.requestImage(image),
     },
@@ -3114,6 +3011,12 @@ function OpenPage({
     [frameOutline],
   );
   const hasHtmlOutline = htmlHeadings.length >= 3;
+  // A phone's outline is a bar above the sheet: its space is there before the frame names the
+  // headings, so the page does not move down when they arrive (#9003).
+  const outlineComing = useMemo(
+    () => view.pageType !== 'blocks' && (view.source.match(/<h[23][\s>]/giu)?.length ?? 0) >= 3,
+    [view.pageType, view.source],
+  );
   const htmlSections = useMemo(
     () => htmlOutlineSections(view.workFacts?.sections ?? [], htmlHeadings),
     [view.workFacts?.sections, htmlHeadings],
@@ -3236,8 +3139,12 @@ function OpenPage({
       readers.delete(measure);
     };
   }, [host]);
-  const htmlOutlineAtEdge =
-    railCollapsed && view.layout === 'column' && wideOutline && htmlStripFits;
+  // A page without Colab's column is a sheet with its outline in the space at its left (#9003).
+  const sheet = view.pageType !== 'blocks' && !framedLayout(view.layout);
+  const sheetStrip = useMedia('(min-width: 901px)');
+  const htmlOutlineAtEdge = sheet
+    ? sheetStrip
+    : railCollapsed && view.layout === 'column' && wideOutline && htmlStripFits;
   // Resolving hides the margin marker; Reopen restores it. Resolved history stays in Comments.
   // A reply or a status change elsewhere leaves this list as it was, so the document is not told
   // to highlight again.
@@ -4502,7 +4409,15 @@ function OpenPage({
               icon={view.icon}
               onIcon={canSetIcon ? setPageIcon : undefined}
               meta={{
-                archive: inlineArchive ? lifecycleNotice : undefined,
+                archive: inlineArchive ? (
+                  lifecycleNotice
+                ) : shared ? (
+                  <SharedNotice
+                    port={transport.management!.shares!}
+                    pageId={snapshot.id}
+                    shared={shared}
+                  />
+                ) : undefined,
                 owner:
                   pageHead && canSetIcon && snapshot.binding && transport.management?.agents ? (
                     <PageMetaPicker
@@ -4569,6 +4484,7 @@ function OpenPage({
           ref={linkCanvas}
           className={view.pageType === 'blocks' ? 'canvas canvas-structured' : 'canvas'}
           data-layout={framedLayout(view.layout) ? view.layout : undefined}
+          data-sheet={sheet || undefined}
           style={{ '--html-outline-height': `${htmlOutlineHeight}px` } as React.CSSProperties}
         >
           {missingAnchor && (
@@ -4624,7 +4540,7 @@ function OpenPage({
             <div
               ref={htmlOutline}
               className="html-outline"
-              data-theme={pageScheme}
+              data-theme={sheet ? undefined : pageScheme}
               data-compact={!htmlOutlineAtEdge || undefined}
             >
               <PageOutline
@@ -4640,11 +4556,28 @@ function OpenPage({
               />
             </div>
           )}
+          {!design && sheet && outlineComing && !frameOutline && (
+            <div className="html-outline-space" aria-hidden />
+          )}
           {!embedded && view.pageType !== 'blocks' && (
             <span className="html-shell-column" data-shell-content-column="padded" aria-hidden />
           )}
           {!blockPage && related}
-          <div className="frame-host" ref={host} hidden={view.pageType === 'blocks'} />
+          {sheet && (
+            <SheetMarkers
+              threads={anchoredThreads}
+              places={anchorPlaces}
+              selected={openThreadId}
+              onOpen={openFromMarker}
+              onOpenList={openListFromMarker}
+            />
+          )}
+          <div
+            className="frame-host"
+            ref={host}
+            hidden={view.pageType === 'blocks'}
+            data-dark-page={pageScheme === 'dark' || undefined}
+          />
           {/* A page of blocks draws its layout, the outline's place and the block column, from its
               first paint, and its blocks when they are read: the title's column comes from this
               layout, so the title never slides into place as the page loads (#7519, #7408). */}
@@ -4751,8 +4684,8 @@ function OpenPage({
                           wholeBlocks.current.add(JSON.stringify(currentSelector.current));
                         annotate();
                       }}
-                      binding={liveError || archived ? undefined : snapshot.binding}
-                      held={recoveryRequired && !archived}
+                      binding={liveError || archived || shared ? undefined : snapshot.binding}
+                      held={recoveryRequired && !archived && !shared}
                       mentionPages={atPages}
                       blockPageHref={blockPageHref}
                       onCopyBlockLink={embedded ? undefined : copyBlockLink}
@@ -5440,146 +5373,152 @@ function OpenPage({
                         data-discussion={discussedThread || undefined}
                       >
                         <div ref={setAnnotationSlot} className="discussion-annotation" />
-                        {(discussionPending || awaitingAnnotation) && !liveError && (
-                          <p role="status" className="discussion-pending">
-                            {text.discussionPending}
-                          </p>
-                        )}
-                        <SavedDrafts
-                          archived={archived}
-                          drafts={
-                            discussionPending
-                              ? []
-                              : listedDrafts(
-                                  drafts.current,
-                                  view.threads,
-                                  !!annotation || !!discussedThread,
-                                )
-                          }
-                          discard={discardDraft}
-                          canRestore={(key) => !!commentRecovery(key)}
-                          restore={(key) => {
-                            const recovery = commentRecovery(key);
-                            if (!recovery) return;
-                            keepDraft(recovery.targetKey, recovery.edit);
-                            discardDraft(key);
-                            if (recovery.thread) {
-                              if (activeThread === recovery.targetKey)
-                                setCommentRecoveryRevision((revision) => revision + 1);
-                              else openThread(recovery.thread.ref, { revealInPage: false });
+                        <div className="discussion-rest">
+                          {(discussionPending || awaitingAnnotation) && !liveError && (
+                            <p role="status" className="discussion-pending">
+                              {text.discussionPending}
+                            </p>
+                          )}
+                          <SavedDrafts
+                            archived={archived}
+                            drafts={
+                              discussionPending
+                                ? []
+                                : listedDrafts(
+                                    drafts.current,
+                                    view.threads,
+                                    !!annotation || !!discussedThread,
+                                  )
                             }
-                          }}
-                        />
-                        {draftsUnsaved && (
-                          <p role="status" className="annotation-hint saved-drafts-notice">
-                            {text.draftsNotSaved}
-                          </p>
-                        )}
-                        {!discussionPending && !awaitingAnnotation && (
-                          <>
-                            {agentResolutionNotice && <p role="status">{agentResolutionNotice}</p>}
-                            <AskTodoContext.Provider value={askTodos}>
-                              <ThreadPanel
-                                connectionPresentation={commentsConnection}
-                                archived={archived}
-                                creationRecipient={creatorTarget(view)}
-                                hideHeader
-                                blockPage={blockPage}
-                                numbers={numbers}
-                                key={`discussion:${snapshot.id}`}
-                                composerKey={`${draftsReady ? 'ready' : 'loading'}:${commentRecoveryRevision}`}
-                                threads={(view.threads ?? []).filter(
-                                  (thread) => !isChatThread(thread),
-                                )}
-                                resolved={resolved}
-                                anchorsChecked={anchorsChecked}
-                                selection={anchorQuote(selector) ?? null}
-                                binding={
-                                  liveError?.message === managementChanged
-                                    ? undefined
-                                    : snapshot.binding?.discussion
-                                }
-                                ask={
-                                  liveError?.message === managementChanged
-                                    ? undefined
-                                    : snapshot.binding?.ask
-                                }
-                                title={view.title || snapshot.title}
-                                asks={view.asks ?? []}
-                                observationUnavailable={view.askUnavailable}
-                                active={activeThread}
-                                concealed={!!annotation || listing}
-                                listed={cardOrder(listed, view.asks)}
-                                onOpen={(thread) => {
-                                  cardThread.current = threadKey(thread);
-                                  openThread(thread.ref, { revealInPage: false });
-                                }}
-                                blockText={(id) => {
-                                  const block = replyBlockScope?.blocks.get(id);
-                                  return block && blockLabel(block);
-                                }}
-                                // Escape in a card's thread goes back to the list (#7089).
-                                close={fromCard ? backToList : closeComments}
-                                headerSlot={resolveSlot}
-                                batchStatus={
-                                  batchStatus?.generation === batchGeneration
-                                    ? batchStatus.content
-                                    : null
-                                }
-                                showInPage={(ref) => {
-                                  // The panel stays: it is beside or over the page, not a modal that hides it.
-                                  const thread = view.threads?.find(
-                                    (item) =>
-                                      item.ref.writer === ref.writer && item.ref.id === ref.id,
-                                  );
-                                  const block =
-                                    thread?.anchor &&
-                                    locateBlockAnchor(structuredBlocks, thread.anchor);
-                                  if (block)
-                                    structuredStage.current
-                                      ?.querySelector<HTMLElement>(
-                                        `[data-block-id="${CSS.escape(block)}"]`,
-                                      )
-                                      ?.scrollIntoView({ block: 'start' });
-                                  else renderer.current?.scrollAnchor(`${ref.writer}:${ref.id}`);
-                                }}
-                                presentations={view.threadPresentations}
-                                onStatusChange={
-                                  statusCoordinator
-                                    ? (thread, resolved) =>
-                                        statusCoordinator.change(thread, resolved)
+                            discard={discardDraft}
+                            canRestore={(key) => !!commentRecovery(key)}
+                            restore={(key) => {
+                              const recovery = commentRecovery(key);
+                              if (!recovery) return;
+                              keepDraft(recovery.targetKey, recovery.edit);
+                              discardDraft(key);
+                              if (recovery.thread) {
+                                if (activeThread === recovery.targetKey)
+                                  setCommentRecoveryRevision((revision) => revision + 1);
+                                else openThread(recovery.thread.ref, { revealInPage: false });
+                              }
+                            }}
+                          />
+                          {draftsUnsaved && (
+                            <p role="status" className="annotation-hint saved-drafts-notice">
+                              {text.draftsNotSaved}
+                            </p>
+                          )}
+                          {!discussionPending && !awaitingAnnotation && (
+                            <>
+                              {agentResolutionNotice && (
+                                <p role="status">{agentResolutionNotice}</p>
+                              )}
+                              <AskTodoContext.Provider value={askTodos}>
+                                <ThreadPanel
+                                  connectionPresentation={commentsConnection}
+                                  archived={archived}
+                                  creationRecipient={creatorTarget(view)}
+                                  hideHeader
+                                  blockPage={blockPage}
+                                  numbers={numbers}
+                                  key={`discussion:${snapshot.id}`}
+                                  composerKey={`${draftsReady ? 'ready' : 'loading'}:${commentRecoveryRevision}`}
+                                  threads={(view.threads ?? []).filter(
+                                    (thread) => !isChatThread(thread),
+                                  )}
+                                  resolved={resolved}
+                                  anchorsChecked={anchorsChecked}
+                                  selection={anchorQuote(selector) ?? null}
+                                  binding={
+                                    liveError?.message === managementChanged
+                                      ? undefined
+                                      : snapshot.binding?.discussion
+                                  }
+                                  ask={
+                                    liveError?.message === managementChanged
+                                      ? undefined
+                                      : snapshot.binding?.ask
+                                  }
+                                  title={view.title || snapshot.title}
+                                  asks={view.asks ?? []}
+                                  observationUnavailable={view.askUnavailable}
+                                  active={activeThread}
+                                  concealed={!!annotation || listing}
+                                  listed={cardOrder(listed, view.asks)}
+                                  onOpen={(thread) => {
+                                    cardThread.current = threadKey(thread);
+                                    openThread(thread.ref, { revealInPage: false });
+                                  }}
+                                  blockText={(id) => {
+                                    const block = replyBlockScope?.blocks.get(id);
+                                    return block && blockLabel(block);
+                                  }}
+                                  // Escape in a card's thread goes back to the list (#7089).
+                                  close={fromCard ? backToList : closeComments}
+                                  headerSlot={resolveSlot}
+                                  batchStatus={
+                                    batchStatus?.generation === batchGeneration
+                                      ? batchStatus.content
+                                      : null
+                                  }
+                                  showInPage={(ref) => {
+                                    // The panel stays: it is beside or over the page, not a modal that hides it.
+                                    const thread = view.threads?.find(
+                                      (item) =>
+                                        item.ref.writer === ref.writer && item.ref.id === ref.id,
+                                    );
+                                    const block =
+                                      thread?.anchor &&
+                                      locateBlockAnchor(structuredBlocks, thread.anchor);
+                                    if (block)
+                                      structuredStage.current
+                                        ?.querySelector<HTMLElement>(
+                                          `[data-block-id="${CSS.escape(block)}"]`,
+                                        )
+                                        ?.scrollIntoView({ block: 'start' });
+                                    else renderer.current?.scrollAnchor(`${ref.writer}:${ref.id}`);
+                                  }}
+                                  presentations={view.threadPresentations}
+                                  onStatusChange={
+                                    statusCoordinator
+                                      ? (thread, resolved) =>
+                                          statusCoordinator.change(thread, resolved)
+                                      : undefined
+                                  }
+                                  onBusy={(busy) => {
+                                    statusBusy.current = busy;
+                                    setChangingStatus(busy);
+                                  }}
+                                  draft={(ref) => drafts.current.get(`${ref.writer}:${ref.id}`)}
+                                  onDraft={(ref, edit) =>
+                                    keepDraft(`${ref.writer}:${ref.id}`, edit)
+                                  }
+                                  blocked={discussionBlocked}
+                                />
+                              </AskTodoContext.Provider>
+                              <ResolveAllThreads
+                                headerSlot={resolveAllSlot}
+                                threads={(view.threads ?? []).filter(isOpenThread)}
+                                coordinator={
+                                  (view.threadPresentations ?? []).some(
+                                    (value) => value.status.controllable,
+                                  )
+                                    ? statusCoordinator
                                     : undefined
                                 }
-                                onBusy={(busy) => {
-                                  statusBusy.current = busy;
-                                  setChangingStatus(busy);
-                                }}
-                                draft={(ref) => drafts.current.get(`${ref.writer}:${ref.id}`)}
-                                onDraft={(ref, edit) => keepDraft(`${ref.writer}:${ref.id}`, edit)}
-                                blocked={discussionBlocked}
+                                blocked={discussionBlocked || changingStatus}
+                                onReport={(content) =>
+                                  setBatchStatus(
+                                    content === null
+                                      ? null
+                                      : { generation: batchGeneration, content },
+                                  )
+                                }
                               />
-                            </AskTodoContext.Provider>
-                            <ResolveAllThreads
-                              headerSlot={resolveAllSlot}
-                              threads={(view.threads ?? []).filter(isOpenThread)}
-                              coordinator={
-                                (view.threadPresentations ?? []).some(
-                                  (value) => value.status.controllable,
-                                )
-                                  ? statusCoordinator
-                                  : undefined
-                              }
-                              blocked={discussionBlocked || changingStatus}
-                              onReport={(content) =>
-                                setBatchStatus(
-                                  content === null
-                                    ? null
-                                    : { generation: batchGeneration, content },
-                                )
-                              }
-                            />
-                          </>
-                        )}
+                            </>
+                          )}
+                        </div>
                       </div>
                     </>
                   ),

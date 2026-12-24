@@ -7,6 +7,7 @@ import {
   pageAction,
   chooseThreadFilter,
 } from '../test/page-actions.js';
+import { sheetMarkers } from './sheet-markers.js';
 
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
@@ -60,7 +61,7 @@ async function openFirst(page: Page, width = 1440) {
   await run(page, 'mount', { creator: true });
   await run(page, 'annotationLook');
   const frame = page.frameLocator('#ask-page-fixture iframe');
-  await frame.locator('[data-colab-thread]').filter({ hasText: /^1$/ }).click();
+  await sheetMarkers(page).filter({ hasText: /^1$/ }).click();
   const panel = commentsRegion(page);
   // Comments shows the thread's Discussion view in the side panel's tab (#7026).
   await expect(panel.getByTestId('comments-panel')).toHaveAttribute('data-view', 'discussion');
@@ -179,7 +180,7 @@ test('Chat and Comments share the panel and the page stays interactive', async (
   await expect(page.locator('#ask-page-fixture .tmt-ui-drawer[open]')).toHaveCount(0);
   await frame.getByText('Keep the preview focused.', { exact: true }).click();
   await expect(chat).toBeVisible();
-  await frame.locator('[data-colab-thread]').filter({ hasText: /^1$/ }).click();
+  await sheetMarkers(page).filter({ hasText: /^1$/ }).click();
   await expect(chat).toBeHidden();
   await expect(panel.getByTestId('comments-panel')).toHaveAttribute('data-view', 'discussion');
 });
@@ -445,7 +446,7 @@ test('closing Discussion clears its selected passage by button and Escape from t
   await expect(commentsRegion(page)).toHaveCount(0);
   await expect.poll(selected).toMatchObject({ selected: false });
 
-  await frame.locator('[data-colab-thread]').filter({ hasText: /^1$/ }).click();
+  await sheetMarkers(page).filter({ hasText: /^1$/ }).click();
   await expect.poll(selected).toMatchObject({ selected: true });
   // Escape must work with focus back in the page, not only inside the panel.
   await page.evaluate(() => {
@@ -499,8 +500,8 @@ test('the Comments caption keeps control order and icon geometry', async ({ page
 });
 
 test('Escape returns focus to the marker that opened Discussion', async ({ page }) => {
-  const { frame } = await openFirst(page);
-  const marker = frame.locator('[data-colab-thread]').filter({ hasText: /^1$/ });
+  await openFirst(page);
+  const marker = sheetMarkers(page).filter({ hasText: /^1$/ });
   await page.keyboard.press('Escape');
   await expect(commentsRegion(page)).toHaveCount(0);
   await expect(marker).toBeFocused();
@@ -516,7 +517,7 @@ test('Escape returns focus to the grouped marker that opened Discussion', async 
   await page.goto('/');
   await run(page, 'mount', { creator: true });
   await run(page, 'annotationLook');
-  const group = page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-group]');
+  const group = sheetMarkers(page, '[data-colab-group]');
   await group.click();
   await expect(commentsRegion(page)).toBeVisible();
   // A grouped marker opens Comments to its cards (#7089).

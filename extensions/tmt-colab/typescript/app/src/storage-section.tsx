@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { relativeTime } from './display-time.js';
 import type { StoragePort, StorageRow } from './storage-usage.js';
 
-function size(value: number | null): string {
+export function size(value: number | null): string {
   if (value === null) return '—';
   if (value < 1000) return `${value} B`;
   if (value < 1000000) return `${(value / 1000).toFixed(1).replace(/\.0$/, '')} KB`;

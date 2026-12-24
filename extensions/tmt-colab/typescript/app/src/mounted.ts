@@ -30,6 +30,9 @@ import { clearRecovery, recoverSession } from './session-recovery.js';
 import { text } from './strings.js';
 import { LocalDraftStore } from './draft-store.js';
 import { blockDraftStore } from './block-drafts.js';
+import { loadDialogs } from './late-dialogs.js';
+import type { SharePort } from './share-port.js';
+import { buildWatch } from './app-build.js';
 import { TitleCache } from './title-cache.js';
 import { Admission } from './admission.js';
 import { Connection } from './connection.js';
@@ -298,7 +301,23 @@ export async function mountedTransport(
       return read(managementClient);
     }
   }
+  const sharing = <T>(action: (shares: SharePort) => Promise<T>) =>
+    managed(managementClient, async () =>
+      action(managementClient.sharing((await loadDialogs()).shareClient)),
+    );
+  const shares: SharePort = {
+    read: (id) => sharing((port) => port.read(id)),
+    start: (id, name) => sharing((port) => port.start(id, name)),
+    add: (id, address) => sharing((port) => port.add(id, address)),
+    copy: (id, address) => sharing((port) => port.copy(id, address)),
+    end: (id, address) => sharing((port) => port.end(id, address)),
+    stop: (id) => sharing((port) => port.stop(id)),
+  };
   const management: ManagementPort = {
+    /** Only where this Colab was built to share (#8980). */
+    get shares() {
+      return buildWatch.sharing() ? shares : undefined;
+    },
     storage: {
       read(id, signal) {
         const client = managementClient;

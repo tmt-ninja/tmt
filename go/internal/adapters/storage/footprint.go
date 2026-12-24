@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/schemacopy"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
@@ -48,6 +49,7 @@ type StoreFile struct {
 type DatabaseFootprint struct {
 	Path            string
 	Bytes, WALBytes uint64
+	Backups         []StoreFile
 	Pages           *DatabasePages
 	PageError       *string
 }
@@ -132,6 +134,9 @@ func inspectDatabaseFootprint(ctx context.Context, root *os.Root, path string) (
 	result := DatabaseFootprint{Path: path, Bytes: *size}
 	if wal != nil {
 		result.WALBytes = *wal
+	}
+	if result.Backups, err = inspectSchemaCopies(root, path); err != nil {
+		return nil, err
 	}
 	result.Pages, err = observeFootprintPages(ctx, root, path)
 	if ctx.Err() != nil {
@@ -247,7 +252,7 @@ func inspectColabFootprint(ctx context.Context, base *os.Root, path string) (*Co
 	if err != nil || size == nil {
 		return nil, err
 	}
-	result := ColabFootprint{Path: path, Bytes: *size, Backups: make([]StoreFile, 0)}
+	result := ColabFootprint{Path: path, Bytes: *size}
 	wal, err := statFootprintFile(root, "space.db-wal")
 	if err != nil {
 		return nil, err
@@ -255,36 +260,26 @@ func inspectColabFootprint(ctx context.Context, base *os.Root, path string) (*Co
 	if wal != nil {
 		result.WALBytes = *wal
 	}
-	_, err = walkFootprintDirectory(ctx, root, ".", nil, func(entry fs.DirEntry) error {
-		if !isColabFootprintBackup(entry.Name()) || !entry.Type().IsRegular() {
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if info.Mode().IsRegular() {
-			result.Backups = append(result.Backups, StoreFile{Path: filepath.Join(filepath.Dir(path), entry.Name()), Bytes: uint64(info.Size())})
-		}
-		return nil
-	})
-	if err != nil {
+	if result.Backups, err = inspectSchemaCopies(root, path); err != nil {
 		return nil, err
 	}
-	slices.SortFunc(result.Backups, func(a, b StoreFile) int { return strings.Compare(a.Path, b.Path) })
 	return &result, nil
 }
 
-func isColabFootprintBackup(name string) bool {
-	version, ok := strings.CutPrefix(name, "space.db.pre-v")
-	if !ok {
-		return false
+// inspectSchemaCopies measures the copies that schemacopy keeps beside a store.
+func inspectSchemaCopies(root *os.Root, path string) ([]StoreFile, error) {
+	copies := make([]StoreFile, 0)
+	for _, kept := range schemacopy.List(path) {
+		size, err := statFootprintFile(root, kept.Name)
+		if err != nil {
+			return nil, err
+		}
+		if size != nil {
+			copies = append(copies, StoreFile{Path: filepath.Join(filepath.Dir(path), kept.Name), Bytes: *size})
+		}
 	}
-	version, ok = strings.CutSuffix(version, ".bak")
-	if !ok || version == "" {
-		return false
-	}
-	return !strings.ContainsFunc(version, func(c rune) bool { return c < '0' || c > '9' })
+	slices.SortFunc(copies, func(a, b StoreFile) int { return strings.Compare(a.Path, b.Path) })
+	return copies, nil
 }
 
 // Read entries in batches. A nonnil remaining budget caps a notes walk.

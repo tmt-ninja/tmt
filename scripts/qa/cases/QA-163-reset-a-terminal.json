@@ -1,0 +1,77 @@
+{
+  "id": "QA-163",
+  "title": "A member's terminal can be reset from the screen, also when it does not answer",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    9080,
+    9084
+  ],
+  "start": [
+    "A member in the built-in terminal, open on the board: its agent works, a shell is open, or the process of the terminal does not answer."
+  ],
+  "steps": [
+    "Open the session menu over the terminal and choose \"Reset terminal…\".",
+    "Then choose Resume."
+  ],
+  "expect": [
+    "A terminal that does not answer is named so within 10 seconds.",
+    "The menu says before what will end.",
+    "Then the member has ended, with its conversation, and Resume brings it back in the built-in terminal, once."
+  ],
+  "symptom": [
+    "Every command refuses, and each one names itself as the next step."
+  ],
+  "control": "Without a reset the agent goes on.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.941 (907deebff5) for all"
+    ],
+    "passes_on": [
+      "the same for the control, where there is one"
+    ],
+    "by": "qa-claude, 3 runs of each"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 150,
+  "run": "dead_ends.py",
+  "variants": [
+    {
+      "name": "reset-idle",
+      "runs": 3,
+      "what": "the agent works",
+      "open": [
+        9080
+      ]
+    },
+    {
+      "name": "reset-shell",
+      "runs": 3,
+      "what": "a shell is open after the agent",
+      "open": [
+        9080
+      ]
+    },
+    {
+      "name": "reset-silent",
+      "runs": 3,
+      "what": "the process of the terminal does not answer",
+      "open": [
+        9080
+      ]
+    }
+  ],
+  "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: Herdr, Rex, and a real Claude or Codex"
+}

@@ -61,10 +61,7 @@
     {
       "name": "sentence",
       "runs": 3,
-      "what": "type a sentence at once after the click",
-      "open": [
-        8932
-      ]
+      "what": "type a sentence at once after the click"
     },
     {
       "name": "sentence-x",
@@ -79,10 +76,7 @@
     {
       "name": "sentence-k",
       "runs": 3,
-      "what": "\"keep going\": k moves, e opens the form for the name",
-      "open": [
-        8932
-      ]
+      "what": "\"keep going\": k moves, e opens the form for the name"
     },
     {
       "name": "sentence-t",
@@ -95,10 +89,7 @@
     {
       "name": "sentence-bang",
       "runs": 3,
-      "what": "a sentence that begins with !, Enter at typing speed",
-      "open": [
-        8932
-      ]
+      "what": "a sentence that begins with !, Enter at typing speed"
     },
     {
       "name": "command",

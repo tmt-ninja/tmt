@@ -1,5 +1,5 @@
 {
-  "description": "Synthetic vectors for the owner browser reads (remote-channel-v1.md, Owner browser reads). Each case lists what the fixed public commands print and the exact document the door answers, without observedAtMs (a positive integer in every answer). `notRoutes` are paths after `<prefix>/x/-/` that are no read: each answers the generic 404. Forbidden strings in command evidence must appear nowhere in the answer.",
+  "description": "Synthetic vectors for the owner browser reads (remote-channel-v1.md, Owner browser reads). Each case lists what the fixed public commands print and the exact document the door answers, without observedAtMs (a positive integer in every answer). `chosen` says that the browser that asks is the chosen owner browser; without it, it is another one. `notRoutes` are paths after `<prefix>/x/-/` that are no read: each answers the generic 404. Forbidden strings in command evidence must appear nowhere in the answer.",
   "routes": {
     "limits": "<prefix>/x/-/limits",
     "digest": "<prefix>/x/-/digest/{24h|7d|30d}",
@@ -693,6 +693,7 @@
     {
       "name": "config: the settings catalog without paths, folder values or the text of a problem",
       "target": "config",
+      "chosen": true,
       "commands": {
         "config ls --json": {
           "exit": 0,
@@ -808,7 +809,69 @@
               }
             ]
           }
-        ]
+        ],
+        "writable": ["notifications.replyBatchWindowMs"],
+        "readOnlyReason": null
+      }
+    },
+    {
+      "name": "config: a browser that is not the chosen owner browser may change nothing",
+      "target": "config",
+      "commands": {
+        "config ls --json": {
+          "exit": 0,
+          "stdout": {
+            "version": 1,
+            "groups": [
+              {
+                "id": "messages",
+                "title": "Messages",
+                "advanced": false,
+                "settings": [
+                  {
+                    "key": "preambleEvery",
+                    "title": "Repeat the instructions",
+                    "summary": "How often.",
+                    "applies": "For the next message.",
+                    "kind": "number",
+                    "default": 3,
+                    "defaultLabel": "Every 3 messages",
+                    "value": 3,
+                    "valueLabel": "Every 3 messages",
+                    "changed": false
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "version": 1,
+        "state": "ok",
+        "groups": [
+          {
+            "id": "messages",
+            "title": "Messages",
+            "advanced": false,
+            "settings": [
+              {
+                "key": "preambleEvery",
+                "title": "Repeat the instructions",
+                "summary": "How often.",
+                "applies": "For the next message.",
+                "kind": "number",
+                "default": 3,
+                "defaultLabel": "Every 3 messages",
+                "value": 3,
+                "valueLabel": "Every 3 messages",
+                "changed": false
+              }
+            ]
+          }
+        ],
+        "writable": [],
+        "readOnlyReason": "local_cli_required"
       }
     },
     {

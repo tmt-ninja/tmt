@@ -432,7 +432,7 @@ export function ReaderApp({
                 <BrowserAction
                   type="button"
                   variant="primary"
-                  label={text.guest.again}
+                  label={text.crashRetry}
                   onActivate={state.retry}
                 />
               ) : undefined

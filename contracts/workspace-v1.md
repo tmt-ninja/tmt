@@ -14,7 +14,8 @@ in one process. An event's failed capture leaves the mark too. A mark makes the 
 capture due at once, one time: a hook or clock that answers it and fails does not put it
 back, so the ordinary period applies again. The 200 ms capture budget bounds observing the host, not reading
 the settings, the lock or the previous snapshot. The directory and documents must be owned by the user and
-private; symlinks, malformed documents and uncertain ownership are refused.
+private. A reader refuses an index that is a symlink or not private; the next save replaces it. A file with damaged content is not used, and
+[stops nothing else](#damaged-files).
 
 The existing snapshot codec remains version 1, bounded to 1 MiB and the existing
 pane limit. It records capture time, the exact socket and native server
@@ -35,13 +36,30 @@ published without replacement; the directory is then synced. Only complete
 immutable bytes may enter the index. The index is staged, file-synced, renamed
 and directory-synced before the complete legacy `latest.json` projection is
 updated and pruning begins. A crash may leave an unreferenced generation or an
-old legacy projection, but the committed index names complete documents. A
-reader does not fall back from an invalid index to uncertain legacy bytes.
+old legacy projection, but the committed index names complete documents.
 Foreign files, symlinks and unverified fragments are preserved.
 
 Canonical recovery content excludes capture time when checking for change. An
 unchanged capture does not replace a generation, index, legacy projection or
 recovery staging file, and preserves their bytes, inodes and timestamps.
+
+## Damaged files
+
+One damaged file stops neither a later save nor a restore, and no readable file is deleted for it.
+
+- A save goes on from the newest generation that can be read. It also saves when nothing changed, if `latest.json`, the index or the
+  newest generation is damaged.
+- A damaged or missing generation keeps its place in the index for a week, at most ten of them, so a repaired file counts again. It takes no
+  place from a readable one in the retention, and the protection moves to a readable one.
+- A damaged `latest.json` or `generations.json` is renamed to `<name>.damaged-<digest>` before the save writes a new one, or to a free
+  name `<name>.damaged-unread-<number>` when it may not be read. None of them is ever deleted or replaced by another file.
+- A damaged index is made again from the generations whose bytes match their name, in the order of their time. The list of
+  owed members decides which one is protected; on the built-in host a save then uses no baseline. Without that list it is the one with the most agents. Without any readable
+  generation the index stays an error for readers, and a save starts a new one.
+- An index or `latest.json` with another version number is not damaged. Saves and restores refuse it, and nothing is changed.
+- `ls` lists the usable files and names the others in `damaged` (`file`, `problem` as `unreadable`, `missing` or `otherVersion`, and
+  `capturedAtMs` and `agents` when the index knows them). A plain restore says when it had to do without the index (`damagedIndexes`). A
+  server of which nothing can be read is a part that failed, never "nothing was saved".
 
 ## Capture triggers and public backstop
 
@@ -147,7 +165,7 @@ concurrent recovery choice.
 
 Each store has a private file `owed-members` beside `generations.json`. It lists every member that a restore of this store must
 bring back: everybody it saved who was not taken out on purpose. An entry holds the member's saved window itself, with
-its session, folder and layout, so pruning a generation loses nobody and the list has no limit of its own. Each member is
+its session, folder and layout, so pruning a generation loses nobody. The file is limited to 1 MiB; a larger list is not written, and the last one stays. Each member is
 listed once, from the newest capture that has it.
 
 - A member leaves the list only through `tmt unbind`, `tmt stop` or `tmt rm`, or once the list of the host or server it moved to
@@ -162,7 +180,9 @@ listed once, from the newest capture that has it.
   the member is on both lists, and a restore starts it once, where it was saved last. A list that saw the member after the
   move keeps it: the member has moved back.
 - The generation is written first, the list after it. The list never stops a capture or a restore: when it is missing, damaged or
-  behind, it is made again from the retained generations, and a restore names the damaged file (`damagedLists`).
+  behind, it is made again from the retained generations, and a restore names the damaged file (`damagedLists`). The list names the
+  last generation it has taken in and its time (`capturedAtMs`). When that generation is gone, only later ones are taken in, so nobody
+  who was taken out comes back from an older one.
 
 A generation of a release with this list has `listed: true`, which older releases ignore. When an older release wrote the
 latest generations, its `unbind` did not know the list: a listed member that is in none of them is named with reason
@@ -178,8 +198,7 @@ index list latest first. Each JSON entry includes `name`, `generation`, `digest`
 generation selector. `ls` and `save` also compare the members of all hosts that TMT records in a pane, and not as ended, with the
 snapshot a plain restore opens on their host. `unsaved` names each one it does not hold: `name`, `host`, `resumable`
 and `reason` (`not_in_snapshot`, `no_snapshot`, `snapshot_unreadable`, `host_not_saved`). It is absent when nobody is
-missing; `unsavedUnknown` says why the comparison failed. Invalid recognized documents fail rather than appearing
-usable. No list or preview captures, initializes or repairs storage; like every
+missing; `unsavedUnknown` says why the comparison failed. No list or preview captures, initializes or repairs storage; like every
 command that opens the TMT store, they first bring an older store to
 the running version, so a restore may be the first command after an upgrade. If the
 store cannot be opened, nothing is restored and the answer says why.
@@ -329,14 +348,15 @@ a snapshot of it is refused with the command that starts its members.
 - **At the end** the members are observed as `tmt ls` does. Each member of an opened snapshot that does not run is named with the
   reason and the command that brings it back, then each other known member that runs nowhere: those recorded in a pane, and
   those that are in no pane. Those in no pane are named and not started,
-  because a person may have taken them out of it.
+  because a person may have taken them out of it. A member whose pane is open runs only when its agent, its launch or its
+  plain program does; a pane that went on as a shell is named (`pane_without_agent`), also when its agent was stopped.
 
 The JSON document is that of the caller's tmux server, else of the built-in host, else of the newest snapshot, unchanged, with
 two more fields, and `endedBefore`, `damagedLists` and `windowsNotOpened` when there is something to say. `others` holds the document of each other host, or `{host, socket?, status, ...}` with `status`
 `failed` and `error`, or `not_opened` and `nextStep`. `missing` holds `{identityId, name, host, reason, message, nextStep}`
 for each member that does not run; `host` is null for a member in no pane, and `nextStep` is null only when nothing can bring the
 member back. `reason` is the status of its restore row, `not_running`, `not_opened`, `unconfirmed`, `conflict`,
-`identity_missing`, `not_in_snapshot`, `server_not_opened`, `host_not_saved`, `no_pane` or `no_session`. `missingUnknown` says why nobody could be
+`identity_missing`, `not_in_snapshot`, `server_not_opened`, `host_not_saved`, `pane_without_agent`, `no_pane` or `no_session`. `missingUnknown` says why nobody could be
 observed. The exit status is 1 when any host was refused or restored in part or a saved member does not run, whatever the
 reason, and 130 when a person stopped it.
 
@@ -447,7 +467,10 @@ the starts, restore reads each member's own binding until every start is settled
 host: `started` means that the binding is for the new pane on the running server and that the
 recorded agent process lived there for 3 seconds, `failed` that its command or agent ended, and
 `unconfirmed` that neither was seen in time, for example because an older agent of the member has
-not ended yet. The command alone never counts as a start. A saved member that does not run at the end makes the
+not ended yet, or because its launch lives and has not recorded its agent, which may run already; the message says which
+and never advises another start. The command alone never counts as a start. Each started member has `steps` in
+the JSON result: `paneOpenedAtMs`, `commandSentAtMs`, `launchBegunAtMs` (TMT began its launch in the pane) and `agentRecordedAtMs`
+(the restore first saw the agent recorded and alive). A step that was not seen is absent. A saved member that does not run at the end makes the
 restore partial, with exit 1, whatever the reason. A failed start whose conversation could not be opened names
 the plain `tmt resume`, which tries it again. Restore starts a
 server in `tmux-<uid>` only when it made that directory or finds a real one that belongs to this
@@ -466,7 +489,7 @@ for a call to another host. A call without an answer in time counts as failed, b
 never repeated in the same restore; the next one finds it by its mark. The wait for started members ends when for 30 seconds
 none of them was newly seen, settled or changed what it waits for.
 
-Only one restore opens something at a time in a data directory; another one opens nothing and returns
+Only one restore opens something at a time in a data directory, from its first host to its last; another one opens nothing and returns
 `WORKSPACE_RESTORE_RUNNING` (exit 1). The first Ctrl-C or SIGTERM finishes the call under way and begins nothing new. The
 report then says what is open and names each member that was not started with its command, the document has `stopped: true`, and the exit
 status is 130. A second one ends the program at once. After either, and after a restore that was killed, a later restore completes the same sessions.

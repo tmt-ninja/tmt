@@ -23,6 +23,15 @@ var (
 
 type Refusal struct{ Failure wire.ErrorCode }
 
+// Full reports that the store has no room, for one page or for all of them.
+func Full(err error) (page, atAll bool) {
+	var r Refusal
+	if !errors.As(err, &r) || r.Failure.Code != wire.CodeCapacity {
+		return false, false
+	}
+	return r.Failure.Limit == wire.LimitNamespaceBytes || r.Failure.Limit == wire.LimitNamespaceEntries, true
+}
+
 func (r Refusal) Error() string { return "object request refused" }
 func (r Refusal) Unwrap() error {
 	switch r.Failure.Code {

@@ -22,6 +22,7 @@ func TestMissingMembersAreNeverSilent(t *testing.T) {
 		return &core.Binding{PaneID: "%7", Server: core.ServerEvidence{Host: host}, Session: core.BindingSessionState{RuntimeState: state}}
 	}
 	resume := &bindingResumeDocument{}
+	shell := &bindingPaneDocument{ID: "%7", Command: "-zsh"}
 	rows := []bindingPresence{
 		row("Runs", func(r *bindingPresence) { r.binding, r.presence, r.resume = bound("tmux", "running"), "active", resume }),
 		row("Failed", func(r *bindingPresence) { r.resume = resume }),
@@ -36,6 +37,27 @@ func TestMissingMembersAreNeverSilent(t *testing.T) {
 		row("Stale", func(r *bindingPresence) { r.resume = &bindingResumeDocument{StaleAtMs: new(uint64(1))} }),
 		row("Unlearned", func(r *bindingPresence) { r.driverSupport = "full" }),
 		row("Person", func(*bindingPresence) {}),
+		row("Ended", func(r *bindingPresence) { r.binding, r.presence, r.resume = bound("tmux", "ended"), "active", resume }),
+		row("EndedFresh", func(r *bindingPresence) { r.binding, r.presence = bound("tmux", "ended"), "active" }),
+		row("Shell", func(r *bindingPresence) {
+			r.binding, r.presence, r.resume, r.pane = bound("tmux", "unknown"), "active", resume, shell
+		}),
+		row("Killed", func(r *bindingPresence) {
+			r.binding, r.presence, r.resume, r.pane = bound("tmux", "running"), "active", resume, shell
+			r.session.Activity.State = "ended"
+		}),
+		row("BuiltinShell", func(r *bindingPresence) { r.binding, r.presence, r.resume = bound("pty", "unknown"), "active", resume }),
+		row("Starting", func(r *bindingPresence) {
+			r.binding, r.presence, r.resume, r.pane, r.starting = bound("tmux", "unknown"), "active", resume, shell, true
+		}),
+		row("Wrapped", func(r *bindingPresence) {
+			r.binding, r.presence, r.resume, r.pane = bound("tmux", "running"), "active", resume, shell
+		}),
+		row("ByHand", func(r *bindingPresence) {
+			r.binding, r.presence, r.resume = bound("tmux", "unknown"), "active", resume
+			r.pane = &bindingPaneDocument{ID: "%7", Command: "claude"}
+		}),
+		row("NamedShell", func(r *bindingPresence) { r.binding, r.presence, r.pane = bound("tmux", "unknown"), "active", shell }),
 		row("Temporary", func(r *bindingPresence) { r.identity.Lifetime = core.LifetimeTemporary }),
 	}
 	var members []workspace.SourceMember
@@ -57,6 +79,9 @@ func TestMissingMembersAreNeverSilent(t *testing.T) {
 		"Failed failed: resume -- Failed", "Fresh needs_you: resume --new -- Fresh",
 		"Contested conflict: If Contested is still in pane %7, run in it: name --save Contested. If not, run in it: unbind",
 		"Gone identity_missing: -", "Rex host_not_saved: resume -- Rex", "Renamed not_in_snapshot: resume -- Renamed",
+		"Ended pane_without_agent: resume -- Ended", "EndedFresh pane_without_agent: resume --new -- EndedFresh",
+		"Shell pane_without_agent: resume -- Shell", "Killed pane_without_agent: resume -- Killed",
+		"BuiltinShell pane_without_agent: resume -- BuiltinShell",
 		"Left no_pane: resume -- Left", "Stale no_pane: resume -- Stale", "Unlearned no_session: resume --new -- Unlearned",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -67,6 +92,10 @@ func TestMissingMembersAreNeverSilent(t *testing.T) {
 	saved, _ = found.missingMembers(rows, map[string]memberOutcome{"Failed": {"failed", "failed (its conversation could not be opened; " + retry + ")", &retry}})
 	if line := saved[0].line(); strings.Count(line, "resume") != 1 || *saved[0].NextStep != retry {
 		t.Fatalf("a failed start names more than one command: %s", line)
+	}
+	if text := othersText(others); !strings.Contains(text, "without a running agent: Ended, Shell, Killed, BuiltinShell. To bring one back, run "+flavor.Binary+" resume <name>") ||
+		!strings.Contains(text, "EndedFresh (tmux): its pane is open, but no agent runs in it; run "+flavor.Binary+" resume --new -- EndedFresh") {
+		t.Fatalf("the text does not name who has no agent:\n%s", text)
 	}
 	if text := othersText(others); !strings.Contains(text, "Rex (rex)") || !strings.Contains(text, "In no pane now, and without a recorded conversation: Unlearned. To start one anew, run "+flavor.Binary+" resume --new <name>") {
 		t.Fatalf("the text does not name them:\n%s", text)

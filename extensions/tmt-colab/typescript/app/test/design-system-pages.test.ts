@@ -4,9 +4,9 @@ import {
   bundleHash,
   checkPageElements,
   DesignDraftError,
-  frameDesignSystem,
   noticeFrame,
 } from '../src/design-system.js';
+import { frameDesignSystem } from '../src/design-frame.js';
 import { elements as colabElements } from '../../../contracts/vectors/page-elements-v1.json';
 import type { Bundle } from '../../../../../design/systems/compiler.mjs';
 import {
@@ -21,29 +21,31 @@ import {
   findBuiltInDiscussion,
 } from '../src/design-built-in.js';
 import {
-  addDesignLibrary,
-  declineLibraryProposal,
-  decideProposals,
-  adoptDesignSystem,
-  createDesignSystem,
   DESIGN_PROJECT,
-  listDesignSystems,
   nextVersion,
   compileDraft,
-  CREATE_BATCH,
-  CREATE_WRITES,
-  draftSource,
-  designSystemCreation,
   DRAFT_SETTLE_MS,
   pageDesignSystems,
-  pinDesignTree,
-  publishDesignSystem,
-  publishNext,
   readBlock,
   withoutDesignSystems,
   writeBlock,
   writePin,
 } from '../src/design-system-pages.js';
+import {
+  CREATE_BATCH,
+  CREATE_WRITES,
+  addDesignLibrary,
+  declineLibraryProposal,
+  decideProposals,
+  adoptDesignSystem,
+  createDesignSystem,
+  listDesignSystems,
+  draftSource,
+  designSystemCreation,
+  pinDesignTree,
+  publishDesignSystem,
+  publishNext,
+} from '../src/design-system-changes.js';
 import type { PageBinding, PageTransport } from '../src/transport.js';
 import { ManagementError, type NewPageRequest } from '../src/management.js';
 import type { PageListChange } from '../src/bootstrap.js';

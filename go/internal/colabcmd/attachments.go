@@ -17,6 +17,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -109,7 +110,11 @@ func (c *command) attachment(ctx context.Context, args []string) error {
 			fmt.Fprintln(os.Stderr, "The page changed while the file was being attached. Nothing was attached. Run the same command again.")
 			return err
 		}
-		if errors.As(err, &refused) && refused.code == "COLAB_STATE_MISSING" {
+		if refused.code == pageowner.ErrShared.Error() {
+			fmt.Fprintf(os.Stderr, "Nothing was attached. The file waits here. When the page is no longer shared, run: tmt colab attachment attach %s --resume %s\n", id, slot)
+			return err
+		}
+		if refused.code == "COLAB_STATE_MISSING" {
 			return says(err, "This page has no unfinished upload %q, so nothing was attached. tmt colab attachment pending lists them. To add a file, run tmt colab attachment attach PAGE FILE.", slot)
 		}
 		fmt.Fprintf(os.Stderr, "The outcome is uncertain. Rerun to finish without a second upload: tmt colab attachment attach %s --resume %s\n", id, slot)

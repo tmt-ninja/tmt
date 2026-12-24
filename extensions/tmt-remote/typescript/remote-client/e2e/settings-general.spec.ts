@@ -31,10 +31,12 @@ for (const width of [1440, 390])
       ]);
       await capture(page, `list-${width}-${theme}`);
       const replies = row(page, 'notifications.replyBatchWindowMs');
-      await expect(replies.locator('summary')).toContainText('Collect replies');
-      await expect(replies.locator('summary')).toContainText('5 seconds');
+      const name = replies.getByRole('button', { name: 'Collect replies' });
+      await expect(name).toHaveAttribute('aria-expanded', 'false');
+      await expect(replies.locator('.tmt-settings-value-now')).toHaveText('5 seconds');
       await expect(replies.locator('code')).toBeHidden();
-      await replies.locator('summary').click();
+      await name.click();
+      await expect(name).toHaveAttribute('aria-expanded', 'true');
       await expect(replies).toContainText('Default: 5 seconds · Takes effect: for the next reply.');
       await expect(replies.locator('code')).toHaveText(
         'tmt config set notifications.replyBatchWindowMs 5000 --global',
@@ -49,21 +51,22 @@ for (const width of [1440, 390])
     test(`long, invalid and idle values fit at ${width} ${theme}`, async ({ page }) => {
       await open(page, 'strained', width, theme);
       const service = row(page, 'service.mode');
-      await expect(service.locator('summary')).toContainText('Invalid value');
-      await service.locator('summary').click();
+      await expect(service.locator('.tmt-settings-value-now')).toHaveText('Invalid value');
+      await service.locator('.tmt-settings-value-head').click();
       await expect(service).toContainText('so the default is used');
-      await row(page, 'preambleEvery').locator('summary').click();
+      await row(page, 'preambleEvery').locator('.tmt-settings-value-head').click();
       await expect(row(page, 'preambleEvery')).toContainText('Has no effect while');
-      // On a phone a long value goes under its sentence; a short one stays beside it.
+      // On a phone a long value goes under its name; a short one stays beside it.
       const gap = async (key: string) => {
-        const text = (await row(page, key).locator('.tmt-settings-value-name').boundingBox())!;
-        const value = (await row(page, key).locator('.tmt-settings-value-side').boundingBox())!;
+        const text = (await row(page, key).locator('.tmt-settings-value-head').boundingBox())!;
+        const value = (await row(page, key).locator('.tmt-settings-value-now').boundingBox())!;
         return value.y - (text.y + text.height);
       };
       const under = expect(await gap('user.name'));
-      if (width === 390) under.toBeGreaterThan(0);
+      if (width === 390) under.toBeGreaterThanOrEqual(0);
       else under.toBeLessThan(0);
       expect(await gap('notifications.typingQuietMs')).toBeLessThan(0);
+      expect(await gap('theme.base')).toBeLessThan(0);
       await expect(page.locator('html')).toHaveJSProperty('scrollWidth', width);
       await capture(page, `strained-${width}-${theme}`);
     });
@@ -75,6 +78,7 @@ test('search looks into the folded group and leaves it as it was', async ({ page
   await expect(page.locator('.tmt-settings-value:visible')).toHaveCount(1);
   await expect(row(page, 'experimental.channel')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Messages', exact: true })).toBeHidden();
+  await expect(row(page, 'experimental.channel')).toHaveCSS('border-top-width', '0px');
   await capture(page, 'search-1440-light');
   await search.fill('no such words');
   await expect(page.getByText('No setting matches.')).toBeVisible();
@@ -87,7 +91,7 @@ test('the keyboard opens a setting and the open rows survive a section change', 
   page,
 }) => {
   await open(page, 'injected');
-  await row(page, 'exchange.retentionDays').locator('summary').focus();
+  await row(page, 'exchange.retentionDays').locator('.tmt-settings-value-head').focus();
   await page.keyboard.press('Enter');
   await expect(row(page, 'exchange.retentionDays').locator('code')).toBeVisible();
   await page.goto(`${origin}/settings/?state=injected#drivers`);

@@ -10,6 +10,7 @@ import {
   discussionThread,
   openCard,
 } from '../test/comments-region.js';
+import { sheetMarkers } from './sheet-markers.js';
 
 // #5816: an annotation's send belongs to that annotation, so its window closes while the send
 // runs, another annotation opens beside it, and a failure after closing is never lost.
@@ -298,9 +299,7 @@ test('a send that fails after its window closed is said on the page; Open brings
   await expect(page.locator('.page-unsent')).toHaveCount(0);
   await expect.poll(() => paint(page, 'sending')).toBe(0);
   await expect.poll(() => paint(page, 'failed')).toBe(0);
-  await expect(
-    page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]'),
-  ).toHaveCount(1);
+  await expect(sheetMarkers(page)).toHaveCount(1);
   await captureUnsent(page, 'recorded');
   // The other quote's draft is still its own.
   await page.keyboard.press('Escape');
@@ -400,8 +399,7 @@ for (const recovery of ['Retry', 'clear and close'] as const)
     await close.click();
     await expect(thread).toHaveCount(0);
     await run(page, 'releaseReply');
-    const frame = page.frameLocator('#ask-page-fixture iframe');
-    await expect(frame.locator('[data-colab-thread]')).toHaveCount(1);
+    await expect(sheetMarkers(page)).toHaveCount(1);
     await expect.poll(() => paint(page, 'sending')).toBe(0);
     await expect.poll(() => paint(page, 'failed')).toBe(0);
     await reopen();
@@ -446,7 +444,7 @@ for (const recovery of ['Retry', 'clear and close'] as const)
       await captureUnsent(page, 'reply-cleared');
     }
     await expect(page.locator('.annotation-new')).toHaveCount(0);
-    await expect(frame.locator('[data-colab-thread]')).toHaveCount(1);
+    await expect(sheetMarkers(page)).toHaveCount(1);
     await expect.poll(() => paint(page, 'sending')).toBe(0);
     await expect.poll(() => paint(page, 'failed')).toBe(0);
   });

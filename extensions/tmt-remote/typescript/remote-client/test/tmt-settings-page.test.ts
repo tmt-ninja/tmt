@@ -721,6 +721,43 @@ it('General lists the catalog in its order and words, with the detail of each se
   ).toHaveLength(1);
 });
 
+for (const [name, access, text, switches] of [
+  [
+    'the chosen browser',
+    { writable: ['ui.paneBadge'], readOnlyReason: null },
+    'A change is saved at once.',
+    1,
+  ],
+  [
+    'another browser',
+    { writable: [], readOnlyReason: 'local_cli_required' },
+    'Only the browser that you chose as owner browser can change these.',
+    0,
+  ],
+] as const)
+  it(`General opens for ${name} without a signed call`, async () => {
+    const badge = setting({
+      key: 'ui.paneBadge',
+      title: 'Agent names on panes',
+      kind: 'switch',
+      choices: [
+        { value: 'on', label: 'On' },
+        { value: 'off', label: 'Off' },
+      ],
+      default: 'on',
+      value: 'on',
+      valueLabel: 'On',
+    });
+    const session = vi.fn(() => Promise.reject(new Error('no Session is needed')));
+    tmtSettingsPage({ ...shell(), session } as RemoteShell, {
+      read: async () => ({ ...sample, general: { rows: [group('panes', [badge])], access } }),
+    });
+    await settle();
+    expect(section().textContent).toContain(text);
+    expect(section().all((node) => node.getAttribute('role') === 'switch')).toHaveLength(switches);
+    expect(session).not.toHaveBeenCalled();
+  });
+
 for (const [reason, copies] of [
   ['Run `tmt upgrade` in a terminal.', ['Copy tmt upgrade']],
   ['Your machine did not answer. Reload the page to try again.', []],

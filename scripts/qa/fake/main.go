@@ -22,6 +22,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -132,6 +133,12 @@ func main() {
 	}
 	input, _ := os.OpenFile(filepath.Join(a.home, "input", pid), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 
+	if _, err := os.Stat(filepath.Join(a.home, "signin")); err == nil && a.provider { // It never started a conversation, so no hook runs.
+		say("Select login method: 1. Subscription  2. API key   (sign in first)")
+		os.Remove(a.transcript)
+		io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	}
 	saved := stty("-g")
 	stty("raw", "-echo")
 	leave := func(code int) {
@@ -157,7 +164,9 @@ func main() {
 	go func() { <-ended; leave(0) }()
 	go flood(filepath.Join(a.home, "flood"))
 	fmt.Print("\x1b[?2004h")
-	a.hook("SessionStart", map[string]any{"source": source})
+	if _, err := os.Stat(filepath.Join(a.home, "quietstart")); err != nil { // Codex reports its session only in a turn.
+		a.hook("SessionStart", map[string]any{"source": source})
+	}
 	say("READY %s pid=%s %s session=%s", a.name, pid, source, a.session)
 
 	// Like a real provider, it goes on reading while a turn runs and queues what arrives.
@@ -220,6 +229,13 @@ func (a *agent) turns(lines <-chan string, leave func(int)) {
 	for text := range lines {
 		text = strings.Trim(text, "\x1b \t")
 		if a.provider && (text == "/exit" || text == "/quit") { // TMT ends Codex with /quit.
+			if _, err := os.Stat(filepath.Join(a.home, "stays")); err == nil { // An agent that asks or works first, and goes on.
+				say("STAYS")
+				time.Sleep(3 * time.Second)
+				a.hook("UserPromptSubmit", map[string]any{"turn_id": "stays", "prompt": text})
+				a.hook("Stop", map[string]any{"turn_id": "stays", "stop_hook_active": false, "last_assistant_message": "ok"})
+				continue
+			}
 			leave(0)
 		}
 		if text == "/half-clear" { // The first half of /clear: the old conversation ended, the new one did not start yet.

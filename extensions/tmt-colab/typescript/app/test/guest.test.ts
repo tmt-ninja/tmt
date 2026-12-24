@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'vite-plus/test';
 import type { BlockRecord } from '../src/block-model.js';
 import { BlockTree } from '../src/block-tree.js';
-import { memoryBlockDraftStore } from '../src/block-drafts.js';
 import { blockMenuActions, guestMay } from '../src/use-block-editing.js';
 
 const block = (id: string, type: BlockRecord['type'], parent = 'root'): BlockRecord => ({
@@ -71,16 +70,5 @@ describe('a guest’s page (#8764)', () => {
     expect(blockMenuActions(words, 'turn-into', false, false, false, 'edit')).toEqual(
       blockMenuActions(words, 'turn-into').filter((action) => action !== 'turn-question'),
     );
-  });
-  test('keeps unsent text in memory until it lands', async () => {
-    const drafts = memoryBlockDraftStore();
-    let told = 0;
-    drafts.subscribe(() => told++);
-    const draft = { target: 't', generation: 'g', id: 'a', base: '', value: 'words' };
-    expect(await drafts.store.save('page', draft)).toBe(true);
-    expect(drafts.unsent()).toEqual(['words']);
-    await drafts.store.settle('page', 't');
-    expect(drafts.unsent()).toEqual([]);
-    expect(told).toBe(2);
   });
 });

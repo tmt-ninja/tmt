@@ -1,0 +1,63 @@
+{
+  "id": "QA-132",
+  "title": "A member that lost its pane while its agent runs never gets a second agent",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    8964
+  ],
+  "start": [
+    "A member with a conversation in a tmux pane. Fake providers that report through the real TMT hooks; own HOME, store and tmux server."
+  ],
+  "steps": [
+    "Press Ctrl-Z in the member's pane and run `tmt unbind`.",
+    "In another pane run `tmt resume worker`, with `--driver` of the same tool, and with `--move`.",
+    "Go back with `fg`, exit the agent, and run the resume again.",
+    "Or: do the same with a Codex that was resumed and has had no turn yet."
+  ],
+  "expect": [
+    "No command starts a second agent on the conversation. Each one names the process and says to use `fg`.",
+    "After the first agent has ended, the same command brings the same conversation back, once."
+  ],
+  "symptom": [
+    "Two agents write to one conversation, and its history is damaged."
+  ],
+  "control": "The agent runs before Ctrl-Z, and `tmt unbind` succeeds.",
+  "proof": {
+    "fails_on": [
+      "f44e9a34b0"
+    ],
+    "passes_on": [
+      "the fix of #8964"
+    ],
+    "by": "core-rex, 3 runs of each variant with the fix, 1 without it"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 150,
+  "run": "second_agent.py",
+  "variants": [
+    {
+      "name": "switch",
+      "runs": 3,
+      "what": "Claude, resumed with --driver claude, plainly and with --move"
+    },
+    {
+      "name": "before-a-turn",
+      "runs": 3,
+      "what": "a resumed Codex that has had no turn"
+    }
+  ],
+  "automated_by": "TestResumeNeverStartsASecondAgent in go/internal/cli"
+}

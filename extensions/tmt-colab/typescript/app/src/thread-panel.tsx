@@ -476,6 +476,8 @@ export type ThreadWindowProps = {
   anchor?: ThreadAnchor;
   /** A new annotation of a whole block, from Selection mode, rather than of text selected in it. */
   wholeBlock?: boolean;
+  /** The text of the block that a thread without a quote is about. */
+  subject?: string;
   attached: boolean;
   anchorsChecked: AnchorCheck;
   selection: QuoteSelector | null;
@@ -520,6 +522,7 @@ export function ThreadWindow({
   thread,
   anchor: initialAnchor,
   wholeBlock,
+  subject,
   creationRecipient,
   attached,
   anchorsChecked,
@@ -564,7 +567,8 @@ export function ThreadWindow({
   const owned = !!thread && isOwnDiscussionWriter(thread.ref.writer, binding?.deviceId);
   const anchor = thread ? thread.anchor : initialAnchor;
   const quote = anchorQuote(anchor);
-  const anchorText = quote?.exact ?? (anchor && 'block' in anchor ? text.block : '');
+  const quoted = quote?.exact ?? subject;
+  const anchorText = quoted ?? (anchor && 'block' in anchor ? text.block : '');
   const anchorGone = useContext(AnchorGoneContext);
   const gone = !!anchor && anchorGone(anchor);
   // A resolved thread leaves the page's marker set, so its attachment is not
@@ -727,14 +731,14 @@ export function ThreadWindow({
                         {number !== undefined && (
                           <span className="annotation-number">{number}</span>
                         )}
-                        {quote ? <q>{anchorText}</q> : <span>{anchorText}</span>}
+                        {quoted ? <q>{anchorText}</q> : <span>{anchorText}</span>}
                       </button>
                     ) : (
                       <div className="discussion-quote thread-state" title={anchorText}>
                         {number !== undefined && (
                           <span className="annotation-number">{number}</span>
                         )}
-                        {quote ? <q>{anchorText}</q> : <span>{anchorText}</span>}
+                        {quoted ? <q>{anchorText}</q> : <span>{anchorText}</span>}
                       </div>
                     ))}
                   {anchor && (
