@@ -30,7 +30,7 @@ func shareServiceAt(t *testing.T, exe string, port int) (*serve.ShareService, fu
 
 func shareServiceIn(t *testing.T, exe, folder string, port int) (*serve.ShareService, func()) {
 	t.Helper()
-	app, err := serve.ReadApp(fstest.MapFS{"index.html": {Data: []byte("<head></head>")}, "renderer.html": {Data: []byte("r")}, "mockup-renderer.html": {Data: []byte("m")}, "reader.html": {Data: []byte("<head></head>")}, "assets/app.js": {Data: []byte("a")}, "assets/recovery.js": {Data: []byte("r")}, "assets/app.css": {Data: []byte("body{}")}})
+	app, err := serve.ReadApp(builtApp())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,6 +176,7 @@ func TestAPersonOpensAPageWhoseServiceHasANewFolder(t *testing.T) {
 	port := first.Address()[strings.LastIndex(first.Address(), ":")+1:]
 	end()
 	refuse("COLAB_SHARE_UNREACHABLE", "share stop "+id+" --keep-local", "share", "stop", id)
+	refuse("COLAB_SHARE_UNREACHABLE", "addresses may still open. The page stays read-only here.", "share", "stop", id)
 	refuse("COLAB_SHARE_UNREACHABLE", "the workspace home, at "+first.Address()+",", "share", "stop", id)
 
 	n, err := strconv.Atoi(port)
@@ -362,4 +363,9 @@ func TestTheListSaysThatAStartIsAtWork(t *testing.T) {
 	if text := list(); strings.Contains(text, "now;") || !strings.Contains(text, "edit") {
 		t.Error(text)
 	}
+}
+
+// builtApp is the least that passes for a built browser app.
+func builtApp() fstest.MapFS {
+	return fstest.MapFS{"index.html": {Data: []byte("<head></head>")}, "renderer.html": {Data: []byte("r")}, "mockup-renderer.html": {Data: []byte("m")}, "reader.html": {Data: []byte("<head></head>")}, "assets/app.js": {Data: []byte("a")}, "assets/recovery.js": {Data: []byte("r")}, "assets/app.css": {Data: []byte("body{}")}}
 }

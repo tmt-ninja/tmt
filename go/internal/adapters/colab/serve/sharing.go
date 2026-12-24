@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -163,6 +164,7 @@ func sharingRefusal(err error) error {
 		shares.ErrUnknown:     {404, "COLAB_SHARE_WORKSPACE_UNKNOWN", err},
 		shares.ErrNoWorkspace: {404, "COLAB_SHARE_WORKSPACE_UNKNOWN", err},
 		shares.ErrUnreachable: {503, "COLAB_SHARE_UNREACHABLE", err},
+		shares.ErrUnfinished:  {409, "COLAB_SHARE_WORKSPACE_UNFINISHED", err},
 		shares.ErrClosed:      {409, "COLAB_SHARE_CLOSED", err},
 		shares.ErrDaily:       {409, "COLAB_SHARE_DAILY", err},
 		shares.ErrTooLarge:    {409, "COLAB_SHARE_TOO_LARGE", err},
@@ -331,7 +333,9 @@ func (s *Server) sharedPage(id string) (p shares.Page, w shares.Workspace, err e
 	if p, err = list.Page(id); err != nil {
 		return p, w, err
 	}
-	w, err = list.Find(p.Workspace)
+	if w, err = list.Find(p.Workspace); err == nil {
+		err = w.Ready()
+	}
 	return p, w, err
 }
 
@@ -360,6 +364,9 @@ func (s *Server) startSharing(ctx context.Context, id, workspace string) error {
 	}
 	w, err := list.Find(workspace)
 	if err != nil {
+		return err
+	}
+	if err = w.Ready(); err != nil {
 		return err
 	}
 	if err = w.Reach(ctx); err != nil {
@@ -591,7 +598,7 @@ func (s *Server) endEarlier(ctx context.Context, id string) error {
 	var failed error
 	for _, p := range earlier { // one service that is gone does not keep the others
 		w, err := list.Find(p.Workspace)
-		if err == nil {
+		if err = cmp.Or(err, w.Ready()); err == nil {
 			err = s.withdraw(ctx, w, p)
 		}
 		if err == nil {
@@ -647,13 +654,67 @@ func (s *Server) writeHome(ctx context.Context, p *shares.Page, home *shares.Hom
 	}
 	text := *home
 	text.Blocks = colabschema.RenameFiles(home.Blocks, names)
-	return nativePage{s}.commit(ctx, p.ID, func(v *page.View) (*page.Publication, error) {
+	var written object
+	if err = (nativePage{s}).commit(ctx, p.ID, func(v *page.View) (*page.Publication, error) {
 		content, err := s.homeContent(v.Content, &text, comments)
 		if err != nil {
 			return nil, err
 		}
+		written, _ = content["blocks"].(object)
 		return s.wholeText(ctx, v, content)
-	})
+	}); err != nil {
+		return err
+	}
+	return s.readBack(ctx, p.ID, written, home.Files, names)
+}
+
+// readBack reads a page from the store again, before its service is told to
+// remove its copy: every block as it was written, and every file listed. Another
+// try writes what is not there.
+func (s *Server) readBack(ctx context.Context, id string, written object, files []shares.File, names map[string]string) error {
+	v, err := s.owner.Read(ctx, id)
+	if err != nil {
+		return err
+	}
+	stored, _ := v.Content["blocks"].(object)
+	for block, value := range written {
+		same, err := sameJSON(value, stored[block])
+		if err != nil {
+			return err
+		}
+		if !same {
+			return fmt.Errorf("%w: a block is not here as it was sent", errUnfinished)
+		}
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	cut, err := nativePage{s}.Capture(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		name := cmp.Or(names[f.ID], f.ID)
+		if !slices.ContainsFunc(cut.Listed, func(d colabmodel.AttachmentDescriptor) bool { return d.AttachmentID == name }) {
+			return fmt.Errorf("%w: a file is not here", errUnfinished)
+		}
+	}
+	return nil
+}
+
+// sameJSON compares values that came by different ways, whatever holds their numbers.
+func sameJSON(a, b any) (bool, error) {
+	var plain [2]any
+	for i, value := range []any{a, b} {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return false, err
+		}
+		if err = json.Unmarshal(raw, &plain[i]); err != nil {
+			return false, err
+		}
+	}
+	return reflect.DeepEqual(plain[0], plain[1]), nil
 }
 
 // bringing gives a page its files, and says which of them got other IDs.
@@ -769,7 +830,11 @@ func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.H
 		if err != nil {
 			return "", err
 		}
-		return id, s.fill(ctx, id, colabschema.RenameFiles(blocks, names))
+		blocks = colabschema.RenameFiles(blocks, names)
+		if err = s.fill(ctx, id, blocks); err != nil {
+			return "", err
+		}
+		return id, s.readBack(ctx, id, blocks, home.Files, names)
 	}
 	if err = create(blocks); doesNotFit(err) || errors.Is(err, colabdecoder.ErrInvalidOutput) {
 		var some object
@@ -780,7 +845,10 @@ func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.H
 	if err != nil {
 		return "", err
 	}
-	return id, s.fill(ctx, id, blocks)
+	if err = s.fill(ctx, id, blocks); err != nil {
+		return "", err
+	}
+	return id, s.readBack(ctx, id, blocks, nil, nil)
 }
 
 // fill adds the blocks that a new page does not have yet.

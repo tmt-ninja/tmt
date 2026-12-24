@@ -1,6 +1,6 @@
 # Share service v1
 
-**Not in a released build.** It needs the build tag `colabshare` and listens on loopback only (#8980).
+**Not in a released build.** It needs the build tag `colabshare` (#8980). It listens on loopback only; the [hosted one](#a-hosted-service) is a trial for test pages.
 
 The share service is Colab's server code as a process of its own. It keeps its pages, with their comments, in a
 [page store](colab-v1.md#the-page-store-8101) of its own and has no `space.db`. Trash and limits are as in [colab-v1](colab-v1.md). It has no
@@ -122,23 +122,23 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 
 `Authorization: Bearer <the content of share.key>`. It publishes pages and makes and ends addresses. A wrong key is 401.
 
-| Request                                   | What it does                                                                                                                             |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /owner/pages`                        | `{version:1, pages:[{page, title, addresses:[{id, edit, kind, name, made}]}]}`, the open addresses only. A page without any is there too |
-| `POST /owner/pages/<page ID>`             | Publishes a page of blocks, below                                                                                                        |
-| `GET /owner/pages/<page ID>`              | `{meta, blocks, threads, replies, files:[{id, name, bytes}]}`                                                                            |
-| `GET /owner/pages/<page ID>/files/<id>`   | A file's bytes                                                                                                                           |
-| `POST /owner/pages/<page ID>/addresses`   | `{id, hash, edit, kind[, name]}` makes an address                                                                                        |
+| Request                                        | What it does                                                                                                                             |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /owner/pages`                             | `{version:1, pages:[{page, title, addresses:[{id, edit, kind, name, made}]}]}`, the open addresses only. A page without any is there too |
+| `POST /owner/pages/<page ID>`                  | Publishes a page of blocks, below                                                                                                        |
+| `GET /owner/pages/<page ID>`                   | `{meta, blocks, threads, replies, files:[{id, name, bytes}]}`                                                                            |
+| `GET /owner/pages/<page ID>/files/<id>`        | A file's bytes                                                                                                                           |
+| `POST /owner/pages/<page ID>/addresses`        | `{id, hash, edit, kind[, name]}` makes an address                                                                                        |
 | `DELETE /owner/pages/<page ID>/addresses/<id>` | Ends one. Again it changes nothing                                                                                                       |
-| `DELETE /owner/pages/<page ID>/addresses` | Ends every address of the page in one step                                                                                               |
-| `DELETE /owner/pages/<page ID>`           | Removes the page with its files. 409 `SHARE_OPEN` while an address is open. Again it changes nothing                                     |
+| `DELETE /owner/pages/<page ID>/addresses`      | Ends every address of the page in one step                                                                                               |
+| `DELETE /owner/pages/<page ID>`                | Removes the page with its files. 409 `SHARE_OPEN` while an address is open. Again it changes nothing                                     |
 
 - **Whoever shares makes the secret** and sends its hash. They store the address first, so a lost answer loses none.
 - **Publishing** is one `multipart/form-data` request. The first part, `page`, is JSON `{title[, icon], blocks, addresses}` with at least one
   address. Each further part, `file`, has the ID that the blocks use as its field `name` and the file's name as `filename`. A page is there with all its files and
   addresses or not at all: the files are stored first, then the page with its addresses in one transaction. Files of no page, which a kill can leave, are removed at the next start. The page ID is new and chosen by
   whoever shares. The same request again is no error. An ID that another page has, or a removed one had, is `SHARE_EXISTS`.
-- **To stop sharing** they end every address, read the page and its files, store them at home, and then remove the page here. Nobody writes
+- **To stop sharing** they end every address, read the page and its files, store them at home, read them back there, and then remove the page here. Nobody writes
   once the addresses are ended. If reading or storing fails, the page is still here, closed, and they can do it again.
 - Limits are those of [blocks](colab-v1.md#limits), with 8 MiB for a file and 256 MiB for one request.
 - **A Colab that shares** keeps the workspaces with their keys, and its shared pages with their addresses, in `colab/shares.json` (0600). Its
@@ -151,11 +151,12 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   | `share.start`   | `{workspace}`             |                                                                                                                                                      |
   | `share.address` | `{right, client[, name]}` |                                                                                                                                                      |
   | `share.end`     | `{address}`               |                                                                                                                                                      |
-  | `share.copy`    | `{address}`               | `url` instead of `share`; no other answer has it                                                                                                     |
+  | `share.copy`    | `{address}`               | `url` instead of `share`, and `bearer` for MCP at a hosted service; no other answer has them                                                         |
   | `share.stop`    | `{}`                      | `saved`, a new page, if the text did not fit into the one it came from. `comments`, a list of new pages, if the comments did not fit beside the text |
 
   `share` is `{shared, workspaces[, goes][, unavailable]}`. `shared` is null or `{workspace, reachable, addresses:[{id, right, client[, name]}]}`;
-  `goes` is what sharing would copy, `{pictures, files, bytes, missing}`. With a name in `missing` nothing is shared.
+  `goes` is what sharing would copy, `{pictures, files, bytes, missing}`. With a name in `missing` nothing is shared. A hosted workspace has
+  `hosted:true`, and with one `goes` has `text`, the page as such a service counts it, and `hostedText`, the most it takes.
   `share` has `working`, `start` or `stop`, while the serve is at a start or stop that the panel asked for.
   Over the local socket `share.read` also answers `busy:true` beside `share` while any change of the page's sharing is at work; until the page has an
   address, `share ls` then says so instead of naming `share stop`.
@@ -176,26 +177,67 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   did not say that nobody can open the page there: an old address may still show the copy. The command then says so, with `stopped:false`, and
   `share ls` shows it. `share.stop` of the page ends such shares too and deletes the copies there. When the page is not shared, that is all it does, and it answers `earlier:true`. When it is, `unconfirmed:true` says that an earlier share did not end.
   Removing the workspace gives that up, and the command names those pages.
+- **An end that nobody confirmed** is said to be one: the address may still open, it stays in the list, and the local page stays read-only. Only a
+  person asks again.
 - After a 503 `COLAB_SHARE_UNREACHABLE` it is not known what the service did, and `share.read` tells what is so here. Every request can be made again,
   but a page that `share.start` left closed needs `share.stop` first. Each start makes a new page ID and a new address.
 
-### Errors
+## A hosted service
+
+The same service as a Worker at Cloudflare, `https://<worker>.<subdomain>.workers.dev`. Its rules are those of `sharepage`, and what is above
+holds except for the following.
+
+- **One host.** `/owner/` takes the key in `Authorization` and nothing with an `Origin`. Whoever shares follows no redirect and uses no proxy.
+- **MCP** is `POST /mcp/<page ID>` with `Authorization: Bearer <secret>`, as others can log a path.
+- **`GET /owner/pages`** also has `limits:{pageBytes, files, fileBytes}` and `publishing`: `open`, `daily` with `until`, or `closed`. Whoever shares
+  asks this first. When it is not `open`, or the page is above a limit, nothing of the page is sent, and the refusal names its size and the limit.
+- **A page has at most 4 MiB:** its title and icon and its blocks as JSON, and 2 KiB for each file.
+- **Publishing in pieces.** `PUT /owner/pages/<page ID>/files/<id>` brings the bytes of one file with `X-Content-SHA256` in lowercase hex. Then
+  `POST /owner/pages/<page ID>` with JSON `{title[, icon], blocks, addresses, files:[{id, name, bytes, sha256}]}` makes all of it visible at once. Each may be sent
+  again. Files whose page never comes go 24 hours after the last one. 409 `SHARE_INCOMPLETE` means that a file did not come.
+- `GET /owner/pages/<page ID>` has `sha256` for each file, and a file that does not match is not taken home.
+- **Its own daily limits** end with 429 `SHARE_DAILY_LIMIT` and `Retry-After` until midnight UTC, before Cloudflare's.
+- **Shut down** (`CLOSED`), it answers guests, uploads and publishing with 503 `SHARE_CLOSED` and closes connections. Reading, ending and removing go on for whoever shares.
+
+### Making, shutting down and deleting it
+
+`tmt colab share hosted` is for a person only and runs Cloudflare's tool Wrangler in one fixed version, which npx fetches after a yes. TMT neither signs in nor sees a login.
+
+| Command                                                | What it does                                                                                    |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `deploy NAME --host HOST --worker DIR [--app-dir DIR]` | Makes the service and the workspace. Again, it updates the program. `--new-key` changes the key |
+| `close NAME`, `open NAME`                              | Shuts it down for guests, or ends that                                                          |
+| `remove NAME`                                          | Deletes it with everything in it, after the name was typed                                      |
+
+- `--dry-run` of the first three builds and checks everything, sends nothing and needs no account.
+- **The key** is 32 random bytes, kept in `shares.json` before the deployment. Cloudflare gets its SHA-256 only. It is never printed. Cut off anywhere, the same command
+  goes on with the same key. Until the service answered with it, the workspace takes no page.
+- A first deployment is refused when the account has a Worker of this name.
+- The Worker has no logs, traces, preview addresses or source maps.
+- **`close` says that it is shut down only after a guest was refused by the service.** It resets open pages at once. Otherwise it says that this is not confirmed, and how to
+  delete the Worker in the dashboard. Later deployments keep it shut.
+- `remove` is refused while a page is shared there or may be, and it keeps the key until the service does not answer any more.
+
+## Errors
 
 `{code}`, and nothing about what exists. Whoever asks turns it into a sentence.
 
-| Status           | Code              | When                                                                       |
-| ---------------- | ----------------- | -------------------------------------------------------------------------- |
-| 400              | `INVALID`         | The request has another form, or `Host` or `Origin` do not fit             |
-| 401, for MCP 404 | `SHARE_ENDED`     | The address was ended or never was one                                     |
-| 401              | `SHARE_KEY`       | The key of whoever shares is wrong                                         |
-| 403              | `SHARE_VIEW_ONLY` | A file sent with an address to view                                        |
-| 404              | `NOT_FOUND`       | Not in the lists above, or no such page for whoever shares                 |
-| 409              | `SHARE_OPEN`      | An address of the page is still open                                       |
-| 409              | `SHARE_EXISTS`    | The ID or hash is taken by something else                                  |
-| 409              | `FILES_FULL`      | The page has 128 files, or 55 MiB                                          |
-| 413              | `CAPACITY`        | Larger than a limit                                                        |
-| 507              | `SHARE_DISK`      | The disk is full or read-only. Nothing was stored                          |
-| 503              | `UNAVAILABLE`     | Stopping, too many connections, or the store failed. Nothing was confirmed |
+| Status           | Code                | When                                                                       |
+| ---------------- | ------------------- | -------------------------------------------------------------------------- |
+| 400              | `INVALID`           | The request has another form, or `Host` or `Origin` do not fit             |
+| 401, for MCP 404 | `SHARE_ENDED`       | The address was ended or never was one                                     |
+| 401              | `SHARE_KEY`         | The key of whoever shares is wrong                                         |
+| 403              | `SHARE_VIEW_ONLY`   | A file sent with an address to view                                        |
+| 404              | `NOT_FOUND`         | Not in the lists above, or no such page for whoever shares                 |
+| 409              | `SHARE_OPEN`        | An address of the page is still open                                       |
+| 409              | `SHARE_EXISTS`      | The ID or hash is taken by something else                                  |
+| 409              | `FILES_FULL`        | The page has 128 files, or 55 MiB                                          |
+| 413              | `CAPACITY`          | Larger than a limit                                                        |
+| 507              | `SHARE_DISK`        | The disk is full or read-only. Nothing was stored                          |
+| 409, hosted      | `SHARE_INCOMPLETE`  | A file of the page did not come                                            |
+| 429, hosted      | `SHARE_DAILY_LIMIT` | Used up for today                                                          |
+| 503, hosted      | `SHARE_CLOSED`      | Shut down                                                                  |
+| 503              | `UNAVAILABLE`       | Stopping, too many connections, or the store failed. Nothing was confirmed |
 
 ## From an address to the page
 

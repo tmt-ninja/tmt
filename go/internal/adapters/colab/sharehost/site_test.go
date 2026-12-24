@@ -1,0 +1,109 @@
+package sharehost
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+)
+
+func TestOnlyAWorkersHostIsTaken(t *testing.T) {
+	for text, want := range map[string]string{
+		"pages.example.workers.dev":          "pages.example.workers.dev",
+		"https://Pages.example.workers.dev/": "pages.example.workers.dev",
+		"http://pages.example.workers.dev":   "",
+		"example.workers.dev":                "",
+		"a.b.c.workers.dev":                  "",
+		"pages.example.workers.dev/x":        "",
+		"pages.example.workers.dev:443":      "",
+		"-pages.example.workers.dev":         "",
+		"pages.example.com":                  "",
+	} {
+		if host, err := Host(text); host != want || (err == nil) != (want != "") {
+			t.Errorf("%s: %q %v", text, host, err)
+		}
+	}
+}
+
+func TestNodeHasToBeNewEnough(t *testing.T) {
+	for version, want := range map[string]bool{"v22.19.0\n": true, "v22.18.9": false, "v26.15.1": true, "v20.99.0": false, "": false} {
+		if newEnough(version) != want {
+			t.Errorf("%q: not %v", version, want)
+		}
+	}
+}
+
+// What Cloudflare must never do with a page's address is off in every file that
+// Wrangler reads.
+func TestTheConfigurationLogsNothingAndHasOneAddress(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "site")
+	worker := fstest.MapFS{"worker.mjs": {Data: []byte("w")}, "page.wasm": {Data: []byte("p")}, "wasm_exec.js": {Data: []byte("e")}, "build.sh": {Data: []byte("b")}, "notes.txt": {Data: []byte("n")}}
+	if err := Bundle(dir, worker, map[string][]byte{"index.html": []byte("i"), "assets/app.js": []byte("a")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"worker/build.sh", "worker/notes.txt"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s would be uploaded: %v", name, err)
+		}
+	}
+	for _, s := range []Site{{Host: "pages.example.workers.dev"}, {Host: "pages.example.workers.dev", Closed: true, Now: true}} {
+		done, err := s.configure(dir, "the-key")
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, configFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c struct {
+			Name          string
+			WorkersDev    *bool `json:"workers_dev"`
+			PreviewURLs   *bool `json:"preview_urls"`
+			SourceMaps    *bool `json:"upload_source_maps"`
+			Logpush       *bool
+			Observability struct {
+				Enabled *bool
+				Logs    struct {
+					Enabled     *bool
+					Invocations *bool `json:"invocation_logs"`
+				}
+				Traces struct{ Enabled *bool }
+			}
+			Assets struct {
+				First bool `json:"run_worker_first"`
+			}
+		}
+		if err = json.Unmarshal(raw, &c); err != nil {
+			t.Fatal(err)
+		}
+		for name, off := range map[string]*bool{"previews": c.PreviewURLs, "source maps": c.SourceMaps, "logpush": c.Logpush, "observability": c.Observability.Enabled,
+			"logs": c.Observability.Logs.Enabled, "invocations": c.Observability.Logs.Invocations, "traces": c.Observability.Traces.Enabled} {
+			if off == nil || *off {
+				t.Errorf("%s are not off", name)
+			}
+		}
+		if c.Name != "pages" || c.WorkersDev == nil || !*c.WorkersDev || !c.Assets.First || strings.Contains(string(raw), "the-key") {
+			t.Errorf("the configuration: %s", raw)
+		}
+		secret := filepath.Join(dir, secretFile)
+		if info, err := os.Stat(secret); err != nil || info.Mode().Perm() != 0600 {
+			t.Errorf("the secret's file: %v", err)
+		}
+		if raw, err := os.ReadFile(secret); err != nil || strings.Contains(string(raw), "the-key") {
+			t.Errorf("the key is in the secret's file: %v", err)
+		}
+		if err = done(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = os.Stat(secret); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the secret's file stays: %v", err)
+		}
+	}
+	delete(worker, "page.wasm")
+	if err := Bundle(dir, worker, nil); !errors.Is(err, ErrWorker) || !Bundled(dir) {
+		t.Errorf("an incomplete Worker: %v", err)
+	}
+}

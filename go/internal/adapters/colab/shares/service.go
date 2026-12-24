@@ -157,6 +157,28 @@ func (w Workspace) list(ctx context.Context) (answer there, err error) {
 	return answer, nil
 }
 
+// GuestsRefused reports whether a guest is told that the service is shut down. Any other
+// answer, or none, is an error, unless the service itself gave it.
+func (w Workspace) GuestsRefused(ctx context.Context) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, w.Address+"/api/guest/"+colabmodel.NewGeneratedID(), nil)
+	if err != nil {
+		return false, err
+	}
+	reply, err := client.Do(r)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrUnreachable, err)
+	}
+	defer reply.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(reply.Body, 4<<10))
+	var refusal struct{ Code string }
+	if err != nil || json.Unmarshal(raw, &refusal) != nil || refusal.Code == "" {
+		return false, fmt.Errorf("%w: status %d", ErrUnreachable, reply.StatusCode)
+	}
+	return reply.StatusCode == http.StatusServiceUnavailable && refusal.Code == "SHARE_CLOSED", nil
+}
+
 // Has reports whether the service has a page.
 func (w Workspace) Has(ctx context.Context, p Page) (bool, error) {
 	answer, err := w.list(ctx)

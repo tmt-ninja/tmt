@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { PageMenu } from './page-menu.js';
 import {
+  hostedAt,
   ShareRefused,
   type ShareAddress,
   type ShareHome,
@@ -25,6 +26,9 @@ const REASONS: Record<string, string> = {
   COLAB_SHARE_NO_ROOM: shareText.noRoom,
   COLAB_SHARE_LOST: shareText.lost,
   COLAB_SHARE_DISK: shareText.disk,
+  COLAB_SHARE_CLOSED: shareText.shutDown,
+  COLAB_SHARE_DAILY: shareText.daily,
+  COLAB_SHARE_WORKSPACE_UNFINISHED: shareText.unfinishedWorkspace,
 };
 
 /** Large files take longer than one request may. The serve goes on with the work, and the same request
@@ -50,9 +54,9 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
   const [long, setLong] = useState(false);
   const [asking, setAsking] = useState<ShareAddress | 'stop'>();
   const [error, setError] = useState('');
-  const [copied, setCopied] = useState('');
+  const [copied, setCopied] = useState<{ id: string; both: boolean }>();
   /** An address that the clipboard did not take, to be selected by hand. */
-  const [shown, setShown] = useState<{ id: string; url: string }>();
+  const [shown, setShown] = useState<{ id: string; lines: string[] }>();
   /** Sharing stopped, and what of it is not in this page again. */
   const [stopped, setStopped] = useState<ShareHome>();
   const life = useRef<AbortController | undefined>(undefined);
@@ -88,12 +92,13 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
     return () => controller.abort();
   }, [port, pageId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function run(action: () => Promise<ShareView | undefined>) {
+  /** `unknown` says what is open when no clear answer comes back. */
+  async function run(action: () => Promise<ShareView | undefined>, unknown = shareText.unknown) {
     const { signal } = life.current!;
     held.current = document.activeElement as HTMLElement | null;
     setBusy(true);
     setError('');
-    setCopied('');
+    setCopied(undefined);
     try {
       const next = await patiently(action, () => {
         if (!signal.aborted) setLong(true);
@@ -106,7 +111,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
       if (signal.aborted) return;
       setError(
         !(failure instanceof ShareRefused)
-          ? shareText.unknown
+          ? unknown
           : (REASONS[failure.code ?? ''] ?? shareText.refused),
       );
       setAsking(undefined);
@@ -132,7 +137,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
     if (!view || busy || error) return;
     if (working === 'stop') {
       setLong(true);
-      return void run(stop);
+      return void run(stop, shareText.stopUnknown);
     }
     const controller = new AbortController();
     const look = async () => {
@@ -148,13 +153,14 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
   const again = () => void run(() => port.read(pageId, life.current!.signal));
   const copy = (address: ShareAddress) =>
     run(async () => {
-      const url = await port.copy(pageId, address.id);
+      const { url, bearer } = await port.copy(pageId, address.id, view && hostedAt(view));
+      const lines = bearer ? [url, `Authorization: Bearer ${bearer}`] : [url];
       try {
-        await navigator.clipboard.writeText(url);
+        await navigator.clipboard.writeText(lines.join('\n'));
         setShown(undefined);
-        setCopied(address.id);
+        setCopied({ id: address.id, both: !!bearer });
       } catch {
-        setShown({ id: address.id, url });
+        setShown({ id: address.id, lines });
       }
       return undefined;
     });
@@ -166,6 +172,8 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
   const chosen = view?.workspaces.find((one) =>
     workspace === undefined ? one.default : one.name === workspace,
   );
+  const { text = 0, hostedText = 0 } = (chosen?.hosted && goes) || {};
+  const tooLarge = text > hostedText;
   return (
     <section
       className="share-links"
@@ -212,10 +220,18 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
           <p>{shareText.about}</p>
           {goes && (
             <p className="share-goes">
-              {shareText.goes(goes.pictures, goes.files, size(goes.bytes))}
+              {shareText.goes(
+                goes.pictures,
+                goes.files,
+                size(goes.bytes),
+                hostedText && !tooLarge ? shareText.ofText(size(text), size(hostedText)) : '',
+              )}
             </p>
           )}
           {goes && goes.missing.length > 0 && <p role="alert">{shareText.missing(goes.missing)}</p>}
+          {tooLarge && (
+            <p role="alert">{shareText.tooLargeFor(chosen!.name, size(text), size(hostedText))}</p>
+          )}
           {view.workspaces.length > 1 && (
             <PageMenu
               label={shareText.where}
@@ -230,7 +246,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
             />
           )}
           <button
-            disabled={busy || !chosen || !!goes?.missing.length}
+            disabled={busy || !chosen || !!goes?.missing.length || tooLarge}
             onClick={() => {
               setStopped(undefined);
               void run(() => port.start(pageId, chosen!.name));
@@ -268,7 +284,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
                     aria-label={shareText.copyOne(label, address.name)}
                     onClick={() => void copy(address)}
                   >
-                    {copied === address.id ? shareText.copied : shareText.copy}
+                    {copied?.id === address.id ? shareText.copied : shareText.copy}
                   </button>
                   <button
                     disabled={busy || !shared.reachable}
@@ -280,11 +296,15 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
                   {shown?.id === address.id && (
                     <label className="share-shown">
                       {shareText.byHand}
-                      <input
-                        readOnly
-                        value={shown.url}
-                        onFocus={(event) => event.target.select()}
-                      />
+                      {shown.lines.map((line) => (
+                        <input
+                          key={line}
+                          readOnly
+                          aria-label={shareText.byHand}
+                          value={line}
+                          onFocus={(event) => event.target.select()}
+                        />
+                      ))}
                     </label>
                   )}
                   {typeof asking === 'object' && asking.id === address.id && (
@@ -293,7 +313,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
                       body={shareText.endBody}
                       action={shareText.endConfirm}
                       busy={busy}
-                      run={() => void run(() => port.end(pageId, address.id))}
+                      run={() => void run(() => port.end(pageId, address.id), shareText.endUnknown)}
                       keep={() => setAsking(undefined)}
                     />
                   )}
@@ -302,7 +322,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
             })}
           </ul>
           <span className="share-status" role="status">
-            {copied && shareText.copiedStatus}
+            {copied && (copied.both ? shareText.copiedBoth : shareText.copiedStatus)}
           </span>
           {shared.reachable && (
             <form
@@ -353,7 +373,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
               body={shareText.stopBody}
               action={busy ? shareText.stopping : shareText.stop}
               busy={busy}
-              run={() => void run(stop)}
+              run={() => void run(stop, shareText.stopUnknown)}
               keep={() => setAsking(undefined)}
             />
           ) : (

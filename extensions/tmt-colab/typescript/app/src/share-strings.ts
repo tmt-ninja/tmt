@@ -8,10 +8,13 @@ export const shareText = {
   choose: 'Choose a workspace',
   noWorkspace: 'There is no workspace to share in. Add one with: tmt colab share workspace add',
   blocksOnly: 'Only a page of blocks can be shared.',
-  goes: (pictures: number, files: number, size: string) =>
-    `Goes out: 1 page${pictures ? `, ${pictures} ${pictures === 1 ? 'picture' : 'pictures'}` : ''}${files ? `, ${files} ${files === 1 ? 'file' : 'files'}` : ''}, ${size}. Comments, chat and history stay here.`,
+  goes: (pictures: number, files: number, size: string, text = '') =>
+    `Goes out: 1 page${pictures ? `, ${pictures} ${pictures === 1 ? 'picture' : 'pictures'}` : ''}${files ? `, ${files} ${files === 1 ? 'file' : 'files'}` : ''}, ${size}${text}. Comments, chat and history stay here.`,
   missing: (names: readonly string[]) =>
     `The page cannot be shared: ${names.join(', ')} ${names.length === 1 ? 'is' : 'are'} not on this computer. Remove the block or add the file again.`,
+  ofText: (text: string, most: string) => `, ${text} of at most ${most} of text`,
+  tooLargeFor: (workspace: string, text: string, most: string) =>
+    `The page is ${text}, and ${workspace} takes at most ${most}. Nothing was sent. Move a part of it to another page, or share it in a workspace on this computer.`,
   start: 'Share page',
   sharing: 'Sharing…',
   sharedIn: (workspace: string) =>
@@ -30,6 +33,8 @@ export const shareText = {
   copy: 'Copy',
   copied: 'Copied',
   copiedStatus: 'The address is on the clipboard.',
+  copiedBoth:
+    'The address and its Authorization header are on the clipboard, one line each. The agent needs both.',
   copyOne: (kind: string, name = '') => `Copy: ${kind} ${name}`.trim(),
   byHand: 'The clipboard is not available. Select and copy the address.',
   end: 'End…',
@@ -61,6 +66,12 @@ export const shareText = {
   unfinished:
     'This takes much longer than usual. Nothing is lost. Look here again later, and stop or share again if it did not end.',
   lost: 'The service at this address does not have the page, or is another service. Nothing was changed. If the right one is gone for good, tmt colab share stop PAGE --keep-local opens this page without the shared text.',
+  shutDown:
+    'The share service is shut down, so nothing new was shared. You can still stop sharing, which brings the shared text back.',
+  unfinishedWorkspace:
+    'This workspace was not finished, and nothing was changed. Run its tmt colab share hosted deploy command again.',
+  daily:
+    'The share service has reached its limit for today, so this was not done. Try again after midnight UTC. You can still stop sharing.',
   disk: 'The disk of the computer that shares pages is full or read-only, so this was not finished. Free some space there, then try again.',
   noRoom:
     'The files of the shared page do not fit into Colab on this computer. Delete pages with files, then stop sharing again. Until then the text and the files stay in the workspace.',
@@ -68,6 +79,10 @@ export const shareText = {
   again: 'Try again',
   unread: 'Whether this page is shared could not be read.',
   refused: 'That was refused, and nothing was changed.',
+  endUnknown:
+    'The service did not confirm that this link has ended, so it may still open. End it again when the service answers.',
+  stopUnknown:
+    'The service did not confirm that sharing has stopped, so links may still open. This page stays read-only. Stop sharing again when the service answers.',
   unknown: 'No clear answer came back. What is shown here is how it is now.',
 };
 

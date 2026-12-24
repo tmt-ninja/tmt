@@ -55,9 +55,14 @@ type Address struct {
 
 // NewAddress makes an address with a secret of its own.
 func NewAddress(kind string, edit bool, name string) Address {
-	secret := make([]byte, 32)
-	_, _ = rand.Read(secret) // it never fails
-	return Address{ID: colabmodel.NewGeneratedID(), Edit: edit, Kind: kind, Name: name, Secret: base64.RawURLEncoding.EncodeToString(secret)}
+	return Address{ID: colabmodel.NewGeneratedID(), Edit: edit, Kind: kind, Name: name, Secret: NewKey()}
+}
+
+// NewKey returns 256 random bits, for an address or for the owner of a hosted service.
+func NewKey() string {
+	raw := make([]byte, 32)
+	_, _ = rand.Read(raw) // it never fails
+	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
 // hash is what the service keeps of an address.
