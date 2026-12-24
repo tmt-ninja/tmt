@@ -1147,6 +1147,72 @@ func TestAShareServiceTakesOnlyItsOwnFolder(t *testing.T) {
 	}
 }
 
+func TestAShareServiceKeepsWhatIsLeftOfALostPageStore(t *testing.T) {
+	exe, err := os.Executable()
+	must(t, err)
+	app, err := testApp()
+	must(t, err)
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	s.stop()
+	folder := filepath.Join(must2(filepath.EvalSymlinks(s.dir))(t), "colab")
+	database := filepath.Join(folder, pagestore.DatabaseName)
+	whole, err := os.ReadFile(database)
+	must(t, err)
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err = os.Remove(database + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	refused := func(left string) {
+		t.Helper()
+		before := tree(t, s.dir)
+		h, err := OpenShare(t.Context(), s.dir, exe, 0, app)
+		if err == nil {
+			must(t, h.Close())
+			t.Fatal("it started without its pages")
+		}
+		for _, part := range []string{"nothing in", "colab/pages.db", "colab/" + left + " is still there", "tmt colab share-service BACKUP", "-new'"} {
+			if !strings.Contains(err.Error(), part) {
+				t.Fatalf("%q is not in: %v", part, err)
+			}
+		}
+		if !maps.Equal(before, tree(t, s.dir)) {
+			t.Fatal("the refusal changed the folder")
+		}
+	}
+	refused(filesFolder)
+	kept, away := filepath.Join(folder, filesFolder), filepath.Join(t.TempDir(), filesFolder)
+	must(t, os.Rename(kept, away))
+	refused(shareKeyName)
+	must(t, os.Rename(away, kept))
+
+	files := tree(t, kept)
+	if len(files) != 1 {
+		t.Fatal(files)
+	}
+	must(t, os.WriteFile(database, nil, 0o600)) // a store without any page
+	startShare(t, s.dir).stop()
+	if !maps.Equal(files, tree(t, kept)) {
+		t.Fatal("a start with an empty store removed files")
+	}
+
+	must(t, os.WriteFile(database, whole, 0o600)) // put back, everything is there
+	again := startShare(t, s.dir)
+	again.read(200)
+	if code, raw := again.ask("GET", "/api/guest/"+id(sharedPageID)+"/files/"+id(pictureID), linkSecret(editLink), nil, nil); code != 200 || !bytes.Equal(raw, picture) {
+		t.Fatal(code)
+	}
+	again.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses", nil, 204)
+	again.owner("DELETE", "pages/"+id(sharedPageID), nil, 204)
+	again.stop()
+	must(t, os.WriteFile(filepath.Join(kept, id(77)), []byte("left by a kill"), 0o600))
+	startShare(t, s.dir).stop()
+	if left := tree(t, kept); len(left) != 0 {
+		t.Fatal("files stayed after the service removed its last page", left)
+	}
+}
+
 // tree is every file below a folder with its content.
 func tree(t *testing.T, dir string) map[string]string {
 	t.Helper()
@@ -1289,16 +1355,21 @@ func TestAKillBetweenAPagesFilesAndItsTextLeavesNoPage(t *testing.T) {
 		t.Fatal("the kill came before the file:", stored())
 	}
 	must(t, os.Remove(s.dir+diesWithAFile))
-	s.killedShare()
+	kill = s.killedShare()
 	s.read(404)
 	if code, _ := s.ask("GET", "/api/guest/"+id(sharedPageID), linkSecret(editLink), nil, nil); code != 401 {
 		t.Fatal("an address without a page opened", code)
 	}
-	if stored() != 0 {
-		t.Fatal("files of no page stayed:", stored())
+	if stored() != 1 { // the store never had a page, so the file could be of a lost one
+		t.Fatal("files beside an empty store:", stored())
 	}
 	if code, raw := s.post(sharedPageID, page, files); code != 204 {
 		t.Fatal(code, string(raw))
+	}
+	kill()
+	kill = s.killedShare()
+	if stored() != 1 {
+		t.Fatal("files of no page stayed:", stored())
 	}
 	if code, raw := s.ask("GET", "/api/guest/"+id(sharedPageID)+"/files/"+id(pictureID), linkSecret(editLink), nil, nil); code != 200 || !bytes.Equal(raw, picture) {
 		t.Fatal(code)
