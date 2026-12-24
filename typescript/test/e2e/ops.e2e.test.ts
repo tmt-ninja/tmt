@@ -1198,10 +1198,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         shell.pane
       );
       fixture.tmux(['send-keys', '-t', shell.pane, '0']);
-      await fixture.waitForCapture(
-        (screen) => screen.includes('keys that work here'),
-        shell.pane
-      );
+      await fixture.waitForCapture((screen) => screen.includes('keys that work here'), shell.pane);
       fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
       await fixture.waitForCapture(
         (screen) => !screen.includes('keys that work here') && /1\s+Agents/.test(screen),
@@ -1875,10 +1872,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       dropRequest();
       await fixture.waitFor(() => reports() === '000', 2_000, 'request dropped again');
       fixture.tmux(['send-keys', '-t', shell.pane, '?']);
-      await fixture.waitForCapture(
-        (screen) => screen.includes('keys that work here'),
-        shell.pane
-      );
+      await fixture.waitForCapture((screen) => screen.includes('keys that work here'), shell.pane);
       expect(reports(), 'an open overlay does not ask').toBe('000');
       fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
       await fixture.waitFor(() => reports() === '110', 5_000, 'mouse asked again after overlay');
