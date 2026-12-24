@@ -1,13 +1,6 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { expect, test, type Page } from '@playwright/test';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-
-const { COLAB_SHARE_BIN: bin, COLAB_SHARE_APP: app } = process.env;
-if (!bin || !app) throw new Error('COLAB_SHARE_BIN and COLAB_SHARE_APP must be set');
+import { block, Service, typeAtEnd, visitor } from './service.js';
 
 const [INTRO, SECOND, HTML] = [randomUUID(), randomUUID(), randomUUID()];
 /** Code on the page that looks for the address in every place a frame can name. */
@@ -23,65 +16,8 @@ const SPY = `<pre id="found">looking</pre><script>
     }).join(' ')), 300);
 </script>`;
 
-/** A share service of this test alone: its own folder, a free port, and no Core. */
-class Service {
-  readonly root = mkdtempSync(path.join(tmpdir(), 'tmt-share-'));
-  readonly dir = path.join(this.root, 'share');
+class Published extends Service {
   readonly page = randomUUID();
-  base = '';
-  #port = '0';
-  #running?: ChildProcess;
-
-  async start() {
-    const home = this.root;
-    const child = spawn(
-      bin!,
-      ['share-service', this.dir, '--port', this.#port, '--app-dir', app!],
-      {
-        env: { PATH: '/usr/bin:/bin', HOME: home, TMT_HOME: path.join(home, 'tmt'), TMPDIR: home },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      },
-    );
-    this.#running = child;
-    let said = '';
-    await new Promise<void>((resolve, reject) => {
-      const late = setTimeout(() => reject(new Error(`no address within 15 s: ${said}`)), 15_000);
-      const hear = (data: Buffer) => {
-        said += data.toString();
-        const [address] = /http:\/\/127\.0\.0\.1:\d+/.exec(said) ?? [];
-        if (!address) return;
-        clearTimeout(late);
-        this.base = address;
-        this.#port = new URL(address).port;
-        resolve();
-      };
-      child.stdout!.on('data', hear);
-      child.stderr!.on('data', hear);
-      child.once('exit', (code) => reject(new Error(`ended with ${code}: ${said}`)));
-    });
-  }
-  async kill() {
-    const child = this.#running!;
-    this.#running = undefined;
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    const gone = once(child, 'exit');
-    child.kill('SIGKILL');
-    await gone;
-  }
-  async stop() {
-    if (this.#running) await this.kill();
-    rmSync(this.root, { recursive: true });
-  }
-  async owner(method: string, route: string, body?: BodyInit, type?: string) {
-    const key = readFileSync(path.join(this.dir, 'colab', 'share.key'), 'utf8').trim();
-    const answer = await fetch(`${this.base}/owner/${route}`, {
-      method,
-      body,
-      headers: { authorization: `Bearer ${key}`, ...(type && { 'content-type': type }) },
-    });
-    if (!answer.ok) throw new Error(`${method} ${route}: ${answer.status} ${await answer.text()}`);
-    return answer.status === 204 ? undefined : answer.json();
-  }
   /** Publishes the page and returns its links. */
   async publish() {
     const link = (edit: boolean) => {
@@ -122,14 +58,6 @@ class Service {
   }
 }
 
-const block = (page: Page, id: string) => page.locator(`[data-block-id="${id}"]`);
-/** A browser of its own: another person. */
-async function visitor(browser: Browser, url: string) {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await page.goto(url);
-  return page;
-}
 /** The names of what this browser keeps for itself. */
 const kept = (page: Page) =>
   page.evaluate(
@@ -147,15 +75,10 @@ const kept = (page: Page) =>
         };
       }),
   );
-async function typeAtEnd(page: Page, id: string, words: string) {
-  await block(page, id).getByText(/\S/).first().click();
-  await page.keyboard.press('End');
-  await page.keyboard.type(words);
-}
 
-let service: Service;
+let service: Published;
 test.beforeEach(async () => {
-  service = new Service();
+  service = new Published();
   await service.start();
 });
 test.afterEach(() => service.stop());

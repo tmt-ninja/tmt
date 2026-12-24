@@ -24,6 +24,7 @@ export async function startDoor(
   world: AcceptanceWorld,
   port = 0,
   network: readonly string[] = [],
+  serve: readonly string[] = [],
 ): Promise<Door> {
   // As a real install and startServe have them: the serve's object-channel handshake asks
   // `tmt remote status` through core, which finds Remote only on the world's PATH. Without the
@@ -41,6 +42,7 @@ export async function startDoor(
     'serve',
     '--json',
     '--no-open',
+    ...serve,
   ]);
   const ready = await colab.event((value) => value.state === 'mounted');
   if (ready.socket !== path.join(world.dataRoot, 'colab', 'door.sock'))
