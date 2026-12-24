@@ -369,7 +369,7 @@ func (app application) terminalOccupant(ctx context.Context, root home.Root, ide
 		return nil, nil
 	}
 	state, err := app.settledTerminal(ctx, root, identity, *binding)
-	if err == nil && state.Ended != nil || !pty.TerminalSilent(err) && processAlive(ctx, binding.Session.Runtime) {
+	if err == nil && state.Ended != nil || !state.Shell && !pty.TerminalSilent(err) && processAlive(ctx, binding.Session.Runtime) {
 		return nil, nil
 	}
 	programs, err := pty.ReadTerminalPrograms(ctx, root, identity, *binding)

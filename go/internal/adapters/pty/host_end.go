@@ -21,7 +21,7 @@ const (
 	// hangupAllowance is what a program may take to end after the hangup, and
 	// killAllowance what the kernel may take after the kill.
 	hangupAllowance = 2 * time.Second
-	killAllowance   = 2 * time.Second
+	killAllowance   = 5 * time.Second
 )
 
 // TerminalPrograms is what runs in a member's built-in terminal.
@@ -128,11 +128,11 @@ func EndTerminalProgram(ctx context.Context, root home.Root, identity core.Ident
 	}
 	stopper, first := terminalStopper(), programs.tree[0].Incarnation
 	// A paused program answers no hangup; the end below still ends it.
-	if _, err := stopper.Send(ctx, first, verifiedstop.Hangup); err != nil && !errors.Is(err, verifiedstop.ErrUnverified) {
+	if err := hangUp(ctx, stopper, first); err != nil && !errors.Is(err, verifiedstop.ErrUnverified) {
 		return err
 	}
 	if !waitTerminalEnded(ctx, root, identity, binding, hangupAllowance) {
-		if err := stopper.End(ctx, first); err != nil {
+		if err := endProcess(ctx, stopper, first); err != nil {
 			return err
 		}
 		if !waitTerminalEnded(ctx, root, identity, binding, killAllowance) {
@@ -140,6 +140,22 @@ func EndTerminalProgram(ctx context.Context, root home.Root, identity core.Ident
 		}
 	}
 	return endLeftBehind(ctx, stopper, programs.tree[1:])
+}
+
+// hangUp and endProcess prove the process right before the signal. Without a
+// limit of its own that read gets 1 s, which a busy host exceeds, and an end
+// would stop halfway.
+func hangUp(ctx context.Context, stopper verifiedstop.Stopper, process runtime.Incarnation) error {
+	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
+	defer cancel()
+	_, err := stopper.Send(ctx, process, verifiedstop.Hangup)
+	return err
+}
+
+func endProcess(ctx context.Context, stopper verifiedstop.Stopper, process runtime.Incarnation) error {
+	ctx, cancel := context.WithTimeout(ctx, terminalBudget)
+	defer cancel()
+	return stopper.End(ctx, process)
 }
 
 func waitTerminalEnded(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, allowance time.Duration) bool {
@@ -164,7 +180,7 @@ func endLeftBehind(ctx context.Context, stopper verifiedstop.Stopper, tree []run
 		if process.Left {
 			continue // It chose to outlive the terminal.
 		}
-		failed = errors.Join(failed, stopper.End(ctx, process.Incarnation))
+		failed = errors.Join(failed, endProcess(ctx, stopper, process.Incarnation))
 	}
 	return failed
 }
@@ -185,7 +201,7 @@ func EndSilentTerminal(ctx context.Context, root home.Root, identity core.Identi
 	}
 	stopper := terminalStopper()
 	supervisor := runtime.Incarnation{PID: int(binding.Server.PID), Start: binding.Server.StartTime}
-	if err := stopper.End(ctx, supervisor); err != nil {
+	if err := endProcess(ctx, stopper, supervisor); err != nil {
 		return err
 	}
 	if err := stopper.WaitExit(ctx, supervisor, killAllowance); err != nil {
