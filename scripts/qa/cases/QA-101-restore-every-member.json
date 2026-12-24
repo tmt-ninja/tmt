@@ -181,6 +181,21 @@
       "what": "Ctrl-C after the layout and before the first start, then a second restore (#8948)"
     },
     {
+      "name": "pruned",
+      "runs": 5,
+      "what": "eight new members start, one save each, before the restore (#8959)"
+    },
+    {
+      "name": "unknown",
+      "runs": 5,
+      "what": "a second restore while a live member is between two conversations (#8960)"
+    },
+    {
+      "name": "midreboot",
+      "runs": 5,
+      "what": "a restore on a busy computer stops in the middle, then the whole computer restarts (#8948, #8959)"
+    },
+    {
       "name": "stores",
       "runs": 3,
       "what": "another TMT data folder is used in a member's pane"

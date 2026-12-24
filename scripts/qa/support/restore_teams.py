@@ -3,7 +3,7 @@
 Each case gets a private World of restore_proof.py and returns (faults, what TMT said); no fault is right.
 The rule behind all of them: after a restart, one plain restore brings back every member that was saved
 and was not taken out on purpose, once, on the host where it was last."""
-import glob, json, os, time
+import glob, json, os, re, time
 
 WAIT = 25
 
@@ -206,6 +206,60 @@ def interrupted(w):
     return faults, f'started before the interrupt: {reached}\n{first}\n===== typed again\n{said}'
 
 
+def pruned(w):
+    """New members and many saves come before the restore, in the same hour; the old team must still be there."""
+    members = team(w, ('Old1', 'tmux'), ('Old2', 'tmux'))
+    w.kill_all()
+    for n in range(3, 11):  # More saves than the five newest that TMT keeps.
+        w.start(f'New{n}', 'tmux', 'claude', 'run', shell(w))
+        members[f'New{n}'] = w.member(f'New{n}')
+        time.sleep(1.2)
+    time.sleep(2)
+    old = json.dumps([open(f).read() for f in glob.glob(w.home + '/tmt/workspace/*/auto-*.json')])
+    said = w.restore()
+    faults = judge(w, members)
+    faults += [f'no saved file has {name} any more' for name in ('Old1', 'Old2') if members[name]['id'] not in old]
+    return faults, saved(w) + said
+
+
+def unknown(w):
+    """A second restore while a live member is between two conversations, so its state is unknown."""
+    members = team(w, ('Clear1', 'tmux'), ('Other2', 'tmux'))
+    w.type(w.pane['Clear1'], '/half-clear')
+    state = lambda: w.query('SELECT b.runtime_state FROM bindings b JOIN identities i ON i.id=b.identity_id WHERE i.name=?', 'Clear1')
+    if not settled(w, lambda: state() == [('unknown',)], 10):
+        raise RuntimeError(f'not tested: the state is {state()}')
+    said = w.restore()
+    faults = judge(w, members)
+    if re.search(r'^Not running|Clear1.*not running', said, re.M):
+        faults.append('the restore calls a member that runs "not running"')
+    return faults, said
+
+
+def midreboot(w):
+    """A restore on a busy computer stops in the middle, the part that runs is saved, and then the whole computer restarts."""
+    members = team(w, *((f'T{n}', 'tmux') for n in range(1, 7)), *((f'P{n}', 'pty') for n in range(1, 3)))
+    w.kill_all()
+    w.slow(.4)
+    first = w.restore()
+    w.slow(0)
+    time.sleep(4)
+    ran = [name for name, m in members.items() if running(w, m)]
+    if not 4 <= sum(name[0] == 'T' for name in ran) < 6:  # More than half, so that the part counts as a whole team.
+        raise RuntimeError(f'not tested: the first restore started {ran}')
+    for name in ran:  # The person works on with the ones that run, and starts one more.
+        pane = (w.member(name) or {}).get('pane')
+        if members[name]['host'] == 'tmux' and pane:
+            w.type(pane, 'hello')
+    w.start('Late9', 'tmux', 'claude', 'run', shell(w))
+    members['Late9'] = w.member('Late9')
+    time.sleep(4)
+    before = saved(w)
+    w.kill_all()
+    said = w.restore()
+    return judge(w, members), f'ran before the reboot: {ran}\n{first}\n{before}\n===== after the reboot\n{said}'
+
+
 def by_hand(w, faults, said):
     """What a person can still do: the command that TMT names for each missing member. It changes no verdict."""
     missing, back = [f.split()[0] for f in faults if f.endswith(' runs 0 times')], []
@@ -225,4 +279,5 @@ def run(w, kind):
 
 CASES = {'partial': partial, 'newteam': newteam, 'unboundtmux': unbound('tmux'), 'unboundpty': unbound('pty'), 'moved': moved,
          'badlatest': damaged('latest'), 'badoldest': damaged('oldest'), 'badnewest': damaged('newest'), 'badindex': damaged('index'),
-         'together': together, 'interrupted': interrupted}
+         'together': together, 'interrupted': interrupted,
+         'pruned': pruned, 'unknown': unknown, 'midreboot': midreboot}

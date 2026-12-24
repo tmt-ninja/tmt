@@ -117,6 +117,13 @@ class World:
             raise Broken(f'tmux {argv[0]}: {out.strip()}')
         return out.strip()
 
+    def slow(self, seconds):
+        """Every tmux call of TMT takes this much longer, as on a busy computer."""
+        os.unlink(self.bin + '/tmux')
+        with open(self.bin + '/tmux', 'w') as f:
+            f.write(f'#!/bin/sh\nsleep {seconds}\nexec {TMUX} "$@"\n')
+        os.chmod(self.bin + '/tmux', 0o755)
+
     def type(self, pane, line):
         self.tmux('send-keys', '-t', pane, '-l', line)
         self.tmux('send-keys', '-t', pane, 'Enter')
@@ -517,10 +524,7 @@ def one(kind, number, args):
             world.install(args.new)
             result['unsaved'] = None  # Reading it here would already touch the store.
         if kind in BUSY:
-            os.unlink(world.bin + '/tmux')
-            with open(world.bin + '/tmux', 'w') as f:
-                f.write(f'#!/bin/sh\nsleep {BUSY[kind]}\nexec {TMUX} "$@"\n')
-            os.chmod(world.bin + '/tmux', 0o755)
+            world.slow(BUSY[kind])
         if kind == 'reuse':
             old = {m['name']: m['pane'] for m in expected.values()}
             world.tmux('new-session', '-d', '-s', 'fresh', '-x', '200', '-y', '60', '/bin/sh')
