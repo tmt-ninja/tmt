@@ -1,6 +1,10 @@
 # Ten runs of the process tests a pull request adds or changes, half of them under load (#8939),
 # in place of ten runs by hand. Advisory: its job names match no required check. Read-only, no
 # secrets, no cache writes; typescript/scripts/repeat-runs.mjs owns the selection and the runs.
+#
+# Green: every named test passed in all its runs; what the selection could not trace to a test was
+# not run. Skipped: nothing was proved; start it again later, or make the runs by hand. Linux only:
+# a test that only macOS runs still needs its runs on a Mac.
 name: Repeat runs
 on:
   pull_request:

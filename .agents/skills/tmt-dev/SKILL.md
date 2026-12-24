@@ -51,15 +51,6 @@ that head; [its header](../../../scripts/hosted-test.sh) owns arguments and exit
 codes, and exit 75 means busy runners, not a result. It runs no native, Docker,
 race, browser or macOS tests and never replaces PR CI or the merge group.
 
-## Repeat runs
-
-A new or changed test that starts real programs runs ten times, some under load,
-before merge. The advisory `Repeat runs` job does this on the pull request, and
-a green job replaces the ten runs by hand. Its selection job names the tests, and
-any helper it could not follow to a test: run those yourself. When the job was
-skipped for busy runners it has proved nothing: start the workflow again later,
-or make the runs with `scripts/hosted-test.sh` or a heavy place.
-
 ## Architecture maintenance
 
 Apply the [maintenance contract](../../../ARCHITECTURE.md#maintenance-contract)
