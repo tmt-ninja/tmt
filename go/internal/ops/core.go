@@ -203,6 +203,7 @@ func resourceError(document any) *SquadError {
 	}
 	failure.Current = Path(document, "error", "current")
 	failure.Agent = Path(document, "error", "agent")
+	failure.Seen = Path(document, "error", "seen")
 	if programs, ok := Path(document, "error", "programs").([]any); ok {
 		for _, program := range programs {
 			if name, ok := Str(program); ok {

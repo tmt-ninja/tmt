@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
@@ -129,4 +130,33 @@ func (b bindingCLI) askAnyway(ctx context.Context, identity core.Identity, bindi
 		refusal.Suggestion = fmt.Sprintf("The user can decide on their own terminal with: %s rm --force -- %s", flavor.Binary, core.CommandWord(string(identity.Name)))
 	}
 	return nil, refusal
+}
+
+// askShellPrograms asks once about programs in the shell that a person has in
+// the terminal of an ended member, for a remove closes that terminal.
+func (b bindingCLI) askShellPrograms(ctx context.Context, identity core.Identity, binding core.Binding) *output.Failure {
+	yes := &stopAPIFence{}
+	check := func() *output.Failure {
+		programs, seen, err := keptShellPrograms(ctx, b.root, identity, binding)
+		return yes.mayEnd(identity.Name, programs, seen, err)
+	}
+	refusal := check()
+	if refusal == nil || len(yes.programs) == 0 {
+		return refusal
+	}
+	answer := notAsked
+	if b.ask != nil {
+		answer = b.ask(shellQuestion(yes.programs, identity.Name))
+	}
+	switch answer {
+	case saidYes:
+		return check()
+	case notAsked:
+		refusal.Suggestion = fmt.Sprintf("The user can decide on their own terminal with: %s rm --force -- %s", flavor.Binary, core.CommandWord(string(identity.Name)))
+	}
+	return refusal
+}
+
+func shellQuestion(programs []string, name core.Name) string {
+	return fmt.Sprintf("%s runs in %s's shell and will end. End it?", strings.Join(programs, ", "), name)
 }

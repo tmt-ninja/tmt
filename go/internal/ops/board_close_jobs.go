@@ -27,8 +27,9 @@ type closeRequest struct {
 	identity, expectedName string
 	act                    closeAct
 	asked                  *askedAgent
-	// end are the programs in the member's shell that the person lets end.
-	end []string
+	// seen is what Core named as it asked about the programs in the member's
+	// shell, which the person lets end.
+	seen any
 }
 
 // askedAgent is the agent that a person's delete is for. The first try finds it;
@@ -177,7 +178,7 @@ func (a *boardApp) closeMemberSubmit(act closeAct) {
 			request.asked = &askedAgent{agent: dialog.result.agent}
 		}
 		if act == actEnd {
-			request.end = dialog.result.err.Programs
+			request.seen = dialog.result.err.Seen
 		}
 	}
 	if a.deletions == nil {
@@ -271,12 +272,8 @@ func applyClose(core *Core, request closeRequest) closeOutcome {
 		if request.act == actStopNow {
 			input.Set("now", true)
 		}
-		if len(request.end) != 0 {
-			end := make([]any, len(request.end))
-			for index, program := range request.end {
-				end[index] = program
-			}
-			input.Set("end", end)
+		if request.seen != nil {
+			input.Set("seen", request.seen)
 		}
 	}
 	value, err := core.APIWithin(operation, input, closeStopWithin)

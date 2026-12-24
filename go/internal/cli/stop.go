@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"slices"
 	"strings"
 	"time"
 
@@ -123,8 +122,8 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 	}
 	report, fence := app.verifiedStop(ctx, root, binder, inv.has("close"), *identity, binding, resume, waiting, nil, stopChoice{})
 	if fence != nil && len(fence.programs) != 0 && app.askPerson(ctx, inv.json, stderr)(
-		fmt.Sprintf("%s runs in %s's shell and will end. End it?", strings.Join(fence.programs, ", "), identity.Name)) == saidYes {
-		report, _ = app.verifiedStop(ctx, root, binder, inv.has("close"), *identity, binding, resume, waiting, nil, stopChoice{end: fence.programs})
+		shellQuestion(fence.programs, identity.Name)) == saidYes {
+		report, fence = app.verifiedStop(ctx, root, binder, inv.has("close"), *identity, binding, resume, waiting, nil, stopChoice{seen: fence.seen})
 	}
 	if failure, ok := report.(*output.Failure); ok && fence != nil && len(fence.programs) != 0 {
 		failure.Suggestion = fmt.Sprintf("The user can decide on their own terminal with: %s stop -- %s", flavor.Binary, core.CommandWord(string(identity.Name)))
@@ -150,8 +149,8 @@ func (app application) stopWithAuxiliaryCleanup(ctx context.Context, root home.R
 
 // stopChoice is what a person decided about a stop.
 type stopChoice struct {
-	now bool
-	end []string
+	now  bool
+	seen []string
 }
 
 type stopAPIFence struct {
@@ -172,9 +171,9 @@ type stopAPIFence struct {
 	suspended bool
 	// now: a person did not want to wait until the agent quits by itself.
 	now bool
-	// end names the programs in the member's shell that a person lets end with
-	// it; programs are those that still need such an answer.
-	end, programs []string
+	// programs run in the member's shell and need a person's yes, for they end
+	// with it. seen is what that yes covers, and what the refusal asks about.
+	programs, seen []string
 }
 
 // stopOnce is a restart's stop: TERM, once more for an agent that was suspended,
@@ -241,14 +240,9 @@ func (app application) stopBoundIdentity(ctx context.Context, closePane bool, id
 	}
 
 	if fence.launched && binding.Session.PlainProgram != nil && bindingShell(*binding.Session.PlainProgram) {
-		programs, err := observer.ChildCommands(ctx, expected.PID)
-		if err != nil {
-			return stopRefusal("PROCESS_ERROR", fmt.Sprintf("What runs in %s's shell could not be read.", identity.Name))
-		}
-		if slices.ContainsFunc(programs, func(program string) bool { return !slices.Contains(fence.end, program) }) {
-			fence.programs = programs
-			return stopRefusal("RUNTIME_CONFLICT", fmt.Sprintf("%s runs in %s's shell and would end with it. Nothing was stopped.",
-				strings.Join(programs, ", "), identity.Name))
+		tree, err := observer.ProgramTree(ctx, expected)
+		if failure := fence.mayEnd(identity.Name, runtime.JobNames(tree), runtime.SeenPrograms(tree), err); failure != nil {
+			return failure
 		}
 	}
 	if failure := app.explicitStop(ctx, identity, *binding, fence, observer, expected); failure != nil {
@@ -260,6 +254,34 @@ func (app application) stopBoundIdentity(ctx context.Context, closePane bool, id
 	// Native stop_identity: an agent alive at the proof is reported stopped.
 	stopped.Outcome = "stopped"
 	return app.finishAPIStop(ctx, closePane, stopped, identity, *binding, fence)
+}
+
+// mayEnd refuses while programs run in the member's shell that no person let
+// end with it.
+func (f *stopAPIFence) mayEnd(name core.Name, programs, seen []string, err error) *output.Failure {
+	switch {
+	case err != nil:
+		return stopRefusal("PROCESS_ERROR", fmt.Sprintf("What runs in %s's shell could not be read.", name))
+	case len(programs) == 0 || !runtime.NewSince(seen, f.seen):
+		return nil
+	}
+	f.programs, f.seen = programs, seen
+	return stopRefusal("RUNTIME_CONFLICT", fmt.Sprintf("%s runs in %s's shell and would end with it. Nothing was stopped.",
+		strings.Join(programs, ", "), name))
+}
+
+// keptShellPrograms are the programs in the shell that a person has in a
+// built-in terminal after the member's agent ended there, and what a yes about
+// them covers.
+func keptShellPrograms(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (programs, seen []string, err error) {
+	if binding.Server.Host != "pty" {
+		return nil, nil, nil
+	}
+	if state, err := pty.ReadTerminalState(ctx, root, identity, binding); err != nil || !state.Shell || state.Ended != nil {
+		return nil, nil, nil // No such shell; the close itself proves the terminal.
+	}
+	read, err := pty.ReadTerminalPrograms(ctx, root, identity, binding)
+	return read.Jobs, read.Seen, err
 }
 
 // settleStopped records the end of an agent whose process is proven gone and
@@ -300,6 +322,12 @@ func (app application) finishAPIStop(ctx context.Context, closePane bool, stoppe
 	if fence.evidence(ctx) == core.BindingEndpointLost {
 		stopped.Pane = "gone"
 		return stopped
+	}
+	if stopped.Outcome == "already_ended" {
+		programs, seen, err := keptShellPrograms(ctx, fence.root, identity, binding)
+		if failure := fence.mayEnd(identity.Name, programs, seen, err); failure != nil {
+			return failure
+		}
 	}
 	if binding.Server.Host == "pty" {
 		expected := endedCloseBinding(binding)

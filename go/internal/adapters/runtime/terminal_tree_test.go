@@ -1,9 +1,16 @@
 package runtime
 
 import (
+	"bufio"
 	"errors"
+	"os"
+	"os/exec"
 	"reflect"
+	"slices"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestTerminalTreeKeepsToOneTerminal(t *testing.T) {
@@ -18,7 +25,7 @@ func TestTerminalTreeKeepsToOneTerminal(t *testing.T) {
   27    25    25    0 ??       /opt/worker
   30     1    30   21 ttys004  /bin/stranger
 `
-	tree, err := terminalTree(rows, 10)
+	tree, err := treeUnder(rows, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,18 +42,74 @@ func TestTerminalTreeKeepsToOneTerminal(t *testing.T) {
 		t.Fatalf("jobs = %v in %+v", names, tree)
 	}
 	for foreground, want := range map[string][]string{"20": nil, "77": {"another program"}} {
-		alone, err := terminalTree("  10     1    10    0 ??       /opt/tmt\n  20    10    20   "+foreground+" ttys004  -zsh\n", 10)
+		alone, err := treeUnder("  10     1    10    0 ??       /opt/tmt\n  20    10    20   "+foreground+" ttys004  -zsh\n", 10)
 		if names := JobNames(alone); err != nil || !reflect.DeepEqual(names, want) {
 			t.Fatalf("a shell alone, foreground %s: %v, %v", foreground, names, err)
 		}
 	}
-	if tree, err := terminalTree(rows, 99); err != nil || tree != nil {
+	if tree, err := treeUnder(rows, 99); err != nil || tree != nil {
 		t.Fatalf("no child: %v, %v", tree, err)
 	}
-	if _, err := terminalTree(rows+"  28    10    28   28 ttys005  /bin/second\n", 10); !errors.Is(err, ErrTerminalProcesses) {
+	if _, err := treeUnder(rows+"  28    10    28   28 ttys005  /bin/second\n", 10); !errors.Is(err, ErrTerminalProcesses) {
 		t.Fatalf("two terminals: %v", err)
 	}
-	if _, err := terminalTree("broken\n", 10); !errors.Is(err, ErrTerminalProcesses) {
+	if _, err := treeUnder("broken\n", 10); !errors.Is(err, ErrTerminalProcesses) {
 		t.Fatalf("broken rows: %v", err)
+	}
+}
+
+func treeUnder(snapshot string, supervisor int) ([]TerminalProcess, error) {
+	processes, err := readProcessTable(snapshot)
+	if err != nil {
+		return nil, err
+	}
+	head, err := processes.onTerminalOf(supervisor)
+	if err != nil || head == nil {
+		return nil, err
+	}
+	return processes.tree(*head)
+}
+
+func TestProgramTreeOfAKnownHead(t *testing.T) {
+	shell := exec.Command("/bin/sh", "-c", "/bin/sleep 60 & echo ready; wait")
+	home := t.TempDir()
+	shell.Env = []string{"HOME=" + home, "PATH=" + clitest.ToolPath, "XDG_CONFIG_HOME=" + home + "/config", "TMT_HOME=" + home + "/tmt", "TMT_GO_HOME=" + home + "/go"}
+	out, err := shell.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := clitest.Start(shell); err != nil {
+		t.Fatal(err)
+	}
+	observer := Observer{Process: process.Runner{}}
+	observed, err := observer.Observe(t.Context(), shell.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("%q, %v", line, err)
+	}
+	tree, err := observer.ProgramTree(t.Context(), observed.Incarnation)
+	if len(tree) == 2 {
+		// Only this test's own child gets the signal.
+		t.Cleanup(func() {
+			if child, err := os.FindProcess(tree[1].PID); err == nil {
+				_ = child.Kill()
+			}
+			_ = shell.Wait()
+		})
+	} else {
+		t.Cleanup(func() { _ = shell.Process.Kill(); _ = shell.Wait() })
+		t.Fatalf("tree %+v, %v", tree, err)
+	}
+	seen := SeenPrograms(tree)
+	if names := JobNames(tree); err != nil || !slices.Equal(names, []string{"sleep"}) || !slices.Equal(seen, []string{observed.Incarnation.Seen(), tree[1].Seen()}) {
+		t.Fatalf("names %q, seen %q, %v", names, seen, err)
+	}
+	if NewSince(seen, append([]string{"1 gone"}, seen...)) || !NewSince(seen, seen[:1]) {
+		t.Fatal("only a program that was not seen is new")
+	}
+	if _, err := observer.ProgramTree(t.Context(), Incarnation{PID: shell.Process.Pid, Start: "an earlier one"}); !errors.Is(err, ErrTerminalProcesses) {
+		t.Fatalf("another process with the head's number: %v", err)
 	}
 }

@@ -91,7 +91,8 @@ func removeByAPI(t *testing.T) builtinRemoval {
 // The board's Close and delete: identity.stop closes the ended member's
 // terminal, so its supervisor is gone when identity.remove follows. That is a
 // lost endpoint, and the remove applies without waiting for a reconcile. A shell
-// that a person opened there after the agent ended goes with the terminal.
+// that a person opened there after the agent ended goes with the terminal, but
+// a program that runs in it needs that person's yes.
 func TestAPIRemoveRightAfterStopClosedTheBuiltinTerminal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
@@ -103,8 +104,8 @@ func TestAPIRemoveRightAfterStopClosedTheBuiltinTerminal(t *testing.T) {
 	launcher := filepath.Join(bin, flavor.Binary)
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
-	for _, shell := range []bool{false, true} {
-		t.Run(fmt.Sprintf("shell opened there %t", shell), func(t *testing.T) {
+	for _, shell := range []string{"", idleSlowShell, busyShell} {
+		t.Run(map[string]string{"": "no shell opened there", idleSlowShell: "a shell", busyShell: "a shell that runs a program"}[shell], func(t *testing.T) {
 			var stopped string
 			remove := removeByAPI(t)
 			result := removeBuiltinOutcomeVia(t, ctx, launcher, flavor.EnvHome, bin, "claude-session-ended",
@@ -119,14 +120,23 @@ func TestAPIRemoveRightAfterStopClosedTheBuiltinTerminal(t *testing.T) {
 					if err != nil {
 						t.Fatalf("member id: %v", err)
 					}
-					if shell {
-						openSlowShell(t, ctx, root)
+					if shell != "" {
+						openShell(t, ctx, root, shell)
 					}
 					frame, _ := json.Marshal(map[string]any{"version": 1, "operation": "identity.stop",
-						"input": map[string]any{"identityId": id, "expectedName": "Member", "close": true}})
-					_, stopped = runInput(ctx, append(frame, '\n'), "api")
+						"input": map[string]any{"identityId": id, "expectedName": "Member", "close": true, "remove": shell == busyShell}})
+					status, out := runInput(ctx, append(frame, '\n'), "api")
+					if stopped = out; shell == busyShell {
+						return "api", status, out
+					}
 					return remove(ctx, root, runInput)
 				})
+			if shell == busyShell {
+				if !strings.Contains(stopped, `"programs":["sleep"],"seen":["`) || !strings.Contains(result, "identities=1 bindings=1 socket=kept") {
+					t.Fatalf("a delete over a running program = %s", result)
+				}
+				return
+			}
 			if !strings.Contains(stopped, `"outcome":"already-ended"`) || !strings.Contains(stopped, `"pane":"closed"`) {
 				t.Fatalf("identity.stop = %s", stopped)
 			}
@@ -138,9 +148,15 @@ func TestAPIRemoveRightAfterStopClosedTheBuiltinTerminal(t *testing.T) {
 	}
 }
 
-// openSlowShell opens a person's shell in the ended member's terminal. Its
-// program ignores the hangup, so the closed terminal needs its whole grace to end.
-func openSlowShell(t *testing.T, ctx context.Context, root home.Root) {
+const (
+	// idleSlowShell runs nothing and ignores the hangup, so the closed terminal
+	// needs its whole grace to end.
+	idleSlowShell = `trap '' HUP; : > "$1"; exec /bin/sleep 300`
+	busyShell     = `/bin/sleep 300 & : > "$1"; wait`
+)
+
+// openShell opens a person's shell in the ended member's terminal.
+func openShell(t *testing.T, ctx context.Context, root home.Root, script string) {
 	t.Helper()
 	store, err := storage.Open(ctx, root)
 	if err != nil {
@@ -150,7 +166,7 @@ func openSlowShell(t *testing.T, ctx context.Context, root home.Root) {
 	entry := readPrivatePTYEntry(t, ctx, store)
 	ready := filepath.Join(root.Dir, "slow-shell")
 	if _, err := pty.RelaunchTerminal(ctx, root, *entry.identity, *entry.binding, ptyprotocol.RelaunchShell,
-		[]string{"/bin/sh", "-c", `trap '' HUP; : > "$1"; while :; do /bin/sleep 1; done`, "sh", ready}); err != nil {
+		[]string{"/bin/sh", "-c", script, "sh", ready}); err != nil {
 		t.Fatal(err)
 	}
 	for {

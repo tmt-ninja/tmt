@@ -169,7 +169,8 @@ command says so. `resume`, `mv`, `rm` and `stop` also take the saved identity UU
 `tmt rm <name>` refuses `AGENT_RUNNING` (exit 5) while the member's recorded agent is
 alive, suspended or unobservable, and removes nothing: run `tmt stop <name>` first. A person on
 their own terminal is asked once whether to delete the member anyway, which stops nothing; the question
-says where the agent may still run. An agent or script never gets past the refusal: it hands the printed
+says where the agent may still run. The same goes for programs in the shell of its terminal, which
+would end with it. An agent or script never gets past the refusal: it hands the printed
 command to the user. When the recorded agent provably ended, a host that does not answer no longer
 matters. A hand-bound pane with no recorded agent removes when its host answers. `--force` only
 confirms removing a saved identity and never overrides this check.

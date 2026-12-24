@@ -1188,10 +1188,12 @@ member's terminal; it gets no keys, and a plain program gets a hangup before TER
 `remove: true` removes the member right after the stop in the same call, as `identity.remove`
 does and with its result; a caller that goes away in between leaves no half-done delete. When both
 fail, the fault is the stop's, with the remove's `agent`. A shell in which programs run is refused with
-their names in `programs`; `end` with those names lets them end with the shell (a person only, like `now`).
+their names in `programs`, also a shell that a person opened in the built-in terminal of an ended
+member; then nothing is removed either. The refusal's `seen`, sent back, lets exactly those end (a
+person only, like `now`); a program that started since is refused again.
 `check: true` changes nothing and answers `running` with the recorded `agent`, or `not-running`.
 With that `agent` in a later stop, another binding, process or start of the process is `conflict`.
-`now` and `end` need it: a yes is always about one agent.
+`now` and `seen` need it: a yes is always about one agent.
 `now: true` skips the keys and starts at TERM, with 3 s before KILL; only a person's own
 terminal, or the board there, may ask for it, and anyone else gets `HUMAN_REQUIRED`.
 Allow the whole call at least 60 s: a shorter limit can end Core between two actions. Without a safe

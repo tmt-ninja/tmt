@@ -119,7 +119,7 @@ func TestDeletingAMember(t *testing.T) {
 		}
 	})
 	t.Run("a program in its shell is asked about once, by name", func(t *testing.T) {
-		app, core, answer, requests, text := begin(t, strings.Replace(unproven, `"signalled":false`, `"signalled":false,"programs":["sleep"]`, 1))
+		app, core, answer, requests, text := begin(t, strings.Replace(unproven, `"signalled":false`, `"signalled":false,"programs":["sleep"],"seen":["41 s1","42 s2"]`, 1))
 		runJobs(t, app, core)
 		if screen := text(); !strings.Contains(screen, "sleep runs in worker's shell and will end.") || strings.Contains(screen, "Delete anyway") {
 			t.Fatalf("question:\n%s", screen)
@@ -127,7 +127,7 @@ func TestDeletingAMember(t *testing.T) {
 		answer(removed)
 		choose(t, app, text, "End it and delete")
 		runJobs(t, app, core)
-		if !strings.Contains(requests(), `"end":["sleep"]`) || app.notice == nil || app.notice.text != "Deleted worker" {
+		if !strings.Contains(requests(), `"seen":["41 s1","42 s2"]`) || app.notice == nil || app.notice.text != "Deleted worker" {
 			t.Fatalf("requests %s, notice %+v", requests(), app.notice)
 		}
 	})

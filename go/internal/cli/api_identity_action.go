@@ -72,7 +72,7 @@ func (app application) apiIdentityAction(root home.Root) api.IdentityActionExecu
 			}
 			app.store = store
 			stopped, fault := app.stopIdentityAPI(ctx, root, binder, action, *identity, binding, resume, result)
-			if !action.Remove {
+			if !action.Remove || fault != nil && len(fault.Programs) != 0 { // A remove would end them too.
 				return stopped, fault
 			}
 			return removeStoppedAPI(ctx, root, binder, *identity, binding, result, fault)
@@ -127,7 +127,7 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 		result.Outcome = "not-running"
 		return result, nil
 	}
-	report, fence := app.verifiedStop(ctx, root, binder, action.Close, identity, binding, resume, nil, nil, stopChoice{now: action.Now, end: action.End})
+	report, fence := app.verifiedStop(ctx, root, binder, action.Close, identity, binding, resume, nil, nil, stopChoice{now: action.Now, seen: action.Seen})
 	signalled := fence != nil && fence.signalled
 	switch report := report.(type) {
 	case stopReport:
@@ -139,7 +139,7 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 		}
 		fault := &api.Fault{Code: report.Code, Message: report.Message, Signalled: &signalled}
 		if fence != nil {
-			fault.Programs = fence.programs
+			fault.Programs, fault.Seen = fence.programs, fence.seen
 		}
 		return nil, fault
 	default:
@@ -187,7 +187,7 @@ func (app application) verifiedStop(ctx context.Context, root home.Root, binder 
 	if !launched && (binding.Session.Runtime == nil || binding.Session.ProviderSessionID == nil || *binding.Session.ProviderSessionID != saved.ProviderSession) {
 		return stopRefusal("RESUME_UNAVAILABLE", fmt.Sprintf(stopUnsure, identity.Name)), nil
 	}
-	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root, waiting: waiting, once: once, launched: launched, now: choice.now, end: choice.end}
+	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root, waiting: waiting, once: once, launched: launched, now: choice.now, seen: choice.seen}
 	report := app.stopWithAuxiliaryCleanup(ctx, root, closePane, identity, binding, fence)
 	if stopped, ok := report.(stopReport); ok && once == nil {
 		stopped.StillListed = takeOut(ctx, root, identity.ID, identity.Name)

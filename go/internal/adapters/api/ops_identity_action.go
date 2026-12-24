@@ -20,8 +20,9 @@ type IdentityAction struct {
 	Close        bool
 	// Now sends TERM at once instead of letting the agent quit. Person only.
 	Now bool
-	// End names the programs in the member's shell that may end with it. Person only.
-	End []string
+	// Seen is what a refusal named: the member's shell and the programs in it,
+	// which may end now. Person only.
+	Seen []string
 	// Remove removes the member after the stop, in the same call.
 	Remove bool
 	// Check only answers which agent a stop would end.
@@ -72,7 +73,7 @@ func (s *requestSession) respondIdentityAction(ctx context.Context, request Requ
 			ExpectedName *string         `json:"expectedName"`
 			Close        *bool           `json:"close"`
 			Now          bool            `json:"now,omitempty"`
-			End          []string        `json:"end,omitempty"`
+			Seen         []string        `json:"seen,omitempty"`
 			Remove       bool            `json:"remove,omitempty"`
 			Check        bool            `json:"check,omitempty"`
 			Agent        *IdentityAgent  `json:"agent,omitempty"`
@@ -81,9 +82,9 @@ func (s *requestSession) respondIdentityAction(ctx context.Context, request Requ
 			return nil, invalid()
 		}
 		input.IdentityID, input.ExpectedName = stop.IdentityID, stop.ExpectedName
-		action.Close, action.Now, action.End, action.Remove = *stop.Close, stop.Now, stop.End, stop.Remove
+		action.Close, action.Now, action.Seen, action.Remove = *stop.Close, stop.Now, stop.Seen, stop.Remove
 		action.Check, action.Agent = stop.Check, stop.Agent
-		if (action.Now || len(action.End) != 0) && action.Agent == nil {
+		if (action.Now || len(action.Seen) != 0) && action.Agent == nil {
 			return nil, invalid() // A yes is always about one agent.
 		}
 	} else if !decodeObject(request.Input, &input) {
@@ -99,7 +100,7 @@ func (s *requestSession) respondIdentityAction(ctx context.Context, request Requ
 	if s.identityAction == nil {
 		return nil, unavailable()
 	}
-	if (action.Now || len(action.End) != 0 || input.Anyway != nil) && (s.isPerson == nil || !s.isPerson(ctx)) {
+	if (action.Now || len(action.Seen) != 0 || input.Anyway != nil) && (s.isPerson == nil || !s.isPerson(ctx)) {
 		command := " rm --force -- "
 		if action.Stop {
 			command = " stop -- "
