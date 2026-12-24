@@ -121,6 +121,8 @@
   display: none;
 }
 .tmt-side-panel[data-leaving] {
+  /* A host page may hide every `hidden` element with `!important`; this one is still on its way. */
+  display: flex !important;
   pointer-events: none;
 }
 /* The panel comes from behind the page's tools, which stay in reach. */
