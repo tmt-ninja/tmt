@@ -27,8 +27,6 @@ import type { PageView } from './transport.js';
 import { PAGE_STORE_PROTOCOL, type PageChannel, type PageLine } from './page-channel.js';
 import { Frames } from './frames.js';
 import {
-  classify,
-  type Classification,
   RECEIPT_TIMED_OUT,
   REPLY_TIMED_OUT,
   ResumeRejected,
@@ -216,11 +214,6 @@ export class Connection {
   #running = 0;
   #resume: RetainedFold | undefined;
   #foldBytes = 0;
-  /** From a kept state on until its first view. */
-  get #resuming() {
-    return this.#resumed && !this.#complete;
-  }
-  #resumed = false;
   #retain: ((state: RetainedFold) => void) | undefined;
   #reuseView: ((previous: Admission) => boolean) | undefined;
   #objectFetch = new AbortController();
@@ -310,7 +303,6 @@ export class Connection {
     this.fold = reconnect?.resume?.fold ?? new Fold();
     this.#resume = reconnect?.resume;
     this.#foldBytes = this.#resume?.bytes ?? 0;
-    this.#resumed = this.#resume !== undefined;
     this.#retain = reconnect?.retain;
     this.#reuseView = reconnect?.reuseView;
     this.#catchup = new Catchup(admission, sharing, this.objects, admission.epoch, reading);
@@ -603,7 +595,8 @@ export class Connection {
         typeof frame.code === 'string' &&
           (SYNC_ERROR_CODES as readonly string[]).includes(frame.code),
       );
-      if (!this.#complete && this.#resume && frame.code === 'RESYNC_REQUIRED')
+      // The serve cannot go on from the kept positions, or finds them wrong.
+      if (this.#resume && ['RESYNC_REQUIRED', 'INVALID', 'GAP'].includes(frame.code))
         throw new ResumeRejected('Retained sync position unavailable');
       // A `CONFLICT` while the only append waiting for its receipt is this device's own
       // checkpoint is the serve's answer to it: it holds another checkpoint at that position. It
@@ -625,12 +618,23 @@ export class Connection {
     }
     if (!this.#complete) {
       requireValue(frame.type === 'catchup');
-      if (!(await this.#catchup.admitValue(frame))) return;
+      let whole;
+      try {
+        whole = await this.#catchup.admitValue(frame);
+      } catch (error) {
+        // What does not fit the kept data says nothing about the page: it is read from the start.
+        if (!this.#resume || error instanceof ResumeRejected) throw error;
+        throw new ResumeRejected('Retained state does not fit', { cause: error });
+      }
+      if (!whole) return;
       if (!this.admission.root) throw new Error(strings.noWraps);
       const updates = this.#catchup.updates;
       try {
+        // Left meanwhile: the kept state is no longer this connection's.
+        requireValue(!this.#stopped);
         const baseline = this.#catchup.baseline;
         const resume = this.#resume;
+        if (resume && !this.fold.idle) throw new ResumeRejected('Retained decoder ended');
         this.#foldBytes += this.#catchup.bytes;
         if (resume && this.#catchup.baselineIdentity !== resume.baseline)
           throw new ResumeRejected('Retained page baseline changed');
@@ -1143,11 +1147,6 @@ export class Connection {
     if (this.#stopped) return;
     if (error) this.#recordClientDrop('connection-failure');
     this.#intentionalClose = error === undefined && !this.#drop;
-    // Kept data that does not fit what the serve has now says nothing about the page: it is read
-    // from the start. A refusal of access, a lost connection or a limit keeps its meaning.
-    const { cause, recovery } = error ? classify(error) : ({} as Partial<Classification>);
-    if (this.#resuming && cause === 'generic' && recovery === 'none')
-      error = new ResumeRejected(error!.message);
     error ??= new Error('Page closed');
     this.#stopped = true;
     this.page?.disconnect(this.#line);
