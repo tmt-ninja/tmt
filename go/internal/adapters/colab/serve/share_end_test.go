@@ -263,7 +263,7 @@ func (l *stuckWrite) heldFrame(t *testing.T, s *runningShare) *guestTab {
 	t.Helper()
 	viewer := s.tab(viewLink, kim)
 	viewer.joinAs("")
-	visit := s.visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
+	visit := s.pages.Visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
 	read, err := visit.Read(t.Context())
 	must(t, err)
 	_, _, err = visit.Edit(t.Context(), read.Revision, insert(object{"id": id(34), "type": "paragraph", "text": "More."}).Edit)

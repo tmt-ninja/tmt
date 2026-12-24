@@ -26,10 +26,10 @@ func sharing(t testing.TB) (string, *Store) {
 	return root, s
 }
 
-func threeAddresses() []Address {
-	return []Address{{ID: editing, Page: page, Edit: true, Kind: BrowserAddress, Made: now},
-		{ID: viewing, Page: page, Kind: BrowserAddress, Made: now},
-		{ID: agents, Page: page, Edit: true, Kind: MCPAddress, Name: "Robin Secretname", Made: now}}
+func threeAddresses() []colabpage.Address {
+	return []colabpage.Address{{ID: editing, Page: page, Edit: true, Kind: colabpage.BrowserAddress, Made: now},
+		{ID: viewing, Page: page, Kind: colabpage.BrowserAddress, Made: now},
+		{ID: agents, Page: page, Edit: true, Kind: colabpage.MCPAddress, Name: "Robin Secretname", Made: now}}
 }
 
 func throughAddress(p *colabpage.Page, id string, number uint64) []*colabpage.Step {
@@ -45,10 +45,10 @@ func TestOnlyAShareServiceHasAddresses(t *testing.T) {
 	want(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(1)}, threeAddresses()[:1]), colabpage.ErrDenied)
 	_, err := s.EndAddresses(t.Context(), editing, "", now)
 	want(t, err, colabpage.ErrDenied)
-	_, err = s.FindAddress(t.Context(), page, secretOf(1), BrowserAddress)
+	_, err = s.FindAddress(t.Context(), page, secretOf(1), colabpage.BrowserAddress)
 	want(t, err, colabpage.ErrDenied)
 	var tables, version int
-	must(t, s.db.QueryRowContext(t.Context(), "SELECT (SELECT count(*) FROM sqlite_schema WHERE name='addresses'), user_version FROM pragma_user_version").Scan(&tables, &version))
+	must(t, s.db.QueryRowContext(t.Context(), "SELECT (SELECT count(*) FROM sqlite_schema WHERE name IN ('addresses','gone','threads','comments')), user_version FROM pragma_user_version").Scan(&tables, &version))
 	if tables != 0 || version != schemaVersion {
 		t.Fatal("a normal store changed", tables, version)
 	}
@@ -61,16 +61,16 @@ func TestOnlyAShareServiceHasAddresses(t *testing.T) {
 
 func TestAnAddressIsFoundByItsSecretAndKind(t *testing.T) {
 	root, s := sharing(t)
-	got, err := s.FindAddress(t.Context(), page, secretOf(3), MCPAddress)
+	got, err := s.FindAddress(t.Context(), page, secretOf(3), colabpage.MCPAddress)
 	must(t, err)
 	if got != threeAddresses()[2] {
 		t.Fatalf("%+v", got)
 	}
-	_, err = s.FindAddress(t.Context(), page, secretOf(3), BrowserAddress)
+	_, err = s.FindAddress(t.Context(), page, secretOf(3), colabpage.BrowserAddress)
 	want(t, err, colabpage.ErrDenied)
-	_, err = s.FindAddress(t.Context(), page, secretOf(4), BrowserAddress)
+	_, err = s.FindAddress(t.Context(), page, secretOf(4), colabpage.BrowserAddress)
 	want(t, err, colabpage.ErrDenied)
-	_, err = s.FindAddress(t.Context(), otherPage, secretOf(1), BrowserAddress)
+	_, err = s.FindAddress(t.Context(), otherPage, secretOf(1), colabpage.BrowserAddress)
 	want(t, err, colabpage.ErrDenied)
 	if bytes.Contains(files(t, root), []byte("Secretname")) {
 		t.Fatal("the name can be read on the disk")
@@ -83,20 +83,20 @@ func TestMakingAnAddressAgainChangesNothing(t *testing.T) {
 	_, err := s.EndAddresses(t.Context(), editing, "", now)
 	must(t, err)
 	must(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(1)}, all[:1])) // a late repeat
-	_, err = s.FindAddress(t.Context(), page, secretOf(1), BrowserAddress)
+	_, err = s.FindAddress(t.Context(), page, secretOf(1), colabpage.BrowserAddress)
 	want(t, err, colabpage.ErrDenied)
 
-	fresh := Address{ID: phone, Page: page, Edit: true, Kind: BrowserAddress, Made: now}
+	fresh := colabpage.Address{ID: phone, Page: page, Edit: true, Kind: colabpage.BrowserAddress, Made: now}
 	elsewhere, viewer, renamed := all[0], all[0], all[2]
 	elsewhere.Page, viewer.Edit, renamed.Name = otherPage, false, "Kim"
 	for _, c := range []struct {
 		hash byte
-		a    Address
+		a    colabpage.Address
 	}{{9, all[0]}, {1, elsewhere}, {1, viewer}, {3, renamed}, {1, fresh}} {
 		// The one before it goes with it.
-		want(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(8), secretOf(c.hash)}, []Address{{ID: laptop, Page: page, Kind: BrowserAddress, Made: now}, c.a}), ErrAddressTaken)
+		want(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(8), secretOf(c.hash)}, []colabpage.Address{{ID: laptop, Page: page, Kind: colabpage.BrowserAddress, Made: now}, c.a}), colabpage.ErrAddressTaken)
 	}
-	want(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(8)}, []Address{{ID: laptop, Page: phone, Kind: BrowserAddress, Made: now}}), colabpage.ErrNoPage)
+	want(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(8)}, []colabpage.Address{{ID: laptop, Page: phone, Kind: colabpage.BrowserAddress, Made: now}}), colabpage.ErrNoPage)
 	list, err := s.Addresses(t.Context())
 	must(t, err)
 	if len(list) != 3 {
@@ -134,7 +134,7 @@ func TestTheAddressIsCheckedWithEveryChange(t *testing.T) {
 	s = openAt(t, root)
 	p = load(t, s, page)
 	want(t, s.Save(t.Context(), p, throughAddress(p, editing, 2)), colabpage.ErrDenied)
-	_, err = s.FindAddress(t.Context(), page, secretOf(1), BrowserAddress)
+	_, err = s.FindAddress(t.Context(), page, secretOf(1), colabpage.BrowserAddress)
 	want(t, err, colabpage.ErrDenied)
 	if a, err := s.OpenAddress(t.Context(), agents); err != nil || a.Ended != 0 {
 		t.Fatal(a, err)
@@ -143,7 +143,7 @@ func TestTheAddressIsCheckedWithEveryChange(t *testing.T) {
 
 func TestEveryAddressOfAPageEndsAtOnceAndGoesWithIt(t *testing.T) {
 	_, s := sharing(t)
-	must(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(5)}, []Address{{ID: laptop, Page: otherPage, Kind: BrowserAddress, Made: now}}))
+	must(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(5)}, []colabpage.Address{{ID: laptop, Page: otherPage, Kind: colabpage.BrowserAddress, Made: now}}))
 	ended, err := s.EndAddresses(t.Context(), "", page, now)
 	must(t, err)
 	if len(ended) != 3 {

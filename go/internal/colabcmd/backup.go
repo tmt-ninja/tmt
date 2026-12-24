@@ -15,7 +15,7 @@ const shareBackupWarning = "This backup is as secret as the service's data folde
 const backupWarning = "This backup is as secret as your Colab data folder: whoever has it can read every page. Never sync it to cloud storage unencrypted."
 
 func (c *command) backupShare(ctx context.Context, to, service string) error {
-	report, err := serve.BackupShare(ctx, service, c.exe, to)
+	report, err := serve.BackupShare(ctx, service, to)
 	if err != nil {
 		return err
 	}

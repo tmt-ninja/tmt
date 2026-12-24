@@ -5,36 +5,67 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
+	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
-// A share service has all it knows in one folder: its space, both keys, the key
-// of whoever shares, and the files. See "Start and data folder" in
+// A share service has all it knows in one folder: the page store with its key,
+// the key of whoever shares, and the files. See "Start and data folder" in
 // share-service-v1.md.
 
 const (
 	pagesKeyName = "pages.key"
 	shareKeyName = "share.key"
 	filesFolder  = "files"
+	// shareSpace names the page store's space: a share service has no other.
+	shareSpace = "share-service"
 )
 
-// FileStore keeps the sealed bytes of files. What Put stored is on the disk when
-// it returns. Deleting what is not there is no error.
-type FileStore interface {
-	Put(id string, sealed []byte) error
-	Get(id string) ([]byte, error)
-	Delete(id string) error
+var (
+	errIsShared  = errors.New("this folder belongs to a Colab share service")
+	errNotShared = errors.New("this folder holds a Colab that is not a share service; name another one")
+)
+
+// refuseShared keeps Colab out of the folder of a share service.
+func refuseShared(root string) error {
+	_, err := os.Lstat(filepath.Join(root, "colab", shareKeyName))
+	if err == nil {
+		return errIsShared
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// refuseSpace keeps a share service out of a Colab's folder, and out of its own
+// from a build that kept comments and files in space.db.
+func refuseSpace(root string) error {
+	_, err := os.Lstat(filepath.Join(root, "colab", "space.db"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = os.Lstat(filepath.Join(root, "colab", shareKeyName)); errors.Is(err, os.ErrNotExist) {
+		return errNotShared
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf(`the share service did not start, and nothing in %[1]s was changed: an earlier build made its pages, and this one cannot read them.
+To bring them home, run the earlier build with: tmt colab share-service '%[1]s'
+Then, in the Colab that shared each page: tmt colab share stop PAGE
+To begin without them, name a new folder: tmt colab share-service '%[1]s-new'`, root)
 }
 
 // fileFolder is a folder with one file for each.
@@ -165,131 +196,51 @@ func shareKey(folder string) (string, error) {
 	return string(raw), nil
 }
 
-// startShare opens the page store of a share service. Its key lies beside it.
-func (s *Server) startShare(ctx context.Context, root string) error {
-	folder := filepath.Join(root, "colab")
-	catalog, err := s.Catalog(ctx)
+// open takes the folder of a share service, and opens what is in it.
+func (h *ShareService) open(ctx context.Context, root string) (err error) {
+	if err = refuseSpace(root); err != nil {
+		return err
+	}
+	lock, err := colabstore.AcquireServeLock(root)
 	if err != nil {
 		return err
 	}
-	if _, err = os.Lstat(filepath.Join(folder, pagestore.DatabaseName)); len(catalog.Pages) > 0 && err != nil {
-		return fmt.Errorf("the addresses of the shared pages are missing, so the share service does not start: %w", err)
-	}
-	unwritten, err := s.owner.Store.Unwritten(ctx)
-	if err != nil {
-		return err
-	}
-	store, _, err := openPages(ctx, root, s.Space(), opening{key: &pagestore.KeyFile{Path: filepath.Join(folder, pagesKeyName)}})
-	if err != nil {
-		return err
-	}
-	if err = store.AllowAddresses(ctx); err != nil {
-		return errors.Join(err, store.Close())
-	}
-	report := func(err error) { log.Printf("colab share: %v", err) }
-	s.owner.Pages = &page.Pages{Local: store, Set: pageowner.NewSet(store, s.owner, unwritten, report), Writer: s.local, Wrote: s.wrote, Shortened: s.shortened}
-	s.owner.Pages.TakeGuestFiles()
-	for _, id := range unwritten {
-		err := s.owner.WriteBack(ctx, id)
-		if errors.Is(err, colabpage.ErrNoPage) {
-			return err
-		}
+	h.Server = &Server{lock: lock, owner: &page.Owner{}, peers: map[*peer]bool{}, guests: map[*guestPeer]bool{}, pending: map[string]pendingSave{}, closed: make(chan struct{})}
+	defer func() {
 		if err != nil {
-			report(&pageowner.Problem{Page: id, Err: err}) // tried again, and readable meanwhile
+			err = errors.Join(err, h.Server.release())
 		}
+	}()
+	folder := filepath.Join(root, "colab")
+	h.store, _, err = openPages(ctx, root, shareSpace, opening{key: &pagestore.KeyFile{Path: filepath.Join(folder, pagesKeyName)}})
+	if err != nil {
+		return err
+	}
+	if err = h.store.AllowAddresses(ctx); err != nil {
+		return errors.Join(err, h.store.Close())
 	}
 	files := filepath.Join(folder, filesFolder)
+	h.pages = sharepage.New(h.store, fileFolder(files), h)
+	h.owner.Pages = &page.Pages{Local: h.store, Set: h.pages.Pages} // closed with the server
+	h.local.ID, _ = h.pages.Attribution(time.Now())["writerId"].(string)
 	if err = os.Mkdir(files, 0o700); err == nil {
 		err = syncFolder(folder)
 	} else if errors.Is(err, os.ErrExist) {
 		err = nil
 	}
-	s.files = fileFolder(files)
 	return err
-}
-
-// newFile is a file that comes with a new page. Blocks name it by its ID.
-type newFile struct {
-	id, name string
-	data     []byte
-}
-
-// sealFiles stores the files of a new page and returns what the page says of
-// them. If it fails, or the page does, forget removes them again.
-func (s *Server) sealFiles(files []newFile) (seal func(colabmodel.ObjectContext, [32]byte) ([]colabmodel.AttachmentDescriptor, error), forget func() error) {
-	var stored []string
-	seal = func(c colabmodel.ObjectContext, secret [32]byte) ([]colabmodel.AttachmentDescriptor, error) {
-		w := objectchannel.Writer{Context: c, Secret: secret, SigningSeed: s.local.Seed, SourceDigest: sourceOfBlocks}
-		var list []colabmodel.AttachmentDescriptor
-		for _, f := range files {
-			d, sealed, err := w.Seal(f.id, f.name, f.data)
-			if err != nil {
-				return nil, err
-			}
-			stored = append(stored, d.ObjectID)
-			if err = s.files.Put(d.ObjectID, sealed); err != nil {
-				return nil, err
-			}
-			list = append(list, d)
-		}
-		return list, nil
-	}
-	return seal, func() (err error) {
-		for _, id := range stored {
-			err = errors.Join(err, s.files.Delete(id))
-		}
-		return err
-	}
-}
-
-// shareFile opens a file that belongs to a page itself.
-func (s *Server) shareFile(v *page.View, id string) ([]byte, error) {
-	for _, c := range v.AttachmentCandidates() {
-		d := c.Descriptor
-		if c.Source != "document" || d.AttachmentID != id {
-			continue
-		}
-		sealed, err := s.files.Get(d.ObjectID)
-		if err != nil {
-			return nil, err
-		}
-		secret, public, err := v.AttachmentKey(d)
-		if err != nil {
-			return nil, err
-		}
-		defer clear(secret[:])
-		return d.Open(sealed, d.Context(), secret, public)
-	}
-	return nil, ErrAttachmentNotFound
 }
 
 // tidyFiles removes the files that no page has. It touches nothing unless it
 // could read every page.
-func (s *Server) tidyFiles(ctx context.Context) error {
-	catalog, err := s.Catalog(ctx)
+func (h *ShareService) tidyFiles(ctx context.Context) error {
+	used, err := h.pages.Objects(ctx)
 	if err != nil {
 		return err
 	}
-	used := map[string]bool{}
-	for _, p := range catalog.Pages {
-		v, err := s.owner.Read(ctx, p.ID)
-		if err != nil {
-			return err
-		}
-		for _, id := range pageObjects(v) {
-			used[id] = true
-		}
-	}
-	folder, ok := s.files.(fileFolder)
+	folder, ok := h.pages.Files.(fileFolder)
 	if !ok {
 		return nil
 	}
 	return folder.keepOnly(used)
-}
-
-func pageObjects(v *page.View) (ids []string) {
-	for _, c := range v.AttachmentCandidates() {
-		ids = append(ids, c.Descriptor.ObjectID)
-	}
-	return ids
 }

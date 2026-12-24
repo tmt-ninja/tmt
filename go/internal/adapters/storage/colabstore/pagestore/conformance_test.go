@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/test/colabpages/storetest"
@@ -28,9 +29,12 @@ func storeFixture(t *testing.T) storetest.Fixture {
 		IsFull: colabstore.DiskRefuses,
 		Invite: func(id string) (string, string) {
 			must(t, s.AllowAddresses(t.Context()))
+			if id == "" { // only makes the store able to share
+				return "none", "none"
+			}
 			address := threeAddresses()[0]
 			address.Page = id
-			must(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(1)}, []Address{address}))
+			must(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(1)}, []colabpage.Address{address}))
 			return address.ID, address.ID
 		},
 		End: func(guest string, writes ...func() error) []error {

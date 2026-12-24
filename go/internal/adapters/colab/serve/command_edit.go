@@ -3,6 +3,8 @@ package serve
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -212,7 +214,7 @@ func (s *Server) storeEdits(ctx context.Context, id string, turn *commandTurn, a
 				continue
 			}
 		}
-		sub, joined, err := owner.JoinCommand(ctx, s.local.ID, w.edit.Agent, signerOf(s.local.ID, "command"), uint64(time.Now().UnixMilli()))
+		sub, joined, err := owner.JoinCommand(ctx, s.local.ID, w.edit.Agent, commandWriter(s.local.ID), uint64(time.Now().UnixMilli()))
 		if err != nil {
 			return stored, err
 		}
@@ -296,4 +298,13 @@ func (s *Server) publishLockRecords(ctx context.Context, id string, choose func(
 		s.hub.Unlock()
 		return operation, out.Revision, nil
 	}
+}
+
+// commandWriter names the one writer of a machine's commands in the page store.
+// Pages have this name stored, so it stays as it was first made.
+func commandWriter(device string) string {
+	sum := sha256.Sum256([]byte("tmt-colab-share-person-v1:" + device + ":command"))
+	sum[6], sum[8] = sum[6]&15|64, sum[8]&63|128
+	raw := hex.EncodeToString(sum[:16])
+	return raw[:8] + "-" + raw[8:12] + "-" + raw[12:16] + "-" + raw[16:20] + "-" + raw[20:]
 }

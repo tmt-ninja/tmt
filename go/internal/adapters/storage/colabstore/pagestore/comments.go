@@ -51,12 +51,8 @@ func (s *Store) Say(ctx context.Context, p *colabpage.Page, c colabpage.Said) er
 		if err != nil {
 			return err
 		}
-		var may bool
-		if err = tx.QueryRowContext(ctx, "SELECT "+s.may(c.Guest), sql.Named("page", p.ID), sql.Named("device", c.Guest), sql.Named("guest", c.Guest)).Scan(&may); err != nil {
+		if err = s.admits(ctx, tx, p.ID, c.Guest); err != nil {
 			return err
-		}
-		if !may {
-			return colabpage.ErrDenied
 		}
 		value, err := h.sealJSON(commentValue{c.Name, c.Body}, "comment", p.ID, c.Thread.Id, c.Sequence, c.ID, c.Writer, c.Revision, c.At, c.Deleted)
 		if err != nil {
