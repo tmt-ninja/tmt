@@ -217,7 +217,6 @@ def locked(w):
     while time.time() < end and not w.agents():
         if 'Which one?' in (w.screen(pane).rstrip().splitlines() or [''])[-1]:
             w.type(pane, '')
-            asked[0] = (pane, asked[0][1])
         time.sleep(.05)
     store = sqlite3.connect(w.home + '/tmt/tmt.db', isolation_level=None, timeout=10)
     try:
