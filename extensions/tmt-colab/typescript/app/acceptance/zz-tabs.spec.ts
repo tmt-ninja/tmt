@@ -33,7 +33,10 @@ async function watch(page) {
       return void requestAnimationFrame(look);
     }
     new PerformanceObserver((list) => list.getEntries().forEach((e) => log.long.push([e.startTime, e.duration]))).observe({ type: 'longtask' });
-    addEventListener('pointerdown', (event) => (log.click = event.timeStamp), true);
+    addEventListener('pointerdown', (event) => {
+      log.click = event.timeStamp;
+      window.contentCounts = Object.create(null);
+    }, true);
     let last = '';
     let before = performance.now();
     const read = (now) => {
@@ -113,7 +116,7 @@ test('tab switches', async () => {
     const results = [];
     const failures = [];
     // Round 0 is traced and not counted.
-    for (let round = 0; round <= ROUNDS; round++) {
+    for (let round = 1; round <= ROUNDS; round++) {
       for (const row of windows) {
         const page = await owner.context.newPage();
         const ended = [];
@@ -144,7 +147,7 @@ test('tab switches', async () => {
           };
           await leave(row[0]);
           for (const [visit, name] of [...others.map((one) => ['first', one]), ['return', row[0]], ...others.map((one) => ['return', one])]) {
-            const traced = round === 0;
+            const traced = false;
             now = `${name}, ${visit}`;
             const id = pages[name].id;
             await page.evaluate(({ id, name }) => { const log = window.speed; log.shots.length = log.long.length = log.still.length = 0; log.live = log.click = 0; log.want = id; log.name = `${name} 0`; }, { id, name });
@@ -181,7 +184,19 @@ test('tab switches', async () => {
             const long = log.long.map(([t, took]) => [since(t), Math.round(took)]).filter(([t, took]) => t + took > 0);
             const still = log.still.map(([t, took]) => [since(t), Math.round(took)]).filter(([t, took]) => t + took > 0);
             const first = name === 'HTML' ? since(html - log.origin) : (shots.find((shot) => shot.t >= 0 && shot.tab === id && shot.first.startsWith(`${name} 0`))?.t ?? null);
-            results.push({
+            const counts = await page.evaluate(() => {
+              const ids = [...document.querySelectorAll('.structured-page-stage [data-block-id]')].map(n => n.dataset.blockId);
+              const byBlock = Object.fromEntries(ids.map(id => [id, window.contentCounts[id] ?? 0]));
+              const histogram = {};
+              for (const n of Object.values(byBlock)) histogram[n] = (histogram[n] || 0) + 1;
+              return { byBlock, histogram, mounted: ids.length, all: Object.keys(window.contentCounts).length };
+            });
+            console.log('CONTENT', name, visit, JSON.stringify(counts.histogram), counts.mounted, counts.all);
+            const expected = {Text:135,Comments:90,Pictures:48,Mockups:50,HTML:0,Large1:522,Large2:522}[name] ?? 30;
+            expect(counts.mounted).toBe(expected);
+            expect(Object.keys(counts.byBlock)).toHaveLength(expected);
+            expect(counts.histogram[0]).toBeUndefined();
+            results.push({ counts,
               round, tabs: TABS, cpu: CPU, panel: PANEL, name, visit, traced,
               marked: shots.find((shot) => shot.t >= 0 && shot.tab === id)?.t ?? null,
               content: first,

@@ -694,3 +694,25 @@ test('the pointer leaves the focus on the strip: a close, "+N" and the phone lis
   await shown(page, 15);
   await expect(count).toBeFocused();
 });
+
+test('an outgoing invisible workspace cannot receive focus during load', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(2), { wait: 2000 });
+  await shown(page, 1);
+  await tab(page, 3).click();
+  const pending = page.locator('#tabs-fixture main[data-page-opening]');
+  await expect(pending).toHaveCount(1);
+  const result = await pending.evaluate(main => {
+    const old = main.querySelector('.workspace')!;
+    const focusable = [...old.querySelectorAll<HTMLElement>('button:enabled, a[href], [tabindex="0"], iframe')];
+    for (const node of focusable) {
+      node.focus();
+      if (document.activeElement === node) return { focused: node.tagName, opacity: getComputedStyle(old).opacity };
+    }
+    return { focused: '', opacity: getComputedStyle(old).opacity };
+  });
+  console.log('FOCUS',result);
+  await reviewScreenshot(page,'outgoing-focus.png');
+  await shown(page, 3);
+  expect(result.focused).toBe('');
+});

@@ -29,6 +29,7 @@ jobs:
     permissions:
       contents: read
     env:
+      GOFLAGS: -trimpath
       TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
       TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
     steps:
@@ -47,6 +48,11 @@ jobs:
       - name: Install frozen app tooling
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Count each Content invocation in prototype
+        run: |
+          file=extensions/tmt-colab/typescript/app/src/structured-page.tsx
+          test "$(grep -c 'const typing = !rest.readonly' "$file")" = 1
+          sed -i '/const typing = !rest.readonly/i\  const hits = (globalThis as {contentCounts?: Record<string,number>}).contentCounts; if (hits) hits[block.id] = (hits[block.id] ?? 0) + 1;' "$file"
       - name: Build the app before embedding it
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match build
@@ -70,6 +76,12 @@ jobs:
           ref: ${{ inputs.base }}
           path: base
           persist-credentials: false
+      - name: Count each Content invocation in base/
+        if: inputs.base != ''
+        run: |
+          file=base/extensions/tmt-colab/typescript/app/src/structured-page.tsx
+          test "$(grep -c 'const typing = !rest.readonly' "$file")" = 1
+          sed -i '/const typing = !rest.readonly/i\  const hits = (globalThis as {contentCounts?: Record<string,number>}).contentCounts; if (hits) hits[block.id] = (hits[block.id] ?? 0) + 1;' "$file"
       - name: Build the executables of the other commit
         if: inputs.base != ''
         working-directory: base
@@ -90,7 +102,7 @@ jobs:
         working-directory: typescript
         shell: bash
         env:
-          TABS: ${{ matrix.tabs }}
+          TABS: ${{ matrix.what == 'large' && 2 || matrix.tabs }}
           CPU: ${{ matrix.cpu }}
           ROUNDS: ${{ inputs.rounds }}
           PANEL: ${{ matrix.panel }}
@@ -109,21 +121,26 @@ jobs:
           measure() {
             mkdir -p "$SPEED_DIR/$1"
             TMT_COLAB_APP_DIR="$2/extensions/tmt-colab/typescript/app/dist" TMT_ACCEPTANCE_BIN_DIR="$2/go/bin/real-binaries" SPEED_DIR="$SPEED_DIR/$1" \
-              pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off "$spec" 2>&1 | tee "$SPEED_DIR/$1/run.log"
+              env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off "$spec" 2>&1 | tee "$SPEED_DIR/$1/run.log"
           }
           failed=0
           spec=zz-tabs.spec.ts; if [ "$AGENT" = true ]; then spec=zz-agent.spec.ts; elif [ "$KEPT" = true ]; then spec=zz-kept.spec.ts; fi
-          # Base, new, base: a computer that gets slower or faster in between shows.
+          # Count calls in one cycle per build. Timing is measured separately.
           if [ -n "$BASE" ]; then measure base-1 "$GITHUB_WORKSPACE/base" || failed=1; fi
           measure new "$GITHUB_WORKSPACE" || failed=1
-          if [ -n "$BASE" ]; then measure base-2 "$GITHUB_WORKSPACE/base" || failed=1; fi
+
           exit $failed
-      - name: Source maps of the same bundle, for reading the profiles
-        if: always()
-        working-directory: extensions/tmt-colab/typescript/app
+      - name: Exercise navigation, text, admission and the panel
+        if: "!cancelled() && matrix.what == 'tabs'"
+        working-directory: typescript
         run: |
-          node_modules/.bin/vp build --mode module --sourcemap hidden --outDir "$SPEED_DIR/map" || true
-          find "$SPEED_DIR/map" -type f ! -name '*.map' ! -name '*.js' -delete
+          set -euo pipefail
+          export COLAB_CAPTURE_DIR="$SPEED_DIR/captures"
+          app() { env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match "$@"; }
+          failed=0
+          app test:acceptance --workers=1 --reporter=list --trace off kept-pages.spec.ts kept-pages-serve.spec.ts tab-update-marks.spec.ts zz-partial.spec.ts || failed=1
+          app test:browser --trace off --reporter=list,../../../../design/browser-ui/e2e/web-server-reporter.ts document-tabs-steady.spec.ts document-tabs.spec.ts || failed=1
+          exit $failed
       - if: always()
         uses: actions/upload-artifact@v4
         with:
