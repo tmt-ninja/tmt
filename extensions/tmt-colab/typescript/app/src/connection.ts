@@ -1106,6 +1106,37 @@ export class Connection {
       );
   }
 
+  /** The reader leaves the page: the connection ends, and its applied state goes to the caller, who
+   * closes it. Nothing where the state is not whole, by the same rule as after a lost connection. */
+  leave(): RetainedFold | null {
+    const state = this.#stopped ? null : this.#applied();
+    if (state) this.#retain = undefined;
+    this.#left = state !== null;
+    this.close();
+    return state;
+  }
+  #left = false;
+  /** Only an idle, fully applied state can pair these stream positions with this fold. A close
+   * during admission or apply, outstanding writes or a decoder failure bootstraps again. */
+  #applied(): RetainedFold | null {
+    const cursors = this.#retain && this.#complete ? this.objects.cursors() : [];
+    return !this.admission.reader &&
+      this.fold.idle &&
+      this.#running === 0 &&
+      cursors.length > 0 &&
+      cursors.length <= 256 &&
+      this.#receipts.size === 0 &&
+      this.#reply === null &&
+      this.#pageReply === null
+      ? {
+          objects: this.objects,
+          fold: this.fold,
+          baseline: this.#catchup.baselineIdentity,
+          projection: this.#projection,
+        }
+      : null;
+  }
+
   close(error?: Error) {
     if (this.#stopped) return;
     if (error) this.#recordClientDrop('connection-failure');
@@ -1116,32 +1147,13 @@ export class Connection {
     this.#objectFetch.abort();
     this.#frames.close();
     this.#catchup.close();
-    // Only an idle, fully applied state can pair these stream positions with this fold.
-    // A transport close during admission/apply, outstanding writes or decoder failure bootstraps.
     if (this.#retain && this.#resume && error.message === SYNC_DISCONNECTED) {
       // A retry that dropped before touching the worker can return the original snapshot.
       this.#retain(this.#resume);
     } else {
-      const cursors = this.#retain && this.#complete ? this.objects.cursors() : [];
-      if (
-        this.#retain &&
-        !this.admission.reader &&
-        error.message === SYNC_DISCONNECTED &&
-        this.fold.idle &&
-        this.#running === 0 &&
-        cursors.length > 0 &&
-        cursors.length <= 256 &&
-        this.#receipts.size === 0 &&
-        this.#reply === null &&
-        this.#pageReply === null
-      ) {
-        this.#retain({
-          objects: this.objects,
-          fold: this.fold,
-          baseline: this.#catchup.baselineIdentity,
-          projection: this.#projection,
-        });
-      } else this.fold.close();
+      const state = error.message === SYNC_DISCONNECTED ? this.#applied() : null;
+      if (state) this.#retain!(state);
+      else if (!this.#left) this.fold.close();
     }
     this.#resume = undefined;
     this.#socket.onopen =

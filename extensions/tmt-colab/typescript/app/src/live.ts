@@ -50,6 +50,7 @@ import type {
 import { SessionEndedError, SessionEvictedError, type RemoteClient } from './ask-remote.js';
 import { classify, ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
 import { Admission } from './admission.js';
+import type { KeptPages } from './kept-pages.js';
 import { blockFrameFits, Connection, SAVE_REPLY_MS, type RetainedFold } from './connection.js';
 import { PageChannel } from './page-channel.js';
 import { Writer, type OwnCompaction } from './writer.js';
@@ -177,6 +178,12 @@ export class Live implements PageBinding {
     this.#retainedFold?.fold.close();
     this.#retainedFold = null;
   }
+  /** A page that is left while it is live and whole keeps its state for the way back. */
+  #keep() {
+    if (!this.kept || this.#error || this.#opening?.pending) return;
+    const state = this.#connection?.leave();
+    if (state) this.kept.keep(this.page.pageId, state);
+  }
   #opening: LiveOpen | null = null;
   #attempts = 0;
   #ownerDevice = false;
@@ -210,7 +217,10 @@ export class Live implements PageBinding {
     remote: RemoteClient | null = null,
     private sessionOwner?: LiveSessionOwner,
     before?: Pick<Live, 'texts'>,
+    /** The state of pages this window left; going back to one reads only what changed (#8815). */
+    private readonly kept?: KeptPages,
   ) {
+    this.#retainedFold = kept?.take(page.pageId) ?? null;
     // What is typed in this tab goes on where it was, and so does the order of what it shows: a
     // save the binding before still waits for ends in the same order.
     this.texts = (before?.texts ?? new PageChannel()).hold();
@@ -1867,6 +1877,7 @@ export class Live implements PageBinding {
     if (this.#closed) return;
     this.#closed = true;
     this.#discardFold();
+    this.#keep();
     this.#workFactsRequest?.abort();
     clearTimeout(this.#workFactsTimer);
     this.#cancelTodoRetries();

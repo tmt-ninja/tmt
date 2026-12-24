@@ -340,6 +340,59 @@ it('reuses an admitted zero-entry fold without worker apply or publication', asy
   }
 });
 
+it.each(['whole', 'still working', 'never complete', 'already lost'] as const)(
+  'hands over its state when the reader leaves a page that is %s only if nothing is missing (#8815)',
+  async (when) => {
+    const retain = vi.fn((state: RetainedFold) => state.fold.close());
+    const { connection } =
+      when === 'never complete'
+        ? {
+            connection: new Connection(
+              {
+                ...scope,
+                root: new Uint8Array(32),
+                closeKeys() {},
+                validatePage: vi.fn(),
+                registration: { deviceId: author, syncUrl: 'wss://example.test/colab/sync' },
+              } as unknown as Admission,
+              new URL('https://example.test/colab/'),
+              'private',
+              vi.fn(),
+              vi.fn(),
+              undefined,
+              false,
+              undefined,
+              false,
+              { retain },
+            ),
+          }
+        : await open(false, undefined, { retain });
+    connection.ready.catch(() => {});
+    provenance.cursors = [
+      {
+        streamId: author,
+        namespace: 'content',
+        seq: '4',
+        envelopeHash: encodeBinary(new Uint8Array(32)),
+      },
+    ];
+    let finish = () => {};
+    if (when === 'whole') await connection.run(async () => {});
+    if (when === 'still working')
+      connection.run(() => new Promise<void>((resolve) => (finish = resolve))).catch(() => {});
+    if (when === 'already lost') connection.close(new Error('Decoder unavailable: closed'));
+    closedFolds.mockClear();
+    const state = connection.leave();
+    finish();
+    if (when === 'whole') expect(state?.fold).toBe(connection.fold);
+    else expect(state).toBeNull();
+    // Whoever takes the state closes its decoder; otherwise the connection does, once.
+    expect(closedFolds).toHaveBeenCalledTimes(when === 'whole' || when === 'already lost' ? 0 : 1);
+    expect(retain).not.toHaveBeenCalled();
+    expect(connection.active).toBe(false);
+  },
+);
+
 function broadcast(chains = true) {
   return {
     ...scope,
