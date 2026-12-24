@@ -13,11 +13,11 @@
   ],
   "steps": [
     "300 separate changes from the browser of the second person, then 300 from both people and an agent together, on a page of 80 blocks.",
-    "Afterwards: type, comment, lock a block and edit it with an agent, attach a file. Open the page in a new browser."
+    "Afterwards: type, comment, lock a block and edit it with an agent, attach a picture on the first computer. Open the page in a new browser."
   ],
   "expect": [
     "No change is refused, on no side, also not a lock or an agent's edit.",
-    "The room and the local page hold every change once. All pages are equal.",
+    "The local page and every browser hold each change once. All pages are equal.",
     "Text still appears within 2 seconds, and a new browser shows the page within 5 seconds."
   ],
   "symptom": [

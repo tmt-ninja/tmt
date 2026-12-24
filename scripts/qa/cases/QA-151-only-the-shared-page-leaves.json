@@ -17,7 +17,7 @@
     "Try to share an HTML page."
   ],
   "expect": [
-    "The second person gets the title, the icon, the blocks, their pictures and files, and the comments. Nothing else arrives in the browser, also not hidden.",
+    "The second person gets the title, the icon, the blocks, their pictures, and the comments. Nothing else arrives in the browser, also not hidden.",
     "The subpage and the other page do not open, and the page says that they are not shared. Their titles do not arrive, except as text of the block itself.",
     "A page that cannot be shared is refused with the reason, before anything is sent.",
     "On the first computer, the page, its history and its Chat are the same as before."

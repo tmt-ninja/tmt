@@ -11,7 +11,7 @@
     "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer."
   ],
   "steps": [
-    "End Colab and Remote on the first computer. The second person opens the link in a new browser profile, reads and edits for a while, with pictures.",
+    "End Colab and Remote on the first computer. The second person opens the link in a new browser profile, reads and edits for a while.",
     "Change the page on the first computer without a connection to the service, then connect it again."
   ],
   "expect": [

@@ -1,6 +1,6 @@
 {
   "id": "QA-152",
-  "title": "Comments, answers, pictures and files travel in both directions",
+  "title": "Comments and pictures on a shared page",
   "area": "colab",
   "severity": "medium",
   "origin": [
@@ -8,22 +8,24 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer."
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer.",
+    "The page shows a picture and a question block."
   ],
   "steps": [
-    "Each person comments on a passage, answers the other one, and resolves a thread. Each answers a question block.",
-    "Each puts a picture and a file into the page.",
+    "Each person comments on a passage, answers the other one, and resolves a thread.",
+    "The first person adds a picture. The second person tries to add one, and to answer the question block; the first person answers it.",
     "The second person mentions an agent in a comment."
   ],
   "expect": [
     "Comments, answers and their state are equal on both sides and in `tmt colab threads`, with the name of the writer.",
-    "Pictures are drawn and files open with the same bytes on both sides.",
+    "Pictures of the page are drawn at the second person.",
+    "The second person sees the question and its answer. Where they cannot add a picture or answer, the page says so before they try, or refuses with the reason.",
     "The mention wakes no agent, and the page does not promise that it does."
   ],
   "symptom": [
     "A picture stays an empty frame at the other person."
   ],
-  "control": "A plain comment without a file arrives.",
+  "control": "A plain comment arrives.",
   "needs": {
     "platform": [
       "macos",

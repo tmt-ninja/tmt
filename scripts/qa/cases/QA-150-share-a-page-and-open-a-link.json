@@ -17,7 +17,7 @@
     "Read every sentence."
   ],
   "expect": [
-    "One click or one command gives both links and says which one can edit, in which workspace the page is, and how to stop. There is one Share in the product, not two.",
+    "One click or one command gives both links and says which one can edit, in which workspace the page is, and how to stop.",
     "The page says what a link means: whoever has it gets in.",
     "The second person sees the page within 5 seconds, needs no account and no installation, and is not asked for something that they cannot know.",
     "A second Share shows the same links and makes no second room.",

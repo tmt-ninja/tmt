@@ -13,12 +13,14 @@
   ],
   "steps": [
     "Share one page in each, and one without a name. Edit all of them.",
-    "End the service of one workspace and share a page there. Do it with the default one, too. Name a workspace that does not exist."
+    "End the service of one workspace and share a page there. Do it with the default one, too. Name a workspace that does not exist.",
+    "Add a workspace whose address is not on this computer."
   ],
   "expect": [
     "The answer of the command and the page name the workspace. Each page is only in the folder of its own service.",
     "If a workspace cannot be reached, nothing is shared. The error names the workspace and the next step. The page never goes to the other one.",
-    "Pages in the other workspace go on without a break."
+    "Pages in the other workspace go on without a break.",
+    "An address outside this computer is refused with \"not yet\", and nothing connects to it."
   ],
   "symptom": [
     "The page is in the workspace of somebody else."

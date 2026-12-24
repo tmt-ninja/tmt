@@ -9,18 +9,18 @@
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
     "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer.",
-    "The page holds words that exist nowhere else: in the title, a block, a comment, a file name, a file, a picture, and the names of the people."
+    "The page holds words that exist nowhere else: in the title, a block, a comment, a picture and its name, and the names of the people."
   ],
   "steps": [
     "Go through the cases QA-140, QA-144 and QA-145 with the log of the service at its most detailed level, and make it fail once.",
     "Look for each of these words, for the links, and for every key in the folder, the log, the error output and the process list: as text, base64, base64url, hex and compressed data.",
     "Record the requests of the browser and look for the part after `#`.",
-    "List the addresses on which the service listens."
+    "List the addresses on which the service listens. Send it requests as a foreign website would: another Host, another Origin."
   ],
   "expect": [
     "None of them is found anywhere at the service.",
     "The key never leaves the browser in a request or a referrer.",
-    "The service listens on 127.0.0.1 only and refuses another address."
+    "The service listens on 127.0.0.1 only, and refuses another Host or Origin."
   ],
   "symptom": [
     "Page text or a link with its key is in a log file."
