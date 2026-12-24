@@ -1,6 +1,7 @@
 import { type BlockImage, ImageBlock } from '@tmt/browser-ui/blocks';
 import {
   createContext,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
@@ -47,23 +48,44 @@ export function attachmentOf(
 
 export type BlockImageSource = DocumentImageInput;
 
-export const BlockImagesContext = createContext<BlockImageSession | undefined>(undefined);
+const BlockImagesContext = createContext<BlockImageSession | undefined>(undefined);
 
-export function useBlockImageSession(source: BlockImageSource | undefined) {
+function openSession(binding: BlockImageSource['binding'], scope: string | undefined) {
+  if (binding && scope !== 'closed' && scope !== 'blocked')
+    return new BlockImageSession(binding, scope);
+}
+
+function useBlockImageSession(source: BlockImageSource | undefined) {
   const binding = readableBinding(source);
   const scope = binding?.scope?.();
-  const [session, setSession] = useState<BlockImageSession>();
+  const [session, setSession] = useState(() => openSession(binding, scope));
   useLayoutEffect(() => {
-    if (!binding || scope === 'closed' || scope === 'blocked') return;
-    const next = new BlockImageSession(binding, scope);
-    setSession(next);
-    return () => next.close();
+    // The first drawing's own session, unless its effects ran before and closed it.
+    const own = session?.matches(binding, scope) ? session : openSession(binding, scope);
+    setSession(own);
+    return () => own?.close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [binding, scope]);
   const current = session?.matches(binding, scope) ? session : undefined;
   useLayoutEffect(() => {
     current?.sync(source?.descriptors ?? []);
   }, [current, source?.descriptors]);
   return current;
+}
+
+/** The images of the blocks inside: a new session draws the image blocks and no other. */
+export function BlockImages({
+  source,
+  children,
+}: {
+  source: BlockImageSource | undefined;
+  children: ReactNode;
+}) {
+  return (
+    <BlockImagesContext.Provider value={useBlockImageSession(source)}>
+      {children}
+    </BlockImagesContext.Provider>
+  );
 }
 
 function useBlockImages(
