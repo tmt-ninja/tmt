@@ -472,7 +472,9 @@ it.each(['position pruned', 'revoked during recovery'] as const)(
         expect(failed).toHaveBeenCalledWith(expect.objectContaining({ reason: 'revoked' }));
       } else {
         connectionPlans.push({
+          // As the real one: it closes the decoder it was given, then says why.
           get ready() {
+            connections[1]!.reconnectOptions!.resume!.fold.close();
             return Promise.reject(new ResumeRejected());
           },
           constructed: () => {},
