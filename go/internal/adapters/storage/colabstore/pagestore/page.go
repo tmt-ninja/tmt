@@ -217,7 +217,7 @@ func (s *Store) Save(ctx context.Context, p *Page, steps []*Step) error {
 				return err
 			}
 			if step.Writer != "" {
-				result, err = tx.ExecContext(ctx, "UPDATE writers SET number=@number,hash=@hash,revision=@revision,at=@at WHERE page=@page AND writer=@writer AND device=@device AND number=@number-1 AND "+may(step.Guest),
+				result, err = tx.ExecContext(ctx, "UPDATE writers SET number=@number,hash=@hash,revision=@revision,at=@at WHERE page=@page AND writer=@writer AND device=@device AND number=@number-1 AND "+s.may(step.Guest),
 					sql.Named("number", step.From.Number), sql.Named("hash", step.From.Hash), sql.Named("revision", step.Change.Revision), sql.Named("at", step.Change.At),
 					sql.Named("page", p.ID), sql.Named("writer", step.Writer), sql.Named("device", step.From.Device), sql.Named("guest", step.Guest))
 				if err = one(result, err, ErrDenied); err != nil {
@@ -366,8 +366,11 @@ func (s *Store) versions(ctx context.Context, p *Page, now uint64, suffix string
 }
 
 // may is the SQL that lets a device change a page: one of the owner's, or one of
-// the guest, if there is one.
-func may(guest string) string {
+// the guest, if there is one. A share service's guest is an address.
+func (s *Store) may(guest string) string {
+	if guest != "" && s.addresses.Load() {
+		return "@device=@guest AND EXISTS(SELECT 1 FROM addresses a WHERE a.id=@guest AND a.page=@page AND a.edit=1 AND a.ended IS NULL)"
+	}
 	if guest != "" {
 		return "EXISTS(SELECT 1 FROM guests g JOIN guest_devices d ON d.member=g.member WHERE g.page=@page AND d.device=@device AND g.member=@guest AND g.live=1 AND g.joined IS NOT NULL)"
 	}
@@ -378,7 +381,7 @@ func may(guest string) string {
 // member whose device it is, or empty for one of the owner's.
 func (s *Store) Know(ctx context.Context, p *Page, writer, device, guest string, at uint64) error {
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, "INSERT INTO writers SELECT @page,@writer,@device,0,x'',0,@at WHERE EXISTS(SELECT 1 FROM pages WHERE page=@page AND owner=@owner) AND "+may(guest),
+		result, err := tx.ExecContext(ctx, "INSERT INTO writers SELECT @page,@writer,@device,0,x'',0,@at WHERE EXISTS(SELECT 1 FROM pages WHERE page=@page AND owner=@owner) AND "+s.may(guest),
 			sql.Named("page", p.ID), sql.Named("writer", writer), sql.Named("device", device), sql.Named("at", int64(at)), sql.Named("owner", p.owner), sql.Named("guest", guest))
 		return one(result, err, ErrDenied)
 	})
@@ -505,6 +508,9 @@ func (s *Store) Delete(ctx context.Context, pages ...string) error {
 	for _, page := range pages {
 		for _, table := range tables {
 			all = append(all, removal{"DELETE FROM " + table + " WHERE page=?", page})
+		}
+		if s.addresses.Load() {
+			all = append(all, removal{"DELETE FROM addresses WHERE page=?", page})
 		}
 		if s.guests.Load() { // the member stays until Remote revoked them
 			all = append(all, removal{"DELETE FROM guest_devices WHERE member IN (SELECT member FROM guests WHERE page=?)", page},
