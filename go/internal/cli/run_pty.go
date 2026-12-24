@@ -555,7 +555,11 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 	if state, _ := core.EvaluateBinding(*identity, &reservation.Target, probe); err != nil || state != core.BindingActive {
 		return bindingEntry{}, bindingUnverified()
 	}
-	return b.activatePublishedBinding(ctx, *identity, reservation, existing.binding, selected)
+	entry, failure := b.activatePublishedBinding(ctx, *identity, reservation, existing.binding, selected)
+	if failure != nil {
+		b.compensateBinding(ctx, reservation, *identity, false)
+	}
+	return entry, failure
 }
 
 // occupiedPTYRunRefusal diagnoses a different exact owner without claiming

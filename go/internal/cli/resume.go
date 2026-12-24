@@ -167,7 +167,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	}
 	// A member that is already bound to this pane has nothing to move.
 	if inv.has("move") && !boundHere {
-		return app.runResumeMove(ctx, root, inv, bindings, store, selection, target, closeStore, stdout, stderr)
+		return app.runResumeMove(ctx, root, inv, bindings, store, selection, target, nil, closeStore, stdout, stderr)
 	}
 	if builtin && inv.has("new") {
 		return app.runFreshPTYResume(ctx, root, inv, bindings, selection, *member, closeStore, stdout, stderr)
@@ -203,36 +203,52 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	var entry bindingEntry
 	for attempt := 1; ; attempt++ {
 		var move bool
-		plan, entry, move, failure = app.bindResume(ctx, root, inv, bindings, selection, verified, endedElsewhere, bind, stderr)
+		var checked *core.ResumeSnapshot
+		plan, entry, checked, move, failure = app.bindResume(ctx, root, inv, bindings, selection, verified, endedElsewhere, bind, stderr)
 		if failure == nil && !move {
 			break
 		}
-		if other := bindings.startedElsewhere(ctx, selection); other != nil {
+		if checked == nil {
+			if _, other := bindings.startedElsewhere(ctx, selection); other != nil {
+				return fail(other)
+			}
+		} else if other := bindings.startedInstead(ctx, checked.Identity.ID, checked.PriorBinding); other != nil {
 			return fail(other)
 		}
 		if move {
-			return app.runResumeMove(ctx, root, inv, bindings, store, selection, target, closeStore, stdout, stderr)
+			return app.runResumeMove(ctx, root, inv, bindings, store, selection, target, checked, closeStore, stdout, stderr)
 		}
 		if attempt == resumeAttempts || failure.Message != storage.ResumeChanged {
 			return fail(bindings.slowStart(failure))
 		}
 	}
 	plan.closeStore = closeStore
+	plan.launchFailure = func(failure *output.Failure, spawned bool) *output.Failure {
+		if !spawned {
+			// Another resume may have taken the member to its pane since the bind.
+			if other := bindings.startedInstead(ctx, entry.identity.ID, entry.binding); other != nil {
+				return other
+			}
+		}
+		return failure
+	}
 	return app.launch(ctx, root, store, entry, plan, stdout, stderr)
 }
 
 // bindResume checks the member once, prepares its launch and binds it. move
 // reports a member that has to be moved here instead; nothing was bound then.
+// checked are the rows that were found ended, when it came that far.
 func (app application) bindResume(ctx context.Context, root home.Root, inv invocation, bindings bindingCLI, selection identitySelection,
 	verified func() bool, endedElsewhere func(core.ResumeSnapshot) bool, bind func(runPlan) (bindingEntry, *output.Failure), stderr io.Writer,
-) (_ runPlan, _ bindingEntry, move bool, _ *output.Failure) {
-	refuse := func(failure *output.Failure) (runPlan, bindingEntry, bool, *output.Failure) {
-		return runPlan{}, bindingEntry{}, false, failure
+) (_ runPlan, _ bindingEntry, checked *core.ResumeSnapshot, move bool, _ *output.Failure) {
+	refuse := func(failure *output.Failure) (runPlan, bindingEntry, *core.ResumeSnapshot, bool, *output.Failure) {
+		return runPlan{}, bindingEntry{}, checked, false, failure
 	}
 	snapshot, failure := bindings.reconcileResumeAfterDestinationCheck(ctx, selection, stderr, verified)
 	if failure != nil {
 		return refuse(failure)
 	}
+	checked = snapshot
 	probe := app.caller.lookup
 	if snapshot.Selected != nil {
 		// Native resume.rs probes the provider tree the exact launch would use.
@@ -242,7 +258,7 @@ func (app application) bindResume(ctx context.Context, root home.Root, inv invoc
 		return refuse(failure)
 	}
 	if endedElsewhere(*snapshot) {
-		return runPlan{}, bindingEntry{}, true, nil
+		return runPlan{}, bindingEntry{}, checked, true, nil
 	}
 	selected, failure := resolveResumePlan(root, snapshot, requestedChannelMode(inv))
 	if failure != nil {
@@ -264,7 +280,7 @@ func (app application) bindResume(ctx context.Context, root home.Root, inv invoc
 	if failure != nil {
 		return refuse(resumeOutputFailure(failure))
 	}
-	return plan, entry, false, nil
+	return plan, entry, checked, false, nil
 }
 
 // memberBoundAt reports whether the member's binding is the destination pane.

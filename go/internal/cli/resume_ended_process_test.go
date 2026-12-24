@@ -186,6 +186,9 @@ func TestAPlainResumeStartsAnEndedMember(t *testing.T) {
 			t.Fatalf("starts = %+v", w.starts())
 		}
 	})
+	run("not when the old pane starts it in the gap", raceBesideTheOldPane)
+	run("not when another pane takes it in the gap", raceInTheOldPane)
+	run("never stops the one that came first", raceNeverStops)
 	run("as a new conversation only when the old one is gone", func(t *testing.T, w *restartWorld) {
 		first := w.start("worker", "claude")
 		session := w.starts()[0].Session

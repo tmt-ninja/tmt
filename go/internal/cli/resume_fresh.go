@@ -43,6 +43,9 @@ func (app application) runResumeFresh(ctx context.Context, root home.Root, inv i
 		}
 		entry, failure := destination.bind(ctx, plan.binding)
 		if failure != nil {
+			if other := bindings.startedInstead(ctx, snapshot.Identity.ID, plan.binding.freshResume.PriorBinding); other != nil {
+				return entry, other
+			}
 			failure = bindings.unrecordedAgent(failure, *plan.binding.freshResume)
 		}
 		return entry, failure
@@ -81,6 +84,9 @@ func (app application) runFreshPTYResume(ctx context.Context, root home.Root, in
 		}
 		entry, failure := bindings.bindPTY(ctx, root, member, plan.binding)
 		if failure != nil {
+			if other := bindings.startedInstead(ctx, snapshot.Identity.ID, plan.binding.freshResume.PriorBinding); other != nil {
+				return entry, other
+			}
 			failure = bindings.unrecordedAgent(failure, *plan.binding.freshResume)
 		}
 		return entry, failure
