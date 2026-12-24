@@ -61,7 +61,7 @@ func TestOnlyAnOldAgentThatStaysRefusesARestart(t *testing.T) {
 		Driver: core.DriverClaude, From: core.DriverClaude, Reason: "It failed.", RequestedAtMs: 1789000000000, SinceMs: 1789000000000}
 	id := core.IdentityID("60000000-0000-4000-8000-000000000010")
 	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
-		if err := tx.Identities().Insert(core.Identity{ID: id, Name: "worker", CanonicalName: "worker"}, 1000); err != nil {
+		if err := tx.Identities().Insert(core.Identity{ID: id, Name: "worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}, 1000); err != nil {
 			return err
 		}
 		return writeOperation(tx, id, &operation)
