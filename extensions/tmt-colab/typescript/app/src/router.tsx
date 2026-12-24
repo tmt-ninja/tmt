@@ -1178,6 +1178,14 @@ function PageFrame() {
     listed.state === 'ready' ? listed.pages.find((page) => page.id === pageId) : undefined;
   const title = row?.title || text.loading;
   useEffect(() => markOpen(openMarks.frame, openMarks.start), []);
+  // The outline's place decides the column, so it is held here as on the page itself.
+  const workspace = useRef<HTMLDivElement>(null);
+  const wide = useMedia('(min-width: 901px)');
+  const [pinFits, setPinFits] = useState(false);
+  useLayoutEffect(
+    () => setPinFits(pinnedOutlineFits(workspace.current!.clientWidth, 'structured-shell')),
+    [wide],
+  );
   return (
     <div data-page-frame="" aria-busy="true">
       <ColabHeader
@@ -1188,7 +1196,7 @@ function PageFrame() {
         remote={{ deviceName: transport.backendName }}
       />
       {/* The page's own head, where it stays (#9038): its text comes under it and moves nothing. */}
-      <div className="workspace">
+      <div className="workspace" ref={workspace}>
         <MobileWorkTitle
           title={title}
           workNumber={row?.workNumber}
@@ -1196,11 +1204,19 @@ function PageFrame() {
           headRow
           opening
         />
-        <div className="structured-layout">
-          <div className="structured-page-stage page-opening" data-shell-content-column>
-            <span role="status" aria-label={text.openingPage} className="page-opening-mark">
-              <BusyMark className="tmt-ui-busy-steps" />
-            </span>
+        <div className="canvas canvas-structured">
+          <div className="structured-layout">
+            <PageOutline
+              headings={[]}
+              locate={() => undefined}
+              collapsedRail={wide}
+              inlinePinFits={pinFits}
+            />
+            <div className="structured-page-stage page-opening" data-shell-content-column>
+              <span role="status" aria-label={text.openingPage} className="page-opening-mark">
+                <BusyMark className="tmt-ui-busy-steps" />
+              </span>
+            </div>
           </div>
         </div>
       </div>
