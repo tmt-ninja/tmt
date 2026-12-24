@@ -1,12 +1,4 @@
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-} from 'react';
+import { use, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { blockKeyAction, insertGroups, nextBlockMenuItem } from '@tmt/browser-ui/blocks';
 import {
   type BlockOp,
@@ -721,20 +713,22 @@ export function useBlockEditing(
   }>();
   const mentionRef = useRef(mentionAt);
   mentionRef.current = mentionAt;
-  // Start the binding's read at the first text caret, never just for visiting a page.
-  // The admitted page already has display names while that read is in flight.
-  const presented = useContext(AgentPresentation);
-  const { directory } = useAgentDirectory(editing && !editing.column ? agentSource : undefined);
-  const candidates = directory.state === 'ready' ? directory.agents : presented;
+  // Only a text caret needs the directory. Subscribing an idle document to the
+  // page's presentation would redraw every block as the surrounding page loads.
+  const caretSource = editing && !editing.column ? agentSource : undefined;
+  const { directory } = useAgentDirectory(caretSource);
+  const candidates =
+    directory.state === 'ready'
+      ? directory.agents
+      : caretSource
+        ? use(AgentPresentation)
+        : undefined;
   const agents = useMemo(
-    () => [
-      ...(creator ? [creator] : []),
-      ...(agentSource ? candidates.map((agent) => agent.agentName) : []),
-    ],
-    [creator, agentSource, candidates],
+    () => [...(creator ? [creator] : []), ...(candidates?.map((agent) => agent.agentName) ?? [])],
+    [creator, candidates],
   );
   const pendingAgents = useRef<readonly string[] | undefined>(undefined);
-  pendingAgents.current = agentSource && directory.state === 'loading' ? agents : undefined;
+  pendingAgents.current = caretSource && directory.state === 'loading' ? agents : undefined;
   /** The other pages in the @ menu (#6208): the list, or the page opened in it. Every read takes the
    * menu's signal, so closing the menu ends it; the list is read once per menu. */
   const [other, setOther] = useState<MentionPagesState>();
