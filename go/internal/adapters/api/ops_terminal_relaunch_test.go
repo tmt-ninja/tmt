@@ -79,14 +79,15 @@ func TestOpsTerminalRelaunchBuildsNativeArguments(t *testing.T) {
 			t.Fatalf("program %v: %q, %v", tc.kind, got, fault)
 		}
 	}
-	for _, shell := range []string{"relative", "/private/fixture/shell"} {
+	// Only a shell that can run is taken from the caller; else the account's.
+	for _, shell := range []string{"/bin/sh", "relative", "/private/fixture/shell"} {
 		t.Setenv("SHELL", shell)
-		want := shell
-		if !filepath.IsAbs(shell) {
-			want = "/bin/sh"
+		got, fault := opsRelaunchProgram(id, ptyprotocol.RelaunchShell)
+		if fault != nil || len(got) != 2 || !filepath.IsAbs(got[0]) || got[1] != "-l" || got[0] == "/private/fixture/shell" {
+			t.Fatalf("login shell of %q: %q, %v", shell, got, fault)
 		}
-		if got, fault := opsRelaunchProgram(id, ptyprotocol.RelaunchShell); fault != nil || !slices.Equal(got, []string{want, "-l"}) {
-			t.Fatalf("login shell: %q, %v", got, fault)
+		if shell == "/bin/sh" && got[0] != shell {
+			t.Fatalf("the caller's shell was not taken: %q", got)
 		}
 	}
 }

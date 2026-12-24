@@ -197,7 +197,8 @@ func (a *boardApp) jumpToTerminal(row *Object) bool {
 
 // openMemberFrame fills the board with identity's terminal.
 func (a *boardApp) openMemberFrame(identity string) {
-	a.notice = nil
+	// Settings, when Actions came from there, is not left under the frame.
+	a.notice, a.help = nil, nil
 	a.terminal.openFrame(identity)
 }
 

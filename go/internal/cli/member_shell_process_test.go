@@ -6,9 +6,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -24,6 +24,7 @@ type terminalAnswer struct {
 	Running    []string
 	Reset      bool
 	Pane       string
+	Socket     string
 	Error      struct{ Code, Message string }
 }
 
@@ -153,21 +154,29 @@ func TestARestartFreesAStuckTerminal(t *testing.T) {
 	w := newBuiltInWorld(t, "worker")
 	w.until("started", func() bool { return len(w.starts()) == 1 })
 	bin := filepath.Dir(w.tmt)
-	// stop suspends this test's own program that runs executable with word.
-	stop := func(executable, word string) int {
+	tool := func(path string, args ...string) ports.Bounded {
 		t.Helper()
-		table, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: "/bin/ps", Args: []string{"-A", "-ww", "-o", "pid=,args="}, Env: w.env, Dir: w.dir, Timeout: 5 * time.Second, MaxOut: 8 << 20})
+		res, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: path, Args: args, Env: w.env, Dir: w.dir, Timeout: 5 * time.Second, MaxOut: 8 << 20})
 		if err != nil {
 			t.Fatal(err)
 		}
+		return res
+	}
+	// stop suspends this test's own program that runs executable with word.
+	stop := func(executable, word string) int {
+		t.Helper()
+		table := tool("/bin/ps", "-A", "-ww", "-o", "pid=,args=")
 		for line := range strings.Lines(string(table.Stdout)) {
 			fields := strings.Fields(line)
 			if len(fields) < 2 || fields[1] != filepath.Join(bin, executable) || !strings.Contains(line, word) {
 				continue
 			}
 			pid, err := strconv.Atoi(fields[0])
-			if err != nil || pid <= 1 || syscall.Kill(pid, syscall.SIGSTOP) != nil {
-				t.Fatalf("could not suspend %q", line)
+			if err != nil || pid <= 1 {
+				t.Fatalf("no process in %q", line)
+			}
+			if status := tool("/bin/kill", "-STOP", strconv.Itoa(pid)).ExitCode; status != 0 {
+				t.Fatalf("could not suspend %q: %d", line, status)
 			}
 			return pid
 		}
@@ -196,8 +205,8 @@ func TestARestartFreesAStuckTerminal(t *testing.T) {
 	if member := w.settled("worker", "done", "failed"); member.Operation.State != "done" || !strings.HasPrefix(member.Pane, "pty_") || member.Pane == place {
 		t.Fatalf("after a silent terminal: %+v", member)
 	}
-	if err := syscall.Kill(supervisor, 0); err != syscall.ESRCH {
-		t.Fatalf("the silent supervisor %d is left: %v", supervisor, err)
+	if left := tool("/bin/ps", "-o", "args=", "-p", strconv.Itoa(supervisor)); strings.Contains(string(left.Stdout), "__pty-serve") {
+		t.Fatalf("the silent supervisor %d is left: %s", supervisor, left.Stdout)
 	}
 }
 
@@ -209,5 +218,38 @@ func TestNameOutsideAMembersTerminalOffersRun(t *testing.T) {
 		if offered := strings.Contains(stderr.String(), "tmt run -- scout claude"); code != 3 || offered == tmux {
 			t.Fatalf("in tmux %v: exit %d, %q", tmux, code, stderr.String())
 		}
+	}
+}
+
+// A process of another terminal, with worker's variables, is not in worker's
+// terminal, also while worker's shell runs.
+func TestAnotherTerminalIsNotTheMember(t *testing.T) {
+	w := newBuiltInWorld(t, "worker")
+	w.until("started", func() bool { return len(w.starts()) == 1 })
+	id := map[string]any{"identityId": w.member("worker").ID}
+	w.api("terminal.reset", id)
+	if answer := w.api("terminal.relaunch", map[string]any{"identityId": id["identityId"], "kind": "shell"}); answer.Error.Code != "" {
+		t.Fatalf("no shell: %+v", answer.Error)
+	}
+	worker := w.api("terminal.stream", id)
+	if worker.Foreground != "shell" || worker.Socket == "" {
+		t.Fatalf("no shell in worker's terminal: %+v", worker)
+	}
+	view := strings.TrimSpace(w.server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-c", w.dir, "/bin/sh"))
+	w.server.Run("resize-window", "-t", view, "-x", "160", "-y", "50")
+	screen := func() string { return w.server.Run("capture-pane", "-p", "-t", view) }
+	for _, entry := range append(slices.Clone(w.env), "TMT_PTY_PANE="+worker.Pane, "TMT_PTY_SOCKET="+worker.Socket) {
+		w.say(view, "export '"+entry+"'")
+	}
+	w.say(view, "unset TMUX TMUX_PANE")
+	for _, command := range []string{"whoami", "resume", "this worker", "unbind"} {
+		w.say(view, "clear; tmt "+command+"; echo status:$?.")
+		w.until("answered", func() bool { return strings.Contains(screen(), "status:") && !strings.Contains(screen(), "status:$") })
+		if text := screen(); strings.Contains(text, "status:0.") {
+			t.Fatalf("tmt %s passed as worker:\n%s", command, text)
+		}
+	}
+	if after := w.api("terminal.stream", id); after.Foreground != "shell" || after.Pane != worker.Pane || len(w.starts()) != 1 {
+		t.Fatalf("worker's terminal changed: %+v", after)
 	}
 }

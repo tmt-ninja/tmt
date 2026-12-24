@@ -235,7 +235,7 @@ func (a *boardApp) askRestart(request restartRequest, busy *SquadError) {
 	if request.fresh {
 		label, kind = "End it and start new", ptyprotocol.RelaunchNew
 	}
-	a.askFramed(request.identity, &frameAsk{title: "The terminal is in use", text: a.noticeNames(refusalText(busy.Message)), label: label,
+	a.askFramed(request.identity, &frameAsk{title: "The terminal is in use", text: strings.TrimSuffix(a.noticeNames(refusalText(busy.Message)), ".") + " and will end.", label: label,
 		then: frameHit{kind: hitRelaunch, relaunch: kind}})
 }
 
@@ -300,7 +300,7 @@ func (a *boardApp) resetFramed() {
 			if silent {
 				text = "The terminal does not answer. This ends it and everything in it. "
 			}
-			a.askFramed(identity, &frameAsk{title: "Reset terminal", text: text + name + " stays, with its conversation, notes and messages.",
+			a.askFramed(identity, &frameAsk{title: "Reset terminal", text: text + name + " stays, with its conversation, notes and messages. Then choose Resume, New or a shell.",
 				label: "Reset terminal", then: frameHit{kind: hitReset}, silent: silent})
 		}
 	})

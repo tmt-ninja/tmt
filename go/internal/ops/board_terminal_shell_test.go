@@ -9,7 +9,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
-const shellBusy = `printf '%s\n' '{"error":{"code":"TERMINAL_BUSY","message":"sleep runs in the shell. Nothing was ended."}}'; exit 1`
+const shellBusy = `printf '%s\n' '{"error":{"code":"TERMINAL_BUSY","message":"sleep runs in the shell of the terminal."}}'; exit 1`
 
 func (h *hostedTerminal) click(label string) {
 	h.t.Helper()
@@ -40,7 +40,7 @@ func TestAShellOnTheBoardGoesBackToTheAgent(t *testing.T) {
 	h.click(" New ")
 	h.shows("◌ starting…")
 	runJobs(t, h.b.app, core)
-	h.shows("The terminal is in use", "sleep runs in the shell.", "› Cancel", "End it and start new")
+	h.shows("The terminal is in use", "sleep runs in the shell of the terminal and will", "› Cancel", "End it and start new")
 	if got := calls(); !strings.Contains(got, "restart --new --json -- "+sceneMember) || strings.Contains(got, "--force") {
 		t.Fatalf("calls %s", got)
 	}
@@ -159,4 +159,14 @@ func TestTheRealCursorFollowsTheProgram(t *testing.T) {
 	}
 	h.input("\x1b")
 	want(false)
+}
+
+// Settings leads to Actions by keyboard, and is gone once a terminal shows.
+func TestAFrameLeavesNoSettingsBehind(t *testing.T) {
+	h := newHostedTerminal(t, "ready")
+	h.b.app.openHelp(true)
+	h.b.app.openMemberFrame(sceneMember)
+	if h.b.app.help != nil {
+		t.Fatal("Settings stayed open under the terminal")
+	}
 }

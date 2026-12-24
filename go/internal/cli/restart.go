@@ -378,8 +378,8 @@ func (app application) terminalOccupant(ctx context.Context, root home.Root, vie
 	}
 	programs, err := pty.ReadTerminalPrograms(ctx, root, view.identity, *binding)
 	force := func(reason string) *output.Failure {
-		failure := restartRefusal("TERMINAL_BUSY", reason+" Nothing was ended.")
-		failure.Suggestion = "End it and restart " + name + " with: " + flavor.Binary + " restart --force -- " + core.CommandWord(name)
+		failure := restartRefusal("TERMINAL_BUSY", reason)
+		failure.Suggestion = "Nothing was ended. End it and restart " + name + " with: " + flavor.Binary + " restart --force -- " + core.CommandWord(name)
 		return failure
 	}
 	unfinished := func(err error) *output.Failure {
