@@ -4612,18 +4612,40 @@ function OpenPage({
                     <StillBlocks
                       key={snapshot.id}
                       pageId={snapshot.id}
+                      facts={{
+                        annotatable: canSelect,
+                        annotations: blockAnchors,
+                        imageSource,
+                        pageViewSource,
+                        questionPage: {
+                          title: view.title || snapshot.title,
+                          questions: view.questions,
+                          threads: view.threads,
+                          discussionPending: view.discussionPending,
+                          creator: view.creator,
+                          creationRecipient: view.creationRecipient,
+                          originalAuthor: view.originalAuthor,
+                          asks: view.asks,
+                          discussion: snapshot.binding?.discussion,
+                          ask: snapshot.binding?.ask,
+                          blocked: !!(liveError || archived),
+                          metadata: liveError || archived ? undefined : snapshot.binding,
+                        },
+                        sections: sectionsById,
+                        todoNumbers: view.todoNumbers,
+                        workSource,
+                      }}
+                      creator={view.creator?.agent.name}
+                      ask={snapshot.binding?.ask}
                       blockDrafts={snapshot.binding?.blockDrafts ?? transport.blockDrafts}
                       onDrawn={setDrawnBlocks}
                       removedOpen={removedOpen}
                       onCloseRemoved={() => setRemovedOpen(false)}
                       onSettle={setBlockSettler}
                       blocks={view.blocks}
-                      todoNumbers={view.todoNumbers}
                       lockedBlocks={lockedBlocks}
                       onLockedChange={(block, locked) => changedLocked.current.set(block, locked)}
                       seq={view.seq}
-                      sections={sectionsById}
-                      annotations={blockAnchors}
                       onOpenAnnotation={(id) => {
                         const thread = latest.current.threads?.find(
                           (value) =>
@@ -4647,42 +4669,22 @@ function OpenPage({
                             }
                           : undefined
                       }
-                      onAnnotateBlock={
-                        canSelect
-                          ? (value, block, whole) => {
-                              blockQuote.current = null;
-                              if (!selectBlock(value, block, block.getBoundingClientRect())) return;
-                              if (whole && currentSelector.current)
-                                wholeBlocks.current.add(JSON.stringify(currentSelector.current));
-                              annotate();
-                            }
-                          : undefined
-                      }
+                      onAnnotateBlock={(value, block, whole) => {
+                        if (!canSelect) return;
+                        blockQuote.current = null;
+                        if (!selectBlock(value, block, block.getBoundingClientRect())) return;
+                        if (whole && currentSelector.current)
+                          wholeBlocks.current.add(JSON.stringify(currentSelector.current));
+                        annotate();
+                      }}
                       binding={liveError || archived || shared ? undefined : snapshot.binding}
                       held={recoveryRequired && !archived && !shared}
-                      workSource={workSource}
                       mentionPages={atPages}
                       blockPageHref={blockPageHref}
                       onCopyBlockLink={embedded ? undefined : copyBlockLink}
                       onCopyTopicReference={embedded ? undefined : copyTopicReference}
-                      pageViewSource={pageViewSource}
                       mountMockup={mountMockup}
-                      imageSource={imageSource}
                       onDownloadFile={(id) => attachmentDownload.request(id)}
-                      questionPage={{
-                        title: view.title || snapshot.title,
-                        questions: view.questions,
-                        threads: view.threads,
-                        discussionPending: view.discussionPending,
-                        creator: view.creator,
-                        creationRecipient: view.creationRecipient,
-                        originalAuthor: view.originalAuthor,
-                        asks: view.asks,
-                        discussion: snapshot.binding?.discussion,
-                        ask: snapshot.binding?.ask,
-                        blocked: !!(liveError || archived),
-                        metadata: liveError || archived ? undefined : snapshot.binding,
-                      }}
                       references={referenceLinks.references}
                       onLink={(href, newTab) => {
                         if (referenceLinks.authored(href, newTab)) return;

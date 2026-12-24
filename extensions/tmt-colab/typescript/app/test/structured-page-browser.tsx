@@ -24,6 +24,7 @@ import { pageDesignSystems } from '../src/design-system-pages.js';
 import type { PageBinding, PageTransport } from '../src/transport.js';
 import type { RegisteredQuestion } from '../src/question-registry.js';
 import { destination, id as fixtureId } from './ask-fixtures.js';
+import { PageFactsProvider } from '../src/page-facts.js';
 import { StructuredPage } from '../src/structured-page.js';
 import { resendStale, SaveOutcomeUnknown, SaveRefused } from '../src/save.js';
 import { useBlockEditing } from '../src/use-block-editing.js';
@@ -1451,85 +1452,97 @@ export function mount(
     window.settleEdits = settle;
     return (
       <section ref={subscribe}>
-        <StructuredPage
-          tree={tree}
-          admittedBlocks={view.records}
-          hasEarlier={options.earlier}
-          editing={editing}
-          onFocus={focus}
-          onTyped={typed}
-          onKey={key}
-          onFocusCell={focusCell}
-          onCellKey={cellKey}
-          onAddRow={(table) => void addRowTo(table)}
-          onRowAction={rowAction}
-          onColumnAction={columnAction}
-          onPasteUrl={pasteUrl}
-          onSetLink={setLink}
-          onPasteStructure={pasteStructure}
-          onChecked={check}
-          authoring={authoring}
-          onAuthor={author}
-          turning={turning}
-          onTurnIntoQuestion={turnedIntoQuestion}
-          topicAsk={topicAsk}
-          onAnswerTopic={answerTopic}
-          onQuestionEdit={questionEdit}
-          {...(content === 'spec' && {
-            mountMockup,
-            workSource,
-            pageViewSource,
-            imageSource: pageImages,
-            onAttach: (picked: File[], after?: string) => void attach(picked, after),
-            uploads,
-            choosing,
-            onDownloadFile: (id: string) => window.downloads.push(id),
-            blockPageHref: (page: string, block: string) =>
-              `https://colab.example/pages/${page}#block-${block}`,
-            questionPage: {
-              title: '區塊編輯器',
-              questions: registry,
-              // A question with no agent of its own goes to the page's creator.
-              creator: {
-                agent: { id: '50000000-0000-4000-8000-000000000004', name: 'gui-2' },
-                attribution: { writerId: '30000000-0000-4000-8000-000000000001', timeMs: 1_000 },
-              },
-              threads: pendingDiscussion ? undefined : pageThreads,
-              discussionPending: pendingDiscussion,
-              discussion,
-              ...(options.failAsks !== undefined && { ask }),
-              blocked: false,
-              ...(options.recipients && { metadata: ownerBinding }),
-            },
-          })}
-          onLink={(href, newTab) => window.opened.push({ href, newTab })}
-          menu={menu}
-          onPick={(entry) => void pick(entry)}
-          onHover={hover}
-          onCloseMenu={closeMenu}
-          selected={selected}
-          selectionFocus={selectionFocus}
-          selectionRequest={selectionRequest}
-          onPageKey={pageKey}
-          toast={toast}
-          onFilesRefused={refuseFiles}
-          onUndo={undo}
-          blockMenu={blockMenu}
-          canCopyBlockLink={canCopyBlockLink}
-          onAction={act}
-          onHoverAction={hoverBlockMenu}
-          onCloseBlockMenu={closeBlockMenu}
-          onOpenBlockMenu={openBlockMenu}
-          onInsertAfter={insertAfter}
-          onInsertFirst={insertFirst}
-          onOpenFirstPicker={openFirstPicker}
-          failedFirstText={failedFirstText}
-          readonly={content === 'empty-reader' || blocked}
-          onMove={move}
-          mention={mention}
-          onPickMention={pickMention}
-          onHoverMention={hoverMention}
-        />
+        <PageFactsProvider
+          facts={
+            content === 'spec'
+              ? {
+                  workSource,
+                  pageViewSource,
+                  imageSource: pageImages,
+                  questionPage: {
+                    title: '區塊編輯器',
+                    questions: registry,
+                    // A question with no agent of its own goes to the page's creator.
+                    creator: {
+                      agent: { id: '50000000-0000-4000-8000-000000000004', name: 'gui-2' },
+                      attribution: {
+                        writerId: '30000000-0000-4000-8000-000000000001',
+                        timeMs: 1_000,
+                      },
+                    },
+                    threads: pendingDiscussion ? undefined : pageThreads,
+                    discussionPending: pendingDiscussion,
+                    discussion,
+                    ...(options.failAsks !== undefined && { ask }),
+                    blocked: false,
+                    ...(options.recipients && { metadata: ownerBinding }),
+                  },
+                }
+              : {}
+          }
+        >
+          <StructuredPage
+            tree={tree}
+            admittedBlocks={view.records}
+            hasEarlier={options.earlier}
+            editing={editing}
+            onFocus={focus}
+            onTyped={typed}
+            onKey={key}
+            onFocusCell={focusCell}
+            onCellKey={cellKey}
+            onAddRow={(table) => void addRowTo(table)}
+            onRowAction={rowAction}
+            onColumnAction={columnAction}
+            onPasteUrl={pasteUrl}
+            onSetLink={setLink}
+            onPasteStructure={pasteStructure}
+            onChecked={check}
+            authoring={authoring}
+            onAuthor={author}
+            turning={turning}
+            onTurnIntoQuestion={turnedIntoQuestion}
+            topicAsk={topicAsk}
+            onAnswerTopic={answerTopic}
+            onQuestionEdit={questionEdit}
+            {...(content === 'spec' && {
+              mountMockup,
+              onAttach: (picked: File[], after?: string) => void attach(picked, after),
+              uploads,
+              choosing,
+              onDownloadFile: (id: string) => window.downloads.push(id),
+              blockPageHref: (page: string, block: string) =>
+                `https://colab.example/pages/${page}#block-${block}`,
+            })}
+            onLink={(href, newTab) => window.opened.push({ href, newTab })}
+            menu={menu}
+            onPick={(entry) => void pick(entry)}
+            onHover={hover}
+            onCloseMenu={closeMenu}
+            selected={selected}
+            selectionFocus={selectionFocus}
+            selectionRequest={selectionRequest}
+            onPageKey={pageKey}
+            toast={toast}
+            onFilesRefused={refuseFiles}
+            onUndo={undo}
+            blockMenu={blockMenu}
+            canCopyBlockLink={canCopyBlockLink}
+            onAction={act}
+            onHoverAction={hoverBlockMenu}
+            onCloseBlockMenu={closeBlockMenu}
+            onOpenBlockMenu={openBlockMenu}
+            onInsertAfter={insertAfter}
+            onInsertFirst={insertFirst}
+            onOpenFirstPicker={openFirstPicker}
+            failedFirstText={failedFirstText}
+            readonly={content === 'empty-reader' || blocked}
+            onMove={move}
+            mention={mention}
+            onPickMention={pickMention}
+            onHoverMention={hoverMention}
+          />
+        </PageFactsProvider>
       </section>
     );
   }
