@@ -24,6 +24,7 @@ import {
   useState,
   type ComponentProps,
   type CSSProperties,
+  type ClipboardEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -105,12 +106,14 @@ import { BlockImages, StructuredImages } from './block-images.js';
 import type { Theme } from './theme.js';
 import { Button, Input } from '@tmt/browser-ui/ui';
 import { BLOCK_CELL_BYTES, richType } from './blocks.js';
+import { drawnText } from './block-caret.js';
 import { BlockTextEditor, type TextRange } from './block-text-editor.js';
 import type { BlockTree } from './block-tree.js';
 import { text as strings } from './strings.js';
 import { clearRecentUpdate, markRecentUpdate } from './recent-update.js';
 import { DiagramBlock } from './diagram-block.js';
 import { type Drag, useBlockDrag } from './use-block-drag.js';
+import { OWN_CLICK, useBlockRange } from './use-block-range.js';
 import {
   BLOCK_MENU_ACTIONS,
   blockMenuActions,
@@ -143,6 +146,19 @@ const KIND: Partial<Record<BlockRecord['type'], BlockKind>> = {
   table: 'table',
   mockup: 'mockup',
 };
+
+/** Blocks that draw a surface over their whole box: a selection is tinted over it (#9057). A card
+ * and a picture have theirs further in. */
+const SURFACE: ReadonlySet<BlockRecord['type']> = new Set([
+  'callout',
+  'question',
+  'code',
+  'mockup',
+  'chart',
+  'diagram',
+  'work-bundle',
+  'page-view',
+]);
 
 /** What the page shows a block as, for assistive technology: its type and opening text. A topic
  * says so (#7243), since its visible chip is hidden from the group's reading. */
@@ -259,7 +275,7 @@ export interface StructuredPageProps {
   /** A key in the focused cell (Tab, Shift+Tab, Esc); true when the page took it. */
   textFits?(value: string): boolean;
   onFull?(cell?: boolean): void;
-  onCellKey?(event: KeyboardEvent, text: string): boolean;
+  onCellKey?(event: KeyboardEvent, text: string, caret: number, range: TextRange): boolean;
   /** An empty table's Add a row. */
   onAddRow?(table: string): void;
   /** A row menu's choice: a new row above or below, or the row removed. */
@@ -319,7 +335,17 @@ export interface StructuredPageProps {
   /** The selected blocks, and the one keyboard focus sits on. */
   selected?: readonly string[];
   selectionFocus?: string;
+  /** The selection moved without moving the page. */
+  selectionStill?: boolean;
   onSelectBlock?(id: string): void;
+  /** A click on a block without a text of its own, at this x. */
+  onSelectStop?(id: string, x: number): void;
+  /** Select whole blocks to `focus`, from `anchor` or where the person is; false when nowhere. */
+  onSelectRange?(focus: string, anchor?: string): boolean;
+  /** Letters were marked in a block: blocks that were selected are not any more (#9057). */
+  onMarkLetters?(): void;
+  /** Copy, cut or paste for the selected blocks; true when the page did it. */
+  onPageClipboard?(event: ClipboardEvent): boolean;
   /** Changes only when something selects a block on purpose (a menu action, a key, a click), not
    * on a render the page's other changes cause. */
   selectionRequest?: object;
@@ -442,6 +468,7 @@ class ReadingPosition extends Component<ReadingProps, object, ReadingAnchor | nu
  */
 export function StructuredPage(props: StructuredPageProps) {
   const root = useRef<HTMLDivElement>(null);
+  const rootElement = useCallback(() => root.current, []);
   // Compare each incoming projection with what this tab already drew, including its
   // optimistic writes. A local acknowledgement must not look like another edit.
   const previous = useRef({
@@ -543,6 +570,7 @@ export function StructuredPage(props: StructuredPageProps) {
     [props.onMove],
   );
   const { drag, start, wasDrag } = useBlockDrag(props.tree, () => root.current, drop);
+  const range = useBlockRange(rootElement, props.onSelectRange, props.onMarkLetters);
   // A block selected on purpose from its own handle (the ⋯ menu's items keep focus on the handle)
   // takes keyboard focus. Only a new request does: a handle a person tabbed to keeps focus while
   // the page redraws (#6221).
@@ -583,6 +611,17 @@ export function StructuredPage(props: StructuredPageProps) {
     };
   }, [focus]);
   if (!props.selectionFocus) focus.applied = undefined;
+  // Blocks that go away with the focus and leave none selected (a whole page was cut) leave it to
+  // the page, so undo and paste still have where to go (#9057).
+  useLayoutEffect(() => {
+    const page = root.current;
+    const active = document.activeElement;
+    if (!page || props.selectionFocus || props.editing || !focus.inBlocks) return;
+    if (active && active !== document.body) return;
+    page.tabIndex = -1;
+    page.focus({ preventScroll: true });
+    page.addEventListener('blur', () => page.removeAttribute('tabindex'), { once: true });
+  });
   const pointer: Pointer = {
     hovered,
     drag,
@@ -651,6 +690,10 @@ export function StructuredPage(props: StructuredPageProps) {
           }
           if (props.onPageKey?.(event)) event.preventDefault();
         }}
+        {...range}
+        onCopy={(event) => props.onPageClipboard?.(event) && event.preventDefault()}
+        onCut={(event) => props.onPageClipboard?.(event) && event.preventDefault()}
+        onPaste={(event) => props.onPageClipboard?.(event) && event.preventDefault()}
         // The handle follows the last block the pointer entered and stays when the pointer leaves
         // it (toward the handle, or into the space between blocks); only entering another block
         // moves it (#6283). Going back out from a nested block to its parent enters nothing.
@@ -753,6 +796,7 @@ export function StructuredPage(props: StructuredPageProps) {
           ) : (
             <BlockToast onUndo={props.onUndo} undoLabel={strings.blockDelete.undo}>
               {strings.blockDelete.deleted(props.toast.count)}
+              {props.toast.kept && `. ${props.toast.kept}`}
             </BlockToast>
           )}
         </div>
@@ -977,6 +1021,10 @@ function Blocks({
         // A card a drag would drop into takes the selection tint.
         drag?.target?.into === block.id
       }
+      // Whole blocks a person selected, unlike the one they type in (#9057).
+      data-chosen={
+        rest.selected?.includes(block.id) ? (SURFACE.has(block.type) ? 'surface' : '') : undefined
+      }
       state={drag?.id === block.id ? 'dragging' : undefined}
       // A selected block takes keyboard focus, so Delete, the arrows and ⌘Z reach the page; focus
       // already inside it (a table's menu or column name field) stays where it is. This runs on
@@ -1012,7 +1060,12 @@ function Blocks({
       ref={(node: HTMLDivElement | null) => {
         if (!node || rest.selectionFocus !== block.id) return;
         const active = document.activeElement;
-        if (node.contains(active)) {
+        // A block selected from another inside it (a card from its text) takes the focus over.
+        const inner =
+          pointer.focus.applied !== block.id &&
+          active !== node &&
+          active?.matches('[data-block-id]');
+        if (node.contains(active) && !inner) {
           // The outline can focus this block before its selection is drawn.
           pointer.focus.applied = block.id;
           return;
@@ -1020,7 +1073,9 @@ function Blocks({
         const lost = !active || active === document.body;
         if (pointer.focus.applied !== block.id) {
           pointer.focus.applied = block.id;
-          node.focus();
+          // The browser's own scroll would put the block in the middle of the window.
+          node.focus({ preventScroll: true });
+          if (!rest.selectionStill) node.scrollIntoView({ block: 'nearest', behavior: 'instant' });
         } else if (lost && pointer.focus.inBlocks) {
           // Focus a redraw took comes back without moving the page: the person may be reading far
           // from the selected block, answering a question there (#7419).
@@ -1033,12 +1088,7 @@ function Blocks({
         // A click on the handle or a menu inside the block is theirs, not a click on the block.
         const target = event.target as HTMLElement;
         // The handle, a menu and a control in the block (a to-do's checkbox) take their own click.
-        if (
-          target.closest(
-            '[data-slot="block-handle"], [data-slot="block-menu"], input, button, a[href], summary',
-          )
-        )
-          return;
+        if (target.closest(OWN_CLICK)) return;
         // The innermost block takes the click.
         if (target.closest('[data-block-id]') !== event.currentTarget) return;
         // A pointer drag across the text ends in this click (#6636): the dragged text stays the
@@ -1056,6 +1106,9 @@ function Blocks({
           return;
         if (!rest.readonly && TEXT_TYPES.has(block.type))
           rest.onFocus?.(block.id, clickedAt(event, block.text));
+        // A card's own text blocks and a table's cells take their clicks themselves.
+        else if (!TEXT_TYPES.has(block.type) && block.type !== 'card' && block.type !== 'table')
+          rest.onSelectStop?.(block.id, event.clientX);
       }}
     >
       <CommentMarkers block={block.id} onOpen={rest.onOpenAnnotation} />
@@ -1234,14 +1287,6 @@ function DragGhost({
     </BlockGhost>
   );
 }
-
-/** The text `node` draws: its text, with a line break element as the line feed it stands for. */
-const drawnText = (node: Node): string =>
-  node.nodeType === Node.TEXT_NODE
-    ? (node as Text).data
-    : node.nodeName === 'BR'
-      ? '\n'
-      : [...node.childNodes].map(drawnText).join('');
 
 /**
  * Where a click landed in a block's drawn text, as a scalar offset (#6742): the browser's caret at
@@ -2219,21 +2264,22 @@ function Table({
           columns.map((column) => {
             const value = row.cells?.[column.id] ?? '';
             return !readonly && editing?.id === row.id && editing.column === column.id ? (
-              <BlockTextEditor
-                key={column.id}
-                textFits={textFits}
-                references={references}
-                maxBytes={BLOCK_CELL_BYTES}
-                onFull={() => onFull?.(true)}
-                label={strings.blockTable.cell(column.name, index + 1)}
-                text={editing.text}
-                caret={editing.caret}
-                version={editing.version}
-                from={editing.from}
-                draw={editing.draw}
-                onTyped={(text, caret) => onTyped?.(row.id, text, caret)}
-                onKey={(event, text) => onCellKey?.(event, text) ?? false}
-              />
+              <div key={column.id} data-cell-row={row.id} data-cell-column={column.id}>
+                <BlockTextEditor
+                  textFits={textFits}
+                  references={references}
+                  maxBytes={BLOCK_CELL_BYTES}
+                  onFull={() => onFull?.(true)}
+                  label={strings.blockTable.cell(column.name, index + 1)}
+                  text={editing.text}
+                  caret={editing.caret}
+                  version={editing.version}
+                  from={editing.from}
+                  draw={editing.draw}
+                  onTyped={(text, caret) => onTyped?.(row.id, text, caret)}
+                  onKey={(event, text, at, range) => onCellKey?.(event, text, at, range) ?? false}
+                />
+              </div>
             ) : (
               // A line feed in a cell draws as a line break, as in a block's text and the export.
               <span key={column.id} data-cell-row={row.id} data-cell-column={column.id}>
@@ -2531,7 +2577,8 @@ function Content({
           editing={typing}
         >
           <TodoNumber block={block.id} />
-          {text}
+          {/* Its own element, so the caret finds the text beside the number (#9057). */}
+          {typing ? text : <span>{text}</span>}
         </TodoBlock>
       );
     case 'card':

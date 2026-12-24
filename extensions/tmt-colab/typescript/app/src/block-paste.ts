@@ -1,7 +1,8 @@
 import { linkHref } from '@tmt/browser-ui/blocks';
-import { autolinks, richType, type Mark } from './blocks.js';
-import type { BlockType } from './block-model.js';
-import { MAX_INDENT } from './block-ops.js';
+import { autolinks, keepsProp, richType, type Mark, validMarkValue } from './blocks.js';
+import type { BlockOp, BlockType } from './block-model.js';
+import { insertBlock, MAX_INDENT } from './block-ops.js';
+import type { BlockTree } from './block-tree.js';
 import { parseMarkdown, type Block, type Inline } from './markdown.js';
 import { inlineMarkdown } from './block-markdown.js';
 
@@ -10,7 +11,10 @@ export const PASTE_BLOCKS = 200;
 
 /** One block a paste makes: its type, text, marks (code-point offsets) and props. */
 export interface PastedBlock {
-  type: Extract<BlockType, 'paragraph' | 'heading' | 'list' | 'todo' | 'code'>;
+  type: Extract<
+    BlockType,
+    'paragraph' | 'heading' | 'list' | 'todo' | 'code' | 'callout' | 'quote'
+  >;
   text: string;
   marks: Mark[];
   props?: Record<string, unknown>;
@@ -45,6 +49,47 @@ const INLINE_MARKS: Record<string, Mark['mark']> = {
   // A highlighter's mark is the yellow highlight; a colour from another app's CSS is not kept.
   MARK: 'highlight',
 };
+
+/** The settings a copied text block carries beside its text (`block-copy.ts`). A to-do's thread
+ * stays with the to-do it was made for, and a topic's code comes from its own block: the page
+ * refuses it on another. */
+export const KEPT_PROPS: Readonly<Partial<Record<string, readonly string[]>>> = {
+  paragraph: ['tone'],
+  heading: ['level', 'topic'],
+  list: ['style', 'indent'],
+  todo: ['checked', 'assignee', 'due', 'indent'],
+  callout: ['tone', 'label', 'heading'],
+  quote: [],
+  code: ['language', 'filename'],
+};
+
+/** The block a TMT page wrote as `node`, without its text. Any page can write these attributes, so
+ * only a type and settings that such a block may have are taken. */
+function ownBlock(node: Element): PastedBlock | undefined {
+  const type = node.getAttribute('data-tmt-block') ?? '';
+  if (!Object.hasOwn(KEPT_PROPS, type)) return undefined;
+  let given: unknown;
+  try {
+    given = JSON.parse(node.getAttribute('data-tmt-props') ?? '{}');
+  } catch {
+    // Not ours: the block goes in without settings.
+  }
+  const values = new Map(Object.entries(given && typeof given === 'object' ? given : {}));
+  const props = Object.fromEntries(
+    KEPT_PROPS[type]!.filter((name) => keepsProp(type, name, values.get(name))).map((name) => [
+      name,
+      values.get(name),
+    ]),
+  );
+  // Only an H2 is a topic.
+  if ((props.level ?? 2) !== 2) delete props.topic;
+  return {
+    type: type as PastedBlock['type'],
+    text: '',
+    marks: [],
+    ...(Object.keys(props).length && { props }),
+  };
+}
 
 /** A line feed and a tab are the only control characters a block's text keeps. */
 const clean = (text: string) =>
@@ -83,6 +128,7 @@ export function pasted(into: BlockType, html: string, text: string): Paste {
     blocks.length === 1 &&
     first!.type === 'paragraph' &&
     !first!.marks.length &&
+    !first!.props &&
     (!plain || found || first!.text === source)
   )
     return undefined;
@@ -186,36 +232,49 @@ function fromMarkdownLists(tree: Block[]): PastedBlock[] | undefined {
   return out;
 }
 
+/** The mark an element puts on its text: a color is one of the palette's, or a plain highlight. */
+function drawnMark(node: Element): Pick<Mark, 'mark' | 'value'> | undefined {
+  const mark = INLINE_MARKS[node.tagName];
+  const color = node.getAttribute(`data-tmt-${mark ?? 'color'}`);
+  if (mark && mark !== 'highlight') return { mark };
+  if (validMarkValue('color', color)) return { mark: mark ?? 'color', value: color! };
+  return mark && { mark, value: 'yellow' };
+}
+
 function fromHtml(html: string): PastedBlock[] | undefined {
   if (typeof DOMParser !== 'function') return undefined;
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const blocks: PastedBlock[] = [];
   let open: PastedBlock | undefined;
+  /** The open block came from a TMT page: its spaces are its text, and it may be empty. */
+  let own = false;
   const close = () => {
-    if (open && open.text.trim()) {
+    if (open && own) blocks.push({ ...open, marks: mergeMarks(open.marks) });
+    else if (open && open.text.trim()) {
       trimBlock(open);
       blocks.push(open);
     }
     open = undefined;
+    own = false;
   };
   const start = (block: PastedBlock) => {
     close();
     open = block;
   };
-  const inline = (node: Node, marks: Mark['mark'][], href: string | undefined) => {
+  type Drawn = Pick<Mark, 'mark' | 'value'>;
+  const inline = (node: Node, marks: readonly Drawn[], href: string | undefined) => {
     if (blocks.length > PASTE_BLOCKS) return;
     if (node.nodeType === Node.TEXT_NODE) {
       open ??= { type: 'paragraph', text: '', marks: [] };
       const value = clean(node.textContent ?? '').replace(/[\s ]+/g, (space) =>
-        open!.type === 'code' ? space : space.includes(' ') ? ' ' : ' ',
+        own || open!.type === 'code' ? space : space.includes(' ') ? ' ' : ' ',
       );
       if (!value) return;
       const from = [...open.text].length;
       open.text += value;
       const to = [...open.text].length;
       if (open.type !== 'code') {
-        for (const mark of marks)
-          open.marks.push({ from, to, mark, ...(mark === 'highlight' && { value: 'yellow' }) });
+        for (const mark of marks) open.marks.push({ from, to, ...mark });
         if (href) open.marks.push({ from, to, mark: 'link', value: href });
       }
       return;
@@ -230,6 +289,14 @@ function fromHtml(html: string): PastedBlock[] | undefined {
     // A table row is a paragraph with its cells apart, so it stays readable.
     if ((tag === 'TD' || tag === 'TH') && node.previousElementSibling && open?.text)
       open.text += ' | ';
+    const block = ownBlock(node);
+    if (block) {
+      start(block);
+      own = true;
+      for (const child of node.childNodes) inline(child, marks, href);
+      close();
+      return;
+    }
     const level = HEADINGS[tag];
     if (level) {
       start({ type: 'heading', text: '', marks: [], props: { level } });
@@ -290,10 +357,14 @@ function fromHtml(html: string): PastedBlock[] | undefined {
       close();
       return;
     }
-    const mark = INLINE_MARKS[tag];
+    const mark = drawnMark(node);
     const link = tag === 'A' ? linkHref(node.getAttribute('href') ?? undefined) : undefined;
     for (const child of node.childNodes)
-      inline(child, mark && !marks.includes(mark) ? [...marks, mark] : marks, link ?? href);
+      inline(
+        child,
+        mark && !marks.some((one) => one.mark === mark.mark) ? [...marks, mark] : marks,
+        link ?? href,
+      );
   };
   for (const child of doc.body.childNodes) inline(child, [], undefined);
   close();
@@ -331,4 +402,27 @@ function mergeMarks(marks: Mark[]): Mark[] {
     else out.push({ ...mark });
   }
   return out.sort((a, b) => a.from - b.from || a.mark.localeCompare(b.mark));
+}
+
+/** New blocks after `after`, one for each pasted one, in one gesture (#9057). */
+export function insertPasted(
+  tree: BlockTree,
+  after: string | undefined,
+  blocks: readonly PastedBlock[],
+  newId: () => string,
+): { ops: BlockOp[]; ids: string[] } {
+  const ids = blocks.map(newId);
+  const ops = blocks.flatMap(({ type, text, marks, props }, at): BlockOp[] => {
+    const id = ids[at]!;
+    const insert = insertBlock(tree, { id, type, after, text, ...(props && { props }) });
+    return [
+      at ? ({ ...insert, after: ids[at - 1]! } as BlockOp) : insert,
+      ...marks.map(({ from, to, mark, value }): BlockOp => ({
+        op: 'text',
+        id,
+        format: { from, to, mark, value: value ?? true },
+      })),
+    ];
+  });
+  return { ops, ids };
 }

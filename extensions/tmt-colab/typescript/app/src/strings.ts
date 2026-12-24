@@ -219,6 +219,22 @@ export const text = {
     discard: 'Discard',
     deleted: (count: number) => (count === 1 ? 'Deleted 1 block' : `Deleted ${count} blocks`),
     undo: 'Undo',
+    /** After a cut (#9057): blocks that no clipboard holds are not taken. */
+    kept: (count: number) =>
+      count === 1
+        ? '1 block stays: only text and tables can be cut. Delete removes it.'
+        : `${count} blocks stay: only text and tables can be cut. Delete removes them.`,
+    /** After a cut: what comes back as plain text, or not at all, when it is pasted. */
+    lost: (kinds: readonly ('table' | 'card' | 'mention' | 'code' | 'setting')[]) => {
+      const names = {
+        table: 'tables',
+        card: 'cards',
+        mention: 'mentions',
+        code: 'topic codes',
+        setting: 'some settings',
+      };
+      return `A paste does not bring back: ${kinds.map((kind) => names[kind]).join(', ')}.`;
+    },
   },
   /** A batch of this tab the serve refused for good (#6220): said in the status line. */
   blockEdit: {
@@ -237,6 +253,8 @@ export const text = {
     saving: 'Saving your change…',
     pasteTooLarge: (blocks: number) =>
       `That paste would make more than ${blocks} blocks, so it went in as plain text.`,
+    pasteTooMany: (blocks: number) =>
+      `That paste would make more than ${blocks} blocks, so nothing was pasted.`,
     blockFull:
       'This edit is too large to save. Try removing a large selection, or use the block menu to delete the block or change its type. To edit its text from the CLI, use tmt colab block text.',
     cellFull: 'This cell is full. Move part of the text to another cell.',

@@ -1,0 +1,751 @@
+import { expect, test, type Page } from '@playwright/test';
+import { fixturePage } from './ask-fixture.js';
+import { servePageRuntime } from './page-runtime.js';
+
+/** Arrow keys over blocks (#9057), with real key presses on a page that has every kind of block. */
+
+async function mount(page: Page, content = 'keys', options = {}) {
+  await page.goto(fixturePage);
+  await page.evaluate(
+    async ([content, options]) => {
+      const path = '/test/structured-page-browser.tsx';
+      (await import(path)).mount(content, options);
+    },
+    [content, options] as const,
+  );
+}
+const block = (page: Page, id: string) => page.locator(`[data-block-id="${id}"]`);
+
+/** Where the caret is: the block (or `row.column`), its offset and x; or the selected blocks. */
+const where = (page: Page) =>
+  page.evaluate(() => {
+    const active = document.activeElement;
+    const selected = [...document.querySelectorAll<HTMLElement>('[data-block-id][data-selected]')];
+    const editor = active?.closest('[contenteditable="true"]');
+    if (!editor) return { blocks: selected.map((one) => one.dataset.blockId) };
+    const cell = editor.closest<HTMLElement>('[data-cell-row]')?.dataset;
+    const selection = getSelection()!;
+    const before = document.createRange();
+    before.setStart(editor, 0);
+    before.setEnd(selection.focusNode!, selection.focusOffset);
+    const at = document.createRange();
+    at.setStart(selection.focusNode!, selection.focusOffset);
+    const box = [...at.getClientRects()].at(-1);
+    return {
+      id: cell
+        ? `${cell.cellRow}.${cell.cellColumn}`
+        : editor.closest<HTMLElement>('[data-block-id]')!.dataset.blockId,
+      at: before.toString().length,
+      ...(box && { x: box.left, y: box.top }),
+    };
+  });
+const press = async (page: Page, key: string, times = 1) => {
+  for (let n = 0; n < times; n++) await page.keyboard.press(key);
+};
+const at = (page: Page) => where(page).then((now) => ('blocks' in now ? now.blocks : now.id));
+
+for (const width of [1440, 390])
+  test.describe(`at ${width}`, () => {
+    test.use({ viewport: { width, height: 844 } });
+
+    test('Down visits every line and block, and Up the same way back', async ({ page }) => {
+      await mount(page);
+      await block(page, 'title').click({ position: { x: 60, y: 12 } });
+      const way: unknown[] = [await at(page)];
+      let last = '';
+      for (let n = 0; n < 60 && way.at(-1) !== 'end'; n++) {
+        await press(page, 'ArrowDown');
+        const now = JSON.stringify(await where(page));
+        expect(now, 'each press moves').not.toBe(last);
+        last = now;
+        const id = await at(page);
+        if (JSON.stringify(id) !== JSON.stringify(way.at(-1))) way.push(id);
+      }
+      const stops = [
+        'title',
+        'wrapped',
+        'han',
+        'short',
+        'blank',
+        'blank2',
+        'item',
+        'task',
+        'inside',
+        'row1.a',
+        'row2.a',
+        'code',
+        ['line'],
+        'end',
+      ];
+      expect(way).toEqual(stops);
+      const back: unknown[] = ['end'];
+      for (let n = 0; n < 60 && back.at(-1) !== 'title'; n++) {
+        await press(page, 'ArrowUp');
+        const id = await at(page);
+        if (JSON.stringify(id) !== JSON.stringify(back.at(-1))) back.push(id);
+      }
+      expect(back).toEqual([...stops].reverse());
+    });
+
+    test('the caret keeps its x over short and empty blocks', async ({ page }) => {
+      await mount(page);
+      const box = (await block(page, 'han').boundingBox())!;
+      await page.mouse.click(box.x + 160, box.y + 14);
+      const start = await where(page);
+      if (!('x' in start) || start.x === undefined) throw new Error('no caret');
+      for (let n = 0; n < 40 && (await at(page)) !== 'task'; n++) await press(page, 'ArrowDown');
+      const there = await where(page);
+      expect(Math.abs((there as { x: number }).x - start.x)).toBeLessThan(9);
+      // A move to the side sets a new x.
+      await press(page, 'ArrowLeft', 5);
+      const left = (await where(page)) as { x: number };
+      await press(page, 'ArrowUp');
+      expect(Math.abs(((await where(page)) as { x: number }).x - left.x)).toBeLessThan(9);
+    });
+  });
+
+test('Left and Right leave a text at its ends', async ({ page }) => {
+  await mount(page);
+  await block(page, 'short').click();
+  await press(page, 'ArrowRight');
+  expect(await where(page)).toMatchObject({ id: 'blank', at: 0 });
+  await press(page, 'ArrowRight', 2);
+  expect(await where(page)).toMatchObject({ id: 'item', at: 0 });
+  await press(page, 'ArrowLeft', 3);
+  expect(await where(page)).toMatchObject({ id: 'short', at: 2 });
+});
+
+test('the word keys go on at the end of a text, and stay in it with Shift', async ({ page }) => {
+  const word = process.platform === 'darwin' ? 'Alt' : 'Control';
+  await mount(page);
+  await block(page, 'blank').click();
+  await press(page, `${word}+ArrowRight`);
+  expect(await at(page)).toBe('blank2');
+  await press(page, `${word}+ArrowLeft`, 2);
+  expect(await at(page)).toBe('short');
+  await press(page, `${word}+ArrowLeft`);
+  expect(await at(page), 'a word inside the text').toBe('short');
+  await press(page, `${word}+Shift+ArrowLeft`, 3);
+  expect(await at(page)).toBe('short');
+});
+
+test('a table is walked by row and column', async ({ page }) => {
+  await mount(page);
+  await page.getByText('two', { exact: true }).click();
+  await press(page, 'ArrowDown');
+  expect(await at(page)).toBe('row2.b');
+  await press(page, 'ArrowDown');
+  expect(await at(page)).toBe('code');
+  await press(page, 'ArrowUp');
+  expect(await at(page), 'the column under the caret').toBe('row2.b');
+  for (let n = 0; n < 5 && (await at(page)) === 'row2.b'; n++) await press(page, 'ArrowLeft');
+  expect(await where(page)).toMatchObject({ id: 'row2.a', at: 5 });
+});
+
+test('Up at the top of the page and Down at its end stay', async ({ page }) => {
+  await mount(page, 'long');
+  await block(page, 'p0').click();
+  await press(page, 'ArrowUp', 2);
+  expect(await where(page)).toMatchObject({ id: 'p0', at: 0 });
+  await block(page, 'p199').click();
+  await press(page, 'ArrowDown', 2);
+  expect(await where(page)).toMatchObject({ id: 'p199', at: 28 });
+});
+
+test('a click on a block without text selects it, and the arrows go on', async ({ page }) => {
+  await mount(page);
+  await block(page, 'line').click();
+  expect(await at(page)).toEqual(['line']);
+  await press(page, 'ArrowDown');
+  expect(await at(page)).toBe('end');
+  await press(page, 'ArrowUp', 2);
+  expect(await at(page)).toBe('code');
+});
+
+test('letters being composed keep the arrow keys', async ({ page }) => {
+  await mount(page);
+  await block(page, 'short').click();
+  const ime = await page.context().newCDPSession(page);
+  await ime.send('Input.imeSetComposition', { text: 'ㄓㄨ', selectionStart: 2, selectionEnd: 2 });
+  for (const key of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight']) {
+    const init = { key, code: key, windowsVirtualKeyCode: 229 };
+    await ime.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...init });
+    await ime.send('Input.dispatchKeyEvent', { type: 'keyUp', ...init });
+    expect(await at(page)).toBe('short');
+  }
+  await ime.send('Input.insertText', { text: '中' });
+  await expect(block(page, 'short')).toHaveText('Hi中');
+});
+
+test('a held key walks a page of 200 blocks and the caret stays in sight', async ({ page }) => {
+  // Eighty keys on a development build of a long page: the whole walk, not one step, needs the time.
+  test.slow();
+  await mount(page, 'long');
+  await block(page, 'p0').click();
+  for (let n = 1; n <= 80; n++) {
+    await page.keyboard.down('ArrowDown');
+    if (n % 20 === 0) {
+      expect(await at(page)).toBe(`p${n}`);
+      await expect(block(page, `p${n}`)).toBeInViewport({ ratio: 1 });
+    }
+  }
+  await page.keyboard.up('ArrowDown');
+  expect(await at(page)).toBe('p80');
+});
+
+const drawn = (page: Page) =>
+  page
+    .locator('[data-block-id]')
+    .evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.blockId));
+const center = async (page: Page, id: string, dx = 40) => {
+  const box = (await block(page, id).boundingBox())!;
+  return { x: box.x + dx, y: box.y + box.height / 2 };
+};
+const drag = async (page: Page, from: string, to: string) => {
+  const start = await center(page, from);
+  const end = await center(page, to);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 12 });
+};
+
+test('Shift and an arrow past the first text select whole blocks, and give them back', async ({
+  page,
+}) => {
+  await mount(page);
+  await block(page, 'short').click();
+  await press(page, 'Shift+ArrowLeft');
+  expect(await page.evaluate(() => getSelection()!.toString()), 'letters inside').toBe('i');
+  await press(page, 'Shift+ArrowDown');
+  expect(await at(page)).toEqual(['short', 'blank']);
+  expect(await page.evaluate(() => getSelection()!.toString()), 'no letters any more').toBe('');
+  await press(page, 'Shift+ArrowDown', 2);
+  expect(await at(page)).toEqual(['short', 'blank', 'blank2', 'item']);
+  await press(page, 'Shift+ArrowUp', 4);
+  expect(await at(page)).toEqual(['han', 'short']);
+  await press(page, 'Escape');
+  await block(page, 'item').click();
+  await press(page, 'Shift+ArrowRight');
+  expect(await at(page)).toEqual(['item', 'task']);
+  await page.getByText('one', { exact: true }).click();
+  await press(page, 'Shift+ArrowUp');
+  expect(await at(page), 'a cell goes to its table first').toEqual(['table']);
+  await press(page, 'ControlOrMeta+a');
+  expect(await at(page)).toEqual(await drawn(page));
+});
+
+test('Shift+click selects from the text the person is in', async ({ page }) => {
+  await mount(page);
+  await block(page, 'short').click();
+  await block(page, 'task').click({ modifiers: ['Shift'], position: { x: 60, y: 10 } });
+  expect(await at(page)).toEqual(['short', 'blank', 'blank2', 'item', 'task']);
+  await block(page, 'title').click({ modifiers: ['Shift'], position: { x: 40, y: 10 } });
+  expect(await at(page)).toEqual(['title', 'wrapped', 'han', 'short']);
+});
+
+for (const editing of [false, true])
+  test(`a drag into another block selects both${editing ? ', from a text being edited' : ''}`, async ({
+    page,
+  }) => {
+    await mount(page);
+    if (editing) await block(page, 'short').click({ position: { x: 40, y: 10 } });
+    await drag(page, 'short', 'task');
+    const blocks = ['short', 'blank', 'blank2', 'item', 'task'];
+    expect(await at(page), 'while the button is down').toEqual(blocks);
+    expect(await page.evaluate(() => getSelection()!.toString())).toBe('');
+    await page.mouse.up();
+    expect(await at(page), 'after it').toEqual(blocks);
+    await press(page, 'Shift+ArrowUp');
+    expect(await at(page)).toEqual(blocks.slice(0, -1));
+    // Inside one block the letters are the browser's.
+    await drag(page, 'title', 'title');
+    await page.mouse.move((await center(page, 'title', 90)).x, (await center(page, 'title')).y);
+    await page.mouse.up();
+    expect(await page.evaluate(() => getSelection()!.toString())).not.toBe('');
+  });
+
+test('marked letters and selected blocks take turns', async ({ page }) => {
+  await mount(page);
+  const before = await drawn(page);
+  const letters = () => page.evaluate(() => getSelection()!.toString());
+  await drag(page, 'short', 'item');
+  await page.mouse.up();
+  expect(await at(page)).toHaveLength(4);
+  const title = await center(page, 'title');
+  await page.mouse.move(title.x, title.y);
+  await page.mouse.down();
+  await page.mouse.move(title.x + 60, title.y, { steps: 6 });
+  await page.mouse.up();
+  expect(await letters()).not.toBe('');
+  await expect.poll(() => at(page)).toEqual([]);
+  for (const key of ['Delete', 'x']) await press(page, key);
+  expect(await drawn(page)).toEqual(before);
+  await drag(page, 'short', 'item');
+  await page.mouse.up();
+  expect(await at(page)).toHaveLength(4);
+  expect(await letters()).toBe('');
+});
+
+for (const width of [1440, 390])
+  test(`a drag from beside the text or between two blocks selects blocks at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await mount(page);
+    const box = async (id: string) => (await block(page, id).boundingBox())!;
+    const [short, task, wrapped, han] = await Promise.all(
+      ['short', 'task', 'wrapped', 'han'].map(box),
+    );
+    const end = { x: task!.x + 40, y: task!.y + task!.height / 2 };
+    const starts = {
+      left: { x: 3, y: short!.y + short!.height / 2 },
+      right: { x: width - 20, y: short!.y + short!.height / 2 },
+    };
+    for (const [name, start] of Object.entries(starts)) {
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down();
+      await page.mouse.move(end.x, end.y, { steps: 12 });
+      await page.mouse.up();
+      expect(await at(page), name).toEqual(['short', 'blank', 'blank2', 'item', 'task']);
+      expect(await page.evaluate(() => getSelection()!.toString()), name).toBe('');
+      await press(page, 'Shift+ArrowUp');
+      expect(await at(page), 'the keys go on').toHaveLength(4);
+    }
+    // In the space under one block, down into the next ones.
+    await page.mouse.move(wrapped!.x + 80, (wrapped!.y + wrapped!.height + han!.y) / 2);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 12 });
+    await page.mouse.up();
+    expect(await at(page)).toEqual(['han', 'short', 'blank', 'blank2', 'item', 'task']);
+    // A click beside the text is no drag.
+    await page.mouse.click(3, short!.y + 4);
+    expect(await page.locator('[data-selecting]').count()).toBe(0);
+  });
+
+test('after Escape the arrows and Enter go on from where the keys were', async ({ page }) => {
+  await mount(page);
+  await block(page, 'short').click();
+  await press(page, 'Shift+ArrowDown', 3);
+  await press(page, 'Escape');
+  expect(await at(page)).toEqual(['item']);
+  await press(page, 'Escape');
+  expect(await at(page)).toEqual([]);
+  await press(page, 'Delete');
+  await press(page, 'ArrowDown');
+  expect(await at(page)).toEqual(['task']);
+  await press(page, 'Escape');
+  await press(page, 'Enter');
+  expect(await at(page)).toBe('task');
+});
+
+test('a drag resting at the window edge scrolls on', async ({ page }) => {
+  await mount(page, 'long');
+  await drag(page, 'p2', 'p5');
+  await page.mouse.move(400, page.viewportSize()!.height - 6);
+  await expect(block(page, 'p60')).toHaveAttribute('data-selected');
+  // Beside the text, and under the pointer's height all the same.
+  await page.mouse.move(2, page.viewportSize()!.height - 6);
+  await expect(block(page, 'p120')).toHaveAttribute('data-selected');
+  await page.mouse.up();
+  expect((await where(page)) as { blocks: string[] }).toMatchObject({
+    blocks: expect.arrayContaining(['p2', 'p60']),
+  });
+});
+
+test.describe('with the clipboard', () => {
+  test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
+
+  test('copy and paste of selected blocks keeps their kinds; cut is one undo', async ({ page }) => {
+    await mount(page);
+    const before = await drawn(page);
+    await block(page, 'item').click();
+    await press(page, 'Shift+ArrowRight');
+    await press(page, 'ControlOrMeta+c');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      'An item of a list with some words\n\nA task with some more words in it',
+    );
+    await press(page, 'ControlOrMeta+v');
+    await expect.poll(async () => (await drawn(page)).length).toBe(before.length);
+    await expect.poll(() => at(page)).not.toEqual(['item', 'task']);
+    const made = (await at(page)) as string[];
+    expect(made, 'the next paste goes on after this one').toHaveLength(1);
+    const now = await drawn(page);
+    const put = now.slice(now.indexOf(made[0]!) - 1, now.indexOf(made[0]!) + 1) as string[];
+    await expect
+      .poll(() => page.evaluate((ids) => ids.map((id) => window.serveType(id)), put))
+      .toEqual(['list', 'todo']);
+    expect(
+      now.filter((id) => id === 'item' || id === 'task'),
+      'the paste took their place',
+    ).toEqual([]);
+    await press(page, 'ControlOrMeta+v');
+    await expect.poll(async () => (await drawn(page)).length).toBe(before.length + 2);
+    await press(page, 'ControlOrMeta+z', 2);
+    await expect.poll(() => drawn(page)).toEqual(before);
+    expect(await at(page), 'one undo brings back what a paste replaced').toEqual(['item', 'task']);
+    await block(page, 'short').click();
+    await press(page, 'Shift+ArrowDown', 3);
+    await press(page, 'ControlOrMeta+x');
+    await expect(block(page, 'item')).toHaveCount(0);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Hi\n\n');
+    await press(page, 'ControlOrMeta+v');
+    await expect.poll(() => drawn(page)).toHaveLength(before.length);
+    expect((await drawn(page)).slice(6, 7), 'back where it was cut').toEqual(await at(page));
+    await press(page, 'ControlOrMeta+z', 2);
+    await expect.poll(() => drawn(page)).toEqual(before);
+  });
+
+  for (const key of ['Delete', 'ControlOrMeta+x'])
+    test(`the whole page comes back after ${key}`, async ({ page }) => {
+      await mount(page, 'long');
+      const before = await drawn(page);
+      await block(page, 'p3').click();
+      await press(page, 'ControlOrMeta+a');
+      expect(await at(page), 'the text first').toBe('p3');
+      await press(page, 'ControlOrMeta+a');
+      expect(await at(page), 'then the page').toEqual(before);
+      await press(page, key);
+      await expect.poll(() => drawn(page)).toEqual([]);
+      await press(page, 'ControlOrMeta+z');
+      await expect.poll(() => drawn(page)).toEqual(before);
+      if (key === 'Delete') return;
+      await press(page, 'ControlOrMeta+x');
+      await expect.poll(() => drawn(page)).toEqual([]);
+      await press(page, 'ControlOrMeta+v');
+      await expect.poll(async () => (await drawn(page)).length).toBe(before.length);
+      await press(page, 'ControlOrMeta+z', 2);
+      await expect.poll(() => drawn(page)).toEqual(before);
+    });
+
+  test('undo goes on beside a closed card', async ({ page }) => {
+    await mount(page);
+    const before = await drawn(page);
+    await page.getByText('one', { exact: true }).click();
+    await press(page, 'Escape');
+    expect(await at(page)).toEqual(['table']);
+    await press(page, 'ControlOrMeta+x');
+    await expect(block(page, 'table')).toHaveCount(0);
+    await press(page, 'ControlOrMeta+v');
+    await expect.poll(async () => (await drawn(page)).length).toBeGreaterThan(before.length);
+    await press(page, 'ControlOrMeta+z');
+    await expect.poll(() => drawn(page)).toEqual(before.filter((id) => id !== 'table'));
+    expect(await at(page), 'the closed card, not the text in it').toEqual(['closed']);
+    await press(page, 'ControlOrMeta+z');
+    await expect.poll(() => drawn(page)).toEqual(before);
+  });
+
+  test('redo goes on after undo took away the paragraph with the caret', async ({ page }) => {
+    await mount(page);
+    const before = await drawn(page);
+    const again = async () => {
+      const made = await drawn(page);
+      expect(made.length).toBeGreaterThan(before.length);
+      await press(page, 'ControlOrMeta+z');
+      await expect.poll(() => drawn(page)).toEqual(before);
+      expect(await at(page)).toEqual(['short']);
+      await press(page, 'ControlOrMeta+Shift+z');
+      await expect.poll(() => drawn(page)).toEqual(made);
+      await press(page, 'ControlOrMeta+z');
+      await expect.poll(() => drawn(page)).toEqual(before);
+    };
+    await block(page, 'short').click();
+    await press(page, 'End');
+    await press(page, 'Enter');
+    await expect.poll(async () => (await drawn(page)).length).toBe(before.length + 1);
+    await again();
+    // Two blocks on the clipboard, pasted at the caret.
+    await block(page, 'short').click();
+    await press(page, 'Shift+ArrowUp');
+    await press(page, 'ControlOrMeta+c');
+    await block(page, 'short').click();
+    await press(page, 'End');
+    await press(page, 'ControlOrMeta+v');
+    await expect.poll(async () => (await drawn(page)).length).toBeGreaterThan(before.length);
+    await again();
+  });
+
+  test('a callout comes back with its settings, and one that is made up does not', async ({
+    page,
+  }) => {
+    await mount(page);
+    await page.evaluate(() =>
+      window.agentBatch([
+        {
+          op: 'insert',
+          id: 'call',
+          type: 'callout',
+          parent: 'root',
+          after: 'short',
+          text: 'Words',
+          props: { tone: 'blocked', heading: 'Stop' },
+        },
+      ]),
+    );
+    const before = await drawn(page);
+    await block(page, 'call').getByText('Words').click();
+    await press(page, 'Escape');
+    await press(page, 'ControlOrMeta+c');
+    await press(page, 'ControlOrMeta+v');
+    await expect.poll(async () => (await drawn(page)).length).toBe(before.length + 1);
+    const [made] = (await at(page)) as string[];
+    await expect
+      .poll(() => page.evaluate((id) => window.serveProps(id), made!))
+      .toEqual({ tone: 'blocked', heading: 'Stop' });
+    expect(await page.evaluate((id) => window.serveType(id), made!)).toBe('callout');
+  });
+
+  test('a cut leaves what the clipboard cannot hold, and says so', async ({ page }) => {
+    await mount(page);
+    const before = await drawn(page);
+    await block(page, 'end').click();
+    await press(page, 'Shift+ArrowUp', 2);
+    expect(await at(page)).toEqual(['code', 'line', 'end']);
+    await press(page, 'ControlOrMeta+x');
+    await expect(block(page, 'end')).toHaveCount(0);
+    expect(await drawn(page)).toEqual(before.filter((id) => id !== 'code' && id !== 'end'));
+    await expect(page.getByText('Deleted 2 blocks. 1 block stays:')).toBeVisible();
+    await press(page, 'ControlOrMeta+z');
+    await expect.poll(() => drawn(page)).toEqual(before);
+    // Nothing that can be cut: the page and the clipboard stay as they are.
+    const held = await page.evaluate(() => navigator.clipboard.readText());
+    expect(held).toBe('first line\n\nlast line\n\nThe last words');
+    await block(page, 'line').click();
+    await press(page, 'ControlOrMeta+x');
+    await expect(page.getByText('1 block stays:')).toBeVisible();
+    expect(await drawn(page)).toEqual(before);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(held);
+  });
+});
+
+for (const colorScheme of ['light', 'dark'] as const)
+  test(`selected blocks look like one selection in ${colorScheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await mount(page);
+    const fill = (id: string, pseudo?: string) =>
+      block(page, id).evaluate(
+        (node, pseudo) => getComputedStyle(node, pseudo).backgroundColor,
+        pseudo,
+      );
+    await block(page, 'item').click();
+    const typing = await fill('item');
+    await press(page, 'Shift+ArrowDown', 2);
+    expect(await at(page)).toEqual(['item', 'task', 'card']);
+    const selected = await fill('item');
+    expect(selected, 'apart from the block one types in').not.toBe(typing);
+    expect(await fill('task')).toBe(selected);
+    expect(await fill('task', '::before'), 'the space between them').toBe(selected);
+    const over = (selector: string) =>
+      page.locator(selector).evaluate((node) => {
+        const { content, position, pointerEvents } = getComputedStyle(node, '::after');
+        return { content, position, pointerEvents };
+      });
+    const tinted = { content: '""', position: 'absolute', pointerEvents: 'none' };
+    expect(await over('[data-block-id="card"] .tmt-block-card'), 'over a card').toEqual(tinted);
+    expect((await over('[data-block-id="task"]')).content).toBe('none');
+    await block(page, 'blank2').click();
+    await press(page, 'Shift+ArrowDown');
+    expect(await at(page)).toEqual(['blank2', 'item']);
+    expect(await fill('item', '::before'), 'the space above a list').toBe(selected);
+    await block(page, 'line').click();
+    await press(page, 'Shift+ArrowUp');
+    expect(await over('[data-block-id="code"]'), 'over code').toEqual(tinted);
+  });
+
+test('the space between two selected blocks of a topic has the tint too', async ({ page }) => {
+  await mount(page, 'topics');
+  await expect(page.locator('.structured-topic-surface')).toBeVisible();
+  await block(page, 'invoice').getByText('Send the invoices').click();
+  await press(page, 'Shift+ArrowDown');
+  expect(await at(page)).toEqual(['invoice', 'audit']);
+  await page.mouse.move(1, 1);
+  const [first, second] = await Promise.all(
+    ['invoice', 'audit'].map(async (id) => (await block(page, id).boundingBox())!),
+  );
+  const color = async (y: number) =>
+    page.screenshot({
+      clip: { x: Math.round(first!.x) + 300, y: Math.round(y), width: 1, height: 1 },
+    });
+  const inside = await color(first!.y + first!.height / 2);
+  const between = await color((first!.y + first!.height + second!.y) / 2);
+  expect(between.equals(inside), 'one color').toBe(true);
+});
+
+test('typing over selected blocks makes one paragraph; one undo brings all back', async ({
+  page,
+}) => {
+  await mount(page);
+  const before = await drawn(page);
+  await block(page, 'short').click();
+  await press(page, 'Shift+ArrowDown', 3);
+  await page.keyboard.type('new words');
+  const id = (await at(page)) as string;
+  await expect(block(page, id)).toHaveText('new words');
+  await expect.poll(() => page.evaluate((id) => window.serveText(id), id)).toBe('new words');
+  await expect
+    .poll(() => drawn(page))
+    .toEqual(
+      before.flatMap((one) =>
+        one === 'short' ? [id] : ['blank', 'blank2', 'item'].includes(one!) ? [] : [one],
+      ),
+    );
+  await press(page, 'ControlOrMeta+z');
+  await expect.poll(() => drawn(page)).toEqual(before);
+  expect(await at(page)).toEqual(['short', 'blank', 'blank2', 'item']);
+  await expect.poll(() => page.evaluate(() => window.serveText('item'))).toContain('An item');
+  await expect(page.getByText('The block was deleted.')).toHaveCount(0);
+  await press(page, 'ControlOrMeta+Shift+z');
+  await expect(block(page, id)).toHaveText('new words');
+  await expect(block(page, 'item')).toHaveCount(0);
+});
+
+test('undo right after typing over selected blocks brings them back', async ({ page }) => {
+  await mount(page);
+  const before = await drawn(page);
+  await block(page, 'short').click();
+  await press(page, 'Shift+ArrowDown', 3);
+  await page.keyboard.type('xyz');
+  await press(page, 'ControlOrMeta+z');
+  await expect.poll(() => drawn(page)).toEqual(before);
+});
+
+for (const over of ['picture', 'mock'])
+  test(`the keys of a full-size ${over} leave the selected blocks alone`, async ({ page }) => {
+    if (over === 'mock') await servePageRuntime(page);
+    await mount(page, 'spec');
+    const selected = () =>
+      page
+        .locator('[data-block-id][data-selected]')
+        .evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.blockId));
+    const open = over === 'mock' ? 'Full screen' : 'Image 1: open viewer';
+    await page.locator('.tmt-block > p').first().click();
+    await press(page, 'Escape');
+    await page.getByRole('button', { name: open, exact: true }).first().click();
+    const view = page.getByRole('dialog');
+    await expect(view).toBeVisible();
+    const all = await drawn(page);
+    const before = await selected();
+    expect(before.length, 'a block is selected behind it').toBeGreaterThan(0);
+    for (const key of ['ArrowUp', 'Shift+ArrowUp', 'ControlOrMeta+a', 'Delete', 'ControlOrMeta+x'])
+      await press(page, key);
+    expect(await selected()).toEqual(before);
+    expect(await drawn(page)).toEqual(all);
+    await expect(view).toBeVisible();
+  });
+
+test('Left and Right leave a Hebrew text on the side where it ends', async ({ page }) => {
+  await mount(page);
+  await block(page, 'blank').click();
+  await page.keyboard.type('שלום');
+  await press(page, 'ArrowRight');
+  expect(await at(page), 'into the text').toBe('blank');
+  await press(page, 'ArrowLeft', 2);
+  expect(await at(page), 'the end is on the left').toBe('blank2');
+  await press(page, 'ArrowLeft');
+  expect(await at(page)).toBe('blank');
+  await press(page, 'Home');
+  await press(page, 'ArrowRight');
+  expect(await at(page), 'the start is on the right').toBe('short');
+});
+
+test('Tab indents the selected items', async ({ page }) => {
+  await mount(page);
+  await block(page, 'item').click();
+  await press(page, 'Shift+ArrowDown');
+  await press(page, 'Tab');
+  for (const id of ['item', 'task'])
+    await expect.poll(() => page.evaluate((id) => window.serveProps(id)?.indent, id)).toBe(1);
+  expect(await at(page)).toEqual(['item', 'task']);
+});
+
+test('a guest cannot type over, cut or delete a question with the blocks around it', async ({
+  page,
+}) => {
+  await mount(page, 'keys', { guest: true });
+  const before = await drawn(page);
+  await block(page, 'end').click();
+  await press(page, 'Shift+ArrowDown');
+  for (const key of ['x', 'ControlOrMeta+x', 'Delete']) {
+    await press(page, key);
+    await expect(
+      page.getByText('You can move this block, but not copy or delete it.'),
+    ).toBeVisible();
+    expect(await drawn(page)).toEqual(before);
+    expect(await at(page)).toEqual(['end', 'ask']);
+  }
+  expect(await page.evaluate(() => window.sent)).toHaveLength(0);
+});
+
+test('the caret keeps its x through a to-do, a card and a table, and stays in sight', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 420 });
+  await mount(page);
+  await block(page, 'item').click({ position: { x: 100, y: 12 } });
+  const start = ((await where(page)) as { x: number }).x;
+  await press(page, 'ArrowDown');
+  expect(Math.abs(((await where(page)) as { x: number }).x - start)).toBeLessThan(9);
+  for (const key of ['ArrowDown', 'ArrowUp'])
+    for (let n = 0; n < 9; n++) {
+      await press(page, key);
+      const now = await where(page);
+      if ('blocks' in now || now.y === undefined) continue;
+      expect(now.y, `${key} to ${now.id}`).toBeGreaterThan(60);
+      expect(now.y, `${key} to ${now.id}`).toBeLessThan(420 - 88);
+    }
+  // As many up as down: the to-do again, and the item above it.
+  expect(await at(page)).toBe('task');
+  await press(page, 'ArrowUp');
+  expect(await at(page)).toBe('item');
+  expect(Math.abs(((await where(page)) as { x: number }).x - start)).toBeLessThan(9);
+});
+
+test('selecting everything leaves the page where it is', async ({ page }) => {
+  await mount(page, 'long');
+  await block(page, 'p3').click();
+  await press(page, 'Escape');
+  await press(page, 'ControlOrMeta+a');
+  expect(await at(page)).toHaveLength(200);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
+test('an empty line inside a text is a line like any other', async ({ page }) => {
+  await mount(page);
+  await block(page, 'closed').scrollIntoViewIfNeeded();
+  await page.getByText('three', { exact: true }).click();
+  await press(page, 'ArrowDown');
+  const first = await where(page);
+  expect(first).toMatchObject({ id: 'code' });
+  await press(page, 'ArrowDown', 2);
+  const last = await where(page);
+  expect(last, 'two lines on').toMatchObject({ id: 'code' });
+  expect((last as { y: number }).y).toBeGreaterThan((first as { y: number }).y + 20);
+  await press(page, 'ArrowDown');
+  expect(await at(page)).toEqual(['line']);
+  await press(page, 'ArrowUp', 3);
+  expect(await at(page)).toBe('code');
+  await press(page, 'ArrowUp');
+  expect(await at(page)).toBe('row2.a');
+});
+
+test('the text of a numbered to-do does not move when the caret enters it', async ({ page }) => {
+  await mount(page);
+  const place = () =>
+    block(page, 'task').evaluate((host) => {
+      const walk = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode())
+        if (walk.currentNode.textContent!.startsWith('A task')) {
+          const range = document.createRange();
+          range.selectNodeContents(walk.currentNode);
+          const { left, top } = range.getBoundingClientRect();
+          return { left, top };
+        }
+      throw new Error('no text');
+    });
+  const rest = await place();
+  await block(page, 'item').click();
+  await press(page, 'ArrowDown');
+  expect(await at(page)).toBe('task');
+  const typing = await place();
+  expect(Math.abs(typing.left - rest.left)).toBeLessThan(1.5);
+  expect(Math.abs(typing.top - rest.top)).toBeLessThan(1);
+});

@@ -101,7 +101,8 @@ async function samplePng(tint: string): Promise<Uint8Array> {
 }
 const SPEC_PAGE: BlockRecord[] = (() => {
   let at = 0;
-  const pos = () => String.fromCharCode(66 + at++);
+  // A letter each would run out after Z, and nothing could be put beside such a block.
+  const pos = () => `B${String(at++).padStart(3, '0')}V`;
   const block = (
     id: string,
     type: BlockRecord['type'],
@@ -263,6 +264,73 @@ const TOPICS_PAGE: BlockRecord[] = [
   type: block.type as BlockRecord['type'],
   parent: 'root',
   pos: String.fromCharCode(66 + index),
+  deleted: false,
+}));
+
+/** Every kind of block a key can meet, one after the other (#9057). */
+const KEYS_PAGE = (
+  [
+    { id: 'title', type: 'heading', text: 'A heading', props: { level: 2 } },
+    {
+      id: 'wrapped',
+      type: 'paragraph',
+      text: 'Words that wrap over a few drawn lines. '.repeat(9),
+    },
+    {
+      id: 'han',
+      type: 'paragraph',
+      text: '換行之後上下鍵先在同一個區塊裡逐行移動，再到下一個。'.repeat(6),
+    },
+    { id: 'short', type: 'paragraph', text: 'Hi' },
+    { id: 'blank', type: 'paragraph', text: '' },
+    { id: 'blank2', type: 'paragraph', text: '' },
+    {
+      id: 'item',
+      type: 'list',
+      text: 'An item of a list with some words',
+      props: { style: 'bullet' },
+    },
+    { id: 'task', type: 'todo', text: 'A task with some more words in it' },
+    { id: 'card', type: 'card', props: { title: 'Open card' } },
+    { id: 'inside', type: 'paragraph', parent: 'card', text: 'Inside the open card' },
+    { id: 'closed', type: 'card', props: { title: 'Closed', collapsible: true, collapsed: true } },
+    { id: 'hidden', type: 'paragraph', parent: 'closed', text: 'Not drawn' },
+    {
+      id: 'table',
+      type: 'table',
+      props: {
+        columns: [
+          { id: 'a', name: 'Name' },
+          { id: 'b', name: 'Value' },
+        ],
+      },
+    },
+    { id: 'row1', type: 'row', parent: 'table', cells: { a: 'one', b: 'two' } },
+    { id: 'row2', type: 'row', parent: 'table', cells: { a: 'three', b: 'four' } },
+    { id: 'code', type: 'code', text: 'first line\n\nlast line' },
+    { id: 'line', type: 'divider' },
+    { id: 'end', type: 'paragraph', text: 'The last words' },
+    {
+      id: 'ask',
+      type: 'question',
+      text: 'Which day?',
+      props: { kind: 'short', description: 'For the review.' },
+    },
+  ] satisfies (Partial<BlockRecord> & { id: string; type: BlockRecord['type'] })[]
+).map((block, index): BlockRecord => ({
+  parent: 'root',
+  pos: `B${String(index).padStart(3, '0')}V`,
+  props: {},
+  deleted: false,
+  ...block,
+}));
+const LONG_PAGE = Array.from({ length: 200 }, (_, index): BlockRecord => ({
+  id: `p${index}`,
+  type: 'paragraph',
+  parent: 'root',
+  pos: `B${String(index).padStart(3, '0')}V`,
+  props: {},
+  text: `Paragraph ${index} of a long page`,
   deleted: false,
 }));
 
@@ -653,6 +721,8 @@ export function mount(
     | 'spec'
     | 'layout'
     | 'lists'
+    | 'keys'
+    | 'long'
     | 'topics'
     | 'charts'
     | 'diagrams'
@@ -686,6 +756,8 @@ export function mount(
     copyBlockLink?: boolean;
     /** The block menu offers earlier texts (#8101). */
     earlier?: boolean;
+    /** The person is a guest of the page (#8764). */
+    guest?: boolean;
   } = {},
 ) {
   document.getElementById('root')?.setAttribute('hidden', '');
@@ -693,25 +765,35 @@ export function mount(
   host.id = 'structured-page-fixture';
   // The layout page is measured at a stage wider than its prose measure (#6257).
   host.style.cssText = `max-width:${content === 'layout' ? 1100 : 720}px;margin:24px auto;padding:12px`;
+  if (content === 'keys' || content === 'long') {
+    // The stage's rule keeps blocks clear of the page's bars; the fixture has only their sizes.
+    host.className = 'structured-page-stage';
+    host.style.setProperty('--page-bar-size', '56px');
+    host.style.setProperty('--colab-anchor-gap', '8px');
+  }
   document.body.append(host);
   let blocks =
     content === 'spec'
       ? SPEC_PAGE
       : content === 'layout'
         ? LAYOUT_PAGE
-        : content === 'lists'
-          ? LISTS_PAGE
-          : content === 'topics'
-            ? TOPICS_PAGE
-            : content === 'charts'
-              ? CHARTS_PAGE
-              : content === 'diagrams'
-                ? DIAGRAMS_PAGE
-                : content === 'unsupported-diagram'
-                  ? DIAGRAMS_PAGE.filter((block) => block.id === 'other')
-                  : content.startsWith('empty')
-                    ? []
-                    : start;
+        : content === 'keys'
+          ? KEYS_PAGE
+          : content === 'long'
+            ? LONG_PAGE
+            : content === 'lists'
+              ? LISTS_PAGE
+              : content === 'topics'
+                ? TOPICS_PAGE
+                : content === 'charts'
+                  ? CHARTS_PAGE
+                  : content === 'diagrams'
+                    ? DIAGRAMS_PAGE
+                    : content === 'unsupported-diagram'
+                      ? DIAGRAMS_PAGE.filter((block) => block.id === 'other')
+                      : content.startsWith('empty')
+                        ? []
+                        : start;
   if (options.mockup) {
     const props = options.mockup;
     blocks = blocks.map((b) => (b.id === 'mock' ? { ...b, props } : b));
@@ -1404,7 +1486,12 @@ export function mount(
       closeMenu,
       selected,
       selectionFocus,
+      selectionStill,
       selectionRequest,
+      selectStop,
+      selectRange,
+      pageClipboard,
+      endSelection,
       pageKey,
       toast,
       undo,
@@ -1448,6 +1535,7 @@ export function mount(
         : undefined,
       undefined,
       options.earlier,
+      options.guest,
     );
     window.settleEdits = settle;
     return (
@@ -1478,7 +1566,9 @@ export function mount(
                     ...(options.recipients && { metadata: ownerBinding }),
                   },
                 }
-              : {}
+              : content === 'keys'
+                ? { todoNumbers: { task: 'W-4' } }
+                : {}
           }
         >
           <StructuredPage
@@ -1521,7 +1611,12 @@ export function mount(
             onCloseMenu={closeMenu}
             selected={selected}
             selectionFocus={selectionFocus}
+            selectionStill={selectionStill}
             selectionRequest={selectionRequest}
+            onSelectStop={selectStop}
+            onSelectRange={selectRange}
+            onPageClipboard={pageClipboard}
+            onMarkLetters={endSelection}
             onPageKey={pageKey}
             toast={toast}
             onFilesRefused={refuseFiles}

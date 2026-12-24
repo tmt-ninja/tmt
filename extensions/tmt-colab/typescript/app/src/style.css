@@ -72,6 +72,13 @@ button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(
   margin-inline-end: var(--tmt-ui-space-s);
   white-space: nowrap;
 }
+/* The editor is a box of its own: beside a floated number its first line starts where the text at
+   rest does. */
+.tmt-block-todo-number:has(~ .tmt-block-editor-text) {
+  float: left;
+  /* The space at rest, and the one between two words. */
+  margin-inline-end: calc(var(--tmt-ui-space-s) + 0.32em);
+}
 .tmt-block-ghost-line {
   min-width: 0;
   overflow: hidden;
@@ -479,6 +486,70 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 }
 .structured-page-stage [data-block-id] {
   scroll-margin-top: calc(var(--page-bar-size) + var(--colab-anchor-gap));
+  scroll-margin-bottom: 24px;
+}
+/* While the mouse selects whole blocks (#9057), the browser marks no letters on its way. */
+[data-slot='block-doc'][data-selecting] {
+  user-select: none;
+}
+/* Whole selected blocks (#9057) read as one selection, in the color of selected letters and apart
+   from the hover and typing tints. */
+[data-slot='block-doc'] {
+  isolation: isolate;
+}
+[data-slot='block-doc']:focus {
+  outline: none;
+}
+.tmt-block[data-chosen] {
+  background: var(--tmt-ui-surface-highlight-blue);
+}
+/* Behind both blocks: the space between two selected neighbours, and their round corners. A list
+   has its owner element before its first item. */
+.tmt-block[data-chosen] + .tmt-block[data-chosen]::before,
+.tmt-block[data-chosen] + [data-list-owner] + .tmt-block[data-chosen]::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset-inline: 0;
+  bottom: calc(100% - 8px);
+  height: 44px;
+  background: inherit;
+  pointer-events: none;
+}
+/* A run of items has no space between them. */
+.tmt-block[data-chosen][data-kind='list-item']
+  + .tmt-block[data-chosen][data-kind='list-item']::before,
+.tmt-block[data-chosen][data-kind='todo'] + .tmt-block[data-chosen][data-kind='todo']::before {
+  height: 16px;
+}
+/* A surface or a picture of its own is tinted over, close to the color around it. */
+.tmt-block[data-chosen] :is(.tmt-block-card, .tmt-block-images figure) {
+  position: relative;
+}
+.tmt-block[data-chosen='surface']::after,
+.tmt-block[data-chosen] :is(.tmt-block-card, .tmt-block-images figure)::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  border-radius: var(--tmt-ui-radius-card);
+  background: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--tmt-ui-color-mark-blue) 45%, var(--tmt-ui-surface-highlight-blue)) 28%,
+    transparent
+  );
+  pointer-events: none;
+}
+.tmt-block[data-chosen='surface']::after {
+  inset: 2px 8px;
+}
+/* What is in a selected card is under the card's own tint. */
+.tmt-block[data-chosen] .tmt-block[data-chosen] {
+  background: none;
+}
+.tmt-block[data-chosen] .tmt-block[data-chosen]::before,
+.tmt-block[data-chosen] .tmt-block[data-chosen]::after {
+  content: none;
 }
 /* The compact HTML outline starts under the bar. A wide outline uses the frame’s left gutter. */
 .html-outline {
@@ -607,6 +678,8 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   }
   .structured-page-stage [data-block-id] {
     scroll-margin-top: calc(var(--page-bar-size) + 64px);
+    /* The phone's floating page tools take the last lines of the window. */
+    scroll-margin-bottom: calc(88px + env(safe-area-inset-bottom));
   }
   .structured-layout {
     display: block;
@@ -2930,6 +3003,8 @@ p.question-history,
 }
 .structured-topic-surfaces {
   position: absolute;
+  /* Behind the tint between two selected blocks as well. */
+  z-index: -2;
   inset: 0;
   pointer-events: none;
 }
