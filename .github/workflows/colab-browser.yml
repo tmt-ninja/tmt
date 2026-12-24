@@ -359,7 +359,7 @@ jobs:
     name: Colab real executables (built once)
     needs: changes
     if: >-
-      !cancelled() && (!inputs.release_cut || needs.changes.result == 'success') && (
+      !cancelled() && (github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/gui-keys-codex/9057-trial') && (!inputs.release_cut || needs.changes.result == 'success') && (
       (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' &&

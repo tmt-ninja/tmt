@@ -7225,8 +7225,8 @@ for (const [width, theme] of [
     expect(await shifts()).toEqual({ cls: 0, total: 0 });
   });
 
+test.use({video:'on'})
 test.describe('9057 trial', () => {
-  test.use({video:'on'})
   for(const width of [1440,390]) test('input at '+width, async ({page:p},info)=>{
     test.setTimeout(90000)
     await p.setViewportSize({width,height:844})
@@ -7292,9 +7292,26 @@ test.describe('9057 trial', () => {
     await visit('drag','l1','drag','l3')
     await visit('reverseDrag','l3','drag','l1')
     await visit('escape','l1','Escape Shift+ArrowDown Shift+ArrowDown shot Shift+ArrowUp')
+    await visit('mention','empty2','Shift+2 shot ArrowDown shot Escape Backspace')
     await visit('menu','empty','/ ArrowDown shot Escape Backspace')
     await visit('edit','l1','Escape Shift+ArrowDown Control+c Control+v shot Control+z shot')
     await visit('replace','n1','Escape Shift+ArrowDown x shot Control+z')
+    for(const mode of ['readTrial','longTrial']){
+      await p.goto(fixturePage+'?'+mode)
+      await p.evaluate(async()=>{const path='/test/structured-page-browser.tsx';(await import(path)).mount('spec')})
+      if(mode==='readTrial'){
+        await visit('reader','l1','drag shot Control+c','l3')
+      } else {
+        await visit('repeat','trial0','End')
+        try{
+          for(let i=0;i<200;i++){
+            await p.keyboard.down('ArrowDown')
+            if([0,1,49,99,199].includes(i))await record('repeat '+(i+1))
+          }
+        }finally{await p.keyboard.up('ArrowDown')}
+        await p.screenshot({path:info.outputPath('repeat-end.png')})
+      }
+    }
     expect(errors).toEqual([])
   })
 })

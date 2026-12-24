@@ -708,6 +708,9 @@ export function mount(
                   : content.startsWith('empty')
                     ? []
                     : start;
+  if (location.search.includes('longTrial')) {
+    blocks=Array.from({length:200},(_,i)=>({id:'trial'+i,type:'paragraph' as const,parent:'root',pos:'A'+String(i).padStart(3,'0')+'K',props:{},text:'Line '+i+' for navigation',deleted:false}))
+  }
   if (options.mockup) {
     const props = options.mockup;
     blocks = blocks.map((b) => (b.id === 'mock' ? { ...b, props } : b));
@@ -1526,7 +1529,7 @@ export function mount(
           onInsertFirst={insertFirst}
           onOpenFirstPicker={openFirstPicker}
           failedFirstText={failedFirstText}
-          readonly={content === 'empty-reader' || blocked}
+          readonly={content === 'empty-reader' || blocked || location.search.includes('readTrial')}
           onMove={move}
           mention={mention}
           onPickMention={pickMention}
