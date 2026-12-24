@@ -521,11 +521,25 @@ it('drags a tab to another place, and by keyboard (#8819)', () => {
   onSelect.mockClear();
   pointer(row()[1]!, 'pointerdown', 300, 'mouse');
   pointer(document, 'pointerup', 300, 'mouse');
+  act(() => {
+    row()[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  });
+  expect(onSelect.mock.calls).toEqual([['p2']]);
+  // A click by keyboard or screen reader has no press and opens the tab, also after a press that was
+  // let go beside it and so had no click of its own.
+  onSelect.mockClear();
+  pointer(row()[1]!, 'pointerdown', 300, 'mouse');
+  pointer(document, 'pointerup', 900, 'mouse');
+  expect(onSelect).toHaveBeenCalledTimes(1);
+  act(() => row()[1]!.click());
+  expect(onSelect.mock.calls).toEqual([['p2'], ['p2']]);
+  // The same after a drag the system took over.
+  onSelect.mockClear();
+  pointer(row()[1]!, 'pointerdown', 300);
+  pointer(document, 'pointermove', 340);
+  pointer(document, 'pointercancel', 340);
   act(() => row()[1]!.click());
   expect(onSelect.mock.calls).toEqual([['p2']]);
-  // A click without a press, as a screen reader makes it, still opens the tab.
-  act(() => row()[1]!.click());
-  expect(onSelect).toHaveBeenCalledTimes(2);
 
   // Escape puts it back.
   onOrder.mockClear();

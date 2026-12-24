@@ -472,11 +472,12 @@ export function BrowserDocumentTabs({
                 }
                 if (order) press(event, tab.id);
               }}
-              onClick={() => {
-                // The page may stay for now, or for good, while its text is not stored (#9068).
-                const again = pressed.current === tab.id;
+              onClick={(event) => {
+                // The page may stay for now, or for good, while its text is not stored (#9068). A click
+                // by keyboard or screen reader (detail 0) had no press, so it chooses.
+                const samePress = event.detail !== 0 && pressed.current === tab.id;
                 pressed.current = undefined;
-                if (!wasDrag() && !again && tab.id !== current) onSelect(tab.id);
+                if (!wasDrag() && !samePress && tab.id !== current) onSelect(tab.id);
               }}
               onMouseDown={(event) => event.button === 1 && event.preventDefault()}
               onAuxClick={(event) => event.button === 1 && closable && close(tab.id)}
