@@ -930,10 +930,6 @@ nav.tmt-ui-rail .tmt-ui-rail-group-action:disabled {
   background: var(--tmt-ui-color-secondary);
 }
 /* BEGIN app shell */
-/* On another machine than Remote the pill always names the machine it shows. */
-.tmt-ui-shell-open > .tmt-ui-shell-brand-machine {
-  max-width: 8ch;
-}
 /* shell.ts publishes the physical bar and pill geometry. The hosted desktop head starts
    one space-xl below the centred pill. Phones and headless views keep the bar offset. */
 .tmt-ui-shell {
