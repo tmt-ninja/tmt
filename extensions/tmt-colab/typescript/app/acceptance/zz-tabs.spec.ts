@@ -1,11 +1,11 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { expect, test, type Dialog, type Page } from '@playwright/test';
+import { expect, test, type CDPSession, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { freePort, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { gzipSync } from 'node:zlib';
-const startTrace = (cdp) =>
+const startTrace = (cdp: CDPSession) =>
   cdp.send('Tracing.start', {
     transferMode: 'ReturnAsStream',
     traceConfig: {
@@ -25,10 +25,13 @@ const startTrace = (cdp) =>
       ],
     },
   });
-async function stopTrace(cdp) {
-  const done = new Promise((resolve) => cdp.once('Tracing.tracingComplete', resolve));
+async function stopTrace(cdp: CDPSession) {
+  const done = new Promise<{ stream?: string; dataLossOccurred: boolean }>((resolve) =>
+    cdp.once('Tracing.tracingComplete', resolve),
+  );
   await cdp.send('Tracing.end');
-  const { stream: handle } = await done;
+  const { stream: handle, dataLossOccurred } = await done;
+  if (!handle || dataLossOccurred) throw new Error('Incomplete Chromium trace');
   const parts = [];
   for (;;) {
     const { data, base64Encoded, eof } = await cdp.send('IO.read', { handle, size: 1 << 20 });
@@ -95,7 +98,7 @@ function large(n: number, BLOCKS: number) {
     else if (i % 4 === 0) add('list', `Point ${i} with **bold** words`);
     else add('paragraph', `Line ${i} of page ${n}. ${'Some words to read, 也有中文. '.repeat(6)}`);
   }
-  return { first, last: ops.findLast((op) => op.type)!.id as string, ops };
+  return { first, ops };
 }
 
 interface Reading {
@@ -183,7 +186,7 @@ for (const BLOCKS of [600, 30])
               );
             return { ...made, pageId, address };
           });
-          const [a, b] = [pages[0]!, pages[1]!];
+          const a = pages[0]!;
 
           const page = await browser.context.newPage();
           // A step that cannot work ends here, not with the whole test.
@@ -201,7 +204,12 @@ for (const BLOCKS of [600, 30])
           const cdp = await page.context().newCDPSession(page);
           await cdp.send('Emulation.setCPUThrottlingRate', { rate: SLOWER });
 
-          const samples: (Reading & { visit: string; settled: number; stillMs: number })[] = [];
+          const samples: (Reading & {
+            trace: boolean;
+            visit: string;
+            settled: number;
+            stillMs: number;
+          })[] = [];
           for (let round = 0; round <= ROUNDS; round += 1)
             for (let turn = 1; turn <= count; turn += 1) {
               const trace = round === 2 && turn <= 3;
