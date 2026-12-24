@@ -240,6 +240,7 @@ func (p *guestPeer) run() {
 		}
 		p.end()
 		conn.CloseNow()
+		p.lastFrame() // whoever ends this tab finds it until then
 		p.leave()
 		s.hub.Lock()
 		delete(s.guests, p)

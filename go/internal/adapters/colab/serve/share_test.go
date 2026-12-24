@@ -45,13 +45,14 @@ const (
 // picture is a small PNG header with a mark to find.
 var picture = append([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00"), "find this picture"...)
 
-func shareUntilKilled(dir string) int {
+func shareUntilKilled(dir string, listener func(net.Listener) net.Listener) int {
 	exe, err := os.Executable()
 	if err == nil {
 		var h *ShareService
 		app, e := testApp()
 		if err = e; err == nil {
 			if h, err = OpenShare(context.Background(), dir, exe, 0, app); err == nil {
+				h.listener = listener(h.listener)
 				fmt.Println(h.Address())
 				err = h.Run(context.Background())
 			}
@@ -1084,11 +1085,17 @@ func TestAShareServiceTakesOnlyItsOwnFolder(t *testing.T) {
 
 // killedShare starts the service as a process of its own.
 func (s *sharer) killedShare() (kill func()) {
+	kill, _ = s.startKilled("__share")
+	return kill
+}
+
+// startKilled also gives what the service prints after its address.
+func (s *sharer) startKilled(how string) (kill func(), said *bufio.Reader) {
 	t := s.t
 	t.Helper()
 	exe, err := os.Executable()
 	must(t, err)
-	cmd := exec.CommandContext(t.Context(), exe, "__share", s.dir)
+	cmd := exec.CommandContext(t.Context(), exe, how, s.dir)
 	cmd.Env = releasedEnvironment(t, filepath.Dir(s.dir))
 	cmd.Stderr = os.Stderr
 	out, err := cmd.StdoutPipe()
@@ -1099,12 +1106,13 @@ func (s *sharer) killedShare() (kill func()) {
 		_ = cmd.Wait()
 	})
 	t.Cleanup(kill)
-	line, err := bufio.NewReader(out).ReadString('\n')
+	said = bufio.NewReader(out)
+	line, err := said.ReadString('\n')
 	if err != nil {
 		t.Fatal("the service did not start", err)
 	}
 	s.at(strings.TrimSpace(line))
-	return kill
+	return kill, said
 }
 
 func TestWhatWasConfirmedLastsThroughAKillAndACopy(t *testing.T) {

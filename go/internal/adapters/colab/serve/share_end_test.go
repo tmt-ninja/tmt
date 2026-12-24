@@ -3,6 +3,7 @@ package serve
 import (
 	"bufio"
 	"bytes"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -26,6 +27,8 @@ type stuckWrite struct {
 	taken   atomic.Bool
 	begun   chan struct{}
 	over    chan struct{} // the held write has returned
+	cutting chan struct{} // the held write was cut off, and is slow to stop
+	slow    time.Duration
 	// answered is set as the service begins to write the answer to an end, and
 	// wroteAfter if the followed connection writes, or still writes, after that.
 	answered   atomic.Bool
@@ -57,7 +60,8 @@ func (c *stuckConn) Write(b []byte) (int, error) {
 			select {
 			case <-c.cut:
 				// A write that is slow to stop shows an end that does not wait for it.
-				time.Sleep(200 * time.Millisecond)
+				close(c.l.cutting)
+				time.Sleep(c.l.slow)
 				if c.l.answered.Load() {
 					c.l.wroteAfter.Store(true)
 				}
@@ -93,7 +97,7 @@ func (c *stuckConn) Close() error {
 
 func startStuck(t *testing.T, mark string) (*runningShare, *stuckWrite) {
 	t.Helper()
-	l := &stuckWrite{mark: []byte(mark), begun: make(chan struct{}), release: make(chan struct{}), over: make(chan struct{})}
+	l := &stuckWrite{mark: []byte(mark), begun: make(chan struct{}), release: make(chan struct{}), over: make(chan struct{}), cutting: make(chan struct{}), slow: 200 * time.Millisecond}
 	s := startShareOn(t, newShareFolder(t), func(in net.Listener) net.Listener { l.Listener = in; return l })
 	s.sharePlan()
 	return s, l
@@ -108,6 +112,14 @@ func (l *stuckWrite) wait(t *testing.T, until chan struct{}) {
 	}
 }
 
+func (s *sharer) askFile(t *testing.T) *http.Request {
+	t.Helper()
+	r, err := http.NewRequestWithContext(t.Context(), "GET", s.base+guestFiles+id(sharedPageID)+"/files/"+id(pictureID), nil)
+	must(t, err)
+	r.Header.Set("Authorization", "Bearer "+linkSecret(editLink))
+	return r
+}
+
 // Once an end is answered, the service writes nothing more of what came through
 // the address, also not the rest of an answer that was on its way.
 func TestAnEndLeavesNoAnswerOnItsWay(t *testing.T) {
@@ -117,12 +129,7 @@ func TestAnEndLeavesNoAnswerOnItsWay(t *testing.T) {
 		link       int
 		ask        func(*runningShare) *http.Request
 	}{
-		{"a download", "find this picture", editLink, func(s *runningShare) *http.Request {
-			r, err := http.NewRequestWithContext(t.Context(), "GET", s.base+guestFiles+id(sharedPageID)+"/files/"+id(pictureID), nil)
-			must(t, err)
-			r.Header.Set("Authorization", "Bearer "+linkSecret(editLink))
-			return r
-		}},
+		{"a download", "find this picture", editLink, func(s *runningShare) *http.Request { return s.askFile(t) }},
 		{"an MCP answer", "structuredContent", mcpLink, func(s *runningShare) *http.Request {
 			r, err := http.NewRequestWithContext(t.Context(), "POST", s.base+mcpAddress(sharedPageID, mcpLink), bytes.NewReader([]byte(call)))
 			must(t, err)
@@ -190,9 +197,7 @@ func TestAnEndLeavesNoRestOfADownload(t *testing.T) {
 	defer c.Close()
 	must(t, c.(*net.TCPConn).SetReadBuffer(4096))
 	must(t, c.SetDeadline(time.Now().Add(receiveWait)))
-	r, err := http.NewRequestWithContext(t.Context(), "GET", s.base+guestFiles+id(sharedPageID)+"/files/"+id(pictureID), nil)
-	must(t, err)
-	r.Header.Set("Authorization", "Bearer "+linkSecret(editLink))
+	r := s.askFile(t)
 	must(t, r.Write(c))
 	resp, err := http.ReadResponse(bufio.NewReader(c), r)
 	must(t, err)
@@ -216,8 +221,9 @@ func TestAnEndLeavesNoRestOfADownload(t *testing.T) {
 	}
 }
 
-func TestAnEndLeavesNoFrameOnItsWay(t *testing.T) {
-	s, l := startStuck(t, `"page-changed"`)
+// heldFrame gives a reader's tab a change whose frame is held.
+func (l *stuckWrite) heldFrame(t *testing.T, s *runningShare) *guestTab {
+	t.Helper()
 	viewer := s.tab(viewLink, kim)
 	viewer.joinAs("")
 	visit := s.visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
@@ -226,6 +232,12 @@ func TestAnEndLeavesNoFrameOnItsWay(t *testing.T) {
 	_, _, err = visit.Edit(t.Context(), read.Revision, insert(object{"id": id(34), "type": "paragraph", "text": "More."}).Edit)
 	must(t, err)
 	l.wait(t, l.begun)
+	return viewer
+}
+
+func TestAnEndLeavesNoFrameOnItsWay(t *testing.T) {
+	s, l := startStuck(t, `"page-changed"`)
+	viewer := l.heldFrame(t, s)
 	s.owner("DELETE", "addresses/"+id(viewLink), nil, 204)
 	if !l.answered.Load() {
 		t.Fatal("the answer to the end was not seen")
@@ -236,4 +248,131 @@ func TestAnEndLeavesNoFrameOnItsWay(t *testing.T) {
 	if l.wroteAfter.Load() {
 		t.Error("the service wrote after it had answered the end")
 	}
+}
+
+// Two ends that meet are both answered after the last write, whichever of them
+// ended the address.
+func TestEndsThatMeetWaitForTheSameWrite(t *testing.T) {
+	for _, held := range []string{"a download", "a frame"} {
+		for _, first := range []bool{false, true} {
+			for _, second := range []bool{false, true} {
+				t.Run(fmt.Sprint(held, ", the whole page: ", first, ", then ", second), func(t *testing.T) {
+					link, mark := editLink, "find this picture"
+					if held == "a frame" {
+						link, mark = viewLink, `"page-changed"`
+					}
+					s, l := startStuck(t, mark)
+					l.slow = 400 * time.Millisecond
+					// Stopping waits 5 s for a connection that asked nothing yet.
+					defer http.DefaultClient.CloseIdleConnections()
+					if held == "a frame" {
+						l.heldFrame(t, s)
+					} else {
+						r := s.askFile(t)
+						got := make(chan int, 1)
+						go func() {
+							resp, err := http.DefaultClient.Do(r)
+							if err != nil {
+								got <- 0
+								return
+							}
+							defer resp.Body.Close()
+							if _, err = io.Copy(io.Discard, resp.Body); err != nil {
+								got <- 0
+								return
+							}
+							got <- resp.StatusCode
+						}()
+						l.wait(t, l.begun)
+						defer func() {
+							// A client that has nothing of the answer yet asks again.
+							if code := <-got; code != 0 && code != 401 {
+								t.Error("the file arrived:", code)
+							}
+						}()
+					}
+					codes := make(chan int, 2)
+					end := func(whole bool) {
+						path := "/owner/addresses/" + id(link)
+						if whole {
+							path = "/owner/pages/" + id(sharedPageID) + "/addresses"
+						}
+						code, _ := s.ask("DELETE", path, s.ownerKey, nil, nil)
+						codes <- code
+					}
+					go end(first)
+					l.wait(t, l.cutting) // the first is stored, and waits
+					go end(second)
+					for range 2 {
+						if code := <-codes; code != 204 {
+							t.Error(code)
+						}
+					}
+					l.wait(t, l.over)
+					if l.wroteAfter.Load() {
+						t.Error("one of them was answered before the last write")
+					}
+				})
+			}
+		}
+	}
+}
+
+// unanswered holds each answer 204 but the first, which is that of publishing,
+// and says so.
+type unanswered struct {
+	net.Listener
+	answers atomic.Int32
+}
+
+func (l *unanswered) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &unansweredConn{c, l}, nil
+}
+
+type unansweredConn struct {
+	net.Conn
+	l *unanswered
+}
+
+func (c *unansweredConn) Write(b []byte) (int, error) {
+	if bytes.HasPrefix(b, []byte("HTTP/1.1 204 ")) && c.l.answers.Add(1) > 1 {
+		fmt.Println("held")
+		select {} // until the kill
+	}
+	return c.Conn.Write(b)
+}
+
+func TestAnEndThatWasStoredLastsWithoutItsAnswer(t *testing.T) {
+	s := &sharer{t: t, dir: newShareFolder(t)}
+	kill, said := s.startKilled("__share-end-unanswered")
+	s.sharePlan()
+	r, err := http.NewRequestWithContext(t.Context(), "DELETE", s.base+"/owner/addresses/"+id(editLink), nil)
+	must(t, err)
+	r.Header.Set("Authorization", "Bearer "+s.ownerKey)
+	answered := make(chan bool, 1)
+	go func() {
+		resp, err := http.DefaultClient.Do(r)
+		if err == nil {
+			resp.Body.Close()
+		}
+		answered <- err == nil
+	}()
+	if line, err := said.ReadString('\n'); err != nil || line != "held\n" {
+		t.Fatal(line, err)
+	}
+	kill()
+	if <-answered {
+		t.Fatal("the end was answered")
+	}
+	defer s.killedShare()()
+	for link, want := range map[int]int{editLink: 401, viewLink: 200} {
+		if code, _ := s.ask("GET", "/api/guest/"+id(sharedPageID), linkSecret(link), nil, nil); code != want {
+			t.Error(link, code)
+		}
+	}
+	s.owner("DELETE", "addresses/"+id(editLink), nil, 204)
 }

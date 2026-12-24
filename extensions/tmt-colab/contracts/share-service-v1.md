@@ -55,7 +55,9 @@ http://127.0.0.1:7444/mcp/<page ID>/<secret>    MCP
 
 - **Checked** when a request or connection starts, with every message, and again in the transaction that stores a change. A comment
   is stored under the same lock that an end takes.
-- **Ending** one closes its open connections. Once it is answered, nothing more is stored or sent through it.
+- **Ending** one closes its open connections. Once it is answered, nothing more is stored through it, and no
+  content of the page is sent. A bare status or a keepalive of a connection that is closing may still go out, and what the network had by
+  then may still arrive. An end that comes again, or meets another one, is answered no earlier.
 - An unknown page, an unknown secret, an ended one, one of the other kind and one of another page get the same answer.
 - One write touches one page: the check of the address and the change are in one transaction. No request needs two pages.
 - **What it may do** follows [a guest](colab-v1.md#a-guest-8764): `GuestMay` checks the result of each change, for everybody. An
@@ -129,8 +131,7 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   it; files of no page are removed at the next start. The page ID is new and chosen by
   whoever shares. The same request again is no error. An ID that another page has, or a removed one had, is `SHARE_EXISTS`.
 - **To stop sharing** they end every address, read the page and its files, store them at home, and then remove the page here. Nobody writes
-  once the addresses are ended, and once an end is answered the service has written its last byte through that address. What the
-  network had by then may still arrive. If reading or storing fails, the page is still here, closed, and they can do it again.
+  once the addresses are ended. If reading or storing fails, the page is still here, closed, and they can do it again.
 - Limits are those of [blocks](colab-v1.md#limits), with 8 MiB for a file and 256 MiB for one request.
 - **A Colab that shares** keeps the workspaces with their keys, and its shared pages with their addresses, in `colab/shares.json` (0600). Its
   panel asks with signed [management requests](colab-v1.md) that name the local page and no revision; `tmt colab share` asks the same operations

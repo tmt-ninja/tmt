@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -157,23 +156,16 @@ func (h *ShareService) Close() error {
 
 // answer is one that is being written to whoever has an address.
 type answer struct {
-	address string
-	cut     func()
-	written chan struct{}
+	address, page string
+	cut           func()
+	written       chan struct{}
 }
 
 // through writes an answer to whoever has an address, unless it has ended. The
 // error then says so, and nothing is written.
 func (h *ShareService) through(w http.ResponseWriter, r *http.Request, address string, write func()) error {
 	limits := http.NewResponseController(w)
-	a := &answer{address: address, cut: func() { _ = limits.SetWriteDeadline(time.Unix(1, 0)) }, written: make(chan struct{})}
-	h.hub.Lock()
-	// An end takes the hub's lock, and either finds this answer or is found here.
-	_, err := h.stillOpen(r.Context(), address)
-	if err == nil {
-		h.answers[a] = true
-	}
-	h.hub.Unlock()
+	a, err := h.beginAnswer(r.Context(), address, func() { _ = limits.SetWriteDeadline(time.Unix(1, 0)) })
 	if err != nil {
 		return err
 	}
@@ -188,8 +180,21 @@ func (h *ShareService) through(w http.ResponseWriter, r *http.Request, address s
 	return nil
 }
 
+func (h *ShareService) beginAnswer(ctx context.Context, address string, cut func()) (*answer, error) {
+	h.hub.Lock()
+	defer h.hub.Unlock()
+	// An end takes the hub's lock, and either finds this answer or is found here.
+	open, err := h.stillOpen(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+	a := &answer{address: open.ID, page: open.Page, cut: cut, written: make(chan struct{})}
+	h.answers[a] = true
+	return a, nil
+}
+
 // endAddresses ends one address, or all of a page. Once it returns, nothing more
-// is stored or written through them.
+// is stored through them, and no content of the page is written.
 func (h *ShareService) endAddresses(ctx context.Context, id, page string) error {
 	last, err := h.closeAddresses(ctx, id, page)
 	for _, written := range last {
@@ -199,26 +204,28 @@ func (h *ShareService) endAddresses(ctx context.Context, id, page string) error 
 }
 
 // closeAddresses ends them and cuts off what is being written. The caller waits
-// for the last writes without a lock, as their writers need the hub.
+// for the last writes without a lock, as their writers need the hub. A writer is
+// found until its last write is over, so an end that comes again, or meets
+// another one, waits for the same writes.
 func (h *ShareService) closeAddresses(ctx context.Context, id, page string) (last []func(), err error) {
 	s := h.Server
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	s.hub.Lock()
 	defer s.hub.Unlock()
-	ended, err := h.addresses().EndAddresses(ctx, id, page, uint64(time.Now().UnixMilli()))
+	_, err = h.addresses().EndAddresses(ctx, id, page, uint64(time.Now().UnixMilli()))
 	if err != nil {
 		return nil, err
 	}
 	for g := range s.guests {
-		if slices.Contains(ended, g.who.member) {
+		if g.who.member == id || g.who.page == page {
 			g.end()
 			s.owner.Pages.EndGuest(g.who.page, g.who.member)
 			last = append(last, g.lastFrame)
 		}
 	}
 	for a := range h.answers {
-		if slices.Contains(ended, a.address) {
+		if a.address == id || a.page == page {
 			a.cut()
 			last = append(last, func() { <-a.written })
 		}
