@@ -458,6 +458,13 @@ func TestLiveRunInRexSession(t *testing.T) {
 	// Both the template and the driver use the private server. Its panes
 	// have a clean PATH, so give the driver the same private client there.
 	quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
+	trace := filepath.Join(bin, "driver-ops")
+	defer func() {
+		if t.Failed() {
+			ops, err := os.ReadFile(trace)
+			t.Logf("private Rex driver operations on %s: %s (%v)", r.socket, strings.Join(strings.Fields(string(ops)), ", "), err)
+		}
+	}()
 	driver := filepath.Join(bin, "tmt-driver-rex")
 	for file, script := range map[string]string{
 		filepath.Join(bin, "rex"): "client=" + quote(r.command) + "\nserver=" + quote(serverURL(r.socket)) + `
@@ -466,7 +473,7 @@ case " $* " in
   *" --server "*) exit 97 ;;
   *) exec "$client" --server "$server" "$@" ;;
 esac`,
-		driver: "export PATH=" + quote(bin+":/usr/bin:/bin") + "\nexport REX_SERVER=" + quote(serverURL(r.socket)) + "\nexec " + quote(exe) + " \"$@\"",
+		driver: "printf '%s\\n' \"$3\" >> " + quote(trace) + "\nexport PATH=" + quote(bin+":/usr/bin:/bin") + "\nexport REX_SERVER=" + quote(serverURL(r.socket)) + "\nexec " + quote(exe) + " \"$@\"",
 	} {
 		if err := os.WriteFile(file, []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
 			t.Fatal(err)
