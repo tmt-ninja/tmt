@@ -1,0 +1,102 @@
+{
+  "id": "QA-179",
+  "title": "the tmux server lives on, whatever way the board's view of a tmux member ends",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    9099
+  ],
+  "start": [
+    "The board in an ordinary terminal and a member in tmux.",
+    "Other tmux commands run on the same server all the time.",
+    "tmux 3.6a, and in a second run 3.8: put its folder first in PATH."
+  ],
+  "steps": [
+    "Press z on the member; its terminal opens in the board.",
+    "End the view: in one variant by the board's key, by a detach, by the end of the board, by kill -9 of the board, by closing its terminal window, and after the member's own tmux session was closed."
+  ],
+  "expect": [
+    "The tmux server has the same process id and answers, also two seconds later. The agent works on.",
+    "No session of the view is left, except when it holds the member's last window; then z opens the member again.",
+    "The first line names the tmux version. A pass needs both versions: 3.8 alone does not prove the repair."
+  ],
+  "symptom": [
+    "`no server running` or `server exited unexpectedly`, and every agent in tmux is gone."
+  ],
+  "control": "The variants end the same view in another way; QA-165 covers what the view shows.",
+  "proof": {
+    "fails_on": [
+      "not run yet"
+    ],
+    "passes_on": [
+      "not run yet"
+    ],
+    "by": "tui-claude-19"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 240,
+  "run": "view_ends.py",
+  "variants": [
+    {
+      "name": "key",
+      "runs": 3,
+      "what": "the board's key, eight times",
+      "open": [
+        9099
+      ]
+    },
+    {
+      "name": "detach",
+      "runs": 3,
+      "what": "detach with the tmux prefix, eight times",
+      "open": [
+        9099
+      ]
+    },
+    {
+      "name": "board-closed",
+      "runs": 3,
+      "what": "the board is ended",
+      "open": [
+        9099
+      ]
+    },
+    {
+      "name": "board-killed",
+      "runs": 3,
+      "what": "kill -9 of the board",
+      "open": [
+        9099
+      ]
+    },
+    {
+      "name": "terminal-closed",
+      "runs": 3,
+      "what": "the board's terminal window is closed",
+      "open": [
+        9099
+      ]
+    },
+    {
+      "name": "own-session-closed",
+      "runs": 3,
+      "what": "the member's own tmux session is closed first",
+      "open": [
+        9099
+      ]
+    }
+  ],
+  "automated_by": "TestNoServerEndsWithAView and TestTheLastSessionOfAPaneOutlivesItsView; this is what a person sees and does on a published version. Not covered here: a real Claude or Codex"
+}
