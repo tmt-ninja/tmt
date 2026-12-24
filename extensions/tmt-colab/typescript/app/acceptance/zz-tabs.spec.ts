@@ -33,7 +33,10 @@ async function watch(page) {
       return void requestAnimationFrame(look);
     }
     new PerformanceObserver((list) => list.getEntries().forEach((e) => log.long.push([e.startTime, e.duration]))).observe({ type: 'longtask' });
-    addEventListener('pointerdown', (event) => (log.click = event.timeStamp), true);
+    addEventListener('pointerdown', (event) => {
+      log.click = event.timeStamp;
+      window.contentCounts = log.count ? Object.create(null) : undefined;
+    }, true);
     let last = '';
     let before = performance.now();
     const read = (now) => {
@@ -51,7 +54,7 @@ async function watch(page) {
         ...(place ? { scroll: Math.round(scrollY) } : {}),
         pictures: [...document.images].filter((one) => one.complete && one.naturalWidth > 0).length,
       };
-      if (!log.live && log.click && shot.tab === log.want && shot.first.startsWith(log.name) && document.querySelector('.status.live')) log.live = now;
+      if (!log.live && log.click && shot.tab === log.want && shot.first.startsWith(log.name) && document.querySelector('.status.live')) log.live = performance.now();
       const key = JSON.stringify(shot);
       if (key !== last) log.shots.push({ t: performance.now(), ...shot });
       last = key;
@@ -112,7 +115,7 @@ test('tab switches', async () => {
     }[TABS];
     const results = [];
     const failures = [];
-    // Round 0 is traced and not counted.
+    // Round zero counts Content calls and is excluded from timings. No trace recording.
     for (let round = 0; round <= ROUNDS; round++) {
       for (const row of windows) {
         const page = await owner.context.newPage();
@@ -147,8 +150,8 @@ test('tab switches', async () => {
             const traced = round === 0;
             now = `${name}, ${visit}`;
             const id = pages[name].id;
-            await page.evaluate(({ id, name }) => { const log = window.speed; log.shots.length = log.long.length = log.still.length = 0; log.live = log.click = 0; log.want = id; log.name = `${name} 0`; }, { id, name });
-            if (traced) await startTrace(cdp);
+            await page.evaluate(({ id, name, count }) => { const log = window.speed; log.count=count; log.shots.length = log.long.length = log.still.length = 0; log.live = log.click = 0; log.want = id; log.name = `${name} 0`; }, { id, name, count:traced });
+
             await page.locator(`[data-document-tab="${id}"]`).click({ timeout: 60_000 });
             // No expect between the press and the quiet page: each failed look of an expect draws up a
             // snapshot of the whole page on the thread that is measured.
@@ -174,14 +177,28 @@ test('tab switches', async () => {
               const end = Math.max(click, shots.at(-1)?.t ?? 0, ...long.map(([from, took]) => from + took));
               return performance.now() - end > 1000;
             }, undefined, { timeout: 60_000, polling: 100 });
-            if (traced) writeFileSync(join(out, `trace-${row.length}tabs-${CPU}x-${PANEL}${SCROLL ? '-scroll' : ''}-${name}-${visit}.json`), await stopTrace(cdp));
             const log = await page.evaluate(() => ({ ...window.speed, origin: performance.timeOrigin }));
             const since = (t) => Math.round(t - log.click);
             const shots = log.shots.map((shot) => ({ ...shot, t: since(shot.t) }));
             const long = log.long.map(([t, took]) => [since(t), Math.round(took)]).filter(([t, took]) => t + took > 0);
             const still = log.still.map(([t, took]) => [since(t), Math.round(took)]).filter(([t, took]) => t + took > 0);
             const first = name === 'HTML' ? since(html - log.origin) : (shots.find((shot) => shot.t >= 0 && shot.tab === id && shot.first.startsWith(`${name} 0`))?.t ?? null);
-            results.push({
+            let counts;
+            if (traced) {
+              counts = await page.evaluate(() => {
+              const ids = [...document.querySelectorAll('.structured-page-stage [data-block-id]')].map(n => n.dataset.blockId);
+              const byBlock = Object.fromEntries(ids.map(id => [id, window.contentCounts[id] ?? 0]));
+              const histogram = {};
+              for (const n of Object.values(byBlock)) histogram[n] = (histogram[n] || 0) + 1;
+              return { byBlock, histogram, mounted: ids.length, all: Object.keys(window.contentCounts).length };
+            });
+            console.log('CONTENT', name, visit, JSON.stringify(counts.histogram), counts.mounted, counts.all);
+            const expected = {Text:135,Comments:90,Pictures:48,Mockups:50,HTML:0,Large1:522,Large2:522}[name] ?? 30;
+            expect(counts.mounted).toBe(expected);
+            expect(Object.keys(counts.byBlock)).toHaveLength(expected);
+            expect(counts.histogram[0]).toBeUndefined();
+            }
+            results.push({ counts,
               round, tabs: TABS, cpu: CPU, panel: PANEL, name, visit, traced,
               marked: shots.find((shot) => shot.t >= 0 && shot.tab === id)?.t ?? null,
               content: first,
