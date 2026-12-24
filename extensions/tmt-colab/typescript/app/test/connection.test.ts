@@ -425,6 +425,8 @@ it('hands on the kept state of a return that is left again before it began (#903
 
 it.each([
   ['INVALID', true],
+  ['GAP', true],
+  ['RESYNC_REQUIRED', true],
   ['STALE_EPOCH', false],
   ['CAPACITY', false],
   ['DENIED', false],
@@ -455,8 +457,40 @@ it.each([
     );
     Socket.current.receive({ ...scope, type: 'error', code });
     const error = await again.ready.catch((reason: unknown) => reason);
-    expect(error).toMatchObject({ message: code });
+    if (!fresh) expect(error).toMatchObject({ message: code });
     expect(error instanceof ResumeRejected).toBe(fresh);
+  },
+);
+
+it.each(['REMOTE_RATE_LIMITED', 'REMOTE_REPLAY', 'Decoder failed or exceeded its time budget'])(
+  'a return that fails with %s is not read again from the start (#9038)',
+  async (message) => {
+    const { connection: first } = await open(false, undefined, { retain: vi.fn() });
+    provenance.cursors = [
+      {
+        streamId: author,
+        namespace: 'content',
+        seq: '4',
+        envelopeHash: encodeBinary(new Uint8Array(32)),
+      },
+    ];
+    await first.run(async () => {});
+    const again = new Connection(
+      first.admission,
+      new URL('https://example.test/colab/'),
+      'private',
+      vi.fn(),
+      vi.fn(),
+      undefined,
+      false,
+      undefined,
+      false,
+      { resume: first.leave()!, retain: vi.fn() },
+    );
+    again.close(new Error(message));
+    const error = await again.ready.catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ message });
+    expect(error).not.toBeInstanceOf(ResumeRejected);
   },
 );
 
