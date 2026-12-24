@@ -178,7 +178,13 @@ test('the owner pairs a phone, and it offers what a phone may do', async () => {
       await expect(page.getByText('Write a comment below.')).toBeVisible();
       await expect(page.getByText(/@ to ask/)).toHaveCount(0);
 
-      // Removed on the machine, the open page says so, and a reload shows nothing of it.
+      // Removed on the machine, the phone keeps nothing in sight: not on the open page with its
+      // Chat, and not on a list in another tab that reads nothing by itself.
+      const list = await context.newPage();
+      await list.goto(`${ORIGIN}/colab/`);
+      await expect(list.getByRole('link', { name: 'Trip', exact: false }).first()).toBeVisible({
+        timeout: 30_000,
+      });
       const { remote } = world.binaries;
       const { members } = json(world, remote, 'members', 'list') as {
         members: { memberId: string }[];
@@ -189,12 +195,15 @@ test('the owner pairs a phone, and it offers what a phone may do', async () => {
         ...['members', 'machines', members[0]!.memberId],
       ) as { machines: { clientId: string }[] };
       json(world, remote, 'members', 'remove-machine', machines[0]!.clientId);
-      await expect(page.getByRole('heading', { name: 'This device is not paired' })).toBeVisible({
-        timeout: 30_000,
-      });
-      await page.reload();
-      await expect(page.locator('.tmt-ui-shell-main')).toContainText('is not paired');
-      await expect(page.locator('[data-block-id]')).toHaveCount(0);
+      for (const open of [page, list]) {
+        await open.bringToFront();
+        await expect(open.locator('.tmt-ui-shell-main')).toContainText('is not paired', {
+          timeout: 45_000,
+        });
+        await expect(open.locator('[data-block-id]')).toHaveCount(0);
+        const left = `${await open.title()} ${await open.locator('body').innerText()}`;
+        expect(left).not.toMatch(/Trip|We leave|Chat/);
+      }
     },
     undefined,
     { networkColab: true },

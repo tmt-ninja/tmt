@@ -1,3 +1,5 @@
+import { watchMachine } from './machine-watch.js';
+import { isRemoved, leaveSpace } from './removed-device.js';
 import { readReadingDetails, readWorkActivity, readWorkFacts } from './reading-details.js';
 import { RemotePresence } from './remote-presence.js';
 import { createRemoteClient, sessionAgentList, type RemoteClient } from './ask-remote.js';
@@ -400,17 +402,16 @@ export async function mountedTransport(
     },
   };
   clearRecovery(mount);
+  /** Who wants to know that a machine elsewhere gave no answer. */
+  const losses = new Set<() => void>();
   const owner = {
     elsewhere: !local,
-    reachable: local
+    onLost: local
       ? undefined
-      : (signal) =>
-          fetch(new URL('../-/shell', mount), {
-            credentials: 'same-origin',
-            cache: 'no-store',
-            redirect: 'error',
-            signal,
-          }),
+      : (lost) => {
+          losses.add(lost);
+          return () => void losses.delete(lost);
+        },
     async rememberTitle(page, title, registration) {
       if (registration !== current.registration || lifetime.signal.aborted) return;
       try {
@@ -456,12 +457,34 @@ export async function mountedTransport(
         remotePresence.invalidate();
         managementClient = new ManagementClient(mount, next, locate);
         return current;
-      }).finally(() => {
-        replacement = undefined;
-      });
+      })
+        .catch((error: unknown) => {
+          if (!local && !lifetime.signal.aborted && isRemoved(error)) leaveSpace();
+          throw error;
+        })
+        .finally(() => {
+          replacement = undefined;
+        });
       return replacement;
     },
   } satisfies LiveSessionOwner;
+  if (!local) {
+    const stop = watchMachine(
+      async (signal) => {
+        const response = await fetch(new URL('../-/shell', mount), {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          redirect: 'error',
+          signal,
+        });
+        // Without a session the entry answers nothing. Opening one again tells whether this device
+        // was removed, also on a list that reads nothing by itself.
+        if (response.status === 404) void owner.reconnect(current.registration).catch(() => {});
+      },
+      () => losses.forEach((lost) => lost()),
+    );
+    lifetime.signal.addEventListener('abort', stop, { once: true });
+  }
   return {
     space: bootstrap.space,
     pages: bootstrap.pages,
