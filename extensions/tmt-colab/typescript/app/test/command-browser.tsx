@@ -185,12 +185,16 @@ const address = (n: number, right: 'edit' | 'view', name?: string): ShareAddress
 });
 let shareState: ShareView = {
   shared:
-    shares === 'shared' || shares === 'away' || shares === 'closed' || shares?.startsWith('stop-')
+    shares === 'shared' ||
+    shares === 'away' ||
+    shares === 'closed' ||
+    shares?.startsWith('stop-') ||
+    shares?.startsWith('working')
       ? {
           workspace: 'Home',
           reachable: shares !== 'away',
           addresses:
-            shares === 'closed'
+            shares === 'closed' || shares?.startsWith('working')
               ? []
               : [
                   address(OPEN.edit, 'edit'),
@@ -214,14 +218,28 @@ let shareState: ShareView = {
       missing: shares === 'missing' ? ['plan.pdf'] : [],
     },
   }),
+  ...(shares === 'working' && { working: 'start' as const }),
+  ...(shares === 'working-stop' && { working: 'stop' as const }),
   ...(shares === 'html' && { unavailable: 'blocks-only' as const }),
 };
+/** The serve goes on with the work, until the test says that it is through. */
+let through = false;
+Object.assign(window, { shareThrough: () => (through = true) });
+async function goesOn() {
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  if (!through) throw new ShareRefused('COLAB_SHARE_UNFINISHED');
+  const { working: _, ...rest } = shareState;
+  shareState = rest;
+}
 const shareCalls: string[] = [];
 Object.assign(window, { shareCalls });
 const shareAddresses = (addresses: readonly ShareAddress[]) =>
   (shareState = { ...shareState, shared: { ...shareState.shared!, addresses } });
 const sharePort: SharePort = {
   read: async () => {
+    if (shares === 'working' && through) shareAddresses([address(OPEN.edit, 'edit')]);
+    const { working: _, ...rest } = shareState;
+    if (through) shareState = rest;
     const now = shareState;
     // It answers from the second time on.
     if (shares === 'away' && now.shared)
@@ -230,6 +248,7 @@ const sharePort: SharePort = {
   },
   start: async (_page, workspace) => {
     shareCalls.push(`start ${workspace}`);
+    if (shares === 'long') await goesOn();
     if (shares === 'refused') throw new ShareRefused();
     if (shares === 'large') throw new ShareRefused('COLAB_SHARE_TOO_LARGE');
     shareState = { ...shareState, shared: { workspace, reachable: true, addresses: [] } };
@@ -253,7 +272,8 @@ const sharePort: SharePort = {
   },
   stop: async () => {
     shareCalls.push('stop');
-    if (shares === 'stop-slow' && shareCalls.length <= 11)
+    if (shares === 'working-stop') await goesOn();
+    if (shares === 'stop-slow' && shareCalls.length <= 61)
       throw new ShareRefused('COLAB_SHARE_UNFINISHED');
     if (shares === 'stop-lost') throw new ShareRefused('COLAB_SHARE_LOST');
     if (shares === 'stop-full') throw new ShareRefused('COLAB_SHARE_NO_ROOM');
@@ -278,7 +298,7 @@ root.render(
     }}
     pageId={pageId}
     title="Review notes"
-    close={() => {}}
+    close={() => Object.assign(window, { dialogClosed: true })}
     committed={() => {}}
   />,
 );

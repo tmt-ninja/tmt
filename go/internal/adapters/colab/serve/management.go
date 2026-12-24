@@ -111,7 +111,7 @@ func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementReq
 			if r.ExpectedRevision != "" {
 				return nil, colabstore.ErrInvalid
 			}
-			out, err := s.applySharing(ctx, r.Operation, r.Page, payload)
+			out, err := s.sharingRequest(ctx, r.Operation, r.Page, payload)
 			if err != nil {
 				return nil, err
 			}

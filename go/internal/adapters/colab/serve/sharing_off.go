@@ -11,7 +11,7 @@ import (
 // Released builds do not share pages yet.
 const sharingBuilt = false
 
-func (*Server) applySharing(context.Context, string, string, []byte) (object, error) {
+func (*Server) sharingRequest(context.Context, string, string, []byte) (object, error) {
 	return nil, colabstore.ErrInvalid
 }
 

@@ -197,8 +197,9 @@ func TestAStopPausesBetweenTheStepsOfItsFiles(t *testing.T) {
 	}
 	f.filesWithin = 0
 	for range 3 {
-		if stopped := f.guestAction(t, 101, "share.stop", object{}, 503); stopped["code"] != "COLAB_SHARE_UNFINISHED" {
-			t.Fatal(stopped)
+		_, err := f.applySharing(t.Context(), "share.stop", id(1), []byte("{}"))
+		if refused := (codedError{}); !errors.As(err, &refused) || refused.code != "COLAB_SHARE_UNFINISHED" {
+			t.Fatal(err)
 		}
 	}
 	if stopped := f.guestAction(t, 102, "share.stop", object{}, 200); stopped["saved"] != nil {
