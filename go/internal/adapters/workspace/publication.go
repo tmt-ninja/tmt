@@ -305,6 +305,11 @@ func previousDocument[D any](s *publicationStore, legacy func(name string) (D, e
 	}
 	s.damagedLatest = err != nil && !errors.Is(err, fs.ErrNotExist)
 	catalogue, err = readCatalogue(s.directory)
+	if errors.Is(err, errCatalogue) {
+		// Also an index that a reader refuses is replaced by one that knows
+		// every readable file: prune deletes those that the index lacks.
+		catalogue, err = rebuildCatalogue(s.directory)
+	}
 	s.damagedIndex = errors.Is(err, errCatalogue) || catalogue != nil && catalogue.Rebuilt
 	if err != nil && !s.damagedIndex {
 		return nil, nil, err
@@ -363,7 +368,7 @@ func (c *Catalogue) appendJudged(entry Generation, shrink bool) {
 		return
 	}
 	entry.Shrink = shrink
-	if !entry.Shrink {
+	if !entry.Shrink || c.Protected == nil {
 		c.Protected = &entry.ID
 	}
 	c.Entries = append(c.Entries, entry)

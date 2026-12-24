@@ -55,14 +55,13 @@ func (s *publicationStore) checkRetained(c *Catalogue) (protected bool) {
 		return true
 	}
 	c.Protected = nil
-	var best *Generation
-	for i := range c.Entries {
-		entry := &c.Entries[i]
-		if !entry.unreadable && (best == nil || !entry.Shrink || best.Shrink && entry.Agents >= best.Agents) {
+	var best Generation
+	for _, entry := range c.Entries {
+		if !entry.unreadable && (best.ID == "" || !entry.Shrink || best.Shrink && entry.Agents >= best.Agents) {
 			best = entry
 		}
 	}
-	if best != nil {
+	if best.ID != "" {
 		c.Protected = &best.ID
 	}
 	return false
@@ -181,6 +180,10 @@ func storeNames(store *os.File) ([]string, error) {
 		return nil, err
 	}
 	entries, err := store.ReadDir(257)
+	if len(entries) > 256 {
+		// A part of them would make a store look poorer than it is.
+		return nil, errors.New("Too many files among the saved workspaces.")
+	}
 	if _, seekErr := store.Seek(0, io.SeekStart); err == nil || errors.Is(err, io.EOF) {
 		err = seekErr
 	}

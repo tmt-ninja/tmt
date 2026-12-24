@@ -145,6 +145,65 @@ func openStore(t *testing.T, w *owedWorld) *os.File {
 	return store
 }
 
+// A save replaces an index that it may not read, and forgets no saved file for
+// it. The protection stays on the fullest one, wherever the entries move.
+func TestASaveBesideARefusedIndexKeepsEveryReadableFile(t *testing.T) {
+	for name, more := range map[string]func(w *owedWorld, protected string){
+		"refused":                    func(w *owedWorld, _ string) {},
+		"refused, protected damaged": func(w *owedWorld, protected string) { w.write(protected, "{") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newOwedWorld(t)
+			w.save(owedServerA, "a", "b", "c")
+			w.save(owedServerB, "a")
+			w.save(owedServerB, "a", "b")
+			before := w.catalogue()
+			more(w, before.Entries[0].file())
+			if err := os.Chmod(w.file(indexFile), 0644); err != nil {
+				t.Fatal(err)
+			}
+			w.save(owedServerB, "a", "b", "new")
+			w.save(owedServerB, "a") // Five in all, so the retention drops none.
+			after := w.catalogue()
+			for _, entry := range before.Entries {
+				if _, err := os.Stat(w.file(entry.file())); err != nil {
+					t.Errorf("a saved file is gone: %v", err)
+				}
+			}
+			protected, found := after.Find(*after.Protected)
+			if !found || !protected.intact(openStore(t, w)) {
+				t.Errorf("protected = %+v", protected)
+			}
+			if got := w.restored(); got != "a b c new" {
+				t.Errorf("a restore brings back %q", got)
+			}
+		})
+	}
+}
+
+func TestTheProtectionMovesToAReadableGenerationAndStaysThere(t *testing.T) {
+	w := newOwedWorld(t)
+	for _, members := range [][]string{{"a"}, {"a", "b"}, {"a", "b", "c"}} {
+		w.save(owedServerA, members...)
+	}
+	catalogue := w.catalogue()
+	want := catalogue.Entries[1].ID
+	catalogue.Entries[1].Shrink, catalogue.Entries[0].Shrink = false, true
+	w.write(catalogue.Entries[2].file(), "{")
+	store, err := openPublicationStore(w.root, owedSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.close()
+	if store.checkRetained(catalogue) {
+		t.Fatal("a damaged protected generation counts as read")
+	}
+	catalogue.Entries = slices.Delete(catalogue.Entries, 0, 1)
+	if *catalogue.Protected != want {
+		t.Fatalf("protected = %s, want %s", *catalogue.Protected, want)
+	}
+}
+
 // The save that repairs is due although the workspace did not change.
 func TestAnUnchangedSaveRepairsADamagedIndex(t *testing.T) {
 	w := newOwedWorld(t)
