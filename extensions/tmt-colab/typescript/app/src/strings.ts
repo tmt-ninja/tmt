@@ -225,11 +225,12 @@ export const text = {
         ? '1 block stays: only text and tables can be cut. Delete removes it.'
         : `${count} blocks stay: only text and tables can be cut. Delete removes them.`,
     /** After a cut: what comes back as plain text, or not at all, when it is pasted. */
-    lost: (kinds: readonly ('table' | 'card' | 'mention' | 'setting')[]) => {
+    lost: (kinds: readonly ('table' | 'card' | 'mention' | 'code' | 'setting')[]) => {
       const names = {
         table: 'tables',
         card: 'cards',
         mention: 'mentions',
+        code: 'topic codes',
         setting: 'some settings',
       };
       return `A paste does not bring back: ${kinds.map((kind) => names[kind]).join(', ')}.`;

@@ -89,7 +89,7 @@ describe('copied blocks (#9057)', () => {
       block(id, pos, { type, props, ...more });
     const blocks = [
       own('todo', 'B', 'todo', { checked: true, assignee: 'ann', due: '2026-12-30', indent: 1 }),
-      own('topic', 'C', 'heading', { level: 2, topic: true, code: 'T-12AB' }),
+      own('topic', 'C', 'heading', { level: 2, topic: true }),
       own('quote', 'D', 'quote'),
       own('code', 'E', 'code', { language: 'sh', filename: 'try.sh' }, { text: '\n  a\n\n' }),
       own('call', 'F', 'callout', { tone: 'blocked', label: 'Stop "here"', heading: 'A & b' }),
@@ -118,6 +118,16 @@ describe('copied blocks (#9057)', () => {
     );
     expect(back.at(-1)!.marks).toEqual(blocks.at(-1)!.marks);
     expect(lostBlocks(page, ids)).toEqual([]);
+  });
+
+  it("a topic's code stays with its block: the page refuses it on another", () => {
+    const page = new BlockTree([
+      block('topic', 'B', { type: 'heading', props: { level: 2, topic: true, code: 'T-12AB' } }),
+    ]);
+    const { html, text } = copiedBlocks(page, ['topic']);
+    expect(html).not.toContain('T-12AB');
+    expect((pastes(html, text) as PastedBlock[])[0]!.props).toEqual({ level: 2, topic: true });
+    expect(lostBlocks(page, ['topic'])).toEqual(['code']);
   });
 
   it('takes only settings and colors that such a block may have', () => {

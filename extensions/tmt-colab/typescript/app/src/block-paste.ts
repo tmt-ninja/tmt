@@ -51,10 +51,11 @@ const INLINE_MARKS: Record<string, Mark['mark']> = {
 };
 
 /** The settings a copied text block carries beside its text (`block-copy.ts`). A to-do's thread
- * stays with the to-do it was made for. */
+ * stays with the to-do it was made for, and a topic's code comes from its own block: the page
+ * refuses it on another. */
 export const KEPT_PROPS: Readonly<Partial<Record<string, readonly string[]>>> = {
   paragraph: ['tone'],
-  heading: ['level', 'topic', 'code'],
+  heading: ['level', 'topic'],
   list: ['style', 'indent'],
   todo: ['checked', 'assignee', 'due', 'indent'],
   callout: ['tone', 'label', 'heading'],

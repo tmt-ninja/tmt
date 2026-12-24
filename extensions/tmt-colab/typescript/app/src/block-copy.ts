@@ -90,13 +90,15 @@ export function lostBlocks(tree: BlockTree, ids: readonly string[]): LostKind[] 
     const block = tree.get(id);
     if (!block) continue;
     if (block.type === 'table' || block.type === 'card') lost.add(block.type);
-    else if (Object.keys(block.props).some((name) => !KEPT_PROPS[block.type]?.includes(name)))
-      lost.add('setting');
+    else
+      for (const name of Object.keys(block.props))
+        if (!KEPT_PROPS[block.type]?.includes(name))
+          lost.add(block.type === 'heading' && name === 'code' ? 'code' : 'setting');
     if (block.marks?.some(({ mark }) => mark === 'agent' || mark === 'block')) lost.add('mention');
   }
   return [...lost];
 }
-export type LostKind = 'table' | 'card' | 'mention' | 'setting';
+export type LostKind = 'table' | 'card' | 'mention' | 'code' | 'setting';
 
 /** What a cut of `ids` may take: only what the clipboard can hold. A picture, a mockup, a question
  * or a line stays, and so does a card around it, without its other blocks. */

@@ -1994,7 +1994,7 @@ export function useBlockEditing(
       guest
         ? blocks.map(({ props, ...block }): PastedBlock => {
             if (!given(props)) return { ...block, ...(props && { props }) };
-            const { topic: _topic, code: _code, assignee: _assignee, ...rest } = props!;
+            const { topic: _topic, assignee: _assignee, ...rest } = props!;
             return { ...block, props: rest };
           })
         : blocks,
