@@ -121,6 +121,7 @@ func TestResumeUsesExactSnapshotThroughPrivateBinding(t *testing.T) {
 	change(`INSERT INTO identity_session_preferences
 		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,channel)
 		VALUES(?,'codex','codex','shared',?,1)`, id, session)
+	storagetest.KnowStartOptions(t, db)
 	codexHome := filepath.Join(world, "codex-home")
 	t.Setenv("CODEX_HOME", codexHome)
 	sessions := filepath.Join(codexHome, "sessions", "2026", "01", "02")
@@ -185,6 +186,7 @@ func TestResumeUsesExactSnapshotThroughPrivateBinding(t *testing.T) {
 		t.Fatalf("Codex resume = %+v, %q, %q", launches, out, diagnostic)
 	}
 	change(`UPDATE identity_session_preferences SET remembered_harness='claude',runtime_mode='default' WHERE identity_id=?`, id)
+	storagetest.KnowStartOptions(t, db)
 	if out, diagnostic := run(17, "resume", "--model", "test-model"); out != "" || diagnostic != noPreset ||
 		len(launches) != 2 || launches[1].provider != "claude" ||
 		!slices.Equal(launches[1].command.Args, []string{"--resume", session, "--model", "test-model"}) {
@@ -206,6 +208,14 @@ func TestResumeUsesExactSnapshotThroughPrivateBinding(t *testing.T) {
   },
   "remembered": [
     "claude"
+  ],
+  "startOptions": [
+    {
+      "driver": "claude"
+    },
+    {
+      "driver": "codex"
+    }
   ]
 }
 `
@@ -464,7 +474,7 @@ func TestPrepareAgyResumeReplaysModelAndRefusesUnsupportedSettings(t *testing.T)
 	}
 	prepare := func(options map[string]string, model, code string) {
 		t.Helper()
-		plan, failure := prepareExactResume(t.Context(), root, invocation{options: options}, &snapshot, core.ResumePlan{}, io.Discard, providerconfig.Config{})
+		plan, failure := prepareExactResume(t.Context(), root, invocation{options: options}, &snapshot, core.ResumePlan{}, io.Discard, providerconfig.Config{}, &startOptionsPlan{})
 		if code != "" {
 			if failure == nil || failure.Code != code || plan.command.Path != "" {
 				t.Fatalf("prepare %v = %+v and %v, want %s", options, plan.command, failure, code)
@@ -517,7 +527,7 @@ func TestResumePreparationReplaysSavedSettingsWithoutChangingParent(t *testing.T
 	}
 	run := func(inv invocation, path string, args []string) ports.ProcessSpec {
 		t.Helper()
-		plan, failure := prepareExactResume(t.Context(), root, inv, &snapshot, core.ResumePlan{}, io.Discard, providerconfig.Config{})
+		plan, failure := prepareExactResume(t.Context(), root, inv, &snapshot, core.ResumePlan{}, io.Discard, providerconfig.Config{}, &startOptionsPlan{})
 		if failure != nil || plan.command.Path != path || !slices.Equal(plan.command.Args, args) {
 			t.Fatalf("resume launch = %+v, failure = %+v", plan.command, failure)
 		}
@@ -544,7 +554,7 @@ func TestResumePreparationReplaysSavedSettingsWithoutChangingParent(t *testing.T
 	snapshot.ReplayPreset.Executable = "./fixture-wrapper"
 	run(invocation{}, dir+"/./fixture-wrapper", []string{"--resume", session, "--model", presetModel, "--effort", effort})
 	snapshot.ReplayPreset.Executable = "./missing-wrapper"
-	if _, failure := prepareExactResume(t.Context(), root, invocation{}, &snapshot, core.ResumePlan{}, io.Discard, providerconfig.Config{}); failure == nil || failure.Code != "LAUNCH_FAILED" {
+	if _, failure := prepareExactResume(t.Context(), root, invocation{}, &snapshot, core.ResumePlan{}, io.Discard, providerconfig.Config{}, &startOptionsPlan{}); failure == nil || failure.Code != "LAUNCH_FAILED" {
 		t.Fatalf("missing saved executable fallback: %+v", failure)
 	}
 	snapshot.LaunchPreset = &core.ResumeLaunchPreset{

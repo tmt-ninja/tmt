@@ -29,6 +29,13 @@ func prepareCodexChannel(ctx context.Context, root home.Root, plan runPlan, driv
 	if err != nil {
 		return runPlan{}, channelLaunchFailure(err)
 	}
+	if plan.options != nil {
+		args, ok := plan.options.give(launch.Dir, plan.command.Args)
+		if !ok {
+			return runPlan{}, startOptionsUnavailable()
+		}
+		plan.command.Args = args
+	}
 	if plan.binding.resume != nil && plan.binding.resume.ReplayPreset != nil {
 		plan.command.Env = resumeEnvironment(plan.command.Env, plan.binding.resume.ReplayPreset.Env)
 	}

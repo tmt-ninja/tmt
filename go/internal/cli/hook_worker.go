@@ -114,6 +114,9 @@ func (app application) runHookParent(ctx context.Context, root home.Root, inv in
 	}
 	status := publish(stdout, stderr, run.report, inv.json)
 	app.captureAfterHook(ctx, root, run)
+	if run.started != "" {
+		learnStartedOptions(ctx, root, run.started, run.publication)
+	}
 	return status
 }
 

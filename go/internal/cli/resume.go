@@ -281,7 +281,11 @@ func (app application) bindResume(ctx context.Context, root home.Root, inv invoc
 	if app.launch == nil {
 		return refuse(bindingFailure("RUN_LAUNCH_FAILED", "Could not prepare the foreground launch. No agent was launched.", 1))
 	}
-	plan, failure := prepareExactResume(ctx, root, inv, snapshot, selected, stderr, app.providers)
+	options, failure := app.checkResumeOptions(ctx, root, bindings.store, inv, snapshot, snapshot.Selected.Driver, inBuiltIn(app), stderr)
+	if failure != nil {
+		return refuse(failure)
+	}
+	plan, failure := prepareExactResume(ctx, root, inv, snapshot, selected, stderr, app.providers, options)
 	if failure != nil {
 		return refuse(failure)
 	}
@@ -400,6 +404,13 @@ func (app application) runResumeInspect(ctx context.Context, root home.Root, inv
 		report := resumeInspectReport{snapshot: *snapshot}
 		if err := store.Read(ctx, func(tx ports.StoreTx) error {
 			for _, driver := range []core.DriverName{core.DriverAgy, core.DriverClaude, core.DriverCodex, "pi"} {
+				record, err := tx.Bindings().ReadStartOptions(snapshot.Identity.ID, driver)
+				if err != nil {
+					return err
+				}
+				if options := record.Options; options != nil {
+					report.options = append(report.options, resumeInspectOptions{driver, options.Kept, options.Names, options.Unknown})
+				}
 				choice, err := tx.Bindings().ReadResumeDriver(snapshot.Identity.ID, driver)
 				if err != nil {
 					return err
@@ -648,6 +659,17 @@ type resumeInspectReport struct {
 	snapshot core.ResumeSnapshot
 	// remembered are the agents this identity has a session with.
 	remembered []core.DriverName
+	options    []resumeInspectOptions
+}
+
+// resumeInspectOptions are the options of the member's last start with a tool.
+// Only this command shows the kept words: they can hold private paths.
+type resumeInspectOptions struct {
+	Driver core.DriverName `json:"driver"`
+	Kept   []string        `json:"kept,omitempty"`
+	// Names are options whose values are not kept.
+	Names   []string `json:"names,omitempty"`
+	Unknown int      `json:"unknown,omitzero"`
 }
 
 type resumeInspectPreset struct {
@@ -664,10 +686,12 @@ type resumeInspectDocument struct {
 	Launch   *resumeInspectPreset `json:"launch"`
 	// Remembered names every agent whose session a switch would continue.
 	Remembered []core.DriverName `json:"remembered,omitempty"`
+	// StartOptions has no entry for a tool whose options are not known.
+	StartOptions []resumeInspectOptions `json:"startOptions,omitempty"`
 }
 
 func (r resumeInspectReport) JSON() any {
-	doc := resumeInspectDocument{Identity: r.snapshot.Identity.Name, Remembered: r.remembered}
+	doc := resumeInspectDocument{Identity: r.snapshot.Identity.Name, Remembered: r.remembered, StartOptions: r.options}
 	if preset := r.snapshot.LaunchPreset; preset != nil {
 		doc.Launch = &resumeInspectPreset{
 			Executable: preset.Executable, Profile: preset.Profile, Model: preset.Model, Effort: preset.Effort,
@@ -780,8 +804,8 @@ func resumeSessionPresenceFailure(ctx context.Context, snapshot *core.ResumeSnap
 // the session driver's providers.toml environment to a resumed child (never
 // its command) and refuses a message channel when that changes the child.
 func prepareExactResume(ctx context.Context, root home.Root, inv invocation, snapshot *core.ResumeSnapshot, selected core.ResumePlan,
-	stderr io.Writer, providers providerconfig.Config) (runPlan, *output.Failure) {
-	plan, failure := exactResumePlan(ctx, root, inv, snapshot, selected, stderr)
+	stderr io.Writer, providers providerconfig.Config, options *startOptionsPlan) (runPlan, *output.Failure) {
+	plan, failure := exactResumePlan(ctx, root, inv, snapshot, selected, stderr, options)
 	if failure != nil || snapshot.Selected == nil {
 		return plan, failure
 	}
@@ -808,9 +832,11 @@ func prepareExactResume(ctx context.Context, root home.Root, inv invocation, sna
 	return plan, nil
 }
 
-func exactResumePlan(ctx context.Context, root home.Root, inv invocation, snapshot *core.ResumeSnapshot, selected core.ResumePlan, stderr io.Writer) (runPlan, *output.Failure) {
+func exactResumePlan(ctx context.Context, root home.Root, inv invocation, snapshot *core.ResumeSnapshot, selected core.ResumePlan, stderr io.Writer,
+	options *startOptionsPlan,
+) (runPlan, *output.Failure) {
 	session := snapshot.Selected
-	if session == nil {
+	if session == nil || options == nil {
 		return runPlan{}, resumeConflict()
 	}
 	dir, err := os.Getwd()
@@ -857,7 +883,10 @@ func exactResumePlan(ctx context.Context, root home.Root, inv invocation, snapsh
 			}
 		}
 		launch := ports.AgentLaunch{Identity: snapshot.Identity.ID, Name: snapshot.Identity.Name, Dir: dir, HomeDir: root.Dir}
-		args := agy.WithLaunchModel([]string{"--conversation", session.ProviderSession}, model)
+		args, ok := options.give(dir, agy.WithLaunchModel([]string{"--conversation", session.ProviderSession}, model))
+		if !ok {
+			return runPlan{}, startOptionsUnavailable()
+		}
 		command, err := drivers.Command("agy", executable, launch, args)
 		if err != nil {
 			return runPlan{}, bindingFailure("RUNTIME_ERROR", "Could not prepare runtime resume.", 1)
@@ -869,12 +898,12 @@ func exactResumePlan(ctx context.Context, root home.Root, inv invocation, snapsh
 		choice := resumeChannelChoice(inv, false)
 		selected.Channel = choice
 		return runPlan{binding: bindingSelection{id: snapshot.Identity.ID, resume: snapshot, resumePlan: selected},
-			provider: "agy", command: command, channelChoice: choice,
+			provider: "agy", command: command, channelChoice: choice, options: options,
 			resume: &core.ResumeExpectation{IdentityID: snapshot.Identity.ID, Driver: session.Driver,
 				ProviderSession: session.ProviderSession, Fence: snapshot.Fence, ResumePlan: selected}}, nil
 	}
 	if session.Driver == "pi" {
-		return preparePiResume(ctx, root, inv, snapshot, selected, executable, dir, stderr)
+		return preparePiResume(ctx, root, inv, snapshot, selected, executable, dir, stderr, options)
 	}
 	var driver ports.Driver
 	switch session.Driver {
@@ -892,6 +921,7 @@ func exactResumePlan(ctx context.Context, root home.Root, inv invocation, snapsh
 	}
 	plan := runPlan{
 		binding: bindingSelection{id: snapshot.Identity.ID, resume: snapshot, resumePlan: selected}, provider: driver.Name(),
+		options: options,
 		resume: &core.ResumeExpectation{
 			IdentityID: snapshot.Identity.ID, Driver: session.Driver, ProviderSession: session.ProviderSession,
 			Fence: snapshot.Fence, ResumePlan: selected,
@@ -919,6 +949,11 @@ func exactResumePlan(ctx context.Context, root home.Root, inv invocation, snapsh
 	if err != nil {
 		return runPlan{}, bindingFailure("RUNTIME_ERROR", "Could not prepare runtime resume.", 1)
 	}
+	args, ok := options.give(dir, plan.command.Args)
+	if !ok {
+		return runPlan{}, startOptionsUnavailable()
+	}
+	plan.command.Args = args
 	if preset := snapshot.ReplayPreset; preset != nil {
 		plan.command.Env = resumeEnvironment(plan.command.Env, preset.Env)
 	}

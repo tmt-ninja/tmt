@@ -299,7 +299,9 @@ configuration, and accepted queue input may wait for attachment.
 Fresh permission options go to the TUI that creates the new thread and to the
 app-server defaults. `-s`/`--sandbox` accepts `read-only`, `workspace-write` or
 `danger-full-access`; `-a`/`--ask-for-approval` accepts `untrusted`, `on-request`
-or `never`. Exact remote resume never receives permission overrides. Absent
+or `never`. An exact resume gives the member's kept
+[start options](identity-status-v1.md#start-options) of these two in the same way: to the
+foreground before the thread, to the app-server and to `thread/resume`. Absent
 flags preserve provider defaults. TMT never adds a writable state root with
 `--add-dir` or consults sandbox profiles to grant access. Unsupported values are refused before spawn.
 

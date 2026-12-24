@@ -111,6 +111,9 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	}
 	// Native run.rs updates the pane cosmetics (badge, border hint) right
 	// after can_admit, before the channel lease and the launch intent.
+	if plan.options == nil {
+		return refuse(startOptionsUnavailable())
+	}
 	app.refreshForegroundPane(ctx, root, entry, stderr)
 	prepared, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume, plan.binding.resume)
 	command, intent, hooksInstalled := prepared.Spec, prepared.Intent, prepared.HooksInstalled
@@ -221,6 +224,9 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	}
 	if err := ctx.Err(); err != nil {
 		return refuse(bindingFailure("INTERRUPTED", "Interrupted before launching the agent.", 1))
+	}
+	if err := recordStartOptions(ctx, store, *entry.binding, intent.Owner, plan.options, uint64(wallClock{}.NowMs())); err != nil {
+		return refuse(startOptionsUnavailable())
 	}
 	if failure := stillThisStart(ctx, store, *entry.binding, &intent.Owner, uint64(wallClock{}.NowMs())); failure != nil {
 		return refuse(failure)

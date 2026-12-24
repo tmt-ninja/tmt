@@ -78,6 +78,8 @@ type runPlan struct {
 	// profile is the isolated provider profile this launch uses, "" for none.
 	profile       string
 	profileReport *providerProfileReport
+	// options is what checkStartOptions decided. No agent starts without it.
+	options *startOptionsPlan
 }
 
 // runCallerHosts are run's lazy caller-host checks: external names the
@@ -490,7 +492,9 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 			return app.startPTYLaunch(ctx, root, inv, false, inv.operands[0], stdout, stderr)
 		}
 	}
+	typed := len(inv.operands) > 1
 	inv, autoNamed, failure := app.selectRunCommand(ctx, root, inv)
+	typed = typed || autoNamed
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}
@@ -504,10 +508,40 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	if app.processEntry {
 		hosts.outside = func() bool { return app.callerOutsideAnyHost(root) }
 	}
+	// The built-in host checks before it opens a terminal, and once more in it.
+	var options *startOptionsPlan
+	after := ctx
+	builtin := hosts.outside != nil && inv.options["host"] == "" && hosts.outside()
+	if hosts.outside != nil {
+		// Asked once: a start that goes to the built-in host keeps no mark here.
+		hosts.outside = func() bool { return builtin }
+	}
+	if !builtin {
+		// The first look at the store is already part of the start.
+		var started func()
+		ctx, started = waitForStore(ctx, root, inv.operands[0])
+		defer started()
+		options, failure = app.checkRunOptions(ctx, root, inv, typed, member != nil, stderr)
+		if failure != nil {
+			return publish(stdout, stderr, calledOff(ctx, failure), false)
+		}
+		if !storage.StillWanted(ctx) {
+			return publish(stdout, stderr, calledOff(ctx, nil), false)
+		}
+		if options != nil && !typed {
+			dir, _ := os.Getwd()
+			words, ok := options.give(dir, nil)
+			if !ok {
+				return publish(stdout, stderr, startOptionsUnavailable(), false)
+			}
+			inv.operands = append(inv.operands, words...)
+		}
+	}
 	plan, failure := prepareRun(ctx, root, inv, hosts, app.providers)
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}
+	plan.options = options
 	if plan.builtin {
 		if failure := announcePTYProfile(ctx, root, inv, stderr); failure != nil {
 			return publish(stdout, stderr, failure, false)
@@ -534,9 +568,6 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 			return publish(stdout, stderr, bindings.slowStart(launchCallerUnverified()), false)
 		}
 	}
-	after := ctx
-	ctx, started := waitForStore(ctx, root, string(plan.binding.name.DisplayName()))
-	defer started()
 	store := app.store
 	if store == nil {
 		opened, err := storage.Open(ctx, root)

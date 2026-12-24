@@ -60,7 +60,7 @@ func TestBoundSeatPresetMatchesNative(t *testing.T) {
 	if got.Run != "0" || got.Preset != want {
 		t.Errorf("Go run=%s preset=%s\nwant preset=%s", got.Run, got.Preset, want)
 	}
-	if got.Resume != "0" || got.ResumeArgs != "--resume "+fakeClaudeSession+" --model sonnet --effort high" ||
+	if got.Resume != "0" || got.ResumeArgs != "--permission-mode plan --resume "+fakeClaudeSession+" --model sonnet --effort high" ||
 		got.ResumeEnv != "pct=55 mini=60" {
 		t.Errorf("Go resume=%s args=%q env=%q", got.Resume, got.ResumeArgs, got.ResumeEnv)
 	}
@@ -116,7 +116,7 @@ func boundSeatPresetOutcome(t *testing.T, ctx context.Context, executable, rootK
 PATH="$3"; export PATH
 /bin/stty -echo || exit
 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=55 CLAUDE_MINI_PCT=60 ANTHROPIC_API_KEY=fixture-secret \
-"$1" run --save Preset "$4" --model opus --effort high 'private prompt' 2> "$2.run.err"
+"$1" run --save Preset "$4" --model opus --effort high --permission-mode plan 'private prompt' 2> "$2.run.err"
 printf '%s\n' "$?" > "$2.run.tmp" && /bin/mv "$2.run.tmp" "$2.run"
 until [ -e "$2.go" ]; do /bin/sleep 0.02; done
 "$1" resume 2> "$2.resume.err"; printf '%s\n' "$?" > "$2.resume.tmp" && /bin/mv "$2.resume.tmp" "$2.resume"

@@ -604,6 +604,7 @@ exec /opt/tmt-tests/claude "$@"
           identity: 'Preset',
           launch: null,
           remembered: ['claude'],
+          startOptions: [{ driver: 'claude' }],
         });
         // Clearing preferences preserves exact-session resume via the named driver.
         const named = path.join(fixture.wrapperDir, 'claude');
@@ -963,8 +964,17 @@ process.exit(23);
         },
       ]);
 
+      // Of options that TMT does not know only their number is kept, so a bare
+      // start goes on without them once the person has agreed.
+      const shown = await fixture.runCli(['resume', '--show', 'Runner']);
+      expect(JSON.parse(shown.stdout).startOptions).toEqual([{ driver: 'claude', unknown: 2 }]);
       const secondStatus = path.join(fixture.root, 'second.status');
-      submit(fixture, shell.pane, ['run', '-s', 'Runner'], secondStatus);
+      submit(
+        fixture,
+        shell.pane,
+        ['run', '-s', '--accept-missing-options', 'Runner'],
+        secondStatus
+      );
       expect(
         await waitForFileContent(secondStatus, { description: 'remembered bare relaunch exit' })
       ).toBe('23');

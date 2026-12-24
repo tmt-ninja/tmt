@@ -201,7 +201,33 @@ being replaced refuses with `OPERATION_CONFLICT`. When a hook changes the member
 between the read and the stop, the restart reads it again and tries up to five times, only
 while the same agent process runs in the same pane. Human `tmt ls` names a `failed` operation with
 its `reason` and the command that asks for the same change again. `tmt resume --show <identity>` adds
-`remembered`, the drivers whose conversation a switch would continue, when there are any.
+`remembered`, the drivers whose conversation a switch would continue, when there are any, and
+`startOptions`, a list of `{"driver", "kept", "names", "unknown"}` with the
+[start options](#start-options) of each driver for which they are known.
+
+## Start options
+
+Core keeps the options with which a person started a member, for each driver, in
+`identity_start_options`. Options that say what the agent may do, and switches without a value, are
+kept in their exact words with the folder in which they were given, and every later start of that
+driver gives them again: run without words, resume, move, restart, edit and restore. Of every other
+option only the name is kept, because its value can hold a secret; a word that Core does not know is
+only counted. A launch preset of the person that still has a named option gives it again. `cli/start_options.go` has the list
+of each driver.
+
+A start that would miss one of them, or whose options are not known, does not happen before a person
+agreed: at a terminal by one question, for a whole restore at once, otherwise by the command that the
+refusal `START_OPTIONS_MISSING` (exit 5) names, with `--accept-missing-options`. Nothing is stopped
+before. The question waits for a typed y or n: an empty line is no answer. After a no, a restore ends with the names of the
+members that it left out and with `tmt workspace restore`, which asks for them again. The agreement also counts for later starts that miss exactly the same, until the record is
+replaced, except for a kept
+option that the start cannot give: that one is asked about every time. `run` with other words
+than the kept ones replaces them when a person types it, and is refused with `START_OPTIONS_CHANGED`
+for an agent. Options over 16 KiB refuse the start with `START_OPTIONS_INVALID`.
+
+For a running member without a record Core reads the options from the process of its agent: when its
+session starts, after an upgrade, when the clock starts, and before a restart. A record that cannot be read counts as not
+known. The kept words are shown by `resume --show` only: no list, event or log has them.
 
 ## Kept terminal
 
@@ -340,7 +366,8 @@ while that exact process, pane and binding are unchanged and no newer launch beg
 advises no `tmt resume`, and a resume is refused with `ALREADY_RUNNING`, which names the pane, until that launch's process has
 ended. Otherwise the field is absent.
 
-Before its agent runs, a start waits up to 20 seconds in all for a store that another command holds. A stop, unbind or removal
+Before its agent runs, a start waits up to 20 seconds in all for a store that another command holds. The
+20 seconds begin anew when a person has answered a question that the start asked. A stop, unbind or removal
 of the member meanwhile calls the start off (`START_CALLED_OFF`): the start keeps a mark in `starting/` of the state directory,
 and gives up when the mark is gone. The mark goes when the agent has started; one that a killed start left is cleared by a
 later start after an hour. Right before the agent runs, the start checks that the binding is still its own and that no

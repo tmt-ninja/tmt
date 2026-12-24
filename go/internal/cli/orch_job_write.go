@@ -259,31 +259,38 @@ func readOrchWriteAnswer(input io.Reader) (bool, error) {
 	return readConsentAnswer(input, false)
 }
 
-// readConsentAnswer consumes one bounded line and drains a rejected overlong line.
+const answerLimit = 256
+
+// readConsentAnswer reads one line, and takes an overlong one as a no.
 func readConsentAnswer(input io.Reader, defaultYes bool) (bool, error) {
-	const answerLimit = 256
+	answer, enter, err := readAnswerLine(input)
+	if err != nil || len(answer) == answerLimit {
+		return false, err
+	}
+	text := strings.ToLower(strings.TrimSpace(answer))
+	return text == "y" || text == "yes" || (text == "" && defaultYes && enter), nil
+}
+
+// readAnswerLine consumes one bounded line and drains the rest of an overlong
+// one. enter is false when the input ended before the line did.
+func readAnswerLine(input io.Reader) (_ string, enter bool, _ error) {
 	const drainLimit = 4096
 	answer := make([]byte, 0, answerLimit)
 	var token [1]byte
-	var enter bool
 	for i := 0; i < answerLimit+drainLimit; i++ {
 		if _, err := io.ReadFull(input, token[:]); err != nil {
 			if !errors.Is(err, io.EOF) {
-				return false, err
+				return "", false, err
 			}
 			break
 		}
 		if token[0] == '\n' {
-			enter = i < answerLimit
+			enter = true
 			break
 		}
 		if i < answerLimit {
 			answer = append(answer, token[0])
 		}
 	}
-	if len(answer) == answerLimit {
-		return false, nil
-	}
-	text := strings.ToLower(strings.TrimSpace(string(answer)))
-	return text == "y" || text == "yes" || (text == "" && defaultYes && enter), nil
+	return string(answer), enter, nil
 }

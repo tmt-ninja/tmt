@@ -6,8 +6,9 @@
 // one while the file exists, work holds the turn a "work" prompt starts while
 // the file exists, still leaves the prompt it was started with alone, contexts
 // logs every text a hook answers. Every start, turn and end is a line in
-// TMT_FAKE_AGENT/log.jsonl. What a hook says on stderr, such as a spent budget,
-// is in TMT_FAKE_AGENT/hooks.log.
+// TMT_FAKE_AGENT/log.jsonl, and the words of every start are a line in
+// TMT_FAKE_AGENT/given.jsonl. What a hook says on stderr, such as a spent
+// budget, is in TMT_FAKE_AGENT/hooks.log.
 package main
 
 import (
@@ -207,7 +208,7 @@ func (a *agent) arguments(args []string) {
 		switch arg := args[i]; arg {
 		case "--":
 			a.prompt, i = strings.Join(args[i+1:], " "), len(args)
-		case "--resume":
+		case "--resume", "--conversation", "--session":
 			a.session, a.resumed = next(), true
 		case "resume":
 			a.resumed = true
@@ -270,6 +271,12 @@ func (a *agent) remember() error {
 		dir = filepath.Join(os.Getenv("CODEX_HOME"), "sessions", now.Format("2006/01/02"))
 		file = "rollout-" + now.Format("2006-01-02T15-04-05") + "-" + file
 	}
+	if a.name == "pi" {
+		if os.Getenv("PI_CODING_AGENT_DIR") == "" {
+			return nil
+		}
+		dir, file = filepath.Join(os.Getenv("PI_CODING_AGENT_DIR"), "sessions", "fake"), "1_"+file
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -285,6 +292,14 @@ func (a *agent) run(args []string) error {
 	}
 	if a.session == "" {
 		a.session = newID()
+	}
+	folder, _ := os.Getwd()
+	given, err := json.Marshal(map[string]any{"name": a.name, "folder": folder, "args": args})
+	if err != nil {
+		return err
+	}
+	if err := a.append("given.jsonl", string(given)+"\n"); err != nil {
+		return err
 	}
 	if err := a.log("start", a.prompt[:min(len(a.prompt), 200)]); err != nil {
 		return err

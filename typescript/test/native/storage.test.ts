@@ -79,6 +79,7 @@ function expectNativeSchema(
       'identity_status',
       'identity_session_preferences',
       'identity_resume_records',
+      'identity_start_options',
       'launch_observations',
       'office_local_blocks',
       'office_local_worlds',

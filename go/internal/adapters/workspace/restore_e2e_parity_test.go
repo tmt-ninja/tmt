@@ -31,6 +31,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/providerblock"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -1869,6 +1870,7 @@ func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleC
 				t.Fatal(errors.Join(err, db.Close()))
 			}
 		}
+		storagetest.KnowStartOptions(t, db)
 		if err := db.Close(); err != nil {
 			t.Fatal(err)
 		}

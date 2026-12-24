@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
 var errRestoreTopology = errors.New("Workspace layout does not match the captured topology.")
@@ -207,6 +209,8 @@ type PreparedLayout struct {
 	windows  []restoreWindow
 	// Progress, when set, hears each member's result as soon as it is known.
 	Progress func(name, message string)
+	// Held are members that do not start before a person agreed to it.
+	Held map[core.IdentityID]bool
 }
 
 // PrepareLayout validates all geometry before any host observation or effect.

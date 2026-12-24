@@ -17,6 +17,16 @@ import (
 )
 
 func (app application) workspaceCommand(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) output.Report {
+	var declined []string
+	app.declined = &declined
+	report := app.workspaceReport(ctx, root, inv, stderr)
+	if len(declined) == 0 {
+		return report
+	}
+	return declinedRestore{report, declined}
+}
+
+func (app application) workspaceReport(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) output.Report {
 	if len(inv.path) != 2 {
 		return nil
 	}

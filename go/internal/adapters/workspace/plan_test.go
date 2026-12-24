@@ -1,8 +1,10 @@
 package workspace
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -106,6 +108,27 @@ func TestWorkspaceRevivalRequiresCurrentIdentityAndUsableDirectory(t *testing.T)
 				t.Fatalf("revival = %+v, want %q and %v", row, tc.message, argv)
 			}
 		})
+	}
+}
+
+func TestWorkspaceRevivalLeavesAHeldMemberOut(t *testing.T) {
+	dir := t.TempDir()
+	remembered := &core.ResumeSession{Driver: core.DriverCodex, ProviderSession: "retained"}
+	var panes []SnapshotPane
+	var records []PreviewRecord
+	for i, name := range []string{"held", "other"} {
+		panes = append(panes, SnapshotPane{ID: fmt.Sprintf("%%%d", i+1), Cwd: dir, Identity: &SnapshotIdentity{ID: name, Name: name}})
+		records = append(records, PreviewRecord{Identity: core.Identity{ID: core.IdentityID(name), Name: core.Name(name)}, Remembered: remembered})
+	}
+	rows := prepareRevival(Snapshot{Panes: panes}, records, "/fixture/tmt")
+	holdMembers(rows, map[core.IdentityID]bool{"held": true})
+	command := "cd " + core.CommandWord(dir) + " && tmt resume --accept-missing-options -- held"
+	if held := rows[0]; held.Status != "needs_you" || held.argv != nil || held.RetryCommand() == nil || *held.RetryCommand() != command ||
+		!strings.Contains(held.Message, command) {
+		t.Fatalf("held = %+v", held)
+	}
+	if rows[1].Status != "started" || len(rows[1].argv) == 0 {
+		t.Fatalf("other = %+v", rows[1])
 	}
 }
 

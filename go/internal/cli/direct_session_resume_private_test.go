@@ -161,6 +161,14 @@ IFS= read -r keep
 		t.Fatalf("add = %s %s", status, added)
 	}
 	pid, end := recordIndependentSession(t, ctx, root, session, mode)
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storagetest.KnowStartOptions(t, db)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if mode == "stopped" {
 		// Stop the recorded agent from the test's own private tmux server;
 		// continue it before its cleanup kill.

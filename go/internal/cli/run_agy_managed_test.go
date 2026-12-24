@@ -2922,6 +2922,7 @@ func managedAgyExactResume(t *testing.T, ctx context.Context, bin, executable, s
 		VALUES (?,'agy','agy','default',?)`, member, session); err != nil {
 		t.Fatal(err)
 	}
+	storagetest.KnowStartOptions(t, db)
 	agyHome := filepath.Join(private, "agy-home")
 	logs := filepath.Join(agyHome, "brain", session, ".system_generated", "logs")
 	fixture := filepath.Join(private, "fixture")
