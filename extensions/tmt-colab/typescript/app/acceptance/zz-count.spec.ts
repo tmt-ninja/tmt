@@ -3,13 +3,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as pace } from 'node:timers/promises';
-import { chromium, expect, test } from '@playwright/test';
+import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { freePort, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
-for (const scenario of ['large']) test(scenario, async () => {
+for (const scenario of ['ten','restore','switch','windows','large','idle']) test(scenario, async () => {
   test.setTimeout(180000);
   await withWorld(async world => {
     const door = await startDoor(world, await freePort());
@@ -20,7 +20,7 @@ for (const scenario of ['large']) test(scenario, async () => {
       ctx = await chromium.launchPersistentContext(owner.profile,{headless:true,channel:'chromium'});
       world.onDispose(async ()=>{ if (scenario==='windows' || ctx.pages().length) await ctx.close(); });
     }
-    const cli = args => JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const cli = (args:string[]): {pageId:string;path:string} => JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
     const docs = ['Article','Notes','Report','Tasks'].map((title,i) => {
       const file = join(world.root,title+'.html');
       const html = i%2===0;
@@ -39,8 +39,8 @@ for (const scenario of ['large']) test(scenario, async () => {
     });
     const db = new DatabaseSync(join(world.dataRoot,'remote','remote.db'),{readOnly:true,timeout:1500});
     const count = () => db.prepare("SELECT used, ? - started_ms AS ageMs FROM budgets WHERE kind='call'").all(Date.now());
-    const ops = {};
-    const watch = context => context.on('request', req => {
+    const ops: Record<string,number> = {};
+    const watch = (context:BrowserContext) => context.on('request', req => {
       if (!/\/(append|ack|subscribe)$/.test(new URL(req.url()).pathname)) return;
       const op = req.postDataJSON()?.operation;
       const key = typeof op==='string' && /^[a-zA-Z]+(\.[a-zA-Z]+){0,3}$/.test(op) && op.length<42 ? op : 'other';
@@ -48,15 +48,16 @@ for (const scenario of ['large']) test(scenario, async () => {
     });
     watch(ctx);
     const start = Date.now();
-    const log = (event,extra={})=>console.log(JSON.stringify({scenario,event,ms:Date.now()-start,budget:count(),ops,...extra}));
-    const drawn = async (page,doc) => {
+    const log = (event:string,extra={})=>console.log(JSON.stringify({scenario,event,ms:Date.now()-start,budget:count(),ops,...extra}));
+    type Doc = (typeof docs)[number];
+    const drawn = async (page:Page,doc:Doc) => {
       await expect(page).toHaveTitle(new RegExp(doc.title),{timeout:20000});
       const root = doc.html ? page.frameLocator('.frame-host iframe') : page;
       if (!doc.html && scenario==='large')
         await expect(page.locator('.structured-page-stage [data-block-id]')).toHaveCount(600,{timeout:20000});
       await expect(root.getByText('Read '+doc.title,{exact:true}).first()).toBeVisible({timeout:20000});
     };
-    const open = async (page,doc,tabs=false) => {
+    const open = async (page:Page,doc:Doc,tabs=false) => {
       const url = new URL(doc.url);
       if (tabs) url.searchParams.set('tabs',['-',...docs.slice(1).map(x=>x.pageId)].join(','));
       await page.goto(url.href);
@@ -95,6 +96,7 @@ for (const scenario of ['large']) test(scenario, async () => {
             await p.bringToFront();
             await expect.poll(()=>docs.some(d=>new URL(p.url()).pathname===new URL(d.url).pathname),{timeout:10000}).toBe(true);
             const doc = docs.find(d=>new URL(p.url()).pathname===new URL(d.url).pathname);
+            if (!doc) throw new Error('The restored tab changed its address');
             await drawn(p,doc);
           }
           log('restored drawn');
