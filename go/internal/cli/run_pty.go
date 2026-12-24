@@ -202,10 +202,98 @@ func (app application) ptyLaunchCaller(ctx context.Context, root home.Root) (*pt
 		return nil, nil
 	}
 	evidence, err := pty.ObserveMemberCaller(ctx, root, id, socket, os.Getpid())
+	if errors.Is(err, pty.ErrShellUnreported) {
+		return nil, olderTerminalShell()
+	}
 	if err != nil || evidence == nil || evidence.WaitLauncher(ctx, root) != nil {
 		return nil, bindingUnverified()
 	}
 	return evidence, nil
+}
+
+// launchMember is the built-in terminal that a run or resume of name starts
+// in. Only --host pty may be a launcher's own re-entry; a person who types the
+// command in a member's shell needs no option. Nil starts the member elsewhere:
+// a new built-in terminal with --host pty, or the caller's own host without.
+func (app application) launchMember(ctx context.Context, root home.Root, host, name string) (*pty.MemberCallerEvidence, *output.Failure) {
+	if host == "pty" {
+		member, failure := app.ptyLaunchCaller(ctx, root)
+		if failure == nil && member != nil && app.marksAnother(ctx, root, *member, name) {
+			// Another member's terminal: the named one gets its own.
+			return nil, nil
+		}
+		return member, failure
+	}
+	member, failure := app.implicitMember(ctx, root, host)
+	if failure != nil && failure.Code == terminalShellOlder {
+		return nil, failure
+	}
+	if member == nil || app.marksAnother(ctx, root, *member, name) {
+		return nil, nil
+	}
+	return member, nil
+}
+
+// implicitMember is the built-in terminal of a caller that names no host.
+func (app application) implicitMember(ctx context.Context, root home.Root, host string) (*pty.MemberCallerEvidence, *output.Failure) {
+	if host != "" || app.caller.lookup == nil {
+		return nil, nil
+	}
+	return selectPTYCaller(ctx, root, app.caller.lookup)
+}
+
+// marksAnother: the terminal belongs to a member other than name.
+func (app application) marksAnother(ctx context.Context, root home.Root, member pty.MemberCallerEvidence, name string) bool {
+	if member.Marker == nil || name == "" || string(member.Marker.IdentityID) == name {
+		return false
+	}
+	identity, err := app.namedIdentity(ctx, root, name)
+	return err == nil && (identity == nil || identity.ID != member.Marker.IdentityID)
+}
+
+func (app application) namedIdentity(ctx context.Context, root home.Root, name string) (*core.Identity, error) {
+	app, closeStore, failure := app.openRestartStore(ctx, root)
+	if failure != nil {
+		return nil, failure
+	}
+	defer closeStore()
+	var identity *core.Identity
+	err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		identity, err = core.ResolveIdentity(tx.Identities(), name)
+		return err
+	})
+	return identity, err
+}
+
+// anotherMembersTerminal refuses a launch that names one member in the
+// terminal of another, with the command that starts it in its own.
+func (app application) anotherMembersTerminal(ctx context.Context, root home.Root, inv invocation, resume bool) *output.Failure {
+	member, _ := app.implicitMember(ctx, root, inv.options["host"])
+	if member == nil || member.Marker == nil || len(inv.operands) == 0 {
+		return nil
+	}
+	name := inv.operands[0]
+	identity, err := app.namedIdentity(ctx, root, name)
+	if err == nil && identity == nil && resume {
+		return identityMissing(name)
+	}
+	failure := terminalOfAnother(member.Marker.Name, "No agent was launched.")
+	if err == nil && identity == nil && freshRelaunchable(core.DriverName(name)) {
+		// A tool alone: the name to start it under is the terminal's own.
+		failure.Suggestion = "Start it here with: " + flavor.Binary + " run -- " + core.CommandWord(string(member.Marker.Name)) + " " + name
+		return failure
+	}
+	command := ptyLaunchArguments(inv, resume, name)
+	for i := range command {
+		command[i] = core.CommandWord(command[i])
+	}
+	failure.Suggestion = "Start " + name + " in a terminal of its own with: " + flavor.Binary + " " + strings.Join(command, " ")
+	return failure
+}
+
+func terminalOfAnother(owner core.Name, effect string) *output.Failure {
+	return bindingFailure("PANE_ALREADY_BOUND", fmt.Sprintf("This is the terminal of %s. %s", owner, effect), 5)
 }
 
 func (app application) startPTYLaunch(ctx context.Context, root home.Root, inv invocation, resume bool, name string, stdout, stderr io.Writer) int {
@@ -522,7 +610,12 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 		if reconcileNamed && namedTemporary && existing.identity != nil && evidence.Marker.IdentityID != existing.identity.ID {
 			return bindingEntry{}, b.occupiedPTYRunRefusal(ctx, selected, existing.identity.ID, server, evidence)
 		}
-		if existing.binding == nil || existing.identity == nil {
+		if existing.identity == nil || existing.identity.ID != evidence.Marker.IdentityID {
+			failure := terminalOfAnother(evidence.Marker.Name, "Nothing changed.")
+			failure.Suggestion = "Use its own name here: " + flavor.Binary + " this -- " + core.CommandWord(string(evidence.Marker.Name))
+			return bindingEntry{}, failure
+		}
+		if existing.binding == nil {
 			return bindingEntry{}, bindingUnverified()
 		}
 		old := *existing.binding
@@ -555,13 +648,15 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 	if err != nil || !published {
 		return bindingEntry{}, bindingUnverified()
 	}
+	fromShell := evidence.Shell
+	evidence.Shell = false // The publication made the shell the member's program.
 	probe, err := observePTYBinding(ctx, root, reservation.Target)
 	if state, _ := core.EvaluateBinding(*identity, &reservation.Target, probe); err != nil || state != core.BindingActive {
 		return bindingEntry{}, bindingUnverified()
 	}
 	entry, failure := b.activatePublishedBinding(ctx, *identity, reservation, existing.binding, selected)
 	if failure != nil {
-		if expected == nil {
+		if expected == nil || fromShell {
 			// Another start came first: this terminal must not keep the mark.
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 			defer cancel()
@@ -570,6 +665,17 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 		b.compensateBinding(ctx, reservation, *identity, false)
 	}
 	return entry, failure
+}
+
+const terminalShellOlder = "TERMINAL_SHELL_OLDER"
+
+// olderTerminalShell: a supervisor that an older version started runs this
+// shell and cannot name it, so no command here can act for its member.
+func olderTerminalShell() *output.Failure {
+	failure := bindingFailure(terminalShellOlder, "This terminal was started by an older "+flavor.Binary+
+		", which cannot start its agent from a shell. Nothing changed.", 1)
+	failure.Suggestion = "Choose Resume over this terminal on the board, or leave this shell with: exit"
+	return failure
 }
 
 // occupiedPTYRunRefusal diagnoses a different exact owner without claiming

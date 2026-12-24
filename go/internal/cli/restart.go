@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -240,10 +241,20 @@ func (app application) runRestart(ctx context.Context, root home.Root, inv invoc
 		return failure
 	}
 	operation.Accepted = plan.missing
+	endOccupant, failure := app.terminalOccupant(ctx, root, *view, inv)
+	if failure != nil {
+		return failure
+	}
 	if ok, err := app.replaceOperation(ctx, identity.ID, view.operation, operation); err != nil {
 		return bindingFailure("IDENTITY_ERROR", "Could not record the restart; nothing was stopped.", 1)
 	} else if !ok {
 		return restartRefusal("OPERATION_CONFLICT", "Another restart of this agent has just started; nothing changed.")
+	}
+	if endOccupant != nil {
+		if failure := endOccupant(); failure != nil {
+			_ = app.failOperation(ctx, identity.ID, operation.ID, failure.Message)
+			return failure
+		}
 	}
 	// Also for one that waits: a turn end may have looked for it just before it
 	// was recorded. The worker looks for that end, and leaves when a turn goes on.
@@ -251,8 +262,39 @@ func (app application) runRestart(ctx context.Context, root home.Root, inv invoc
 		_ = app.failOperation(ctx, identity.ID, operation.ID, "The restart could not be started; nothing was stopped.")
 		return bindingFailure("OPERATION_NOT_STARTED", "The restart could not be started; nothing was stopped.", 1)
 	}
+	if operation.State != core.OperationWaiting {
+		if reason := app.refusedRestart(ctx, identity.ID, *operation); reason != "" {
+			return restartRefusal("RESTART_FAILED", fmt.Sprintf("%s was not restarted. %s", identity.Name, reason))
+		}
+	}
 	report.Operation = projectOperation(*operation)
 	return report
+}
+
+// restartRefusedWithin is how long the command looks for a restart that fails
+// at once; the old agent usually leaves well before.
+const restartRefusedWithin = 2 * time.Second
+
+// refusedRestart is why the old agent could not be stopped, or nothing once it
+// has gone: from then on the progress is the operation's.
+func (app application) refusedRestart(ctx context.Context, id core.IdentityID, operation core.MemberOperation) string {
+	for end := time.Now().Add(restartRefusedWithin); ctx.Err() == nil && time.Now().Before(end); waitPoll(ctx, 4*endingAgentPoll) {
+		var current *core.MemberOperation
+		if err := app.store.Read(ctx, func(tx ports.StoreTx) error {
+			var err error
+			current, err = readOperation(tx, id)
+			return err
+		}); err != nil || current == nil || current.ID != operation.ID {
+			return ""
+		}
+		if current.State == core.OperationFailed {
+			return current.Reason
+		}
+		if current.Finished() || !processAlive(ctx, operation.Runtime) {
+			return ""
+		}
+	}
+	return ""
 }
 
 // prepareRestart checks what can be known before anything is stopped.
@@ -310,6 +352,88 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 		operation.State = core.OperationWaiting
 	}
 	return operation, nil
+}
+
+// terminalOccupant is what holds the built-in terminal of a member: a shell
+// after its agent, a suspended agent, or a supervisor that does not answer. It returns the
+// step that frees the terminal, nil when nothing is in the way, or the refusal
+// that names what --force would end.
+func (app application) terminalOccupant(ctx context.Context, root home.Root, view restartView, inv invocation) (func() *output.Failure, *output.Failure) {
+	binding, name := view.binding, string(view.identity.Name)
+	if binding == nil || binding.Server.Host != "pty" {
+		return nil, nil
+	}
+	state, err := app.settledTerminal(ctx, root, view.identity, *binding)
+	if err == nil && state.Paused && !state.Shell {
+		// A suspended agent takes no signal to end; let it go on first.
+		return func() *output.Failure {
+			if err := app.wakeTerminal(ctx, root, view.identity, *binding); err != nil {
+				return restartRefusal("RUNTIME_CONFLICT", fmt.Sprintf("%s is suspended and could not be resumed: %s. Nothing was stopped.", name, err))
+			}
+			return nil
+		}, nil
+	}
+	if err == nil && state.Ended != nil || !pty.TerminalSilent(err) && processAlive(ctx, binding.Session.Runtime) {
+		return nil, nil
+	}
+	programs, err := pty.ReadTerminalPrograms(ctx, root, view.identity, *binding)
+	force := func(reason string) *output.Failure {
+		failure := restartRefusal("TERMINAL_BUSY", reason+" Nothing was ended.")
+		failure.Suggestion = "End it and restart " + name + " with: " + flavor.Binary + " restart --force -- " + core.CommandWord(name)
+		return failure
+	}
+	unfinished := func(err error) *output.Failure {
+		return restartRefusal("TERMINAL_BUSY", fmt.Sprintf("The terminal of %s could not be freed: %s. No agent was started.", name, err))
+	}
+	switch {
+	case err != nil:
+		// The launch that follows judges a terminal that cannot be read.
+		return nil, nil
+	case programs.Ended:
+		return nil, nil
+	case programs.Inside:
+		failure := restartRefusal("TERMINAL_BUSY", "This shell runs in the terminal of "+name+".")
+		failure.Suggestion = "Start it here with: " + flavor.Binary + " resume -- " + core.CommandWord(name)
+		return nil, failure
+	case programs.Silent && !inv.has("force"):
+		return nil, force("The terminal of " + name + " does not answer.")
+	case programs.Silent:
+		return func() *output.Failure {
+			if err := pty.EndSilentTerminal(ctx, root, view.identity, *binding); err != nil {
+				return unfinished(err)
+			}
+			return nil
+		}, nil
+	case len(programs.Jobs) > 0 && !inv.has("force"):
+		return nil, force(strings.Join(programs.Jobs, ", ") + " runs in the shell of " + name + "'s terminal.")
+	}
+	return func() *output.Failure {
+		var running *pty.ProgramsRunning
+		err := pty.EndTerminalProgram(ctx, root, view.identity, *binding, inv.has("force"))
+		if errors.As(err, &running) {
+			return force(strings.Join(running.Names, ", ") + " runs in the shell of " + name + "'s terminal.")
+		}
+		if err != nil {
+			return unfinished(err)
+		}
+		return nil
+	}, nil
+}
+
+// wakeTerminal lets a suspended program go on, and waits until it does.
+func (app application) wakeTerminal(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) error {
+	if err := pty.ResumeTerminal(ctx, root, identity, binding); err != nil {
+		return err
+	}
+	for end := time.Now().Add(restartRefusedWithin); ; waitPoll(ctx, endingAgentPoll) {
+		state, err := pty.ReadTerminalState(ctx, root, identity, binding)
+		if err != nil || !state.Paused {
+			return err
+		}
+		if ctx.Err() != nil || time.Now().After(end) {
+			return errors.New("it suspended itself again")
+		}
+	}
 }
 
 func restartable(driver core.DriverName) bool {
@@ -618,6 +742,15 @@ func (w restartWorker) launchElsewhere(ctx context.Context, view restartView, bi
 		program := append([]string{executable}, append(restartArguments(*view.operation, true, false), "--", string(w.id))...)
 		return w.launchBuiltin(ctx, view, *binding, program)
 	}
+	if binding == nil {
+		// Its terminal is gone and its binding with it. The capture remembers
+		// that it ran on the built-in host, as for terminal.relaunch.
+		if folder, err := workspace.BuiltinMemberFolder(w.root, w.id); err == nil && folder != nil {
+			program := append([]string{executable}, append(restartArguments(*view.operation, true, false), "--", string(w.id))...)
+			_, err := pty.StartMember(ctx, w.root, program[0], program[1:], *folder)
+			return builtinLaunchFailure(err)
+		}
+	}
 	command := core.CommandWord(executable)
 	for _, word := range append(restartArguments(*view.operation, false, true), "--", string(w.id)) {
 		command += " " + core.CommandWord(word)
@@ -686,15 +819,21 @@ func (w restartWorker) launchBuiltin(ctx context.Context, view restartView, bind
 		}
 		_, err = pty.StartMember(ctx, w.root, program[0], program[1:], *folder)
 	}
-	if err != nil || result.Exited != nil {
-		// The launch itself records why it ended, when it got that far.
-		reason := "its launch command ended at once"
-		if err != nil {
-			reason = err.Error()
-		}
-		return bindingFailure("LAUNCH_FAILED", "The new agent was not started: "+reason+".", 1)
+	if err == nil && result.Exited != nil {
+		err = errLaunchEnded
 	}
-	return nil
+	return builtinLaunchFailure(err)
+}
+
+var errLaunchEnded = errors.New("its launch command ended at once")
+
+// builtinLaunchFailure: the launch itself records why it ended, when it got
+// that far.
+func builtinLaunchFailure(err error) *output.Failure {
+	if err == nil {
+		return nil
+	}
+	return bindingFailure("LAUNCH_FAILED", "The new agent was not started: "+err.Error()+".", 1)
 }
 
 // restartArguments is the ordinary resume that carries the restart out: in

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -171,6 +172,9 @@ func selectPTYCaller(ctx context.Context, root home.Root, lookup func(string) (s
 	id, _ := lookup("TMT_PTY_PANE")
 	socket, _ := lookup("TMT_PTY_SOCKET")
 	member, err := pty.ObserveMemberCaller(ctx, root, id, socket, os.Getpid())
+	if errors.Is(err, pty.ErrShellUnreported) {
+		return nil, olderTerminalShell()
+	}
 	if err != nil || member == nil || member.Relaunching {
 		return nil, callerPaneMissing()
 	}
@@ -193,15 +197,19 @@ func namesPTYCaller(lookup func(string) (string, bool)) bool {
 func ptyCallerProbe(member pty.MemberCallerEvidence) (ports.PaneRef, core.EndpointProbe, *output.Failure) {
 	pane := ports.PaneRef{Server: member.Socket, PaneID: member.PaneID}
 	server := core.ServerEvidence{Host: "pty", Socket: member.Socket, PID: member.Supervisor.PID, StartTime: member.Supervisor.StartIdentity}
+	observed := core.PaneObservation{ID: member.PaneID, PID: member.Program.PID, Incarnation: &member.Program.StartIdentity, Marker: member.Marker}
 	if marker := member.Marker; marker != nil {
-		if marker.PanePID != member.Program.PID || !core.ValidUUID(marker.ServerID) {
+		if member.Shell {
+			// A kept terminal's marker names the member's last program, which
+			// has no live incarnation.
+			observed.PID, observed.Incarnation, observed.Kept = marker.PanePID, nil, true
+		}
+		if marker.PanePID != observed.PID || !core.ValidUUID(marker.ServerID) {
 			return pane, core.EndpointProbe{}, callerPaneMissing()
 		}
 		server.ID = marker.ServerID
 	}
-	return pane, core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{{
-		ID: member.PaneID, PID: member.Program.PID, Incarnation: &member.Program.StartIdentity, Marker: member.Marker,
-	}}}, nil
+	return pane, core.EndpointProbe{State: core.EndpointProbeLive, Server: server, Panes: []core.PaneObservation{observed}}, nil
 }
 
 // unbindPTYCaller is native unbind on the pty host: the member's supervisor

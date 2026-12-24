@@ -242,6 +242,10 @@ func (app application) selectImplicitCaller(root home.Root) func(context.Context
 			if failure != nil {
 				return callerClaim{}, core.EndpointProbe{}, failure, true
 			}
+			if member.Shell {
+				// No agent runs there that this command could act for.
+				return callerClaim{}, core.EndpointProbe{}, callerPaneMissing(), true
+			}
 			pane, probe, failure := ptyCallerProbe(*member)
 			if failure != nil {
 				return callerClaim{}, core.EndpointProbe{}, failure, true

@@ -104,6 +104,9 @@ type PaneObservation struct {
 	Incarnation *string
 	Marker      *BindingMarker
 	MarkerEmpty bool // The host observed an empty marker field.
+	// Kept: the pane's program ended, and the host proved the caller itself in
+	// the shell of that kept terminal. There is no incarnation to compare.
+	Kept bool
 }
 
 type EndpointProbeState uint8

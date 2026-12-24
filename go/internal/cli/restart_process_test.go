@@ -44,10 +44,10 @@ type fakeAgentRecord struct {
 }
 
 type listedMember struct {
-	Name, Pane, RunningDriver string
-	Session                   struct{ Activity struct{ State string } }
-	Resume                    struct{ Driver, Session, Model string }
-	Operation                 *struct{ ID, Kind, State, Driver, From, Model, Effort, Reason string }
+	ID, Name, Pane, RunningDriver string
+	Session                       struct{ Activity struct{ State string } }
+	Resume                        struct{ Driver, Session, Model string }
+	Operation                     *struct{ ID, Kind, State, Driver, From, Model, Effort, Reason string }
 }
 
 func newRestartWorld(t *testing.T, tmt, bin string) *restartWorld {

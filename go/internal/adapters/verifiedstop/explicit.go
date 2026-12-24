@@ -129,6 +129,30 @@ func send(ctx context.Context, o observer, expected runtime.Incarnation, signal 
 	return true, nil
 }
 
+// End kills the exact incarnation, also a suspended one, which cannot answer
+// any other signal. The caller has proven what the process belongs to.
+func (s Stopper) End(ctx context.Context, expected runtime.Incarnation) error {
+	process, err := os.FindProcess(expected.PID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = process.Release() }()
+	observed, err := s.Observer.Observe(ctx, expected.PID)
+	if err != nil {
+		return stopError(err)
+	}
+	switch {
+	case !expected.Valid() || observed.State == runtime.Unknown:
+		return ErrUnverified
+	case observed.State != runtime.Alive && observed.State != runtime.Suspended || !observed.Incarnation.Same(expected):
+		return nil
+	}
+	if err := process.Signal(sys.KillSignal); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		return fmt.Errorf("end verified process %d: %w", expected.PID, err)
+	}
+	return nil
+}
+
 // WaitExit is native runtime.rs wait_for_runtime_exit: it observes until the
 // exact incarnation is conclusively gone, returning ErrTimedOut once the
 // allowance ends and ErrUnverified for evidence that is neither.

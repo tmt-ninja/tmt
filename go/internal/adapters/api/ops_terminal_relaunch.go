@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -143,11 +142,7 @@ func opsRelaunched(input opsTerminalRelaunchInput) map[string]any {
 
 func opsRelaunchProgram(id core.IdentityID, kind ptyprotocol.RelaunchKind) ([]string, *Fault) {
 	if kind == ptyprotocol.RelaunchShell {
-		shell := os.Getenv("SHELL")
-		if !filepath.IsAbs(shell) || !utf8.ValidString(shell) {
-			shell = "/bin/sh"
-		}
-		return []string{shell, "-l"}, nil
+		return []string{invoke.LoginShell(), "-l"}, nil
 	}
 	executable, err := opsTerminalExecutable()
 	if err != nil {

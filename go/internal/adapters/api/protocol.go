@@ -551,6 +551,12 @@ func (s *requestSession) respondContext(ctx context.Context, body []byte) (Sessi
 			return encodeFault(fault)
 		}
 		value = result
+	case opsTerminalReset:
+		result, fault := s.respondOpsTerminalReset(ctx, request)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
 	case opsTerminalRelaunch:
 		result, fault := s.respondOpsTerminalRelaunch(ctx, request)
 		if fault != nil {
@@ -888,7 +894,7 @@ var nativeOperationOrder = []string{
 	"requests.show", "keptReplies.list", "keptReplies.show", "keptReplies.remove", "keptReplies.add",
 	"requests.sendNow",
 	"requests.ack", "responses.recent", "responses.timeline", "pane.screen", "terminal.stream",
-	"terminal.resume", "terminal.relaunch", "terminal.open", "terminal.run", "terminal.list", "terminal.rename", "terminal.read", "terminal.close", "terminalSends.list", "terminalSends.answer",
+	"terminal.resume", "terminal.relaunch", "terminal.reset", "terminal.open", "terminal.run", "terminal.list", "terminal.rename", "terminal.read", "terminal.close", "terminalSends.list", "terminalSends.answer",
 	"terminal.command.target", "terminal.command.run", "terminal.command.keep", "terminal.saved.list",
 	"terminal.saved.get", "terminal.saved.move", "terminal.saved.remove", "terminal.saved.openShell",
 	"shell.run", "forms.list", "forms.answer", "dispatch.show", "dispatch.create", "rooms.write",

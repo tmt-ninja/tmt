@@ -16,9 +16,10 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
-// Quit the agent of a built-in member on the board and start it again in the
-// same view: every choice acts, the view follows, and typing arrives (#8832).
-func TestAnEndedMemberStartsAgainFromItsViewOnTheBoard(t *testing.T) {
+// newBuiltInWorld is a private world with one saved member on the built-in
+// host, whose fake agent runs. Everything that starts from it ends with the test.
+func newBuiltInWorld(t *testing.T, name string) *restartWorld {
+	t.Helper()
 	// A built-in terminal's socket path has at most 100 bytes.
 	t.Setenv("TMPDIR", "/tmp")
 	dir, err := os.MkdirTemp("", "tmt-end-")
@@ -38,7 +39,7 @@ func TestAnEndedMemberStartsAgainFromItsViewOnTheBoard(t *testing.T) {
 	buildPrivateFixture(t, t.Context(), filepath.Join(bin, "claude"), "../../test/fixtures/fakeagent")
 	w := newRestartWorldIn(t, world, tmt, bin)
 	w.env = append(w.env, "SHELL=/bin/sh", "TERM=xterm-256color")
-	w.run(0, "run", "--save", "--host", "pty", "worker", "claude")
+	w.run(0, "run", "--save", "--host", "pty", name, "claude")
 	t.Cleanup(func() {
 		// The test's own context has ended by now.
 		w.ctx = context.WithoutCancel(w.ctx)
@@ -83,6 +84,14 @@ func TestAnEndedMemberStartsAgainFromItsViewOnTheBoard(t *testing.T) {
 			return len(agents)+len(rest) == 0 && !writing
 		})
 	})
+	return w
+}
+
+// Quit the agent of a built-in member on the board and start it again in the
+// same view: every choice acts, the view follows, and typing arrives (#8832).
+func TestAnEndedMemberStartsAgainFromItsViewOnTheBoard(t *testing.T) {
+	w := newBuiltInWorld(t, "worker")
+	tmt, world := w.tmt, w.dir
 	w.run(0, "ops", "squad", "init", "product")
 	w.run(0, "ops", "squad", "add", "worker", "--squad", "product")
 

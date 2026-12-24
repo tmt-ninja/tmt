@@ -58,14 +58,18 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return fail(failure)
 	}
 	app.providers = providers
-	builtin := inv.options["host"] == "pty"
-	var member *pty.MemberCallerEvidence
-	if builtin {
-		var failure *output.Failure
-		member, failure = app.ptyLaunchCaller(ctx, root)
-		if failure != nil {
-			return fail(failure)
+	if len(inv.operands) == 0 {
+		// In a built-in terminal, no name is the member it belongs to.
+		if here, _ := app.implicitMember(ctx, root, inv.options["host"]); here != nil && here.Marker != nil {
+			inv.operands = []string{string(here.Marker.IdentityID)}
 		}
+	}
+	member, failure := app.launchMember(ctx, root, inv.options["host"], strings.Join(inv.operands, ""))
+	if failure != nil {
+		return fail(failure)
+	}
+	builtin := inv.options["host"] == "pty" || member != nil
+	if builtin {
 		if len(inv.operands) == 0 {
 			return fail(bindingFailure("IDENTITY_REQUIRED", "Specify the saved identity to resume in a built-in member.", 1))
 		}
@@ -99,6 +103,11 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		(external == nil && app.callerOutsideAnyHost(root) ||
 			!inv.has("move") && !inv.has("driver") && app.endedInBuiltIn(ctx, root, inv.operands[0])) {
 		return app.startPTYLaunch(ctx, root, inv, true, inv.operands[0], stdout, stderr)
+	}
+	if member == nil {
+		if failure := app.anotherMembersTerminal(ctx, root, inv, true); failure != nil {
+			return fail(failure)
+		}
 	}
 
 	bindings := newBindingCLI(app.store, app.caller.lookup).forStart()

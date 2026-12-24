@@ -139,7 +139,8 @@ keep it for later resumes. `--driver codex` changes the tool: it continues that 
 remembered conversation, else starts from the notes, after one handoff request to the old
 agent. `--new` starts a new conversation from the notes, and combines with `--driver`.
 `--when-idle` waits for the current turn to end; `--cancel` withdraws a restart that still
-waits. Without `--when-idle` a working agent is stopped mid-turn, so ask the user first.
+waits. On a built-in terminal a program that the user runs in its shell is named and kept;
+`--force` ends it, so ask the user first. Without `--when-idle` a working agent is stopped mid-turn, so ask the user first.
 A failed restart keeps every remembered conversation; run the same command again after
 fixing the reason it gives. `needs_you` means the new agent waits in its pane, usually for
 a login or trust answer, which only the user gives. When no launcher is left in the pane,
