@@ -18,6 +18,15 @@ const addressSchema = `
 CREATE TABLE IF NOT EXISTS addresses(id TEXT PRIMARY KEY, hash BLOB NOT NULL UNIQUE CHECK(length(hash)=32), page TEXT NOT NULL, edit INTEGER NOT NULL CHECK(edit IN (0,1)), kind TEXT NOT NULL CHECK(kind IN ('browser','mcp')), name BLOB, made INTEGER NOT NULL, ended INTEGER) STRICT, WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS gone(page TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;`
 
+// HadPages reports whether the store has a page, or removed one as the store of
+// a share service.
+func (s *Store) HadPages(ctx context.Context) (had bool, err error) {
+	err = s.alone(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pages) OR EXISTS(SELECT 1 FROM gone)").Scan(&had)
+	})
+	return had, err
+}
+
 // AllowAddresses makes the store able to hold addresses.
 func (s *Store) AllowAddresses(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, "PRAGMA temp_store=MEMORY"); err != nil { // no file outside the folder

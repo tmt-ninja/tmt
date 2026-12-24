@@ -68,6 +68,35 @@ Then, in the Colab that shared each page: tmt colab share stop PAGE
 To begin without them, name a new folder: tmt colab share-service '%[1]s-new'`, root)
 }
 
+// refuseLost keeps a service from a new page store where it had one. The store is
+// the first that a service makes, so anything else is there because of it.
+func refuseLost(root string) error {
+	folder, left := filepath.Join(root, "colab"), ""
+	for _, name := range []string{pagesKeyName, shareKeyName} {
+		if _, err := os.Lstat(filepath.Join(folder, name)); err == nil {
+			left = name
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	files, err := os.ReadDir(filepath.Join(folder, filesFolder))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if len(files) > 0 {
+		left = filesFolder
+	}
+	if left == "" {
+		return nil
+	}
+	if _, err = os.Lstat(filepath.Join(folder, pagestore.DatabaseName)); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return fmt.Errorf(`the share service did not start, and nothing in %[1]s was changed: colab/%[2]s with its pages is missing, while colab/%[3]s is still there.
+Put %[2]s back, or start from a backup: tmt colab share-service BACKUP
+To begin without those pages, name a new folder: tmt colab share-service '%[1]s-new'`, root, pagestore.DatabaseName, left)
+}
+
 // fileFolder is a folder with one file for each.
 type fileFolder string
 
@@ -198,7 +227,10 @@ func shareKey(folder string) (string, error) {
 
 // open takes the folder of a share service, and opens what is in it.
 func (h *ShareService) open(ctx context.Context, root string) (err error) {
-	if err = refuseSpace(root); err != nil {
+	if err = refuseSpace(root); err == nil {
+		err = refuseLost(root)
+	}
+	if err != nil {
 		return err
 	}
 	lock, err := colabstore.AcquireServeLock(root)
@@ -232,8 +264,12 @@ func (h *ShareService) open(ctx context.Context, root string) (err error) {
 }
 
 // tidyFiles removes the files that no page has. It touches nothing unless it
-// could read every page.
+// could read every page, nor beside a store that never had one: those files can
+// belong to a store that was lost.
 func (h *ShareService) tidyFiles(ctx context.Context) error {
+	if had, err := h.store.HadPages(ctx); err != nil || !had {
+		return err
+	}
 	used, err := h.pages.Objects(ctx)
 	if err != nil {
 		return err

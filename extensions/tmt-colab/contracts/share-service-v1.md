@@ -29,6 +29,8 @@ same folder does not start, nor does one that cannot write there, and each says 
   many addresses are open.
 - **Backup:** `tmt colab backup TO --service DIR`, also while the service runs, or a copy of the whole `DIR` while it is stopped.
   Both hold keys, addresses and files. The first is checked as [a backup](colab-v1.md#backups-8101) is.
+- **Without `pages.db`** the service does not start where a key or a file is left, and changes nothing there. Files that no page has
+  are removed at a start, but not while the page store never had a page.
 - `tmt colab serve` refuses the folder. The service refuses the folder of a Colab, and one with a `space.db` from an unreleased build. It
   changes nothing in it, and names the commands that end those shares with the build that made them, or begin with a new folder.
 
@@ -65,7 +67,7 @@ http://127.0.0.1:7444/mcp/<page ID>/<secret>    MCP
 ## Comments
 
 A comment is one row, and the thread that it opens is one more. A change replaces the comment's row. Names, texts and places are sealed with the page's key, and the
-writer's ID comes from that key, the address and the `person`. `operation` is the comment's ID, so the same request again adds nothing.
+writer's ID comes from that key, the address and the `person`. `operation` is the comment's ID, so the same request again adds nothing. An ID names one comment of its page for good, also after that was deleted.
 
 A page holds at most **2,000 comments** and **2 MiB** of their text, and one comment at most 16 KiB. Deleted ones count, as their rows
 stay until the page goes. One more is refused with `COLAB_CAPACITY`, and nothing is stored. With these limits every comment of a full page
