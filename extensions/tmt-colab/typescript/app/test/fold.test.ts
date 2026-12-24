@@ -204,6 +204,40 @@ it('gives a command 1 s more per MiB of input before terminating a stalled decod
   expect(worker.terminate).toHaveBeenCalledOnce();
   vi.useRealTimers();
 });
+it('keeps the time budget of every step behind a single opening answer', async () => {
+  vi.useFakeTimers();
+  try {
+    const worker = stalledWorker();
+    const fold = new Fold(worker as unknown as Worker);
+    const update = new Uint8Array(1024 * 1024);
+    const baseline = {
+      source: '',
+      title: '',
+      update,
+      sourceDigest: new Uint8Array(32),
+      commitment: new Uint8Array(32),
+    };
+    const checkpoints = Array.from({ length: 20 }, (_, i) => ({
+      namespace: 'content' as const,
+      writer: String(i),
+      update: i === 0 ? update : new Uint8Array(1),
+    }));
+    const pending = fold.run({ type: 'apply', updates: [update] }, false, {
+      baseline,
+      checkpoints,
+    });
+    const rejection = expect(pending).rejects.toThrow('time budget');
+    worker.onmessage?.({ data: { started: true } });
+    // Baseline, 20 checkpoints and final apply each get 2 s, plus 3 MiB total.
+    await vi.advanceTimersByTimeAsync(46999);
+    expect(worker.terminate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await rejection;
+    expect(worker.terminate).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it('permits only one in-flight decoder and clears it on route cleanup', async () => {
   const worker = { postMessage: vi.fn(), terminate: vi.fn(), onerror: null, onmessage: null };
   const fold = new Fold(worker as unknown as Worker);
