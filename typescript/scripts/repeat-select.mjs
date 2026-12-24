@@ -9,7 +9,13 @@ import ts from 'typescript';
 const TS_TEST = /^typescript\/test\/tooling\/.*\.test\.ts$/;
 const TS_HELPER = /^typescript\/test\/(?:support|tooling)\//;
 const GO_TEST = /^go\/.*_test\.go$/;
-const GO_HELPER = /^go\/.*(?:testkit|testutil|testsupport|test\/fixtures)\//;
+/** The packages Go tests share. The workflow's `paths` must name the same, which a test checks. */
+const GO_HELPER_DIRS = ['testkit', 'testutil', 'testsupport', 'tmuxtest', 'clitest'];
+export const GO_HELPER_PATHS = [
+  ...GO_HELPER_DIRS.map((name) => `go/**/${name}/**`),
+  'go/test/fixtures/**',
+];
+const GO_HELPER = new RegExp(`^go/(?:(?:.*/)?(?:${GO_HELPER_DIRS.join('|')})/|test/fixtures/)`);
 
 /** New-side line numbers per file of a `git diff -U0`; a pure removal marks both neighbours. */
 export function changedLines(diff) {
@@ -207,7 +213,7 @@ export function selectGoTests(files, changed) {
 }
 
 const STARTS_TS = /['"](?:node:)?child_process['"]/;
-const STARTS_GO = /"os\/exec"|\bos\.StartProcess\b|\/(?:testkit|tmuxtest)"/;
+const STARTS_GO = /"os\/exec"|\bos\.StartProcess\b|\/(?:testkit|tmuxtest|clitest)"/;
 
 /** A test file starts programs when it, or a relative import of it, reaches child_process. */
 export function startsPrograms(path, read) {

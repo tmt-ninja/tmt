@@ -51,23 +51,36 @@ export function describePlan(selection, waiting) {
   return { run, skipped, lines };
 }
 
-/** What one run of every selected test is: the commands, and the check that each test ran. */
-export function commands(selection, root, env, temp) {
+/** The tests `go test -list` names. A package with no file in this build has none. */
+function listed(command, execute) {
+  const result = execute(command);
+  if (result.status === 0) return new Set(result.output.split('\n'));
+  if (result.errors.includes('build constraints exclude all Go files')) return new Set();
+  throw new Error(`${command.label} does not build:\n${result.output}${result.errors}`);
+}
+
+/**
+ * What one run of every selected test is: the commands, and the check that each test ran. Go says
+ * which build has a test. One with both is run ten times in nativecompat and once standalone; one
+ * with a single build ten times there; one in neither stays with nativecompat, where it is red.
+ */
+export function commands(selection, root, env, temp, execute) {
   const version = () => readFileSync(join(root, 'go/VERSION'), 'utf8').trim();
   const go = selection.go.flatMap(({ dir, tests }) => {
-    const command = (build, tags) => ({
+    const command = (build, names, once = false) => ({
       build,
+      once,
       label: `${dir} (${build})`,
       program: 'go',
       args: [
         'test',
         '-json',
-        ...tags,
+        ...(build === 'nativecompat' ? ['-tags', 'nativecompat'] : []),
         '-count=1',
         '-timeout',
         '9m',
         '-run',
-        `^(${tests.join('|')})$`,
+        `^(${names.join('|')})$`,
         `./${posix.relative('go', dir)}`,
       ],
       cwd: join(root, 'go'),
@@ -82,20 +95,36 @@ export function commands(selection, root, env, temp) {
             .filter((event) => event.Action === 'pass' && event.Test)
             .map((event) => event.Test)
         );
-        return tests.filter((name) => !passed.has(name));
+        return names.filter((name) => !passed.has(name));
       },
       text: (output) =>
         goEvents(output)
           .map((event) => event.Output ?? '')
           .join(''),
     });
-    return [command('nativecompat', ['-tags', 'nativecompat']), command('standalone', [])];
+    const has = (build) => {
+      const list = command(build, tests);
+      list.args.splice(list.args.indexOf('-run'), 1, '-list');
+      list.args.splice(list.args.indexOf('-json'), 1);
+      return listed(list, execute);
+    };
+    const native = has('nativecompat');
+    const standalone = has('standalone');
+    const inNative = tests.filter((name) => native.has(name) || !standalone.has(name));
+    const both = inNative.filter((name) => standalone.has(name));
+    const alone = tests.filter((name) => !inNative.includes(name));
+    return [
+      inNative.length && command('nativecompat', inNative),
+      both.length && command('standalone', both, true),
+      alone.length && command('standalone', alone),
+    ].filter(Boolean);
   });
   const typescript = selection.ts.map(({ file, tests }, index) => {
     const report = join(temp, `repeat-${index}.json`);
     const name = posix.relative('typescript', file);
     return {
       build: 'nativecompat',
+      once: false,
       label: name,
       program: 'pnpm',
       args: [
@@ -140,7 +169,7 @@ export function commands(selection, root, env, temp) {
 }
 
 /**
- * Runs 1 to RUNS of every nativecompat command, even runs under load, and the standalone build once.
+ * Runs 1 to RUNS of every command, even runs under load; a `once` command only in run 1.
  */
 export function repeat(list, { execute, load, print, now }) {
   const failures = [];
@@ -149,7 +178,7 @@ export function repeat(list, { execute, load, print, now }) {
     const stop = busy ? load() : () => {};
     try {
       for (const command of list) {
-        if (command.build === 'standalone' && run !== 1) continue;
+        if (command.once && run !== 1) continue;
         if (command.report) rmSync(command.report, { force: true });
         const start = now();
         const result = execute(command);
@@ -231,6 +260,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const { selection, run, skipped, lines } = plan(env, root);
     console.log(lines.join('\n'));
     if (skipped) console.log(`::warning title=Repeat runs not run::${skipped}`);
+    for (const name of selection.untraced)
+      console.log(`::warning title=Run these tests by hand::${name} is not traced to a test`);
     if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${lines.join('\n\n')}\n`);
     if (env.GITHUB_OUTPUT)
       appendFileSync(
@@ -247,7 +278,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const testEnv = { ...env };
     delete testEnv.TMUX;
     delete testEnv.TMUX_PANE;
-    const list = commands(JSON.parse(env.SELECTION), root, testEnv, env.RUNNER_TEMP ?? tmpdir());
+    const temp = env.RUNNER_TEMP ?? tmpdir();
+    const list = commands(JSON.parse(env.SELECTION), root, testEnv, temp, execute);
     process.exitCode = repeat(list, {
       execute,
       load: busyProcesses,

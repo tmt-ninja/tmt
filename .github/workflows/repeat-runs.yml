@@ -8,6 +8,13 @@ on:
     paths:
       - '**/*_test.go'
       - 'typescript/test/**'
+      # Shared helpers: GO_HELPER_PATHS in repeat-select.mjs.
+      - 'go/**/testkit/**'
+      - 'go/**/testutil/**'
+      - 'go/**/testsupport/**'
+      - 'go/**/tmuxtest/**'
+      - 'go/**/clitest/**'
+      - 'go/test/fixtures/**'
   # A run that was skipped for busy runners can be started later.
   workflow_dispatch:
 
@@ -71,8 +78,10 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
+          # The restore key ends in `-`, so it takes the newest dated entry. Never add the bare
+          # prefix: an old entry of exactly that name wins over every dated one.
           key: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}-newest
-          restore-keys: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
+          restore-keys: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}-
       - uses: ./.github/actions/setup-tooling
       - name: Install dependencies
         working-directory: typescript

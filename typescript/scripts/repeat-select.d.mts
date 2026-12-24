@@ -12,6 +12,7 @@ export interface Selection {
   untraced: string[];
   skipped: string[];
 }
+export const GO_HELPER_PATHS: string[];
 export function changedLines(diff: string): Map<string, Set<number>>;
 export function selectTsTests(
   source: string,

@@ -3,6 +3,7 @@ export const RUNS: number;
 export const QUEUE_LIMIT: number;
 export interface Command {
   build: 'nativecompat' | 'standalone';
+  once: boolean;
   label: string;
   program: string;
   args: string[];
@@ -21,7 +22,8 @@ export function commands(
   selection: Selection,
   root: string,
   env: Record<string, string | undefined>,
-  temp: string
+  temp: string,
+  execute: (command: Command) => { status: number; output: string; errors: string }
 ): Command[];
 export function repeat(
   list: Command[],

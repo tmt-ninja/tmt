@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { commands, describePlan, repeat, waitingJobs } from '../../scripts/repeat-runs.mjs';
 import {
   changedLines,
+  GO_HELPER_PATHS,
   selectGoTests,
   selectRepeats,
   selectTsTests,
@@ -131,6 +132,21 @@ describe('the selection over a real diff (#8939)', () => {
   });
 });
 
+describe('which paths start the workflow (#8939)', () => {
+  it('names every shared Go helper package, as the selection does', () => {
+    const workflow = readFileSync(
+      new URL('../../../.github/workflows/repeat-runs.yml', import.meta.url),
+      'utf8'
+    );
+    const paths = [...workflow.matchAll(/^      - '([^']+)'$/gm)].map((match) => match[1]);
+    expect(paths).toEqual(['**/*_test.go', 'typescript/test/**', ...GO_HELPER_PATHS]);
+    for (const file of ['go/test/clitest/a.go', 'go/test/tmuxtest/a.go', 'go/test/fixtures/x/a.go'])
+      expect(
+        selectRepeats(`+++ b/${file}\n@@ -1 +1 @@\n`, { read: () => '', list: () => [] }).untraced
+      ).toEqual([file]);
+  });
+});
+
 describe('when the runs happen (#8939)', () => {
   const selection = { ...none, go: [{ dir: 'go/door', tests: ['TestOpens'] }] };
   const now = Date.parse('2026-12-24T00:00:00Z');
@@ -160,12 +176,27 @@ describe('when the runs happen (#8939)', () => {
 
 describe('the ten runs (#8939)', () => {
   const root = fileURLToPath(new URL('../../../', import.meta.url));
-  const list = commands(
-    { ...none, go: [{ dir: 'go/internal/adapters/storage', tests: ['TestOpens'] }] },
-    root,
-    {},
-    os.tmpdir()
-  );
+  // What `go test -list` names in each build.
+  const commandsFor = (tests: string[], native: string[], standalone: string[] | string) =>
+    commands(
+      { ...none, go: [{ dir: 'go/internal/adapters/storage', tests }] },
+      root,
+      {},
+      os.tmpdir(),
+      (command) => {
+        const names = command.build === 'nativecompat' ? native : standalone;
+        return typeof names === 'string'
+          ? { status: 1, output: '', errors: names }
+          : { status: 0, output: [...names, 'ok'].join('\n'), errors: '' };
+      }
+    );
+  const list = commandsFor(['TestOpens'], ['TestOpens'], ['TestOpens']);
+  const shape = (tests: string[], native: string[], standalone: string[] | string) =>
+    commandsFor(tests, native, standalone).map((command) => [
+      command.build,
+      command.once,
+      command.args[command.args.indexOf('-run') + 1],
+    ]);
   const passed = JSON.stringify({ Action: 'pass', Test: 'TestOpens' });
   const run = (status: (call: number) => number, output = passed) => {
     const printed: string[] = [];
@@ -193,6 +224,26 @@ describe('the ten runs (#8939)', () => {
     expect(result.loaded).toBe(5);
     expect(result.builds.filter((build) => build === 'nativecompat')).toHaveLength(10);
     expect(result.builds.filter((build) => build === 'standalone')).toHaveLength(1);
+  });
+
+  it('runs a test only in the builds that have it', () => {
+    expect(shape(['TestA'], ['TestA'], [])).toEqual([['nativecompat', false, '^(TestA)$']]);
+    expect(shape(['TestA'], [], ['TestA'])).toEqual([['standalone', false, '^(TestA)$']]);
+    expect(shape(['TestA', 'TestB'], ['TestA'], ['TestA', 'TestB'])).toEqual([
+      ['nativecompat', false, '^(TestA)$'],
+      ['standalone', true, '^(TestA)$'],
+      ['standalone', false, '^(TestB)$'],
+    ]);
+    const only = 'build constraints exclude all Go files in storage';
+    expect(shape(['TestA'], ['TestA'], only)).toEqual([['nativecompat', false, '^(TestA)$']]);
+  });
+
+  it('keeps a test that no build has, so that it is red as not run', () => {
+    expect(shape(['TestGone'], [], [])).toEqual([['nativecompat', false, '^(TestGone)$']]);
+  });
+
+  it('is red when a build does not compile', () => {
+    expect(() => shape(['TestA'], ['TestA'], 'undefined: missing')).toThrow('does not build');
   });
 
   it('is red after one failure in ten, with that log and every other run made', () => {
