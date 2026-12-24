@@ -50,6 +50,7 @@ import type {
 import { SessionEndedError, SessionEvictedError, type RemoteClient } from './ask-remote.js';
 import { classify, ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
 import { Admission } from './admission.js';
+import { shareView } from './share-view.js';
 import type { KeptPage, KeptPages } from './kept-pages.js';
 import { blockFrameFits, Connection, SAVE_REPLY_MS, type RetainedFold } from './connection.js';
 import { PageChannel } from './page-channel.js';
@@ -792,8 +793,9 @@ export class Live implements PageBinding {
             if (!this.#owns(open)) return;
             // Share immutable decoder trees with the connection, including on a
             // page-store-only publication where neither tree has changed.
-            const { blocks, own, ...rest } = value;
-            // A comment, or this person's own records, leave the content where it was in the order.
+            const { blocks: decoded, own, ...rest } = value;
+            const blocks = shareView(this.#admitted.blocks, decoded);
+            // Content that says the same, as after a comment, keeps its place in the order.
             if (blocks !== this.#admitted.blocks || rest.source !== this.#admitted.source)
               this.texts.order++;
             this.#admitted = {
