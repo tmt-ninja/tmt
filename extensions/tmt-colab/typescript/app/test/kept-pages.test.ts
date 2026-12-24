@@ -86,6 +86,24 @@ it('keeps nothing once the session has ended', () => {
   expect(kept.take('b')).toBeUndefined();
 });
 
+it('releases a page that was still being left when all were cleared, once it is stored', async () => {
+  const kept = new KeptPages();
+  const [a, next] = [state(), state()];
+  const answer = Promise.withResolvers<KeptPage>();
+  kept.leaving('a', answer.promise);
+  kept.clear();
+  const left = kept.left('a');
+  expect(a.close).not.toHaveBeenCalled();
+  answer.resolve(a.held);
+  await left;
+  expect(kept.take('a')).toBeUndefined();
+  expect(a.close).toHaveBeenCalledOnce();
+  expect(a.left).toHaveBeenCalledOnce();
+  kept.leaving('a', Promise.resolve(next.held));
+  await kept.left('a');
+  expect(kept.take('a')).toBe(next.held);
+});
+
 it('lets a return wait for a page that is still being left, and give up waiting', async () => {
   const kept = new KeptPages();
   const a = state();

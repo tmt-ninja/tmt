@@ -30,13 +30,15 @@ export class KeptPages {
   #pages = new Map<string, KeptPage>();
   #leaving = new Map<string, Promise<void>>();
   #closed = false;
+  #clears = 0;
   /** A page that was left while its last change was on its way is kept, or not, once that is
    * answered. A later leave of the same page counts instead, whichever is done first. */
   leaving(pageId: string, page: Promise<KeptPage | undefined>) {
+    const clears = this.#clears;
     const done = page.then((page) => {
       const latest = this.#leaving.get(pageId) === done;
       if (latest) this.#leaving.delete(pageId);
-      if (page && latest) this.keep(pageId, page);
+      if (page && latest && clears === this.#clears) this.keep(pageId, page);
       else if (page) release(page);
     });
     this.#leaving.set(pageId, done);
@@ -82,7 +84,9 @@ export class KeptPages {
     const page = this.take(pageId);
     if (page) release(page);
   }
+  /** Also of the pages still being left: they store their last change, then are released. */
   clear() {
+    this.#clears++;
     for (const pageId of this.#pages.keys()) this.drop(pageId);
   }
   close() {
