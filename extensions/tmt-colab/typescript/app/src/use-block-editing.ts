@@ -2339,9 +2339,11 @@ export function useBlockEditing(
    * others wrote meanwhile. A restored block is selected again. */
   const replay = useCallback(
     (direction: 'undo' | 'redo') => {
-      const recorded = direction === 'undo' ? history.current.undo() : history.current.redo();
-      if (!recorded) return;
       const tree = treeRef.current;
+      const recorded =
+        direction === 'undo' ? history.current.undo(tree) : history.current.redo(tree);
+      // Nothing of the step is left on the page: others replaced all of it.
+      if (!recorded?.length) return;
       // Undo leaves inserted IDs as tombstones. Redo restores those same blocks.
       const ops: BlockOp[] = recorded.map((op) =>
         op.op === 'insert' && tree.get(op.id)?.deleted ? { op: 'restore', id: op.id } : op,
@@ -2350,8 +2352,8 @@ export function useBlockEditing(
       // goes on to the step before it.
       if (questionRefused(ops)) return;
       if (fits && !fits(ops)) {
-        if (direction === 'undo') history.current.redo();
-        else history.current.undo();
+        if (direction === 'undo') history.current.redo(tree);
+        else history.current.undo(tree);
         noticeRef.current(strings.blockEdit.blockFull);
         return;
       }
@@ -2368,8 +2370,8 @@ export function useBlockEditing(
           op.overlap,
         ).text;
         if (byteLength(merged) > (cell ? BLOCK_CELL_BYTES : BLOCK_TEXT_BYTES)) {
-          if (direction === 'undo') history.current.redo();
-          else history.current.undo();
+          if (direction === 'undo') history.current.redo(tree);
+          else history.current.undo(tree);
           noticeRef.current(cell ? strings.blockEdit.cellFull : strings.blockEdit.blockFull);
           return;
         }

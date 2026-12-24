@@ -358,16 +358,18 @@ describe('undo history', () => {
     const after = apply(blocks, moved);
     const removed = deleteBlocks(new BlockTree(after), ['one']);
     history.record(new BlockTree(after), removed);
-    expect(history.undo()).toEqual([{ op: 'restore', id: 'one' }]);
-    expect(history.undo()).toEqual([{ op: 'move', id: 'two', parent: PAGE_PARENT, after: 'one' }]);
-    expect(history.undo()).toBeUndefined();
-    expect(history.redo()).toEqual(moved);
+    expect(history.undo(new BlockTree([]))).toEqual([{ op: 'restore', id: 'one' }]);
+    expect(history.undo(new BlockTree([]))).toEqual([
+      { op: 'move', id: 'two', parent: PAGE_PARENT, after: 'one' },
+    ]);
+    expect(history.undo(new BlockTree([]))).toBeUndefined();
+    expect(history.redo(new BlockTree([]))).toEqual(moved);
     expect(history.canRedo()).toBe(true);
     history.record(tree, [{ op: 'delete', id: 'two' }]);
     expect(history.canRedo()).toBe(false);
     // A gesture that changed nothing is not an undo step.
     history.record(tree, []);
-    expect(history.undo()).toEqual([{ op: 'restore', id: 'two' }]);
+    expect(history.undo(new BlockTree([]))).toEqual([{ op: 'restore', id: 'two' }]);
   });
   it('keeps at most UNDO_DEPTH gestures', () => {
     const tree = new BlockTree([block('one', 'F')]);
@@ -377,7 +379,7 @@ describe('undo history', () => {
         { op: 'text', id: 'one', set: String(index + 1), base: String(index) },
       ]);
     let count = 0;
-    while (history.undo()) count++;
+    while (history.undo(new BlockTree([]))) count++;
     expect(count).toBe(UNDO_DEPTH);
   });
 });
@@ -427,17 +429,17 @@ describe('typing runs in the one history (#6742)', () => {
     history.typing(before, text('Hi there', 'Hi th'), false);
     // A pause starts a new step.
     history.typing(before, text('Hi there. Ok', 'Hi there'), true);
-    expect(history.undo()).toEqual([
+    expect(history.undo(new BlockTree([]))).toEqual([
       { op: 'text', id: 'p', set: 'Hi there', base: 'Hi there. Ok', overlap: 'both' },
     ]);
-    expect(history.undo()).toEqual([
+    expect(history.undo(new BlockTree([]))).toEqual([
       { op: 'text', id: 'p', set: 'Hi', base: 'Hi there', overlap: 'both' },
     ]);
     // Redo makes them again, in order, each from where it started.
-    expect(history.redo()).toEqual([
+    expect(history.redo(new BlockTree([]))).toEqual([
       { op: 'text', id: 'p', set: 'Hi there', base: 'Hi', overlap: 'both' },
     ]);
-    expect(history.redo()).toEqual([
+    expect(history.redo(new BlockTree([]))).toEqual([
       { op: 'text', id: 'p', set: 'Hi there. Ok', base: 'Hi there', overlap: 'both' },
     ]);
   });
@@ -453,7 +455,8 @@ describe('typing runs in the one history (#6742)', () => {
     const long = 'x'.repeat(RUN_SCALARS);
     history.typing(before, text(`Hi abX c${long}`, 'Hi abX c'), false);
     const steps: unknown[] = [];
-    for (let op = history.undo(); op; op = history.undo()) steps.push(op);
+    for (let op = history.undo(new BlockTree([])); op; op = history.undo(new BlockTree([])))
+      steps.push(op);
     expect(steps).toHaveLength(5);
   });
   it('runs typing in a table cell as its own step, apart from the same row’s other cells', () => {
@@ -467,10 +470,10 @@ describe('typing runs in the one history (#6742)', () => {
     const back = (column: string, text: string, base: string) => [
       { ...cell(column, text, base), overlap: 'both' },
     ];
-    expect(history.undo()).toEqual(back('b', '', 'x'));
-    expect(history.undo()).toEqual(back('a', 'Go', 'Go on'));
-    expect(history.undo()).toBeUndefined();
-    expect(history.redo()).toEqual(back('a', 'Go on', 'Go'));
+    expect(history.undo(new BlockTree([]))).toEqual(back('b', '', 'x'));
+    expect(history.undo(new BlockTree([]))).toEqual(back('a', 'Go', 'Go on'));
+    expect(history.undo(new BlockTree([]))).toBeUndefined();
+    expect(history.redo(new BlockTree([]))).toEqual(back('a', 'Go on', 'Go'));
   });
 });
 

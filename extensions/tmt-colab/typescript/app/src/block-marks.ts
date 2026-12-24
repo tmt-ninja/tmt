@@ -154,6 +154,28 @@ export function replaceText(
   ];
 }
 
+/** The `format` ops that turn the marks `now` of `text` into `to`; none where they agree. */
+export function markChanges(
+  id: string,
+  text: string,
+  now: readonly Mark[] = [],
+  to: readonly Mark[] = [],
+): BlockOp[] {
+  const is = perChar(text, now);
+  const want = perChar(text, to);
+  return [...new Set([...now, ...to].map(({ mark }) => mark))].flatMap((mark) => {
+    const ops: BlockOp[] = [];
+    let run: { from: number; to: number; mark: TextMark; value: unknown } | undefined;
+    is.forEach((chars, at) => {
+      const value = want[at]![mark] ?? (isFlag(mark) ? false : null);
+      if ((chars[mark] ?? (isFlag(mark) ? false : null)) === value) return;
+      if (run?.to === at && run.value === value) run.to++;
+      else ops.push({ op: 'text', id, format: (run = { from: at, to: at + 1, mark, value }) });
+    });
+    return ops;
+  });
+}
+
 /** `format` ops that set `marks` on `id`, each clipped to `from..to` and moved by `by`: the marks
  * of text that moves to another block (Enter's rest, Backspace's join). */
 export function markOps(
