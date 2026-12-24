@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
