@@ -100,7 +100,7 @@ func TestDiscussionStatus(t *testing.T) {
 	}
 	for _, r := range v.StatusCases {
 		th := Thread{Id: str(r.Thread["threadId"]), Writer: str(r.Thread["senderDevice"]), Anchor: anchor(r.Thread["anchor"]), Resolved: r.Thread["resolved"] == true, Deleted: r.Thread["deleted"] == true}
-		th.resolve(r.Actions, nil)
+		resolve(&th, r.Actions, nil)
 		got, _ := th.Status["ref"].(Reference)
 		depth, _ := th.Status["depth"].(int)
 		if th.Resolved != r.Expected.Resolved || got != ref(r.Expected.Status) || depth != int(integer(strNumber(r.Expected.Status["depth"]))) {
