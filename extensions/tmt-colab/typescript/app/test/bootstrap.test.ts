@@ -4,6 +4,7 @@ import {
   AUTHOR_BYTES,
   DISCOVERY_BYTES,
   LIST_PAGES,
+  namedPages,
   PAGE_TITLE_BYTES,
   discover,
 } from '../src/bootstrap.js';
@@ -47,14 +48,11 @@ async function response(pages: unknown[], extra: unknown[] = []) {
     ].sort(),
     projectPins: { names: [], automatic: true },
     pages,
-    pageIds: pages
-      .map((page) => ({ pageId: (page as { pageId: string }).pageId, deleted: false }))
-      .sort((a, b) => a.pageId.localeCompare(b.pageId)),
   });
   vi.stubGlobal('fetch', async () => new Response(body));
   return body;
 }
-it('preserves out-of-ID-order pins while matching the sorted catalog with deleted history', async () => {
+it('keeps the owner’s order of pages, pins first', async () => {
   vi.stubGlobal('navigator', {
     locks: { request: async (_key: string, run: () => unknown) => run() },
   });
@@ -65,13 +63,10 @@ it('preserves out-of-ID-order pins while matching the sorted catalog with delete
     { ...metadata, pageId: id(1), title: 'Unpinned page' },
     { ...metadata, pageId: id(2), title: 'Another unpinned page' },
   ];
-  const body = JSON.parse(await response(pages));
-  body.pageIds.splice(3, 0, { pageId: id(4), deleted: true });
-  vi.stubGlobal('fetch', async () => new Response(JSON.stringify(body)));
+  await response(pages);
   const verify = vi.fn(async () => {});
   const boot = await discover(mount, verify);
   expect(boot.pages).toEqual(pages);
-  expect(boot.pageIds).toEqual(body.pageIds);
   expect(verify).toHaveBeenCalledWith(boot.space, boot.owner);
 });
 it('accepts the design-system page kind and nothing else as a kind (#5866)', async () => {
@@ -117,7 +112,7 @@ it('a caller whose document is another module’s neither reads nor rewrites its
   expect(reads).toEqual([]);
   expect(replaceState).not.toHaveBeenCalled();
 });
-it('refuses duplicate or mismatched live IDs even when pins use display order', async () => {
+it('refuses a page listed twice and a list that names deleted pages', async () => {
   const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
   const pages = [
     { ...metadata, pageId: id(3), pinned: true },
@@ -127,17 +122,7 @@ it('refuses duplicate or mismatched live IDs even when pins use display order', 
   const verify = vi.fn(async () => {});
   for (const patch of [
     { pages: [pages[0], pages[0], pages[1]] },
-    { pages: [pages[0], { ...pages[1], pageId: id(2) }] },
-    { pages: [pages[0]] },
-    { pageIds: [...body.pageIds, { pageId: id(4), deleted: false }] },
-    {
-      pageIds: [
-        { pageId: id(1), deleted: true },
-        { pageId: id(3), deleted: false },
-      ],
-    },
-    { pageIds: [...body.pageIds].reverse() },
-    { pageIds: [body.pageIds[0], ...body.pageIds] },
+    { pageIds: [{ pageId: id(4), deleted: true }] },
   ]) {
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ ...body, ...patch })));
     await expect(discover(mount, verify), JSON.stringify(patch)).rejects.toThrow();
@@ -220,6 +205,8 @@ it('keeps 1000 worst-sized work rows and parents inside the bounded response', a
     pageId: `10000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
     projects: [`${String(index).padStart(3, '0')}${rockets}`],
     state: 'in-progress',
+    // These IDs part only at their end.
+    shortLength: 36,
     summary: {
       comments: 4_294_967_295,
       waiting: true,
@@ -233,7 +220,7 @@ it('keeps 1000 worst-sized work rows and parents inside the bounded response', a
   const bytes = new TextEncoder().encode(body).length;
   expect(bytes).toBeLessThan(DISCOVERY_BYTES);
   // Pin the contract's measured payload before titles and optional revision pairs.
-  expect(bytes).toBe(1_005_197);
+  expect(bytes).toBe(956_185);
   const revision = 'a'.repeat(64);
   const versioned = await response(
     pages.map((page) => ({ ...page, revision: `v1:${revision}`, contentRevision: revision })),
@@ -312,19 +299,12 @@ it('opens a space that is over the page limit, up to the bound of one list', asy
     ...metadata,
     pageId: `10000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
   });
-  // 1,100 live pages, then deleted ones that only the ID list names.
-  const live = Array.from({ length: 1100 }, (_, index) => page(index));
-  const list = async (known: number) => {
-    await response(live);
-    const reply = (await (await fetch('list')).json()) as { pageIds: unknown[] };
-    for (let index = live.length; index < known; index++)
-      reply.pageIds.push({ pageId: page(index).pageId, deleted: true });
-    const body = JSON.stringify(reply);
-    expect(body.length).toBeLessThan(DISCOVERY_BYTES);
-    vi.stubGlobal('fetch', async () => new Response(body));
-  };
+  const list = async (count: number) =>
+    expect(
+      (await response(Array.from({ length: count }, (_, index) => page(index)))).length,
+    ).toBeLessThan(DISCOVERY_BYTES);
   await list(LIST_PAGES);
-  expect((await discover(mount)).pages).toHaveLength(1100);
+  expect((await discover(mount)).pages).toHaveLength(LIST_PAGES);
   await list(LIST_PAGES + 1);
   await expect(discover(mount)).rejects.toThrow();
 });
@@ -536,10 +516,6 @@ it('refuses a malformed space project list or an entry naming a project the spac
       ...(projects === undefined ? {} : { projects }),
       projectPins: { names: [], automatic: true },
       pages,
-      pageIds: pages.map((page) => ({
-        pageId: (page as { pageId: string }).pageId,
-        deleted: false,
-      })),
     });
     vi.stubGlobal('fetch', async () => new Response(body));
   };
@@ -575,7 +551,6 @@ it('accepts the owner pinned projects only as an ordered, unique list of project
       projects,
       ...(pins === undefined ? {} : { projectPins: pins }),
       pages: [],
-      pageIds: [],
     });
     vi.stubGlobal('fetch', async () => new Response(body));
   };
@@ -682,20 +657,55 @@ it('rejects secret or malformed fragments instead of retaining them in a short-l
   }
 });
 
-it('rejects inconsistent or title-bearing tombstone metadata before pinning', async () => {
+it('takes how much of an ID is its own only within an ID', async () => {
   vi.stubGlobal('navigator', {
     locks: { request: async (_key: string, run: () => unknown) => run() },
   });
-  for (const pageIds of [
-    [{ pageId: metadata.pageId, deleted: true }],
-    [{ pageId: metadata.pageId, deleted: false, title: 'deleted text' }],
-    [{ pageId: metadata.pageId, deleted: 'true' }],
-    [],
-  ]) {
-    const body = JSON.parse(await response([metadata]));
-    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ ...body, pageIds })));
-    await expect(discover(mount)).rejects.toThrow();
+  for (const shortLength of [9, 36]) {
+    await response([{ ...metadata, shortLength }]);
+    expect((await discover(mount)).pages[0]!.shortLength).toBe(shortLength);
   }
+  for (const shortLength of [8, 37, 9.5, '9', null]) {
+    await response([{ ...metadata, shortLength }]);
+    await expect(discover(mount), String(shortLength)).rejects.toThrow();
+  }
+});
+
+it('reads the pages a selector names, deleted ones included, and refuses a malformed answer', async () => {
+  const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const asked: string[] = [];
+  const answer = (body: unknown) =>
+    vi.stubGlobal('fetch', async (url: URL) => {
+      asked.push(url.pathname);
+      return new Response(JSON.stringify(body));
+    });
+  const good = {
+    pages: [
+      { pageId: id(1), deleted: true },
+      { pageId: id(2), deleted: false },
+    ],
+    more: true,
+  };
+  answer(good);
+  expect(await namedPages(mount, '10000000')).toEqual(good);
+  expect(asked).toEqual([`${mount.pathname}api/pages/named/10000000`]);
+  for (const bad of [
+    { pages: good.pages },
+    { pages: [...good.pages].reverse(), more: false },
+    { pages: [{ ...good.pages[0], title: 'deleted text' }], more: false },
+    { pages: [{ pageId: 'x', deleted: false }], more: false },
+    {
+      pages: Array.from({ length: 21 }, (_, n) => ({ pageId: id(n), deleted: false })),
+      more: false,
+    },
+  ]) {
+    answer(bad);
+    await expect(namedPages(mount, '10000000'), JSON.stringify(bad)).rejects.toThrow();
+  }
+  asked.length = 0;
+  for (const selector of ['1234567', '../session', 'w-1'])
+    await expect(namedPages(mount, selector)).rejects.toThrow();
+  expect(asked).toEqual([]);
 });
 
 it('public page and thread targets do not replace the internal mount or bypass owner verification', async () => {

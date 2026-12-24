@@ -581,9 +581,9 @@ export class ManagementClient implements ManagementPort {
       )
         throw error;
       // A list read may have picked a page that was deleted before its socket could open.
-      // Only a fresh catalog with that page tombstoned permits one new list snapshot.
+      // Only a fresh list without that page permits one new list snapshot.
       const latest = await catalog();
-      if (!latest.pageIds.some((item) => item.pageId === page.pageId && item.deleted)) throw error;
+      if (latest.pages.some((item) => item.pageId === page.pageId)) throw error;
       const next = latest.pages[0];
       return {
         boot: latest,
@@ -884,7 +884,6 @@ export class ManagementClient implements ManagementPort {
           CONFLICT: 409,
           STALE_HEAD: 409,
           COLAB_SPACE_FULL: 409,
-          COLAB_SPACE_USED_UP: 409,
           COLAB_TEAM_TAKEN: 409,
           GUEST_TAKEN: 409,
           TEMPLATE_CHANGED: 409,

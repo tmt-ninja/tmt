@@ -38,7 +38,7 @@ async function open(url: string, known = true) {
       workNumber: numbers[id],
     })),
   );
-  const ids = [plan, notes, plain].map((pageId) => ({ pageId, deleted: false }));
+  const listed = [plan, notes, plain].map((pageId) => ({ pageId, workNumber: numbers[pageId] }));
   const spaceHome = transport.spaceHome;
   transport.spaceHome = async () => {
     catalogs++;
@@ -46,7 +46,6 @@ async function open(url: string, known = true) {
     return {
       ...home,
       pages: home.pages.map((page) => ({ ...page, workNumber: numbers[page.id] })),
-      pageIds: ids,
     };
   };
   const page = transport.page;
@@ -56,11 +55,7 @@ async function open(url: string, known = true) {
   };
   reads = [];
   catalogs = 0;
-  router = createAppRouter(
-    transport,
-    space,
-    known ? ids.map((row) => ({ ...row, workNumber: numbers[row.pageId] })) : [],
-  );
+  router = createAppRouter(transport, space, known ? listed : []);
   // The mounted app loads each location its history reports.
   stop = router.history.subscribe(() => void router!.load());
   await router.load();

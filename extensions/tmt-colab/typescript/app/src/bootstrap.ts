@@ -14,7 +14,7 @@ import {
 } from '@tmt/colab-client';
 import { hintFragment, ownerPageHint } from './reading-link.js';
 import { record } from './storage.js';
-import { shortPageId, validPagePrefix } from './short-links.js';
+import { type ListedPage, pageSelector, shortPageId, validPagePrefix } from './short-links.js';
 import { jsonResponse } from './registration.js';
 import { SUBPAGES } from './work.js';
 import { QUESTION_AGENT_POINTS, QUESTION_LIMIT, QUESTION_TITLE_POINTS } from './questions.js';
@@ -266,6 +266,8 @@ export interface PageInfo extends RetentionInfo {
   pageId: string;
   /** Owner-local permanent work number, when allocated. */
   workNumber?: string;
+  /** How much of its ID is its own, when the usual 8 characters are not (`ListedPage`). */
+  shortLength?: number;
   epoch: string;
   sharing: 'private' | 'link' | 'public';
   history: 'shared' | 'current';
@@ -329,7 +331,6 @@ export interface Bootstrap {
   /** The owner's pinned projects, in order (display-only, untrusted text). */
   projectPins: ProjectPins;
   pages: PageInfo[];
-  pageIds: PageId[];
 }
 /** A work row is untrusted text too: closed values, and counts that agree with the stage. */
 function workRow(value: unknown): asserts value is PageWorkRow {
@@ -519,7 +520,6 @@ export async function discover(
       ? ['projectOrders']
       : []),
     'pages',
-    'pageIds',
     // The live list's token (contract: Live page list); read by `listRevisions`, not here.
     ...(value !== null && typeof value === 'object' && 'listToken' in value ? ['listToken'] : []),
   ]);
@@ -597,6 +597,9 @@ export async function discover(
         ? ['historyReclaimedAtMs']
         : []),
       ...(page !== null && typeof page === 'object' && 'workNumber' in page ? ['workNumber'] : []),
+      ...(page !== null && typeof page === 'object' && 'shortLength' in page
+        ? ['shortLength']
+        : []),
       ...(page !== null && typeof page === 'object' && 'ticketRepository' in page
         ? ['ticketRepository']
         : []),
@@ -629,6 +632,12 @@ export async function discover(
       requireValue(
         typeof page.workNumber === 'string' &&
           /^[A-Z]{1,6}-[1-9][0-9]{0,18}$/.test(page.workNumber),
+      );
+    if ('shortLength' in page)
+      requireValue(
+        Number.isSafeInteger(page.shortLength) &&
+          Number(page.shortLength) > 8 &&
+          Number(page.shortLength) <= 36,
       );
     if ('pinned' in page) requireValue(page.pinned === true && page.archived === false);
     if ('kind' in page) requireValue(page.kind === 'design-system');
@@ -678,20 +687,6 @@ export async function discover(
     );
     visibleIds.add(page.pageId);
   }
-  requireValue(Array.isArray(value.pageIds) && value.pageIds.length <= LIST_PAGES);
-  let previousId = '';
-  const liveIds: string[] = [];
-  for (const page of value.pageIds) {
-    exactKeys(page, ['pageId', 'deleted']);
-    requireValue(typeof page.pageId === 'string' && typeof page.deleted === 'boolean');
-    generatedId(page.pageId);
-    requireValue(page.pageId > previousId);
-    previousId = page.pageId;
-    if (!page.deleted) liveIds.push(page.pageId);
-  }
-  // Display order is pins first in pin order, not global ID order. The historical catalog stays
-  // sorted; compare membership separately without changing the owner's display order.
-  requireValue(liveIds.length === visibleIds.size && liveIds.every((id) => visibleIds.has(id)));
   await verify?.(value.spaceId, owner);
   await navigator.locks.request(`colab-pin:${mount.href}`, async () => {
     const pin = await record<{ space: string; owner: Uint8Array }>(`pin:${mount.href}`),
@@ -740,12 +735,12 @@ export async function discover(
   ) {
     const target = new URLSearchParams(location.hash.slice(1)).get('path');
     const hint = ownerPageHint(new URL(location.href), value.spaceId);
-    const ids = (value.pageIds as PageId[]).map((row) => row.pageId);
     let destination = '/colab/';
     if (target?.startsWith('/pages/')) {
       const page = target.slice(7);
       generatedId(page);
-      destination = `/p/${shortPageId(page, ids)}`;
+      const row = (value.pages as unknown as ListedPage[]).find((row) => row.pageId === page);
+      destination = `/p/${row ? shortPageId(row) : page}`;
     } else if (target?.startsWith('/short/') && validPagePrefix(target.slice(7))) {
       destination = `/p/${target.slice(7)}`;
     } else requireValue(target === null || target === '/');
@@ -763,13 +758,49 @@ export async function discover(
     projectOrders: value.projectOrders as Bootstrap['projectOrders'],
     projectOrdersOmitted: value.projectOrdersOmitted as Bootstrap['projectOrdersOmitted'],
     pages: value.pages as unknown as PageInfo[],
-    pageIds: value.pageIds as unknown as PageId[],
   };
 }
 
-/** Page IDs one list may name, deleted ones included (contract: Page limit). A space holds at
- * most 1,000 live pages, but one that an earlier version let past that must still open. */
+/** Pages one list may name (contract: Page limit). A space holds at most 1,000, but one that an
+ * earlier version let past that must still open. */
 export const LIST_PAGES = 4000;
+
+/** Pages one lookup by a short selector names. */
+const NAMED_PAGES = 20;
+export interface NamedPages {
+  readonly pages: readonly PageId[];
+  readonly more: boolean;
+}
+/** The pages an ID prefix or a work number names, deleted ones included, as the owner knows them. */
+export async function namedPages(
+  mount: URL,
+  selector: string,
+  signal?: AbortSignal,
+): Promise<NamedPages> {
+  requireValue(pageSelector(selector) === selector);
+  const timeout = AbortSignal.timeout(10_000);
+  const value = await jsonResponse(
+    await fetch(new URL(`api/pages/named/${selector}`, mount), {
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    }),
+    8 << 10,
+  );
+  exactKeys(value, ['pages', 'more']);
+  requireValue(
+    typeof value.more === 'boolean' &&
+      Array.isArray(value.pages) &&
+      value.pages.length <= NAMED_PAGES,
+  );
+  let previous = '';
+  for (const page of value.pages) {
+    exactKeys(page, ['pageId', 'deleted']);
+    requireValue(typeof page.pageId === 'string' && typeof page.deleted === 'boolean');
+    generatedId(page.pageId);
+    requireValue(page.pageId > previous);
+    previous = page.pageId;
+  }
+  return value as unknown as NamedPages;
+}
 
 export const LIST_TOKEN = /^[0-9a-f]{64}$/;
 const PAGE_REVISION = /^v1:[0-9a-f]{64}$/;

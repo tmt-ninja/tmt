@@ -6066,11 +6066,10 @@ Owner discovery on the mounted socket uses read-only `GET /api/session` and
 every data route for a device whose revocation the serve has recorded, registered or not.
 Session returns exactly `{deviceId, publicKey, grantRevision, name}`; revision
 is decimal text. It works before Colab extension-key registration and forwards
-no credential. Pages returns exactly `{spaceId, ownerKey, revision, projects, pages, pageIds}`;
+no credential. Pages returns exactly `{spaceId, ownerKey, revision, projects, pages}`;
 `projects` is the space's [project names](#projects-3747), sorted by code point;
-`pageIds` is sorted, at most 4,000 entries ([Page limit](#page-limit-8658)), each exactly `{pageId, deleted}`. It includes
-the existing retained deleted-page IDs solely to prevent historical prefixes rebinding;
-no title/content of deleted pages is exposed. Its non-deleted IDs exactly match `pages`.
+`pages` names no deleted page. A row carries `shortLength`, 9 to 36, when the first 8 characters of
+its ID do not name it alone among all pages the space has had, deleted ones included; that many do.
 Browser discovery caps the complete serialized metadata response at 2 MiB.
 
 ### Live page list
@@ -6642,9 +6641,10 @@ Previously copied aliases can become ambiguous when another page is created; the
 choose an arbitrary match.
 
 After admission, the parent resolves 8–36 canonical lowercase UUID-prefix characters
-against the complete verified metadata catalog, without decoding Yjs. A unique live match
+against the page list, and what that cannot tell against the owner's lookup of every ID
+([Page limit](#page-limit-8658)), without decoding Yjs. A unique live match
 opens the internal full-page route while retaining the short public path. Ambiguous aliases
-show every matching page as a plain link row; missing or malformed aliases show the existing
+show the matching pages, at most 20, as plain link rows; missing or malformed aliases show the existing
 unavailable-page view. A sole deleted match shows "This page was deleted"; deleted chooser
 rows are disabled and have no title. Choosing a live row emits its shortest unique public
 alias. Display title hints and thread, reading and anchor fragments confer no authority. Unexpected fragments
@@ -6861,7 +6861,7 @@ Sync rechecks live subscriptions after the callback before sending queued data.
 Success is JSON `{operationId, membershipHead:{revision, statementHash}}`, using the
 operation's committed head even after later mutations. Clients refresh and verify
 the owner log/wraps through bounded catchup; this reply is not authority. Errors are
-400 INVALID, 403 DENIED/EXPIRED, 409 CONFLICT/STALE_HEAD/STOPPED/TEMPLATE_CHANGED/COLAB_TEAM_TAKEN/COLAB_SPACE_FULL/COLAB_SPACE_USED_UP and 503 CAPACITY/UNAVAILABLE.
+400 INVALID, 403 DENIED/EXPIRED, 409 CONFLICT/STALE_HEAD/STOPPED/TEMPLATE_CHANGED/COLAB_TEAM_TAKEN/COLAB_SPACE_FULL and 503 CAPACITY/UNAVAILABLE.
 `STOPPED` answers a link removal or replacement that is in force and whose statement did not
 follow yet ([Ending access](#ending-access)); no replacement was made. The browser takes it as an
 unknown outcome and offers the same request again. That goes on from there, or answers the changed
@@ -7173,11 +7173,19 @@ page checks this in the transaction that makes it, before anything is written: 4
 `COLAB_SPACE_FULL` from the CLI. A `subpage.createBatch` counts all the pages it still has to make
 first and is refused whole.
 
-A deleted page keeps its row, so that its short link never names another page. One list therefore
-reads up to 4,000 page IDs, deleted ones included. A page that would pass that is refused the same way
-with `COLAB_SPACE_USED_UP`, also when the space is full; deleting pages makes no room for it. A space that an earlier version let
-past 1,000 pages still lists, opens, archives, deletes, exports and backs up its pages. It takes new
-pages once it is under the limit.
+However many pages were deleted before, the space takes new ones up to that limit. A deleted page
+keeps its ID, so that its short link never names another page: the list reads that ID and nothing
+else of it, and does not send it.
+
+`GET /api/pages/named/<selector>`, owner-only like the list, answers what a selector names: the start
+of a page ID, at least 8 characters, or a work number. The answer is exactly `{pages, more}`: at most
+20 entries `{pageId, deleted}` in ID order, and whether there are more. It carries no title. The
+browser opens a listed page by itself only when the selector is at least as long as that page's
+`shortLength` (else 8), or is its work number, and asks here otherwise. The CLI resolves every page
+operand the same way. `tmt colab ls --deleted` lists the deleted pages in parts.
+
+A space that an earlier version let past 1,000 pages still lists, opens, archives, deletes, exports
+and backs up its pages. It takes new pages once it is under the limit.
 
 ### Local management CLI (#1307)
 
@@ -7192,7 +7200,7 @@ Command names precede operands, following the shared CLI style audit (the lead's
 
 ```text
 ls [--archived] [--expiring]
-ls --deleted --json
+ls --deleted --json [--after <revision>]
 show <page>
 share mode <page> <private|link|public>
 share link list <page>
@@ -7213,7 +7221,8 @@ project delete <name>
 
 `ls --deleted --json` (#6739) lists every `page.delete` in the verified owner log, in log order, as
 `{pageId, revision}` (the statement's own revision), plus the log's `membershipHead` and `spaceId`. A
-delete statement carries no time, device or title. Since store schema 29 the owner records each delete
+delete statement carries no time, device or title. One answer has at most 1,000 of them; when there are
+more it carries `next`, the revision to pass as `--after` for the next part. Since store schema 29 the owner records each delete
 in its own transaction, owner-locally (never a statement, never synced or exported), and the row adds
 `deletedAt` (the owner's clock, ms) and `by`: `{kind:"device", id}` for a browser's verified sender
 device, or `{kind:"cli", id}` for a local command, `id` being the TMT caller it ran as (the same source
@@ -7917,7 +7926,7 @@ The cache holds each page's _own_ work (its manual state and direct sub-pages); 
 never cached, because a page's progress changes when a sub-page's state does.
 `summary` is at most `{comments:4294967295, waiting, needsYou:350, author:128 bytes, work:{counts
 to 256}, parent}` per page (the author escapes to at most 256 bytes on the wire), so a full space of
-1,000 pages with the longest labels measures 1,005,197 bytes before titles and revision pairs.
+1,000 pages with the longest labels measures 956,185 bytes before titles and revision pairs.
 The browser boundary test also checks the 2 MiB discovery cap with revision pairs.
 The owner adds titles only while the encoded reply fits.
 

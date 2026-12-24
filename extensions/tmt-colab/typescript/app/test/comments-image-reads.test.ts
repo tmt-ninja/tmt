@@ -286,7 +286,7 @@ function setupReload() {
 
   const host = document.body.appendChild(document.createElement('main'));
   const root = createRoot(host);
-  const router = createAppRouter(transport, space, [{ pageId, deleted: false }]);
+  const router = createAppRouter(transport, space, [{ pageId }]);
 
   onTestFinished(async () => {
     await act(async () => root.unmount());

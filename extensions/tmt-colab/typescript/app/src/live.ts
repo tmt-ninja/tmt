@@ -371,11 +371,7 @@ export class Live implements PageBinding {
           space: bootstrap.space,
           page: page.pageId,
           // The Ask link names the page by its work number when it has one (#7677).
-          shortId: pageHandle(
-            page.pageId,
-            bootstrap.pageIds.map((page) => page.pageId),
-            page.workNumber,
-          ),
+          shortId: pageHandle(page),
           get sharing() {
             return page.sharing;
           },

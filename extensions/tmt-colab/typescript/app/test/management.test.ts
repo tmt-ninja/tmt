@@ -105,7 +105,6 @@ async function fixture() {
     projects: [],
     projectPins: { names: [], automatic: true },
     pages: [page],
-    pageIds: [{ pageId: page.pageId, deleted: false }],
   };
   const view = project(page, log, boot.owner);
   return { client, registration, log, raw, append, boot, view };
@@ -345,10 +344,6 @@ it('admits paged signed metadata without opening content; forged log, wrong scop
 
 /** Discovery is routing evidence; all policies below still require owner signatures. */
 function serve(f: Awaited<ReturnType<typeof fixture>>) {
-  const knownIds = new Set([
-    ...f.boot.pageIds.map((page) => page.pageId),
-    ...f.boot.pages.map((page) => page.pageId),
-  ]);
   const contexts: string[] = [];
   let closed = 0;
   vi.stubGlobal('location', { hash: `#space=${f.boot.space}` });
@@ -364,10 +359,6 @@ function serve(f: Awaited<ReturnType<typeof fixture>>) {
           projects: f.boot.projects,
           projectPins: f.boot.projectPins,
           pages: f.boot.pages,
-          pageIds: [...knownIds].sort().map((pageId) => ({
-            pageId,
-            deleted: !f.boot.pages.some((page) => page.pageId === pageId),
-          })),
         }),
       ),
   );
@@ -779,9 +770,8 @@ it('signs the initial binding and preserves the created ID when only the link fa
     code: 'COLAB_TEAM_TAKEN',
   });
   // A space without room is a settled refusal, never an unknown outcome.
-  for (const code of ['COLAB_SPACE_FULL', 'COLAB_SPACE_USED_UP']) {
-    vi.stubGlobal('fetch', async () => new Response(code, { status: 409 }));
-    await expect(client.newPage({ ...fields, operationId })).rejects.toMatchObject({ code });
-    expect(text.templates.createRefused(code)).toContain('Nothing was created');
-  }
+  const code = 'COLAB_SPACE_FULL';
+  vi.stubGlobal('fetch', async () => new Response(code, { status: 409 }));
+  await expect(client.newPage({ ...fields, operationId })).rejects.toMatchObject({ code });
+  expect(text.templates.createRefused(code)).toContain('Nothing was created');
 });

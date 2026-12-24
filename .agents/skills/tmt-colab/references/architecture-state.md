@@ -689,8 +689,10 @@ group and socket after stop.
   The app keeps the owner's order for pinned pages (`pinnedFirst` in `projects.ts`, the quick switcher's
   `pin` rank when nothing is typed), `ManagementPort.setPinned` signs the request, and Home's
   `PagePinAction` and the page header's pin control (hidden on a phone, where the title needs the room) call it. The Go CLI exposes `pin` and `unpin`.
-  Browser discovery preserves this display order, validates visible page IDs for uniqueness, and
-  compares their membership with the sorted historical `pageIds` catalog independently of order.
+  Browser discovery preserves this display order and validates visible page IDs for uniqueness. The list names no deleted page:
+  `livePages` reads every ID once, takes deletions from the signed log and gives each live row its
+  `shortLength`; `NamedPages` answers a short selector with the deleted pages included, for the CLI
+  and for `GET /api/pages/named/`.
 
 - Projects (`projects` and `page_projects` in the store) are display-only owner-store
   state; a project exists on its own, so one may hold no page. Schema 13 turned every earlier page

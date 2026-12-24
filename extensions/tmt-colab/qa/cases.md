@@ -633,6 +633,27 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** Step 1 makes nothing, and each refusal says that the space holds at most 1,000 pages and
   that deleting pages makes room. Everything in step 2 works. Step 3 makes the page.
 
+### QA-052 Delete many pages, then go on working in the space
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. In a space of its own, make a page and copy its short link. Delete the page.
+  2. Make and delete pages until the space has had more than 4,000 of them (the test does this with
+     prepared rows). Keep the page list open in a browser meanwhile.
+  3. Make one more page in the browser and one with `tmt colab page create`.
+  4. Open the short link of step 1.
+- **Expected:** The list never shows a deleted page, also after the browser was offline while one was
+  deleted. Both new pages are made. The old link says "This page was deleted" and never opens
+  another page.
+- **Reproduce:** On a version without the fix, step 3 is refused with "This space can take no new
+  pages".
+- **Verify:** Steps 3 and 4 as expected, and the list opens as fast as in a space with no deleted
+  pages (`TestASpaceWithThousandsOfDeletedPagesStillTakesNewOnes` compares the size of the reply).
+- **Automated by:** that test, `TestAShortLinkOfADeletedPageNeverNamesAnotherPage`, and
+  `short-links.spec.ts`.
+- **Origin:** #8678
+
 ### QA-043 Open Colab again in Safari
 
 - **Kind:** functional

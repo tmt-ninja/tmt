@@ -10,7 +10,15 @@ import {
   type Pending,
 } from './management.js';
 import type { DesignLibraryLookupResult, PageTransport, SpaceHome } from './transport.js';
-import { type Bootstrap, discover, heldPageList, mountUrl, pageList } from './bootstrap.js';
+import type { ListedPage } from './short-links.js';
+import {
+  type Bootstrap,
+  discover,
+  heldPageList,
+  mountUrl,
+  namedPages,
+  pageList,
+} from './bootstrap.js';
 import { PageListFeed, type PageListCoordination } from './page-list-feed.js';
 import { AdmissionRefusedError, register, remoteSdk } from './registration.js';
 import { classify } from './connection-state.js';
@@ -94,7 +102,7 @@ export async function mountedTransport(
   } = {},
 ): Promise<{
   space: string;
-  pageIds: { pageId: string; deleted: boolean; workNumber?: string }[];
+  pages: readonly ListedPage[];
   transport: PageTransport;
   close(): void;
 }> {
@@ -249,7 +257,6 @@ export async function mountedTransport(
           projectPrefixes: boot.projectPrefixes,
           projectOrders: boot.projectOrders,
           projectOrdersOmitted: boot.projectOrdersOmitted,
-          pageIds: boot.pageIds,
           pages: await Promise.all(
             boot.pages.map(async (page) => {
               const policy = policies.get(page.pageId)!;
@@ -266,6 +273,7 @@ export async function mountedTransport(
                 lastUpdateAtMs: policy.lastUpdateAtMs,
                 projects: page.projects,
                 workNumber: page.workNumber,
+                shortLength: page.shortLength,
                 ...(page.pinned ? { pinned: true } : {}),
                 summary: page.summary,
                 state: page.state,
@@ -414,13 +422,9 @@ export async function mountedTransport(
       return replacement;
     },
   } satisfies LiveSessionOwner;
-  const numbers = new Map(bootstrap.pages.map((page) => [page.pageId, page.workNumber]));
   return {
     space: bootstrap.space,
-    pageIds: bootstrap.pageIds.map((row) => {
-      const number = numbers.get(row.pageId);
-      return number ? { ...row, workNumber: number } : row;
-    }),
+    pages: bootstrap.pages,
     close: () => {
       signal?.removeEventListener('abort', abort);
       lifetime.abort();
@@ -586,6 +590,15 @@ export async function mountedTransport(
       workActivity(owners, signal) {
         return owned(() =>
           readWorkActivity(mount, owners, AbortSignal.any([signal, lifetime.signal])),
+        );
+      },
+      namedPages(selector, signal) {
+        return owned(() =>
+          namedPages(
+            mount,
+            selector,
+            signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal,
+          ),
         );
       },
       workFacts(pageId, signal, options) {

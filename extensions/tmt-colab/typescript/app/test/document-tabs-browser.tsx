@@ -215,12 +215,13 @@ export function mountTabs(
       pages: pages.map((row) =>
         row.id === unread ? { ...row, title: '', titleMissing: true, workNumber: 'W-3' } : row,
       ),
-      pageIds: [
-        ...pages.map((row) => ({ pageId: row.id, deleted: false })),
-        { pageId: id(0), deleted: true },
-      ],
     };
   };
+  // The one page the space no longer has, which its list does not name.
+  transport.namedPages = async (selector) => ({
+    pages: id(0).startsWith(selector) ? [{ pageId: id(0), deleted: true }] : [],
+    more: false,
+  });
   // The Teams menu shows for a signed-in owner; nothing here uses the port.
   Object.assign(transport, { management: {} as ManagementPort });
   root = createRoot(host);
