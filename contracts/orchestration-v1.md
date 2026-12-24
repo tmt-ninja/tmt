@@ -725,7 +725,9 @@ do not admit another component pass. Automatic failures remain inspectable by
 operation ID; they never authorize a second uncertain send. Ops forwards its
 cron clock to this owner and retains its idle-alert worker beside it. A continuous
 UI in manual mode reoffers clock ownership on the next minute after a competing owner or a joined
-child exit; consecutive failures back off to at most one attempt per five minutes.
+child exit; consecutive failures back off to at most one attempt per five minutes. After
+`TICK_SCHEMA_CHANGED` it starts a clock of the current build at once, but only
+one time until a clock has reported.
 Unconfirmed child cleanup ends a foreground clock. A continuous UI reports it and offers
 a clock again: the kernel lock refuses a second one.
 
@@ -810,31 +812,31 @@ deletes this state together with the data.
 `board.service`, `service.start`, `service.stop` and `service.ensure` take `{}`.
 `service.duty` takes `{"name":"idle-scan","active":true|false}`. Each answers with:
 
-| Field           | Meaning                                                                    |
-| --------------- | -------------------------------------------------------------------------- |
-| `schemaVersion` | 1                                                                          |
-| `observedAtMs`  | Time of this read                                                          |
-| `mode`          | `auto` or `manual`                                                         |
-| `state`         | One of the states below                                                    |
-| `scheduled`     | Whether work needs a clock                                                 |
-| `holder`        | Null, or `kind`, `pid`, `build`, `startedAtMs`, `heartbeatAtMs` and `leaseExpired`: true when the clock hangs and can be replaced |
-| `stoppedAtMs`   | When a person stopped it, else null                                        |
+| Field           | Meaning                                                                                                                                       |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schemaVersion` | 1                                                                                                                                             |
+| `observedAtMs`  | Time of this read                                                                                                                             |
+| `mode`          | `auto` or `manual`                                                                                                                            |
+| `state`         | One of the states below                                                                                                                       |
+| `scheduled`     | Whether work needs a clock                                                                                                                    |
+| `holder`        | Null, or `kind`, `pid`, `build`, `startedAtMs`, `heartbeatAtMs` and `leaseExpired`: true when the clock hangs and can be replaced             |
+| `stoppedAtMs`   | When a person stopped it, else null                                                                                                           |
 | `endedAtMs`     | Since when no clock works, after any end; the last heartbeat after a crash or a hang. Null while the lock is held, and before the first clock |
-| `lastError`     | Null, or `code`, `message` and `atMs` of the last failed start or run      |
-| `pathRecorded`  | Whether a person's PATH is recorded for this data folder                   |
-| `pathError`     | Only when a record exists and is not used: why                             |
-| `hint`          | Only with `stopped_by_user`: an agent must not start the clock, and tells the person about `tmt service start` |
+| `lastError`     | Null, or `code`, `message` and `atMs` of the last failed start or run                                                                         |
+| `pathRecorded`  | Whether a person's PATH is recorded for this data folder                                                                                      |
+| `pathError`     | Only when a record exists and is not used: why                                                                                                |
+| `hint`          | Only with `stopped_by_user`: an agent must not start the clock, and tells the person about `tmt service start`                                |
 
 The first match wins:
 
-| `state`           | When                                                                     |
-| ----------------- | ------------------------------------------------------------------------ |
-| `running`         | A clock holds the lock, passed its self-test and has a fresh heartbeat   |
+| `state`           | When                                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------------ |
+| `running`         | A clock holds the lock, passed its self-test and has a fresh heartbeat                           |
 | `unconfirmed`     | The lock is held without a fresh, readable heartbeat; with `holder.leaseExpired` the clock hangs |
-| `stopped_by_user` | A stop is in force                                                       |
-| `starting`        | A start began under 15 seconds ago and has not reported                  |
-| `failed`          | The last start or run ended with an error, and work is scheduled         |
-| `stopped`         | None of these; normal when nothing is scheduled                          |
+| `stopped_by_user` | A stop is in force                                                                               |
+| `starting`        | A start began under 15 seconds ago and has not reported                                          |
+| `failed`          | The last start or run ended with an error, and work is scheduled                                 |
+| `stopped`         | None of these; normal when nothing is scheduled                                                  |
 
 `holder.kind` is `background`, `foreground` (a program that a person keeps open) or
 `once` (one `tmt tick`). The stop, the last attempt and error, the clock's token and the

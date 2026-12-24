@@ -73,6 +73,12 @@ repeated each second while the clock starts or stops, or `service.ensure` once a
 dropped, and a failed read shows no state. A Core without these operations is asked once; then
 `tick.status` supplies the Running/NoClock/Unknown projection.
 
+`clockService.gone` is the one rule for a clock that work needs and nobody stopped. A read that finds
+it also counts the `on` jobs of the public job list. Since when comes from `endedAtMs`, or from the
+last heartbeat of a holder with `leaseExpired`, which a start replaces. After `SERVICE_CLOCK_HUNG`
+the board offers no Start and shows Core's answer.
+`cronState.idle` adds a person's stop; while it holds, no page calls a job ready.
+
 `cronState.runsClock` is the one rule for a board's own clock: a Core without a background clock,
 or manual mode with no stop and no background holder. The clock gate carries it to the worker,
 whose `ClockLoop.Allowed` ends the Core child and the idle duty when it turns false. Core owns the

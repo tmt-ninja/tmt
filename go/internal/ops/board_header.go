@@ -41,7 +41,7 @@ func (a *boardApp) paintShell(buffer *tui.Buffer, area tui.Rect) {
 		}
 		attention = &topBarAttention{online: online, ascii: a.asciiGlyphs}
 		if service := a.cron.service; service != nil && !a.cron.stale {
-			attention.clock = service.notice()
+			attention.clock = service.notice(a.nowMS, &a.clock, area.Width >= 120)
 			if service.settling(a.nowMS) {
 				a.clock.changesAt(a.nowMS + 1000)
 			}
