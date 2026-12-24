@@ -140,7 +140,7 @@ func TestAResumeStartsInTheFolderOfItsConversation(t *testing.T) {
 	})
 	run("in a new built-in terminal and in the one that is kept", func(t *testing.T, w *restartWorld, home string) {
 		w.endBuiltInLater()
-		view := begin(w, home, "--host pty ")
+		begin(w, home, "--host pty ")
 		place := w.member("worker").Pane
 		again := func(starts int) {
 			t.Helper()
@@ -154,23 +154,22 @@ func TestAResumeStartsInTheFolderOfItsConversation(t *testing.T) {
 				t.Errorf("the launcher is not in %s", home)
 			}
 		}
-		// The kept terminal.
-		w.quit("worker", view)
-		if _, said := w.detached("resume", "--host", "pty", "--", "worker"); strings.Count(said, saysItsFolder) != 1 {
-			t.Errorf("not said once: %s", said)
+		back := func(starts int) string {
+			t.Helper()
+			if _, said := w.detached("resume", "--host", "pty", "--", "worker"); strings.Count(said, saysItsFolder) != 1 {
+				t.Errorf("not said once: %s", said)
+			}
+			again(starts)
+			return w.member("worker").Pane
 		}
-		again(2)
-		if now := w.member("worker").Pane; now != place {
-			t.Errorf("it moved from %s to %s", place, now)
-		}
-		// A new terminal, as the kept one is closed.
 		w.run(0, "stop", "worker", "--close")
-		if _, said := w.detached("resume", "--host", "pty", "--", "worker"); strings.Count(said, saysItsFolder) != 1 {
-			t.Errorf("not said once: %s", said)
+		opened := back(2)
+		if opened == place {
+			t.Error("the closed terminal was kept")
 		}
-		again(3)
-		if now := w.member("worker").Pane; now == place {
-			t.Error("the terminal was kept")
+		w.run(0, "stop", "worker")
+		if now := back(3); now != opened {
+			t.Errorf("it moved from %s to %s", opened, now)
 		}
 	})
 	run("a folder that is not known is named as the cause", func(t *testing.T, w *restartWorld, home string) {
