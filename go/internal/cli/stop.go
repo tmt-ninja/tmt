@@ -556,6 +556,9 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 			}
 		}
 		pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
+		// The pane is still scrolled after Escape: no quit command can reach
+		// the agent, so the stop goes on with TERM.
+		scrolled := false
 		for i, key := range keys {
 			if i > 0 {
 				select {
@@ -575,7 +578,9 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 				if !verifiedstop.Foreground(tty, expected.PID) || ctx.Err() != nil {
 					return false, foregroundChanged()
 				}
-				if err := client.SendFormKeys(ctx, pane, []ports.KeyStep{key}); err != nil {
+				if err := client.SendQuitKey(ctx, pane, key); errors.Is(err, tmux.ErrPaneInMode) {
+					scrolled = true
+				} else if err != nil {
 					return false, bindingFailure("PROCESS_ERROR", err.Error(), 1)
 				}
 				return true, nil
@@ -586,14 +591,19 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 			if !sent {
 				return nil
 			}
+			if scrolled {
+				break
+			}
 		}
-		waiting()
-		switch err := stopper.WaitExit(ctx, expected, stopGrace); {
-		case err == nil:
-			return nil
-		case errors.Is(err, verifiedstop.ErrTimedOut):
-		default:
-			return stopAtPhase(stopProcessRefusal(err), "graceful quit")
+		if !scrolled {
+			waiting()
+			switch err := stopper.WaitExit(ctx, expected, stopGrace); {
+			case err == nil:
+				return nil
+			case errors.Is(err, verifiedstop.ErrTimedOut):
+			default:
+				return stopAtPhase(stopProcessRefusal(err), "graceful quit")
+			}
 		}
 	}
 

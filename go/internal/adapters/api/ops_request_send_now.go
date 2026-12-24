@@ -59,7 +59,7 @@ func sendNowAPIFault(err error) *Fault {
 		return &Fault{Code: "REQUEST_NOT_FOUND", Message: "Request was not found."}
 	case "SEND_NOW_NOT_ALLOWED", "SEND_NOW_NOT_APPLICABLE", "SEND_NOW_CLOSED", "SEND_NOW_UNCONFIRMED", "SEND_NOW_NOT_AVAILABLE",
 		"DELIVERY_AWAITING_APPROVAL", "SEND_NOW_UNREACHABLE", "DELIVERY_CHANNEL_UNAVAILABLE", "DELIVERY_UNCERTAIN",
-		"RECIPIENT_NOT_AGENT", "MEMBER_PAUSED", "MEMBER_ENDED":
+		"RECIPIENT_NOT_AGENT", "MEMBER_PAUSED", "MEMBER_ENDED", "PANE_IN_MODE":
 		return &Fault{Code: failure.Code, Message: failure.Message}
 	default:
 		return unavailable()

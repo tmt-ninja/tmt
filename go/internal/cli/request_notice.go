@@ -179,7 +179,12 @@ func (app application) holdAndWake(ctx context.Context, root home.Root, target d
 	if held, err := hold(); err != nil || !held {
 		return false, err
 	}
-	return true, app.flushIdleDigest(ctx, root, target.Identity, target.Binding, target.Pane, 500*time.Millisecond)
+	err := app.flushIdleDigest(ctx, root, target.Identity, target.Binding, target.Pane, 500*time.Millisecond)
+	if errors.Is(err, tmux.ErrPaneInMode) {
+		// The clock offers the items again until the person has left.
+		err = nil
+	}
+	return true, err
 }
 
 func settleNoticeHint(ctx context.Context, notices ports.RequestNoticeService, hint core.OriginatorHint, state core.WakeState) string {

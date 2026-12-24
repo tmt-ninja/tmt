@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"strings"
 	"time"
@@ -196,7 +197,9 @@ func (s *requestSession) respondOpsPaneChoose(ctx context.Context, request Reque
 		for range steps {
 			keys = append(keys, key)
 		}
-		if err := seat.send(ctx, keys); err != nil || !settle() {
+		if err := seat.send(ctx, keys); errors.Is(err, tmux.ErrPaneInMode) {
+			return nil, formPaneInMode()
+		} else if err != nil || !settle() {
 			return nil, formUncertain()
 		}
 	}
@@ -212,7 +215,9 @@ func (s *requestSession) respondOpsPaneChoose(ctx context.Context, request Reque
 
 // finish sends the last keys once and waits until the menu has changed.
 func (p *opsPaneSeat) finish(ctx context.Context, settle func() bool, state string, keys []ports.KeyStep) (any, *Fault) {
-	if err := p.send(ctx, keys); err != nil {
+	if err := p.send(ctx, keys); errors.Is(err, tmux.ErrPaneInMode) {
+		return nil, formPaneInMode()
+	} else if err != nil {
 		return nil, formUncertain()
 	}
 	for settle() {

@@ -37,6 +37,15 @@ describe('fixture tmux tracing guards', () => {
       expect(trace.commands()).toEqual(['display-message']);
       trace.clear();
       expect(trace.invocations()).toEqual([]);
+      // TMT types by an if-shell that first asks whether somebody scrolls.
+      const typed = "'send-keys' '-t' '%1' '-l' '--' 'it'\\''s $HOME'";
+      for (const condition of ['#{pane_in_mode}', '#{==:a,a}']) {
+        execFileSync(wrapper, ['if-shell', '-F', '-t', '%1', condition, 'display-message', typed], {
+          timeout: 5_000,
+          killSignal: 'SIGKILL',
+        });
+      }
+      expect(trace.commands()).toEqual(['send-keys', 'if-shell']);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

@@ -42,9 +42,10 @@ func TestDeliverStopsAfterUncertainPasteOrSubmit(t *testing.T) {
 				if !slices.Equal(spec.Args[:3], []string{"-u", "-S", pane.Server}) {
 					t.Fatalf("unscoped tmux argv: %q", spec.Args)
 				}
-				op := spec.Args[3]
+				args := typedArgs(t, spec.Args)
+				op := args[3]
 				ops = append(ops, op)
-				if (op == "set-buffer" || op == "send-keys" && spec.Args[4] == "-l") && spec.Args[len(spec.Args)-1] != "hello！␛[201~\n" {
+				if (op == "set-buffer" || op == "send-keys" && args[4] == "-l") && args[len(args)-1] != "hello！␛[201~\n" {
 					t.Fatalf("paste input = %q", spec.Args)
 				}
 				if op == tc.fail {
@@ -70,7 +71,7 @@ func TestDeliverPreSubmitDelay(t *testing.T) {
 		var operations []string
 		var pasted time.Time
 		client := Client{Path: "/unit/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
-			operation := spec.Args[3]
+			operation := typedArgs(t, spec.Args)[3]
 			operations = append(operations, operation)
 			switch operation {
 			case "paste-buffer":
@@ -117,7 +118,7 @@ func TestPrivateSocketCancelBeforeSubmitDoesNotReplay(t *testing.T) {
 	runner := process.Runner{}
 	client := Client{Path: path, Process: runFunc(func(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 		got, err := runner.Run(ctx, spec)
-		op := spec.Args[3]
+		op := typedArgs(t, spec.Args)[3]
 		operations = append(operations, op)
 		if op == "paste-buffer" && err == nil && got.ExitCode == 0 {
 			close(pasted)
@@ -345,7 +346,7 @@ func TestDeliverUsesNativeEnterAndFencesOtherKeys(t *testing.T) {
 	var calls [][]string
 	var buffer string
 	c := Client{Path: "/usr/bin/tmux", Process: runFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
-		calls = append(calls, slices.Clone(spec.Args))
+		calls = append(calls, typedArgs(t, spec.Args))
 		if spec.Args[3] == "set-buffer" {
 			if spec.Args[len(spec.Args)-1] != "literal text\n" {
 				t.Fatalf("buffer payload = %q", spec.Args)

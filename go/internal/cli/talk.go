@@ -22,6 +22,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -319,6 +320,13 @@ func (r talkReport) ExitStatus() int            { return 0 }
 func (r talkReport) Human(w io.Writer) error {
 	target := r.Target
 	term := outputTerminal(w)
+	if r.WaitingFor == "pane_in_mode" {
+		if _, err := fmt.Fprintf(w, "Queued %s: somebody is scrolling in the tmux pane of %s, so nothing was typed. It goes out by itself after they leave copy mode.\n",
+			r.RequestID, clistyle.Escape(target)); err != nil {
+			return err
+		}
+		return r.humanClosing(w, term)
+	}
 	if r.Priority == "low" && r.Status == "queued" {
 		noun := "request"
 		if r.noReply {
@@ -429,6 +437,14 @@ func (r talkReport) lowDelivery() string {
 // remainingSeconds rounds the time left in a Digest hold up to whole seconds.
 func (r talkReport) remainingSeconds() uint64 {
 	return (*r.RemainingMs + 999) / 1000
+}
+
+// heldByScroll: the message is on the recipient's checklist, and goes out by
+// itself after the person has left the mode of the pane.
+func (r talkReport) heldByScroll(recipient core.IdentityID) talkReport {
+	r.Pane, r.Status, r.RecipientIdentityID = "", "queued", recipient
+	r.Notification, r.WaitingFor = "held", "pane_in_mode"
+	return r
 }
 
 func (r talkReport) heldByDigest(until uint64, recipient core.IdentityID, now uint64) talkReport {
@@ -835,6 +851,9 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 		}
 		if plan.noReply && app.holdDirectNotice(ctx, plan.root, target,
 			core.DirectNotice{RecipientID: recipient.ID, RequestID: prepared.RequestID}, app.requestDiagnostics) {
+			if app.paneInMode(ctx, target) {
+				return report.heldByScroll(recipient.ID)
+			}
 			report.Status, report.Notification, report.WaitingFor = "queued", "held", "digest_checklist"
 			return report
 		}
@@ -880,7 +899,7 @@ func (app application) flushTalkRecipient(ctx context.Context, plan talkPlan, re
 	if binding != nil {
 		pane = ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
 	}
-	if err := app.flushIdleDigest(ctx, plan.root, recipient, binding, pane, plan.pasteDelay); err != nil && app.requestDiagnostics != nil {
+	if err := app.flushIdleDigest(ctx, plan.root, recipient, binding, pane, plan.pasteDelay); err != nil && !errors.Is(err, tmux.ErrPaneInMode) && app.requestDiagnostics != nil {
 		_ = warn(app.requestDiagnostics, fmt.Sprintf("Could not flush Digest checklist for %s: %s.", recipient.ID, err))
 	}
 }

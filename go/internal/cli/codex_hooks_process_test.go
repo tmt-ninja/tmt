@@ -233,7 +233,9 @@ for word; do
 	case "$word" in
 		-S|-L|-f) skip=1 ;;
 		-*) ;;
-		set-buffer|paste-buffer|send-keys) printf '%s\n' "$*" >> ` + shellWord(trace) + `; break ;;
+		set-buffer) printf '%s\n' "$*" >> ` + shellWord(trace) + `; break ;;
+		# TMT types by an if-shell that first asks whether somebody scrolls.
+		if-shell) case "$*" in *" 'paste-buffer' "*|*" 'send-keys' "*) printf '%s\n' "$*" >> ` + shellWord(trace) + ` ;; esac; break ;;
 		*) break ;;
 	esac
 done

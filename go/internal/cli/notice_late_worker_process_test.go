@@ -167,7 +167,7 @@ func pasteBarrier(t *testing.T, g noticeGate) (pasted string) {
 	script := "#!/bin/sh\n" + shellWord(next) + ` "$@"
 status=$?
 for word; do
-	[ "$word" = paste-buffer ] || continue
+	case "$word" in "'paste-buffer' "*) ;; *) continue ;; esac
 	: > ` + shellWord(pasted) + `
 	exec /bin/sleep 5
 done

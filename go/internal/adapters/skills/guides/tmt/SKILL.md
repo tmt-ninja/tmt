@@ -128,6 +128,10 @@ Successful submission also does not guarantee exactly-once agent processing.
 its user, so nothing was sent and the request stays queued. Retry after it
 continues; never type into its pane to get around it.
 
+`waitingFor:"pane_in_mode"` means somebody is scrolling in the recipient's tmux pane:
+nothing was typed, and the message goes out by itself afterwards. Do not resend.
+`PANE_IN_MODE` (exit 1) is the same for an agent that cannot hold a message; retry later.
+
 `RECIPIENT_NOT_AGENT` (exit 1) means the member runs a plain program (its
 `plainProgram`), not an AI agent: a pasted message would run as a command, so
 nothing was stored or sent. It receives once an AI agent starts in that terminal

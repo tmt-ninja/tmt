@@ -688,7 +688,7 @@ func TestTalkReportsTransportSocketDenialBeforeInput(t *testing.T) {
 						if tc.paste {
 							return ports.Bounded{}, nil
 						}
-					case "paste-buffer":
+					case "if-shell": // The paste, unless the pane is in a mode.
 						if !tc.paste {
 							t.Fatal("attempted paste after failed preparation")
 						}

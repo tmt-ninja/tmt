@@ -2,7 +2,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const root = process.env.TMT_954_ROOT;
-const args = process.argv.slice(2);
+let args = process.argv.slice(2);
+// TMT types only into a pane without a tmux mode: the typing command is the last
+// word of an if-shell. No pane here is in a mode, so that command runs.
+if (args.includes('#{pane_in_mode}')) args = args.at(-1).slice(1, -1).split("' '");
 // Prepare the exact executable without protocol evidence or transport effects.
 if (args.length === 1 && args[0] === '__tmt_fixture_ready') {
   fs.writeFileSync(path.join(root, 'host-ready'), 'ready');

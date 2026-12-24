@@ -277,6 +277,12 @@ func (s *requestSession) respondOpsFormsAnswer(ctx context.Context, raw jsontext
 		return nil, unavailable()
 	}
 
+	pane := ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}
+	if scrolled, err := client.PaneInMode(ctx, pane); err != nil {
+		return nil, unavailable()
+	} else if scrolled {
+		return nil, formPaneInMode()
+	}
 	marked, err := s.store.MarkProviderFormSent(ctx, form.FormID, uint64(time.Now().UnixMilli()))
 	if err != nil {
 		return nil, unavailable()
@@ -284,7 +290,7 @@ func (s *requestSession) respondOpsFormsAnswer(ctx context.Context, raw jsontext
 	if !marked {
 		return nil, formAlreadySent()
 	}
-	if err := client.SendFormKeys(ctx, ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}, keys); err != nil {
+	if err := client.SendFormKeys(ctx, pane, keys); err != nil {
 		return nil, formUncertain()
 	}
 	if fault := waitOpsFormClose(ctx, s.store, *form); fault != nil {
@@ -331,6 +337,10 @@ func formAlreadySent() *Fault {
 }
 func formUncertain() *Fault {
 	return &Fault{Code: "FORM_DELIVERY_UNCERTAIN", Message: "The keys were sent but the provider did not confirm the answer; check the member's terminal and answer there. Do not resend."}
+}
+func formPaneInMode() *Fault {
+	// Short: the board shows it in one line and cuts the rest.
+	return formDeliveryUnsupported("Not answered: its pane is scrolled. Press q there, then retry.")
 }
 func formDeliveryUnsupported(message string) *Fault {
 	return &Fault{Code: "FORM_DELIVERY_UNSUPPORTED", Message: message}

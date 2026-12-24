@@ -180,6 +180,9 @@ func claudePeer(t *testing.T) {
 				continue
 			}
 			record("paste", map[string]any{"line": text})
+			if text == "/exit" { // The provider's own quit command.
+				return
+			}
 		case <-announce:
 			announce = nil
 			if err := send.Encode(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"}); err != nil {
