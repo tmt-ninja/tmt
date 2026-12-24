@@ -266,11 +266,15 @@ export function useDocumentTabs(
 }
 export const DocumentTabsContext = createContext<DocumentTabs | undefined>(undefined);
 
+// Titles and page summaries change as the strip loads. The editor needs only this stable
+// reference, so those updates must not draw every block again.
+export const PendingVisitContext = createContext<DocumentTabs['pending'] | undefined>(undefined);
+
 /** A single leave decision admits only the last requested destination. A bare editor has
  * the same protection even when there is no tab strip. */
 export function usePendingVisit() {
   const local = useRef<PendingVisit>(undefined);
-  const pending = useContext(DocumentTabsContext)?.pending ?? local;
+  const pending = useContext(PendingVisitContext) ?? local;
   return async (next: { pathname: string; search: object }, decide: () => Promise<boolean>) => {
     const visit = {
       page: openPageId(next.pathname),
