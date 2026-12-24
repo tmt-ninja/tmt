@@ -242,7 +242,7 @@ func tooManyBlocks(n int) error {
 	return &BlockRefused{Code: "COLAB_CAPACITY", Reason: fmt.Sprintf("the page would hold %d blocks, deleted ones included; the limit is %d", n, maxBlocks)}
 }
 
-var errBlockLimit = &BlockRefused{Code: "COLAB_INPUT_INVALID", Reason: "the page's blocks would be over a limit: 4 MiB in all or 512 rows in a table"}
+var errBlockLimit = &BlockRefused{Code: "COLAB_INPUT_INVALID", Reason: "the page's blocks would be over a limit: 4 MiB in all, where each mark on a text counts for more than its text, or 512 rows in a table; remove formatting or split the page"}
 
 // changeBlocks applies a batch of block operations. Each changed block is
 // checked in its place; the limits of the whole page are the caller's.

@@ -86,25 +86,33 @@ func rich(v any) string {
 	}
 	slices.Sort(cuts)
 	cuts = slices.Compact(cuts)
+	// covering has the mark of each name over each piece between two cuts. The
+	// first in the list wins, so it is set last.
+	covering := map[string][]any{}
+	for _, mark := range slices.Backward(marks) {
+		f, fok := whole(field(mark, "from"))
+		t, tok := whole(field(mark, "to"))
+		name, _ := text(mark, "mark")
+		if !fok || !tok || f >= t || f >= uint64(len(runes)) {
+			continue
+		}
+		if covering[name] == nil {
+			covering[name] = make([]any, len(cuts))
+		}
+		at, _ := slices.BinarySearch(cuts, int(f))
+		for ; cuts[at] < int(min(t, uint64(len(runes)))); at++ {
+			covering[name][at] = mark
+		}
+	}
 	var out strings.Builder
 	for i := 0; i+1 < len(cuts); i++ {
 		from, to := cuts[i], cuts[i+1]
-		covering := func(name string) any {
-			for _, mark := range marks {
-				f, fok := whole(field(mark, "from"))
-				t, tok := whole(field(mark, "to"))
-				if field(mark, "mark") == name && fok && tok && int(f) <= from && int(t) >= to {
-					return mark
-				}
-			}
-			return nil
-		}
 		var open, close string
 		for _, name := range blockMarks {
-			mark := covering(name)
-			if mark == nil {
+			if covering[name] == nil || covering[name][i] == nil {
 				continue
 			}
+			mark := covering[name][i]
 			raw, _ := text(mark, "value")
 			value := escapeHTML(raw)
 			var start, end string

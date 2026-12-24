@@ -6,15 +6,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/reearth/ygo/crdt"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
@@ -482,6 +485,87 @@ func TestAWriteBackSplitsTheMarksOfOneText(t *testing.T) {
 	}
 	if _, err = changeContent(d, inputs, before, next, updateBytes-1024); err != ErrRejected {
 		t.Fatal("an edit is still one update", err)
+	}
+}
+
+// Whatever was typed or marked, the text shows it, and what did not change is
+// not written again.
+func TestOnlyTheMarksThatChangeAreWritten(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 2))
+	const alphabet = "ab🎈é"
+	some := func(n int) (s string) {
+		for range n {
+			s += string([]rune(alphabet)[random.IntN(4)])
+		}
+		return s
+	}
+	names := []string{"bold", "italic", "link"}
+	value := func(runs []colabschema.TextRun) object {
+		v, ok := colabschema.RichTextValue(runs)
+		if !ok {
+			t.Fatal("bad runs", runs)
+		}
+		return v
+	}
+	d := crdt.New()
+	text := d.GetText("text")
+	var old object
+	var runs []colabschema.TextRun
+	for step := range 400 {
+		// Replace a few runs by others, with other marks.
+		from := random.IntN(len(runs) + 1)
+		to := min(len(runs), from+random.IntN(3))
+		var fresh []colabschema.TextRun
+		for range random.IntN(4) {
+			run := colabschema.TextRun{Text: some(1 + random.IntN(4)), Marks: map[string]*string{}}
+			for _, name := range names {
+				if random.IntN(2) == 0 {
+					continue
+				}
+				run.Marks[name] = nil
+				if name == "link" {
+					to := fmt.Sprintf("https://example.com/%d", random.IntN(2))
+					run.Marks[name] = &to
+				}
+			}
+			fresh = append(fresh, run)
+		}
+		runs = slices.Replace(slices.Clone(runs), from, to, fresh...)
+		next := value(runs)
+		for _, op := range patchText(text, old, next) {
+			if _, err := changeUpdate(d, op.apply); err != nil {
+				t.Fatal(step, err)
+			}
+		}
+		if got, ok := readText(text, true); !ok || !reflect.DeepEqual(got, next) {
+			t.Fatal(step, "the text shows", got, "and not", next)
+		}
+		old = next
+	}
+
+	const pairs = 10_000
+	var many []colabschema.TextRun
+	for range pairs {
+		many = append(many, colabschema.TextRun{Text: "a", Marks: map[string]*string{"bold": nil}}, colabschema.TextRun{Text: "b"})
+	}
+	d = crdt.New()
+	text = d.GetText("text")
+	before, next := value(many), value(append([]colabschema.TextRun{{Text: "x"}}, many...))
+	for _, op := range patchText(text, nil, before) {
+		if _, err := changeUpdate(d, op.apply); err != nil {
+			t.Fatal(err)
+		}
+	}
+	size := 0
+	for _, op := range patchText(text, before, next) {
+		raw, err := changeUpdate(d, op.apply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		size += len(raw)
+	}
+	if got, ok := readText(text, true); !ok || !reflect.DeepEqual(got, next) || size > 200 {
+		t.Fatal("one letter wrote", size, "bytes")
 	}
 }
 
