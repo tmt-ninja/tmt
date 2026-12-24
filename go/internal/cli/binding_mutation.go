@@ -1783,9 +1783,9 @@ func (b bindingCLI) checkRemovable(ctx context.Context, identity core.Identity, 
 	if host == core.BindingUnknown {
 		return hostSilent(identity.Name)
 	}
-	return bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s's agent is suspended or could not be observed, so it cannot be proven ended; exit it in its pane, then remove. Nothing was removed.", identity.Name), 5)
+	return bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s's agent is paused or could not be checked, so TMT cannot tell whether it ended. Nothing was removed.", identity.Name), 5)
 }
 
 func hostSilent(name core.Name) *output.Failure {
-	return bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s's host does not answer, so TMT cannot tell whether its agent ended. Nothing was removed.", name), 5)
+	return bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s's terminal does not answer, so TMT cannot tell whether its agent ended. Nothing was removed.", name), 5)
 }

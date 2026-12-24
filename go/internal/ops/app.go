@@ -28,6 +28,8 @@ type SquadError struct {
 	Current any
 	// Agent is what a refused identity.remove names.
 	Agent any
+	// Programs are what a refused identity.stop would end with the shell.
+	Programs []string
 	// Request is a request Core accepted before failing; never resent.
 	Request string
 	hintAt  [2]int

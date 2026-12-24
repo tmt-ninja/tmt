@@ -110,6 +110,14 @@ func TestDeleteAnyway(t *testing.T) {
 	if got := call(agent, "identity.stop", map[string]any{"close": true, "now": true}); got["code"] != core.HumanRequired {
 		t.Fatalf("an agent stopped at once: %v", got)
 	}
+	look := call(agent, "identity.stop", map[string]any{"close": true, "check": true})
+	if found, _ := look["agent"].(map[string]any); look["outcome"] != "running" || found["process"] != float64(program.PID) {
+		t.Fatalf("look: %v", look)
+	}
+	other := map[string]any{"bindingId": binding.ID, "host": "tmux", "pane": pane, "process": self.PID}
+	if got := call(person, "identity.stop", map[string]any{"close": true, "remove": true, "agent": other}); got["outcome"] != "conflict" {
+		t.Fatalf("a stop for another agent: %v", got)
+	}
 	if got := call(person, "identity.remove", anyway(self.PID)); got["code"] != "IDENTITY_CONFLICT" {
 		t.Fatalf("another agent than the one asked about: %v", got)
 	}

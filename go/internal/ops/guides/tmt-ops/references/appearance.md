@@ -325,8 +325,9 @@ of the board stays usable; `x` on that row offers Stop it now and delete, which 
 Conversation history and notes are kept.
 If Core refuses, the row says `delete failed` and the dialog gives Core's reason and only what can
 still work: Stop it now and delete, Delete and close the terminal (built-in host), or Delete anyway,
-which stops nothing and names where the agent may still run. The focus starts on Cancel, which also
-clears the row. Only a person can use these; for anyone else Core answers `HUMAN_REQUIRED`.
+which stops nothing and names where the agent may still run. The focus starts on Cancel; the row keeps the
+word until the member is used again. When a program runs in the member's shell, the dialog names it and asks once:
+End it and delete. Closing the board does not stop a delete that began. Only a person can use these; for anyone else Core answers `HUMAN_REQUIRED`.
 A changed identity requires a fresh review. `D` opens Digest and `c` opens
 Timers outside a modal.
 

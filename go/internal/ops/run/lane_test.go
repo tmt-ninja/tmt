@@ -51,6 +51,14 @@ func TestAJobAsideHoldsNoOtherJobBack(t *testing.T) {
 	}
 	close(release)
 	event("the job aside has no answer")
-	lane.Submit(ops.AsideJob(func(*ops.Core) ops.BoardEvent { return ops.BoardEvent{} }))
+	// Closing the board does not wait for it, and it still finishes.
+	hold, finished := make(chan struct{}), make(chan struct{})
+	lane.Submit(ops.AsideJob(func(*ops.Core) ops.BoardEvent { <-hold; close(finished); return ops.BoardEvent{} }))
 	lane.Close()
+	close(hold)
+	select {
+	case <-finished:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the job aside did not finish")
+	}
 }

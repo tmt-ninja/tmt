@@ -22,6 +22,8 @@ type closeOutcome struct {
 	// proven: Core stopped only at the time that the agent took, so ending it
 	// at once can still work.
 	proven bool
+	// unknown: TMT could not say whether the agent stopped or the member is gone.
+	unknown bool
 }
 
 // closeAgent is the agent that Core could not prove ended (identity.remove).
@@ -40,6 +42,14 @@ func readCloseAgent(document any) *closeAgent {
 		return nil
 	}
 	return agent
+}
+
+func (g *closeAgent) document() *Object {
+	document := Obj("bindingId", g.binding, "host", g.host, "pane", g.pane)
+	if g.process != 0 {
+		document.Set("process", g.process)
+	}
+	return document
 }
 
 // place is where the person finds it.
@@ -72,8 +82,12 @@ type closeAct int
 
 const (
 	actDelete closeAct = iota
+	// actRetry looks at the member again, then goes on with the same agent only.
+	actRetry
 	// actStopNow ends the agent without letting it quit first.
 	actStopNow
+	// actEnd also ends the programs in the member's shell.
+	actEnd
 	// actCloseTerminal ends what runs in a built-in terminal, with the terminal.
 	actCloseTerminal
 	// actAnyway takes the member out and stops nothing.
@@ -83,11 +97,11 @@ const (
 )
 
 func (a closeAct) label() string {
-	return [...]string{"Delete", "Stop it now and delete", "Delete and close the terminal", "Delete anyway", "Cancel", "Close"}[a]
+	return [...]string{"Delete", "Try again", "Stop it now and delete", "End it and delete", "Delete and close the terminal", "Delete anyway", "Cancel", "Close"}[a]
 }
 
 func (a closeAct) hintLabel() string {
-	return [...]string{"delete", "stop it now and delete", "delete and close the terminal", "delete anyway", "cancel", "close"}[a]
+	return [...]string{"delete", "try again", "stop it now and delete", "end it and delete", "delete and close the terminal", "delete anyway", "cancel", "close"}[a]
 }
 
 func (a closeAct) deletes() bool { return a <= actAnyway }
@@ -102,8 +116,14 @@ func closeActions(draft *workspaceDraft, held bool) []closeAct {
 		return []closeAct{actStopNow, actClose}
 	case draft.stage == stagePending:
 		return []closeAct{actClose}
+	case result != nil && result.unknown && result.agent != nil:
+		return []closeAct{actRetry, actAnyway, actCancel}
+	case result != nil && result.unknown:
+		return []closeAct{actRetry, actCancel}
 	case result != nil && result.kind == "refused" && result.agent != nil:
 		switch {
+		case len(result.err.Programs) != 0:
+			return []closeAct{actEnd, actCancel}
 		case result.proven && !draft.close.now:
 			return []closeAct{actStopNow, actAnyway, actCancel}
 		case result.agent.host == "pty" && !draft.close.closed:
@@ -156,9 +176,21 @@ func closeText(draft *workspaceDraft) []closeLine {
 		}
 	case result != nil && result.kind == "changed":
 		push("✕ "+name+" changed or was removed. Nothing was deleted.", clistyle.RoleBlocked)
+	case result != nil && len(result.err.Programs) != 0:
+		verb := " runs"
+		if len(result.err.Programs) > 1 {
+			verb = " run"
+		}
+		push("✕  "+strings.Join(result.err.Programs, ", ")+verb+" in "+name+"'s shell and will end.", clistyle.RoleBlocked)
+		push("✓  Its conversation and notes are kept.", clistyle.RoleWorking)
 	case result != nil:
-		push("✕ "+name+" is not deleted.", clistyle.RoleBlocked)
-		push(result.err.Message, clistyle.RoleText)
+		if result.unknown {
+			push("✕ TMT does not know whether "+name+" stopped.", clistyle.RoleBlocked)
+			push("Try again looks first, and never stops another agent.", clistyle.RoleText)
+		} else {
+			push("✕ "+name+" is not deleted.", clistyle.RoleBlocked)
+			push(result.err.Message, clistyle.RoleText)
+		}
 		if result.agent == nil {
 			break
 		}

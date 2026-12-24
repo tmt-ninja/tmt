@@ -19,6 +19,14 @@ type IdentityAction struct {
 	Close        bool
 	// Now sends TERM at once instead of letting the agent quit. Person only.
 	Now bool
+	// End names the programs in the member's shell that may end with it. Person only.
+	End []string
+	// Remove removes the member after the stop, in the same call.
+	Remove bool
+	// Check only answers which agent a stop would end.
+	Check bool
+	// Agent is the one that the stop is for; another one is a conflict.
+	Agent *IdentityAgent
 	// Anyway removes a member whose agent is not proven ended. Person only.
 	Anyway *IdentityAnyway
 }
@@ -55,12 +63,17 @@ func (s *requestSession) respondIdentityAction(ctx context.Context, request Requ
 			ExpectedName *string         `json:"expectedName"`
 			Close        *bool           `json:"close"`
 			Now          bool            `json:"now,omitempty"`
+			End          []string        `json:"end,omitempty"`
+			Remove       bool            `json:"remove,omitempty"`
+			Check        bool            `json:"check,omitempty"`
+			Agent        *IdentityAgent  `json:"agent,omitempty"`
 		}
 		if !decodeObject(request.Input, &stop) || stop.Close == nil {
 			return nil, invalid()
 		}
 		input.IdentityID, input.ExpectedName = stop.IdentityID, stop.ExpectedName
-		action.Close, action.Now = *stop.Close, stop.Now
+		action.Close, action.Now, action.End, action.Remove = *stop.Close, stop.Now, stop.End, stop.Remove
+		action.Check, action.Agent = stop.Check, stop.Agent
 	} else if !decodeObject(request.Input, &input) {
 		return nil, invalid()
 	}
@@ -74,8 +87,8 @@ func (s *requestSession) respondIdentityAction(ctx context.Context, request Requ
 	if s.identityAction == nil {
 		return nil, unavailable()
 	}
-	if (action.Now || input.Anyway != nil) && (s.isPerson == nil || !s.isPerson(ctx)) {
-		return nil, &Fault{Code: core.HumanRequired, Message: "Only a person may end an agent at once or delete a member whose agent may still run. Nothing was changed."}
+	if (action.Now || len(action.End) != 0 || input.Anyway != nil) && (s.isPerson == nil || !s.isPerson(ctx)) {
+		return nil, &Fault{Code: core.HumanRequired, Message: "Only you can decide this, on your own terminal: tmt rm --force -- " + core.CommandWord(*input.ExpectedName)}
 	}
 	action.ID, action.ExpectedName, action.Anyway = input.IdentityID, *input.ExpectedName, input.Anyway
 	return s.identityAction(ctx, s.store, action)

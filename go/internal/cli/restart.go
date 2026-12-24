@@ -692,7 +692,7 @@ func (w restartWorker) stop(ctx context.Context, view *restartView, waits bool) 
 		now, err := restartViewIn(tx, w.id)
 		return err == nil && now != nil && !now.working(), err
 	}}
-	report, fence := w.app.verifiedStop(ctx, w.root, binder, false, view.identity, view.binding, &view.resume, nil, once, false)
+	report, fence := w.app.verifiedStop(ctx, w.root, binder, false, view.identity, view.binding, &view.resume, nil, once, stopChoice{})
 	failure, failed := report.(*output.Failure)
 	switch {
 	case !failed:

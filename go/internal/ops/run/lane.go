@@ -17,7 +17,8 @@ import (
 // superseded job's result never reaches Events (#7784).
 //
 // A job aside waits for long, as a member's stop does: it runs in a goroutine of
-// its own, so the jobs after it do not wait for it.
+// its own, so the jobs after it do not wait for it. Close neither cancels nor
+// awaits it: what the person asked for goes on in Core without the board.
 type Lane struct {
 	cancelled atomic.Bool
 	events    chan ops.BoardEvent
@@ -27,10 +28,9 @@ type Lane struct {
 	queue     []ops.LaneJob
 	running   laneRun // the job handed to the worker, until it finishes
 	closed    bool
-	// aside counts the jobs aside, until their events are taken.
-	aside        sync.WaitGroup
+	// asideRunning counts the jobs aside until their events are taken.
 	asideRunning atomic.Int32
-	reader       *ops.Core
+	core         *ops.Core // for the jobs aside, which Close does not cancel
 }
 
 // laneRun is one job on its way through the worker.
@@ -49,7 +49,7 @@ func StartReadLane(core *ops.Core) *Lane { return startLane(core, ops.NewReadMem
 func startLane(core *ops.Core, memo *ops.ReadMemo) *Lane {
 	l := &Lane{events: make(chan ops.BoardEvent, 1), done: make(chan struct{}), wake: make(chan struct{}, 1)}
 	reader := core.Cancellable(l.cancelled.Load)
-	l.reader = reader
+	l.core = core
 	go func() {
 		defer close(l.done)
 		for {
@@ -125,17 +125,15 @@ func (l *Lane) Submit(jobs ...ops.LaneJob) {
 	}
 }
 
-// runAside runs one job next to the worker. Submit holds the lock, so Close
-// sees either no job or one that it waits for.
+// runAside runs one job next to the worker.
 func (l *Lane) runAside(job ops.LaneJob) {
-	l.aside.Add(1)
 	l.asideRunning.Add(1)
 	go func() {
-		defer l.aside.Done()
 		defer l.asideRunning.Add(-1)
-		event := job.Run(l.reader)
-		if !l.cancelled.Load() {
-			l.events <- event
+		event := job.Run(l.core)
+		select {
+		case l.events <- event:
+		case <-l.done: // The board has closed.
 		}
 	}()
 }
@@ -160,16 +158,10 @@ func (l *Lane) Close() {
 	case l.wake <- struct{}{}:
 	default:
 	}
-	ended := make(chan struct{})
-	go func() {
-		<-l.done
-		l.aside.Wait()
-		close(ended)
-	}()
 	for {
 		select {
 		case <-l.events:
-		case <-ended:
+		case <-l.done:
 			return
 		}
 	}

@@ -49,6 +49,8 @@ type Fault struct {
 	TerminalID string             `json:"terminalId,omitempty"`
 	// Agent is what a refused identity.remove may leave behind.
 	Agent *IdentityAgent `json:"agent,omitempty"`
+	// Programs run in the member's shell, which a stop would end with it.
+	Programs []string `json:"programs,omitempty"`
 }
 
 func (f *Fault) Error() string { return f.Message }

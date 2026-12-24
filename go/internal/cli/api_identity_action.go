@@ -59,14 +59,56 @@ func (app application) apiIdentityAction(root home.Root) api.IdentityActionExecu
 		// under this state root, as CLI rm does.
 		binder.root = root
 		if action.Stop {
+			if action.Agent != nil && (binding == nil || agentOf(*binding).BindingID != action.Agent.BindingID || agentOf(*binding).Process != action.Agent.Process) {
+				result.Outcome = "conflict"
+				return result, nil
+			}
+			if action.Check {
+				result.Outcome = "not-running"
+				if binding != nil {
+					result.Outcome, result.Agent = "running", agentOf(*binding)
+				}
+				return result, nil
+			}
 			app.store = store
-			return app.stopIdentityAPI(ctx, root, binder, action, *identity, binding, resume, result)
+			stopped, fault := app.stopIdentityAPI(ctx, root, binder, action, *identity, binding, resume, result)
+			if !action.Remove {
+				return stopped, fault
+			}
+			return removeStoppedAPI(ctx, root, binder, *identity, result, fault)
 		}
 		if action.Anyway != nil {
 			return removeAnywayAPI(ctx, binder, *identity, *action.Anyway, result)
 		}
 		return removeIdentityAPI(ctx, root, binder, *identity, binding, result)
 	}
+}
+
+// removeStoppedAPI removes the member right after its stop, in the same call, so
+// that nobody who goes away in between leaves a member that is only stopped. The
+// remove decides by its own proof: it also takes out one whose agent ended
+// although the stop could not say so. A refusal keeps the stop's reason.
+func removeStoppedAPI(ctx context.Context, root home.Root, binder bindingCLI, identity core.Identity,
+	result *identityActionResult, stopFault *api.Fault,
+) (any, *api.Fault) {
+	var binding *core.Binding
+	if err := binder.store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		binding, err = tx.Bindings().FindByIdentity(identity.ID)
+		return err
+	}); err != nil {
+		return nil, identityActionUnavailable(nil)
+	}
+	left := result.TerminalsLeft
+	removed, fault := removeIdentityAPI(ctx, root, binder, identity, binding, result)
+	if result.TerminalsLeft == nil {
+		result.TerminalsLeft = left
+	}
+	if fault != nil && stopFault != nil {
+		stopFault.Agent = fault.Agent
+		return nil, stopFault
+	}
+	return removed, fault
 }
 
 func identityActionUnavailable(signalled *bool) *api.Fault {
@@ -81,7 +123,7 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 		result.Outcome = "not-running"
 		return result, nil
 	}
-	report, fence := app.verifiedStop(ctx, root, binder, action.Close, identity, binding, resume, nil, nil, action.Now)
+	report, fence := app.verifiedStop(ctx, root, binder, action.Close, identity, binding, resume, nil, nil, stopChoice{now: action.Now, end: action.End})
 	signalled := fence != nil && fence.signalled
 	switch report := report.(type) {
 	case stopReport:
@@ -91,7 +133,11 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 		if report.Code == "IDENTITY_ERROR" {
 			return nil, identityActionUnavailable(&signalled)
 		}
-		return nil, &api.Fault{Code: report.Code, Message: report.Message, Signalled: &signalled}
+		fault := &api.Fault{Code: report.Code, Message: report.Message, Signalled: &signalled}
+		if fence != nil {
+			fault.Programs = fence.programs
+		}
+		return nil, fault
 	default:
 		return nil, identityActionUnavailable(&signalled)
 	}
@@ -102,7 +148,7 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 // driver, the binding's proven ownership and exact recorded session, then the
 // verified stop. The fence it returns records whether a signal was sent.
 func (app application) verifiedStop(ctx context.Context, root home.Root, binder bindingCLI, closePane bool,
-	identity core.Identity, binding *core.Binding, resume *core.ResumeSnapshot, waiting func(), once *stopOnce, now bool,
+	identity core.Identity, binding *core.Binding, resume *core.ResumeSnapshot, waiting func(), once *stopOnce, choice stopChoice,
 ) (output.Report, *stopAPIFence) {
 	if binding == nil {
 		stopped := stopReport{Identity: stopIdentity{ID: identity.ID, Name: identity.Name}, Outcome: "not_running"}
@@ -132,12 +178,12 @@ func (app application) verifiedStop(ctx context.Context, root home.Root, binder 
 	state := probe(probeCtx)
 	cancel()
 	if state != core.BindingActive && state != core.BindingEndpointLost {
-		return stopVerification("RUNTIME_CONFLICT", fmt.Sprintf("%s's terminal does not answer, or does not confirm that it belongs to %s.", identity.Name, identity.Name)), nil
+		return stopRefusal("RUNTIME_CONFLICT", fmt.Sprintf("%s's terminal does not answer, or it belongs to somebody else now.", identity.Name)), nil
 	}
 	if !launched && (binding.Session.Runtime == nil || binding.Session.ProviderSessionID == nil || *binding.Session.ProviderSessionID != saved.ProviderSession) {
-		return stopVerification("RESUME_UNAVAILABLE", fmt.Sprintf("No conversation is recorded for what runs as %s now, so TMT cannot prove it.", identity.Name)), nil
+		return stopRefusal("RESUME_UNAVAILABLE", fmt.Sprintf(stopUnsure, identity.Name)), nil
 	}
-	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root, waiting: waiting, once: once, launched: launched, now: now}
+	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root, waiting: waiting, once: once, launched: launched, now: choice.now, end: choice.end}
 	report := app.stopWithAuxiliaryCleanup(ctx, root, closePane, identity, binding, fence)
 	if stopped, ok := report.(stopReport); ok && once == nil {
 		stopped.StillListed = takeOut(ctx, root, identity.ID, identity.Name)

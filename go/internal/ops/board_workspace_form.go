@@ -765,9 +765,9 @@ func (a *boardApp) workspaceClose() {
 		return
 	}
 	if draft.kind == kindRemoveMember && draft.stage != stageReview {
-		// While it runs, the member's row shows it and opens it again. Who
-		// leaves the answer to a refusal is done with it.
-		if draft.close.result != nil {
+		// The member's row shows it and opens it again. A member that changed
+		// meanwhile is a new question.
+		if result := draft.close.result; result != nil && result.kind == "changed" {
 			delete(a.deletions, draft.member.ID)
 		}
 		a.form = nil

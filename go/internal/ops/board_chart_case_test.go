@@ -804,20 +804,22 @@ func crudCase(t *testing.T, scene string, look Look) *boardApp {
 		case "close-member-confirm":
 		default:
 			// What Core answers when a stop, then the remove after it, is refused.
-			err := newError("RUNTIME_CONFLICT", "worker's agent runs, but its terminal does not confirm that it belongs to worker.")
+			err := newError("RUNTIME_CONFLICT", "TMT cannot be sure that this is still worker's agent.")
 			outcome := &closeOutcome{kind: "refused", err: err, agent: &closeAgent{binding: sceneMember, host: "tmux", pane: "%7", process: 4242}}
 			switch scene {
 			case "close-member-signalled":
-				outcome.err, outcome.proven = newError("PROCESS_ERROR", "The agent did not end in time (at KILL)."), true
+				outcome.err, outcome.proven = newError("PROCESS_ERROR", "The agent did not end in time."), true
 			case "close-member-unavailable":
-				outcome.err, outcome.agent = newError("API_UNAVAILABLE", "Core command did not complete."), nil
+				outcome.err, outcome.agent = newError("API_UNAVAILABLE", "No answer."), nil
+				outcome.unknown = true
 			case "close-member-running":
-				outcome.err = newError("AGENT_RUNNING", "worker's host does not answer, so TMT cannot tell whether its agent ended. Nothing was removed.")
+				outcome.err = newError("AGENT_RUNNING", "worker's terminal does not answer, so TMT cannot tell whether its agent ended. Nothing was removed.")
 				outcome.agent.process = 0
 			case "close-member-pane-kept":
-				outcome.agent.host = "pty"
+				// Deletion was not confirmed, but the member can be read.
+				outcome.err, outcome.unknown = newError("API_UNAVAILABLE", "No answer."), true
 			}
-			app.deletions = map[string]*memberDeletion{sceneMember: {member: *draft.member, dialog: closeDialog{result: outcome}}}
+			app.deletions = map[string]*memberDeletion{sceneMember: {member: *draft.member, dialog: closeDialog{result: outcome}, seen: app.memberSeen(sceneMember)}}
 			app.reopenDeletion(sceneMember)
 		}
 	case "delete-squad-confirm", "delete-squad-empty", "delete-squad-pending", "delete-squad-deleted", "delete-squad-refused", "delete-squad-partial":

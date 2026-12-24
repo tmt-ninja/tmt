@@ -9,34 +9,35 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
-// deletingTMT answers a stop and a remove from the files stop and remove, and
-// keeps the requests. A file that begins with an error fails the call.
-func deletingTMT(t *testing.T) (core *Core, answer func(stop, remove string), requests func() string) {
+// deletingTMT answers every call from one file and keeps the requests. An answer
+// that begins with an error fails the call.
+func deletingTMT(t *testing.T) (core *Core, answer func(string), requests func() string) {
 	t.Helper()
 	dir := t.TempDir()
-	core = fakeTMT(t, `request=$(cat); printf '%s\n' "$request" >> '`+dir+`/requests'
-case "$request" in *identity.stop*) f='`+dir+`/stop' ;; *) f='`+dir+`/remove' ;; esac
-cat "$f"; case "$(cat "$f")" in '{"error"'*) exit 1 ;; esac`)
+	core = fakeTMT(t, `request=$(cat); case "$request" in *'"check":true'*)
+	printf '%s\n' "$request" >> '`+dir+`/looks'; cat '`+dir+`/look'; exit 0 ;; esac
+printf '%s\n' "$request" >> '`+dir+`/requests'; cat '`+dir+`/answer'
+case "$(cat '`+dir+`/answer')" in '{"error"'*) exit 1 ;; esac`)
 	write := func(name, text string) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return core, func(stop, remove string) { write("stop", stop); write("remove", remove); write("requests", "") },
+	write("look", `{"outcome":"running","identityId":"`+sceneMember+`","name":"worker","agent":{"bindingId":"33333333-3333-4333-8333-333333333333","host":"tmux","pane":"%7","process":4242}}`)
+	return core, func(text string) { write("answer", text); write("requests", "") },
 		func() string { raw, _ := os.ReadFile(filepath.Join(dir, "requests")); return string(raw) }
 }
 
 func TestDeletingAMember(t *testing.T) {
 	const id = `"identityId":"` + sceneMember + `","name":"worker"`
-	const stopped, removed = `{"outcome":"stopped","pane":"closed",` + id + `}`, `{"outcome":"removed",` + id + `}`
-	const agent = `"bindingId":"33333333-3333-4333-8333-333333333333","host":"tmux","pane":"%7","process":4242`
-	const running = `{"error":{"code":"AGENT_RUNNING","message":"worker's agent is still running.","agent":{` + agent + `}}}`
-	late := `{"error":{"code":"PROCESS_ERROR","message":"The agent did not end.","signalled":true}}`
-	unproven := `{"error":{"code":"RUNTIME_CONFLICT","message":"The agent could not be proven.","signalled":false}}`
+	const removed = `{"outcome":"removed","pane":"closed",` + id + `}`
+	const agent = `"agent":{"bindingId":"33333333-3333-4333-8333-333333333333","host":"tmux","pane":"%7","process":4242}`
+	const late = `{"error":{"code":"PROCESS_ERROR","message":"The agent did not end in time.","signalled":true,` + agent + `}}`
+	const unproven = `{"error":{"code":"RUNTIME_CONFLICT","message":"TMT cannot be sure that this is still worker's agent.","signalled":false,` + agent + `}}`
 
-	begin := func(t *testing.T, first, second string) (app *boardApp, core *Core, answer func(string, string), requests func() string, text func() string) {
+	begin := func(t *testing.T, first string) (app *boardApp, core *Core, answer func(string), requests func() string, text func() string) {
 		core, answer, requests = deletingTMT(t)
-		answer(first, second)
+		answer(first)
 		app = crudCase(t, "close-member-confirm", boardLooks()[0].look)
 		text = func() string {
 			var canvas sceneCanvas
@@ -75,35 +76,29 @@ func TestDeletingAMember(t *testing.T) {
 	}
 
 	t.Run("one press and one yes", func(t *testing.T) {
-		app, core, _, requests, _ := begin(t, stopped, removed)
+		app, core, _, requests, _ := begin(t, removed)
 		runJobs(t, app, core)
-		if app.form != nil || app.notice == nil || app.notice.text != "Deleted worker" || strings.Count(requests(), "\n") != 2 {
+		if app.form != nil || app.notice == nil || app.notice.text != "Deleted worker" ||
+			strings.Count(requests(), `"operation"`) != 1 || !strings.Contains(requests(), `"close":true,"remove":true,"agent":{"bindingId":"33333333-3333-4333-8333-333333333333"`) {
 			t.Fatalf("form %+v, notice %+v, requests %s", app.form, app.notice, requests())
 		}
 	})
-	t.Run("a stop that cannot say so, of an agent that ended", func(t *testing.T) {
-		app, core, _, _, _ := begin(t, unproven, removed)
-		if runJobs(t, app, core); app.notice == nil || app.notice.text != "Deleted worker" {
-			t.Fatalf("notice %+v", app.notice)
-		}
-	})
 	t.Run("an agent that does not end, then at once, then anyway", func(t *testing.T) {
-		app, core, answer, requests, text := begin(t, late, running)
+		app, core, answer, requests, text := begin(t, late)
 		runJobs(t, app, core)
-		if screen := text(); !strings.Contains(screen, "The agent did not end.") || !strings.Contains(screen, "may still run in tmux pane %7 (process 4242)") ||
+		if screen := text(); !strings.Contains(screen, "The agent did not end in time.") || !strings.Contains(screen, "may still run in tmux pane %7 (process 4242)") ||
 			!strings.Contains(screen, "x choose what to do") {
 			t.Fatalf("refusal:\n%s", screen)
 		}
-		answer(late, running)
 		choose(t, app, text, "Stop it now and delete")
 		runJobs(t, app, core)
 		if !strings.Contains(requests(), `"now":true`) {
 			t.Fatalf("requests %s", requests())
 		}
-		if text(); strings.Contains(text(), "Stop it now") {
+		if strings.Contains(text(), "Stop it now") {
 			t.Fatalf("the same try is offered again:\n%s", text())
 		}
-		answer(stopped, `{"outcome":"removed",`+id+`,"agent":{`+agent+`}}`)
+		answer(`{"outcome":"removed",` + id + `,` + agent + `}`)
 		choose(t, app, text, "Delete anyway")
 		runJobs(t, app, core)
 		if sent := requests(); strings.Contains(sent, "identity.stop") || !strings.Contains(sent, `"anyway":{"bindingId":"33333333-3333-4333-8333-333333333333","process":4242}`) {
@@ -114,17 +109,43 @@ func TestDeletingAMember(t *testing.T) {
 		}
 	})
 	t.Run("a built-in terminal can close", func(t *testing.T) {
-		app, core, answer, requests, text := begin(t, unproven, strings.Replace(running, `"tmux"`, `"pty"`, 1))
+		app, core, answer, requests, text := begin(t, strings.Replace(unproven, `"tmux"`, `"pty"`, 1))
 		runJobs(t, app, core)
-		answer(stopped, removed)
+		answer(removed)
 		choose(t, app, text, "Delete and close the terminal")
 		runJobs(t, app, core)
-		if !strings.Contains(requests(), `"close":true}`) || app.notice == nil || app.notice.text != "Deleted worker" {
+		if !strings.Contains(requests(), `"process":4242,"close":true}`) || app.notice == nil || app.notice.text != "Deleted worker" {
 			t.Fatalf("requests %s, notice %+v", requests(), app.notice)
 		}
 	})
+	t.Run("a program in its shell is asked about once, by name", func(t *testing.T) {
+		app, core, answer, requests, text := begin(t, strings.Replace(unproven, `"signalled":false`, `"signalled":false,"programs":["sleep"]`, 1))
+		runJobs(t, app, core)
+		if screen := text(); !strings.Contains(screen, "sleep runs in worker's shell and will end.") || strings.Contains(screen, "Delete anyway") {
+			t.Fatalf("question:\n%s", screen)
+		}
+		answer(removed)
+		choose(t, app, text, "End it and delete")
+		runJobs(t, app, core)
+		if !strings.Contains(requests(), `"end":["sleep"]`) || app.notice == nil || app.notice.text != "Deleted worker" {
+			t.Fatalf("requests %s, notice %+v", requests(), app.notice)
+		}
+	})
+	t.Run("no answer: look again, for the same agent only", func(t *testing.T) {
+		app, core, answer, _, text := begin(t, `{"error":{"code":"API_UNAVAILABLE","message":"No."}}`)
+		runJobs(t, app, core)
+		if screen := text(); !strings.Contains(screen, "TMT does not know whether worker stopped.") || !strings.Contains(screen, "Delete anyway") {
+			t.Fatalf("unknown:\n%s", screen)
+		}
+		answer(removed)
+		choose(t, app, text, "Try again")
+		runJobs(t, app, core)
+		if app.notice == nil || app.notice.text != "Deleted worker" {
+			t.Fatalf("notice %+v", app.notice)
+		}
+	})
 	t.Run("the dialog comes back from the row", func(t *testing.T) {
-		app, core, _, _, text := begin(t, unproven, running)
+		app, core, _, _, text := begin(t, unproven)
 		waiting := app.TakeJobs()
 		app.removeMember()
 		if screen := text(); app.form == nil || app.form.stage != stagePending || !strings.Contains(screen, "Stop it now and delete") {
@@ -144,9 +165,16 @@ func TestDeletingAMember(t *testing.T) {
 			t.Fatalf("x opened %+v", app.form)
 		}
 		text()
-		pressKey(app, tui.KeyEnter, tui.KeyModNone)
-		if app.form != nil || strings.Contains(text(), "delete failed") {
-			t.Fatalf("Cancel leaves it on the row:\n%s", text())
+		pressKey(app, tui.KeyEsc, tui.KeyModNone)
+		if app.form != nil || !strings.Contains(text(), "x choose what to do") {
+			t.Fatalf("Esc takes the word off the row:\n%s", text())
+		}
+		// The member is used again.
+		member := app.references.agents[sceneMember]
+		member.parameters = Obj("session", Obj("activity", Obj("state", "working")))
+		app.references.agents = map[string]inventoryAgent{sceneMember: member}
+		if strings.Contains(text(), "choose what to do") || app.deletions[sceneMember] != nil {
+			t.Fatalf("the word stays after a use:\n%s", text())
 		}
 	})
 }

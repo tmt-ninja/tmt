@@ -206,7 +206,7 @@ remain independent of storage access.
 | `user.identity`                                                    | `{}`                                                                                                                                                                          | `identityId`, `name`, `created`, optional `renamedFrom`: the person's saved identity (see [below](#the-persons-identity))                                                                                                                                                              |
 | `user.person`                                                      | `{}`                                                                                                                                                                          | `person`: `{identityId, name}` of the configured person, or `null`; never creates or marks (see [below](#the-persons-identity))                                                                                                                                                        |
 | `identity.rename`                                                  | `identityId` (canonical UUID), `expectedName`, `name`                                                                                                                         | `outcome`: `applied`, `conflict` or `not-found`; atomic conditional rename (see below)                                                                                                                                                                                                 |
-| `identity.stop`                                                    | `identityId` (canonical UUID), `expectedName`, `close` (bool), `now?` (bool)                                                                                                  | `outcome`: `stopped`, `already-ended`, `not-running`, `conflict` or `not-found`; with `close`, `pane`: `closed`, `gone` or `kept` (see [below](#verified-stop-and-identity-remove))                                                                                                    |
+| `identity.stop`                                                    | `identityId` (canonical UUID), `expectedName`, `close` (bool), `now?`, `remove?`, `check?` (bool), `end?` (names), `agent?`                                                                       | `outcome`: `stopped`, `already-ended`, `not-running`, `conflict` or `not-found`; with `close`, `pane`: `closed`, `gone` or `kept` (see [below](#verified-stop-and-identity-remove))                                                                                                    |
 | `identity.remove`                                                  | `identityId` (canonical UUID), `expectedName`, `anyway?`: `{bindingId, process?, close?}`                                                                                     | `outcome`: `removed`, `conflict` or `not-found`; refuses `AGENT_RUNNING` (see [below](#verified-stop-and-identity-remove))                                                                                                                                                             |
 | `identities.status`                                                | `identityIds` (canonical UUIDs, at most 256)                                                                                                                                  | `identities`: `{id, found}` and, when found, `status`: the `tmt identity status` value or `null`, `canPassthrough` (see [below](#passthrough-dispatch)), `paused`, `ended` and `foreground` as for `terminal.stream`, and `session.activity` as in [lifecycle hooks](#lifecycle-hooks) |
 | `extensions.uses`                                                  | `extension`, `feature`                                                                                                                                                        | `available`, `installed`, `reason`, `hint` for a declared optional use (see [Optional cross-extension uses](#optional-cross-extension-uses))                                                                                                                                           |
@@ -1184,8 +1184,13 @@ launcher. Activity, usage, transitions and another conversation that the agent's
 hooks report meanwhile are no change. A suspended agent gets no keys: TERM comes with a continue,
 TERM again after 1 s, then KILL. A program that TMT started and that recorded no conversation (a plain
 program, or an agent still at its sign-in) is proven by its live launcher in the
-member's terminal; it gets no keys, and a plain program gets a hangup before TERM. A
-shell in which a program runs is refused with `RUNTIME_CONFLICT` and that name.
+member's terminal; it gets no keys, and a plain program gets a hangup before TERM.
+`remove: true` removes the member right after the stop in the same call, as `identity.remove`
+does and with its result; a caller that goes away in between leaves no half-done delete. When both
+fail, the fault is the stop's, with the remove's `agent`. A shell in which programs run is refused with
+their names in `programs`; `end` with those names lets them end with the shell (a person only, like `now`).
+`check: true` changes nothing and answers `running` with the recorded `agent`, or `not-running`.
+With that `agent` in a later stop, another binding or process is `conflict`.
 `now: true` skips the keys and starts at TERM, with 3 s before KILL; only a person's own
 terminal, or the board there, may ask for it, and anyone else gets `HUMAN_REQUIRED`.
 Allow the whole call at least 60 s: a shorter limit can end Core between two actions. Without a safe
@@ -1211,8 +1216,7 @@ On every host, `close` also closes the member's
 
 **Every `identity.stop` fault means the agent may still be running.** It uses the
 ordinary fault envelope plus `signalled` (bool): whether a TERM or KILL was, or may have
-been, sent. The message identifies the failed stop phase when an action or its
-exit observation fails. A stop fault never proves the agent ended, so a caller does not treat
+been, sent. A stop fault never proves the agent ended, so a caller does not treat
 it as permission to delete; it may still call `identity.remove`, whose own check
 refuses `AGENT_RUNNING` while a recorded agent is alive or unproven (a hand-bound
 pane with no recorded agent removes).
