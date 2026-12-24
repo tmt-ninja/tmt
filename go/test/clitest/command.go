@@ -720,7 +720,7 @@ func PinProcessRoots(input []string) error {
 }
 
 // RunGuarded supplies private Core, provider, and tmux roots before any test runs.
-func RunGuarded(m *testing.M, reexec bool) int {
+func RunGuarded(m interface{ Run() int }, reexec bool) int {
 	// First of all, so that every folder made from here on is in the run's own.
 	finish, err := tmuxtest.BeginGuard()
 	if err != nil {

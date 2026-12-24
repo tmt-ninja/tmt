@@ -47,7 +47,7 @@ import (
 func TestExternalHostPaneReadsMatchNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	world, err := os.MkdirTemp("", "g1-check-")
+	world, err := os.MkdirTemp("", "g1-")
 	if err != nil {
 		t.Fatal(err)
 	}

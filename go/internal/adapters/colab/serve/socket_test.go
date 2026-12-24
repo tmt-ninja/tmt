@@ -45,7 +45,7 @@ func TestMain(m *testing.M) {
 		os.Exit(shareUntilKilled(os.Args[2]))
 	}
 	watchLockOrder()
-	os.Exit(colabpages.Twice(func() int { return clitest.RunGuarded(m, false) }))
+	os.Exit(colabpages.Twice(m, func(m interface{ Run() int }) int { return clitest.RunGuarded(m, false) }))
 }
 
 func id(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012x", n) }

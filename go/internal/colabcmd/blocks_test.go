@@ -29,7 +29,7 @@ func TestMain(m *testing.M) {
 	}
 	// A person's shell, also when an agent runs the tests: an agent needs a lock.
 	os.Unsetenv("TMT_AGENT")
-	os.Exit(colabpages.Twice(func() int { return clitest.RunGuarded(m, false) }))
+	os.Exit(colabpages.Twice(m, func(m interface{ Run() int }) int { return clitest.RunGuarded(m, false) }))
 }
 func TestPageSourceAndRetainedTailLimits(t *testing.T) {
 	exe, err := os.Executable()
