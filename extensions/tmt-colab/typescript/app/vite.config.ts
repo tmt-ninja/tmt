@@ -89,7 +89,12 @@ function mermaidFiveKinds() {
   // Not a \0 id: the emitted chunk's name must start with a letter, as every app asset's does.
   const stub = 'virtual:colab-mermaid-not-drawn';
   const paint = 'virtual:colab-mermaid-paint';
+  const own = 'virtual:colab-mermaid-document';
+  // Mermaid and its d3-selection find their elements through the global document.
+  const global = /(?<![\w$.'"-])document(?=[.;,)\s}\]])/;
+  const drawing = /[\\/](?:mermaid[\\/]dist|d3-selection[\\/]dist)[\\/].*\.m?js$/;
   let building = false;
+  const given = new Set<string>();
   return {
     name: 'colab-mermaid-five-kinds',
     enforce: 'pre' as const,
@@ -97,7 +102,12 @@ function mermaidFiveKinds() {
       building = config.command === 'build';
     },
     transform(source: string, id: string) {
-      if (!building || id !== core) return;
+      if (!building || !drawing.test(id)) return;
+      const within = global.test(source)
+        ? `import { drawingDocument as document } from ${JSON.stringify(own)};\n`
+        : '';
+      if (within) given.add(path.basename(id));
+      if (id !== core) return within ? { code: within + source, map: null } : undefined;
       // Pinned Mermaid needs its own rules during layout. Keep the original rules as inert markup
       // for the SVG cleaner and install them before renderer.draw through the app's CSSOM path.
       const insert = `  style1.innerHTML = rules;
@@ -122,15 +132,23 @@ function mermaidFiveKinds() {
   }
 ${dispose}`,
         )
-        .replace(/^/, `import { adoptDiagramRules } from ${JSON.stringify(paint)};\n`);
+        .replace(/^/, `${within}import { adoptDiagramRules } from ${JSON.stringify(paint)};\n`);
+    },
+    // An upgrade that moves these files must not quietly draw in the page again.
+    buildEnd(error?: Error) {
+      if (error || !given.size) return;
+      for (const file of ['mermaid.core.mjs', 'd3-selection.mjs'])
+        if (!given.has(file)) throw new Error(`${file} did not get the drawing document`);
     },
     resolveId: (source: string, importer?: string) =>
       source === paint
         ? fileURLToPath(new URL('./src/diagram-paint.ts', import.meta.url))
-        : importer?.includes(`${path.sep}mermaid${path.sep}dist${path.sep}`) &&
-            (loaders.has(path.basename(source)) || source === 'katex')
-          ? stub
-          : null,
+        : source === own
+          ? fileURLToPath(new URL('./src/diagram-document.ts', import.meta.url))
+          : importer?.includes(`${path.sep}mermaid${path.sep}dist${path.sep}`) &&
+              (loaders.has(path.basename(source)) || source === 'katex')
+            ? stub
+            : null,
     load: (id: string) =>
       id === stub
         ? "throw new Error('Colab draws five diagram kinds with the default layout only');"

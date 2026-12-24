@@ -1689,8 +1689,11 @@ test('the served app draws the five kinds from its slimmed Mermaid and refuses t
         styleViolations.push(message.text());
     });
     await page.addInitScript(() => {
-      const fonts: Record<string, string> = {};
-      Object.assign(window, { diagramMeasurementFonts: fonts });
+      // A drawing is measured in a document of its own (#9083): every frame tells the page.
+      const page = window.top as typeof window & {
+        diagramMeasurementFonts?: Record<string, string>;
+      };
+      const fonts = (page.diagramMeasurementFonts ??= {});
       const prototype = SVGGraphicsElement.prototype;
       const measure = prototype.getBBox;
       prototype.getBBox = function (options) {

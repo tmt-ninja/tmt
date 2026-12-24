@@ -7,7 +7,8 @@ export function adoptDiagramRules(drawing: SVGElement, css: string): () => void 
   if (!css || !/^[a-z][\w-]*$/i.test(drawing.id) || EXTERNAL_DIAGRAM_STYLE.test(css))
     return () => {};
   const doc = drawing.ownerDocument;
-  const sheet = new CSSStyleSheet();
+  // A document adopts only a sheet made in its own window.
+  const sheet = new (doc.defaultView ?? window).CSSStyleSheet();
   const parsed = new CSSStyleSheet();
   parsed.replaceSync(css);
   const id = `#${drawing.id}`;

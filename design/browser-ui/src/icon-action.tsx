@@ -118,7 +118,11 @@ export function BrowserIconAction({
             }
           }}
         >
-          <span className={c.iconActionIcon} aria-hidden="true">
+          <span
+            className={c.iconActionIcon}
+            aria-hidden="true"
+            data-busy={(busyMark !== undefined && marked) || undefined}
+          >
             {icon}
           </span>
           {busyMark !== undefined && (
