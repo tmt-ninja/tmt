@@ -1477,6 +1477,12 @@ function rememberedShellAnswer() {
 		return;
 	}
 }
+/** Once this browser may not read it any more, the next page names no machine either. */
+function forgetShellAnswer() {
+	try {
+		sessionStorage.removeItem(ANSWER_KEY);
+	} catch {}
+}
 /** The door's mount of one module: `/r/<prefix>/x/<module>/`, the prefix being the machine's 16
 * lowercase base32 letters. The one definition of that shape for every product. */
 /** A module mount, `/r/<prefix>/x/<module>/`, at the start of a path. */
@@ -1878,7 +1884,7 @@ function mountShell(root, view, select, layerHost) {
 	let remote;
 	const remoteHref = () => remote?.href ?? latest.rail.main.find((item) => item.id === "remote")?.href ?? "/remote/";
 	const syncPairing = () => {
-		const paired = latest.rail.paired === true || remote?.kind === "confirmed";
+		const paired = !latest.rail.ended && (latest.rail.paired === true || remote?.kind === "confirmed");
 		pairing.toggleAttribute("data-paired", paired);
 		if (latest.rail.elsewhere) pairing.removeAttribute("href");
 		else pairing.href = remoteHref();
@@ -4688,6 +4694,7 @@ function startShellHost(root, routes, options = {}) {
 	let select;
 	let asked = false;
 	let settled = false;
+	let ended = false;
 	const listeners = [];
 	let generation = 0;
 	let disposed = false;
@@ -4709,7 +4716,10 @@ function startShellHost(root, routes, options = {}) {
 			if (route && route !== current?.route) item.href = lastLocation.get(route.id) ?? item.href;
 		}
 		return {
-			rail,
+			rail: ended ? {
+				...rail,
+				ended
+			} : rail,
 			menu
 		};
 	};
@@ -4740,6 +4750,7 @@ function startShellHost(root, routes, options = {}) {
 			const read = address === void 0 ? void 0 : await loadShellAnswer(address);
 			if (read) {
 				answer = read;
+				ended = false;
 				paint();
 			}
 			settled = true;
@@ -4783,6 +4794,17 @@ function startShellHost(root, routes, options = {}) {
 			else listeners.push(listener);
 		},
 		session: (signal) => options.sessions ? options.sessions.open(signal) : Promise.reject(/* @__PURE__ */ new Error("This shell has no Remote session")),
+		accessEnded() {
+			if (current?.generation !== mine) return;
+			answer = void 0;
+			ended = true;
+			menu = void 0;
+			select = void 0;
+			forgetShellAnswer();
+			forgetMenuShapes();
+			releaseKept();
+			paint();
+		},
 		forgetSession(previous) {
 			if (!options.sessions) return;
 			releaseKept();
@@ -11632,6 +11654,7 @@ function waitingCard(title, select, shown) {
 			if (stop.signal.aborted) return true;
 			const view = card(title, answer, load);
 			if (!view.retry) {
+				if (!answer) slot.accessEnded?.();
 				paint(view);
 				return true;
 			}
@@ -11719,7 +11742,10 @@ function colabRouteLoad(title, select) {
 			failedEntries.add(load.entry);
 		}
 		const shown = card(title, answer, load);
-		return shown.retry ? waitingCard(title, select, shown) : { mount: (slot) => message(slot, title, shown.text, shown.link) };
+		return shown.retry ? waitingCard(title, select, shown) : { mount(slot) {
+			if (!answer) slot.accessEnded?.();
+			return message(slot, title, shown.text, shown.link);
+		} };
 	};
 }
 var routes = [

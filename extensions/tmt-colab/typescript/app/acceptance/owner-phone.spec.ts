@@ -128,6 +128,14 @@ async function pair(world: AcceptanceWorld, context: BrowserContext): Promise<Pa
   return page;
 }
 
+/** Nothing of the space, its machine or a pairing is in sight or in the document. */
+async function expectNothingLeft(page: Page) {
+  await expect(page.locator('[data-block-id], .colab-document-tabs, iframe')).toHaveCount(0);
+  await expect(page.locator('.tmt-ui-shell-open-dot')).toBeHidden();
+  const left = await page.evaluate(() => `${document.title} ${document.body.textContent}`);
+  expect(left).not.toMatch(/Trip|We leave|desk/);
+}
+
 const pill = (page: Page) => page.locator('.tmt-ui-shell-open');
 
 test('the owner pairs a phone, and it offers what a phone may do', async () => {
@@ -197,12 +205,13 @@ test('the owner pairs a phone, and it offers what a phone may do', async () => {
       json(world, remote, 'members', 'remove-machine', machines[0]!.clientId);
       for (const open of [page, list]) {
         await open.bringToFront();
-        await expect(open.locator('.tmt-ui-shell-main')).toContainText('is not paired', {
+        await expect(open.locator('.tmt-ui-shell-main')).toContainText('pairing was removed', {
           timeout: 45_000,
         });
-        await expect(open.locator('[data-block-id]')).toHaveCount(0);
-        const left = `${await open.title()} ${await open.locator('body').innerText()}`;
-        expect(left).not.toMatch(/Trip|We leave|Chat/);
+        await expectNothingLeft(open);
+        await open.reload();
+        await expect(open.locator('.tmt-ui-shell-main')).toContainText('is not paired');
+        await expectNothingLeft(open);
       }
     },
     undefined,

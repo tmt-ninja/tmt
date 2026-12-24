@@ -445,6 +445,7 @@ function waitingCard(
         if (stop.signal.aborted) return true;
         const view = card(title, answer, load);
         if (!view.retry) {
+          if (!answer) slot.accessEnded?.();
           paint(view);
           return true;
         }
@@ -553,7 +554,13 @@ function colabRouteLoad(
     const shown = card(title, answer, load);
     return shown.retry
       ? waitingCard(title, select, shown)
-      : { mount: (slot) => message(slot, title, shown.text, shown.link) };
+      : {
+          mount(slot) {
+            // Not paired: an earlier visit's machine name and green dot go too (#8762).
+            if (!answer) slot.accessEnded?.();
+            return message(slot, title, shown.text, shown.link);
+          },
+        };
   };
 }
 

@@ -184,6 +184,8 @@ export interface ShellView {
     homeOwner?: string;
     /** This browser is on another machine than Remote: the pill names the machine. */
     elsewhere?: boolean;
+    /** This browser's access ended: no other sign of a pairing counts. */
+    ended?: boolean;
   };
   menu?: ShellMenu;
 }
@@ -215,6 +217,15 @@ export function rememberedShellAnswer(): ShellAnswer | undefined {
     return stored?.version === 1 && Array.isArray(stored.modules) ? stored : undefined;
   } catch {
     return undefined;
+  }
+}
+
+/** Once this browser may not read it any more, the next page names no machine either. */
+export function forgetShellAnswer(): void {
+  try {
+    sessionStorage.removeItem(ANSWER_KEY);
+  } catch {
+    // Without storage nothing was remembered.
   }
 }
 
@@ -735,7 +746,8 @@ export function mountShell(
   const remoteHref = () =>
     remote?.href ?? latest.rail.main.find((item) => item.id === 'remote')?.href ?? '/remote/';
   const syncPairing = () => {
-    const paired = latest.rail.paired === true || remote?.kind === 'confirmed';
+    const paired =
+      !latest.rail.ended && (latest.rail.paired === true || remote?.kind === 'confirmed');
     pairing.toggleAttribute('data-paired', paired);
     if (latest.rail.elsewhere) pairing.removeAttribute('href');
     else pairing.href = remoteHref();

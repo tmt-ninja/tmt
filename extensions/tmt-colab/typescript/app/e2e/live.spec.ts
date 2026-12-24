@@ -1511,6 +1511,12 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   f.stopSync();
   await expect(page.getByRole('heading', { name: 'Preview stopped', exact: true })).toBeVisible();
   await expect(page.locator('.tmt-ui-notice')).toHaveAttribute('data-tone', 'blocked');
+  // The notice stands alone, on this machine as on another (#8762).
+  await expect(page.locator('iframe')).toHaveCount(0);
+  await expect(page.locator('.colab-document-tabs, .tmt-side-rail')).toHaveCount(0);
+  await expect(page.locator('.tmt-ui-shell-open-dot')).toBeHidden();
+  await expect(page).toHaveTitle('Work');
+  await expect(page.locator('body')).not.toContainText('Still editable anchored draft.');
   // The body and code label are readable; the original diagnostic stays in the title.
   await expect(page.locator('.tmt-ui-notice')).toContainText(copy.failurePairingRemoved);
   await expect(page.locator('[data-failure-reference]')).toHaveText('Pairing removed');

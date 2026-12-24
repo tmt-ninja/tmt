@@ -1,5 +1,5 @@
 import { watchMachine } from './machine-watch.js';
-import { isRemoved, leaveSpace } from './removed-device.js';
+import { AccessEnd, pairingEnded } from './access-end.js';
 import { readReadingDetails, readWorkActivity, readWorkFacts } from './reading-details.js';
 import { RemotePresence } from './remote-presence.js';
 import { createRemoteClient, sessionAgentList, type RemoteClient } from './ask-remote.js';
@@ -201,6 +201,12 @@ export async function mountedTransport(
   lifetime.signal.addEventListener('abort', () => pageListFeed.close(), { once: true });
   const kept = new KeptPages();
   lifetime.signal.addEventListener('abort', () => kept.close(), { once: true });
+  const access = new AccessEnd();
+  // The pages of the other tabs go with the access, and so does the tab's session.
+  access.subscribe(() => {
+    kept.close();
+    shared?.forget(current.registration.remoteSession);
+  });
   const remotePresence = new RemotePresence(() => {
     const session = current.registration.remoteSession;
     const readManagement = pairedSdk.management;
@@ -459,7 +465,7 @@ export async function mountedTransport(
         return current;
       })
         .catch((error: unknown) => {
-          if (!local && !lifetime.signal.aborted && isRemoved(error)) leaveSpace();
+          if (!lifetime.signal.aborted && pairingEnded(error)) access.end(error);
           throw error;
         })
         .finally(() => {
@@ -479,7 +485,8 @@ export async function mountedTransport(
         });
         // Without a session the entry answers nothing. Opening one again tells whether this device
         // was removed, also on a list that reads nothing by itself.
-        if (response.status === 404) void owner.reconnect(current.registration).catch(() => {});
+        if (response.status === 404 && !access.error())
+          void owner.reconnect(current.registration).catch(() => {});
       },
       () => losses.forEach((lost) => lost()),
     );
@@ -503,6 +510,7 @@ export async function mountedTransport(
         return current.remote ?? undefined;
       },
       elsewhere: !local,
+      access,
       management: local ? management : undefined,
       lookupDesignLibrary(request) {
         return owned(async () => {

@@ -64,6 +64,10 @@ export function rememberPages(
     ?.get(space)
     ?.forEach((watcher) => watcher(pages));
 }
+/** Nothing of the space stays once this browser may not open it any more (#8762). */
+export function forgetPages(transport: PageTransport) {
+  if (cache.delete(transport)) for (const listener of rememberedListeners) listener();
+}
 const watchers = new WeakMap<
   PageTransport,
   Map<string | undefined, Set<(pages: readonly PageSummary[]) => void>>

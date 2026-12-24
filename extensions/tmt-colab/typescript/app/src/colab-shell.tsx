@@ -83,10 +83,13 @@ export function shortcutRows(
 export function ColabShell({
   transport,
   space,
+  ended = false,
   children,
 }: {
   transport: PageTransport;
   space: string | undefined;
+  /** This browser may not open the space any more: nothing of it stays in the menu or the bar. */
+  ended?: boolean;
   children: ReactNode;
 }) {
   const router = useRouter();
@@ -302,13 +305,18 @@ export function ColabShell({
       settings: [],
     };
     return {
-      rail: shellRail(answer, { origin, href: window.location.href.split(/[?#]/)[0]! }, self),
-      menu,
+      rail: shellRail(
+        ended ? undefined : answer,
+        { origin, href: window.location.href.split(/[?#]/)[0]! },
+        self,
+      ),
+      menu: ended ? { title: text.product, groups: [] } : menu,
     };
     // `href` reads the router, which is stable for this shell.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     answer,
+    ended,
     listed,
     shortcuts.items,
     shortcuts.error,
@@ -359,7 +367,7 @@ export function ColabShell({
   const content = (
     <ShortcutMenuRequestSlot value={shortcutRequest}>
       <DocumentTabsContext.Provider value={documents}>
-        <DocumentStrip />
+        {!ended && <DocumentStrip />}
         <ShellNotices>{children}</ShellNotices>
       </DocumentTabsContext.Provider>
     </ShortcutMenuRequestSlot>
