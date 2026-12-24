@@ -274,16 +274,22 @@ func TestANewerStoreNamesTheWayForwardAndBack(t *testing.T) {
 	if !ok || !IsNewerSchema(err) {
 		t.Fatalf("open = %v", err)
 	}
-	for _, want := range []string{"upgrade", home.DatabaseName + "-wal", previousCopy(root), "changes made since then are lost"} {
+	for _, want := range []string{"upgrade", filepath.Base(previousCopy(root)), "loses everything since, so only the user decides that", "storage --help"} {
 		if !strings.Contains(message, want) {
 			t.Errorf("message %q lacks %q", message, want)
+		}
+	}
+	// An agent that reads the refusal must not find steps to follow.
+	for _, step := range []string{"-wal", "-shm", "delete", "replace", "move", root.Dir} {
+		if strings.Contains(message, step) {
+			t.Errorf("message %q holds a step of the way back: %q", message, step)
 		}
 	}
 	if err := os.Remove(previousCopy(root)); err != nil {
 		t.Fatal(err)
 	}
 	_, err = Open(t.Context(), root)
-	if message, _ := UpdateProblem(err); !strings.Contains(message, "upgrade") || strings.Contains(message, "To stay on this version") {
+	if message, _ := UpdateProblem(err); !strings.Contains(message, "upgrade") || strings.Contains(message, "A copy") {
 		t.Errorf("without a copy: %q", message)
 	}
 }

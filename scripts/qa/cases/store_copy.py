@@ -73,7 +73,11 @@ def refused(w):
         store.execute("INSERT INTO _migrations SELECT max(version)+1, 'future', 'now' FROM _migrations")
     store.close()
     code, out = w.tmt('identity', 'ls')
-    w.check(code != 0 and 'upgrade' in out and copies(w)[0] in out, 'a version that is too old names the upgrade and the copy', out)
+    w.check(code != 0 and 'upgrade' in out and os.path.basename(copies(w)[0]) in out and 'only the user decides' in out,
+            'a version that is too old names the upgrade and the copy, and leaves the way back to the user', out)
+    w.check('-wal' not in out, 'the message holds no steps of the way back', out)
+    code, out = w.tmt('storage', '--help')
+    w.check(code == 0 and 'tmt.db-wal' in out and 'Do not delete' in out, 'the help of tmt storage has the steps', out)
 
 
 main({'back': back, 'no-copy': no_copy, 'refused': refused}, __doc__)

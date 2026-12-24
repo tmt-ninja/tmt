@@ -468,13 +468,16 @@ this first discovery slice. CLI fixtures suppress automatic browser opens.
   the upgrade of an older release starts with the new program. `tmt storage` lists the copies. They hold
   everything the store holds, so they never go into a report or an export.
 - **Going back to the version before.** A store that a newer version updated is refused
-  (`NewerStoreError`) with the store's version, `tmt upgrade`, and the newest copy this version opens.
-  There is no command for the way back. By hand, in the data folder that `tmt storage` names:
+  (`NewerStoreError`) with the store's version, `tmt upgrade`, and the name of the newest copy this version
+  opens. Agents read that message, so it holds no steps: only the user decides to go back, and
+  `tmt storage --help` has the steps. There is no command for it. By hand, in the data folder that
+  `tmt storage` names:
   1. Stop every TMT program: end the agents, then `tmt service stop`, boards, `tmt remote` and Colab.
      A program of the newer version that opens the store updates it again.
-  2. Move `tmt.db`, `tmt.db-wal` and `tmt.db-shm` away together. A `-wal` that stays would be applied
-     to the older file and damage it.
-  3. Copy `tmt.db.pre-v<N>.bak` to `tmt.db`, with mode 0600, and use the older version.
+  2. Install the older version with `tmt upgrade --to VERSION`.
+  3. Move `tmt.db`, `tmt.db-wal` and `tmt.db-shm` away together; do not delete them. A `-wal` that stays
+     would be applied to the older file and damage it.
+  4. Copy `tmt.db.pre-v<N>.bak` to `tmt.db`, with mode 0600, and use the older version.
      Everything written since the copy is lost: messages, members, sessions and settings kept in the store.
 - **Free pages and compaction (#5036).** A store created with `auto_vacuum=NONE` keeps every page
   it ever used; deletes only grow the free list. `storage::compaction` owns the fix. The one-time

@@ -134,13 +134,14 @@ func (e *NewerStoreError) Error() string {
 	if e.Copy == "" {
 		return message
 	}
-	return message + fmt.Sprintf(" To stay on this version instead, stop every %s program, delete %s-wal and %s-shm if they exist, and replace %s with the copy from before that update (%s); changes made since then are lost.",
-		flavor.Binary, name, name, name, e.Copy)
+	// Agents read this too, so it names no step that replaces the store.
+	return message + fmt.Sprintf(" A copy from before that update is kept (%s). Going back to it loses everything since, so only the user decides that: see %s storage --help.",
+		filepath.Base(e.Copy), flavor.Binary)
 }
 
 func (e *NewerStoreError) Unwrap() error { return e.cause }
 
-// withWayBack adds to a newer store's error the copy that this version opens.
+// withWayBack names in a newer store's error the copy that this version opens.
 func withWayBack(err error, path string) error {
 	var newer newerSchemaError
 	if !errors.As(err, &newer) {
