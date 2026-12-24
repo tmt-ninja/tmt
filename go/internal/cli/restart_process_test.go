@@ -426,7 +426,7 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			t.Fatalf("operation %+v, ended %+v", member.Operation, w.ended())
 		}
 		for _, args := range [][]string{{"ls"}, {"ls", "--", "worker"}} {
-			if text := w.run(0, args...); !strings.Contains(text, "worker: the last restart failed. "+strings.TrimSuffix(reason, ".")) || !strings.Contains(text, "tmt restart -- worker") {
+			if text := w.run(0, args...); !strings.Contains(text, "worker: the last restart failed. "+strings.TrimSuffix(reason, ".")) || !strings.Contains(text, flavor.Binary+" restart -- worker") {
 				t.Errorf("%q does not say what happened:\n%s", args, text)
 			}
 		}
