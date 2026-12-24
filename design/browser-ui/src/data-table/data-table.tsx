@@ -754,6 +754,7 @@ export function DataTable<Row>({
         data-density={density}
         data-narrow={narrow || undefined}
         data-selectable={selectable || undefined}
+        data-selecting={bulkShown || undefined}
         style={{ ...style, '--tmt-data-table-columns': template } as CSSProperties}
       >
         <div
