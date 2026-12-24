@@ -260,6 +260,7 @@ import {
 import { AgentStatusPanel } from './agent-status-panel.js';
 import { AgentPresentation, AgentsOffered, useAgentPresentation } from './agent-directory.js';
 import { ChatPanel } from './chat-panel.js';
+import { isRemoved, leaveSpace } from './removed-device.js';
 import { useTerminalSends } from './terminal-send-card.js';
 import { AttachmentDropPanel, AttachmentDropRegion } from './attachment-drop.js';
 import { FilesSurface } from './files-panel.js';
@@ -2080,6 +2081,10 @@ function OpenPage({
       ? { ...connectionPresentation, body: null }
       : connectionPresentation;
   const endedAction = connection.phase === 'ended' ? connection.action : 'none';
+  const removed = !!transport.elsewhere && isRemoved(endedError);
+  useLayoutEffect(() => {
+    if (removed) leaveSpace();
+  }, [removed]);
   const agents = useAgentPresentation(
     snapshot.binding?.ask,
     snapshot.id,
@@ -4737,9 +4742,7 @@ function OpenPage({
               state={endedPresentation?.state ?? 'blocked'}
               stateLabel={endedPresentation?.state === 'inactive' ? text.notConnected : undefined}
               eyebrow={text.product}
-              title={
-                transport.elsewhere && endedAction === 'pair' ? text.deviceUnpaired : text.blocked
-              }
+              title={text.blocked}
               actions={
                 <EndedLink action={endedAction} primary={endedPresentation?.state === 'inactive'} />
               }
