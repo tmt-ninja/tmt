@@ -27,7 +27,7 @@ export class Index extends LiveIndex{
  constructor(ctx,env){
  super(ctx,env);
  if(env.FULL==="tomorrow")this.sql.exec("UPDATE budget SET day=day-1");
- if(env.FULL==="true")this.sql.exec("INSERT OR REPLACE INTO budget VALUES(?,?,?,?)",Math.floor(Date.now()/86400000),30000,3000000,60000);
+ if(env.FULL==="true" || env.FULL==="allocated")this.sql.exec("INSERT OR REPLACE INTO budget VALUES(?,?,?,?)",Math.floor(Date.now()/86400000),30000,3000000,60000);
  }
 }
 let memory,boots=0,maxPiece=0,reads=0,writes=0;
@@ -45,6 +45,10 @@ globalThis.Go=class extends globalThis.Go {
  }
 };
 export class Page extends LivePage {
+ constructor(ctx,env){
+ super(ctx,env);
+ if(env.FULL==="true")ctx.storage.kv.delete("balance");
+ }
  charge(db){reads+=db.read;writes+=db.written;super.charge(db)}
  async fetch(req){
  if(req.headers.has("X-Trial-Expire")){

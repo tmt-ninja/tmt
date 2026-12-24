@@ -1,5 +1,5 @@
-// The index hands out bounded batches. Unused credit dies with the
-// object instance. A restart can only reduce what remains available.
+// The index grants bounded batches. A sleeping page keeps its unspent
+// balance. Remove the checkpoint before spending so a crash cannot replay it.
 const day = 86400000;
 const today = () => Math.floor(Date.now() / day);
 const tomorrow = () => (today() + 1) * day;
@@ -18,20 +18,22 @@ export function daily() {
 export function index(env, op) {
   return env.INDEX.get(env.INDEX.idFromName('workspace')).fetch('https://index.invalid/' + op);
 }
-// Publishing can touch every block. A permission check or download
-// needs no write credit. Charge a stream for all its pulls up front.
+// Allow two checkpoint writes even for reads. Publishing can touch every
+// block. Charge a stream for all its pulls up front.
 export async function allowance(page, op) {
+  page.credit ??= page.ctx.storage.kv.get('balance');
   const minimum = {
     requests: 1,
     read: 18000,
     write:
-      op === 'publish'
+      2 +
+      (op === 'publish'
         ? 2304
         : op === 'check' || op === 'download'
           ? 0
           : op === 'mcp' || op === 'page-change'
             ? 1024
-            : 64,
+            : 64),
   };
   function needs() {
     const a = page.credit?.day === today() ? page.credit : { requests: 0, read: 0, write: 0 };
@@ -57,7 +59,11 @@ export async function allowance(page, op) {
     });
   }
   if (needs()) return false;
+  if (!page.spending) page.ctx.storage.kv.delete('balance');
+  page.spending++;
   page.credit.requests--;
+  page.credit.write -= 2;
+  page.credit.read--;
   if (op === 'download') page.credit.read -= 64;
   return true;
 }

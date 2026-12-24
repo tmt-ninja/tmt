@@ -204,6 +204,10 @@ try {
     ]),
     1008
   );
+  // A restart must not make this page reserve the same batch twice.
+  await start(false, 'allocated');
+  assert.equal((await check(200, '/owner/pages', 'GET', admin)).publishing, 'daily');
+  assert.equal((await check(200, guest, 'GET', access(other))).right, 'edit');
   await start(false, true);
   const listing = await check(200, '/owner/pages', 'GET', admin);
   assert.equal(listing.publishing, 'daily');
