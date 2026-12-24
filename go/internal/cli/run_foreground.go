@@ -92,7 +92,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	// Native run.rs updates the pane cosmetics (badge, border hint) right
 	// after can_admit, before the channel lease and the launch intent.
 	app.refreshForegroundPane(ctx, root, entry, stderr)
-	prepared, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume)
+	prepared, err := app.prepareHookLaunchWithResume(ctx, root, *entry.binding, plan.provider, plan.command, !plan.claudeChannel, plan.resume, plan.binding.resume)
 	command, intent, hooksInstalled := prepared.Spec, prepared.Intent, prepared.HooksInstalled
 	if err == nil && prepared.HooksUnavailable != nil {
 		// Native run.rs:643-655: the one diagnostic, then the original command.

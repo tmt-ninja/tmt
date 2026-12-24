@@ -413,7 +413,7 @@ func (r bindingRows) readExpectedResume(expected core.ResumeSnapshot) (*core.Res
 		return nil, err
 	}
 	if current == nil || current.Identity != expected.Identity ||
-		!matchBinding(current.PriorBinding, expected.PriorBinding, false) || current.Fence != expected.Fence {
+		!matchBinding(current.PriorBinding, expected.PriorBinding, false) || !expected.SameConversation(*current) {
 		return nil, resumeDrift()
 	}
 	return current, nil

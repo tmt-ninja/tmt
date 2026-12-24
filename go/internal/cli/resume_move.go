@@ -227,7 +227,7 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 	if failure != nil {
 		return nil, failure
 	}
-	if refreshed.Fence != captured.Fence {
+	if !captured.SameConversation(*refreshed) {
 		return nil, moveRefusal("IDENTITY_CONFLICT", "The session preferences changed before moving.")
 	}
 	old := refreshed.PriorBinding

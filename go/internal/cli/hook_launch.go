@@ -45,18 +45,20 @@ type hookLaunchPrep struct {
 type hookLaunchCoordinator struct {
 	store ports.Store
 	now   func() time.Time
+	// checked is the member that a resume was checked for.
+	checked *core.ResumeSnapshot
 }
 
 // prepareHookLaunch uses the invocation's open store and own live incarnation.
 func (app application) prepareHookLaunch(ctx context.Context, root home.Root, binding core.Binding, provider string,
 	command ports.ProcessSpec, startupInput bool,
 ) (ports.ProcessSpec, *hookLaunchIntent, error) {
-	prepared, err := app.prepareHookLaunchWithResume(ctx, root, binding, provider, command, startupInput, nil)
+	prepared, err := app.prepareHookLaunchWithResume(ctx, root, binding, provider, command, startupInput, nil, nil)
 	return prepared.Spec, prepared.Intent, err
 }
 
 func (app application) prepareHookLaunchWithResume(ctx context.Context, root home.Root, binding core.Binding, provider string,
-	command ports.ProcessSpec, startupInput bool, expectation *core.ResumeExpectation,
+	command ports.ProcessSpec, startupInput bool, expectation *core.ResumeExpectation, checked *core.ResumeSnapshot,
 ) (hookLaunchPrep, error) {
 	// Native run.rs prepare_launch_hooks: core_executable::selected; its
 	// failure makes the hooks unavailable, not the launch.
@@ -73,7 +75,7 @@ func (app application) prepareHookLaunchWithResume(ctx context.Context, root hom
 		return hookLaunchPrep{}, errHookLaunchChanged
 	}
 	owner := core.ProcessIncarnation{PID: uint64(observed.Incarnation.PID), StartIdentity: observed.Incarnation.Start}
-	coordinator := hookLaunchCoordinator{store: app.store, now: time.Now}
+	coordinator := hookLaunchCoordinator{store: app.store, now: time.Now, checked: checked}
 	prepared, err := coordinator.prepare(ctx, root, binding, core.DriverName(provider), command, owner, executable, startupInput, expectation)
 	if err == nil && selectErr != nil {
 		prepared.HooksUnavailable = selectErr
@@ -251,6 +253,17 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 	err := c.store.Write(ctx, func(tx ports.StoreTx) error {
 		repo := tx.Bindings()
 		if expectation != nil {
+			if c.checked != nil {
+				current, err := repo.ReadResume(binding.IdentityID)
+				if err != nil {
+					return err
+				}
+				if current != nil && c.checked.SameConversation(*current) {
+					again := *expectation
+					again.Fence = current.Fence
+					intent.Resume = &again
+				}
+			}
 			var err error
 			committed, err = repo.BeginResumeLaunch(intent)
 			return err
