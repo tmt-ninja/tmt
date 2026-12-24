@@ -185,7 +185,7 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 ## A hosted service
 
 The same service as a Worker at Cloudflare, `https://<worker>.<subdomain>.workers.dev`. Its rules are those of `sharepage`, and what is above
-holds except for the following.
+holds except for the following. `extensions/tmt-colab/worker/README.md` has the Worker's build, its daily limits and its checks.
 
 - **One host.** `/owner/` takes the key in `Authorization` and nothing with an `Origin`. Whoever shares follows no redirect and uses no proxy.
 - **MCP** is `POST /mcp/<page ID>` with `Authorization: Bearer <secret>`, as others can log a path.

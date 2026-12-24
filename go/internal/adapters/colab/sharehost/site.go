@@ -85,7 +85,7 @@ func (s Site) config() object {
 			"code_update_strategy": object{"mode": update},
 		},
 		"migrations": []object{{"tag": "v1", "new_sqlite_classes": []string{"Page", "Index"}}},
-		"ratelimits": []object{{"name": "GATE", "namespace_id": "8980", "simple": object{"limit": 120, "period": 60}}},
+		"ratelimits": []object{{"name": "GATE", "namespace_id": "8980", "simple": object{"limit": 300, "period": 60}}},
 	}
 }
 
