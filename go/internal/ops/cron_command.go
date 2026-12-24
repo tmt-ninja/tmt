@@ -161,7 +161,11 @@ func runCronCommand(core *Core, sub *Matches) (Outcome, *SquadError) {
 		if err != nil {
 			return Outcome{}, err
 		}
-		return done(Obj("action", "send", "job", job.Document().Set("squad", squad), "dispatch", receipt, "warnings", warningsDocument(shown.Warnings))), nil
+		document := job.Document().Set("squad", squad)
+		if shown.Job.display != "" {
+			document.Set("displayId", shown.Job.display)
+		}
+		return done(Obj("action", "send", "job", document, "dispatch", receipt, "warnings", warningsDocument(shown.Warnings))), nil
 	}
 	member := func() (string, *SquadError) {
 		name, _ := flags.Value("member")
@@ -246,13 +250,24 @@ func cronNextText(job any) string {
 	return strings.Join(parts, ", ")
 }
 
+// cronJobName names a job in both lists: c1 of its squad is j1 of tmt orch job.
+func cronJobName(job any) string {
+	squad, _ := Str(Path(job, "squad"))
+	id, _ := Str(Path(job, "id"))
+	name := squad + " " + id
+	if display, _ := Str(Path(job, "displayId")); display != "" {
+		name += " (" + display + " in tmt orch job)"
+	}
+	return name
+}
+
 // cronText is cron_command.rs text and cron_clock.rs text_at.
 func cronText(document any, term clistyle.Terminal) string {
 	text := func(value any) string { s, _ := Str(value); return s }
 	var b strings.Builder
 	switch action := text(Path(document, "action")); action {
 	case "send":
-		clistyle.WriteSuccess(&b, term, "Accepted "+text(Path(document, "job", "squad"))+" "+text(Path(document, "job", "id")))
+		clistyle.WriteSuccess(&b, term, "Accepted "+cronJobName(Path(document, "job")))
 	case "run":
 		clistyle.WriteSuccess(&b, term, "Stopped clock")
 	case "tick":
@@ -349,11 +364,7 @@ func cronText(document any, term clistyle.Terminal) string {
 		if verb == "" {
 			verb = "Reassigned"
 		}
-		line := verb + " " + text(Path(document, "job", "squad")) + " " + text(Path(document, "job", "id"))
-		if display := text(Path(document, "job", "displayId")); display != "" {
-			line += " (" + display + " in tmt orch job)"
-		}
-		clistyle.WriteSuccess(&b, term, line)
+		clistyle.WriteSuccess(&b, term, verb+" "+cronJobName(Path(document, "job")))
 	}
 	return b.String()
 }
