@@ -71,7 +71,9 @@ type Server struct {
 	typed       typedPages
 	switched    pageSwitch
 	sharing     pageLocks
+	shareWork   shareWork
 	filesWithin time.Duration // of one stop, see filesHome
+	shareAnswer time.Duration // how long a request waits for shareWork
 	rekeyDue    chan struct{}
 	endedDue    chan struct{}
 }
@@ -99,7 +101,7 @@ func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...open
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{lock: lock, owner: &page.Owner{}, peers: map[*peer]bool{}, pending: map[string]pendingSave{}, closed: make(chan struct{}), door: "unavailable", edits: pageLocks{rank: pageRank}, sharing: pageLocks{rank: sharingRank}, filesWithin: 30 * time.Second}
+	s := &Server{lock: lock, owner: &page.Owner{}, peers: map[*peer]bool{}, pending: map[string]pendingSave{}, closed: make(chan struct{}), door: "unavailable", edits: pageLocks{rank: pageRank}, sharing: pageLocks{rank: sharingRank}, filesWithin: 30 * time.Second, shareAnswer: 10 * time.Second}
 	ok := false
 	defer func() {
 		if !ok {
@@ -326,6 +328,7 @@ func (s *Server) Run(ctx context.Context, door string) error {
 	cleaned()
 	written()
 	revoked()
+	s.shareWork.running.Wait()
 	s.objects.Close()
 	s.tunnels.Wait()
 	if err != nil {

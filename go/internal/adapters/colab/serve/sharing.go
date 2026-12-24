@@ -178,6 +178,7 @@ var (
 	errBlocksOnly  = codedError{409, "COLAB_SHARE_BLOCKS_ONLY", colabstore.ErrInvalid}
 	errTooLarge    = codedError{409, "COLAB_SHARE_TOO_LARGE", colabstore.ErrCapacity}
 	errUnfinished  = codedError{503, "COLAB_SHARE_UNFINISHED", context.DeadlineExceeded}
+	errOtherWork   = codedError{409, "COLAB_SHARE_REFUSED", colabstore.ErrConflict}
 	errStillThere  = codedError{409, "COLAB_SHARE_STILL_THERE", colabstore.ErrInvalid}
 	errUnconfirmed = codedError{409, "COLAB_CONFIRMATION_REQUIRED", colabstore.ErrInvalid}
 )
@@ -244,6 +245,9 @@ func (s *Server) sharingView(ctx context.Context, id string) (object, error) {
 		workspaces = append(workspaces, object{"name": w.Name, "address": w.Address, "default": w.Name == list.Default})
 	}
 	view := object{"shared": nil, "workspaces": workspaces}
+	if working := s.sharingAtWork(id); working != "" {
+		view["working"] = working
+	}
 	if p, err := list.Page(id); err == nil {
 		w, err := list.Find(p.Workspace)
 		if err != nil {
