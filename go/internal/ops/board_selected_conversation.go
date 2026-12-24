@@ -351,10 +351,19 @@ func (a *boardApp) selectedJob() (LaneJob, bool) {
 		projection := held.read(core, texts)
 		return func(a *boardApp) {
 			if a.selected.revision == revision && plansEqual(a.conversationRead(), &held) {
-				a.applyConversation(held, projection)
+				a.selectedDone(held, projection)
 			}
 		}
 	}}, true
+}
+
+// selectedDone applies a finished read. With the stream read, a demand that
+// comes before the next paint is a new one, also when it asks for the same.
+func (a *boardApp) selectedDone(plan conversationPlan, projection conversationProjection) {
+	a.applyConversation(plan, projection)
+	if plan.pane != nil {
+		a.selected.requested = nil
+	}
 }
 
 // snapshotApplied keeps an in-flight conversation read; any other demand

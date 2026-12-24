@@ -484,11 +484,21 @@ func (a *boardApp) workingReadJob(now time.Time) (LaneJob, bool) {
 					w.views[id] = view
 				}
 				changed := view.merge(update)
-				a.workingChanged(id, view, changed)
-				a.workingDraft(id, view)
+				a.showWorking(id, view, changed)
 			}
 		}}
 	}}, true
+}
+
+// showWorking brings one answer of working.read to the agent's conversations.
+func (a *boardApp) showWorking(id string, view *workingView, items bool) {
+	a.workingChanged(id, view, items)
+	a.workingDraft(id, view)
+	for key, session := range a.conversation.sessions {
+		if key.agent == id {
+			session.readAgain()
+		}
+	}
 }
 
 // workingChanged hands the view to the agent's conversations; a changed

@@ -11,8 +11,14 @@ import (
 // while it runs belongs to whoever asked, a draft stays until its answer is
 // here, and rows that leave the end of the chat never pull the text down.
 
-// draftHoldMS is how long a draft waits for its answer after the turn.
-const draftHoldMS = 10_000
+const (
+	// draftHoldMS is how long a draft waits for its answer after the turn.
+	draftHoldMS = 10_000
+	// draftGoneMS is the same once Core has let the text go: another turn
+	// began or this one was interrupted. An answer is committed before that,
+	// so this is the time of two reads.
+	draftGoneMS = 3_000
+)
 
 // askedTurns says for whom the agent works, for a viewer who left out what
 // agents ask it.
@@ -80,7 +86,7 @@ func (t *askedTurns) leavesOutDraft() bool { return t != nil && !(t.open && t.la
 
 // draftOf is the text to show for a turn that reports next. The turn ends a
 // moment before its answer is here; until then the last text stays, unless
-// it became a note.
+// it became a note. A turn that was interrupted has no answer.
 func (s *convSession) draftOf(view *workingView, next string, now uint64) string {
 	if next != "" && next == s.answeredDraft {
 		return ""
@@ -93,12 +99,27 @@ func (s *convSession) draftOf(view *workingView, next string, now uint64) string
 	if s.draftUntilMS == 0 {
 		s.draftUntilMS = now + draftHoldMS
 	}
-	s.paneFresh = false // the answer is there to read
+	if !strings.HasPrefix(view.draft, s.draft) {
+		s.draftUntilMS = min(s.draftUntilMS, now+draftGoneMS)
+	}
 	if now >= s.draftUntilMS {
 		s.draftUntilMS = 0
 		return next
 	}
 	return s.draft
+}
+
+// readAgain asks for the stream again, once for each working.read, while
+// something here waits for what it brings. A read that is applied never asks
+// for the next one: that would have no pause.
+func (s *convSession) readAgain() {
+	waits := s.draftUntilMS > 0
+	for _, reads := range s.awaited {
+		waits = waits || reads > 0
+	}
+	if waits {
+		s.paneFresh = false
+	}
 }
 
 // awaitInputs reads the stream again when a note comes before the message
@@ -120,7 +141,7 @@ func (s *convSession) awaitInputs() {
 			s.awaited = map[string]int{}
 		}
 		// A read that is on its way may be older than the note.
-		s.awaited[*note.batch], s.paneFresh = 2, false
+		s.awaited[*note.batch] = 2
 	}
 }
 
@@ -132,7 +153,7 @@ func (s *convSession) inputsRead() {
 		case reads == 1 || s.paneOutput.kind != observationObserved || s.paneOutput.page.timeline == nil || slices.ContainsFunc(s.paneOutput.page.timeline.entries, inBatch(&batch)):
 			s.awaited[batch], s.stale = 0, true
 		default:
-			s.awaited[batch], s.paneFresh = reads-1, false
+			s.awaited[batch] = reads - 1
 		}
 	}
 }
@@ -142,7 +163,7 @@ func inBatch(batch *string) func(timelineEntry) bool {
 }
 
 // settleDraft drops the draft that the newest answer holds, so that the text
-// is never there twice.
+// is never there twice, and one whose turn ended without an answer.
 func (s *convSession) settleDraft() {
 	if s.draft == "" || s.paneOutput.kind != observationObserved || s.paneOutput.page.timeline == nil {
 		return
@@ -152,9 +173,9 @@ func (s *convSession) settleDraft() {
 		switch entry := page.entries[index]; entry.kind {
 		case timelineReply:
 			continue
-		case timelineFinal:
-			if strings.HasPrefix(strings.TrimSpace(page.responses[entry.responseID].text), s.draft) {
-				s.answeredDraft, s.draft, s.stale = s.draft, "", true
+		case timelineFinal, timelineFailure:
+			if entry.kind == timelineFailure && s.draftUntilMS > 0 || entry.kind == timelineFinal && strings.HasPrefix(strings.TrimSpace(page.responses[entry.responseID].text), s.draft) {
+				s.answeredDraft, s.draft, s.stale, s.draftUntilMS = s.draft, "", true, 0
 			}
 		}
 		return

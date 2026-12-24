@@ -91,8 +91,7 @@ func (f *chatFilm) works(batch, draft string, tool *workingTool, notes ...string
 	f.view.draft, f.view.tool = draft, tool
 	view := f.view
 	f.app.working.views[sceneMember] = &view
-	f.app.workingChanged(sceneMember, &view, len(notes) > 0)
-	f.app.workingDraft(sceneMember, &view)
+	f.app.showWorking(sceneMember, &view, len(notes) > 0)
 }
 
 // draw paints a frame and says by how many rows each known text moved.
@@ -258,6 +257,118 @@ func TestChatKeepsTwoMessagesForABusyAgent(t *testing.T) {
 		order()
 		f.step("a note", 3, func() { f.works("batch", "", bash, "note-one") })
 		order()
+	})
+}
+
+// pass lets time go by with one working.read each second, as the board does,
+// and answers the reads of the conversation that become due. It gives the
+// number of them in each second.
+func (f *chatFilm) pass(seconds int, works func()) []int {
+	f.t.Helper()
+	call := func(operation string, _ *Object) any {
+		if operation == "capabilities" {
+			return Obj("operations", []any{"responses.timeline"})
+		}
+		return f.document()
+	}
+	f.app.selected.managed = true
+	counts := make([]int, seconds)
+	for second := range counts {
+		works()
+		for range 10 {
+			for f.draw(); ; f.draw() {
+				if _, due := f.app.selectedJob(); !due {
+					break
+				}
+				held := *f.app.selected.requested
+				projection := testProjection(&held, "")
+				if held.pane != nil {
+					if counts[second]++; counts[second] > 20 {
+						f.t.Fatalf("second %d: the board reads without a pause", second)
+					}
+					page := held.pane.read(call)
+					projection.pane = &page
+				}
+				f.app.selectedDone(held, projection)
+			}
+			frozenNowMS += 100
+		}
+	}
+	return counts
+}
+
+// A turn ends before its answer is here, or without one. The board reads on
+// until it knows, at most once a second, and then stops.
+func TestChatReadsOnUntilTheTurnIsSettled(t *testing.T) {
+	const text = "note-half of a text"
+	start := func(t *testing.T) *chatFilm {
+		f := newChatFilm(t, [2]uint16{160, 44}, false, 0)
+		f.entries = append(f.entries, f.input("one", "batch", timelineViewer, "Ben", "question-one"))
+		f.phase(PhaseWorking)
+		f.pass(3, func() { f.works("batch", text, nil) })
+		f.shows(text, true)
+		return f
+	}
+	// run ends the turn and gives the second at which the text went away.
+	run := func(f *chatFilm, draft string, seconds int) (gone int) {
+		f.t.Helper()
+		gone = -1
+		var counts []int
+		for second := range seconds {
+			counts = append(counts, f.pass(1, func() { f.works("batch", draft, nil) })...)
+			if gone < 0 && !strings.Contains(strings.Join(f.screen, "\n"), text) {
+				gone = second
+			}
+		}
+		for second, count := range counts {
+			if count > 1 || count == 0 && (gone < 0 || second < gone) || count > 0 && gone >= 0 && second > gone {
+				f.t.Errorf("reads in each second: %v; the text went away in second %d", counts, gone)
+				break
+			}
+		}
+		return gone
+	}
+	t.Run("without an answer", func(t *testing.T) {
+		f := start(t)
+		f.phase(PhaseIdle)
+		if gone := run(f, text, 15); gone != 10 {
+			t.Errorf("the text went away in second %d", gone)
+		}
+	})
+	t.Run("interrupted", func(t *testing.T) {
+		f := start(t)
+		if gone := run(f, "", 8); gone != 3 {
+			t.Errorf("the text went away in second %d", gone)
+		}
+	})
+	t.Run("failed", func(t *testing.T) {
+		f := start(t)
+		f.phase(PhaseIdle)
+		f.entries = append(f.entries, Obj("entryId", "failed", "inputBatchId", "batch", "kind", "failure", "failure", Obj("code", "worker_error")))
+		if gone := run(f, text, 5); gone != 0 {
+			t.Errorf("the text went away in second %d", gone)
+		}
+	})
+	t.Run("a late answer", func(t *testing.T) {
+		f := start(t)
+		f.phase(PhaseIdle)
+		if gone := run(f, text, 2); gone >= 0 {
+			t.Errorf("the text went away in second %d", gone)
+		}
+		f.answer("batch", text+", and the rest")
+		if counts := f.pass(4, func() { f.works("batch", text, nil) }); !slices.Equal(counts, []int{1, 0, 0, 0}) {
+			t.Errorf("reads in each second: %v", counts)
+		}
+		f.shows("and the rest", true)
+	})
+	t.Run("a note whose message never comes", func(t *testing.T) {
+		f := start(t)
+		f.pass(1, func() { f.works("lost", "", nil, "note-two") })
+		f.shows("note-two", false)
+		if counts := f.pass(3, func() { f.works("lost", "", nil) }); counts[0] != 1 || counts[2] != 0 {
+			t.Errorf("reads in each second: %v", counts)
+		}
+		f.shows("note-two", true)
 	})
 }
 

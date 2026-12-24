@@ -165,8 +165,10 @@ back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). Four rules keep 
 - With "You + agent", messages between agents take the place of the empty row between two shown
   messages, and none after the last one. Notes and the last text of a turn that others asked for stay out.
 - A note waits for the read that brings its message. A turn's last text stays until its answer is
-  there and then goes in the same frame. Rows that still leave the end become empty rows, which the
-  next content fills.
+  there and then goes in the same frame. Both waits end: after two reads, and after 10 s, or 3 s
+  once Core let the text go. Each `working.read` asks for at most one more read of the stream while
+  something waits; a read that is applied asks for none.
+- Rows that still leave the end become empty rows, which the next content fills.
 
 When Core publishes `responses.timeline`, the selected worker acquires its committed
 conversation stream and canonical response bodies together. `conversation::committed`
