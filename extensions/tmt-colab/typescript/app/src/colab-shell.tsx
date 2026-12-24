@@ -200,17 +200,22 @@ export function ColabShell({
       groups: [
         {
           label: text.shortcuts.group,
-          action: {
-            label: text.shortcuts.manageAction,
-            onActivate: () => openShortcuts('manage'),
-            ...(manageable
-              ? {}
-              : {
-                  disabledReason: transport.management
-                    ? text.shortcuts.manageNeedsSpace
-                    : text.shortcuts.manageReadOnly,
-                }),
-          },
+          // Another machine's browser arranges nothing here (#8762).
+          ...(transport.elsewhere
+            ? {}
+            : {
+                action: {
+                  label: text.shortcuts.manageAction,
+                  onActivate: () => openShortcuts('manage'),
+                  ...(manageable
+                    ? {}
+                    : {
+                        disabledReason: transport.management
+                          ? text.shortcuts.manageNeedsSpace
+                          : text.shortcuts.manageReadOnly,
+                      }),
+                },
+              }),
           items: rows,
           ...(shortcuts.error
             ? {
@@ -276,13 +281,17 @@ export function ColabShell({
             ]
           : []),
       ],
-      settings: {
-        id: 'colab-settings',
-        label: text.colabSettings.title,
-        icon: 'settings',
-        href: href('/settings'),
-        current: settings,
-      },
+      ...(transport.elsewhere
+        ? {}
+        : {
+            settings: {
+              id: 'colab-settings',
+              label: text.colabSettings.title,
+              icon: 'settings',
+              href: href('/settings'),
+              current: settings,
+            },
+          }),
     };
     const origin = window.location.origin;
     // Until the door answers (or with no door, as in the preview), Colab still names itself.
