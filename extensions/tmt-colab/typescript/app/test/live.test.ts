@@ -16,6 +16,7 @@ import {
   ReopenFailedError,
   type Registration,
 } from '../src/registration.js';
+import { KeptPages } from '../src/kept-pages.js';
 import { Live, sameDescriptors } from '../src/live.js';
 import { PageChannel } from '../src/page-channel.js';
 import { SourceDraft } from '../src/use-page-editor.js';
@@ -488,6 +489,48 @@ it.each(['position pruned', 'revoked during recovery'] as const)(
     }
   },
 );
+
+it('goes on from the state of a page left before, and leaves its own behind (#8815)', async () => {
+  connections.length = 0;
+  const pageId = '10000000-0000-4000-8000-000000000001';
+  const close = vi.fn();
+  const state = () =>
+    ({ objects: { admission: {} }, fold: { close }, baseline: null }) as unknown as RetainedFold;
+  const kept = new KeptPages();
+  const open = () =>
+    new Live(
+      new URL('https://example.test/colab/'),
+      {
+        space: 'space',
+        revision: '1',
+        owner: new Uint8Array(32),
+        pages: [],
+      } as unknown as Bootstrap,
+      { deviceId: 'device' } as Registration,
+      { pageId, epoch: '1', sharing: 'private' } as PageInfo,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      kept,
+    );
+  const first = open();
+  await first.snapshot();
+  expect(connections[0]!.reconnectOptions?.resume).toBeUndefined();
+  const left = state();
+  Object.assign(connections[0]!, { leave: () => left });
+  first.close();
+  const second = open();
+  await second.snapshot();
+  expect(connections[1]!.reconnectOptions?.resume).toBe(left);
+  // A page that ended in an error leaves nothing.
+  const leave = vi.fn(state);
+  Object.assign(connections[1]!, { leave });
+  connections[1]!.failed(new Error('STALE_EPOCH'));
+  second.close();
+  expect(leave).not.toHaveBeenCalled();
+  expect(kept.take(pageId)).toBeNull();
+});
 
 it.each(['admitted', 'refused', 'unreachable while online'] as const)(
   'guards cursor reuse when readmission is %s after an offline outage',
