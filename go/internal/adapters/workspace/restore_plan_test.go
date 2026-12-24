@@ -13,14 +13,14 @@ func TestWorkspaceRestorePlanFencesSharedWindowsAndNameCollisions(t *testing.T) 
 		{name: "previously-restored", marker: restoredFrom(snapshot.Server, "$1")},
 		{name: "linked"},
 		{name: "linked-restored"},
-	}, false)
+	}, false, false)
 	if err != nil || len(plan) != 2 || plan[0].action != "skip_existing" ||
 		plan[1].action != "create" || plan[1].name != "linked-restored-2" ||
 		plan[1].seedWindow != "@1" || !plan[1].links[0].create {
 		t.Fatalf("skipped or occupied session granted reuse: %+v, %v", plan, err)
 	}
 	index := uint64(3)
-	plan, err = planRestoreSessions(snapshot, []restoreLiveSession{{name: "workspace", freshWindow: &index}}, false)
+	plan, err = planRestoreSessions(snapshot, []restoreLiveSession{{name: "workspace", freshWindow: &index}}, false, false)
 	if err != nil || plan[0].action != "merge" || plan[0].links[0].index != 4 ||
 		!plan[0].links[0].create || plan[1].links[0].create ||
 		plan[1].bootstrap == nil || *plan[1].bootstrap != 1 {
@@ -51,7 +51,7 @@ func TestWorkspaceRestorePlanRecognisesASessionThatIsAlreadyOpen(t *testing.T) {
 		{"a restore that never finished", restoreLiveSession{id: "$90", name: saved.Name, marker: restoreUnfinished}, false, false},
 		{"the user's own session of that name", restoreLiveSession{id: "$90", name: saved.Name}, false, false},
 	} {
-		plan, err := planRestoreSessions(snapshot, []restoreLiveSession{test.live}, test.sameServer)
+		plan, err := planRestoreSessions(snapshot, []restoreLiveSession{test.live}, test.sameServer, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -80,7 +80,7 @@ func TestWorkspaceRestorePlanCompletesTheSessionItDidNotFinish(t *testing.T) {
 		{"renamed since", "mine", unfinishedFrom(snapshot.Server, saved.ID), "complete", "mine"},
 		{"of another saved session", saved.Name, unfinishedFrom(snapshot.Server, "$99"), "create", saved.Name + "-restored"},
 	} {
-		plan, err := planRestoreSessions(snapshot, []restoreLiveSession{{id: "$90", name: test.live, marker: test.marker}}, false)
+		plan, err := planRestoreSessions(snapshot, []restoreLiveSession{{id: "$90", name: test.live, marker: test.marker}}, false, false)
 		if err != nil {
 			t.Fatal(err)
 		}
