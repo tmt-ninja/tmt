@@ -336,9 +336,12 @@ export async function pairBrowser(
   }
   const page = await context.newPage();
   await page.goto(offer.link as string);
-  await page.waitForFunction(() => location.hash === '');
+  // The page hides its form for a moment while it looks for an earlier pairing, and text typed then is
+  // lost (#9146). It enables Pair last.
+  const submit = page.locator('form#pair').getByRole('button', { name: 'Pair', exact: true });
+  await expect(submit).toBeEnabled({ timeout: 30_000 });
   await page.fill('#name', name);
-  await page.locator('form#pair').getByRole('button', { name: 'Pair', exact: true }).click();
+  await submit.click();
   await expect(page.locator('#words')).toBeVisible();
   const candidate = await pair.event((value) => value.event === 'candidate');
   expect(candidate.name).toBe(name);
