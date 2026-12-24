@@ -29,10 +29,8 @@ const shallow = (a: object, b: object) => {
     keys.every((key) => Object.is(a[key as never], b[key as never]))
   );
 };
-function sameQuestions(a: BlocksProps['questionPage'], b: BlocksProps['questionPage']) {
-  if (!a || !b || !a.metadata || !b.metadata) return a === b || (!!a && !!b && shallow(a, b));
-  return shallow(a.metadata, b.metadata) && shallow(a, { ...b, metadata: a.metadata });
-}
+const sameQuestions = (a: BlocksProps['questionPage'], b: BlocksProps['questionPage']) =>
+  a === b || (!!a && !!b && shallow(a, b));
 
 const Blocks = memo(
   function Blocks({ blocks }: { blocks: BlocksProps; draftSession: unknown; draftOwner: unknown }) {

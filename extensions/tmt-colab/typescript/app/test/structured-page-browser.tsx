@@ -21,7 +21,7 @@ import type { ParentPageViewSource } from '../src/parent-page-view.js';
 import { applyOps } from '../src/block-apply.js';
 import { BlockTree } from '../src/block-tree.js';
 import { pageDesignSystems } from '../src/design-system-pages.js';
-import type { PageBinding, PageTransport, PageView } from '../src/transport.js';
+import type { PageBinding, PageTransport } from '../src/transport.js';
 import type { RegisteredQuestion } from '../src/question-registry.js';
 import { destination, id as fixtureId } from './ask-fixtures.js';
 import { StructuredPage } from '../src/structured-page.js';
@@ -1499,12 +1499,7 @@ export function mount(
               discussion,
               ...(options.failAsks !== undefined && { ask }),
               blocked: false,
-              ...(options.recipients && {
-                metadata: {
-                  view: { archived: false, pageType: 'blocks', questions: registry } as PageView,
-                  binding: ownerBinding,
-                },
-              }),
+              ...(options.recipients && { metadata: ownerBinding }),
             },
           })}
           onLink={(href, newTab) => window.opened.push({ href, newTab })}
