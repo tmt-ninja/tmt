@@ -66,7 +66,11 @@ func (a *boardApp) deletionShown(identity string) *memberOperation {
 			delete(a.deletions, identity)
 			return nil
 		}
-		return &memberOperation{kind: "delete", state: "failed", reason: deletion.dialog.result.err.Message}
+		reason := deletion.dialog.result.err.Message
+		if deletion.dialog.result.unknown {
+			reason = "TMT does not know whether it stopped."
+		}
+		return &memberOperation{kind: "delete", state: "failed", reason: reason}
 	}
 	return nil
 }
