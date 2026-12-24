@@ -2,13 +2,9 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
-	"strconv"
-	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
-	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
@@ -20,15 +16,8 @@ func (r previewReport) HumanStream() output.Stream { return output.Stdout }
 func (r previewReport) ExitStatus() int            { return 0 }
 
 func (r previewReport) Human(w io.Writer) error {
-	if err := clistyle.WriteDetail(w, outputTerminal(w), "Plan preview", []clistyle.DetailField{
-		{Label: "changed members", Value: strconv.Itoa(len(r.view.Changes))}, {Label: "saved", Value: "false"},
-	}); err != nil {
+	if err := writeOrchLine(w, "Only a preview, nothing is saved. "+changedMembers(r.view.After, r.view.Changes)); err != nil {
 		return err
-	}
-	for _, change := range r.view.Changes {
-		if _, err := fmt.Fprintf(w, "%s: %s\n", change.IdentityID, strings.Join(change.Fields, ", ")); err != nil {
-			return err
-		}
 	}
 	return (overviewReport{view: r.view.After}).Human(w)
 }

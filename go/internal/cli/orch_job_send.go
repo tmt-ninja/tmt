@@ -2,11 +2,9 @@ package cli
 
 import (
 	"context"
-	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
@@ -48,24 +46,19 @@ func (r orchJobSendReport) Human(w io.Writer) error {
 	if r.run == nil {
 		return nil
 	}
-	run := "null"
-	if r.run.RunID != nil {
-		run = strconv.FormatUint(*r.run.RunID, 10)
-	}
-	return clistyle.WriteDetail(w, outputTerminal(w), "Job accepted", []clistyle.DetailField{
-		{Label: "operation", Value: string(r.preview.OperationID)}, {Label: "run", Value: run},
-	})
+	return clistyle.WriteSuccess(w, outputTerminal(w), "Accepted "+r.preview.DisplayID)
 }
 
 func printOrchJobSendPreview(w io.Writer, preview orchestration.JobRunPreview) error {
-	message, err := json.Marshal(preview.Message)
-	if err != nil {
+	if preview.Check {
+		return writeOrchLine(w, "Run the check "+preview.DisplayID+" once now.")
+	}
+	if err := writeOrchLine(w, "Send "+preview.DisplayID+" once now."); err != nil {
 		return err
 	}
-	return clistyle.WriteDetail(w, outputTerminal(w), "Send job once", []clistyle.DetailField{
-		{Label: "job", Value: preview.DisplayID}, {Label: "operation", Value: string(preview.OperationID)},
-		{Label: "message", Value: string(message)},
-	})
+	table := clistyle.NewTable(clistyle.ColumnFixed, clistyle.ColumnDetail)
+	addOrchRow(table, "message", preview.Message)
+	return table.Write(w, outputTerminal(w))
 }
 
 func (app application) runOrchJobSend(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {

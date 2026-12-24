@@ -1240,7 +1240,7 @@ func (p bindingPresence) writeFailedOperation(w io.Writer, term clistyle.Termina
 		return nil
 	}
 	return clistyle.WriteWarning(w, term, fmt.Sprintf("%s: the last %s failed. %s", p.identity.Name, o.Kind, o.Reason),
-		fmt.Sprintf("Try again: %s %s -- %s", flavor.Binary, o.Kind, core.CommandWord(string(p.identity.Name))))
+		"Try again: "+o.command(p.identity.Name))
 }
 
 func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/jobcalendar"
 )
 
@@ -589,5 +590,15 @@ func TestDepartureHoldsTheJobWhenTheCallerIsNotAdmitted(t *testing.T) {
 	})
 	if err != nil || leaveErr != nil || len(paused) != 1 || f.currentJobs()[0].Pause == nil {
 		t.Fatal(paused, leaveErr, err, f.currentJobs())
+	}
+}
+
+// Both lists show the job under another number, so every change names both.
+func TestCronChangesNameTheJobInBothLists(t *testing.T) {
+	job := Obj("squad", "one", "id", "c1", "displayId", "j1")
+	for action, want := range map[string]string{"add": "Added", "rm": "Removed", "send": "Accepted"} {
+		if got := cronText(Obj("action", action, "job", job), clistyle.Terminal{}); got != "✓ "+want+" one c1 (j1 in tmt orch job)\n" {
+			t.Errorf("%s: %q", action, got)
+		}
 	}
 }
