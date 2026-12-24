@@ -198,15 +198,20 @@ async function watchScreen(page: Page) {
       for (const node of document.body.querySelectorAll('*')) {
         if (node.closest('.tmt-ui-document-tabs, [role="dialog"], .page-connection')) continue;
         if (node.parentElement?.closest('svg')) continue;
-        const words = [...node.childNodes]
-          .filter((child) => child.nodeType === Node.TEXT_NODE)
-          .map((child) => child.textContent!.trim())
-          .join(' ')
-          .trim();
+        const texts = [...node.childNodes].filter(
+          (child) => child.nodeType === Node.TEXT_NODE && child.textContent!.trim(),
+        );
+        const words = texts.map((child) => child.textContent!.trim()).join(' ');
         if (!words && !node.matches('svg, img, button')) continue;
         if (words.startsWith('Updated')) continue;
         if (!node.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
-        const { left, top, width, height } = node.getBoundingClientRect();
+        // The words themselves: a button around them has room of its own.
+        const range = document.createRange();
+        if (words) {
+          range.setStartBefore(texts[0]!);
+          range.setEndAfter(texts.at(-1)!);
+        } else range.selectNode(node);
+        const { left, top, width, height } = range.getBoundingClientRect();
         if (!width || !height || top >= innerHeight || top + height <= 0) continue;
         if (left >= innerWidth || left + width <= 0) continue;
         const name = words || node.getAttribute('aria-label') || node.tagName.toLowerCase();
