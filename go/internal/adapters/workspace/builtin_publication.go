@@ -113,7 +113,7 @@ func (s *publicationStore) forgetBuiltinMember(id core.IdentityID, nowMs uint64)
 	})
 	if published {
 		owed.drop(func(member string) bool { return member == string(id) })
-		owed.generation = entry.ID
+		owed.generation, owed.at = entry.ID, entry.CapturedAtMs
 		err = s.writeOwed(owed.wire(builtinOwed))
 	}
 	return published, err

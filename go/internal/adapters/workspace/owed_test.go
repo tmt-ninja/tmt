@@ -257,6 +257,41 @@ func (w *owedWorld) saveAsOlder(members ...string) {
 	}
 }
 
+// The generation that the list names is gone: an older release pruned it, or its
+// file and the index were damaged. The older ones say nothing new, and their
+// members that were taken out since stay out.
+func TestAListWhoseGenerationIsGoneTakesInOnlyNewerOnes(t *testing.T) {
+	w := newOwedWorld(t)
+	w.saveAsOlder("a", "b") // Before the upgrade, kept as the daily one.
+	w.save(owedServerA, "a", "b", "c")
+	if err := ForgetMember(t.Context(), w.root, "b", 9); err != nil {
+		t.Fatal(err)
+	}
+	w.save(owedServerA, "a", "c")
+	w.expect("a@3 c@3", "")
+	w.saveAsOlder("a") // An older release runs again and takes c out.
+	w.expect("a@4", "c@3")
+
+	store, err := openPublicationStore(w.root, owedSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.close()
+	list, err := readOwed(store.directory, tmuxOwed(owedSocket))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, catalogue, err := store.previous(owedSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalogue.Entries = slices.DeleteFunc(catalogue.Entries, func(entry Generation) bool { return entry.ID == list.generation })
+	if err := store.commitCatalogue(catalogue); err != nil {
+		t.Fatal(err)
+	}
+	w.expect("a@4", "c@3")
+}
+
 func TestTheFirstListStartsFromTheProtectedWorkspace(t *testing.T) {
 	w := newOwedWorld(t)
 	w.saveAsOlder("a", "gone")

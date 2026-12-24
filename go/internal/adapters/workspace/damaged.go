@@ -143,11 +143,10 @@ func rebuildCatalogue(store *os.File) (*Catalogue, error) {
 	})
 
 	var owed []string
-	generation, seenAt := "", uint64(0)
 	if list, err := readOwed(store, tmuxOwed("")); err == nil {
-		owed, generation, seenAt = list.started(), list.generation, list.newest()
+		owed = list.started()
 	} else if list, err := readOwed(store, builtinOwed); err == nil {
-		owed, generation, seenAt = list.started(), list.generation, list.newest()
+		owed = list.started()
 	}
 	best, bestHeld := 0, -1
 	for i, entry := range catalogue.Entries {
@@ -166,15 +165,6 @@ func rebuildCatalogue(store *os.File) (*Catalogue, error) {
 	}
 	protected := catalogue.Entries[best].ID
 	catalogue.Protected = &protected
-	if _, found := catalogue.Find(generation); generation != "" && !found {
-		// The list has taken this one in and its file is damaged too. Without its
-		// place the older ones would put back who was taken out before it.
-		at := slices.IndexFunc(catalogue.Entries, func(entry Generation) bool { return entry.CapturedAtMs > seenAt })
-		if at < 0 {
-			at = len(catalogue.Entries)
-		}
-		catalogue.Entries = slices.Insert(catalogue.Entries, at, Generation{ID: generation, CapturedAtMs: seenAt, unreadable: true})
-	}
 	return catalogue, nil
 }
 
@@ -188,13 +178,6 @@ func (l owedList[S]) started() (ids []string) {
 		}
 	}
 	return ids
-}
-
-func (l owedList[S]) newest() (at uint64) {
-	for _, piece := range l.pieces {
-		at = max(at, piece.saved.savedAt())
-	}
-	return at
 }
 
 func storeNames(store *os.File) ([]string, error) {

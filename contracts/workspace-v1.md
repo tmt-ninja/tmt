@@ -165,7 +165,7 @@ concurrent recovery choice.
 
 Each store has a private file `owed-members` beside `generations.json`. It lists every member that a restore of this store must
 bring back: everybody it saved who was not taken out on purpose. An entry holds the member's saved window itself, with
-its session, folder and layout, so pruning a generation loses nobody and the list has no limit of its own. Each member is
+its session, folder and layout, so pruning a generation loses nobody. The file is limited to 1 MiB; a larger list is not written, and the last one stays. Each member is
 listed once, from the newest capture that has it.
 
 - A member leaves the list only through `tmt unbind`, `tmt stop` or `tmt rm`, or once the list of the host or server it moved to
@@ -180,7 +180,9 @@ listed once, from the newest capture that has it.
   the member is on both lists, and a restore starts it once, where it was saved last. A list that saw the member after the
   move keeps it: the member has moved back.
 - The generation is written first, the list after it. The list never stops a capture or a restore: when it is missing, damaged or
-  behind, it is made again from the retained generations, and a restore names the damaged file (`damagedLists`).
+  behind, it is made again from the retained generations, and a restore names the damaged file (`damagedLists`). The list names the
+  last generation it has taken in and its time (`capturedAtMs`). When that generation is gone, only later ones are taken in, so nobody
+  who was taken out comes back from an older one.
 
 A generation of a release with this list has `listed: true`, which older releases ignore. When an older release wrote the
 latest generations, its `unbind` did not know the list: a listed member that is in none of them is named with reason

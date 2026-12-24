@@ -248,6 +248,27 @@ func TestARebuiltIndexBringsNobodyBackWhoWasTakenOut(t *testing.T) {
 	}
 }
 
+// The newest save saw a member that was taken out after it. That file and the
+// index are damaged then, so only older saves are left, which have the member too.
+func TestADamagedNewestSaveBringsNobodyBackWhoWasTakenOutAfterIt(t *testing.T) {
+	w := newOwedWorld(t)
+	w.save(owedServerA, "a", "out")
+	w.save(owedServerA, "a", "b", "out")
+	if err := ForgetMember(t.Context(), w.root, "out", 3); err != nil {
+		t.Fatal(err)
+	}
+	w.write(w.catalogue().Entries[1].file(), "{")
+	w.write(indexFile, "{")
+	if got := w.restored(); got != "a b" {
+		t.Errorf("before a save: %q", got)
+	}
+	w.at++
+	w.save(owedServerA, "a", "b", "c")
+	if got := w.restored(); got != "a b c" {
+		t.Errorf("after a save: %q", got)
+	}
+}
+
 // The index and the list are gone together: the rebuilt index has a protected
 // generation, so the fullest save still comes back whole.
 func TestWithoutIndexAndListTheFullestSaveComesBack(t *testing.T) {
