@@ -229,6 +229,12 @@ For a running member without a record Core reads the options from the process of
 session starts, after an upgrade, when the clock starts, and before a restart. A record that cannot be read counts as not
 known. The kept words are shown by `resume --show` only: no list, event or log has them.
 
+Claude finds a conversation only from the folder it began in. So an exact resume of a Claude
+conversation, also by a restart, a move or a restore, starts in the folder kept with the options when
+Claude's own files name the conversation under exactly that folder, and says so in one line. A person
+who stands where Claude finds it stays there. When that folder is missing or cannot be entered, the
+start refuses with `RESUME_UNAVAILABLE`, reason `folder_unusable`, before anything is stopped.
+
 ## Kept terminal
 
 A built-in-host member whose program ended keeps its terminal and binding. Its entry
