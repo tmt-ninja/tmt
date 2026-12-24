@@ -309,7 +309,7 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 	if active && binding.Server.Host == "pty" {
 		_ = pty.CloseRemovedMember(cleanupCtx, root, *binding)
 	}
-	result.StillListed = takeOut(cleanupCtx, root, identity.ID)
+	result.StillListed = takeOut(cleanupCtx, root, identity.ID, identity.Name)
 	result.Outcome = "removed"
 	return result, nil
 }

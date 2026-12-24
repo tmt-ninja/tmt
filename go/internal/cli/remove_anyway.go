@@ -28,7 +28,7 @@ func removeAnywayAPI(ctx context.Context, binder bindingCLI, identity core.Ident
 	if failure != nil {
 		return nil, &api.Fault{Code: failure.Code, Message: failure.Message, Agent: agent}
 	}
-	result.Outcome, result.StillListed = "removed", takeOut(ctx, binder.root, identity.ID)
+	result.Outcome, result.StillListed = "removed", takeOut(ctx, binder.root, identity.ID, identity.Name)
 	if !asked.Close {
 		result.Agent = agent
 	}
