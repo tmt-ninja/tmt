@@ -2,8 +2,10 @@ import type { VerifiedAsks } from './ask-records.js';
 import type { RetainedFold } from './connection.js';
 import type { PageChannel } from './page-channel.js';
 
-/** What a kept page costs beside its text: its decoder's Worker. */
-const WORKER_BYTES = 8 * 1024 * 1024;
+/** What a kept page costs, as measured in Chromium (#9038): the Worker of its decoder, 4.2 to
+ * 4.5 MiB on a page of little text, and up to 29 bytes for each byte of the updates it has read. */
+const WORKER_BYTES = 5 * 1024 * 1024;
+const HELD_PER_BYTE = 32;
 /** For all of them together. */
 const KEPT_BYTES = 128 * 1024 * 1024;
 
@@ -60,7 +62,8 @@ export class KeptPages {
   }
   #bytes() {
     let bytes = 0;
-    for (const { state } of this.#pages.values()) bytes += WORKER_BYTES + state.bytes;
+    for (const { state } of this.#pages.values())
+      bytes += WORKER_BYTES + HELD_PER_BYTE * state.bytes;
     return bytes;
   }
   /** A page that is gone from the verified list, or has a new key, is not kept any longer. */
