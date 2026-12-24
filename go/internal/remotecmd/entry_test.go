@@ -22,6 +22,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -29,7 +30,16 @@ const entryOrigin = "https://desk.example"
 
 // entryTransport is the TLS terminator in front of one listener: it sends a
 // request for the public origin to that listener in clear text.
-type entryTransport struct{ listener, host, origin string }
+// got, when set, takes what came back last: a status, or the error of no answer.
+type entryTransport struct {
+	listener, host, origin string
+	got                    *exchange
+}
+
+type exchange struct {
+	status int
+	err    error
+}
 
 func (e entryTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	inner := r.Clone(r.Context())
@@ -37,7 +47,14 @@ func (e entryTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if e.origin != "" {
 		inner.Header.Set("Origin", e.origin)
 	}
-	return http.DefaultTransport.RoundTrip(inner)
+	res, err := http.DefaultTransport.RoundTrip(inner)
+	if e.got != nil {
+		*e.got = exchange{err: err}
+		if err == nil {
+			e.got.status = res.StatusCode
+		}
+	}
+	return res, err
 }
 
 // One process has two entries. Neither accepts what belongs to the other, and
@@ -159,7 +176,8 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 	defer log.Close()
 	var file deviceFile
 	save := func(raw []byte) error { return json.Unmarshal(raw, &file) }
-	front := entryTransport{listener: backend, host: public}
+	var got exchange
+	front := entryTransport{listener: backend, host: public, got: &got}
 	if err := login(ctx, nil, save, entryOrigin+prefix, secret, log, log, front); err != nil || file.Current == nil {
 		t.Fatal("pair on the network entry:", err)
 	}
@@ -173,17 +191,23 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 	device.transport = front
 	// Each request has a session of its own, so that a refusal is about the
 	// operation and not about a sequence that was used before.
+	// The door has one second to write a reply, so a host that stands still can
+	// lose one. Only such a request without any answer is sent again.
 	ask := func(operation, input string) string {
 		t.Helper()
-		session, err := device.open(ctx)
-		if err != nil {
-			t.Fatal("open:", err)
+		for attempt := 1; ; attempt++ {
+			session, err := device.open(ctx)
+			if err == nil {
+				var reply remoteprotocol.Envelope
+				if reply, err = device.signed(ctx, session, operation, jsontext.Value(input)); err == nil {
+					return string(reply.Payload)
+				}
+			}
+			if got.err == nil || attempt == 3 {
+				t.Fatalf("%s got no signed answer: status %d, %v; %v", operation, got.status, got.err, err)
+			}
+			t.Logf("%s is sent again: %v", operation, got.err)
 		}
-		reply, err := device.signed(ctx, session, operation, jsontext.Value(input))
-		if err != nil {
-			t.Fatalf("%s got no signed answer: %v", operation, err)
-		}
-		return string(reply.Payload)
 	}
 	if got := ask("network.status", `{}`); !strings.Contains(got, `"memberId"`) {
 		t.Fatalf("network.status = %s", got)
