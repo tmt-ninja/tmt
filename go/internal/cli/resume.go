@@ -233,9 +233,6 @@ func (app application) bindResume(ctx context.Context, root home.Root, inv invoc
 	if failure != nil {
 		return refuse(failure)
 	}
-	if endedElsewhere(*snapshot) {
-		return runPlan{}, bindingEntry{}, true, nil
-	}
 	probe := app.caller.lookup
 	if snapshot.Selected != nil {
 		// Native resume.rs probes the provider tree the exact launch would use.
@@ -244,12 +241,15 @@ func (app application) bindResume(ctx context.Context, root home.Root, inv invoc
 	if failure := resumeSessionPresenceFailure(ctx, snapshot, inv.has("retry"), probe); failure != nil {
 		return refuse(failure)
 	}
-	selected, failure := resolveResumePlan(root, snapshot, inv.has("retry"), requestedChannelMode(inv))
+	if endedElsewhere(*snapshot) {
+		return runPlan{}, bindingEntry{}, true, nil
+	}
+	selected, failure := resolveResumePlan(root, snapshot, requestedChannelMode(inv))
 	if failure != nil {
 		return refuse(failure)
 	}
 	if err := bindings.store.Read(ctx, func(tx ports.StoreTx) error {
-		return verifyBindingResume(tx, snapshot, selected)
+		return verifyBindingResume(tx, snapshot)
 	}); err != nil {
 		return refuse(resumeOutputFailure(err))
 	}
@@ -305,10 +305,7 @@ func (app application) resumeOperandOrExternalCaller(ctx context.Context, root h
 }
 
 func sameResumePlan(a, b core.ResumePlan) bool {
-	if a.Retry != b.Retry || (a.Channel == nil) != (b.Channel == nil) {
-		return false
-	}
-	return a.Channel == nil || *a.Channel == *b.Channel
+	return (a.Channel == nil) == (b.Channel == nil) && (a.Channel == nil || *a.Channel == *b.Channel)
 }
 
 // resolveResumePlan is native run.rs channel selection for an exact resume:
@@ -316,8 +313,8 @@ func sameResumePlan(a, b core.ResumePlan) bool {
 // remembered for the preferred driver; without experimental.channel the
 // launch is plain. Channel records whether this resume requires a channel and
 // fences it against drift.
-func resolveResumePlan(root home.Root, snapshot *core.ResumeSnapshot, retry bool, requested channelMode) (core.ResumePlan, *output.Failure) {
-	plan := core.ResumePlan{Retry: retry}
+func resolveResumePlan(root home.Root, snapshot *core.ResumeSnapshot, requested channelMode) (core.ResumePlan, *output.Failure) {
+	var plan core.ResumePlan
 	session := snapshot.Selected
 	if session == nil || session.Driver != core.DriverClaude && session.Driver != core.DriverCodex && session.Driver != "pi" {
 		return plan, nil
@@ -600,9 +597,6 @@ func resumeOutputFailure(err error) *output.Failure {
 	report := *failure
 	report.Message = strings.NewReplacer(
 		"Start fresh with: tmt run ", "Start fresh with: "+flavor.Binary+" run ",
-		"Forget it with: tmt resume ", "Forget it with: "+flavor.Binary+" resume ",
-		"try it once more with: tmt resume ", "try it once more with: "+flavor.Binary+" resume ",
-		"Start fresh from its notes: tmt resume ", "Start fresh from its notes: "+flavor.Binary+" resume ",
 	).Replace(report.Message)
 	return &report
 }
@@ -682,38 +676,47 @@ func preflightResume(ctx context.Context, observe func(context.Context, int) (ru
 			return nil
 		}
 	}
-	reason := fmt.Sprintf("TMT cannot confirm that the recorded agent in pane %s has ended.", binding.PaneID)
-	if observed.State == runtime.Suspended {
-		return bindingFailure("RUNTIME_CONFLICT", fmt.Sprintf(
-			"%s's agent is suspended in pane %s. No new agent was launched. Continue it there with fg; then exit it, or move it here with: %s resume --move -- %s",
-			snapshot.Identity.Name, binding.PaneID, flavor.Binary, core.CommandWord(string(snapshot.Identity.Name))), 5)
+	name := snapshot.Identity.Name
+	reason := fmt.Sprintf("TMT could not read process %d of %s, which may still run in pane %s.", pid, name, binding.PaneID)
+	next := "Look at its pane with: " + flavor.Binary + " check -- " + core.CommandWord(string(name))
+	why := ""
+	switch observed.State {
+	case runtime.Alive:
+		why = agentAlive
+		reason = fmt.Sprintf("%s's agent still runs in pane %s.", name, binding.PaneID)
+	case runtime.Suspended:
+		why = agentSuspended
+		reason = fmt.Sprintf("%s's agent is suspended in pane %s.", name, binding.PaneID)
 	}
-	if observed.State == runtime.Alive {
-		reason = fmt.Sprintf("The recorded agent is still attached to pane %s (possibly suspended).", binding.PaneID)
-	}
-	message := fmt.Sprintf("%s No new agent was launched. Check the old pane and exit the agent, or move it with: "+flavor.Binary+" resume --move -- %s",
-		reason, core.CommandWord(string(snapshot.Identity.Name)))
-	failure := bindingFailure("RUNTIME_CONFLICT", message, 5)
-	if observed.State == runtime.Alive {
-		failure.Reason = agentAlive
-	}
+	failure := bindingFailure("RUNTIME_CONFLICT", reason+" No new agent was launched. "+next, 5)
+	failure.Reason = why
 	return failure
 }
 
-// agentAlive is preflightResume's reason when the exact recorded agent runs.
-const agentAlive = "agent_alive"
+// agentAlive and agentSuspended are preflightResume's reasons when the exact
+// recorded agent runs, or a person suspended it with Ctrl-Z.
+const (
+	agentAlive     = "agent_alive"
+	agentSuspended = "agent_suspended"
+)
 
 // alreadyRunning is resume's own answer for a member whose agent runs, here or
 // on another host, so a caller that brings members back can skip it. Any other
 // refusal is unchanged.
-func alreadyRunning(failure *output.Failure, snapshot core.ResumeSnapshot) *output.Failure {
-	if failure == nil || failure.Reason != agentAlive {
+func (b bindingCLI) alreadyRunning(failure *output.Failure, snapshot core.ResumeSnapshot) *output.Failure {
+	if failure == nil || failure.Reason != agentAlive && failure.Reason != agentSuspended {
 		return failure
 	}
-	name, binding := core.CommandWord(string(snapshot.Identity.Name)), snapshot.PriorBinding
+	name, binding := snapshot.Identity.Name, *snapshot.PriorBinding
+	reach := b.reachCommand(name, binding)
+	if failure.Reason == agentSuspended {
+		return bindingFailure("RUNTIME_CONFLICT", fmt.Sprintf(
+			"%s's agent is suspended in pane %s (%s). No new agent was launched. Go to it, and type fg there: %s",
+			name, binding.PaneID, binding.Server.Host, reach), 5)
+	}
 	return bindingFailure("ALREADY_RUNNING", fmt.Sprintf(
-		"%s is already running in %s pane %s. No new agent was launched. Go to it with: %s focus %s; or move it here with: %s resume --move -- %s",
-		snapshot.Identity.Name, binding.Server.Host, binding.PaneID, flavor.Binary, name, flavor.Binary, name), 5)
+		"%s is already running in %s pane %s. No new agent was launched. Go to it with: %s",
+		name, binding.Server.Host, binding.PaneID, reach), 5)
 }
 
 func resumeSessionPresenceFailure(ctx context.Context, snapshot *core.ResumeSnapshot, retry bool,
@@ -728,19 +731,23 @@ func resumeSessionPresenceFailure(ctx context.Context, snapshot *core.ResumeSnap
 		return nil
 	}
 	name, driver := snapshot.Identity.Name, session.Driver
-	var message, reason string
+	var failure *output.Failure
 	switch runtime.ProbeSessionPresence(ctx, driver, session.ProviderSession, lookup) {
 	case runtime.SessionMissing:
-		reason = "session_missing"
-		message = fmt.Sprintf("%s's remembered %s session is gone or expired: %s no longer keeps its transcript. If it still exists elsewhere, try it once more with: %s resume --retry %s.", name, driver, driver, flavor.Binary, name)
+		where := ""
+		if variable := runtime.SessionRootVariable(driver); variable != "" && snapshot.Profile() == "" {
+			where = fmt.Sprintf(" If %s keeps it in another folder, set %s to that folder and resume again.", driver, variable)
+		}
+		failure = bindingFailure("RESUME_UNAVAILABLE", fmt.Sprintf(
+			"%s was not started: %s no longer has its conversation %s.%s To start a new conversation from its notes instead, run: %s resume --new -- %s",
+			name, driver, session.ProviderSession, where, flavor.Binary, core.CommandWord(string(name))), 1)
+		failure.Reason = "session_missing"
 	case runtime.SessionUnreadable:
-		reason = "session_unreadable"
-		message = fmt.Sprintf("%s's remembered %s session cannot be read: TMT may not open its transcript file. Check the file's owner and permissions, then try it once more with: %s resume --retry %s.", name, driver, flavor.Binary, name)
-	default:
-		return nil
+		failure = bindingFailure("RESUME_UNAVAILABLE", fmt.Sprintf(
+			"%s was not started: TMT may not read the file of its %s conversation %s. Check the file's owner and permissions, then run: %s",
+			name, driver, session.ProviderSession, resumeCommand(name)), 1)
+		failure.Reason = "session_unreadable"
 	}
-	failure := bindingFailure("RESUME_UNAVAILABLE", message+" Start fresh from its notes: "+flavor.Binary+" resume --new -- "+core.CommandWord(string(name)), 1)
-	failure.Reason = reason
 	return failure
 }
 

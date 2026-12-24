@@ -116,6 +116,7 @@ var migrationNames = [...]string{
 	"add check jobs, their approval and budget, and one run history",
 	"keep the latest failed start of a scheduled job",
 	"let the user lift the daily limits and the approval of check jobs",
+	"record when a scheduled job was last changed",
 }
 
 const SchemaVersion = len(migrationNames)

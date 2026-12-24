@@ -97,7 +97,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"PRAGMA synchronous", "1"},
 		{"PRAGMA busy_timeout", "5000"},
 		{"PRAGMA journal_size_limit", "4194304"},
-		{"SELECT COUNT(*) FROM _migrations", "114"},
+		{"SELECT COUNT(*) FROM _migrations", "115"},
 		{"SELECT name FROM _migrations WHERE version = 101", "mark confirmation-only replies quiet"},
 		{"SELECT name FROM _migrations WHERE version = 102", "record capture-only replies by their typed text"},
 		{"SELECT name FROM _migrations WHERE version = 103", "hold lines agents ask to type into another member's terminal"},
@@ -112,6 +112,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"SELECT name FROM _migrations WHERE version = 112", "add check jobs, their approval and budget, and one run history"},
 		{"SELECT name FROM _migrations WHERE version = 113", "keep the latest failed start of a scheduled job"},
 		{"SELECT name FROM _migrations WHERE version = 114", "let the user lift the daily limits and the approval of check jobs"},
+		{"SELECT name FROM _migrations WHERE version = 115", "record when a scheduled job was last changed"},
 		{"SELECT COUNT(*) FROM pragma_foreign_key_check", "0"},
 	} {
 		var got string
@@ -361,6 +362,22 @@ func TestCheckLimitMigrationKeepsTheBudget(t *testing.T) {
 	}
 }
 
+func TestJobChangeMigrationKeepsJobs(t *testing.T) {
+	parallelStorageFixture(t)
+	conn := predecessor(t, 114)
+	execMigrationTest(t, conn, `INSERT INTO orchestration_jobs(id,revision,message,schedule,pause_by,pause_ms) VALUES('job',3,'send','{}','person',1)`)
+	if err := migrateThrough(t.Context(), conn, 115); err != nil {
+		t.Fatal(err)
+	}
+	var kept bool
+	if err := conn.QueryRowContext(t.Context(), "SELECT revision=3 AND changed_ms IS NULL FROM orchestration_jobs WHERE id='job'").Scan(&kept); err != nil || !kept {
+		t.Fatalf("the job changed: %t, %v", kept, err)
+	}
+	if _, err := conn.ExecContext(t.Context(), "UPDATE orchestration_jobs SET changed_ms=0"); err == nil {
+		t.Fatal("an impossible time was stored")
+	}
+}
+
 func TestCheckLimitMigrationRefusesACustomBudget(t *testing.T) {
 	parallelStorageFixture(t)
 	conn := predecessor(t, 113)
@@ -592,7 +609,7 @@ func TestHookFlusherRequiresCurrentSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 114, found 113") {
+	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 115, found 114") {
 		if flusher != nil {
 			_ = flusher.Close()
 		}

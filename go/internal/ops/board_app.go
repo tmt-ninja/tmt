@@ -109,6 +109,7 @@ type boardApp struct {
 	// inFlight counts action-lane jobs not yet applied.
 	reload          reloadWatch
 	pendingResume   *boardResume
+	pendingTyping   *carriedTyping
 	inFlight        int
 	listShown       bool // the Agents list is on this frame
 	savingPlacement bool

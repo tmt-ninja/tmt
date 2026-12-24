@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/rivo/uniseg"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -72,6 +73,27 @@ type Editor struct {
 // NewEditor creates an Editor initialized with text and caret at end.
 func NewEditor(text string) Editor {
 	return Editor{text: text, cursor: len(text)}
+}
+
+// RestoreEditor rebuilds an editor from its text, caret and folds; false
+// when they do not fit the text or each other.
+func RestoreEditor(text string, cursor int, folds []Fold) (Editor, bool) {
+	e := Editor{text: text, cursor: cursor}
+	if !utf8.ValidString(text) || cursor < 0 || cursor > len(text) || boundaryAfter(text, cursor) != cursor {
+		return Editor{}, false
+	}
+	end := 0
+	for _, fold := range folds {
+		source := fold.Source
+		if source.Start < end || source.IsEmpty() || source.End > len(text) ||
+			boundaryAfter(text, source.Start) != source.Start || boundaryAfter(text, source.End) != source.End {
+			return Editor{}, false
+		}
+		end = source.End
+		e.nextFold = max(e.nextFold, fold.ID)
+	}
+	e.folds = slices.Clone(folds)
+	return e, true
 }
 
 // Equal compares logical draft state, ignoring cached layout geometry.

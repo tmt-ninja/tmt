@@ -17,6 +17,7 @@ import './colab-header.css';
 import { QuickSwitcherControl } from './quick-switcher-control.js';
 import { SharedTopBar } from './shared-top-bar.js';
 import { useDocumentStrip } from './document-tabs.js';
+import { PageStateChip } from './page-bar-summary.js';
 import { useMedia } from './use-media.js';
 import { getThemeChoice, subscribeTheme } from './theme.js';
 import { setStoredTheme, THEMES } from '@tmt/browser-ui/theme';
@@ -294,7 +295,7 @@ export function ColabHeader({
         surface="flat"
         pillAgent={pillAgent}
         pillTitle={
-          // Open tabs already name the page, so the pill keeps to its module.
+          // The window's tabs already name the page, so the pill keeps to its module.
           !tabs && (structuredPage ? !titleAway : pageRoute && scrolled)
             ? { title, icon: titleIcon, ticket: workNumber, summary: pillSummary }
             : undefined
@@ -363,14 +364,15 @@ export function ColabHeader({
           ) : undefined
         }
         status={
-          chipsAside && headingSuffix !== undefined ? (
-            <>
+          <>
+            {chipsAside && headingSuffix !== undefined && (
               <div className="colab-topbar-chips">{headingSuffix}</div>
-              {status}
-            </>
-          ) : (
-            status
-          )
+            )}
+            {tabs && structuredPage && !titleAway && pillSummary && (
+              <PageStateChip {...pillSummary} />
+            )}
+            {status}
+          </>
         }
         actions={actions}
       />

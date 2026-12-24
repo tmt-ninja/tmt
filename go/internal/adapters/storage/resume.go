@@ -399,12 +399,12 @@ func hashResumeFence(values [3][][]any) (core.ResumeFence, error) {
 	return core.ResumeFence{Version: resumeFenceVersion, Digest: sha256.Sum256(encoded)}, nil
 }
 
-func (r bindingRows) VerifyResume(expected core.ResumeSnapshot, plan core.ResumePlan) error {
+func (r bindingRows) VerifyResume(expected core.ResumeSnapshot) error {
 	current, err := r.readExpectedResume(expected)
 	if err != nil {
 		return err
 	}
-	return resumeRefusal(current, true, plan)
+	return resumeRefusal(current, true)
 }
 
 func (r bindingRows) readExpectedResume(expected core.ResumeSnapshot) (*core.ResumeSnapshot, error) {
@@ -531,7 +531,7 @@ func (r bindingRows) BeginResumeLaunch(intent ports.LaunchIntent) (*ports.Launch
 	if err != nil {
 		return nil, err
 	}
-	if err := resumeRefusal(current, true, intent.Resume.ResumePlan); err != nil {
+	if err := resumeRefusal(current, true); err != nil {
 		return nil, err
 	}
 	// Distinct launches must never share the pending generation.
@@ -733,7 +733,7 @@ func (r bindingRows) recordResumeExit(exit ports.ResumeLaunchExit, binding core.
 // caller-carried evidence. The database stores the native preference digest.
 func resumeAdmissionFence(expected core.ResumeExpectation, successor core.ResumeFence) core.ResumeFence {
 	plan := expected.ResumePlan
-	prefix := fmt.Sprintf("tmt-resume-admission:%t:", plan.Retry)
+	prefix := "tmt-resume-admission:"
 	if plan.Channel != nil {
 		prefix += fmt.Sprintf("%t:", *plan.Channel)
 	}
@@ -831,9 +831,9 @@ func (r bindingRows) verifyResumeLaunch(intent ports.LaunchIntent) error {
 			*pending != intent.CreatedAtMs {
 			return resumeDrift()
 		}
-		return resumeRefusal(current, true, intent.Resume.ResumePlan)
+		return resumeRefusal(current, true)
 	}
-	return resumeRefusal(current, false, core.ResumePlan{})
+	return resumeRefusal(current, false)
 }
 
 func (r bindingRows) exactResumePreferences(intent ports.LaunchIntent) (*core.ResumeSnapshot, error) {
@@ -868,7 +868,7 @@ func resumeDrift() *core.RequestFailure {
 	}
 }
 
-func resumeRefusal(snapshot *core.ResumeSnapshot, allowPending bool, plan core.ResumePlan) error {
+func resumeRefusal(snapshot *core.ResumeSnapshot, allowPending bool) error {
 	name, selected := snapshot.Identity.Name, snapshot.Selected
 	if selected == nil {
 		return &core.RequestFailure{
@@ -882,12 +882,6 @@ func resumeRefusal(snapshot *core.ResumeSnapshot, allowPending bool, plan core.R
 	// alike. plan.Channel records the selected policy and fences drift through
 	// the resume digest, so no channel case is refused here.
 	switch {
-	case selected.StaleAtMs != nil && !plan.Retry:
-		result.Code = "RESUME_UNAVAILABLE"
-		result.Reason = "session_stale"
-		result.Message = fmt.Sprintf("%s's remembered %s session looked gone when it was last resumed. "+
-			"Forget it with: tmt resume --forget %s; try it once more with: tmt resume --retry %s. "+
-			"Start fresh from its notes: tmt resume --new -- %s", name, selected.Driver, name, name, core.CommandWord(string(name)))
 	case selected.PendingAtMs != nil && !allowPending:
 		result.Code = "RESUME_UNAVAILABLE"
 		result.Reason = "session_pending"

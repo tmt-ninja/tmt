@@ -55,7 +55,7 @@ func TestPiResumeProjectsTheConcreteModelLikeNative(t *testing.T) {
 	if got := argv["go"]["auto"]; !strings.Contains(got, `"--session"`) || strings.Contains(got, "--model") {
 		t.Fatalf("Go resume argv with a placeholder model = %s", got)
 	}
-	if got := argv["go"]["missing"]; !strings.HasPrefix(got, "refused 1: ") || !strings.Contains(got, "session is gone or expired") {
+	if got := argv["go"]["missing"]; !strings.HasPrefix(got, "refused 1: ") || !strings.Contains(got, "pi no longer has its conversation ") {
 		t.Fatalf("Go resume without a transcript = %s", got)
 	}
 	// Native run.rs remember_channel: a flagless resume never writes the choice.

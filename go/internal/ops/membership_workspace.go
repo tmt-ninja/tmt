@@ -10,16 +10,16 @@ import (
 // same Core ports and membership service as the CLI. Frozen room and
 // identity IDs are authority; a display name never picks another target.
 
-// admit is RoomTarget::admit: the room is still the one reviewed.
+// admit is the reviewed squad for a write that goes by its name. Others who
+// joined or left do not concern it.
 func (r roomTarget) admit(core *Core) (*Squad, *SquadError) {
 	shown, err := core.JSON("room", "show", r.id)
 	if err != nil {
 		return nil, err
 	}
 	room := Path(shown, "room")
-	revision, _ := U64(Path(room, "revision"))
-	if Path(room, "id") != r.id || Path(room, "name") != roomName(r.name) || revision != r.revision || Path(room, "retired") != false {
-		return nil, roomChanged("The displayed squad changed; close and refresh before applying.")
+	if Path(room, "id") != r.id || Path(room, "name") != roomName(r.name) || Path(room, "retired") != false {
+		return nil, roomChanged("Squad " + r.name + " was renamed or deleted in the meantime. Nothing was changed.")
 	}
 	return &Squad{Name: r.name, RoomID: r.id}, nil
 }
@@ -158,7 +158,7 @@ func applyWorkspace(core *Core, config *Config, op *workspaceOperation, publicat
 		}
 		return AddMembers(core, squad, layout, []string{member})
 	case "lead":
-		squad, err := admitted()
+		squad, err := op.room.current(core)
 		if err != nil {
 			return Outcome{}, err
 		}
@@ -215,8 +215,7 @@ func applyWorkspace(core *Core, config *Config, op *workspaceOperation, publicat
 		if _, err := admitted(); err != nil {
 			return Outcome{}, err
 		}
-		revision := op.room.revision
-		return RenameSquad(core, config, RenameRequest{RoomID: op.room.id, Old: op.room.name, New: op.name, ExpectedRevision: &revision})
+		return RenameSquad(core, config, RenameRequest{RoomID: op.room.id, Old: op.room.name, New: op.name})
 	}
 	return Outcome{}, unavailable("Unknown workspace operation.")
 }

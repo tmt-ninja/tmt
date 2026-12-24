@@ -96,7 +96,7 @@ func (c command) opening(setting bool) control.OpenOptions {
 	o := control.OpenOptions{Open: c.has("open"), NoOpen: c.has("no-open"), Setting: setting, JSON: c.json,
 		Terminal: c.name == "launch" || clistyle.DetectInteraction(false, os.Stdin, c.out, c.stderr).Stdout,
 		Linux:    runtime.GOOS == "linux", WSL: set("WSL_DISTRO_NAME") || set("WSL_INTEROP"), CI: set("CI"), Agent: set("TMT_AGENT"),
-		SSH: set("SSH_CONNECTION") || set("SSH_CLIENT") || set("SSH_TTY"), Display: set("DISPLAY") || set("WAYLAND_DISPLAY")}
+		SSH: invoke.OverSSH(), Display: invoke.HasDisplay()}
 	if o.Allowed() {
 		o.Launch = platformOpener(runtime.GOOS, o.WSL, invoke.Getenv("PATH"))
 	}

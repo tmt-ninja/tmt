@@ -6,7 +6,11 @@
   "origin": [
     8844,
     8732,
-    8875
+    8875,
+    8927,
+    8948,
+    8959,
+    8960
   ],
   "start": [
     "21 members in one team: tmux and built-in host, Claude and Codex.",
@@ -103,7 +107,10 @@
     {
       "name": "coldls",
       "runs": 20,
-      "what": "a reboot, then an upgrade; the person types `tmt ls` first"
+      "what": "a reboot, then an upgrade; the person types `tmt ls` first",
+      "open": [
+        8927
+      ]
     },
     {
       "name": "coldboard",
@@ -118,12 +125,131 @@
     {
       "name": "busy",
       "runs": 5,
-      "what": "a reboot, and each tmux call takes 0.3 s longer, as on a busy computer (#8948)"
+      "what": "a reboot, and each tmux call takes 0.3 s longer, as on a busy computer (#8948)",
+      "open": [
+        8948
+      ]
     },
     {
       "name": "busier",
       "runs": 5,
-      "what": "the same with 0.6 s"
+      "what": "the same with 0.6 s",
+      "open": [
+        8948
+      ]
+    },
+    {
+      "name": "partial",
+      "runs": 5,
+      "what": "most of the team came back by hand and was saved, then the computer went down again (#8959)",
+      "open": [
+        8959
+      ]
+    },
+    {
+      "name": "newteam",
+      "runs": 5,
+      "what": "two new members start before the restore (#8959)",
+      "open": [
+        8959
+      ]
+    },
+    {
+      "name": "unboundtmux",
+      "runs": 5,
+      "what": "a member detached on purpose, in a team of two (#8959)",
+      "open": [
+        8959
+      ]
+    },
+    {
+      "name": "unboundpty",
+      "runs": 5,
+      "what": "the same on the built-in host (#8959)",
+      "open": [
+        8959
+      ]
+    },
+    {
+      "name": "moved",
+      "runs": 5,
+      "what": "a member moved from the built-in host to tmux (#8959)",
+      "open": [
+        8959
+      ]
+    },
+    {
+      "name": "badlatest",
+      "runs": 5,
+      "what": "latest.json is damaged, and a member starts after that (#8960)",
+      "open": [
+        8960
+      ]
+    },
+    {
+      "name": "badoldest",
+      "runs": 5,
+      "what": "the same with the oldest saved generation",
+      "open": [
+        8960
+      ]
+    },
+    {
+      "name": "badnewest",
+      "runs": 5,
+      "what": "the same with the newest saved generation",
+      "open": [
+        8960
+      ]
+    },
+    {
+      "name": "badindex",
+      "runs": 5,
+      "what": "generations.json is damaged (#8960)",
+      "open": [
+        8960
+      ]
+    },
+    {
+      "name": "together",
+      "runs": 5,
+      "what": "two terminals restore at the same moment (#8960)",
+      "open": [
+        8960
+      ]
+    },
+    {
+      "name": "interrupted",
+      "runs": 5,
+      "what": "Ctrl-C after the layout and before the first start, then a second restore (#8948)",
+      "open": [
+        8948
+      ]
+    },
+    {
+      "name": "pruned",
+      "runs": 5,
+      "what": "eight new members start, one save each, before the restore (#8959)",
+      "open": [
+        8959
+      ]
+    },
+    {
+      "name": "unknown",
+      "runs": 5,
+      "what": "a second restore while a live member is between two conversations (#8960)",
+      "open": [
+        8960
+      ]
+    },
+    {
+      "name": "midreboot",
+      "runs": 5,
+      "what": "a restore on a busy computer stops in the middle, then the whole computer restarts (#8948, #8959)",
+      "open": [
+        8948,
+        8959
+      ]
     },
     {
       "name": "stores",

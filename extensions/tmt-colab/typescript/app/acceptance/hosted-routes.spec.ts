@@ -719,7 +719,17 @@ test('hosted routes start below the pill and scroll behind it without clipping o
                   const main = document.querySelector('.tmt-ui-shell-main')!;
                   const content = selector ? main.querySelector(selector)! : main;
                   const scroller = selector ? content : document.scrollingElement!;
-                  const x = button.getBoundingClientRect().right + 40;
+                  // The empty bar: the first place past the pill where nothing stands, nor the room
+                  // for a finger around it (#8814).
+                  const taken = [
+                    ...document.querySelectorAll(
+                      '.tmt-ui-shell-bar :is(.tmt-ui-document-tabs > *, .tmt-ui-topbar-title :is(button, .tmt-ui-topbar-title-current), .tmt-ui-topbar-controls *)',
+                    ),
+                  ]
+                    .map((node) => node.getBoundingClientRect())
+                    .filter((box) => box.width);
+                  let x = button.getBoundingClientRect().right + 40;
+                  while (taken.some((box) => x > box.left - 8 && x < box.right + 8)) x += 1;
                   const hit = document.elementFromPoint(x, 20);
                   return {
                     xInViewport: x < innerWidth,
@@ -733,6 +743,25 @@ test('hosted routes start below the pill and scroll behind it without clipping o
               .toEqual({ xInViewport: true, scroll, hitsContent: true, shellHit: false })
               .catch(async (error: unknown) => {
                 const after = await scrollGeometry().catch(() => null);
+                // What stands in the bar at the tested height, from left to right.
+                const barTakes = await page
+                  .evaluate(() => {
+                    const found: string[] = [];
+                    let last: Element | null = null;
+                    for (let x = 0; x < innerWidth; x += 2) {
+                      const hit = document.elementFromPoint(x, 20);
+                      if (hit === last) continue;
+                      last = hit;
+                      const box = hit?.getBoundingClientRect();
+                      found.push(
+                        hit?.closest('.tmt-ui-shell-bar')
+                          ? `${x} ${hit.tagName}.${hit.getAttribute('class')} ${box!.left}-${box!.right}`
+                          : `${x} content`,
+                      );
+                    }
+                    return found;
+                  })
+                  .catch(() => null);
                 console.log(
                   '#7442 hosted scroll',
                   JSON.stringify({
@@ -742,6 +771,7 @@ test('hosted routes start below the pill and scroll behind it without clipping o
                     scroll,
                     before,
                     after,
+                    barTakes,
                   }),
                 );
                 throw error;
@@ -760,14 +790,19 @@ test('hosted routes start below the pill and scroll behind it without clipping o
             }
             await capture('scrolled');
             if (route.name === 'colab') {
-              const title = pill.locator('.tmt-ui-shell-pill-title');
+              // Its tab names the page; a phone has the name beside its tabs button (#8814).
+              const title = bar.locator(
+                width === 390 ? '.tmt-ui-topbar-title-current' : '[data-document-tab]',
+              );
               await expect(title).toHaveAttribute(
                 'title',
                 'A long Colab page heading that must leave room beside the pill',
               );
+              // The page's head has the icon; the bar's room is the name's.
+              await expect(bar.locator('.page-icon-bar:visible')).toHaveCount(0);
               await title.hover();
               expect(await title.evaluate((node) => node.matches(':hover'))).toBe(true);
-              await title.click();
+              await pill.click();
               await expect(pill).toHaveAttribute('aria-expanded', 'true');
               await page.keyboard.press('Escape');
               await expect(pill).toHaveAttribute('aria-expanded', 'false');

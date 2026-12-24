@@ -134,6 +134,7 @@ type OrchJob struct {
 	Pending        *OrchJobPending
 	Legacy         *OrchJobLegacy
 	Check          *JobCheck // nil for a message job
+	ChangedMs      *int64    // nil for a job older than the column
 	OwnerRetired   bool
 	OwnerAvailable bool
 }

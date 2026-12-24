@@ -14,13 +14,13 @@
   "steps": [
     "Open the member's terminal and type, or type a message and close it without sending.",
     "Install another version of the programs.",
-    "Wait 6 s, then go on typing, or open the message again."
+    "Wait 6 s, then go on typing, or open the message again. For `during`: type without a stop while the board reloads."
   ],
   "expect": [
     "Every key arrives at the member, in order; the terminal stays open.",
     "No key starts something on the board.",
     "The text of the message is still there.",
-    "The board moves to the new version once the terminal is closed, and says that a version waits if it holds the reload back."
+    "The board moves to the new version, at the latest once the terminal is closed, and says that a version waits if it holds the reload back."
   ],
   "symptom": [
     "The terminal closes by itself after an upgrade. Letters open forms or rename members. An unsent message is gone."
@@ -28,12 +28,14 @@
   "control": "Typed text arrives, and a closed draft is kept, before the new version comes.",
   "proof": {
     "fails_on": [
-      "6b4e544c32"
+      "6b4e544c32",
+      "0a9aadd745 for during, during-panel"
     ],
     "passes_on": [
-      "bed07f548d"
+      "bed07f548d",
+      "3834e76773 (#8972) for during, during-panel"
     ],
-    "by": "qa-claude, 3 runs of each variant on main with #8861"
+    "by": "qa-claude; the script of during is from tui-claude-10"
   },
   "needs": {
     "platform": [
@@ -56,6 +58,22 @@
       "name": "keys",
       "runs": 3,
       "what": "typing in the member's full screen"
+    },
+    {
+      "name": "during",
+      "runs": 5,
+      "what": "keys typed without a stop during five reloads, the terminal in full screen",
+      "open": [
+        8850
+      ]
+    },
+    {
+      "name": "during-panel",
+      "runs": 5,
+      "what": "the same in the terminal panel beside the list",
+      "open": [
+        8850
+      ]
     },
     {
       "name": "draft",

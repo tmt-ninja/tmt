@@ -243,9 +243,9 @@ func restoreBuiltinMember(
 		}
 	case "stale_requires_retry":
 		if !fresh {
-			command := row.retryCommand("--retry")
+			command := row.retryCommand("")
 			row.Reason = "stale"
-			row.Message = "needs you (stale conversation; " + command + ")"
+			row.Message = "needs you (its last start failed; " + command + ")"
 			row.Retry = &command
 			return row
 		}

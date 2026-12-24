@@ -1452,6 +1452,7 @@ const COLAB_CONTAINER_COMMANDS = ['./cmd/tmt', './cmd/tmt-remote', './cmd/tmt-co
 const COLAB_ACCEPTANCE_COMMANDS = [
   ...COLAB_CONTAINER_COMMANDS,
   './test/fixtures/provider-script-fixture',
+  './test/fixtures/serve-proxy-fixture',
 ];
 
 /**

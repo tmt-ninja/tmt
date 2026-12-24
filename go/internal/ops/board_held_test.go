@@ -35,37 +35,115 @@ func reloadsAsProgram(t *testing.T, b *BoardSession, program string) {
 	}
 }
 
-func TestAnUpgradeLeavesAFullScreenTerminalOpenAndTyping(t *testing.T) {
+func TestAReloadCarriesTheTerminalWithTheKeys(t *testing.T) {
 	h := newHostedTerminal(t, "ready")
+	h.b.layer = "default"
 	upgrade, program := upgradeUnder(t, h.b.app)
+	directory := h.b.app.reload.directory
 	upgrade()
 	now := time.Now()
-	if h.b.ReloadDue(now.Add(time.Minute), now) || !h.b.Tick(now) {
-		t.Fatal("the upgrade must wait for the terminal and show at once")
+	if h.b.ReloadDue(now.Add(reloadIdle/2), now) {
+		t.Fatal("the reload must wait for a quiet moment")
 	}
-	if !bufferContains(h.draw(), "reload waiting · ") {
-		t.Fatal("the header must say that a reload waits")
+	if !h.b.ReloadDue(now.Add(reloadIdle), now) {
+		t.Fatalf("an open terminal holds the reload: %q", h.b.app.reloadWaiting())
 	}
-	h.input("q")
-	h.input("x")
-	if got := h.sent(); got != "qx" || !h.b.app.isFramed() || h.b.Quit() {
-		t.Fatalf("the member got %q", got)
-	}
-	h.input("\x07")
-	left := now.Add(2 * time.Minute)
-	if h.b.app.isFramed() || h.b.ReloadDue(left.Add(reloadIdle/2), left) {
-		t.Fatal("the reload must wait for a quiet moment after the terminal")
-	}
-	if !h.b.ReloadDue(left.Add(reloadIdle), left) {
-		t.Fatal("an idle board reloads once the terminal is left")
+	carried := takeResume(directory, os.Getpid(), nowMS())
+	if carried == nil || carried.typing == nil || !carried.typing.framed || carried.typing.terminal != sceneMember {
+		t.Fatalf("carried %+v", carried)
 	}
 	reloadsAsProgram(t, h.b, program)
+
+	// The next board opens the terminal, and it gets what was typed meanwhile.
+	next := newHostedTerminal(t, "ready")
+	next.b.app.closeMemberFrame()
+	next.b.app.pendingTyping = carried.typing
+	next.b.app.pendingTyping.since = now
+	next.b.Input(tui.KeyInputEvent(tui.CharKey('q'), tui.KeyModNone))
+	if next.b.app.isFramed() || next.b.Quit() {
+		t.Fatal("a key went to the board and not to the terminal")
+	}
+	next.b.restoreTyping(now)
+	if !next.b.app.isFramed() || next.b.app.pendingTyping != nil {
+		t.Fatal("the terminal is not open again")
+	}
 }
 
-func TestAnUpgradeKeepsAnUnsentDraftUntilThePersonAgrees(t *testing.T) {
+func TestATerminalStateThatOnlyThisProcessKnowsHoldsAReload(t *testing.T) {
+	for name, keep := range map[string]func(a *boardApp){
+		"menu":     func(a *boardApp) { a.terminal.setMenu(ptr(menuSession)) },
+		"pressed":  func(a *boardApp) { a.terminal.pressed = true },
+		"scrolled": func(a *boardApp) { a.terminal.view(sceneMember).screen.Scrolled = 3 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHostedTerminal(t, "ready")
+			upgrade, _ := upgradeUnder(t, h.b.app)
+			upgrade()
+			keep(h.b.app)
+			now := time.Now()
+			if h.b.ReloadDue(now.Add(time.Minute), now) || !strings.Contains(h.b.app.reloadWaiting(), "leave the terminal") {
+				t.Fatalf("the reload would lose it: %q", h.b.app.reloadWaiting())
+			}
+		})
+	}
+}
+
+func TestACarriedTerminalThatIsGoneSaysSo(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	b := &BoardSession{app: a}
+	now := time.Now()
+	a.pendingTyping = &carriedTyping{framed: true, terminal: "pty_gone", since: now}
+	b.Input(tui.PasteInputEvent("words"))
+	b.restoreTyping(now.Add(carriedTypingWait / 2))
+	if a.pendingTyping == nil {
+		t.Fatal("gave up too soon")
+	}
+	b.restoreTyping(now.Add(carriedTypingWait))
+	if a.pendingTyping != nil || !strings.Contains(a.terminals.lost, "Your typing was not sent.") {
+		t.Fatalf("the person must know: %q", a.terminals.lost)
+	}
+}
+
+func TestAReloadCarriesTalkDrafts(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	b := &BoardSession{app: a, layer: "default"}
+	upgrade, program := upgradeUnder(t, a)
+	directory := a.reload.directory
+	key := draftKey{"33333333-3333-4333-8333-333333333333", sceneMember}
+	text := tui.NewEditor("")
+	text.InsertFolded("quoted words", "Quote · worker", messageLimit)
+	text.Insert("\n\nmy answer 草稿", messageLimit) // Wide text is test data.
+	text.InsertFolded("a long\npaste", "Pasted · 2 lines", messageLimit)
+	text.Key(plainKey(tui.KeyCode{Kind: tui.KeyLeft}), 80, messageLimit)
+	quote := quoteSource{exact: true, start: 3, end: 15, key: messageKey{"s", "l", "q", "r", exchangeReply}}
+	a.composer.drafts = map[draftKey]composerDraft{key: {text: text, keepReply: true, inlineQuotes: map[uint64]quoteSource{text.Folds()[0].ID: quote}}}
+	upgrade()
+	if !b.ReloadDue(time.Now().Add(time.Minute), time.Time{}) {
+		t.Fatal("a draft that is carried does not hold the reload")
+	}
+	carried := takeResume(directory, os.Getpid(), nowMS())
+	if carried == nil {
+		t.Fatal("no state was written before the board ended")
+	}
+	next := sceneBoard(t, boardLooks()[0].look)
+	next.pendingResume = carried
+	next.restorePending()
+	got, ok := next.composer.drafts[key]
+	if !ok || !got.text.Equal(&text) || !got.keepReply || len(got.inlineQuotes) != 1 || got.inlineQuotes[text.Folds()[0].ID] != quote {
+		t.Fatalf("carried %+v", got)
+	}
+	next.composeTalk(*next.workspace.Selected, "worker", "product")
+	if next.input == nil || next.input.text.String() != text.String() {
+		t.Fatalf("the message opens as %+v", next.input)
+	}
+	reloadsAsProgram(t, b, program)
+}
+
+func TestAnUpgradeKeepsADraftItCannotCarryUntilThePersonAgrees(t *testing.T) {
 	a := sceneBoard(t, boardLooks()[0].look)
 	b := &BoardSession{app: a}
 	upgrade, program := upgradeUnder(t, a)
+	a.reload.directory = "" // Nowhere to write the draft.
 	target := *a.workspace.Selected
 	a.composeTalk(target, "worker", "product")
 	typeText(a, "unsent words")
@@ -126,9 +204,6 @@ func TestEverythingKeptUnsentHoldsAReload(t *testing.T) {
 			row, _ := terminalTarget(*a.workspace.Selected, id)
 			a.terminals.members = map[string]*terminalMember{sceneMember: {rows: []terminalRow{{id: id, number: 1}}}}
 			a.workspace.Selected, a.terminals.typing = &row, &id
-		},
-		"message": func(a *boardApp) {
-			a.composer.drafts = map[draftKey]composerDraft{{"me", sceneMember}: {text: tui.NewEditor("x")}}
 		},
 		"checklist item": func(a *boardApp) {
 			draft := addNotesDraft()

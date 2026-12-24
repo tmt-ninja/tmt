@@ -1,0 +1,41 @@
+{
+  "id": "QA-148",
+  "title": "A shared page takes 300 changes and more",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8980,
+    8976
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
+    "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one."
+  ],
+  "steps": [
+    "300 separate changes from the browser of the second person, then 300 from both people and an MCP client together, on a page of 80 blocks.",
+    "Afterwards: type, comment, and edit a block with an MCP client. Open the page in a new browser."
+  ],
+  "expect": [
+    "No change is refused, on no side.",
+    "The service and every browser hold each change once, and all show the same page.",
+    "Text still appears within 2 seconds, and a new browser shows the page within 5 seconds."
+  ],
+  "symptom": [
+    "`COLAB_CAPACITY`: \"can retain at most 200 changes\", and agents cannot edit the page any more."
+  ],
+  "control": "The first 10 changes arrive on all sides.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}

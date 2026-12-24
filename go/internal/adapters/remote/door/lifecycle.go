@@ -30,6 +30,26 @@ func WithShutdown(stop *atomic.Bool, run func(context.Context) error) error {
 	return run(ctx)
 }
 
+// Every calls work once each interval, until the returned stop, which waits for
+// a call in progress.
+func Every(ctx context.Context, interval time.Duration, work func()) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	var loop sync.WaitGroup
+	loop.Go(func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				work()
+			}
+		}
+	})
+	return func() { cancel(); loop.Wait() }
+}
+
 // Close also covers a bound listener whose readiness was never published.
 func (d *Door) Close() error { return d.listener.Close() }
 

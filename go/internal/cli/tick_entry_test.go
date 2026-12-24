@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/url"
@@ -148,6 +149,10 @@ func TestTickCompetingClockLeavesHolderAndCoreDatabaseUntouched(t *testing.T) {
 	holder := checkStatus("running").Holder
 	if holder == nil || holder.PID != uint32(os.Getpid()) {
 		t.Fatalf("wrong clock holder: %+v", holder)
+	}
+	if text, want := string(invoke(0, "tick", "status")), fmt.Sprintf("pid      %d\n", os.Getpid()); !strings.Contains(text, want) ||
+		!strings.Contains(text, "version  test\n") || strings.ContainsAny(text, "{}") {
+		t.Fatalf("clock status for a person: %q", text)
 	}
 	for _, args := range [][]string{{"tick", "--json"}, {"tick", "run", "--json"}} {
 		body := invoke(5, args...)

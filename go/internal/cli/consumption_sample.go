@@ -134,6 +134,10 @@ func runForegroundUsageTick(ctx context.Context, root home.Root, executable stri
 		return
 	}
 	outcome := samplerOutcome(result, err)
+	// A worker that aborts its group says why first, only when asked to.
+	if err == nil && (result.Signal != 0 || result.ExitCode != 0) && len(result.Stdout) != 0 {
+		outcome += ": " + string(result.Stdout)
+	}
 	_, _ = fmt.Fprintf(stderr, "tmt: sampler %s\n", outcome)
 }
 
@@ -193,6 +197,9 @@ func (app application) runUsageSample(ctx context.Context, stdout io.Writer) int
 	}
 	outcome, err := app.sampleUsage(ctx, root, request, deadline)
 	if err != nil {
+		if invoke.Getenv("TMT_SAMPLE_DEBUG") == "worker" {
+			_, _ = fmt.Fprint(stdout, err)
+		}
 		return abortUsageSample()
 	}
 	if invoke.Getenv("TMT_SAMPLE_DEBUG") == "worker" {

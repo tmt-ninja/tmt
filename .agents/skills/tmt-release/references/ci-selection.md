@@ -155,8 +155,8 @@ run opens or updates one issue.
 
 Linux Go CI workers restore the module and build caches by OS, architecture
 and the hash of `go/go.mod` and `go/go.sum`. On pushes to main, Go race saves
-the test and check cache once a UTC day, and workers restore the newest entry,
-so they recompile only what changed since. Native process build seeds a separate
+the test and check cache once a UTC day, and workers restore the newest dated
+entry, so they recompile only what changed. Native process build seeds a separate
 Linux x64 cache for its `-trimpath` builds and the x64 runtime build, on a miss.
 Both save only after successful steps. PRs, merge groups and dispatches are read-only.
 All builds still run and tests retain `-count=1` on a hit.

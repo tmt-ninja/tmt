@@ -62,7 +62,9 @@ const crowd = [
   page(12, '週報', { team: 'tmt-core' }),
   page(13, 'Untitled'),
   page(14, 'Untitled'),
-  ...Array.from({ length: 6 }, (_, at) => page(15 + at, `Topic ${15 + at}`)),
+  { ...page(15, 'Topic 15'), icon: '🧭' },
+  { ...page(16, 'Topic 16'), archived: true },
+  ...Array.from({ length: 4 }, (_, at) => page(17 + at, `Topic ${17 + at}`)),
 ];
 const WORDS = 'The words of a page that a team has kept for some weeks. '.repeat(4);
 /** 131 threads of a page, one with 281 comments. */

@@ -47,21 +47,40 @@ func TestAnEndedMemberStartsAgainFromItsViewOnTheBoard(t *testing.T) {
 			t.Fatalf("no signal sent: %q is not this test's own directory (%q)", bin, dir)
 		}
 		// The member's terminal outlives every client. Whatever state the test
-		// left it in, end what runs from this test's own directory.
+		// left it in, end what runs from this test's own directory: the agent
+		// first. Hooks and their writes end by themselves; a signal would leave
+		// a write's log behind.
 		w.until("ended", func() bool {
 			table, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: "/bin/ps", Args: []string{"-A", "-ww", "-o", "pid=,args="}, Env: w.env, Dir: world, Timeout: 5 * time.Second, MaxOut: 8 << 20})
 			if err != nil || table.ExitCode != 0 {
 				return false
 			}
-			left := 0
+			var agents, rest []string
+			writing := false
 			for line := range strings.Lines(string(table.Stdout)) {
 				id, args, _ := strings.Cut(strings.TrimSpace(line), " ")
-				if pid, err := strconv.Atoi(id); err == nil && pid > 1 && strings.HasPrefix(strings.TrimSpace(args), bin+"/") {
-					left++
-					_, _ = clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: "/bin/kill", Args: []string{"-TERM", id}, Env: w.env, Dir: world, Timeout: 5 * time.Second, MaxOut: 1 << 10})
+				pid, err := strconv.Atoi(id)
+				fields := strings.Fields(args)
+				if err != nil || pid <= 1 || len(fields) == 0 || !strings.HasPrefix(fields[0], bin+"/") {
+					continue
+				}
+				switch {
+				case fields[0] == filepath.Join(bin, "claude"):
+					agents = append(agents, id)
+				case len(fields) > 1 && strings.HasPrefix(fields[1], "__") && fields[1] != "__pty-serve":
+					writing = true
+				default:
+					rest = append(rest, id)
 				}
 			}
-			return left == 0
+			end := agents
+			if len(agents) == 0 && !writing {
+				end = rest
+			}
+			for _, id := range end {
+				_, _ = clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: "/bin/kill", Args: []string{"-TERM", id}, Env: w.env, Dir: world, Timeout: 5 * time.Second, MaxOut: 1 << 10})
+			}
+			return len(agents)+len(rest) == 0 && !writing
 		})
 	})
 	w.run(0, "ops", "squad", "init", "product")

@@ -9,7 +9,7 @@
 //	$HOME/turns.jsonl       one line per message, with the session
 //	$HOME/hooks.jsonl       what TMT answered to each hook; a provider reads it as context
 //
-// Lines it understands: /exit, /quit, /crash, "/busy SECONDS" and
+// Lines it understands: /exit, /quit, /crash, /half-clear, "/busy SECONDS" and
 // "sh:COMMAND". Ctrl-Z suspends it and Ctrl-C ends it. $HOME/suspend holds
 // "itself" or "group" to stop the process or its group; without it, see suspend.
 // The file $HOME/slowend says how long it needs to end, for example 2s;
@@ -221,6 +221,10 @@ func (a *agent) turns(lines <-chan string, leave func(int)) {
 		text = strings.Trim(text, "\x1b \t")
 		if a.provider && (text == "/exit" || text == "/quit") { // TMT ends Codex with /quit.
 			leave(0)
+		}
+		if text == "/half-clear" { // The first half of /clear: the old conversation ended, the new one did not start yet.
+			a.hook("SessionEnd", map[string]any{"reason": "clear"})
+			continue
 		}
 		if text == "/crash" {
 			syscall.Kill(os.Getpid(), syscall.SIGKILL)

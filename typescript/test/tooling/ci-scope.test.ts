@@ -5251,9 +5251,11 @@ describe('required CI gate', () => {
     ]) {
       const restore = workflow!.split(` - &${anchor}\n`)[1]!.split('\n      - ')[0]!;
       expect(restore).toContain('uses: actions/cache/restore@v4');
-      // A saved exact key would pin every job to that day's sources; the prefix takes the newest.
+      // A saved exact key would pin every job to that day's sources. Only the dated prefix:
+      // an entry named like the bare prefix would win over every dated one.
       expect(restore).toContain(`key: ${prefix}-newest\n`);
-      expect(restore).toContain(`restore-keys: ${prefix}`);
+      expect(restore).toContain(`restore-keys: ${prefix}-`);
+      expect(restore).not.toContain('restore-keys: |');
       expect(workflow).toContain(`      - *${anchor}`);
     }
     const writer = ci.split('\n  go-race:\n')[1]!.split('\n  unit-tests:')[0]!;
@@ -6353,13 +6355,15 @@ describe('required CI gate', () => {
       'CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture\n'
     );
     expect(binaries).toContain(
-      'cp go/bin/examples/provider-script-fixture "$out/real-binaries/examples/"'
+      'cp go/bin/examples/provider-script-fixture go/bin/examples/serve-proxy-fixture "$out/real-binaries/examples/"'
     );
-    // Built for the page store's browser test alone (#8101); archtest keeps its name out of every
-    // release and package step.
+    // Built for the browser tests of the page store (#8101) and of the owner's remote mount (#8762)
+    // alone; archtest keeps their names out of every release and package step.
     for (const line of [
       'sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab-unpackaged-page-store-on "$(cat go/internal/colabcmd/VERSION)"\n',
-      'cp go/bin/tmt-colab-unpackaged-page-store-on "$out/real-binaries/"\n',
+      '(cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,networkcolab -o bin/tmt-remote-unpackaged-network-colab ./cmd/tmt-remote)\n',
+      'CGO_ENABLED=0 go build -trimpath -o bin/examples/serve-proxy-fixture ./test/fixtures/serve-proxy-fixture\n',
+      'cp go/bin/tmt-colab-unpackaged-page-store-on go/bin/tmt-remote-unpackaged-network-colab "$out/real-binaries/"\n',
     ])
       expect(binaries).toContain(line);
     expect(binaries).not.toContain('-p tmt-adapters');
@@ -7412,6 +7416,7 @@ describe('Colab acceptance Go sources', () => {
       'cmd/tmt-remote',
       'cmd/tmt-colab',
       'test/fixtures/provider-script-fixture',
+      'test/fixtures/serve-proxy-fixture',
     ]);
     for (const dir of found)
       for (const name of readdirSync(path.join(repository, 'go', dir)))

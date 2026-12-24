@@ -723,9 +723,17 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 	s.hub.Unlock()
 	// A projection failure cannot undo the durable append. The list
 	// retries missed bindings on its next verified fold.
-	if e.Namespace == colabstore.Own && accepted == colabstore.New && !checkpoint {
+	if accepted == colabstore.New && !checkpoint {
 		if view, readErr := s.owner.Read(ctx, f.Page); readErr == nil {
-			_, _ = s.owner.QuestionStates(ctx, view, true)
+			if e.Namespace == colabstore.Own {
+				_, _ = s.owner.QuestionStates(ctx, view, true)
+			}
+			// This device's changes count toward the page's limit too.
+			if len(view.DueTails(s.local)) > 0 {
+				s.hub.Lock()
+				s.combineTails(ctx, f.Page)
+				s.hub.Unlock()
+			}
 		}
 	}
 	return err

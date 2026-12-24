@@ -2,9 +2,11 @@
 // own turns: it reports its hooks, answers a handoff, resumes a session and
 // ends on TERM. A file <name>-<mode> in TMT_FAKE_AGENT/mode changes it:
 // stubborn ignores TERM, die exits at start, login waits for a key before its
-// session starts, silent leaves a handoff unanswered, slow answers it late,
-// still leaves the prompt it was started with alone. Every start, turn and end
-// is a line in TMT_FAKE_AGENT/log.jsonl.
+// session starts, silent leaves a handoff unanswered, slow holds its answer to
+// one while the file exists, work holds the turn a "work" prompt starts while
+// the file exists, still leaves the prompt it was started with alone. Every
+// start, turn and end is a line in TMT_FAKE_AGENT/log.jsonl. What a hook says
+// on stderr, such as a spent budget, is in TMT_FAKE_AGENT/hooks.log.
 package main
 
 import (
@@ -16,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -36,19 +39,18 @@ type record struct {
 }
 
 type agent struct {
-	name, dir, tmt  string
-	session, model  string
-	effort, prompt  string
-	resumed, began  bool
-	hooks           map[string][]string
-	answer, seconds *regexp.Regexp
+	name, dir, tmt string
+	session, model string
+	effort, prompt string
+	resumed, began bool
+	hooks          map[string][]string
+	answer         *regexp.Regexp
 }
 
 func main() {
 	a := &agent{name: filepath.Base(os.Args[0]), dir: os.Getenv("TMT_FAKE_AGENT"), tmt: os.Getenv("TMT_EXECUTABLE"),
-		hooks:   map[string][]string{},
-		answer:  regexp.MustCompile(`reply (req_[0-9a-f-]+) --receipt (v2_[A-Za-z0-9_-]+)`),
-		seconds: regexp.MustCompile(`^work (\d+)`)}
+		hooks:  map[string][]string{},
+		answer: regexp.MustCompile(`reply (req_[0-9a-f-]+) --receipt (v2_[A-Za-z0-9_-]+)`)}
 	if !filepath.IsAbs(a.dir) || !filepath.IsAbs(a.tmt) || a.name != "claude" && a.name != "codex" {
 		fmt.Fprintln(os.Stderr, "fakeagent needs a private directory, a pinned tmt and a provider name")
 		os.Exit(2)
@@ -72,13 +74,24 @@ func (a *agent) log(kind, prompt string) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.OpenFile(filepath.Join(a.dir, "log.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	return a.append("log.jsonl", string(line)+"\n")
+}
+
+func (a *agent) append(name, text string) error {
+	file, err := os.OpenFile(filepath.Join(a.dir, name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	_, err = file.Write(append(line, '\n'))
+	_, err = file.WriteString(text)
 	return err
+}
+
+// hold waits while the test keeps the mode's file.
+func (a *agent) hold(name string) {
+	for a.is(name) {
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // fire runs the event's hooks one after another, as the providers do.
@@ -92,8 +105,15 @@ func (a *agent) fire(event string, body map[string]any) error {
 		cmd := exec.Command("/bin/sh", "-c", command)
 		cmd.Env = append(os.Environ(), "CLAUDE_PID="+strconv.Itoa(os.Getpid()))
 		cmd.Stdin = strings.NewReader(string(encoded))
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("%s hook: %w: %s", event, err, out)
+		var out, said strings.Builder
+		cmd.Stdout, cmd.Stderr = &out, &said
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("%s hook: %w: %s%s", event, err, out.String(), said.String())
+		}
+		if said.Len() > 0 {
+			if err := a.append("hooks.log", fmt.Sprintf("%s %s %s: %s", a.name, os.Getenv("TMUX_PANE"), event, said.String())); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -123,14 +143,11 @@ func (a *agent) turn(text string) error {
 	if err := a.log("prompt", text[:min(len(text), 200)]); err != nil {
 		return err
 	}
-	if found := a.seconds.FindStringSubmatch(text); found != nil {
-		length, _ := strconv.Atoi(found[1])
-		time.Sleep(time.Duration(length) * time.Second)
+	if text == "work" {
+		a.hold("work")
 	}
 	if found := a.answer.FindStringSubmatch(text); found != nil && !a.is("silent") {
-		if a.is("slow") {
-			time.Sleep(8 * time.Second)
-		}
+		a.hold("slow")
 		if out, err := exec.Command(a.tmt, "reply", found[1], "--receipt", found[2], "--message", "notes saved").CombinedOutput(); err != nil {
 			return fmt.Errorf("reply: %w: %s", err, out)
 		}
@@ -288,7 +305,9 @@ func (a *agent) run(args []string) error {
 			typed += text
 		case <-quiet:
 			text := strings.TrimSpace(typed)
-			if typed = ""; text == "/quit" {
+			typed = ""
+			// Lines typed during a turn arrive together with the next one.
+			if slices.Contains(strings.Split(text, "\n"), "/quit") {
 				return a.end()
 			}
 			if text != "" {

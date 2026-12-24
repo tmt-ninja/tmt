@@ -69,7 +69,7 @@ job rows; the retired squad-tab jobs half owns no focus, geometry or controls.
 `clock_service.go` reads Core's [background clock](../../../../contracts/orchestration-v1.md#background-clock)
 and owns its header notice, details, Start, Stop and the idle duty. The first read of a board
 is `service.duty`, which also asks Core to start its clock; every later one is `board.service`,
-repeated each second while the clock starts or stops. A read that a Start or Stop overtook is
+repeated each second while the clock starts or stops, or `service.ensure` once a minute. A read that a Start or Stop overtook is
 dropped, and a failed read shows no state. A Core without these operations is asked once; then
 `tick.status` supplies the Running/NoClock/Unknown projection.
 

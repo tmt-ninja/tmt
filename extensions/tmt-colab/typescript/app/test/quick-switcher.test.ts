@@ -190,6 +190,21 @@ it('without free text pinned pages lead in the order given, ahead of waiting and
   ]);
 });
 
+it('a search for a new tab leads with recent pages, before pinned and waiting ones (#8814)', () => {
+  const pages = [
+    page(1, 'Recent', { updated: 900 }),
+    page(2, 'Waits', { waiting: true, updated: 800 }),
+    page(3, 'Pin', { pinned: true, updated: 1 }),
+  ];
+  const order = (text: string) =>
+    rankPages(pages, { ...any, text }, new Map([[id(3), 850]]), { recentFirst: true }).map(
+      (result) => result.page.title,
+    );
+  expect(order('')).toEqual(['Recent', 'Pin', 'Waits']);
+  // What is typed is ranked as in every search.
+  expect(order('waits')).toEqual(['Waits']);
+});
+
 it('with free text a pin never hides a better match', () => {
   const pages = [
     page(1, 'Quarterly plan', { updated: 1 }),

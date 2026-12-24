@@ -60,7 +60,10 @@ func readLocal(ctx context.Context, root, exe, about string, read func(*page.Own
 			}
 		}
 	}
-	return read(&page.Owner{Key: key, Store: db, Decoder: dec})
+	return read(&page.Owner{Key: key, Store: db, Decoder: dec, Room: func(ctx context.Context, id string) error {
+		_, err := Compact(ctx, root, exe, id)
+		return err
+	}})
 }
 
 // Manage selects the writer once. In particular an uncertain IPC outcome
@@ -313,7 +316,7 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 		var accepted colabstore.Accepted
 		data, accepted, err = s.owner.Commit(ctx, publication)
 		if err == nil && accepted == colabstore.New {
-			s.combineOwnTail(ctx, id)
+			s.combineTails(ctx, id)
 		}
 	} else {
 		raw, e := publication.LocalWrite()

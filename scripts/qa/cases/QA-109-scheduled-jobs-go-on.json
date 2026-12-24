@@ -75,7 +75,10 @@
     {
       "name": "clock-crashed",
       "runs": 3,
-      "what": "the clock of an open board dies; the job runs again within 3 minutes"
+      "what": "the clock of an open board dies; the job runs again within 3 minutes",
+      "open": [
+        8905
+      ]
     }
   ],
   "automated_by": "Tests of #8801 cover the background clock"

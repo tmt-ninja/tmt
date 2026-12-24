@@ -143,6 +143,9 @@ func jobFields(candidate *orchestration.JobCandidate, names map[core.IdentityID]
 		}
 	}
 	delete(fields, "ownerIdentityId")
+	if fields["priority"] == "" {
+		fields["priority"] = "normal"
+	}
 	fields["owner"] = jobOwnerName(candidate.OwnerID, names)
 	return fields, nil
 }

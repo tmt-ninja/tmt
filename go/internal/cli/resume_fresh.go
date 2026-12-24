@@ -35,10 +35,17 @@ func (app application) runResumeFresh(ctx context.Context, root home.Root, inv i
 	}
 	bind := func(plan runPlan) (bindingEntry, *output.Failure) {
 		plan.binding.freshResume, failure = readFreshResume(ctx, store, snapshot.Identity.ID)
+		if failure == nil {
+			plan.binding.moving, failure = bindings.endedAgent(ctx, *plan.binding.freshResume)
+		}
 		if failure != nil {
 			return bindingEntry{}, failure
 		}
-		return destination.bind(ctx, plan.binding)
+		entry, failure := destination.bind(ctx, plan.binding)
+		if failure != nil {
+			failure = bindings.unrecordedAgent(failure, *plan.binding.freshResume)
+		}
+		return entry, failure
 	}
 	return app.launchHandoff(ctx, root, store, snapshot.Identity, driver, plan, closeStore, fail, bind, nil, stdout, stderr)
 }
@@ -66,10 +73,17 @@ func (app application) runFreshPTYResume(ctx context.Context, root home.Root, in
 	}
 	bind := func(plan runPlan) (bindingEntry, *output.Failure) {
 		plan.binding.freshResume, failure = readFreshResume(ctx, bindings.store, snapshot.Identity.ID)
+		if failure == nil {
+			plan.binding.moving, failure = bindings.endedAgent(ctx, *plan.binding.freshResume)
+		}
 		if failure != nil {
 			return bindingEntry{}, failure
 		}
-		return bindings.bindPTY(ctx, root, member, plan.binding)
+		entry, failure := bindings.bindPTY(ctx, root, member, plan.binding)
+		if failure != nil {
+			failure = bindings.unrecordedAgent(failure, *plan.binding.freshResume)
+		}
+		return entry, failure
 	}
 	return app.launchHandoff(ctx, root, bindings.store, snapshot.Identity, driver, plan, closeStore, fail, bind, nil, stdout, stderr)
 }

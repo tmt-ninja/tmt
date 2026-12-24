@@ -1,0 +1,45 @@
+{
+  "id": "QA-158",
+  "title": "The second person adds a picture and a file to a shared page",
+  "area": "colab",
+  "severity": "medium",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
+    "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one."
+  ],
+  "steps": [
+    "With the edit link, add a picture and a file: by choosing, by dropping and by pasting. Add one above the size limit, an empty one, and an HTML and an SVG file that are named like a picture.",
+    "Cut the line in the middle of an upload.",
+    "Send an upload by hand with the view link, and with the edit link of another page.",
+    "Stop sharing."
+  ],
+  "expect": [
+    "The other person and an MCP client see the picture or the file within 5 seconds, with the same bytes.",
+    "The page never shows a block whose file is not stored. A broken upload says so and can be tried again; it leaves nothing behind that somebody sees.",
+    "What is refused is refused with the reason, and the size limit is named. A file never runs as a page or as code.",
+    "The view link and the link of another page add nothing.",
+    "After the stop, the added files are on the page of the first computer with the same bytes."
+  ],
+  "symptom": [
+    "An empty frame stays on the page.",
+    "An uploaded file runs code in the browser of the other person."
+  ],
+  "control": "A small picture that the first person had on the page before is drawn.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}

@@ -124,6 +124,8 @@ The terminal has one size, that of the client that last sent `Resize`, typed aft
 another had, or took sole use. A view sends `Resize` before it types, and learns any
 other client's change from `Resized`; it clips or pads its own display to the size in
 force. A client that never sends `Resize`, such as a delivery, never moves the window.
+A smaller size drops the rows below the cursor first; then the oldest rows leave the
+top as they do when output scrolls, so the newest lines stay on the screen.
 
 ## Flow control and loss
 

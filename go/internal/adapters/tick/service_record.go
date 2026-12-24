@@ -50,6 +50,22 @@ type ServiceRecord struct {
 	EndToken    string        `json:"endToken,omitempty"`
 	AttemptAtMs *uint64       `json:"attemptAtMs,omitempty"`
 	LastError   *ServiceFault `json:"lastError,omitempty"`
+	// Clock is the clock that last began to work.
+	Clock *ClockProcess `json:"clock,omitempty"`
+	// EndedAtMs is when the last clock that worked ended. After a crash it is
+	// the last heartbeat, once the next clock has taken the lease.
+	EndedAtMs *uint64 `json:"endedAtMs,omitempty"`
+	// AtRest means that the last clock ended, or was not needed again, because
+	// nothing was scheduled. Nobody has to bring it back.
+	AtRest bool `json:"atRest,omitempty"`
+	// Kept is a person's start in manual mode; it stays in force until a stop.
+	Kept bool `json:"kept,omitempty"`
+	// JobsFromMs is when a person ended a stop. Times before it are not missed.
+	JobsFromMs *uint64 `json:"jobsFromMs,omitempty"`
+	// Hang is an expired heartbeat that waits for a second look, and Replaces
+	// the token of the hung clock that the current start may end.
+	Hang     *HangSight `json:"hang,omitempty"`
+	Replaces string     `json:"replaces,omitempty"`
 	// Duties are the extension duties that need a clock.
 	Duties []string `json:"duties,omitempty"`
 }
@@ -60,7 +76,11 @@ func validServiceTime(value *uint64) bool {
 
 func (r ServiceRecord) valid() bool {
 	fault := r.LastError
+	clock, hang := r.Clock, r.Hang
 	return r.SchemaVersion == 1 && validServiceTime(r.StoppedAtMs) && validServiceTime(r.AttemptAtMs) &&
+		validServiceTime(r.EndedAtMs) && validServiceTime(r.JobsFromMs) && (r.Replaces == "" || core.ValidUUID(r.Replaces)) &&
+		(clock == nil || core.ValidUUID(clock.Token) && clock.PID != 0 && safeText(clock.Start, 64)) &&
+		(hang == nil || core.ValidUUID(hang.Token) && validServiceTime(&hang.HeartbeatAtMs) && core.ValidJSSafeInteger(hang.SeenAwakeMs)) &&
 		(r.Background == "" || core.ValidUUID(r.Background)) && (r.EndToken == "" || core.ValidUUID(r.EndToken)) &&
 		(fault == nil || fault.Code != "" && safeText(fault.Code, 64) && safeText(fault.Message, serviceTextMax) && validServiceTime(&fault.AtMs)) &&
 		len(r.Duties) <= 16 && !slices.ContainsFunc(r.Duties, func(duty string) bool { return duty == "" || !safeText(duty, 64) })
@@ -133,7 +153,11 @@ func changeService(root home.Root, replaceDamaged bool, change func(*ServiceReco
 		return ServiceRecord{}, err
 	}
 	defer dir.Close()
-	lock, err := dir.open(serviceLockName, os.O_CREATE|os.O_RDWR)
+	return dir.changeService(replaceDamaged, change)
+}
+
+func (d *directory) changeService(replaceDamaged bool, change func(*ServiceRecord) bool) (ServiceRecord, error) {
+	lock, err := d.open(serviceLockName, os.O_CREATE|os.O_RDWR)
 	if err != nil {
 		return ServiceRecord{}, err
 	}
@@ -141,7 +165,7 @@ func changeService(root home.Root, replaceDamaged bool, change func(*ServiceReco
 	if err := lockService(lock); err != nil {
 		return ServiceRecord{}, err
 	}
-	record, err := dir.readService()
+	record, err := d.readService()
 	if replaceDamaged && errors.Is(err, ErrServiceRecord) {
 		record, err = ServiceRecord{SchemaVersion: 1}, nil
 	}
@@ -158,5 +182,5 @@ func changeService(root home.Root, replaceDamaged bool, change func(*ServiceReco
 	if err != nil {
 		return ServiceRecord{}, err
 	}
-	return record, dir.Replace(serviceName, body)
+	return record, d.Replace(serviceName, body)
 }
