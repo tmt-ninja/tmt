@@ -1,5 +1,5 @@
 """QA-109: a scheduled job goes on after the board closes, the computer restarts and an upgrade."""
-import json, os, signal, sys, time
+import json, os, re, signal, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import Failed, NotTested, Terminal, main, until
 
@@ -124,5 +124,40 @@ def clock_crashed(w):
             f'clocks now: {clocks()}\n{w.tmt("tick", "status")[1]}\n{board.text()[:600]}')
 
 
+def says_so(stop):
+    """The clock dies or hangs under an open board: the title says since when and how many jobs wait,
+    and its Start brings another clock."""
+    def case(w):
+        w.member('worker')
+        w.squad('qa', 'worker')
+        for every, text in (('1m', TEXT), ('4h', 'second-job')):
+            w.must('ops', 'squad', 'cron', 'add', 'qa', 'worker', '--every', every, text, '--identity', 'worker')
+        w.must('config', 'set', 'service.mode', 'manual', '--global')
+        holder = lambda: (json.loads(w.tmt('service', 'status', '--json')[1]).get('holder') or {}).get('pid')
+        board = Terminal(w, 'tmt', 'ops', 'ui', cols=170)
+        board.wait('Actions')
+        time.sleep(1)
+        board.send('\x1b')  # The welcome window takes the first click.
+        old = until('the clock of the board', lambda: holder() in w.programs() and holder(), 70)
+        time.sleep(6)
+        title = lambda: board.text().splitlines()[0]
+        if 'clock' in title():
+            raise NotTested('control: the title speaks of the clock while it runs: ' + title())
+        os.kill(old, stop)
+        gone = r'(no clock for|clock silent for) \d+[sm] · 2 jobs wait · Start'
+        try:
+            until('the title', lambda: re.search(gone, title()), 60, Failed)
+        except Failed:
+            raise Failed('the title says since when there is no clock, that 2 jobs wait, and offers Start; it says: ' + title().strip()[-90:]) from None
+        w.check(' ready' not in board.text(), 'nothing is called ready while no clock runs', board.text()[:600])
+        board.clicked(*board.find('· Start'))
+        board.wait('Start clock', 6)
+        board.send('\r')
+        until('another clock', lambda: holder() not in (None, old) and holder() in w.programs(), 12, Failed)
+        until('the title to be calm again', lambda: 'clock' not in title(), 10, Failed)
+        w.check(old not in w.programs(), 'the old clock is gone', w.programs())
+    return case
+
+
 if __name__ == '__main__':
-    main({'clock-crashed': clock_crashed, 'board-closed': board_closed, 'restarted': restarted, 'upgraded': upgraded(True), 'upgraded-mid-turn': upgraded(False)}, __doc__)
+    main({'clock-gone': says_so(signal.SIGKILL), 'clock-hangs': says_so(signal.SIGSTOP), 'clock-crashed': clock_crashed, 'board-closed': board_closed, 'restarted': restarted, 'upgraded': upgraded(True), 'upgraded-mid-turn': upgraded(False)}, __doc__)
