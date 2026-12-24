@@ -167,17 +167,18 @@ func (t tool) refusal(err error) (code, text string) {
 		{pageops.ErrQuote, "QUOTE_NOT_FOUND", "The quoted words are not in the block exactly once, so no comment was written. Read the block and quote it word for word, with more words if they occur twice."},
 		{pageops.ErrNoBlock, "BLOCK_NOT_FOUND", "The page has no such block, so nothing was done. read_page lists the blocks with their IDs."},
 		{pageops.ErrFrom, "BLOCK_NOT_FOUND", "The block to go on from is no longer on the page. Read the page from its beginning."},
+		{colabschema.ErrAttachment, "FILE_NOT_FOUND", "A block names a picture or a file that this page does not have, so nothing was written. Use the ID of one that read_page shows in a block. New files cannot be added here."},
 		{errArguments, "INVALID", "The arguments do not fit this tool, so nothing was done. Its description lists them."},
 	} {
 		if errors.Is(err, known.cause) {
 			return known.code, known.text
 		}
 	}
-	if errors.Is(err, pageops.ErrInvalid) {
-		return "INVALID", "Nothing was written: give a body, and either a block or a conversation that is on the page."
+	if t.name == "comment" && errors.Is(err, pageops.ErrInvalid) {
+		return "INVALID", "Nothing was written: give a body of at most 16 KiB, and either a block or a conversation that is on the page."
 	}
-	if errors.Is(err, colabmodel.ErrInvalid) || errors.Is(err, colabschema.ErrInvalid) {
-		return "INVALID", "Nothing was done: an operation has a value that is missing or does not fit. The description of edit_blocks shows each form."
+	if errors.Is(err, pageops.ErrInvalid) || errors.Is(err, colabmodel.ErrInvalid) || errors.Is(err, colabschema.ErrInvalid) {
+		return "INVALID", "Nothing was done: an operation has a value that is missing, does not fit or is too large. One call takes 1 to 256 operations and at most 1 MiB, a block 64 KiB of text, and a table cell 4 KiB. The description of edit_blocks shows each form."
 	}
 	log.Printf("share: %s: %v", t.name, err)
 	return "UNAVAILABLE", "The share service could not do this now, and nothing is confirmed. Read the page before you try again."

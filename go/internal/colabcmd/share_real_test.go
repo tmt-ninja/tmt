@@ -98,6 +98,15 @@ func TestAPersonSharesAPageAndTakesItHome(t *testing.T) {
 	refuse("COLAB_SHARE_EXISTS", "share address "+id, "share", "start", id, "--yes")
 	refuse("COLAB_SHARED", "tmt colab share stop "+id, "block", "insert", id, "--type", "paragraph", "--text", "No.")
 	refuse("COLAB_SHARED", "tmt colab share stop "+id, "delete", id, "--yes")
+	file := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(file, []byte("Notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refuse("COLAB_SHARED", "tmt colab share stop "+id, "attachment", "attach", id, file)
+	c.out.(*bytes.Buffer).Reset()
+	if err := c.local(t.Context(), []string{"attachment", "pending"}); err != nil || strings.Contains(c.out.(*bytes.Buffer).String(), id) {
+		t.Fatal("a refused file waits", err, c.out)
+	}
 
 	agent := run("share", "address", id, "--view", "--mcp", "Robin R")
 	mcp := agent["address"].(object)
@@ -157,6 +166,7 @@ func TestAPersonOpensAPageWhoseServiceHasANewFolder(t *testing.T) {
 	port := first.Address()[strings.LastIndex(first.Address(), ":")+1:]
 	end()
 	refuse("COLAB_SHARE_UNREACHABLE", "share stop "+id+" --keep-local", "share", "stop", id)
+	refuse("COLAB_SHARE_UNREACHABLE", "the workspace home, at "+first.Address()+",", "share", "stop", id)
 
 	n, err := strconv.Atoi(port)
 	if err != nil {

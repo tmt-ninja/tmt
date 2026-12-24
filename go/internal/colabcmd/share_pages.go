@@ -84,7 +84,26 @@ type sharingView struct {
 func (c *command) askSharing(ctx context.Context, id, operation string, payload object) (sharing, error) {
 	var out sharing
 	err := c.post(ctx, serve.SharingPath, object{"version": 1, "page": id, "operation": operation, "payload": payload}, &out)
+	if refused := (refusal{}); errors.As(err, &refused) && refused.code == "COLAB_SHARE_UNREACHABLE" {
+		name, _ := payload["workspace"].(string)
+		if w, found := c.workspaceOf(id, name); found {
+			err = says(err, "The share service of the workspace %s, at %s, does not answer. %s", w.Name, w.Address, unreachable)
+		}
+	}
 	return out, err
+}
+
+// workspaceOf is where a page is shared, or else the named or default workspace.
+func (c *command) workspaceOf(id, name string) (shares.Workspace, bool) {
+	list, err := shares.Read(c.root)
+	if err != nil {
+		return shares.Workspace{}, false
+	}
+	if p, err := list.Page(id); err == nil {
+		name = p.Workspace
+	}
+	w, err := list.Find(name)
+	return w, err == nil
 }
 
 func (c *command) sharePage(ctx context.Context, verb string, args []string) error {

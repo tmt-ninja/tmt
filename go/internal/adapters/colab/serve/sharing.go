@@ -130,6 +130,9 @@ func sharingRefusal(err error) error {
 		if lost(refused) {
 			return codedError{409, "COLAB_SHARE_LOST", err}
 		}
+		if refused.Code == "SHARE_DISK" {
+			return codedError{409, "COLAB_SHARE_DISK", err}
+		}
 		return codedError{409, "COLAB_SHARE_REFUSED", err}
 	}
 	return err
