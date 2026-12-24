@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -17,7 +18,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
-	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 var focusDirections = []string{
@@ -160,7 +160,7 @@ func (app application) askToActivate(name core.Name, stderr io.Writer) (bool, *o
 	text := fmt.Sprintf("%s is not the active pane of its tmux window. To show it here, that pane becomes the active one for everybody who looks at this window.\n"+
 		"Or go to it in a terminal with: %s focus -- %s\n%s", name, flavor.Binary, core.CommandWord(string(name)), ptyprotocol.ActivateQuestion)
 	// What was typed before the question is not its answer.
-	if err := sys.DropTerminalInput(app.stdin); err != nil {
+	if err := process.DropTerminalInput(app.stdin); err != nil {
 		return false, bindingFailure("INPUT_ERROR", "Could not ask at this terminal. Nothing changed.", 1)
 	}
 	if _, err := io.WriteString(stderr, text); err != nil {
