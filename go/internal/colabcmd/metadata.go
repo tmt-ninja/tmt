@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -54,7 +55,7 @@ func (c *command) structuredOnce(ctx context.Context, id, operation, revision, k
 		if kind == "blocks" {
 			*blocksReceipt = &colabschema.BlockReceipt{}
 			blocks, _ := v.Content["blocks"].(object)
-			if err := resolveBlockOps(id, blocks, body["ops"].([]any)); err != nil {
+			if err := pageops.ResolveOps(id, blocks, body["ops"].([]any)); err != nil {
 				return colabdecoder.ContentEdit{}, err
 			}
 			attachments, _ := body["attachments"].(object)
@@ -88,13 +89,8 @@ func (c *command) structuredReceipt(id, operation string, out *colabstore.Outcom
 	publicationReceipt(receipt, out)
 	if blocksReceipt != nil {
 		receipt["ops"] = blocksReceipt.Ops
-		if ids, ok := receipt["blockIds"].([]string); ok {
-			for _, op := range blocksReceipt.Ops {
-				if op["op"] == "insert" || op["op"] == "table.add-row" {
-					ids = append(ids, op["id"])
-				}
-			}
-			receipt["blockIds"], receipt["droppedHunks"] = ids, blocksReceipt.Dropped
+		if _, ok := receipt["blockIds"]; ok {
+			receipt["blockIds"], receipt["droppedHunks"] = pageops.NewBlocks(*blocksReceipt), blocksReceipt.Dropped
 		}
 	}
 	return c.print(receipt)

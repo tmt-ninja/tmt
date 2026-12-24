@@ -105,7 +105,7 @@ type OpenResult struct {
 // Partial reports a pane that should have opened and did not.
 func (r OpenResult) Partial() bool {
 	return len(r.Failures) != 0 || slices.ContainsFunc(r.Panes, func(pane OpenedPane) bool {
-		return pane.Status == "failed" || pane.Status == "unconfirmed"
+		return pane.Status == "failed" || pane.Status == "unconfirmed" || pane.notRunning()
 	})
 }
 
@@ -258,9 +258,8 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 			before[record.Identity.ID] = record.Binding.Session.Runtime
 		}
 	}
-	callerCtx := ctx
-	ctx, cancel := context.WithTimeout(ctx, layoutBudget(len(rows)))
-	defer cancel()
+	caller := ctx
+	ctx = context.WithoutCancel(ctx)
 	server, live, complete, err := host.Observe(ctx)
 	if err != nil {
 		return OpenResult{}, err
@@ -294,6 +293,8 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 			// It runs, or needs the person; the row already says which.
 		case member && attempted[row.saved.Identity.ID]:
 			pane.Status, pane.Message = "skipped", "skipped (identity already selected)"
+		case caller.Err() != nil:
+			pane.Status, pane.Message = "failed", "failed (not attempted: the restore was stopped; restore again, which opens only what is missing)"
 		case lost:
 			pane.Status, pane.Message = "failed", "failed (not attempted: the host stopped answering; start it and restore again, which opens only what is missing)"
 		case member && known:
@@ -336,7 +337,7 @@ func (s Source) Open(ctx context.Context, root home.Root, hostName string, host 
 		}
 		result.Panes = append(result.Panes, pane)
 	}
-	for index, start := range confirmStarts(callerCtx, root, started, func(row int, message string) {
+	for index, start := range confirmStarts(caller, root, started, func(row int, message string) {
 		if s.Progress != nil {
 			s.Progress(result.Panes[row].Name, message)
 		}

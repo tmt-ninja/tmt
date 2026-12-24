@@ -22,13 +22,18 @@ import (
 )
 
 type LayoutRestoreResult struct {
-	Sessions      []RestoreSessionResult `json:"sessions"`
-	Windows       []RestoreCoordinate    `json:"windows"`
-	Panes         []RestoreCoordinate    `json:"panes"`
-	Fallbacks     []RestoreFallback      `json:"fallbacks"`
-	Failures      []string               `json:"failures"`
-	Revival       []RestoreOmission      `json:"revival,omitempty"`
+	Sessions  []RestoreSessionResult `json:"sessions"`
+	Windows   []RestoreCoordinate    `json:"windows"`
+	Panes     []RestoreCoordinate    `json:"panes"`
+	Fallbacks []RestoreFallback      `json:"fallbacks"`
+	Failures  []string               `json:"failures"`
+	Revival   []RestoreOmission      `json:"revival,omitempty"`
+	// Stopped says that the person ended the restore before it was done.
+	Stopped       bool `json:"stopped,omitempty"`
 	revivalFailed bool
+	// notRunning says that a saved member does not run, whatever the reason. One
+	// that was removed from TMT is not expected to.
+	notRunning bool
 }
 
 type RestoreSessionResult struct {
@@ -59,12 +64,25 @@ type RestoreOmission struct {
 	Status   string  `json:"status"`
 	Message  string  `json:"message"`
 	retry    *string
+	// removed says that the member was taken out of TMT after it was saved.
+	removed bool
 }
 
 // RetryCommand starts a member whose start failed. The message names it too.
 func (r RestoreOmission) RetryCommand() *string { return r.retry }
 
-func (r LayoutRestoreResult) Partial() bool { return len(r.Failures) != 0 || r.revivalFailed }
+// notRunning says that this member should run and does not.
+func (r RestoreOmission) notRunning() bool {
+	return !r.removed && (r.Status == "needs_you" || r.Status == "failed")
+}
+
+// Partial says that the workspace is not all there: something did not open, or
+// a saved member does not run.
+func (r LayoutRestoreResult) Partial() bool { return r.failed() || r.notRunning }
+
+func (r LayoutRestoreResult) failed() bool {
+	return len(r.Failures) != 0 || r.revivalFailed || r.Stopped
+}
 
 func (r PreparedLayout) Document() Document { return r.document }
 
@@ -82,6 +100,9 @@ type MemberRunning func(context.Context, core.Identity, core.Binding) (bool, err
 
 // Restore applies the admitted layout. An explicit Core executable enables
 // revival on exact, invocation-owned targets issued by the guarded tmux host.
+//
+// The whole has no time limit, only each call (#8948). When ctx ends, the call
+// under way is finished, nothing new begins, and the result says what is there.
 func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root home.Root, explicitGeneration bool, executable string, running MemberRunning) (LayoutRestoreResult, error) {
 	snapshot := r.document.Snapshot
 	var revival []preparedRevival
@@ -98,10 +119,8 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 		revival = prepareRevival(snapshot, records, executable)
 		skipRunningMembers(ctx, revival, records, running)
 	}
-	budget := layoutBudget(len(snapshot.Panes))
-	callerCtx := ctx
-	ctx, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
+	caller := ctx
+	ctx = context.WithoutCancel(ctx)
 	host, err := client.BeginWorkspaceRestore(ctx, snapshot.Server.Socket)
 	if err != nil {
 		return LayoutRestoreResult{}, err
@@ -125,15 +144,15 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 		return LayoutRestoreResult{}, err
 	}
 	state := restoreApplication{
-		progress: r.Progress,
-		host:     host, snapshot: snapshot, owned: make(map[string]tmux.RestoredTarget),
+		progress: r.Progress, stopped: func() bool { return caller.Err() != nil },
+		host: host, snapshot: snapshot, owned: make(map[string]tmux.RestoredTarget),
 		windows: make(map[string]restoreWindow, len(r.windows)),
 		result: LayoutRestoreResult{Sessions: []RestoreSessionResult{}, Windows: []RestoreCoordinate{},
 			Panes: []RestoreCoordinate{}, Fallbacks: []RestoreFallback{}, Failures: []string{}},
 	}
 	if executable != "" {
 		state.idle = make(map[string]bool)
-		state.targets = make(map[string]tmux.RestoredTarget)
+		state.targets, state.adopted = make(map[string]tmux.RestoredTarget), make(map[string]tmux.RestoredTarget)
 		for _, row := range revival {
 			if len(row.argv) != 0 {
 				state.idle[row.Recorded] = true
@@ -158,27 +177,36 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 			state.result.Revival = append(state.result.Revival, row)
 		}
 	}
-	for _, plan := range sessions {
+	for number, plan := range sessions {
 		row := RestoreSessionResult{Recorded: plan.recorded.ID, Name: plan.recorded.Name, Action: plan.action}
 		switch {
 		case plan.action == "skip_existing":
-		case len(state.result.Failures) != 0 && host.Lost(ctx):
+		case state.stopped() || len(state.result.Failures) != 0 && host.Lost(ctx):
 			row.Action = "not_attempted"
 		default:
 			if plan.action == "merge" || plan.name != plan.recorded.Name {
 				row.RestoredAs = &plan.name
 			}
-			if err := state.applySession(ctx, plan, fresh[plan.name], &row); err != nil {
-				row.Action = "partial"
-				state.result.Failures = append(state.result.Failures, restoreSessionFailure(row, plan.action == "merge", err))
+			state.failed = nil
+			state.applySession(ctx, plan, fresh[plan.name], &row)
+			if len(state.failed) != 0 {
+				state.result.Failures = append(state.result.Failures, restoreSessionFailure(row, state.failed))
+			}
+			if r.Progress != nil {
+				state := "is open"
+				if row.Action == "partial" {
+					state = "is not complete"
+				}
+				r.Progress(row.Name, fmt.Sprintf("session %d of %d %s", number+1, len(sessions), state))
 			}
 		}
 		state.result.Sessions = append(state.result.Sessions, row)
 	}
 	if executable != "" {
-		state.revive(callerCtx, root, revival)
+		state.revive(ctx, caller, root, revival)
 	}
-	if !state.result.Partial() && explicitGeneration && r.document.Generation != nil {
+	state.result.Stopped = state.stopped()
+	if !state.result.failed() && explicitGeneration && r.document.Generation != nil {
 		var expected *string
 		if r.document.Baseline != nil {
 			expected = &r.document.Baseline.ID
@@ -190,24 +218,24 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 	return state.result, nil
 }
 
-// restoreSessionFailure mirrors native partial_note at the session boundary,
-// where both the restored session ID and the merge decision are known.
-func restoreSessionFailure(row RestoreSessionResult, merged bool, err error) string {
-	message := fmt.Sprintf("Session %q: %s", row.Name, err)
-	if row.Native == nil {
-		return message
+// restoreSessionFailure names what did not open in one session, and how the
+// next restore goes on from there.
+func restoreSessionFailure(row RestoreSessionResult, failed []error) string {
+	var reasons []string
+	for _, err := range failed {
+		if reason := strings.TrimSuffix(err.Error(), "."); !slices.Contains(reasons, reason) {
+			reasons = append(reasons, reason)
+		}
 	}
-	if !strings.HasSuffix(message, ".") {
-		message += "."
+	message := fmt.Sprintf("Session %q: %s", row.Name, strings.Join(reasons, "; "))
+	if row.Native == nil {
+		return message + ". Run the restore again to open it"
 	}
 	name := row.Name
 	if row.RestoredAs != nil {
 		name = *row.RestoredAs
 	}
-	if merged {
-		return message + fmt.Sprintf(" Windows already added to your session %s (%s) stay; close them yourself before restoring again", name, *row.Native)
-	}
-	return message + fmt.Sprintf(" Session %s (%s) was left part restored; close that session yourself before restoring again", name, *row.Native)
+	return message + fmt.Sprintf(". The rest of session %s (%s) is open. Run the restore again; it completes the same session", name, *row.Native)
 }
 
 type restoreApplication struct {
@@ -216,43 +244,67 @@ type restoreApplication struct {
 	windows  map[string]restoreWindow
 	owned    map[string]tmux.RestoredTarget
 	idle     map[string]bool
-	targets  map[string]tmux.RestoredTarget
-	progress func(name, message string)
-	result   LayoutRestoreResult
+	// targets are the panes this restore opened, and adopted those that an
+	// earlier one opened in a session it did not finish.
+	targets, adopted map[string]tmux.RestoredTarget
+	progress         func(name, message string)
+	stopped          func() bool
+	result           LayoutRestoreResult
+	// failed is what did not work in the session under construction.
+	failed []error
 }
 
-func (r *restoreApplication) applySession(ctx context.Context, plan restoreSessionPlan, anchor tmux.RestoredTarget, result *RestoreSessionResult) error {
-	merged := plan.action == "merge"
-	if !merged {
-		seed := plan.seedWindow
-		bootstrap := seed == ""
-		if bootstrap {
+func (r *restoreApplication) mark(pane string) string { return restoredFrom(r.snapshot.Server, pane) }
+
+// fail notes an error and reports whether the rest can still be tried.
+func (r *restoreApplication) fail(ctx context.Context, what string, err error) bool {
+	r.failed = append(r.failed, fmt.Errorf("%s: %w", what, err))
+	return !r.host.Lost(ctx)
+}
+
+// applySession opens or completes one session. A window or pane that fails is
+// noted and left out; the others are still opened.
+func (r *restoreApplication) applySession(ctx context.Context, plan restoreSessionPlan, anchor tmux.RestoredTarget, result *RestoreSessionResult) {
+	unfinished := unfinishedFrom(r.snapshot.Server, plan.recorded.ID)
+	placeholder := bootstrapMark(r.snapshot.Server, plan.recorded.ID)
+	result.Action = "partial"
+	var bootstrap tmux.RestoredTarget
+	var width, height uint64
+	switch plan.action {
+	case "complete":
+		var found bool
+		if anchor, found = r.host.Adopt(ctx, plan.session, ""); !found {
+			r.fail(ctx, "it", errors.New("none of its panes could be read"))
+			return
+		}
+		if left, found := r.host.AdoptBootstrap(ctx, plan.session, placeholder); found {
+			anchor, bootstrap = left, left
+		}
+	case "merge":
+	default:
+		seed, mark := plan.seedWindow, placeholder
+		if seed == "" {
 			seed = plan.links[0].window
 		}
 		window := r.windows[seed]
-		name, cwd := "tmt-restore-bootstrap", window.panes[0].Cwd
-		if !bootstrap {
-			name, cwd = window.window.Name, r.chooseDirectory(window.panes[0])
-		} else {
-			cwd = restoreDirectory(cwd)
+		name, cwd := "tmt-restore-bootstrap", restoreDirectory(window.panes[0].Cwd)
+		if plan.seedWindow != "" {
+			name, cwd, mark = window.window.Name, r.chooseDirectory(window.panes[0]), r.mark(window.panes[0].ID)
 		}
+		width, height = window.window.Width, window.window.Height
 		var err error
-		anchor, err = r.host.CreateSession(ctx, plan.name, name, cwd, window.window.Width, window.window.Height, bootstrap || r.idle[window.panes[0].ID])
-		if anchor.Session != "" {
-			result.Native = &anchor.Session
-			if bootstrap {
-				result.RetainedBootstrap = &anchor.Pane
-			}
+		anchor, err = r.host.CreateSession(ctx, plan.name, name, cwd, width, height, plan.seedWindow == "" || r.idle[window.panes[0].ID], unfinished, mark)
+		if err != nil && anchor.Session == "" {
+			r.fail(ctx, "it did not open", err)
+			return
 		}
-		if err != nil {
-			return err
-		}
-		if err := r.host.MarkSession(ctx, anchor, restoreUnfinished); err != nil {
-			return err
+		result.Native = &anchor.Session
+		if err != nil && !r.fail(ctx, "its server", err) {
+			return
 		}
 		index := anchor.Index
-		if bootstrap {
-			index = *plan.bootstrap
+		if plan.seedWindow == "" {
+			bootstrap, index = anchor, *plan.bootstrap
 		} else {
 			for _, link := range plan.links {
 				if link.window == seed {
@@ -262,65 +314,54 @@ func (r *restoreApplication) applySession(ctx context.Context, plan restoreSessi
 			}
 		}
 		if anchor.Index != index {
-			if err := r.host.MoveWindow(ctx, anchor, index); err != nil {
-				return err
+			if err := r.host.MoveWindow(ctx, anchor, index); err != nil && !r.fail(ctx, "its first window", err) {
+				return
 			}
 		}
-		if !bootstrap {
-			if err := r.applyWindow(ctx, window, anchor, cwd); err != nil {
-				return err
-			}
+		if plan.seedWindow != "" && !r.applyWindow(ctx, window, map[string]tmux.RestoredTarget{window.panes[0].ID: anchor}, cwd, false, true) {
+			return
 		}
-	} else {
-		result.Native = &anchor.Session
+	}
+	result.Native = &anchor.Session
+	if bootstrap.Pane != "" {
+		result.RetainedBootstrap = &bootstrap.Pane
 	}
 	for _, link := range plan.links {
 		if link.window == plan.seedWindow {
 			continue
 		}
-		if !link.create {
-			owned, exists := r.owned[link.window]
-			if !exists {
-				return errRestoreTopology
-			}
-			if err := r.host.LinkWindow(ctx, anchor, owned, link.index); err != nil {
-				return err
-			}
-			continue
+		if r.stopped() {
+			return
 		}
-		window := r.windows[link.window]
-		cwd := r.chooseDirectory(window.panes[0])
-		target, err := r.host.CreateWindow(ctx, anchor, link.index, window.window.Name, cwd, r.idle[window.panes[0].ID])
-		if err != nil {
-			return err
-		}
-		if err := r.applyWindow(ctx, window, target, cwd); err != nil {
-			return err
+		if !r.openLink(ctx, plan, anchor, link, unfinished, width, height) {
+			return
 		}
 	}
-	if !merged {
+	if len(r.failed) != 0 || r.stopped() {
+		return // The mark of an unfinished session stays, for the next restore.
+	}
+	if plan.action != "merge" {
 		for _, link := range plan.links {
-			if link.active {
-				window, exists := r.owned[link.window]
-				if !exists {
-					return errRestoreTopology
-				}
-				if err := r.host.SelectWindow(ctx, anchor, window, link.index); err != nil {
-					return err
+			// A completed session is in use: its window stays selected.
+			if link.active && plan.action != "complete" {
+				if err := r.host.SelectWindow(ctx, anchor, r.owned[link.window], link.index); err != nil {
+					r.fail(ctx, "its active window", err)
 				}
 				break
 			}
 		}
 	}
 	if err := r.host.MarkSession(ctx, anchor, restoredFrom(r.snapshot.Server, plan.recorded.ID)); err != nil {
-		return err
+		r.fail(ctx, "it could not be marked as complete", err)
+		return
 	}
-	if result.RetainedBootstrap != nil {
+	if bootstrap.Pane != "" {
 		// Native workspace_restore.rs:620-627: every link succeeded; a placeholder
 		// tmt cannot prove its own is kept with the reason and never killed.
-		kept, err := r.host.RemoveBootstrap(ctx, anchor)
+		kept, err := r.host.RemoveBootstrap(ctx, bootstrap)
 		if err != nil {
-			return err
+			r.fail(ctx, "its placeholder shell", err)
+			return
 		}
 		if kept == "" {
 			result.RetainedBootstrap = nil
@@ -328,67 +369,154 @@ func (r *restoreApplication) applySession(ctx context.Context, plan restoreSessi
 			result.RetainedReason = &kept
 		}
 	}
-	result.Action = "created"
-	if merged {
-		result.Action = "merged"
+	if len(r.failed) == 0 {
+		result.Action = map[string]string{"create": "created", "merge": "merged", "complete": "completed"}[plan.action]
 	}
-	return nil
 }
 
-func (r *restoreApplication) applyWindow(ctx context.Context, window restoreWindow, first tmux.RestoredTarget, cwd string) (resultErr error) {
-	windowID := window.window.ID
-	r.owned[windowID] = first
-	r.result.Windows = append(r.result.Windows, RestoreCoordinate{Recorded: windowID, Native: first.Window})
-	panes := map[string]tmux.RestoredTarget{window.panes[0].ID: first}
-	r.rememberRebuiltPane(window.panes[0].ID, first)
-	if err := r.verifyDirectory(ctx, first, cwd); err != nil {
-		return err
+// openLink puts one saved window into the session: the one an earlier restore
+// opened there, one that is open in another session, or a new one. False means
+// that the server is lost.
+func (r *restoreApplication) openLink(ctx context.Context, plan restoreSessionPlan, anchor tmux.RestoredTarget, link restoreLink, unfinished string, width, height uint64) bool {
+	window := r.windows[link.window]
+	what := fmt.Sprintf("window %q", window.window.Name)
+	index := link.index
+	owned, exists := r.owned[link.window]
+	if plan.action == "complete" {
+		here := make(map[string]tmux.RestoredTarget)
+		for _, pane := range window.panes {
+			if target, found := r.host.Adopt(ctx, plan.session, r.mark(pane.ID)); found {
+				here[pane.ID] = target
+			} else if target, found := r.host.Adopt(ctx, "", r.mark(pane.ID)); found && !exists {
+				owned, exists = target, true
+			}
+		}
+		if len(here) != 0 {
+			return r.applyWindow(ctx, window, here, "", true, false)
+		}
+		index = r.host.FreeIndex(plan.session, index)
 	}
-	if err := r.host.SetBorderStatus(ctx, first, window.borderStatus); err != nil {
-		return err
+	if exists {
+		if err := r.host.LinkWindow(ctx, anchor, owned, index); err != nil {
+			return r.fail(ctx, what, err)
+		}
+		r.owned[link.window] = owned
+		return true
+	}
+	cwd := r.chooseDirectory(window.panes[0])
+	target, err := r.host.CreateWindow(ctx, anchor, index, window.window.Name, cwd, r.idle[window.panes[0].ID], unfinished, r.mark(window.panes[0].ID))
+	if err != nil {
+		return r.fail(ctx, what, err)
+	}
+	return r.applyWindow(ctx, window, map[string]tmux.RestoredTarget{window.panes[0].ID: target}, cwd, false,
+		window.window.Width == width && window.window.Height == height)
+}
+
+// applyWindow opens the panes a window still misses and lays them out. Sized
+// says that the window already has its saved size. False means that the server
+// is lost.
+func (r *restoreApplication) applyWindow(ctx context.Context, window restoreWindow, panes map[string]tmux.RestoredTarget, cwd string, adopted, sized bool) (alive bool) {
+	what := fmt.Sprintf("window %q", window.window.Name)
+	var first tmux.RestoredTarget
+	present := len(panes)
+	for _, pane := range window.panes {
+		target, found := panes[pane.ID]
+		if !found {
+			continue
+		}
+		if first.Pane == "" {
+			first = target
+			r.owned[window.window.ID] = first
+			r.result.Windows = append(r.result.Windows, RestoreCoordinate{Recorded: window.window.ID, Native: first.Window})
+		}
+		if adopted {
+			r.result.Panes = append(r.result.Panes, RestoreCoordinate{Recorded: pane.ID, Native: target.Pane})
+			if r.adopted != nil {
+				r.adopted[pane.ID] = target
+			}
+		} else {
+			r.rememberRebuiltPane(pane.ID, target)
+		}
+	}
+	if adopted {
+		present = r.host.Panes(first.Session, first.Window)
+	} else if !r.verifyDirectory(ctx, window.panes[0].ID, first, cwd) {
+		return false
+	}
+	if len(window.panes) == 1 && window.borderStatus == "off" && (sized || adopted) {
+		return true // One pane fills its window: there is nothing to lay out.
+	}
+	if len(window.panes) == 1 {
+		if err := r.host.FrameWindow(ctx, first, window.borderStatus, window.window.Width, window.window.Height); err != nil {
+			return r.fail(ctx, what, errors.Join(err, r.host.ReleaseWindowSize(ctx, first)))
+		}
+		return true
 	}
 	defer func() {
-		resultErr = releaseHeldWindowSize(ctx, resultErr, func(cleanup context.Context) error {
-			return r.host.ReleaseWindowSize(cleanup, first)
-		})
+		// The size is held only while the window is built.
+		if err := r.host.ReleaseWindowSize(ctx, first); err != nil {
+			alive = r.fail(ctx, what, err) && alive
+		}
 	}()
-	if err := r.host.SetWindowSize(ctx, first, window.window.Width, window.window.Height); err != nil {
-		return err
+	if err := r.host.PrepareWindow(ctx, first, window.borderStatus, window.window.Width, window.window.Height); err != nil && !r.fail(ctx, what, err) {
+		return false
 	}
 	byID := make(map[string]SnapshotPane, len(window.panes))
 	for _, pane := range window.panes {
 		byID[pane.ID] = pane
 	}
+	complete := true
 	for _, split := range window.splits {
 		id := savedPaneID(split.created)
-		cwd := r.chooseDirectory(byID[id])
-		created, err := r.host.SplitWindow(ctx, panes[savedPaneID(split.target)], split.axis == 'h', split.extent, cwd, r.idle[id])
-		if err != nil {
-			return err
+		if _, open := panes[id]; open {
+			continue
 		}
+		if r.stopped() {
+			return true
+		}
+		beside, found := panes[savedPaneID(split.target)]
+		if !found {
+			beside = first
+		}
+		cwd := r.chooseDirectory(byID[id])
+		created, err := r.host.SplitWindow(ctx, beside, split.axis == 'h', split.extent, cwd, r.idle[id], r.mark(id))
+		if err != nil {
+			complete = false
+			if !r.fail(ctx, what, err) {
+				return false
+			}
+			continue
+		}
+		present++
 		panes[id] = created
 		r.rememberRebuiltPane(id, created)
-		if err := r.verifyDirectory(ctx, created, cwd); err != nil {
-			return err
+		if !r.verifyDirectory(ctx, id, created, cwd) {
+			return false
 		}
+	}
+	if !complete || present != len(window.panes) {
+		return true // A saved layout fits only the panes it was saved with.
 	}
 	raw, err := r.host.WindowLayout(ctx, first)
 	if err != nil {
-		return err
+		return r.fail(ctx, what, err)
 	}
 	layout, err := window.layoutForServer(raw)
 	if err != nil {
-		return err
+		return r.fail(ctx, what, err)
 	}
 	if err := r.host.SelectLayout(ctx, first, layout); err != nil {
-		return err
+		return r.fail(ctx, what, err)
 	}
 	active, restored := panes[window.window.ActivePane]
 	if !restored {
 		// A floating pane has no new target. Its omission is reported.
 		active = first
 	}
-	return r.host.SelectPane(ctx, active, window.zoomed)
+	if err := r.host.SelectPane(ctx, active, window.zoomed); err != nil {
+		return r.fail(ctx, what, err)
+	}
+	return true
 }
 
 func (r *restoreApplication) rememberRebuiltPane(id string, target tmux.RestoredTarget) {
@@ -436,6 +564,7 @@ func prepareRevival(snapshot Snapshot, records []PreviewRecord, executable strin
 		case plan.Action == "resumable" || plan.Action == "relaunch_command":
 			row.prepareCommand(executable)
 		case plan.Action == "identity_missing":
+			row.removed = true
 			row.needsYou("original identity is missing")
 		case plan.Action == "no_remembered_session":
 			row.needsYou("no remembered conversation")
@@ -494,7 +623,7 @@ func skipRunningMembers(ctx context.Context, rows []preparedRevival, records []P
 	}
 }
 
-func (r *restoreApplication) revive(ctx context.Context, root home.Root, rows []preparedRevival) {
+func (r *restoreApplication) revive(ctx, caller context.Context, root home.Root, rows []preparedRevival) {
 	orderAsShown(r.snapshot, rows)
 	names, err := r.currentNames(ctx, root)
 	attempted := make(map[core.IdentityID]bool)
@@ -509,7 +638,10 @@ func (r *restoreApplication) revive(ctx context.Context, root home.Root, rows []
 		}
 		r.result.Revival = append(r.result.Revival, row.RestoreOmission)
 	}
-	r.confirmStarts(ctx, root, started)
+	r.confirmStarts(caller, root, started)
+	for i, row := range rows {
+		r.result.notRunning = r.result.notRunning || row.saved.Command == nil && r.result.Revival[i].notRunning()
+	}
 }
 
 // orderAsShown lists panes as the person sees them: by session, window and
@@ -584,16 +716,38 @@ func (r *preparedRevival) retry(flag string) string {
 	return "cd " + core.CommandWord(r.saved.Cwd) + " && tmt resume " + flag + "-- " + core.CommandWord(r.Name)
 }
 
+// next is the command for one row that did not start.
+func (r *preparedRevival) next() string {
+	if r.saved.Command != nil {
+		return "run the restore again"
+	}
+	return "run the restore again, or " + r.retry("")
+}
+
 func (r *restoreApplication) revivePane(ctx context.Context, root home.Root, row *preparedRevival, names map[core.IdentityID]string,
 	unread error, attempted map[core.IdentityID]bool,
 ) (tmux.RestoredTarget, bool) {
 	target, mapped := r.targets[row.Recorded]
 	member := row.saved.Command == nil && len(row.argv) != 0
-	if incomplete := r.incompleteSession(row.saved.Window); incomplete != "" {
-		row.Status, row.Message = "skipped", fmt.Sprintf("skipped (session %q incomplete)", incomplete)
+	marker := r.mark(row.Recorded)
+	if adopted, found := r.adopted[row.Recorded]; found && !mapped {
+		row.Native = &adopted.Pane
+		if row.saved.Command != nil && len(row.argv) != 0 {
+			// The command starts only where an earlier restore had not started it.
+			if target, mapped = r.host.IdlePane(ctx, marker); !mapped {
+				row.Status, row.Message = "skipped", "skipped (its pane is open)"
+				return target, false
+			}
+		}
+	}
+	if !mapped && r.stopped() && len(row.argv) != 0 {
+		row.needsYou("the restore was stopped before it started; " + row.next())
 		return target, false
 	}
-	marker := restoredFrom(r.snapshot.Server, row.Recorded)
+	if !mapped && len(row.argv) != 0 && row.Native == nil && r.unopened(row.saved.Window) {
+		row.needsYou("its pane did not open; " + row.next())
+		return target, false
+	}
 	if !mapped && member {
 		// The session is open. Start the member where an earlier restore could
 		// not, if nobody has used that pane since.
@@ -603,13 +757,20 @@ func (r *restoreApplication) revivePane(ctx context.Context, root home.Root, row
 		}
 	}
 	if !mapped {
-		if row.saved.Identity == nil {
+		if row.saved.Identity == nil && row.Native == nil {
 			row.Status, row.Message = "skipped", "skipped (existing session)"
+			if r.unopened(row.saved.Window) {
+				row.Message = "skipped (its pane did not open)"
+			}
 		}
 		return target, false
 	}
 	row.Native = &target.Pane
 	if len(row.argv) == 0 {
+		return target, false
+	}
+	if r.stopped() {
+		row.needsYou("the restore was stopped before it started; " + row.next())
 		return target, false
 	}
 	if member {
@@ -625,12 +786,10 @@ func (r *restoreApplication) revivePane(ctx context.Context, root home.Root, row
 		}
 		attempted[id] = true
 	}
-	launch, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
 	argv := append([]string{"/usr/bin/env", home.EnvHome + "=" + root.Dir}, row.argv...)
-	started, err := r.host.StartRevival(launch, target, marker, row.saved.Cwd, argv)
+	started, err := r.host.StartRevival(ctx, target, marker, row.saved.Cwd, argv)
 	if err != nil {
-		row.needsYou("startup refused or uncertain: " + err.Error())
+		row.needsYou("startup refused or uncertain: " + strings.TrimSuffix(err.Error(), ".") + "; " + row.next())
 		r.result.revivalFailed = true
 		return target, false
 	}
@@ -653,35 +812,35 @@ func (r *restoreApplication) confirmStarts(ctx context.Context, root home.Root, 
 	}
 }
 
-func (r *restoreApplication) incompleteSession(window string) string {
-	var incomplete string
+// unopened says that no session with this window was already open or could be
+// completed, so a pane that is missing is missing because of this restore.
+func (r *restoreApplication) unopened(window string) bool {
 	for i, session := range r.snapshot.Sessions {
-		for _, link := range session.Windows {
-			if link.Window != window {
-				continue
-			}
-			switch r.result.Sessions[i].Action {
-			case "created", "merged":
-				return ""
-			case "partial", "not_attempted":
-				if incomplete == "" {
-					incomplete = session.Name
-				}
+		if slices.ContainsFunc(session.Windows, func(link SnapshotLink) bool { return link.Window == window }) {
+			if action := r.result.Sessions[i].Action; action != "partial" && action != "not_attempted" {
+				return false
 			}
 		}
 	}
-	return incomplete
+	return true
 }
 
-func (r *restoreApplication) verifyDirectory(ctx context.Context, target tmux.RestoredTarget, cwd string) error {
-	return settleDirectory(ctx, cwd, time.Now().Add(directorySettle),
+// verifyDirectory checks a pane that a person will type in. A pane that waits
+// for its agent gets its folder with the start. False means that the server is
+// lost.
+func (r *restoreApplication) verifyDirectory(ctx context.Context, id string, target tmux.RestoredTarget, cwd string) bool {
+	if r.idle[id] {
+		return true
+	}
+	err := settleDirectory(ctx, cwd, time.Now().Add(directorySettle),
 		func() (string, error) { return r.host.PaneDirectory(ctx, target) })
+	return err == nil || r.fail(ctx, "pane "+id, err)
 }
 
 const (
-	// directorySettle is native CWD_SETTLE: how long a new pane may take to
+	// directorySettle is how long a new pane may take to
 	// reach its saved directory before a mismatch is final.
-	directorySettle = 2 * time.Second
+	directorySettle = 10 * time.Second
 	// directoryRereadInterval is native CWD_POLL.
 	directoryRereadInterval = 10 * time.Millisecond
 )
@@ -691,8 +850,6 @@ const (
 // early read can show any other directory, or none. The pane is re-read every
 // 10 ms until it reports the saved directory (or the same directory through
 // links); a mismatch refuses with the last path only once until has passed.
-// Every read runs under the restore's context, so its deadline still bounds
-// the wait.
 func settleDirectory(ctx context.Context, cwd string, until time.Time, read func() (string, error)) error {
 	for {
 		actual, err := read()
@@ -726,38 +883,8 @@ func sameDirectory(actual, expected string) bool {
 	return actual != "" && observedErr == nil && expectedErr == nil && observed == resolved
 }
 
-// layoutBudget is native layout_deadline (cli workspace_restore_command.rs:24-27):
-// 20 s plus half a second a pane, never more than two minutes.
-func layoutBudget(panes int) time.Duration {
-	return min(20*time.Second+time.Duration(panes)*500*time.Millisecond, 2*time.Minute)
-}
-
-// releaseGrace is native RELEASE_GRACE (tmux/workspace_restore.rs:36).
-const releaseGrace = 2 * time.Second
-
-// releaseHeldWindowSize is native release_window_size and the `laid_out.and(released)`
-// that follows it (tmux/workspace_restore.rs:860-864, 983-998). `window-size manual`
-// holds the saved geometry only while the window is built, so the override is
-// released on every exit path once it was attempted, even after the restore's own
-// deadline or cancellation, under the later of that deadline and now plus the grace.
-// The build's own failure is the one reported; a release that fails alone fails
-// the restore.
-func releaseHeldWindowSize(ctx context.Context, built error, release func(context.Context) error) error {
-	deadline := time.Now().Add(releaseGrace)
-	if restore, ok := ctx.Deadline(); ok && restore.After(deadline) {
-		deadline = restore
-	}
-	cleanup, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
-	defer cancel()
-	released := release(cleanup)
-	if built != nil {
-		return built
-	}
-	return released
-}
-
 func directoryMismatch(actual, cwd string) error {
-	return fmt.Errorf("A restored pane opened in %s instead of %s, so the restore stopped. Check that the directory is reachable and is not a link that moved, then restore again", actual, cwd)
+	return fmt.Errorf("A restored pane opened in %s instead of %s, so look before you use it. Check that the directory is reachable and is not a link that moved", actual, cwd)
 }
 
 func (r *restoreApplication) chooseDirectory(pane SnapshotPane) string {

@@ -471,6 +471,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		if orchJobWriteCommand(invocation) {
 			status := app.runOrchJobWrite(ctx, root, invocation, stdout, stderr)
 			if status == 0 {
+				_ = tick.WantClock(root) // advisory, like the start
 				app.ensureClock(ctx, root, nil)
 			}
 			return status
@@ -551,8 +552,10 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "add", "name", "rm", "mv", "ls":
 		return app.presentBinding(ctx, root, stdout, stderr, app.runBinding(ctx, root, invocation), invocation.json)
 	case "resume":
+		defer app.watchClock(ctx, root)()
 		return app.runMemberLaunch(ctx, root, invocation, stdout, stderr, application.runResume)
 	case "run":
+		defer app.watchClock(ctx, root)()
 		return app.runMemberLaunch(ctx, root, invocation, stdout, stderr, application.runProvider)
 	case "restart":
 		return publish(stdout, stderr, app.runRestart(ctx, root, invocation), invocation.json)
@@ -571,6 +574,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	case "__channel-server":
 		return app.runChannelServerCommand(ctx, root, invocation, stdout, stderr)
 	case "__pty-serve":
+		defer app.watchClock(ctx, root)()
 		return runPTYServe(ctx, root, invocation, stdout, stderr)
 	case "__reply-notice-worker", "__request-observer":
 		return app.runNoticeWorker(ctx, root, invocation, stdout, stderr)

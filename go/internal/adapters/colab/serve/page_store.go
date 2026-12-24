@@ -41,6 +41,9 @@ type typedPages struct {
 // left text only there. Then it has to open: going on with space.db would hide
 // that something is missing.
 func (s *Server) startPages(ctx context.Context, root string, copy ...opening) error {
+	if len(copy) > 0 && copy[0].share {
+		return s.startShare(ctx, root)
+	}
 	if len(copy) > 0 && !copy[0].move {
 		return s.startCopy(ctx, root, copy[0])
 	}

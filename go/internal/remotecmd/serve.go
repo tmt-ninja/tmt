@@ -157,6 +157,8 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 			if network != nil {
 				network.open(root, hub)
 			}
+			// The clock must come back also while nobody uses an agent or a board.
+			defer door.Every(ctx, time.Minute, func() { core.EnsureClock(stop.Load) })()
 			site := door.NewSite(routes, cfg, door.NewPages(origin, machine.ID, window, prefix).WithPairing(pair))
 			site.Reads = door.NewReads(core.Executable())
 			site.Reads.Launch = launch

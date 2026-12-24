@@ -6,6 +6,7 @@ import {
   BrowserDocumentTabs,
   DOCUMENT_TAB_MAX_WIDTH,
   DOCUMENT_TAB_MIN_WIDTH,
+  documentTabsCompact,
   documentTabsLayout,
   type BrowserDocumentTab,
 } from '../src/document-tabs.js';
@@ -37,6 +38,49 @@ it('draws as many tabs as fit beside the overflow button and keeps the current o
   expect(ids(documentTabsLayout(tabs, 'p2', six).shown)).toEqual(ids(nine.shown));
   // However narrow, one tab stays on the row.
   expect(ids(documentTabsLayout(tabs, 'p9', 10).shown)).toEqual(['p9']);
+});
+
+it('draws a lone tab where it fits, and one button for more in the same room', () => {
+  expect(documentTabsCompact(240, 1, false)).toBe(false);
+  expect(documentTabsCompact(240, 2, false)).toBe(true);
+  expect(documentTabsCompact(64, 1, false)).toBe(true);
+  expect(documentTabsCompact(392, 2, false)).toBe(false);
+  // A phone always has the button.
+  expect(documentTabsCompact(358, 1, true)).toBe(true);
+});
+
+it('keeps the sheet open down to one tab, which then stands on the row with the focus', () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(240);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const draw = (count: number) =>
+    act(() =>
+      root.render(
+        <BrowserDocumentTabs
+          tabs={tabs.slice(0, count)}
+          current="p1"
+          label="Open pages"
+          onSelect={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+  draw(2);
+  act(() => host.querySelector<HTMLElement>('button[aria-expanded]')!.click());
+  draw(1);
+  expect(host.querySelectorAll('[data-document-row]')).toHaveLength(1);
+  act(() => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(host.querySelector('[data-document-tab="p1"]'));
+  act(() => root.unmount());
+  host.remove();
 });
 
 it('makes every tab equally wide from their number and the room alone (#8815)', () => {
@@ -275,6 +319,13 @@ it('closing a row of the list moves the focus to the row in its place, then to t
         }}
       />,
     );
+  act(draw);
+  // A tab closed on the strip leaves the focus to the chosen one, not to the list's button (#8815).
+  const strip = host.querySelector<HTMLButtonElement>('[role="tab"] [aria-label="Close Page 2"]')!;
+  act(() => strip.focus());
+  act(() => strip.click());
+  expect(document.activeElement!.getAttribute('data-document-tab')).toBe('p1');
+  open = [...tabs];
   act(draw);
   act(() => host!.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click());
   const close = (name: string) => {

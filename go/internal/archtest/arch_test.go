@@ -253,6 +253,29 @@ func TestOnlyTheColabStoreUsesSQL(t *testing.T) {
 	}
 }
 
+// The operations on a page's blocks run wherever a page is kept, so they reach
+// only the page rules.
+func TestThePageOperationsKnowNoStoreFileOrHTTP(t *testing.T) {
+	const operations = "internal/adapters/colab/pageops"
+	allowed := []string{"internal/colabmodel", "internal/colabschema"}
+	found := false
+	for _, f := range load(t) {
+		if f.test || f.pkg != operations {
+			continue
+		}
+		found = true
+		for _, imp := range f.imports {
+			target, internal := internalOf(imp)
+			if internal && !slices.Contains(allowed, target) || !internal && (strings.Contains(imp, ".") || imp == "os" || imp == "net" || under(imp, "net/http") || under(imp, "database/sql")) {
+				t.Errorf("%s imports %s", f.path, imp)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("the page operations have moved")
+	}
+}
+
 // opensColabStore names the functions of a file that refer to a store's Open.
 func opensColabStore(t *testing.T, source []byte, store string) (openers []string) {
 	t.Helper()

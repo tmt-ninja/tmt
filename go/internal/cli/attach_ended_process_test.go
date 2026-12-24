@@ -247,22 +247,26 @@ func TestAnEndedBuiltInMemberStartsAgainInItsTerminal(t *testing.T) {
 		if agent == "" {
 			t.Fatal("the agent's process was not found")
 		}
+		told := func() int {
+			// The view that follows moves the message into the history.
+			return strings.Count(w.server.Run("capture-pane", "-p", "-J", "-S", "-", "-t", first), "worker was suspended; it was continued")
+		}
 		// An agent answers Ctrl-Z with SIGTSTP to its group, or stops only
 		// itself. It can happen again after a continue.
 		for i, stop := range [][]string{{"-TSTP", "--", "-" + agent}, {"-STOP", "--", agent}, {"-TSTP", "--", "-" + agent}} {
-			text := fmt.Sprintf("typed while suspended %d", i)
+			// The view must be there: one that opens later continues the agent
+			// before anything is typed.
+			w.answers(first, fmt.Sprintf("typed before %d", i))
+			before := told()
 			w.system("/bin/kill", stop...)
-			w.until("the agent is suspended", func() bool {
-				return strings.HasPrefix(w.system("/bin/ps", "-o", "stat=", "-p", agent), "T")
-			})
-			w.say(first, text)
-			w.until("the agent read it", func() bool { return w.prompts(text) == 1 })
-			w.until("the person is told", func() bool {
-				// The view that follows moves the message into the history.
-				screen := w.server.Run("capture-pane", "-p", "-J", "-S", "-", "-t", first)
-				return strings.Count(screen, "worker was suspended; it was continued") > i
-			})
+			w.say(first, fmt.Sprintf("typed while suspended %d", i))
+			// Do not look for the suspended process: the view may already have
+			// continued it. What it told the person stays.
+			w.until("the person is told", func() bool { return told() == before+1 })
+			w.until("the agent read it", func() bool { return w.prompts(fmt.Sprintf("typed while suspended %d", i)) == 1 })
 		}
+		// The key below detaches only a view that has taken over the terminal again.
+		w.answers(first, "typed after")
 
 		w.server.Run("send-keys", "-t", first, "C-\\")
 		w.shows(first, "Detached from worker")

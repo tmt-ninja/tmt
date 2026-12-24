@@ -156,6 +156,29 @@ func TestTheClockViewerStopsOnlyAfterOneQuestionAndStartsAgain(t *testing.T) {
 	}
 }
 
+func TestAnOpenBoardLooksAfterTheClockEachMinute(t *testing.T) {
+	f := newCronFixture(t)
+	t.Parallel()
+	f.change(func(m *Object) { m.Set("service", clockDocument("auto", "running", "background", true, false, "")) })
+	a := sceneBoard(t, boardLooks()[0].look)
+	a.Apply(a.cronReadJobs()[0].Run(f.core))
+	before := f.calls("service.ensure")
+	a.nowMS = a.cron.serviceReadMS + clockLookMS - 1
+	if len(a.cronReadJobs()) != 0 {
+		t.Fatal("looked too soon")
+	}
+	a.nowMS++
+	f.change(func(m *Object) { m.Set("service", clockDocument("auto", "starting", "", true, false, "")) })
+	look := a.cronReadJobs()
+	if len(look) != 1 || len(a.cronReadJobs()) != 0 {
+		t.Fatalf("%d looks", len(look))
+	}
+	a.Apply(look[0].Run(f.core))
+	if f.calls("service.ensure") != before+1 || a.cron.service.state != "starting" || a.cron.reading {
+		t.Fatal(Encode(f.model().Get("calls")), a.cron.service)
+	}
+}
+
 // A program that somebody keeps open may ignore a stop, so waiting for it ends.
 func TestAStopIsFollowedOnlyWhileItCanStillHappen(t *testing.T) {
 	s := clockState(t, clockDocument("manual", "running", "foreground", true, true, ""))

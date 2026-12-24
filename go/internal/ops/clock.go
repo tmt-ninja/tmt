@@ -170,14 +170,18 @@ func ServeClock(core *Core, config *Config, loop ClockLoop) (*Object, *SquadErro
 					if cleaned == nil {
 						cleaned = endErr
 					}
+					if cleaned != nil && loop.Continuous && !loop.Foreground {
+						// A crashed clock can leave a child behind. Core's lock
+						// refuses a second clock, so a board may offer one again.
+						cleaned = ClockFailed(cleaned.Message)
+					}
 					if err := clockResult(last, cleaned, loop.Foreground); err != nil {
 						return err
 					}
 					if loop.Foreground || !loop.Continuous {
 						break
 					}
-					// Slot receipts fence uncertain work from this lifetime;
-					// cleanup is confirmed before another owner is offered.
+					// Slot receipts fence uncertain work from this lifetime.
 					restart.ended(now)
 				}
 			}

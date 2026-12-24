@@ -38,6 +38,7 @@ type Comment struct {
 	Body        string              `json:"body"`
 	DeviceName  string              `json:"deviceName"`
 	Guest       bool                `json:"guest,omitzero"` // not the owner's words
+	Own         bool                `json:"own,omitzero"`   // for whoever asks through an address: theirs
 	At          string              `json:"at"`
 	Attachments []CommentAttachment `json:"attachments,omitempty"`
 }
@@ -56,6 +57,7 @@ type Thread struct {
 	Deleted       bool      `json:"deleted"`
 	DeviceName    string    `json:"deviceName"`
 	Guest         bool      `json:"guest,omitzero"`
+	Own           bool      `json:"own,omitzero"`
 	At            string    `json:"at"`
 	Comments      []Comment `json:"comments"`
 	Status        Object    `json:"status,omitempty"`

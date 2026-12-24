@@ -60,7 +60,7 @@ func readRankings(core *Core) (*Object, *SquadError) {
 			input.names[id] = snapshot.Roster.Members[id].Name
 			input.resumes[id] = Path(snapshot.Rows[memberTarget(nil, id)], "resume")
 		}
-		seeds, ok := readLiveHistory(ids, now/rateSlotMS*rateSlotMS, api.APIWithin)
+		seeds, ok := readWindowTotals(ids, now/rateSlotMS*rateSlotMS, a.liveWindow(), api.APIWithin)
 		if !ok {
 			return nil, unavailable("Could not read recent usage.")
 		}

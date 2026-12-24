@@ -200,7 +200,7 @@ state refuses with `OPERATION_NOT_WAITING`. A second restart of a member that is
 being replaced refuses with `OPERATION_CONFLICT`. When a hook changes the member's record
 between the read and the stop, the restart reads it again and tries up to five times, only
 while the same agent process runs in the same pane. Human `tmt ls` names a `failed` operation with
-its `reason` and the command to try it again. `tmt resume --show <identity>` adds
+its `reason` and the command that asks for the same change again. `tmt resume --show <identity>` adds
 `remembered`, the drivers whose conversation a switch would continue, when there are any.
 
 ## Kept terminal

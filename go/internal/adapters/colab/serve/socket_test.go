@@ -41,6 +41,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == "__serve" {
 		os.Exit(colabpages.Run(func() int { return serveUntilKilled(os.Args[2]) }))
 	}
+	if len(os.Args) == 3 && os.Args[1] == "__share" {
+		os.Exit(shareUntilKilled(os.Args[2]))
+	}
 	watchLockOrder()
 	os.Exit(colabpages.Twice(func() int { return clitest.RunGuarded(m, false) }))
 }

@@ -97,7 +97,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"PRAGMA synchronous", "1"},
 		{"PRAGMA busy_timeout", "5000"},
 		{"PRAGMA journal_size_limit", "4194304"},
-		{"SELECT COUNT(*) FROM _migrations", "114"},
+		{"SELECT COUNT(*) FROM _migrations", "116"},
 		{"SELECT name FROM _migrations WHERE version = 101", "mark confirmation-only replies quiet"},
 		{"SELECT name FROM _migrations WHERE version = 102", "record capture-only replies by their typed text"},
 		{"SELECT name FROM _migrations WHERE version = 103", "hold lines agents ask to type into another member's terminal"},
@@ -112,6 +112,8 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"SELECT name FROM _migrations WHERE version = 112", "add check jobs, their approval and budget, and one run history"},
 		{"SELECT name FROM _migrations WHERE version = 113", "keep the latest failed start of a scheduled job"},
 		{"SELECT name FROM _migrations WHERE version = 114", "let the user lift the daily limits and the approval of check jobs"},
+		{"SELECT name FROM _migrations WHERE version = 115", "record when a scheduled job was last changed"},
+		{"SELECT name FROM _migrations WHERE version = 116", "remember a start whose identity text was not delivered"},
 		{"SELECT COUNT(*) FROM pragma_foreign_key_check", "0"},
 	} {
 		var got string
@@ -361,6 +363,22 @@ func TestCheckLimitMigrationKeepsTheBudget(t *testing.T) {
 	}
 }
 
+func TestJobChangeMigrationKeepsJobs(t *testing.T) {
+	parallelStorageFixture(t)
+	conn := predecessor(t, 114)
+	execMigrationTest(t, conn, `INSERT INTO orchestration_jobs(id,revision,message,schedule,pause_by,pause_ms) VALUES('job',3,'send','{}','person',1)`)
+	if err := migrateThrough(t.Context(), conn, 115); err != nil {
+		t.Fatal(err)
+	}
+	var kept bool
+	if err := conn.QueryRowContext(t.Context(), "SELECT revision=3 AND changed_ms IS NULL FROM orchestration_jobs WHERE id='job'").Scan(&kept); err != nil || !kept {
+		t.Fatalf("the job changed: %t, %v", kept, err)
+	}
+	if _, err := conn.ExecContext(t.Context(), "UPDATE orchestration_jobs SET changed_ms=0"); err == nil {
+		t.Fatal("an impossible time was stored")
+	}
+}
+
 func TestCheckLimitMigrationRefusesACustomBudget(t *testing.T) {
 	parallelStorageFixture(t)
 	conn := predecessor(t, 113)
@@ -370,6 +388,43 @@ func TestCheckLimitMigrationRefusesACustomBudget(t *testing.T) {
 	}
 	if got, err := recordedThrough(t.Context(), conn); err != nil || got != 113 {
 		t.Fatalf("version %d, %v", got, err)
+	}
+}
+
+func TestStartTextMigrationKeepsEveryBinding(t *testing.T) {
+	parallelStorageFixture(t)
+	conn := predecessor(t, 115)
+	execMigrationTest(t, conn, `INSERT INTO identities(id,name,canonical_name,lifetime,created_at,updated_at)
+		VALUES('plain','plain','plain','saved','1','1'),('running','running','running','saved','1','1')`)
+	execMigrationTest(t, conn, `INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,
+		server_start_time,pane_pid,bound_at,last_verified_at) VALUES('b1','plain','tmux','%1','s','/s',1,'x',2,'1','1')`)
+	execMigrationTest(t, conn, `INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,
+		server_start_time,pane_pid,bound_at,last_verified_at,runtime_state,last_transition,runtime_pid,runtime_start_identity,
+		observed_provider_session_id,launch_owner_pid,launch_owner_start_identity)
+		VALUES('b2','running','pty','%2','s','/s',1,'x',2,'1','1','running','started',7,'seven','session',6,'six')`)
+	read := func(query string) (got string) {
+		t.Helper()
+		if err := conn.QueryRowContext(t.Context(), query).Scan(&got); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+		return got
+	}
+	columns := read("SELECT group_concat(name) FROM pragma_table_info('bindings')")
+	rows := "SELECT json_group_array(json_array(" + columns + ")) FROM (SELECT * FROM bindings ORDER BY id)"
+	before, cursor := read(rows), read("SELECT value FROM change_cursor WHERE id=1")
+	if err := migrateThrough(t.Context(), conn, 116); err != nil {
+		t.Fatal(err)
+	}
+	if after := read(rows); after != before {
+		t.Fatalf("bindings changed\nbefore %s\nafter  %s", before, after)
+	}
+	if got := read("SELECT COUNT(*) FROM bindings WHERE start_text_owed IS NULL"); got != "2" {
+		t.Fatalf("%s of 2 bindings owe nothing", got)
+	}
+	// What only hooks read moves no reader.
+	execMigrationTest(t, conn, "UPDATE bindings SET start_text_owed='session' WHERE id='b2'")
+	if got := read("SELECT value FROM change_cursor WHERE id=1"); got != cursor {
+		t.Fatalf("cursor %s, want %s", got, cursor)
 	}
 }
 
@@ -592,7 +647,7 @@ func TestHookFlusherRequiresCurrentSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 114, found 113") {
+	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 116, found 115") {
 		if flusher != nil {
 			_ = flusher.Close()
 		}
@@ -1093,12 +1148,13 @@ var separateSQLiteStores = map[string]string{
 	"go/internal/extstate/store.go":                         "an extension state store's own tables; extstate.TestStoreMigratesWritesAndReadsLikeTheNativeStore",
 	"go/internal/ops/state.go":                              "tmt-ops ops.db; ops.TestStateMigrationSQLMatchesNative",
 
-	"go/internal/adapters/storage/colabstore/pagestore/guests.go":  "Colab pages.db, only on a hub; pagestore.TestOnlyAHubHasGrants",
-	"go/internal/adapters/storage/colabstore/page_usage.go":        "Colab space.db, optional derived table; colabstore.TestCountersFollowEveryRow",
-	"go/internal/adapters/storage/colabstore/page_usage.sql":       "Colab space.db, optional derived table; colabstore.TestCountersFollowEveryRow",
-	"go/internal/adapters/storage/colabstore/unwritten.go":         "Colab space.db, a list that exists only with the page store; page.TestTypedTextIsWrittenBackBeforeAnyoneReadsThePage",
-	"go/internal/adapters/storage/colabstore/pagestore/schema.sql": "Colab pages.db, a store of its own with its own version; pagestore.TestAVersionMeansItsTables",
-	"go/internal/adapters/storage/colabstore/pagestore/store.go":   "Colab pages.db, a store of its own with its own version; pagestore.TestAVersionMeansItsTables",
+	"go/internal/adapters/storage/colabstore/pagestore/guests.go":    "Colab pages.db, only on a hub; pagestore.TestOnlyAHubHasGrants",
+	"go/internal/adapters/storage/colabstore/pagestore/addresses.go": "Colab pages.db, only in a share service; pagestore.TestOnlyAShareServiceHasAddresses",
+	"go/internal/adapters/storage/colabstore/page_usage.go":          "Colab space.db, optional derived table; colabstore.TestCountersFollowEveryRow",
+	"go/internal/adapters/storage/colabstore/page_usage.sql":         "Colab space.db, optional derived table; colabstore.TestCountersFollowEveryRow",
+	"go/internal/adapters/storage/colabstore/unwritten.go":           "Colab space.db, a list that exists only with the page store; page.TestTypedTextIsWrittenBackBeforeAnyoneReadsThePage",
+	"go/internal/adapters/storage/colabstore/pagestore/schema.sql":   "Colab pages.db, a store of its own with its own version; pagestore.TestAVersionMeansItsTables",
+	"go/internal/adapters/storage/colabstore/pagestore/store.go":     "Colab pages.db, a store of its own with its own version; pagestore.TestAVersionMeansItsTables",
 
 	"go/internal/adapters/storage/remotestore/migrations.go": "Remote remote.db; remotestore.TestRemoteMigrationSQLMatchesNative",
 	"go/internal/adapters/remote/objects/ledger.go":          "Remote objects.db; objects.TestRustWrittenReopen",

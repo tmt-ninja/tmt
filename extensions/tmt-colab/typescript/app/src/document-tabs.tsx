@@ -206,11 +206,31 @@ export function useOpenPageTitle(id: string, title: string | undefined, icon?: s
   }, [name, id, title, icon]);
 }
 
+/** A load shorter than this shows no mark on its tab. */
+const LOADING_AFTER_MS = 150;
+/** The page on screen is not the chosen one yet, and has not been for a moment. */
+function usePageLoading(): boolean {
+  const target = useRouterState({
+    select: ({ location, resolvedLocation }) =>
+      location.pathname !== resolvedLocation?.pathname && location.pathname.startsWith('/pages/')
+        ? location.pathname
+        : undefined,
+  });
+  const [late, setLate] = useState<string>();
+  useEffect(() => {
+    if (!target) return setLate(undefined);
+    const timer = setTimeout(() => setLate(target), LOADING_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [target]);
+  return target !== undefined && late === target;
+}
+
 /** The window's one tab bar (#8815). The shell draws it beside its pages, never inside one, so a
  * page that comes, waits or goes neither adds a bar nor redraws this one. */
 export function DocumentStrip() {
   const documents = useDocumentStrip();
   const shared = useContext(SharedTopBar);
+  const loading = usePageLoading();
   const search = useQuickSwitcher();
   if (!documents || !shared) return null;
   return (
@@ -221,6 +241,7 @@ export function DocumentStrip() {
           current={documents.current}
           tabs={documents.tabs.map(({ number, ...tab }) => ({
             ...tab,
+            syncing: loading && tab.id === documents.current,
             title: number ? `${number} · ${tab.title}` : tab.title,
           }))}
           onSelect={documents.open}

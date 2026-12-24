@@ -253,3 +253,31 @@ func TestPersistedSchedulesPreserveZoneAnchorAndReadableForm(t *testing.T) {
 		}
 	}
 }
+
+func TestNewestBetweenIsTheLastOfManyTimes(t *testing.T) {
+	at := func(text string) int64 {
+		moment, err := time.Parse(time.DateTime, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return moment.UnixMilli()
+	}
+	var workdays Schedule
+	if err := workdays.UnmarshalJSON([]byte(`{"kind":"cron","zone":"UTC","expression":"*/5 9-17 * * 1-5"}`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		after, through, want string
+	}{
+		{"2026-12-04 12:00:00", "2026-12-06 20:00:00", "2026-12-04 17:55:00"}, // over a weekend
+		{"2026-11-01 00:00:00", "2026-12-04 10:07:00", "2026-12-04 10:05:00"},
+		{"2026-12-04 10:04:59", "2026-12-04 10:05:00", "2026-12-04 10:05:00"},
+		{"2026-12-04 10:05:00", "2026-12-04 10:09:59", ""},
+		{"2026-12-04 10:05:00", "2026-12-04 10:05:00", ""},
+	} {
+		got, exists, err := workdays.NewestBetween(at(tc.after), at(tc.through))
+		if err != nil || exists != (tc.want != "") || exists && got != at(tc.want) {
+			t.Errorf("%s to %s = %s, %t, %v; want %q", tc.after, tc.through, time.UnixMilli(got).UTC(), exists, err, tc.want)
+		}
+	}
+}

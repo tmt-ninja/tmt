@@ -194,7 +194,7 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 		return nil, nil
 	}
 	status := "admitted"
-	var step, reason *string
+	var step, reason, owed *string
 	if admission.Observed == ports.LaunchStopped {
 		// Native record_stopped_launch (binding/session.rs:329-358) keeps
 		// the admitted key (the resumed session, never a staged one,
@@ -236,6 +236,7 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 			return nil, err
 		}
 		transition = *stored.transition
+		owed = stored.owedStartText()
 		if transition == launchTransitionEnded {
 			runtimeState = "unknown"
 		}
@@ -249,10 +250,10 @@ func (r bindingRows) AdmitLaunch(admission ports.LaunchAdmission) (*core.Binding
 	}
 	changed, err := affectedOne(r.exec(`UPDATE bindings SET runtime_state = ?, last_transition = ?,
 		runtime_pid = ?, runtime_start_identity = ?, observed_provider_session_id = ?,
-		launch_owner_pid = ?, launch_owner_start_identity = ?,
+		launch_owner_pid = ?, launch_owner_start_identity = ?, start_text_owed = ?,
 		runtime_start_refusal = CASE WHEN ? THEN runtime_start_refusal END, plain_program = NULL
 		WHERE id = ? AND identity_id = ?`, runtimeState, transition, runtime.PID, runtime.StartIdentity, session,
-		intent.Owner.PID, intent.Owner.StartIdentity, admission.Observed != ports.LaunchLive, binding.ID, binding.IdentityID))
+		intent.Owner.PID, intent.Owner.StartIdentity, owed, admission.Observed != ports.LaunchLive, binding.ID, binding.IdentityID))
 	if err != nil || !changed {
 		return nil, requiredMutation(changed, err, "binding changed during launch admission")
 	}

@@ -296,7 +296,12 @@ func (w *restoreWorld) runJSON(opts restoreRun, value any, args ...string) ports
 
 func (w *restoreWorld) requireOK(res ports.Bounded, label string) {
 	w.t.Helper()
-	if res.ExitCode != 0 {
+	w.requireExit(res, 0, label)
+}
+
+func (w *restoreWorld) requireExit(res ports.Bounded, want int, label string) {
+	w.t.Helper()
+	if res.ExitCode != want {
 		w.t.Logf("%s failed: full stdout:\n%s\nfull stderr:\n%s", label, res.Stdout, res.Stderr)
 		w.diagnosePanes()
 		w.t.Fatalf("%s: exit=%d stdout=%q stderr=%q", label, res.ExitCode, res.Stdout, res.Stderr)
@@ -1954,7 +1959,7 @@ func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleC
 			}()
 			var result fullRestore
 			res := w.runJSON(restoreRun{outside: true}, &result, "workspace", "restore", "--socket", w.socket)
-			w.requireOK(res, "restore")
+			w.requireExit(res, 1, "restore that leaves members out")
 			if result.LayoutOnly || len(result.Revival) == 0 {
 				t.Fatalf("restore = %s", res.Stdout)
 			}
@@ -2014,7 +2019,7 @@ func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleC
 			w.recoveryInput(saved)
 			var repeat fullRestore
 			res = w.runJSON(restoreRun{outside: true}, &repeat, "workspace", "restore", "--socket", w.socket)
-			w.requireOK(res, "repeat")
+			w.requireExit(res, 1, "repeat")
 			if len(repeat.Panes) != 0 {
 				t.Fatalf("repeat panes = %s", res.Stdout)
 			}

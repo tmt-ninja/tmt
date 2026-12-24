@@ -66,3 +66,26 @@ func TestWorkspaceRestorePlanRecognisesASessionThatIsAlreadyOpen(t *testing.T) {
 		t.Error("the restore marker changes with the capture time")
 	}
 }
+
+// #8948: a session that a restore did not finish is completed under the name it
+// has, while the same mark from another saved session opens its own.
+func TestWorkspaceRestorePlanCompletesTheSessionItDidNotFinish(t *testing.T) {
+	snapshot, err := DecodeSnapshot(snapshotFixture(t, "/tmp/private/socket", 7, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := snapshot.Sessions[0]
+	for _, test := range []struct{ name, live, marker, action, planned string }{
+		{"under its own name", saved.Name, unfinishedFrom(snapshot.Server, saved.ID), "complete", saved.Name},
+		{"renamed since", "mine", unfinishedFrom(snapshot.Server, saved.ID), "complete", "mine"},
+		{"of another saved session", saved.Name, unfinishedFrom(snapshot.Server, "$99"), "create", saved.Name + "-restored"},
+	} {
+		plan, err := planRestoreSessions(snapshot, []restoreLiveSession{{id: "$90", name: test.live, marker: test.marker}}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan[0].action != test.action || plan[0].name != test.planned || (plan[0].session == "$90") != (test.action == "complete") {
+			t.Errorf("%s: plan = %+v", test.name, plan[0])
+		}
+	}
+}

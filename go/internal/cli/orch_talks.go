@@ -183,8 +183,8 @@ func (r talkResumeReport) Human(w io.Writer) error {
 	if r.result == nil {
 		return nil // The preview is printed before asking for consent.
 	}
-	return clistyle.WriteDetail(w, outputTerminal(w), "Orchestration saved",
-		[]clistyle.DetailField{{Label: "released requests", Value: strconv.Itoa(len(r.result.Released))}})
+	// Changed counts released requests; the limit starts again in any case.
+	return writeSaved(w, true, "")
 }
 
 func (app application) runOrchTalkResume(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
@@ -200,11 +200,12 @@ func (app application) runOrchTalkResume(ctx context.Context, root home.Root, in
 		}
 		approved := inv.has("yes")
 		if !inv.json {
-			if err := clistyle.WriteDetail(stdout, outputTerminal(stdout), "Talk resume preview", []clistyle.DetailField{
-				{Label: "held requests", Value: strconv.Itoa(len(preview.Held))},
-				{Label: "released on save", Value: strconv.Itoa(preview.Releases)},
-				{Label: "saved", Value: "false"},
-			}); err != nil {
+			line := "No message between " + inv.operands[0] + " and " + inv.operands[1] + " waits. Their talk limit starts again."
+			if preview.Releases != 0 {
+				line = "Messages between " + inv.operands[0] + " and " + inv.operands[1] + " that go out now: " +
+					strconv.Itoa(preview.Releases) + ". Their talk limit starts again."
+			}
+			if err := writeOrchLine(stdout, line); err != nil {
 				return bindingFailure("OUTPUT_ERROR", "Could not print orchestration preview.", 1)
 			}
 			if !approved {

@@ -2,8 +2,9 @@ package cli
 
 import (
 	"cmp"
-	jsonv2 "encoding/json/v2"
 	"io"
+	"strconv"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -42,18 +43,17 @@ func runTickStatus(root home.Root, inv invocation, stdout, stderr io.Writer) int
 	if err != nil {
 		return publishTickFailure(stdout, stderr, inv.json, err)
 	}
-	holder := "none"
-	if !inv.json && status.Holder != nil {
-		data, err := jsonv2.Marshal(status.Holder)
-		if err != nil {
-			return publishTickFailure(stdout, stderr, false, clockOutputError{err})
+	fields := []clistyle.DetailField{{Label: "state", Value: status.State}}
+	if holder := status.Holder; holder != nil {
+		since := max(wallClock{}.NowMs()-int64(holder.StartedAtMs), 0)
+		fields = append(fields, clistyle.DetailField{Label: "pid", Value: strconv.FormatUint(uint64(holder.PID), 10)},
+			clistyle.DetailField{Label: "since", Value: clistyle.RelativeTime(time.Duration(since) * time.Millisecond)},
+			clistyle.DetailField{Label: "version", Value: holder.Build})
+		if holder.Pane != nil {
+			fields = append(fields, clistyle.DetailField{Label: "pane", Value: *holder.Pane})
 		}
-		// Match the native holder's declaration order.
-		holder = string(data)
 	}
-	report := clockReport{value: status, fields: []clistyle.DetailField{
-		{Label: "state", Value: status.State}, {Label: "holder", Value: holder},
-	}}
+	report := clockReport{value: status, fields: fields}
 	if err := report.write(stdout, inv.json); err != nil {
 		return publishTickFailure(stdout, stderr, inv.json, err)
 	}

@@ -2864,6 +2864,18 @@ hook's existing supervised deadline. Unknown, stale or unbound sessions receive
 no extension context. Stop does not request context. Truncated prompt context
 includes the same shortened-output notice as startup context.
 
+A start admits its session before its identity context is ready. That write also records
+that the session is owed the text, and the hook clears the record before it prints. A
+start that runs out of its 2 s, fails or is killed before that leaves the record, and the next
+prompt of the same session (for Agy, its next model call) carries the text once, before the
+prompt's own context, with reason `budget_timeout` on the launch unless it already has one.
+A text that would not fit whole waits for a later prompt, and a write that fails never holds
+back the prompt or its own context. A start that reports before its launch is
+admitted owes its text from that admission on. A record of another session is dropped, and an
+unbind, a move or the launch of another session ends it. One gap stays: a hook killed between the clearing and the print
+loses the text, because the other order could send it twice. Pi's hook answers in the
+same way, but its extension does not read hook output, so no context reaches a Pi agent.
+
 Summaries are untrusted informational text. TMT attributes them by extension name,
 escapes them and labels them `(informational)` when they reach an agent's
 context; never phrase a summary as an instruction.

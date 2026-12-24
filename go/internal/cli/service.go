@@ -7,10 +7,10 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/config"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -41,12 +41,8 @@ func sandboxed() bool {
 // binaries start it: a development build must not become the user's clock. It
 // is advisory, so its caller never learns of a failure.
 func (app application) ensureClock(ctx context.Context, root home.Root, store *storage.Storage) {
-	now := uint64(time.Now().UnixMilli())
+	now := tick.Now()
 	if !app.processEntry || app.hookFlusherExecutable == "" || sandboxed() || !tick.MayStart(root, now) {
-		return
-	}
-	// Settings are one small file, so manual mode never pays for the store.
-	if mode, err := config.ServiceMode(root); err != nil || mode != tick.ServiceAuto {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ensureBudget)
@@ -61,7 +57,7 @@ func (app application) ensureClock(ctx context.Context, root home.Root, store *s
 		store = opened
 	}
 	need, err := tick.ReadServiceNeed(ctx, root, store)
-	if err != nil || !need.Scheduled {
+	if err != nil {
 		return
 	}
 	installed, err := install.InspectNativeInstallation(app.hookFlusherExecutable)
@@ -69,6 +65,23 @@ func (app application) ensureClock(ctx context.Context, root home.Root, store *s
 		return
 	}
 	_ = app.serviceStarter(installed.Launcher()).Ensure(root, need, now)
+}
+
+// watchClock keeps an eye on the clock while this long-lived process runs. stop
+// waits for it.
+func (app application) watchClock(ctx context.Context, root home.Root) (stop func()) {
+	if !app.processEntry || app.hookFlusherExecutable == "" || sandboxed() {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	var watch sync.WaitGroup
+	watch.Go(func() {
+		// The launcher's path outlives an upgrade; this program may not.
+		if installed, err := install.InspectNativeInstallation(app.hookFlusherExecutable); err == nil {
+			app.serviceStarter(installed.Launcher()).Watch(ctx, root, process.Runner{})
+		}
+	})
+	return func() { cancel(); watch.Wait() }
 }
 
 func readService(ctx context.Context, root home.Root, store *storage.Storage) (tick.ServiceStatus, error) {
@@ -192,6 +205,12 @@ func serviceFields(status tick.ServiceStatus) []clistyle.DetailField {
 			clistyle.DetailField{Label: "build", Value: holder.Build},
 			clistyle.DetailField{Label: "since", Value: at(holder.StartedAtMs)},
 			clistyle.DetailField{Label: "last beat", Value: at(holder.HeartbeatAtMs)})
+	}
+	if status.Holder != nil && status.Holder.LeaseExpired {
+		fields = append(fields, clistyle.DetailField{Label: "next step", Value: "`" + flavor.Binary + " service start` ends the hung clock and starts another"})
+	}
+	if status.EndedAtMs != nil {
+		fields = append(fields, clistyle.DetailField{Label: "last ended", Value: at(*status.EndedAtMs)})
 	}
 	if status.StoppedAtMs != nil {
 		fields = append(fields, clistyle.DetailField{Label: "stopped", Value: at(*status.StoppedAtMs)})
