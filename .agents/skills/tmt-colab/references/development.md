@@ -171,9 +171,9 @@ embedded assets; restart serve to adopt disk builds.
   task-owned expected-byte copy. `COLAB_SERVE_REQUIRED=1`
   makes missing-native a failure; the list/result JSON guard refuses empty, incomplete
   or skipped runs. The checkout `dist` is restored after the embedded relocation proof.
-  It also runs `test:share`: `share/share-page.spec.ts` against a real share service. Locally,
-  `COLAB_SHARE_BIN` names an executable built with `-tags nativecompat,colabshare` and
-  `COLAB_SHARE_APP` the built app.
+  It also runs `test:share`: the specs in `share/` against a real share service. Locally,
+  `COLAB_SHARE_BIN` names an executable built with `-tags nativecompat,colabshare`,
+  `COLAB_SHARE_APP` the built app and `TMT_ACCEPTANCE_BIN_DIR` the folder of the other executables.
 - Dev server chrome carries no production CSP (hot reload needs inline scripts); only
   the real-socket built-app scenario proves parent inline blocking.
 - The `@tmt/colab-app` lint and format config lives in its Vite configuration

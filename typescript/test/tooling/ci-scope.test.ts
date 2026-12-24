@@ -6593,7 +6593,12 @@ describe('required CI gate', () => {
       'COLAB_SHARE_BIN: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab-unpackaged-share'
     );
     expect(served).toContain('pnpm --filter @tmt/colab-app --fail-if-no-match test:share --output');
-    for (const file of ['share/share-page.spec.ts', 'playwright.share.config.ts'])
+    for (const file of [
+      'share/share-page.spec.ts',
+      'share/whole-path.spec.ts',
+      'share/service.ts',
+      'playwright.share.config.ts',
+    ])
       expect(selectColabServed([`extensions/tmt-colab/typescript/app/${file}`]), file).toBe(true);
     expect(served).toContain(
       'cp -R ../extensions/tmt-colab/typescript/app/dist "$COLAB_SERVE_APP_DIR"'
