@@ -334,6 +334,11 @@ codes are `driver_mismatch`, `previous_session_live`, `previous_session_unknown`
 and `session_not_learned`. The refusal projection performs no read-time process
 probe; activity retains its existing runtime observation.
 
+A row has `starting: true` while a launch lives in the member's pane whose agent is not recorded, which can
+last on a busy computer although the agent runs already. The launch goes on trying for 5 minutes, and records the agent only
+while that exact process, pane and binding are unchanged and no newer launch began there. Such a row counts as running,
+advises no `tmt resume`, and a resume is refused with `ALREADY_RUNNING`. Otherwise the field is absent.
+
 A refused SessionStart in an existing bound pane records only the driver, provider
 session ID, bounded reason code and observation time, fenced to the exact binding.
 An admitted start clears it in the same CAS; rebind and retirement clear it with

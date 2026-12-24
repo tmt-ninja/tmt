@@ -47,6 +47,8 @@ type hookLaunchCoordinator struct {
 	now   func() time.Time
 	// checked is the member that a resume was checked for.
 	checked *core.ResumeSnapshot
+	// late admits only while no newer start took over the member's pane.
+	late bool
 }
 
 // prepareHookLaunch uses the invocation's open store and own live incarnation.
@@ -88,18 +90,18 @@ func (app application) prepareHookLaunchWithResume(ctx context.Context, root hom
 func (app application) admitHookLaunch(ctx context.Context, root home.Root, intent *hookLaunchIntent,
 	main core.ProcessIncarnation,
 ) (*core.Binding, error) {
-	return app.admitHookLaunchWithChannel(ctx, root, intent, main, "", nil)
+	return app.admitHookLaunchWithChannel(ctx, false, intent, main, "", nil)
 }
 
 // admitHookLaunchWithChannel accepts a thread only from the exact launch
 // lease's foreground proof. It forwards the choice in the same writer request.
-func (app application) admitHookLaunchWithChannel(ctx context.Context, _ home.Root, intent *hookLaunchIntent,
+func (app application) admitHookLaunchWithChannel(ctx context.Context, late bool, intent *hookLaunchIntent,
 	main core.ProcessIncarnation, leaseSession string, selectedChannel *bool,
 ) (*core.Binding, error) {
 	if intent == nil || intent.Owner.PID != uint64(os.Getpid()) {
 		return nil, errHookLaunchChanged
 	}
-	coordinator := hookLaunchCoordinator{store: app.store, now: time.Now}
+	coordinator := hookLaunchCoordinator{store: app.store, now: time.Now, late: late}
 	return coordinator.admit(ctx, intent, main, leaseSession, selectedChannel)
 }
 
@@ -295,6 +297,13 @@ func (c hookLaunchCoordinator) admit(ctx context.Context, intent *hookLaunchInte
 	}
 	var binding *core.Binding
 	err := c.store.Write(ctx, func(tx ports.StoreTx) error {
+		if c.late {
+			// A newer start in the same pane owns the member now.
+			newest, err := tx.Bindings().FindStartingLaunch(intent.Expected.ID, now)
+			if err != nil || newest == nil || *newest != intent.Owner {
+				return err
+			}
+		}
 		var err error
 		binding, err = tx.Bindings().AdmitLaunch(ports.LaunchAdmission{
 			Intent: *intent, Runtime: main, ObservedAtMs: now,

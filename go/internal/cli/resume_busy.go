@@ -52,6 +52,10 @@ func (b bindingCLI) startedElsewhere(ctx context.Context, selection identitySele
 	case bound != nil && bound.Session.Runtime == nil && bound.Session.LaunchOwner != nil &&
 		bound.Session.LaunchOwner.PID != uint64(os.Getpid()) && !b.processGone(ctx, *bound.Session.LaunchOwner):
 		target = *bound
+	case starting != nil && bound.Session.Runtime == nil && bound.Session.LaunchOwner == nil &&
+		starting.PID != uint64(os.Getpid()) && !b.processGone(ctx, *starting):
+		// Its agent may run already and only its record be late (#9066).
+		target = *bound
 	case starting != nil && bound.Session.Runtime != nil && starting.PID != uint64(os.Getpid()) &&
 		!b.processGone(ctx, *starting) && b.processGone(ctx, *bound.Session.Runtime):
 		target = *bound

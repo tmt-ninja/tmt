@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -40,8 +41,16 @@ const foregroundStartupBudget = 3 * time.Second
 const (
 	foregroundRecordWithin = 5 * time.Minute
 	foregroundRecordBudget = 10 * time.Second
-	foregroundRecordEvery  = time.Second
+	foregroundRecordFirst  = time.Second
+	foregroundRecordMost   = 15 * time.Second
 )
+
+// nextRecordWait is the pause after a try that failed. It doubles, and a random
+// part keeps the members of a whole team from trying in step.
+func nextRecordWait(last time.Duration) time.Duration {
+	base := max(foregroundRecordFirst, min(2*last, foregroundRecordMost))
+	return base + rand.N(base/2)
+}
 
 func (app application) launchForeground(ctx context.Context, root home.Root, store ports.Store,
 	entry bindingEntry, plan runPlan, stdout, stderr io.Writer,
@@ -297,7 +306,13 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	// Only now may anything reap the child: the admissions above use the
 	// exact unreaped incarnation observed before Wait (run.rs:868-918).
 	exited := make(chan error, 1)
-	go func() { exited <- child.Wait() }()
+	// A late try to record the agent never holds up its exit.
+	running, ended := context.WithCancel(ctx)
+	defer ended()
+	go func() {
+		exited <- child.Wait()
+		ended()
+	}()
 	if lease != nil || claudeLease != nil || piLease != nil {
 		defer func() {
 			processReaped = child.ProcessState != nil && foreground.PID != 0 &&
@@ -310,6 +325,8 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	undecided := (plainOwned || piDirect) && !plan.admissionOff
 	var undecidedErr error
 	recordUntil := time.Now().Add(foregroundRecordWithin)
+	var late bool
+	var pause time.Duration
 observeLaunch:
 	for inspectionErr == nil && admitted == nil {
 		if startup.Err() != nil {
@@ -317,8 +334,18 @@ observeLaunch:
 				break
 			}
 			cancel()
-			startup, cancel = context.WithTimeout(ctx, foregroundRecordBudget)
-			tick.Reset(foregroundRecordEvery)
+			pause = nextRecordWait(pause)
+			select {
+			case waited = <-exited:
+				waitDone = true
+				break observeLaunch
+			case <-ctx.Done():
+				break observeLaunch
+			case <-time.After(pause):
+			}
+			late = true
+			startup, cancel = context.WithTimeout(running, foregroundRecordBudget)
+			tick.Reset(foregroundRecordFirst)
 		}
 		select {
 		case waited = <-exited:
@@ -395,17 +422,12 @@ observeLaunch:
 				// Native admit_foreground with can_admit false admits nothing.
 				break
 			}
-			admitted, err = app.admitHookLaunchWithChannel(admitCtx, root, intent, main, thread, plan.channelChoice)
+			admitted, err = app.admitHookLaunchWithChannel(admitCtx, late, intent, main, thread, plan.channelChoice)
 			if admitted == nil && (piDirect || plainOwned) {
 				if admissionUndecided(err) {
+					// Each further write waits longer.
 					undecided, undecidedErr = true, err
-					select {
-					case waited = <-exited:
-						waitDone = true
-						break observeLaunch
-					case <-startup.Done():
-					case <-tick.C:
-					}
+					cancel()
 					continue
 				}
 				if undecidedErr != nil {
@@ -507,7 +529,11 @@ observeLaunch:
 	if !waitDone {
 		if admitted == nil && admissionFailure == nil {
 			// Native run.rs:936-940 reports it through diagnostic(), naming tmt.
-			_ = warn(stderr, flavor.Binary+": command started, but runtime ownership could not be recorded; automatic delivery is not established.")
+			why := "command started, but runtime ownership could not be recorded; automatic delivery is not established."
+			if late && errors.Is(err, errHookLaunchChanged) {
+				why = "command started, but another command changed this member before its agent was recorded; automatic delivery is not established."
+			}
+			_ = warn(stderr, flavor.Binary+": "+why)
 		}
 		var request usageSampleRequest
 		if launchStoreClosed && closeErr == nil && admitted != nil &&
