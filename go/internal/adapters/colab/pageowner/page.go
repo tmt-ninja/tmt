@@ -41,14 +41,17 @@ var keepChanges, keepBytes = 200, 1 << 20 // tests keep fewer
 
 // Page is the owner of one page. What it holds is a copy of what is stored.
 type Page struct {
-	mu     sync.Mutex
-	store  *pagestore.Store
-	page   *pagestore.Page // its Parts are only set while it loads
-	now    state
-	subs   map[*Sub]bool
-	shared pagestore.Together[waiting]
-	space  Space
-	gate   *gate
+	away *Away
+	// guestFiles: see Set.TakeGuestFiles.
+	guestFiles bool
+	mu         sync.Mutex
+	store      *pagestore.Store
+	page       *pagestore.Page // its Parts are only set while it loads
+	now        state
+	subs       map[*Sub]bool
+	shared     pagestore.Together[waiting]
+	space      Space
+	gate       *gate
 
 	// One of the two stores is ahead at a time. unwritten says that it is this
 	// one. Otherwise content is the revision of space.db that was followed last.
@@ -301,6 +304,8 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 		}
 		w.out = colabschema.AppliedChange{Revision: last.Revision, Writer: name, Number: c.Number}
 		return s, nil, nil
+	case p.away.Has(p.page.ID):
+		return s, nil, ErrShared
 	case c.Number != last.Number+1 || c.Base > s.revision:
 		return s, nil, ErrInvalid
 	case !s.keeps(c.Base):
@@ -340,7 +345,7 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 	who := pagestore.Who{Name: w.from.Name, Guest: w.from.Guest}
 	if who.Guest != "" {
 		theirs := func(id string) bool { return trash[id].Who.Guest == who.Guest }
-		if err = colabschema.GuestMay(s.PageState, blocks, result, theirs); err != nil {
+		if err = colabschema.GuestMay(s.PageState, blocks, result, theirs, p.guestFiles); err != nil {
 			return s, nil, err
 		}
 	}

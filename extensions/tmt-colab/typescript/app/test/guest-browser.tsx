@@ -76,8 +76,36 @@ const others = (): Record<string, BlockEntry> => ({
     answer: 'Sam',
   }),
 });
+/** Code on the page that looks for the address in every place a frame can name. */
+const SPY = `<pre id="found">looking</pre><script>
+  const places = {
+    own: () => location.href,
+    base: () => document.baseURI,
+    referrer: () => document.referrer,
+    ancestors: () => [...(location.ancestorOrigins ?? [])].join(),
+    parent: () => parent.location.href,
+    parentHash: () => parent.location.hash,
+    top: () => top.location.href,
+    page: () => parent.document.URL,
+    frame: () => String(frameElement && frameElement.ownerDocument.URL),
+    session: () => JSON.stringify(sessionStorage),
+    local: () => JSON.stringify(localStorage),
+    name: () => window.name,
+  };
+  const found = Object.entries(places).map(([name, read]) => {
+    try { return name + '=' + read(); } catch { return name + ' refused'; }
+  });
+  const heard = [];
+  addEventListener('message', (event) => heard.push(JSON.stringify(event.data)));
+  setTimeout(() => {
+    document.getElementById('found').textContent = 'done ' + found.join(' ') + heard.join(' ');
+  }, 500);
+</script>`;
 const html = (): Record<string, BlockEntry> => ({
-  [BLOCKS.html]: entry('mockup', undefined, { markup: '<p>Sketch</p>', title: 'Sketch' }),
+  [BLOCKS.html]: entry('mockup', undefined, {
+    markup: params.has('spy') ? SPY : '<p>Sketch</p>',
+    title: 'Sketch',
+  }),
   [BLOCKS.card]: entry('card', undefined, { title: 'Ideas' }),
   [BLOCKS.cardHtml]: entry('mockup', undefined, { markup: '<p>Other</p>' }, BLOCKS.card),
 });
@@ -157,6 +185,7 @@ const asks: PageAsk[] = threads.map((one) => ({
 }));
 let state: GuestState = { kind: 'opening' };
 let held = false;
+let called = params.get('name') ?? 'Sam';
 let refuse = false;
 const sent: BlockOp[][] = [];
 /** An answer waits here while `hold` is on. */
@@ -200,7 +229,8 @@ const discussion = {
   create: async (body: string, anchor: ThreadView['anchor']) => {
     await answered();
     if (refuse) throw new Error('refused');
-    const next = thread(GUEST, 'Sam', (anchor as { block: string }).block, [[GUEST, 'Sam', body]]);
+    const about = anchor as Extract<ThreadView['anchor'], { block: string }>;
+    const next = { ...thread(GUEST, 'Sam', about.block, [[GUEST, 'Sam', body]]), anchor: about };
     threads = [...threads, next];
     draw();
     return next.ref;
@@ -232,6 +262,13 @@ const session = { binding, discussion, images };
 const ready = (): GuestState => ({
   kind: 'ready',
   held,
+  full: params.has('full'),
+  right: params.has('view') ? 'view' : 'edit',
+  name: called,
+  rename: (next) => {
+    called = next;
+    draw();
+  },
   session,
   page: { id: PAGE, title: 'Product weekly', blocks: entries, seq, threads, asks },
 });
@@ -246,9 +283,11 @@ draw(
     ? { kind: 'opening' }
     : start === 'ended'
       ? { kind: 'ended' }
-      : start === 'failed'
-        ? { kind: 'failed', retry: () => draw(ready()) }
-        : ready(),
+      : start === 'no-address'
+        ? { kind: 'no-address' }
+        : start === 'failed'
+          ? { kind: 'failed', retry: () => draw(ready()) }
+          : ready(),
 );
 const guestPage = {
   blocks: BLOCKS,

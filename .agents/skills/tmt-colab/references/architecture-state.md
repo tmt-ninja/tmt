@@ -41,6 +41,8 @@ persistence remain proposals in the [storage design](../../../../extensions/tmt-
 | `go/internal/colabcmd` and `go/internal/adapters/colab/serve`                     | CLI, app assets, owner-only socket, sync and owner transitions.              |
 | `go/internal/adapters/storage/colabstore` and `go/internal/adapters/colabdecoder` | SQLite store and isolated Yjs operations.                                    |
 | `go/internal/adapters/colab/pageops`                                              | The operations on blocks that every way in uses. Stores nothing.             |
+| `go/internal/adapters/colab/pagemcp`                                              | The MCP tools of a shared page over `pageops.Visit`. Stores nothing.         |
+| `go/internal/adapters/colab/shares`                                               | What this Colab shares, with keys and addresses; client of the service.      |
 | `go/internal/adapters/colab/pageowner` and `colabstore/pagestore`                 | The owner of each page and its sealed store. Off; only tests turn it on.     |
 | `extensions/tmt-colab/typescript/colab-client`                                    | WebCrypto primitives tested against the shared vectors.                      |
 | `extensions/tmt-colab/typescript/app`                                             | Trusted parent chrome, renderer, fold Worker, writer, Ask and browser tests. |
@@ -174,7 +176,7 @@ guidance CSP and pairing failure/reload guard alongside the app lifecycle tests 
 
 First paint (`index.html` and what it names) has a byte budget in `scripts/verify-runtime.mjs`, which prints the
 bytes left. Dialogs a person opens with a click, and Settings, are one late chunk: `dialogs.ts` lists them and
-`late-dialogs.tsx` draws them. Import such a dialog from `late-dialogs.js`; a direct value import puts it back in
+`late-dialogs.tsx` draws them. It also holds `shareClient`, the requests of sharing by address, for `mounted.ts`. Import such a dialog from `late-dialogs.js`; a direct value import puts it back in
 first paint. An owner's app loads the chunk when idle, anyone else's on the first click. A chunk that cannot load
 says to reload and keeps drafts. Only the code is late: a dialog's stylesheet stays in first paint, imported where
 the dialog's module would be, so the order of the styles does not change. What the chunk imports must not reach

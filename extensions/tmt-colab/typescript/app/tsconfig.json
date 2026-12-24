@@ -15,5 +15,5 @@
     "allowImportingTsExtensions": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["src", "test", "e2e", "acceptance", "stress", "*.ts"]
+  "include": ["src", "test", "e2e", "acceptance", "stress", "share", "*.ts"]
 }

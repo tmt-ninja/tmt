@@ -130,7 +130,8 @@ nativecompat flavour. Main also tests standalone. For each flavour,
 goroutine owners from `concurrentPackages` and targeted CLI, storage, Remote and Colab
 tests to one `Go race` job with CGO enabled. Four CLI and two remaining-package
 shards run the complement with CGO disabled, including `internal/archtest`. The last shard
-isolates the workspace budget tests at `-p 1`. The required Unit tests
+isolates the workspace budget tests at `-p 1`. For nativecompat it then
+runs the tests in files with the build tag `colabshare`, which no released build has. The required Unit tests
 gate checks both modes on full scope and on any change under `go/`, including
 Ops and TUI changes that keep the narrow native inventory. Narrow non-Go changes
 skip both modes.
@@ -442,7 +443,8 @@ a release cut, weekly or manual run exercises the full app, or a PR changes an e
 serve/door/assets/reader-entry input or an input selected by `selectColabApp`. There
 `COLAB_SERVE_REQUIRED=1` fails a missing binary, and the JSON report guard requires every
 listed case to pass exactly once with zero skips; component-only runs keep the named
-missing-native skip. On failure, the served job uploads its Playwright traces, JSON reports
+missing-native skip. The job also runs `test:share` against the share service, an
+executable built with the tag `colabshare` for this test alone. On failure, the served job uploads its Playwright traces, JSON reports
 and captures as `colab-served-results` for seven days.
 Stop and report if the served step exceeds 90 seconds or the job 15 minutes
 ([rollout request](https://github.com/tmt-ninja/tmt/issues/3126#issuecomment-7899463861)).

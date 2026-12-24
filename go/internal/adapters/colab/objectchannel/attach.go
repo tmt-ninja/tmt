@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
+	"strconv"
 	"time"
 
 	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -16,7 +18,7 @@ import (
 // only on a committed outcome.
 type Page interface {
 	Capture(context.Context, string) (Cut, error)
-	PublishProof(ctx context.Context, base string, proof model.AttachmentPublication) error
+	PublishProof(ctx context.Context, base string, proofs ...model.AttachmentPublication) error
 	PublishList(ctx context.Context, page, base string, source [32]byte, change model.DocumentAttachmentChange) error
 }
 
@@ -232,4 +234,88 @@ func (x *slot) publish(ctx context.Context, page Page, c *Client, u Upload) erro
 		return err
 	}
 	return page.PublishList(ctx, x.Page, u.base, cut.Writer.SourceDigest, change)
+}
+
+// PageBytes is what the store of Remote keeps for one page. It counts the
+// sealed form of each file in blocks, and a record.
+const PageBytes = 64 << 20
+
+// Room reports whether a page that lists these files takes more, of these sizes,
+// within a limit of bytes as that store counts them.
+func Room(listed []model.AttachmentDescriptor, limit uint64, more ...uint64) (bool, error) {
+	const block, record, sealing = 4 << 10, 8 << 10, 1 << 10
+	for _, d := range listed {
+		size, err := strconv.ParseUint(d.PlaintextBytes, 10, 64)
+		if err != nil {
+			return false, err
+		}
+		more = append(more, size)
+	}
+	used := uint64(0)
+	for _, size := range more {
+		used += (size+sealing+block-1)/block*block + record
+	}
+	return len(more) <= model.DocumentAttachments && used <= limit, nil
+}
+
+// File is a file for List, with the ID that it gets.
+type File struct {
+	ID, Name string
+	Data     []byte
+}
+
+// ErrUsed reports a file ID that has a publication record on the page but no place
+// in its list. The record is final, so the file needs another ID.
+var ErrUsed = errors.New("the file ID was used on this page before")
+
+// Used reports whether a file ID cannot be listed any more.
+func (c Cut) Used(id string) bool {
+	_, listed := c.find(id)
+	return !listed && slices.ContainsFunc(c.Proofs, func(p Proof) bool { return p.Publication.AttachmentID == id })
+}
+
+// List adds files to a page: their publication records in one write, then their
+// places in the list in another. store keeps the sealed bytes and comes first, so
+// a page never lists a file that is not there. Cut off between the two, it leaves
+// the IDs used.
+func List(ctx context.Context, page Page, id string, files []File, store func(u Upload, sealed []byte) error) error {
+	cut, err := page.Capture(ctx, id)
+	if err != nil {
+		return err
+	}
+	var change model.DocumentAttachmentChange
+	var proofs []model.AttachmentPublication
+	for _, f := range files {
+		if cut.Used(f.ID) {
+			return ErrUsed
+		}
+		d, sealed, err := cut.Writer.Seal(f.ID, f.Name, f.Data)
+		if err != nil {
+			return err
+		}
+		change.Set = append(change.Set, d)
+		// Refuse what the list cannot take before it is stored.
+		if err = change.Validate(cut.Writer.SourceDigest); err != nil {
+			return err
+		}
+		if _, err = change.Apply(cut.Listed); err != nil {
+			return err
+		}
+		u, err := Freeze(d, cut.Writer.Base, freshID())
+		if err != nil {
+			return err
+		}
+		p, err := proof(u, cut.Writer.Revision)
+		if err != nil {
+			return err
+		}
+		if err = store(u, sealed); err != nil {
+			return err
+		}
+		proofs = append(proofs, p)
+	}
+	if err = page.PublishProof(ctx, cut.Writer.Base, proofs...); err != nil {
+		return err
+	}
+	return page.PublishList(ctx, id, cut.Writer.Base, cut.Writer.SourceDigest, change)
 }

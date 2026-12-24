@@ -682,6 +682,7 @@ func TestOneLargeEditIsKeptAndTheServiceGoesOn(t *testing.T) {
 
 func TestEveryPageThatColabHoldsCanBeShared(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
+	must(t, s.Server.owner.Decoder.SetDeadline(heldDeadline)) // this is about the size, also on a busy host
 	// JSON writes each of these characters as six bytes.
 	text := bytes.Trim(wire(t, strings.Repeat("<&>", 12_000)), `"`)
 	one := wire(t, blocksOf(t, object{"op": "insert", "id": id(typedBlock), "type": "paragraph", "text": "TEXT"})[id(typedBlock)])

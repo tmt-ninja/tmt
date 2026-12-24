@@ -41,7 +41,7 @@ func (v *visit) Edit(_ context.Context, base uint64, edit map[string]any) (uint6
 	by := object{"writerId": "30000000-0000-4000-8000-000000000001", "timeMs": json.Number("1798000000000")}
 	r, err := colabschema.ApplyChange(v.page.PageState, nil, []colabschema.PageOp{{Edit: edit}}, by)
 	if err == nil {
-		err = colabschema.GuestMay(v.page.PageState, nil, r, func(string) bool { return false })
+		err = colabschema.GuestMay(v.page.PageState, nil, r, func(string) bool { return false }, true)
 	}
 	if err != nil {
 		return 0, colabschema.BlockReceipt{}, err
@@ -262,9 +262,11 @@ func TestARefusalSaysWhatAndWhyAndWhatNext(t *testing.T) {
 	refused(t, v, "BLOCK_NOT_FOUND", "read_page", "comment", object{"body": "x", "block": blockID(8)})
 	refused(t, v, "QUOTE_NOT_FOUND", "word for word", "comment", object{"body": "x", "block": blockID(1), "quote": "o"})
 	refused(t, v, "INVALID", "either a block or a conversation", "comment", object{"body": "x"})
+	v.fail = errors.Join(pageops.ErrInvalid, colabschema.ErrInvalid)
+	refused(t, v, "INVALID", "64 KiB", "edit_blocks", ops(del))
 	for code, cause := range map[string]error{
 		"SHARE_ENDED": pageops.ErrEnded, "SHARE_VIEW_ONLY": pageops.ErrViewOnly, "SHARE_CHANGED": pageops.ErrTooOld,
-		"SHARE_DISK": pageops.ErrDisk, "CAPACITY": pageops.ErrFull, "UNAVAILABLE": errors.New("a secret detail"),
+		"SHARE_DISK": pageops.ErrDisk, "FILE_NOT_FOUND": colabschema.ErrAttachment, "CAPACITY": pageops.ErrFull, "UNAVAILABLE": errors.New("a secret detail"),
 	} {
 		v.fail = fmt.Errorf("wrapped: %w", cause)
 		refused(t, v, code, ". ", "edit_blocks", ops(del))

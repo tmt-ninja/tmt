@@ -10,7 +10,7 @@ const active = new Set<AcceptanceWorld>();
 export async function withWorld<T>(
   scenario: (world: AcceptanceWorld) => Promise<T>,
   beforeStart?: (world: AcceptanceWorld) => void,
-  options: { pageStore?: boolean; networkColab?: boolean } = {},
+  options: { pageStore?: boolean; networkColab?: boolean; colab?: string } = {},
 ): Promise<T> {
   const info = test.info();
   const world = new AcceptanceWorld(undefined, {

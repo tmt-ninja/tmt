@@ -184,6 +184,8 @@ export class AcceptanceWorld {
       tmuxExecutable?: string;
       pageStore?: boolean;
       networkColab?: boolean;
+      /** Another build of Colab. */
+      colab?: string;
     } = {},
   ) {
     this.built = binaries === undefined;
@@ -191,6 +193,7 @@ export class AcceptanceWorld {
       ...resolveBinaries(),
       ...(options.pageStore ? { colab: resolvePageStoreColab() } : {}),
       ...(options.networkColab ? { remote: resolveNetworkColab().remote } : {}),
+      ...(options.colab ? { colab: options.colab } : {}),
     };
     this.caseIdentity = options.caseIdentity ?? { case: 'direct world', worker: -1 };
     this.closerBoundMs = options.closerBoundMs ?? CLOSER_BOUND_MS;

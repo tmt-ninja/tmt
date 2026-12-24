@@ -38,6 +38,7 @@ import {
   type Registration,
 } from './registration.js';
 import { GuestRefused, guestView, type GuestPort } from './guest-port.js';
+import type { shareClient, ShareOperation, SharePort } from './share-port.js';
 import { storagePort, type StoragePort } from './storage-usage.js';
 import { readTemplates, type TemplateListing } from './templates.js';
 
@@ -113,6 +114,8 @@ export interface ManagementPort {
   readonly storage?: StoragePort;
   /** One person on one page (#8764); absent on a space that takes no guests. */
   readonly guests?: GuestPort;
+  /** Absent where this Colab cannot share a page by address. */
+  readonly shares?: SharePort;
   read(page: string, signal?: AbortSignal): Promise<ManagementView>;
   prepare(view: ManagementView, selection: Selection): Promise<Pending>;
   send(pending: Pending): Promise<Acknowledgment>;
@@ -549,6 +552,12 @@ export class ManagementClient implements ManagementPort {
     remove: async (page, memberId) =>
       guestView((await this.guest(page, 'guest.remove', { memberId })).guest),
   };
+  /** `client` is `shareClient`, which loads late: first paint has no room for it. */
+  sharing = (client: typeof shareClient): SharePort =>
+    // The serve works on it for up to 60 s, and says when that was not enough.
+    client((page, operation, payload) =>
+      this.signed(page, operation, payload, crypto.randomUUID(), 70_000),
+    );
   constructor(
     readonly mount: URL,
     readonly registration: Registration,
@@ -783,7 +792,8 @@ export class ManagementClient implements ManagementPort {
       | 'template.default'
       | 'guest.read'
       | 'guest.invite'
-      | 'guest.remove',
+      | 'guest.remove'
+      | ShareOperation,
     payload: object,
     id: string,
     /** Longer where the serve asks Remote first. */
@@ -890,6 +900,20 @@ export class ManagementClient implements ManagementPort {
           PROJECT_PREFIX_ISSUED: 409,
           CAPACITY: 503,
           UNAVAILABLE: 503,
+          COLAB_SHARE_EXISTS: 409,
+          COLAB_SHARE_NONE: 409,
+          COLAB_SHARE_REFUSED: 409,
+          COLAB_SHARE_FILE_MISSING: 409,
+          COLAB_SHARE_BLOCKS_ONLY: 409,
+          COLAB_SHARE_TOO_LARGE: 409,
+          COLAB_SHARE_NO_ROOM: 409,
+          COLAB_SHARE_LOST: 409,
+          COLAB_SHARE_DISK: 409,
+          COLAB_SHARE_UNFINISHED: 503,
+          COLAB_SHARE_ADDRESS_UNKNOWN: 404,
+          COLAB_SHARE_WORKSPACE_UNKNOWN: 404,
+          COLAB_SHARE_UNREACHABLE: 503,
+          COLAB_SHARED: 409,
         };
         requireValue(
           typeof v.code === 'string' &&

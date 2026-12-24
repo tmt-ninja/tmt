@@ -8,6 +8,7 @@ declare global {
   interface Window {
     guestPage: GuestFixture;
     guestCalls: string[];
+    shareCalls: string[];
     guestJoins(): void;
   }
 }
@@ -28,6 +29,10 @@ const share = (page: Page, state: string, look = {}) =>
   open(page, `/test/command-browser.html?share-copy&guest=${state}`, look);
 const guest = (page: Page, query = '', look = {}) =>
   open(page, `/test/guest-browser.html?${query}`, look);
+const links = (page: Page) => page.getByRole('region', { name: 'Share with a link' });
+const shares = (page: Page, state: string, look = {}) =>
+  open(page, `/test/command-browser.html?share-copy&shares=${state}`, look);
+const shareCalls = (page: Page) => page.evaluate(() => window.shareCalls);
 const people = (page: Page) => page.getByRole('region', { name: 'People' });
 const block = (page: Page, id: string) => page.locator(`[data-block-id="${id}"]`);
 const fits = (page: Page) =>
@@ -94,6 +99,148 @@ test.describe('share dialog', () => {
   });
 });
 
+test.describe('share by link', () => {
+  test('shares, copies a link, adds an agent, ends a link and stops', async ({ page }) => {
+    // A clipboard of this page alone: the real one can be the computer's.
+    await page.addInitScript(() =>
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: async (text: string) => Object.assign(window, { copied: text }) },
+      }),
+    );
+    await shares(page, 'none');
+    const section = links(page);
+    await expect(section).toContainText('1 page, 3 pictures, 2 files, 14 MB');
+    // The older ways to share come right after it, under names of their own.
+    await expect(page.getByRole('dialog').getByRole('heading', { level: 3 })).toHaveText([
+      'Share with a link',
+      'Paired devices and older links',
+      'Older sharing links',
+      'Retention and lifecycle',
+    ]);
+    await section.getByRole('button', { name: 'Workspace' }).click();
+    await page.getByRole('menuitemradio', { name: /Work · 127/ }).click();
+    await section.getByRole('button', { name: 'Share page' }).click();
+    await expect(section).toContainText('Shared in Work.');
+    await expect(section.getByRole('listitem')).toHaveCount(2);
+    // No address is on the screen before or after it is copied.
+    await section.getByRole('button', { name: 'Copy: Link to edit' }).click();
+    await expect(section.getByRole('status')).toHaveText('The address is on the clipboard.');
+    // The button was off during the request; the focus is there again, so that Escape closes.
+    await expect(section.getByRole('button', { name: 'Copy: Link to edit' })).toBeFocused();
+    expect(await page.evaluate(() => (window as unknown as { copied: string }).copied)).toMatch(
+      /#1{43}$/,
+    );
+    await expect(page.locator('body')).not.toContainText('1'.repeat(43));
+
+    await section.getByRole('button', { name: 'New link' }).click();
+    await page.getByRole('menuitemradio', { name: 'Agent (MCP), can view' }).click();
+    await expect(section.getByRole('button', { name: 'Make link' })).toBeDisabled();
+    await section.getByLabel('Name of the agent').fill(' Scout ');
+    await section.getByRole('button', { name: 'Make link' }).click();
+    await expect(section.getByRole('listitem')).toHaveCount(3);
+    await expect(section.getByRole('listitem').last()).toContainText('Scout');
+
+    await section.getByRole('button', { name: 'End: Link to view' }).click();
+    await section.getByRole('button', { name: 'Keep' }).click();
+    await expect(section.getByRole('listitem')).toHaveCount(3);
+    await section.getByRole('button', { name: 'End: Link to view' }).click();
+    await section.getByRole('button', { name: 'End link' }).click();
+    await expect(section.getByRole('listitem')).toHaveCount(2);
+
+    await section.getByRole('button', { name: 'Stop sharing…' }).click();
+    await section.getByRole('button', { name: 'Stop sharing', exact: true }).click();
+    await expect(section.getByRole('link', { name: 'Open that page' })).toHaveAttribute(
+      'href',
+      /\/colab\/pages\/5{8}-/,
+    );
+    await expect(section.getByRole('link', { name: 'Open comments' })).toHaveAttribute(
+      'href',
+      /\/colab\/pages\/6{8}-/,
+    );
+    await expect(section.getByRole('button', { name: 'Share page' })).toBeVisible();
+    await expect(section).toBeFocused();
+    expect(await shareCalls(page)).toEqual([
+      'start Work',
+      'copy',
+      'add mcp view Scout',
+      'end',
+      'stop',
+    ]);
+  });
+
+  test('shows the address when the clipboard does not take it', async ({ page }) => {
+    await shares(page, 'shared');
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = () => Promise.reject(new Error('no'));
+    });
+    await links(page).getByRole('button', { name: 'Copy: Link to view' }).click();
+    await expect(links(page).getByRole('textbox')).toHaveValue(/#2{43}$/);
+  });
+
+  test('shares nothing while a file is missing', async ({ page }) => {
+    await shares(page, 'missing');
+    await expect(links(page).getByRole('alert')).toContainText('plan.pdf is not on this computer');
+    await expect(links(page).getByRole('button', { name: 'Share page' })).toBeDisabled();
+  });
+
+  test('says what is so after a refusal and after a lost answer', async ({ page }) => {
+    await shares(page, 'refused');
+    await links(page).getByRole('button', { name: 'Share page' }).click();
+    await expect(links(page).getByRole('alert')).toContainText('nothing was changed');
+    await expect(links(page).getByRole('button', { name: 'Share page' })).toBeVisible();
+    await shares(page, 'large');
+    await links(page).getByRole('button', { name: 'Share page' }).click();
+    await expect(links(page).getByRole('alert')).toContainText('too large to share');
+    await shares(page, 'lost');
+    await links(page).getByRole('button', { name: 'Share page' }).click();
+    await expect(links(page).getByRole('alert')).toContainText('No clear answer');
+    await expect(links(page).getByRole('listitem')).toHaveCount(2);
+  });
+
+  test('says why it could not stop, and stops the next time', async ({ page }) => {
+    const stop = async () => {
+      await links(page).getByRole('button', { name: 'Stop sharing…' }).click();
+      await links(page).getByRole('button', { name: 'Stop sharing', exact: true }).click();
+    };
+    await shares(page, 'stop-full');
+    await stop();
+    await expect(links(page).getByRole('alert')).toContainText('Delete pages with files');
+    await shares(page, 'stop-lost');
+    await stop();
+    await expect(links(page).getByRole('alert')).toContainText('does not have the page');
+    await shares(page, 'stop-slow');
+    await stop();
+    // It goes on by itself ten times, and then with the next press.
+    await expect(links(page).getByRole('alert')).toContainText('Nothing is lost');
+    expect(await shareCalls(page)).toHaveLength(10);
+    await stop();
+    await expect(links(page).getByText('Sharing has stopped.')).toBeVisible();
+    // An earlier share of the page did not end with it.
+    await expect(links(page).getByRole('status')).toContainText('An earlier link of this page');
+  });
+
+  test('changes nothing while the workspace is away, and offers a stop again', async ({ page }) => {
+    await shares(page, 'away');
+    await expect(links(page)).toContainText('Home does not answer.');
+    await expect(links(page)).toContainText('--keep-local');
+    await expect(links(page).getByRole('button', { name: 'Stop sharing…' })).toBeDisabled();
+    await expect(links(page).getByRole('button', { name: 'End: Link to edit' })).toBeDisabled();
+    await links(page).getByRole('button', { name: 'Try again' }).click();
+    await expect(links(page).getByRole('button', { name: 'Stop sharing…' })).toBeEnabled();
+    // The button is gone, and the focus stays in the dialog, so that Escape closes it.
+    await expect(links(page)).toBeFocused();
+    await shares(page, 'closed');
+    await expect(links(page)).toContainText('The shared page is still in Home.');
+    await expect(links(page).getByRole('button', { name: 'Stop sharing…' })).toBeEnabled();
+  });
+
+  test('a Colab that cannot share says nothing of it', async ({ page }) => {
+    await share(page, 'empty');
+    await expect(people(page)).toBeVisible();
+    await expect(links(page)).toHaveCount(0);
+  });
+});
+
 test.describe('guest page', () => {
   test('edits the page and sees the owner’s change', async ({ page }) => {
     await guest(page);
@@ -150,7 +297,9 @@ test.describe('guest page', () => {
         new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
       );
     });
-    await expect(page.getByText('Files cannot be added on a page shared with you')).toBeVisible();
+    await expect(
+      page.getByText('Files cannot be added to this page now, so nothing was added.'),
+    ).toBeVisible();
     await expect
       .poll(() => page.evaluate((id) => window.guestPage.text(id), LAST))
       .toBe('Numbers follow on Friday. Pasted words.');
@@ -162,8 +311,10 @@ test.describe('guest page', () => {
       if (/\/api\//.test(request.url())) asked.push(request.url());
     });
     await guest(page, 'others');
-    await expect(block(page, VIEW)).toContainText('Open work');
-    await expect(block(page, VIEW)).toContainText('Only the page’s owner sees this list.');
+    await expect(block(page, VIEW).locator('.guest-list-closed')).toHaveText(
+      'Only the page’s owner sees this list.',
+    );
+    await expect(block(page, VIEW)).not.toContainText(/Group by|Columns/);
     await expect(block(page, BUNDLE)).toBeVisible();
     await expect(block(page, LINK)).toContainText('See the plan');
     await reviewScreenshot(page, 'guest-other-pages.png');
@@ -206,11 +357,85 @@ test.describe('guest page', () => {
     await expect(page.locator('#block-insert-question')).toHaveCount(0);
   });
 
+  test('the bar names the page alone, and keeps the name while it reconnects', async ({ page }) => {
+    await guest(page, '', { width: 390 });
+    const bar = page.getByRole('banner');
+    await expect(bar).not.toContainText('Work');
+    await page.evaluate(() => window.guestPage.held(true));
+    const note = bar.getByRole('status').getByText('Reconnecting…');
+    await expect(note).toBeVisible();
+    expect(await note.evaluate((node) => node.getBoundingClientRect().width)).toBeGreaterThan(40);
+    const title = bar.getByText('Product weekly');
+    expect(await title.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect(await fits(page)).toBe(true);
+  });
+
+  test('the comments button ends with its label', async ({ page }) => {
+    await guest(page, 'comments');
+    const button = page.getByRole('button', { name: 'Comments (1)' });
+    const space = await button.evaluate((node) => {
+      const [outer, label] = [node, node.lastElementChild!].map((part) =>
+        part.getBoundingClientRect(),
+      );
+      return [
+        node.firstElementChild!.getBoundingClientRect().left - outer!.left,
+        outer!.right - label!.right,
+      ];
+    });
+    expect(Math.abs(space[0]! - space[1]!)).toBeLessThan(1);
+  });
+
+  test('an address to view offers nothing to change or write', async ({ page }) => {
+    await guest(page, 'view&comments');
+    await expect(page.getByRole('banner')).toContainText('View only');
+    await block(page, INTRO).click();
+    await page.keyboard.type('No');
+    await expect(block(page, INTRO)).not.toContainText('No');
+    await expect(page.locator('[contenteditable=true]')).toHaveCount(0);
+    await expect(page.locator('[data-grip]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Comments (1)' }).click();
+    await page.getByRole('button', { name: /a tenth of visitors/ }).click();
+    await expect(page.getByText('I would write 10%.')).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Message' })).toHaveCount(0);
+  });
+
+  test('asks for a name with the first comment, and keeps it', async ({ page }) => {
+    await guest(page, 'comments&name=');
+    await page.getByRole('button', { name: 'Comments (1)' }).click();
+    await page.getByRole('button', { name: /a tenth of visitors/ }).click();
+    await page.getByRole('combobox', { name: 'Message' }).fill('Fine.');
+    await expect(page.getByRole('button', { name: 'Send comment' })).toBeDisabled();
+    await page.getByLabel('Your name, shown with your comments').fill('Kim');
+    await page.getByRole('button', { name: 'Send comment' }).click();
+    await expect(page.getByTestId('comment-entry')).toHaveCount(3);
+    await expect(page.getByText('Commenting as Kim')).toBeVisible();
+    await page.getByRole('button', { name: 'Change', exact: true }).click();
+    await expect(page.getByLabel('Your name, shown with your comments')).toHaveValue('Kim');
+  });
+
+  test('code on the page cannot read the address', async ({ page }) => {
+    const secret = 'S3cretOfThisTab'.padEnd(43, 'x');
+    await guest(page, `html&spy#${secret}`);
+    expect(page.url()).toContain(secret);
+    const found = block(page, HTML).frameLocator('iframe').locator('#found');
+    await expect(found).toContainText('done own=');
+    const said = await found.textContent();
+    expect(said).toContain('parent refused');
+    expect(said).toContain('top refused');
+    expect(said).not.toContain('S3cretOfThisTab');
+  });
+
   test('comments on a block, and answers in a thread', async ({ page }) => {
     await guest(page, 'comments');
     await page.getByRole('button', { name: 'Comments (1)' }).click();
     await page.getByRole('button', { name: /a tenth of visitors/ }).click();
     await expect(page.getByText('I would write 10%.')).toBeVisible();
+    await expect(page.locator('.discussion-quote')).toContainText('live for a tenth of visitors');
+    const ends = await page
+      .locator('.guest-thread time')
+      .evaluateAll((all) => all.map((time) => Math.round(time.getBoundingClientRect().right)));
+    expect(ends.length).toBe(3);
+    expect(new Set(ends).size).toBe(1);
     await page.getByRole('combobox', { name: 'Message' }).fill('Or “one in ten”.');
     await page.getByRole('button', { name: 'Send comment' }).click();
     await expect(page.getByTestId('comment-entry')).toHaveCount(3);
@@ -220,6 +445,42 @@ test.describe('guest page', () => {
     await expect(page.getByTestId('comment-entry')).toHaveCount(1);
     await expect(page.getByRole('button', { name: 'Comments (2)' })).toBeVisible();
   });
+
+  for (const width of [1440, 390])
+    test(`comments on the words that are selected (${width})`, async ({ page }) => {
+      await guest(page, '', { width });
+      const intro = block(page, INTRO);
+      // From the keyboard: "The new", then Tab to the control beside it.
+      await intro.getByText('The new sign-up').click({ position: { x: 4, y: 8 } });
+      await page.keyboard.press('Home');
+      for (let n = 0; n < 7; n++) await page.keyboard.press('Shift+ArrowRight');
+      const annotate = page.getByTestId('selection-ask').getByRole('button');
+      await expect(annotate).toBeVisible();
+      expect(await fits(page)).toBe(true);
+      await reviewScreenshot(page, `guest-selecting-${width}.png`);
+      await page.keyboard.press('Tab');
+      await expect(annotate).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.annotation-quote')).toHaveText('The new');
+      await reviewScreenshot(page, `guest-selected-${width}.png`);
+      // The quote starts right below the way back, on the edge that the field starts on.
+      const edges = await page.locator('.guest-thread').evaluate((thread) => {
+        const box = (selector: string) => thread.querySelector(selector)!.getBoundingClientRect();
+        const quote = box('.annotation-quote');
+        return {
+          gap: quote.top - box('button').bottom,
+          left: Math.round(quote.left - box('.guest-composer').left),
+        };
+      });
+      expect(edges.gap).toBeGreaterThanOrEqual(0);
+      expect(edges.gap).toBeLessThanOrEqual(24);
+      expect(edges.left).toBe(0);
+      await expect(annotate).toHaveCount(0);
+      await page.getByRole('combobox', { name: 'Message' }).fill('Say which one.');
+      await page.getByRole('button', { name: 'Send comment' }).click();
+      await expect(page.getByTestId('comment-entry')).toHaveCount(1);
+      await expect(page.locator('.discussion-quote q')).toHaveText('The new');
+    });
 
   test('a comment that was not sent stays in its field', async ({ page }) => {
     await guest(page, 'comments');
@@ -243,9 +504,7 @@ test.describe('guest page', () => {
     await page.keyboard.press('End');
     await page.keyboard.type(' Unsent words.');
     await page.evaluate(() => window.guestPage.remove());
-    await expect(
-      page.getByRole('heading', { name: 'Your access has ended' }).first(),
-    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'This link has ended' }).first()).toBeVisible();
     await expect(page.locator('.guest-unsent pre')).toHaveText([
       'Numbers follow on Friday. Unsent words.',
       'An unsent comment',
@@ -275,6 +534,16 @@ for (const look of LOOKS) {
     await people(page).getByRole('button', { name: 'Remove…' }).click();
     await reviewScreenshot(page, `share-remove-${name}.png`);
 
+    for (const state of ['none', 'missing', 'shared', 'away', 'closed', 'no-workspace', 'html']) {
+      await shares(page, state, look);
+      await expect(links(page).locator('p').first()).toBeVisible();
+      expect(await fits(page)).toBe(true);
+      await reviewScreenshot(page, `links-${state}-${name}.png`);
+    }
+    for (const state of ['view', 'full']) {
+      await guest(page, state, look);
+      await reviewScreenshot(page, `guest-${state}-${name}.png`);
+    }
     await guest(page, 'comments&html', look);
     const html = block(page, HTML).frameLocator('iframe');
     await expect(html.getByText('Sketch')).toBeVisible();
@@ -294,7 +563,7 @@ for (const look of LOOKS) {
     await page.evaluate(() => window.guestPage.held(true));
     await expect(page.getByText('Reconnecting…')).toBeVisible();
     await reviewScreenshot(page, `guest-reconnecting-${name}.png`);
-    for (const state of ['opening', 'ended', 'failed']) {
+    for (const state of ['opening', 'ended', 'no-address', 'failed']) {
       await guest(page, `state=${state}`, look);
       await expect(page.locator('.notice-card')).toBeVisible();
       await reviewScreenshot(page, `guest-${state}-${name}.png`);

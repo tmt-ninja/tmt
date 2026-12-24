@@ -33,16 +33,19 @@ type Page struct {
 
 // Thread is the comments on a block, or on some words in it.
 type Thread struct {
-	ID, Block string
-	Quote     string // the words, or empty for the whole block
-	Resolved  bool
-	Comments  []Comment
+	ID       string    `json:"id"`
+	Block    string    `json:"block"`
+	Quote    string    `json:"quote,omitempty"` // the words, or empty for the whole block
+	Resolved bool      `json:"resolved"`
+	Comments []Comment `json:"comments"`
 }
 
 // Comment is what one person or agent wrote. At is in milliseconds.
 type Comment struct {
-	ID, Author, Text string
-	At               uint64
+	ID     string `json:"id"`
+	Author string `json:"author"`
+	Text   string `json:"text"`
+	At     uint64 `json:"at"`
 }
 
 // Written is a new comment: an answer in Thread, or the first of a new thread on

@@ -1,17 +1,30 @@
-import { type attachment, exactKeys, generatedId, requireValue } from '@tmt/colab-client';
+import { attachment, exactKeys, generatedId, requireValue } from '@tmt/colab-client';
 import type { PageAsk } from './ask-panel.js';
-import type { AttachmentBinding } from './attachment-service.js';
+import {
+  type AttachmentBinding,
+  type AttachmentInput,
+  AttachmentUploadError,
+  type StoredAttachment,
+} from './attachment-service.js';
+import { BlockFileRefused } from './block-uploads.js';
 import type { BlockOp } from './block-model.js';
 import type { GuestDiscussion } from './guest-comments.js';
 import type { GuestPage, GuestState } from './guest-app.js';
-import { MessageParts, PageChannel, type PageLine } from './page-channel.js';
+import {
+  DISK_FULL,
+  DISK_RETRY_MS,
+  MessageParts,
+  PageChannel,
+  type PageLine,
+} from './page-channel.js';
 import type { CommentView, ThreadAnchor, ThreadView } from './thread-records.js';
+import { guestText } from './share-strings.js';
+import { text } from './strings.js';
 import type { PageBinding } from './transport.js';
 
 /**
- * A guest's connection to the one page they share (#8764): "A guest" in colab-v1.md. It has no
- * key, no other page and no address of one. The serve says at every start whether there still is
- * access, and nothing else tells "removed" from "offline".
+ * A connection to the one page that an address opens (#8980). The service says at every start
+ * whether the address still stands, and nothing else tells "ended" from "offline".
  */
 
 const PROTOCOL = 'colab-guest-v1';
@@ -20,6 +33,10 @@ const WAITS_MS = [0, 1000, 2000, 5000, 10_000];
 /** A page that never opened says so after this many tries. */
 const TRIES = 3;
 const ANSWER_MS = 30_000;
+/** The service lets one upload take two minutes, and stores it after that. */
+const UPLOAD_MS = 150_000;
+/** It takes few files at once, from everybody together, so the same one is sent again. */
+const UPLOAD_AGAIN_MS = 2_000;
 
 interface WireComment {
   readonly writer: string;
@@ -29,7 +46,8 @@ interface WireComment {
   readonly deleted: boolean;
   readonly body: string;
   readonly deviceName: string;
-  readonly guest?: boolean;
+  /** This browser wrote it. */
+  readonly own?: boolean;
   readonly at: string;
 }
 interface WireThread {
@@ -39,7 +57,6 @@ interface WireThread {
   readonly anchor: ThreadAnchor;
   readonly resolved: boolean;
   readonly deviceName: string;
-  readonly guest?: boolean;
   readonly at: string;
   readonly comments: readonly WireComment[];
 }
@@ -67,7 +84,8 @@ export function guestDiscussion(value: unknown): Discussion {
   requireValue(Array.isArray(told.threads) && Array.isArray(told.replies));
   const page = told.page as string;
   generatedId(page);
-  generatedId(told.writer as string);
+  // Who only reads writes as nobody.
+  if (told.writer !== '') generatedId(told.writer as string);
   const record = (from: WireThread | WireComment) => ({
     version: 1 as const,
     spaceId: '',
@@ -78,7 +96,6 @@ export function guestDiscussion(value: unknown): Discussion {
     deviceName: from.deviceName,
     at: from.at,
     ref: { writer: from.writer, id: from.id },
-    deviceAuthor: from.guest !== true,
   });
   return {
     page,
@@ -93,6 +110,11 @@ export function guestDiscussion(value: unknown): Discussion {
       createdAt: thread.at,
       comments: thread.comments.map((comment): CommentView => ({
         ...record(comment),
+        // Everyone with this address writes with its writer. Only this browser's own are "you".
+        ref: {
+          writer: comment.own || comment.writer !== told.writer ? comment.writer : '',
+          id: comment.id,
+        },
         kind: 'comment',
         messageId: comment.id,
         thread: { writer: thread.writer, id: thread.id },
@@ -125,19 +147,38 @@ type Comment =
   | { block: string; quote?: object; body: string }
   | { thread: { writer: string; id: string }; body: string }
   | { message: string; revision: string; body: string };
+/** What this tab knows of its address. */
+export interface GuestLink {
+  readonly page: string;
+  readonly secret: string;
+  /** What this person calls themselves, or nothing yet. */
+  name: string;
+  /** This browser, among all that have the same address: whose comment it is. */
+  readonly person: string;
+}
 interface Pending {
   readonly comment: Comment;
+  /** Until it goes out again, or its answer is too late. */
+  timer?: ReturnType<typeof setTimeout>;
   resolve(): void;
   reject(error: Error): void;
 }
 
+const refused = async (): Promise<never> => {
+  throw new Error('Not available to a guest');
+};
+
 export class GuestSession {
-  readonly #texts = new PageChannel().hold();
+  /** Made once the service said whether this address edits, which never changes. */
+  #texts!: PageChannel;
+  #right?: 'edit' | 'view';
   #shownPage: PageChannel['page'];
   #told?: Discussion;
   #line?: PageLine & { readonly socket: WebSocket };
   /** The page and its comments are current on this connection. */
   #live = false;
+  /** The service refused a comment because its disk is full. */
+  #full = false;
   #failures = 0;
   #closed = false;
   #wake?: () => void;
@@ -146,16 +187,19 @@ export class GuestSession {
 
   constructor(
     readonly mount: URL,
+    readonly link: GuestLink,
     readonly show: (state: GuestState) => void,
   ) {
-    const refused = async (): Promise<never> => {
-      throw new Error('Not available to a guest');
-    };
     this.#images = {
       scope: () => 'guest',
       open: (_reference, descriptor) => this.#file(descriptor),
       limits: refused,
-      upload: refused,
+      // One after the other.
+      upload: (input) => {
+        const upload = this.#uploading.then(() => this.#upload(input, Date.now() + UPLOAD_MS));
+        this.#uploading = upload.catch(() => {});
+        return upload;
+      },
       resume: refused,
       discard: refused,
     };
@@ -168,10 +212,11 @@ export class GuestSession {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
+    for (const go of this.#waiting.splice(0)) go();
     removeEventListener('online', this.#online);
     this.#wake?.();
     this.#line?.socket.close();
-    this.#texts.close();
+    this.#texts?.close();
     for (const { reject } of this.#pending.values()) reject(new Error('Access ended'));
     this.#pending.clear();
   }
@@ -213,19 +258,31 @@ export class GuestSession {
 
   async #standing(): Promise<'open' | 'ended' | 'away'> {
     try {
-      const { status } = await fetch(new URL('api/guest', this.mount), {
-        cache: 'no-store',
-        signal: AbortSignal.timeout(10_000),
-      });
-      return status === 204 ? 'open' : status === 401 || status === 403 ? 'ended' : 'away';
+      const response = await this.#fetch('', 10_000);
+      if (response.status === 401) return 'ended';
+      if (response.status !== 200) return 'away';
+      const { right } = (await response.json()) as { right: 'edit' | 'view' };
+      requireValue(right === 'edit' || right === 'view');
+      this.#right = right;
+      this.#texts ??= new PageChannel(right === 'view').hold();
+      return 'open';
     } catch {
       return 'away';
     }
   }
 
+  #fetch(path: string, patience: number, form?: FormData): Promise<Response> {
+    return fetch(new URL(`api/guest/${this.link.page}${path}`, this.mount), {
+      cache: 'no-store',
+      headers: { authorization: `Bearer ${this.link.secret}` },
+      signal: AbortSignal.timeout(patience),
+      ...(form && { method: 'POST', body: form }),
+    });
+  }
+
   /** One connection, until it ends. */
   #connection(): Promise<void> {
-    const url = new URL('api/guest', this.mount);
+    const url = new URL(`api/guest/${this.link.page}`, this.mount);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new WebSocket(url, PROTOCOL);
     const parts = new MessageParts();
@@ -237,12 +294,14 @@ export class GuestSession {
         socket.send(JSON.stringify({ type, ...rest }));
       },
       shown: () => this.#shown(),
-      writable: () => true,
+      writable: () => this.#right === 'edit',
       lost: () => socket.close(),
     };
     return new Promise((resolve) => {
       socket.onopen = () => {
         this.#line = line;
+        const { secret, person } = this.link;
+        socket.send(JSON.stringify({ type: 'open', secret, person }));
         this.#texts.connect(line);
       };
       socket.onmessage = ({ data }) => {
@@ -276,41 +335,54 @@ export class GuestSession {
       this.#told = guestDiscussion(whole);
       if (!this.#live && this.#line) {
         this.#live = true;
+        for (const go of this.#waiting.splice(0)) go();
         this.#failures = 0;
-        for (const [operation, { comment }] of this.#pending) this.#say(operation, comment);
+        for (const [operation, pending] of this.#pending) this.#say(operation, pending);
       }
       this.#show();
     } else if (type === 'commented') {
       const { operation, code } = whole as { operation: string; code?: string };
       const pending = this.#pending.get(operation);
+      if (pending && code === DISK_FULL) {
+        this.#full = true;
+        clearTimeout(pending.timer);
+        pending.timer = setTimeout(() => this.#say(operation, pending), DISK_RETRY_MS);
+        return this.#show();
+      }
+      this.#full = false;
       this.#pending.delete(operation);
       if (code === undefined) pending?.resolve();
       else pending?.reject(new Error(code));
+      this.#show();
     } else {
       requireValue(['page-joined', 'page-changed', 'page-refused'].includes(type));
       this.#texts.deliver(type, whole);
     }
   }
-  #say(operation: string, comment: Comment) {
-    this.#line?.send('comment', { operation, comment });
+  #say(operation: string, pending: Pending) {
+    const line = this.#line;
+    clearTimeout(pending.timer);
+    // No answer: the next connection tells.
+    pending.timer = setTimeout(() => line?.lost(), ANSWER_MS);
+    line?.send('comment', { operation, name: this.link.name, comment: pending.comment });
   }
   /** Resolves once the serve stored it. */
   #comment(comment: Comment, operation: string = crypto.randomUUID()): Promise<void> {
     return new Promise((resolve, reject) => {
       if (!this.#live) return reject(new Error('Not connected'));
-      const line = this.#line;
-      // No answer: the next connection tells.
-      const late = setTimeout(() => line?.lost(), ANSWER_MS);
-      const settle = (done: () => void) => () => {
-        clearTimeout(late);
-        done();
-      };
-      this.#pending.set(operation, {
+      const pending: Pending = {
         comment,
-        resolve: settle(resolve),
-        reject: (error) => settle(() => reject(error))(),
-      });
-      this.#say(operation, comment);
+        resolve: () => {
+          clearTimeout(pending.timer);
+          resolve();
+        },
+        reject: (error) => {
+          clearTimeout(pending.timer);
+          reject(error);
+        },
+      };
+      this.#pending.set(operation, pending);
+      this.#say(operation, pending);
     });
   }
 
@@ -326,20 +398,67 @@ export class GuestSession {
     reply: ({ writer, id }, body) => this.#comment({ thread: { writer, id }, body }),
     edit: ({ id }, revision, body) => this.#comment({ message: id, revision, body }),
   };
-  readonly #binding = {
-    texts: this.#texts,
-    blocks: async (ops: readonly BlockOp[]) => {
-      await this.#texts.change(ops);
-      return { droppedHunks: [], seq: this.#texts.order };
-    },
-    subscribe: () => () => {},
-  } satisfies Partial<PageBinding> as unknown as PageBinding;
+  /** The page is there, so its channel is. */
+  readonly #binding = (): PageBinding =>
+    (this.#bound ??= {
+      texts: this.#texts,
+      blocks: async (ops: readonly BlockOp[]) => {
+        await this.#texts.change(ops);
+        return { droppedHunks: [], seq: this.#texts.order };
+      },
+      // The service lists a file when it takes it, so its block is a change like any other.
+      files: {
+        attachments: this.#images,
+        epoch: '',
+        target: () => ({ kind: 'document', source: '' }),
+        add: refused,
+        remove: refused,
+        addToBlocks: (_stored, ops) => this.#binding().blocks!(ops),
+      },
+      subscribe: () => () => {},
+    } satisfies Partial<PageBinding> as unknown as PageBinding);
+  #bound?: PageBinding;
 
+  /** The ID of a file stays with it, so that a repeated upload adds nothing twice. */
+  readonly #fileIds = new WeakMap<AttachmentInput, string>();
+  #uploading: Promise<unknown> = Promise.resolve();
+  async #upload(input: AttachmentInput, until: number, again = true): Promise<StoredAttachment> {
+    if (this.#closed) throw new Error('Page closed');
+    const id = this.#fileIds.get(input) ?? crypto.randomUUID();
+    this.#fileIds.set(input, id);
+    const form = new FormData();
+    form.append(id, new Blob([new Uint8Array(input.bytes)]), input.filename);
+    // A refusal can also reach the browser as a broken connection.
+    const response = await this.#fetch('/files', UPLOAD_MS, form).catch(() => undefined);
+    if ((!response || response.status === 503) && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, UPLOAD_AGAIN_MS));
+      return this.#upload(input, until, again);
+    }
+    if (!response) throw new AttachmentUploadError({ kind: 'refused', reason: 'unavailable' });
+    if (response.ok)
+      return {
+        original: { descriptor: { attachmentId: id } },
+        filename: input.filename,
+        size: input.bytes.length,
+      } as StoredAttachment;
+    const { code } = (await response.json()) as { code: string };
+    if (code === 'SHARE_EXISTS' && again) {
+      // The service stopped in the middle of the upload, which used the ID up.
+      this.#fileIds.delete(input);
+      return this.#upload(input, until, false);
+    }
+    if (code === 'FILES_FULL') throw new BlockFileRefused(text.guest.filesFull);
+    if (code === 'SHARE_VIEW_ONLY') throw new BlockFileRefused(guestText.fileViewOnly);
+    if (code === 'SHARE_DISK') throw new BlockFileRefused(guestText.fileDisk);
+    throw new AttachmentUploadError({ kind: 'refused', reason: 'unavailable' });
+  }
+
+  /** Files that are asked for while the service is away. */
+  readonly #waiting: (() => void)[] = [];
   async #file(descriptor: attachment.AttachmentDescriptor): Promise<Uint8Array> {
-    const response = await fetch(
-      new URL(`api/guest/files/${descriptor.attachmentId}`, this.mount),
-      { signal: AbortSignal.timeout(ANSWER_MS) },
-    );
+    if (!this.#live) await new Promise<void>((resolve) => this.#waiting.push(resolve));
+    if (this.#closed) throw new Error('Page closed');
+    const response = await this.#fetch(`/files/${descriptor.attachmentId}`, ANSWER_MS);
     requireValue(response.ok);
     const bytes = new Uint8Array(await response.arrayBuffer());
     requireValue(bytes.length === Number(descriptor.plaintextBytes));
@@ -353,6 +472,11 @@ export class GuestSession {
     }
     this.#show();
   }
+  /** Comments made from now on carry this name. */
+  readonly #rename = (name: string) => {
+    this.link.name = name;
+    this.#show();
+  };
   #discussed?: { writer: string; value: GuestDiscussion };
   #show(): void {
     if (this.#closed) return;
@@ -374,14 +498,19 @@ export class GuestSession {
     this.show({
       kind: 'ready',
       held,
+      full: this.#full || this.#texts.full,
+      right: this.#right!,
+      name: this.link.name,
+      rename: this.#rename,
       page: shown,
       session: {
-        binding: this.#binding,
+        binding: this.#binding(),
         discussion: this.#discussed.value,
         images: {
           binding: this.#images,
           descriptors: (page.meta.attachments ?? []) as attachment.AttachmentDescriptor[],
-          ready: !held,
+          // Also while the service is away: what is drawn stays, and the rest waits.
+          ready: true,
         },
       },
     });

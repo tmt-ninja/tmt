@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { BearerArtifact } from './bearer-artifact.js';
 import { GuestRefused, type GuestPort, type GuestView } from './guest-port.js';
-import { text } from './strings.js';
+import { guestText } from './share-strings.js';
 
 const NAME_LENGTH = 64;
 const when = new Intl.DateTimeFormat('en', {
@@ -31,7 +31,7 @@ export function GuestSection({ port, pageId }: { port: GuestPort; pageId: string
       const next = await port.read(pageId, signal);
       if (!signal.aborted) setView(next);
     } catch {
-      if (!signal.aborted) setError(text.guest.unread);
+      if (!signal.aborted) setError(guestText.unread);
     }
   }
   useEffect(() => {
@@ -55,7 +55,7 @@ export function GuestSection({ port, pageId }: { port: GuestPort; pageId: string
       setRemoving(false);
     } catch (failure) {
       if (signal.aborted) return;
-      setError(failure instanceof GuestRefused ? text.guest.failed : text.guest.unknown);
+      setError(failure instanceof GuestRefused ? guestText.failed : guestText.unknown);
       // It may have been made, or someone else changed it: show who is listed now.
       await read(signal);
     } finally {
@@ -77,21 +77,21 @@ export function GuestSection({ port, pageId }: { port: GuestPort; pageId: string
   const person = view?.person;
   return (
     <section className="guest-share" aria-labelledby={heading} aria-busy={busy || undefined}>
-      <h3 id={heading}>{text.guest.heading}</h3>
+      <h3 id={heading}>{guestText.heading}</h3>
       {error && <p role="alert">{error}</p>}
-      {error === text.guest.unread && (
+      {error === guestText.unread && (
         <button
           onClick={() => {
             setError('');
             void read(life.current!.signal);
           }}
         >
-          {text.guest.again}
+          {guestText.again}
         </button>
       )}
-      {view?.cleaning && <p role="status">{text.guest.cleaning}</p>}
+      {view?.cleaning && <p role="status">{guestText.cleaning}</p>}
       {view && !person && view.unavailable && (
-        <p>{view.unavailable === 'other-page' ? text.guest.otherPage : text.guest.blocksOnly}</p>
+        <p>{view.unavailable === 'other-page' ? guestText.otherPage : guestText.blocksOnly}</p>
       )}
       {view && !person && !view.unavailable && (
         <form
@@ -102,7 +102,7 @@ export function GuestSection({ port, pageId }: { port: GuestPort; pageId: string
           }}
         >
           <label>
-            {text.guest.name}
+            {guestText.name}
             <input
               value={name}
               maxLength={NAME_LENGTH}
@@ -112,9 +112,9 @@ export function GuestSection({ port, pageId }: { port: GuestPort; pageId: string
               onChange={(event) => setName(event.target.value)}
             />
           </label>
-          <span className="guest-role">{text.guest.role}</span>
+          <span className="guest-role">{guestText.role}</span>
           <button disabled={busy || !name.trim()}>
-            {busy ? text.guest.inviting : text.guest.invite}
+            {busy ? guestText.inviting : guestText.invite}
           </button>
         </form>
       )}
@@ -124,10 +124,10 @@ export function GuestSection({ port, pageId }: { port: GuestPort; pageId: string
             <strong>{person.name}</strong>
             <span>
               {person.state === 'joined'
-                ? text.guest.joined
+                ? guestText.joined
                 : ended
-                  ? text.guest.expired
-                  : text.guest.invited(when.format(person.expiresAt))}
+                  ? guestText.expired
+                  : guestText.invited(when.format(person.expiresAt))}
             </span>
           </div>
           {!removing && (
@@ -139,34 +139,30 @@ export function GuestSection({ port, pageId }: { port: GuestPort; pageId: string
                 else setRemoving(true);
               }}
             >
-              {person.state === 'invited' ? text.guest.cancel : text.guest.remove}
+              {person.state === 'invited' ? guestText.cancel : guestText.remove}
             </button>
           )}
         </div>
       )}
       {person && removing && (
-        <div
-          className="guest-confirm"
-          role="group"
-          aria-label={text.guest.removeTitle(person.name)}
-        >
-          <strong>{text.guest.removeTitle(person.name)}</strong>
-          <p>{text.guest.removeBody}</p>
+        <div className="guest-confirm" role="group" aria-label={guestText.removeTitle(person.name)}>
+          <strong>{guestText.removeTitle(person.name)}</strong>
+          <p>{guestText.removeBody}</p>
           <button disabled={busy} onClick={() => void change(() => port.remove(pageId, person.id))}>
-            {text.guest.removeConfirm}
+            {guestText.removeConfirm}
           </button>
           <button disabled={busy} onClick={() => setRemoving(false)}>
-            {text.guest.keep}
+            {guestText.keep}
           </button>
         </div>
       )}
       {link && person?.id === link.person && person.state === 'invited' && !ended && (
-        <div className="bearer" role="group" aria-label={text.guest.linkFor(link.name)}>
-          <p>{text.guest.linkOnce}</p>
+        <div className="bearer" role="group" aria-label={guestText.linkFor(link.name)}>
+          <p>{guestText.linkOnce}</p>
           <BearerArtifact url={link.url} />
         </div>
       )}
-      {view && !view.unavailable && <p className="guest-sees">{text.guest.sees}</p>}
+      {view && !view.unavailable && <p className="guest-sees">{guestText.sees}</p>}
     </section>
   );
 }

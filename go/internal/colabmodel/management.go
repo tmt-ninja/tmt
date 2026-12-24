@@ -33,7 +33,8 @@ func validManagementScope(op, revision, page string) bool {
 		return false
 	case "project.manage", "page.new", "template.default":
 		return page == SpaceScopePage && revision == ""
-	case "page.projects", "page.pin", "guest.read", "guest.invite", "guest.remove":
+	case "page.projects", "page.pin", "guest.read", "guest.invite", "guest.remove",
+		"share.read", "share.start", "share.address", "share.copy", "share.end", "share.stop":
 		return page != SpaceScopePage && revision == ""
 	default:
 		_, err := parseDecimal(revision, false)
