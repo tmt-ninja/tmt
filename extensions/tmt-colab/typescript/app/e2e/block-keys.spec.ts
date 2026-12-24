@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { fixturePage } from './ask-fixture.js';
+import { servePageRuntime } from './page-runtime.js';
 
 /** Arrow keys over blocks (#9057), with real key presses on a page that has every kind of block. */
 
@@ -337,6 +338,55 @@ test('typing over selected blocks makes one paragraph; one undo brings all back'
   await press(page, 'ControlOrMeta+Shift+z');
   await expect(block(page, id)).toHaveText('new words');
   await expect(block(page, 'item')).toHaveCount(0);
+});
+
+test('undo right after typing over selected blocks brings them back', async ({ page }) => {
+  await mount(page);
+  const before = await drawn(page);
+  await block(page, 'short').click();
+  await press(page, 'Shift+ArrowDown', 3);
+  await page.keyboard.type('xyz');
+  await press(page, 'ControlOrMeta+z');
+  await expect.poll(() => drawn(page)).toEqual(before);
+});
+
+for (const over of ['picture', 'mock'])
+  test(`the keys of a full-size ${over} leave the selected blocks alone`, async ({ page }) => {
+    if (over === 'mock') await servePageRuntime(page);
+    await mount(page, 'spec');
+    const selected = () =>
+      page
+        .locator('[data-block-id][data-selected]')
+        .evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.blockId));
+    const open = over === 'mock' ? 'Full screen' : 'Image 1: open viewer';
+    await page.locator('.tmt-block > p').first().click();
+    await press(page, 'Escape');
+    await page.getByRole('button', { name: open, exact: true }).first().click();
+    const view = page.getByRole('dialog');
+    await expect(view).toBeVisible();
+    const all = await drawn(page);
+    const before = await selected();
+    expect(before.length, 'a block is selected behind it').toBeGreaterThan(0);
+    for (const key of ['ArrowUp', 'Shift+ArrowUp', 'ControlOrMeta+a', 'Delete', 'ControlOrMeta+x'])
+      await press(page, key);
+    expect(await selected()).toEqual(before);
+    expect(await drawn(page)).toEqual(all);
+    await expect(view).toBeVisible();
+  });
+
+test('Left and Right leave a Hebrew text on the side where it ends', async ({ page }) => {
+  await mount(page);
+  await block(page, 'blank').click();
+  await page.keyboard.type('שלום');
+  await press(page, 'ArrowRight');
+  expect(await at(page), 'into the text').toBe('blank');
+  await press(page, 'ArrowLeft', 2);
+  expect(await at(page), 'the end is on the left').toBe('blank2');
+  await press(page, 'ArrowLeft');
+  expect(await at(page)).toBe('blank');
+  await press(page, 'Home');
+  await press(page, 'ArrowRight');
+  expect(await at(page), 'the start is on the right').toBe('short');
 });
 
 test('Tab indents the selected items', async ({ page }) => {
