@@ -156,6 +156,18 @@ func (e *outgoingEntry) request() *string {
 	return nil
 }
 
+// anchor names the message in the transcript, before and after Core has it.
+func (e *outgoingEntry) anchor() string { return "local send " + itoa(int(e.ticket.sequence)) }
+
+// underway: Core still has to say what became of this send.
+func (e *outgoingEntry) underway() bool {
+	switch e.status().state {
+	case feedbackAnswered, feedbackUnconfirmed, feedbackNotSent:
+		return false
+	}
+	return true
+}
+
 func (e *outgoingEntry) requestIs(request string) bool {
 	held := e.request()
 	return held != nil && *held == request
@@ -610,7 +622,7 @@ func findReply(replies []*Object, key messageKey) *Object {
 // awaitsSendReceipt: a send to this conversation has no receipt yet, so
 // its new sent history waits; replies stay live.
 func (a *boardApp) awaitsSendReceipt(key sentKey) bool {
-	session := a.conversation.sessions[sessionKey{viewer: key.sender, agent: key.agent}]
+	session := a.conversation.sessions[keyOf(&key.sender, key.agent)]
 	return session != nil && slices.ContainsFunc(session.outgoing, (*outgoingEntry).pending)
 }
 

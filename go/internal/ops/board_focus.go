@@ -129,6 +129,9 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	}
 	var contentY uint16
 	if selected.Kind == TargetMember && raw != nil {
+		if a.onlyUs && a.rightTab == RightTalk && !a.conversation.screenMode && retained == nil && recipient != nil {
+			a.exchangeHeight(area.Width, *recipient) // the header says how many messages this transcript leaves out
+		}
 		contentY = a.renderMemberHeader(buffer, area, title, raw, selected, squad)
 		if conflict := a.conflictOf(selected.Identity); conflict != nil && contentY < area.Bottom() {
 			tui.PaintLeft(buffer, tui.NewRect(area.X, contentY, area.Width, 1), a.conflictLine(conflict, int(area.Width)))
@@ -234,17 +237,30 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 			content = a.paintFormCard(buffer, content, card)
 		}
 	}
-	// The working status line (#8040) is pinned to the transcript area's
-	// last row, above the composer, whatever the reader has scrolled to.
+	// The working status line (#8040) has the row between the transcript and
+	// the composer, whatever the reader has scrolled to. It takes no row from
+	// the text, so a turn that starts or ends does not move the chat.
 	status := a.workingStatusFor(*recipient)
 	if status != "" && content.Height >= 2 && content.Width >= 4 {
 		a.conversation.statusShown = true
-		content.Height--
+		if gap == 0 {
+			content.Height-- // no composer, and so no row before it
+		}
 	}
 	height := min(a.exchangeHeight(area.Width, *recipient), content.Height)
 	a.renderExchange(buffer, tui.NewRect(content.X, content.Y, content.Width, height), *recipient, retained == nil)
+	between := tui.NewRect(content.X, content.Bottom(), content.Width, 1)
+	if send := a.conversation.sendNowBetween; send != nil && gap > 0 {
+		// A chat that fills its pane has no row of its own for Send now.
+		chip := between
+		chip.Width = min(between.Width/2, sendNowMaxWidth)
+		chip.X = between.Right() - chip.Width
+		between.Width -= chip.Width
+		name, _ := Str(a.targetRow(*recipient).Get("name"))
+		a.paintSendNowChip(buffer, chip, *send, name)
+	}
 	if a.conversation.statusShown {
-		a.paintWorkingStatus(buffer, tui.NewRect(content.X, content.Bottom(), content.Width, 1), status, *recipient)
+		a.paintWorkingStatus(buffer, between, status, *recipient)
 	}
 	if a.tab == TabAgents && (selected.Kind == TargetMember || selected.Kind == TargetSquad) && retained == nil && height <= 1 && a.conversationRefresh(*recipient) == refreshCurrent {
 		if rendered := a.conversation.session(keyOf(a.viewerID(), recipient.Identity)).rendered; rendered != nil && rendered.emptyHistory {

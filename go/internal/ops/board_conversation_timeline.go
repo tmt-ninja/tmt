@@ -64,6 +64,14 @@ type convPaint struct {
 	oursOpen  bool
 	hidden    int
 	hiddenAll int
+	// gapEnd is the row after the last separator, which never repeats.
+	gapEnd int
+	// turns says who asked, for the filter; nil without it.
+	turns *askedTurns
+	// batches are those of the page; openBatch is that of its last turn
+	// while it has no answer.
+	batches   map[string]bool
+	openBatch *string
 	feedback  []feedbackSpan
 	keepable  []keepableReply
 	paneStart *int
@@ -107,9 +115,29 @@ func (p *convPaint) notice(text string) {
 }
 
 func (p *convPaint) separate() {
-	if len(p.lines) > 0 {
+	if len(p.lines) > p.gapEnd {
 		p.line(tui.Line{}, nil, "")
+		p.gapEnd = len(p.lines)
 	}
+}
+
+// gap parts two messages. The agents' messages that the viewer left out
+// between them are named on that same row, so that their coming and going
+// never moves the text; those after the last message are only counted in the
+// header.
+func (p *convPaint) gap() {
+	if p.hidden == 0 || len(p.lines) > 0 && len(p.lines) == p.gapEnd {
+		p.separate()
+		return
+	}
+	p.endOurs()
+	noun := " messages between agents"
+	if p.hidden == 1 {
+		noun = " message between agents"
+	}
+	p.line(tui.StyledLine(fitCaption("  ⋯ "+itoa(p.hidden)+noun, max(p.width, 1)), p.look.role(clistyle.RoleDim)), nil, "")
+	p.chrome()
+	p.hidden, p.gapEnd = 0, len(p.lines)
 }
 
 func (p *convPaint) header(sender exchangeSender, recipient, stamp string, muted bool, mark keepReplyMark, anchor string) {
@@ -172,22 +200,6 @@ func (p *convPaint) endOurs() {
 		p.ours[len(p.ours)-1].end = len(p.lines)
 		p.oursOpen = false
 	}
-}
-
-// folded stands for the agents' messages the viewer left out here.
-func (p *convPaint) folded() {
-	if p.hidden == 0 {
-		return
-	}
-	p.endOurs()
-	p.separate()
-	noun := " messages between agents"
-	if p.hidden == 1 {
-		noun = " message between agents"
-	}
-	p.line(tui.StyledLine(fitCaption("  ⋯ "+itoa(p.hidden)+noun, max(p.width, 1)), p.look.role(clistyle.RoleDim)), nil, "")
-	p.chrome()
-	p.hidden = 0
 }
 
 func muteLine(line tui.Line, look Look) tui.Line {
@@ -522,7 +534,7 @@ func (s *convSession) timelineLocal(paint *convPaint, entry *outgoingEntry) {
 		mark = keepPending
 	}
 	start := len(paint.lines)
-	paint.header(exchangeSender{name: context.reader, you: true}, context.name, paint.clock.stamp("", &entry.startedMS), false, mark, fmt.Sprintf("local send %d", entry.ticket.sequence))
+	paint.header(exchangeSender{name: context.reader, you: true}, context.name, paint.clock.stamp("", &entry.startedMS), false, mark, entry.anchor())
 	reference := "local send"
 	if request := entry.request(); request != nil {
 		reference = "request " + *request
@@ -601,7 +613,8 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 		paint.notice("Recent pane output unavailable")
 	}
 	pending := slices.ContainsFunc(s.outgoing, (*outgoingEntry).pending)
-	localPendingPainted := false
+	paint.turns = s.askedTurns(page)
+	paint.readTurns(page)
 	history := newLegacyHistory(s, page)
 	if activity := context.activity; activity != nil {
 		for _, caption := range activity.captions {
@@ -639,7 +652,6 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 			s.timelineRun(paint, runs[0])
 			runs = runs[1:]
 		}
-		history.boundary()
 		if s.onlyUs && s.betweenAgents(block, page, inputs, inventory) {
 			if block.kind == committedInputs {
 				inputs = page.entries[block.start:block.end]
@@ -656,8 +668,11 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 			}
 			continue
 		}
-		paint.folded()
-		paint.separate()
+		history.boundary()
+		if block.kind == committedInputs {
+			history.localsBefore(s, paint, page.entries[block.start:block.end])
+		}
+		paint.gap()
 		if paint.paneStart == nil {
 			start := len(paint.lines)
 			paint.paneStart = &start
@@ -675,31 +690,35 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 					s.rendered != nil && slices.Contains(s.rendered.timelineInputs, input.request))
 				trailing := lastPainted < 0 || block.start+inputIndex > lastPainted
 				if own && pending && !known && trailing {
-					if !localPendingPainted {
-						for _, send := range s.outgoing {
-							if send.pending() {
-								s.timelineLocal(paint, send)
-							}
-						}
-						localPendingPainted = true
-					}
-					continue
-				}
-				if s.paintBeforeInput(paint, workingBoundary{request: input.request}) {
+					history.locals(s, paint, (*outgoingEntry).pending)
 					previousSender, previousBody = nil, nil
+					continue
 				}
 				paintedInputs[input.request] = true
 				paint.inputs = append(paint.inputs, input.request)
 				paint.entries = append(paint.entries, entry.id)
-				if s.onlyUs && !own && context.viewer != nil && input.sender.identity != nil {
+				if s.leavesOutInput(entry) {
 					// One delivery can carry the viewer's message and others'.
 					paint.hidden++
 					paint.hiddenAll++
 					continue
 				}
+				if s.paintBeforeInput(paint, workingBoundary{request: input.request}) {
+					previousSender, previousBody = nil, nil
+				}
 				if own && slices.ContainsFunc(s.outgoing, func(send *outgoingEntry) bool { return send.requestIs(input.request) && s.talkRunRepresents(send) }) {
 					previousSender, previousBody = nil, nil
 					continue
+				}
+				// A send of this session keeps the card that it was sent with:
+				// its header, its place and its state.
+				var local *outgoingEntry
+				if at := slices.IndexFunc(s.outgoing, func(send *outgoingEntry) bool { return own && send.requestIs(input.request) }); at >= 0 {
+					local = s.outgoing[at]
+					if inputIndex > 0 {
+						paint.separate()
+					}
+					previousSender, previousBody = nil, nil
 				}
 				sender := "from " + senderName(input.sender)
 				if own {
@@ -722,7 +741,11 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 							break
 						}
 					}
-					paint.header(exchangeSender{name: sender, you: own}, context.name, paint.clock.stamp("", stamp), !own, mark, "input "+entry.id)
+					anchor := "input " + entry.id
+					if local != nil {
+						anchor = local.anchor()
+					}
+					paint.header(exchangeSender{name: sender, you: own}, context.name, paint.clock.stamp("", stamp), !own, mark, anchor)
 				}
 				sender0 := input.sender
 				previousSender = &sender0
@@ -747,15 +770,20 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 				if input.uncertain {
 					paint.caption(clistyle.MarkWarning.Glyph(paint.glyphs) + " delivery uncertain")
 				}
+				if local != nil {
+					s.timelineStatus(paint, local)
+					previousSender, previousBody = nil, nil
+				}
 			}
 			for index := len(inputs) - 1; index >= 0; index-- {
 				if inputs[index].kind != timelineInputKind {
 					continue
 				}
 				last := inputs[index].input.request
-				if at := slices.IndexFunc(s.outgoing, func(entry *outgoingEntry) bool { return entry.requestIs(last) }); at >= 0 {
-					s.timelineStatus(paint, s.outgoing[at])
-				} else if at := slices.IndexFunc(s.sent, func(send restoredSend) bool { return send.request == last }); at >= 0 {
+				if slices.ContainsFunc(s.outgoing, func(entry *outgoingEntry) bool { return entry.requestIs(last) }) {
+					break // painted with its message
+				}
+				if at := slices.IndexFunc(s.sent, func(send restoredSend) bool { return send.request == last }); at >= 0 {
 					if label := s.sent[at].messageState; label != nil {
 						paint.caption(feedbackLabel(*label, paint.glyphs))
 					}
@@ -765,40 +793,30 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 				}
 				break
 			}
+			if endedWithout(page, block) {
+				s.paintWorking(paint, page.entries[block.start].batch, workingBoundary{})
+			}
 		case committedFinal, committedReply:
 			if entry := page.entries[block.start]; entry.batch != nil {
 				s.paintWorking(paint, entry.batch, workingBoundary{})
 			}
 			s.paintCommittedAnswer(paint, page, page.entries[block.start], inputs, inventory)
 		case committedFailure:
+			if entry := page.entries[block.start]; entry.batch != nil {
+				s.paintWorking(paint, entry.batch, workingBoundary{})
+			}
 			paint.entries = append(paint.entries, page.entries[block.start].id)
 			paint.caption("✕ reply not captured · see the agent's pane")
 		}
 	}
-	paint.folded()
-	history.finish(s, paint)
-	paint.folded()
+	runs = history.finish(s, paint, runs)
 	for _, card := range runs {
 		s.timelineRun(paint, card)
 	}
-	// Sends not yet in the committed stream keep immediate local feedback.
-	requests := map[string]bool{}
-	for _, entry := range page.entries {
-		if entry.kind == timelineInputKind {
-			requests[entry.input.request] = true
-		}
-	}
-	for _, entry := range s.outgoing {
-		if !entry.pending() || localPendingPainted {
-			continue
-		}
-		if request := entry.request(); request != nil && requests[*request] {
-			continue
-		}
-		paint.separate()
-		s.timelineLocal(paint, entry)
-	}
 	s.paintWorking(paint, nil, workingBoundary{})
+	if len(paint.lines) == 0 {
+		paint.gap() // nothing but messages that the viewer left out
+	}
 	empty := len(paint.lines) == 0 && context.exchanges != exchangesUnavailable && context.exchanges != exchangesPendingLoading
 	if len(paint.lines) == 0 {
 		switch context.exchanges {
@@ -1092,7 +1110,7 @@ func newLegacyHistory(s *convSession, page *timelinePage) *legacyHistory {
 	}
 	events = append(events, s.waitingEntries(inputs)...)
 	for _, entry := range s.outgoing {
-		if request := entry.request(); !entry.pending() && (request == nil || !inputs[*request]) {
+		if request := entry.request(); request == nil || !inputs[*request] {
 			events = append(events, legacyEntry{kind: legacyLocal, local: entry})
 		}
 	}
@@ -1247,36 +1265,74 @@ func (s *convSession) leavesOut(message waitingMessage) bool { return s.onlyUs &
 
 func (h *legacyHistory) boundary() { h.previousChecklist = false }
 
+// underway: the agent does not have this message yet, as far as Core's
+// stream says. It stays below what is there, because that is where the
+// stream will have it.
+func (e legacyEntry) underway() bool {
+	return e.kind == legacyWaiting || e.kind == legacyLocal && e.local.underway()
+}
+
 func (h *legacyHistory) through(s *convSession, paint *convPaint, through uint64, painted map[string]bool) {
-	for len(h.events) > 0 {
-		event := h.events[0]
+	for at := 0; at < len(h.events); {
+		event := h.events[at]
+		if event.underway() {
+			at++
+			continue
+		}
 		follows := event.follows()
 		if event.time() > through || follows != nil && h.committedInputs[*follows] && !painted[*follows] {
 			return
 		}
-		h.paintNext(s, paint)
+		h.paintAt(s, paint, at)
 	}
 }
 
-func (h *legacyHistory) finish(s *convSession, paint *convPaint) {
+// locals paints the session's own sends that match, in their order.
+func (h *legacyHistory) locals(s *convSession, paint *convPaint, match func(*outgoingEntry) bool) {
+	for at := 0; at < len(h.events); {
+		if event := h.events[at]; event.kind == legacyLocal && match(event.local) {
+			h.paintAt(s, paint, at)
+		} else {
+			at++
+		}
+	}
+}
+
+// localsBefore keeps the session's own sends in their order when a later one
+// reaches the agent first.
+func (h *legacyHistory) localsBefore(s *convSession, paint *convPaint, inputs []timelineEntry) {
+	for _, entry := range inputs {
+		if at := slices.IndexFunc(s.outgoing, func(send *outgoingEntry) bool { return send.requestIs(entry.input.request) }); at >= 0 {
+			sequence := s.outgoing[at].ticket.sequence
+			h.locals(s, paint, func(send *outgoingEntry) bool { return send.ticket.sequence < sequence })
+			return
+		}
+	}
+}
+
+// finish paints the rest. A command that ran before a send stays above it.
+func (h *legacyHistory) finish(s *convSession, paint *convPaint, runs []talkRunCard) []talkRunCard {
 	for len(h.events) > 0 {
-		h.paintNext(s, paint)
+		for event := h.events[0]; event.kind == legacyLocal && len(runs) > 0 && runs[0].startedMS < event.time(); runs = runs[1:] {
+			s.timelineRun(paint, runs[0])
+		}
+		h.paintAt(s, paint, 0)
 	}
+	return runs
 }
 
-func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
+func (h *legacyHistory) paintAt(s *convSession, paint *convPaint, at int) {
 	context := s.context
-	event := h.events[0]
-	h.events = h.events[1:]
+	event := h.events[at]
+	h.events = slices.Delete(h.events, at, at+1)
 	if event.kind == legacyWaiting && s.leavesOut(event.waiting) {
 		paint.hidden++
 		paint.hiddenAll++
 		return
 	}
-	paint.folded()
 	checklist := event.kind == legacyChecklist
 	if !checklist || !h.previousChecklist {
-		paint.separate()
+		paint.gap()
 	}
 	h.previousChecklist = checklist
 	switch event.kind {

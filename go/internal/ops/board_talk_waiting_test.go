@@ -64,7 +64,7 @@ func TestTalkListsWaitingMessagesOfOthers(t *testing.T) {
 	}
 	a.toggleOnlyUs()
 	only := screenOf(a, 160, 40)
-	if strings.Contains(only, "from-peer") || !strings.Contains(only, "1 message between agents") || !strings.Contains(only, "from-a-shell") {
+	if strings.Contains(only, "from-peer") || !strings.Contains(only, "1 hidden") || strings.Contains(only, "between agents") || !strings.Contains(only, "from-a-shell") {
 		t.Errorf("the filter leaves out agents only:\n%s", only)
 	}
 	if t.Failed() {

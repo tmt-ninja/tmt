@@ -37,6 +37,9 @@ type convState struct {
 	// chip painted this frame.
 	sendNowPending *string
 	sendNowHit     *sendNowHit
+	// sendNowBetween is the request whose chip goes between the chat and the
+	// composer.
+	sendNowBetween *string
 	// jumpHit is the Jump to latest button painted this frame; pane the
 	// conversation pane's bounds.
 	jumpHit     *tui.Rect
@@ -131,6 +134,8 @@ type renderedTranscript struct {
 	timelineInputs  []string
 	timelineEntries []string
 	originals       map[string][2]int
+	// spare is how many empty rows end it, see keepPlace.
+	spare int
 	// ours are the viewer's messages with the agent; hidden the agents' own
 	// messages this transcript leaves out.
 	ours     []ourMessage
@@ -184,6 +189,17 @@ type convSession struct {
 	// or as its answer. onlyUs leaves out messages between agents; ourAt is
 	// the message the last jump landed on.
 	draft         string
+	draftUntilMS  uint64
+	answeredDraft string
+	leftOut       map[string]bool
+	// turn is the state of the agent's turn at the last prepare; notesSeen is
+	// whether that one had the notes of the agent.
+	turn      turnState
+	notesSeen bool
+	noteAges  map[string]noteAge
+	// awaited are the input batches that a note named before the stream had
+	// them, and how many reads the note still waits for.
+	awaited       map[string]int
 	onlyUs        bool
 	ourAt         string
 	resumeUpdates bool
@@ -463,6 +479,11 @@ func (s *convSession) prepare(a *boardApp, width int) bool {
 	}
 	if s.onlyUs != a.onlyUs {
 		s.onlyUs, s.stale = a.onlyUs, true
+		s.giveBack()
+	}
+	turn, until := a.turnOf(s.context.member)
+	if s.observeTurn(turn); until > 0 && s.working != nil && len(s.working.items) > 0 {
+		a.clock.changesAt(until)
 	}
 	look, glyphs, inventory, work := a.look, a.glyphs(), &a.references, a.work.references()
 	rendered := s.rendered
@@ -480,6 +501,7 @@ func (s *convSession) prepare(a *boardApp, width int) bool {
 	a.clock.changesAt(transcript.deadline)
 	transcript.indexWindow(s.seen)
 	transcript.width, transcript.look, transcript.glyphs, transcript.identities, transcript.work = width, look, glyphs, inventory, work
+	s.viewport.keepPlace(s.rendered, transcript)
 	transcript.anchorSources, transcript.generation = transcript.mapped.sources, inventory.generation
 	s.rendered = transcript
 	s.stale = false
@@ -621,6 +643,7 @@ func (a *boardApp) exchangeHeight(width uint16, target OpsTarget) uint16 {
 func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsTarget, interactive bool) {
 	look := a.look
 	a.conversation.responseArea, a.conversation.sendNowHit, a.conversation.jumpHit = nil, nil, nil
+	a.conversation.sendNowBetween = nil
 	row := a.targetRow(target)
 	id, ok := Str(row.Get("id"))
 	if row == nil || !ok {
@@ -655,16 +678,20 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		session.prepare(a, int(area.Width))
 	}
 	sendNow := session.sendNowRequest()
+	lines := session.rendered.mapped.lines
 	chipRows := uint16(0)
 	if sendNow != nil && area.Height >= 3 {
-		chipRows = 1
+		if len(lines) < int(area.Height) {
+			chipRows = 1
+		} else {
+			a.conversation.sendNowBetween = sendNow
+		}
 	}
 	footerRows := uint16(0)
 	if question && (len(session.outgoing) == 0 || session.tail != nil) && area.Height >= 3 {
 		footerRows = 1
 	}
 	// The optional waiting caption yields before the response or the input.
-	lines := session.rendered.mapped.lines
 	if len(lines)+int(footerRows+chipRows) > int(area.Height) {
 		footerRows = 0
 	}
@@ -703,6 +730,7 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 	if switched || session.viewport.rendered != session.rendered || session.viewport.row != offset {
 		session.viewport.selectRow(session.rendered, offset)
 	}
+	session.viewport.rows = shown
 	if interactive {
 		var hoveredKey *string
 		if hovered != nil {
@@ -809,6 +837,9 @@ func (a *boardApp) paintAgentIntro(b *tui.Buffer, area tui.Rect, target OpsTarge
 func (a *boardApp) paintTranscriptLinks(buffer *tui.Buffer, body tui.Rect, offset, shown int, mentions [][]paintedLink, transcript sessionKey) {
 	a.paintLinkHits(buffer, body, offset, shown, mentions, linkPaint{reader: true, role: clistyle.RoleText, transcript: &transcript})
 }
+
+// sendNowMaxWidth bounds the chip and its key beside the status line.
+const sendNowMaxWidth = 40
 
 // sendNowKeyHint is the chip's key, listed beside it and in the key help.
 const sendNowKeyHint = "Ctrl-S"
@@ -980,6 +1011,9 @@ func (a *boardApp) scrollPane(pane Pane, step scrollStep) {
 	}
 	if session.follow {
 		session.change = changeCurrent
+	}
+	if step.bottom {
+		session.giveBack()
 	}
 }
 

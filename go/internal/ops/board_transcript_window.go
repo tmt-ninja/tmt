@@ -31,10 +31,12 @@ type transcriptViewport struct {
 	row      int
 	key      string
 	delta    int
+	// rows is how many rows the last frame showed from row on.
+	rows int
 }
 
 func (v *transcriptViewport) selectRow(r *renderedTranscript, row int) {
-	*v = transcriptViewport{rendered: r, row: row}
+	*v = transcriptViewport{rendered: r, row: row, rows: v.rows}
 	for i := min(row, len(r.anchors)-1); i >= 0; i-- {
 		if key := r.anchors[i]; key != "" {
 			v.key, v.delta = key, row-i
@@ -47,10 +49,28 @@ func (v transcriptViewport) restore(r *renderedTranscript, fallback int) int {
 	if v.rendered == nil {
 		return fallback
 	}
+	row, _ := v.place(r)
+	return row
+}
+
+// place is where the first row in view is in r: by the header above it, else
+// by the first header in view that r still has. The very top has no header
+// above it and stays the top, so that Home goes on into an older page.
+func (v transcriptViewport) place(r *renderedTranscript) (int, bool) {
 	if start, ok := r.starts[v.key]; ok {
-		return start + v.delta
+		return start + v.delta, true
 	}
-	return v.row
+	if v.key == "" {
+		return v.row, false
+	}
+	for i := v.row + 1; i < min(v.row+v.rows, len(v.rendered.anchors)); i++ {
+		if key := v.rendered.anchors[i]; key != "" {
+			if start, ok := r.starts[key]; ok && start >= i-v.row {
+				return start - (i - v.row), true
+			}
+		}
+	}
+	return v.row, false
 }
 
 // Bodies are emitted in paint order, with headers and gaps between them.
