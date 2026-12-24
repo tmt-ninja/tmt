@@ -10059,11 +10059,22 @@ function valueText(setting) {
 	value.append(element$1("span", void 0, setting.valueLabel));
 	return value;
 }
+function chevron() {
+	const mark = element$1("span", "tmt-settings-value-chevron");
+	mark.setAttribute("aria-hidden", "true");
+	mark.append(createIcon("chevron-down"));
+	return mark;
+}
+/**
+* One setting: its name opens the detail, its control or its value is at the end, and its detail takes
+* the whole width below. They are siblings, so a narrow row can place each where it has room.
+*/
 var SettingRow = class {
 	group;
 	setting;
 	node = element$1("div", "tmt-settings-value");
-	details = element$1("details");
+	head = element$1("button", "tmt-settings-value-head");
+	summary = element$1("p", "tmt-settings-help tmt-settings-value-summary");
 	body = element$1("div", "tmt-settings-value-body");
 	facts = element$1("div", "tmt-settings-value-facts");
 	back = element$1("div", "tmt-settings-value-facts");
@@ -10079,23 +10090,27 @@ var SettingRow = class {
 		this.group = group;
 		this.setting = setting;
 		this.node.dataset.key = setting.key;
-		const head = element$1("summary", "tmt-settings-value-head");
-		const mark = element$1("span", "tmt-settings-value-chevron");
-		mark.setAttribute("aria-hidden", "true");
-		mark.append(createIcon("chevron-down"));
-		const name = element$1("span", "tmt-settings-value-name");
+		const id = `tmt-setting-${setting.key.replaceAll(".", "-")}`;
 		this.title = element$1("strong", void 0, setting.title);
-		this.title.id = `tmt-setting-${setting.key.replaceAll(".", "-")}`;
-		name.append(this.title, element$1("span", "tmt-settings-help", setting.summary));
-		head.append(mark, name);
+		this.title.id = id;
+		this.summary.id = `${id}-summary`;
+		this.summary.textContent = setting.summary;
+		this.body.id = `${id}-detail`;
+		this.head.type = "button";
+		this.head.setAttribute("aria-describedby", this.summary.id);
+		this.head.setAttribute("aria-controls", this.body.id);
+		this.head.append(chevron(), this.title);
 		this.body.append(this.facts, this.back);
-		this.details.append(head, this.body);
 		this.problem.setAttribute("role", "alert");
 		this.problem.hidden = true;
-		this.node.append(this.details, this.side, this.problem);
+		this.node.append(this.head, this.summary, this.side, this.problem, this.body);
+		const turn = () => this.open(this.body.hidden);
+		this.head.addEventListener("click", turn);
+		this.summary.addEventListener("click", turn);
 		this.side.addEventListener("click", () => {
-			if (!this.control) this.details.open = !this.details.open;
+			if (!this.control) turn();
 		});
+		this.open(false);
 		this.paint();
 	}
 	matches(words) {
@@ -10112,6 +10127,10 @@ var SettingRow = class {
 	get key() {
 		return this.setting.key;
 	}
+	open(open) {
+		this.body.hidden = !open;
+		this.head.setAttribute("aria-expanded", String(open));
+	}
 	/** The setting as it is now, and who changes it here. Controls stay, so focus does too. */
 	update(setting, editor) {
 		this.setting = setting;
@@ -10126,9 +10145,7 @@ var SettingRow = class {
 				this.control = settingControl(setting, {
 					labelledBy: this.title.id,
 					save: (value) => void this.save(value),
-					reveal: () => {
-						this.details.open = true;
-					}
+					reveal: () => this.open(true)
 				});
 				this.side.replaceChildren(this.control.node, this.status);
 				if (this.control.extra) this.facts.after(this.control.extra);
@@ -10146,7 +10163,9 @@ var SettingRow = class {
 	rest() {
 		this.timer = void 0;
 		delete this.status.dataset.state;
-		this.status.textContent = this.setting.changed && !this.setting.invalid ? `Default ${this.setting.defaultLabel}` : "";
+		const { changed, invalid, defaultLabel } = this.setting;
+		if (invalid) this.status.textContent = `Default used: ${defaultLabel}`;
+		else this.status.textContent = changed ? `Default ${defaultLabel}` : "";
 	}
 	describe() {
 		const { setting } = this;
@@ -10253,7 +10272,7 @@ function coreSettingsView(part, remote, signal) {
 		}
 		const fold = element$1("details", `${browserUiClasses.card} tmt-settings-card tmt-settings-advanced`);
 		const title = element$1("summary", browserUiClasses.cardTitle);
-		title.append(element$1("span", void 0, group.title), element$1("span", "tmt-settings-fact", `${rows.length} settings that few people change`));
+		title.append(chevron(), element$1("span", void 0, group.title), element$1("span", "tmt-settings-fact", `${rows.length} settings that few people change`));
 		fold.append(title, ...rows.map(({ node }) => node));
 		return {
 			card: fold,

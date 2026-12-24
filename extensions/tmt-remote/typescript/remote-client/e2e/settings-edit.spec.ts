@@ -69,6 +69,14 @@ for (const width of [1440, 390])
       await field.press('Enter');
       await expect(typing).toContainText('This is outside the limits. From 0 to 30 seconds.');
       await expect(field).toBeFocused();
+      // The number, its unit and both buttons keep one line, also on a phone.
+      const middles = await typing.locator('.tmt-settings-other-line > *').evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const { top, height } = node.getBoundingClientRect();
+          return Math.round(top + height / 2);
+        }),
+      );
+      expect(Math.max(...middles) - Math.min(...middles)).toBeLessThanOrEqual(2);
       await capture(page, `edit-other-${width}-${theme}`);
       await field.fill('1.5');
       await field.press('Enter');
@@ -81,6 +89,29 @@ for (const width of [1440, 390])
       await expect(list).toBeFocused();
       await expect(typing.getByRole('button', { name: /^Back to default/ })).toHaveCount(0);
     });
+
+test('a phone gives each sentence the whole row and shows the whole chosen value', async ({
+  page,
+}) => {
+  await open(page, 'editable', 390);
+  const every = row(page, 'preambleEvery');
+  const wide = await every.evaluate((node) => node.clientWidth);
+  const sentence = await every
+    .locator('.tmt-settings-value-summary')
+    .evaluate((node) => node.clientWidth);
+  expect(sentence).toBe(wide);
+  const list = every.getByRole('combobox', { name: 'Repeat the instructions' });
+  const line = await list.evaluate((node) => {
+    const style = getComputedStyle(node);
+    const pen = document.createElement('canvas').getContext('2d')!;
+    pen.font = style.font;
+    const text = (node as HTMLSelectElement).selectedOptions[0]!.text;
+    const arrow = 20;
+    const room = node.clientWidth - Number.parseFloat(style.paddingInlineStart) - arrow;
+    return { text: pen.measureText(text).width, room };
+  });
+  expect(line.text).toBeLessThanOrEqual(line.room);
+});
 
 test('Escape leaves the field and keeps the value', async ({ page }) => {
   await open(page, 'editable');

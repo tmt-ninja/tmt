@@ -253,31 +253,42 @@
 .tmt-settings-value {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 11.5rem;
+  grid-template-rows: auto 1fr;
   column-gap: var(--tmt-ui-space-l);
+  padding-block: var(--tmt-ui-space-m);
   border-top: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
 }
-.tmt-settings-value[hidden] {
+.tmt-settings-value[hidden],
+.tmt-settings-value-body[hidden],
+.tmt-settings-value-problem[hidden] {
   display: none;
 }
 .tmt-settings-card > .tmt-ui-card-title + .tmt-settings-value {
-  margin-top: var(--tmt-ui-space-m);
+  margin-top: var(--tmt-ui-space-s);
   border-top: 0;
 }
 .tmt-settings-card:has(> .tmt-settings-value) {
   padding-bottom: var(--tmt-ui-space-s);
 }
+/* Name, value and control share one line of 2rem, and a longer text grows down from it. */
 .tmt-settings-value-head {
   display: grid;
+  grid-area: 1 / 1;
   grid-template-columns: 1rem minmax(0, 1fr);
   align-items: start;
+  align-self: start;
   gap: var(--tmt-ui-space-s);
-  box-sizing: border-box;
-  min-height: 4.25rem;
-  padding-block: var(--tmt-ui-space-m);
-  list-style: none;
+  padding: calc((2rem - 1lh) / 2) 0;
+  color: var(--tmt-ui-color-text);
+  background: none;
+  border: 0;
+  font: inherit;
+  text-align: start;
   cursor: pointer;
 }
-.tmt-settings-value-head::-webkit-details-marker,
+.tmt-settings-value-head > strong {
+  font-weight: 550;
+}
 .tmt-settings-advanced > summary::-webkit-details-marker {
   display: none;
 }
@@ -286,21 +297,23 @@
   border-radius: var(--tmt-ui-radius-field);
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
 }
-.tmt-settings-value-name {
-  display: grid;
-  gap: var(--tmt-ui-space-xs);
-  min-width: 0;
+.tmt-settings-value-summary,
+.tmt-settings-value-problem,
+.tmt-settings-value-body {
+  margin: 0;
+  padding-inline-start: calc(1rem + var(--tmt-ui-space-s));
 }
-.tmt-settings-value-name > strong {
-  font-weight: 550;
+.tmt-settings-value-summary {
+  grid-column: 1;
+  cursor: pointer;
 }
 .tmt-settings-value-side {
   display: grid;
+  grid-area: 1 / 2 / span 2;
   align-content: start;
   justify-items: end;
   gap: var(--tmt-ui-space-xs);
   min-width: 0;
-  padding-block: var(--tmt-ui-space-m);
   text-align: end;
 }
 .tmt-settings-value[data-editable='false'] > .tmt-settings-value-side {
@@ -312,6 +325,7 @@
   gap: var(--tmt-ui-space-s);
   max-width: 100%;
   min-width: 0;
+  padding-block: calc((2rem - 1lh) / 2);
   overflow-wrap: anywhere;
 }
 .tmt-settings-value-now[data-state='on'] > .tmt-ui-state-mark {
@@ -344,23 +358,26 @@
 }
 .tmt-settings-value-problem {
   grid-column: 1 / -1;
-  margin: 0;
-  padding: 0 0 var(--tmt-ui-space-m) calc(1rem + var(--tmt-ui-space-s));
+  margin-top: var(--tmt-ui-space-xs);
   font-size: var(--tmt-ui-header-action-size);
 }
 .tmt-settings-value-chevron {
-  display: flex;
-  padding-top: 0.15em;
+  display: grid;
+  place-items: center;
+  width: 1rem;
+  height: 1lh;
   color: var(--tmt-ui-color-secondary);
   rotate: -90deg;
 }
-.tmt-settings-value > details[open] > summary > .tmt-settings-value-chevron {
+.tmt-settings-value-head[aria-expanded='true'] > .tmt-settings-value-chevron,
+.tmt-settings-advanced[open] > summary > .tmt-settings-value-chevron {
   rotate: none;
 }
 .tmt-settings-value-body {
   display: grid;
+  grid-column: 1 / -1;
   gap: var(--tmt-ui-space-m);
-  padding: 0 0 var(--tmt-ui-space-l) calc(1rem + var(--tmt-ui-space-s));
+  padding-block: var(--tmt-ui-space-m) var(--tmt-ui-space-xs);
 }
 .tmt-settings-value-facts {
   display: grid;
@@ -451,20 +468,60 @@
   margin: 0;
 }
 .tmt-settings-advanced > summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--tmt-ui-space-m);
+  display: grid;
+  grid-template-columns: 1rem auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--tmt-ui-space-s);
   list-style: none;
   cursor: pointer;
+}
+.tmt-settings-advanced > summary > .tmt-settings-fact {
+  padding-inline-start: var(--tmt-ui-space-xs);
+  font-weight: 400;
 }
 .tmt-settings-advanced:not([open]) {
   padding-bottom: var(--tmt-ui-space-xl);
 }
+/* A narrow row keeps the name beside its control and gives every sentence the whole width. The line
+   that says "Saved" is the space under the row. */
 @media (max-width: 760px) {
   .tmt-settings-value {
-    grid-template-columns: minmax(0, 1fr) 8.5rem;
-    column-gap: var(--tmt-ui-space-m);
+    grid-template-columns: minmax(0, 1fr) fit-content(10.5rem);
+    grid-template-rows: none;
+    column-gap: var(--tmt-ui-space-s);
+    padding-block: var(--tmt-ui-space-s) var(--tmt-ui-space-xs);
+  }
+  .tmt-settings-value-side {
+    display: contents;
+  }
+  .tmt-settings-value-side > :first-child {
+    grid-area: 1 / 2;
+    align-self: start;
+    justify-self: end;
+  }
+  .tmt-settings-value-summary {
+    grid-area: 2 / 1 / auto / -1;
+  }
+  .tmt-settings-value-status {
+    grid-area: 3 / 1 / auto / -1;
+    justify-self: end;
+  }
+  .tmt-settings-select {
+    width: 10.5rem;
+    padding-inline-start: var(--tmt-ui-space-s);
+  }
+  .tmt-settings-other-line > input {
+    width: 5rem;
+  }
+  .tmt-settings-advanced > summary {
+    grid-template-columns: 1rem minmax(0, 1fr);
+  }
+  .tmt-settings-advanced > summary > .tmt-settings-fact {
+    grid-area: 2 / 2;
+    padding: 0;
+  }
+  .tmt-settings-advanced:not([open]) {
+    padding-bottom: var(--tmt-ui-space-l);
   }
 }
 

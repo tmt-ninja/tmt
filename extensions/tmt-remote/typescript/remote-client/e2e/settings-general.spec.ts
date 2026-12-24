@@ -31,11 +31,13 @@ for (const width of [1440, 390])
       ]);
       await capture(page, `list-${width}-${theme}`);
       const replies = row(page, 'notifications.replyBatchWindowMs');
-      await expect(replies.locator('summary')).toContainText('Collect replies');
+      const name = replies.getByRole('button', { name: 'Collect replies' });
+      await expect(name).toHaveAttribute('aria-expanded', 'false');
       await expect(replies.locator('.tmt-settings-value-now')).toHaveText('5 seconds');
       await expect(replies.locator('code')).toBeHidden();
-      await replies.locator('summary').click();
-      await expect(replies).toContainText('Default: 5 seconds · Takes effect: for the next reply.');
+      await name.click();
+      await expect(name).toHaveAttribute('aria-expanded', 'true');
+      await expect(replies).toContainText('Default 5 seconds · Takes effect: for the next reply.');
       await expect(replies.locator('code')).toHaveText(
         'tmt config set notifications.replyBatchWindowMs 5000 --global',
       );
@@ -50,9 +52,9 @@ for (const width of [1440, 390])
       await open(page, 'strained', width, theme);
       const service = row(page, 'service.mode');
       await expect(service.locator('.tmt-settings-value-now')).toHaveText('Invalid value');
-      await service.locator('summary').click();
+      await service.locator('.tmt-settings-value-head').click();
       await expect(service).toContainText('so the default is used');
-      await row(page, 'preambleEvery').locator('summary').click();
+      await row(page, 'preambleEvery').locator('.tmt-settings-value-head').click();
       await expect(row(page, 'preambleEvery')).toContainText('Has no effect while');
       // On a phone a long value goes under its sentence; a short one stays beside it.
       const gap = async (key: string) => {
@@ -87,7 +89,7 @@ test('the keyboard opens a setting and the open rows survive a section change', 
   page,
 }) => {
   await open(page, 'injected');
-  await row(page, 'exchange.retentionDays').locator('summary').focus();
+  await row(page, 'exchange.retentionDays').locator('.tmt-settings-value-head').focus();
   await page.keyboard.press('Enter');
   await expect(row(page, 'exchange.retentionDays').locator('code')).toBeVisible();
   await page.goto(`${origin}/settings/?state=injected#drivers`);
