@@ -41,7 +41,7 @@ export function writeCreatorDefault(scope: string, enabled: boolean): void {
   }
 }
 
-/** One preference for every composer on this page and viewer device. Key by scope at the caller. */
+/** One preference for every composer on this page and viewer device.  */
 export function CreatorDefaultProvider({
   scope,
   children,
@@ -49,13 +49,17 @@ export function CreatorDefaultProvider({
   scope: string;
   children: ReactNode;
 }) {
-  const [state, setState] = useState(() => ({ enabled: readCreatorDefault(scope), revision: 0 }));
+  const read = () => ({ scope, enabled: readCreatorDefault(scope), revision: 0 });
+  const [held, setState] = useState(read);
+  // Another page's preference: read here, so the page around the composers stays mounted (#9038).
+  const state = held.scope === scope ? held : read();
+  if (state !== held) setState(state);
   const preference = {
     ...state,
     toggle() {
       const enabled = !state.enabled;
       writeCreatorDefault(scope, enabled);
-      setState({ enabled, revision: state.revision + 1 });
+      setState({ scope, enabled, revision: state.revision + 1 });
     },
   };
   return <CreatorDefault value={preference}>{children}</CreatorDefault>;

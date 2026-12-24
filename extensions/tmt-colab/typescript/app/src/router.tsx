@@ -5616,7 +5616,7 @@ function OpenPage({
     loaded.binding?.discussion?.deviceId ?? '',
   ]);
   return (
-    <CreatorDefaultProvider key={creatorScope} scope={creatorScope}>
+    <CreatorDefaultProvider scope={creatorScope}>
       <ReplyNotificationContext
         value={{
           ...notifications.context,
@@ -5674,7 +5674,7 @@ function OpenPage({
                 >
                   <ReplyPageReferenceContext value={replyPageScope}>
                     <ReplyBlockReferenceContext value={replyBlockScope}>
-                      <ThreadSendFailureProvider key={snapshot.id}>
+                      <ThreadSendFailureProvider page={snapshot.id}>
                         <OutsideLinkContext value={requestOutsideLink}>
                           {content}
                         </OutsideLinkContext>

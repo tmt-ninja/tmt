@@ -18,10 +18,16 @@ function requestKey(failure: MessageSendFailure) {
 }
 
 /** The open page owns failed thread deliveries while its composers come and go. */
-export function ThreadSendFailureProvider({ children }: { children: ReactNode }) {
+export function ThreadSendFailureProvider({ page, children }: { page: string; children: ReactNode }) {
+  const owner = useRef(page);
   const [failures, setFailures] = useState<ReadonlyMap<string, MessageSendFailure>>(new Map());
   const pending = useRef(new Set<string>());
   const [, updatePending] = useState(0);
+  if (owner.current !== page) {
+    owner.current = page;
+    pending.current = new Set();
+    setFailures(new Map());
+  }
   return (
     <ThreadSendFailureContext
       value={{
