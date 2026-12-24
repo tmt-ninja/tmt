@@ -236,20 +236,45 @@ func (a *boardApp) observedMemberOrder(room *string, order MemberOrder) bool {
 	if snapshot == nil || !completeForPlacement(&snapshot.Roster, room) {
 		return false
 	}
-	members := placementMembers(&snapshot.Roster, room)
-	if len(members) != len(order) {
-		return false
+	return order.sameMembers(placementMembers(&snapshot.Roster, room))
+}
+
+// Keep the lift on the original identity. A changed list needs a new drop
+// after the person has seen the draft against the current members.
+func (a *boardApp) refreshLift(m *boardMoving, destinationGone bool) {
+	snapshot := a.snapshot()
+	if snapshot != nil && snapshot.Roster.Observation == ObservationComplete && m.source != nil && a.rosterSquad(*m.source) == nil {
+		a.moving = nil
+		a.say(m.name + " is no longer in this group.")
+		return
 	}
-	admitted := map[string]bool{}
-	for _, member := range members {
-		admitted[member] = true
+	current, ok := a.admittedMemberOrder(m.source)
+	if !ok {
+		a.refreshWanted = true
+		a.say("Checking squad membership…")
+		return
 	}
-	for _, entry := range order {
-		if !admitted[entry.member] {
-			return false
+	if current.index(m.member) < 0 {
+		a.moving = nil
+		a.say(m.name + " is no longer in this group.")
+		return
+	}
+	if destinationGone {
+		if m.target != nil && a.rosterSquad(*m.target) != nil {
+			a.refreshWanted = true
+			a.say("Checking squad membership…")
+			return
 		}
+		m.target = m.source
+		if m.order != nil {
+			m.order = &movingOrder{source: current, initial: current, draft: slices.Clone(current)}
+		}
+		a.say("That squad is gone. Choose a destination.")
+		return
 	}
-	return true
+	m.order.source, m.order.initial = current, current
+	m.order.draft = m.order.draft.admitted(placementMembers(&snapshot.Roster, m.source))
+	a.say("The list changed. Check the new position.")
 }
 
 // movingKey: a lifted row takes the arrows, Enter and Esc.
@@ -311,14 +336,15 @@ func (a *boardApp) movingKey(key tui.KeyEvent) bool {
 			a.applyMove()
 			return true
 		}
-		a.moving = nil
 		if samePlacementGroup(m.order.initial, m.order.draft, true, true) {
+			a.moving = nil
 			return true
 		}
 		if !a.observedMemberOrder(m.source, m.order.source) {
-			a.say("The member list changed. Lift the agent again.")
+			a.refreshLift(m, false)
 			return true
 		}
+		a.moving = nil
 		next := a.workspace.Placements.placing(m.source, m.order.draft)
 		var reveal *OpsTarget
 		if parent := m.order.draft.parent(m.member); parent != nil {
@@ -346,8 +372,7 @@ func (a *boardApp) applyMove() {
 			inTargets = inTargets || sameRoom(target, m.target)
 		}
 		if !inTargets {
-			a.moving = nil
-			a.say("Not moved: " + name + " is no longer in the list. Lift the agent again.")
+			a.refreshLift(m, true)
 			return
 		}
 		// Others joined or left: the move goes on, only its exact place is gone.
@@ -371,8 +396,7 @@ func (a *boardApp) reviewMembership(m *boardMoving, name string) {
 		destination = a.workspaceRoom(*m.target)
 	}
 	if m.source != nil && (source == nil || !slices.Contains(a.rosterSquad(*m.source).Members, member)) || m.target != nil && destination == nil {
-		a.say("Membership changed. Refresh and lift the agent again.")
-		a.moving = nil
+		a.refreshLift(m, true)
 		return
 	}
 	var stays []string
@@ -465,6 +489,11 @@ func (a *boardApp) commitMembership(m *boardMoving, op *workspaceOperation) {
 func (a *boardApp) finishedMembershipMove(outcome Outcome, err *SquadError) {
 	m := a.moving
 	if m == nil || !m.applying {
+		return
+	}
+	if err == nil && outcome.Complete && Path(outcome.Document, "alreadyMember") != nil {
+		a.moving = nil
+		a.say(a.appliedText(outcome.Document))
 		return
 	}
 	if m.order != nil && err == nil && outcome.Complete {

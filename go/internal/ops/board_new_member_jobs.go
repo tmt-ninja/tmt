@@ -85,8 +85,19 @@ func (a *boardApp) saveLaunchTemplate(argv []string) {
 func (a *boardApp) createMember(review *memberReview) {
 	owner := a.newMember
 	a.submit("Preparing or creating member…", func(core *Core) func(a *boardApp) {
-		id, room, message, err := launchMember(core, review)
-		return func(a *boardApp) { a.finishedCreateMember(owner, review, id, room, message, err) }
+		result, err := launchMember(core, review)
+		return func(a *boardApp) {
+			if result.changed != nil {
+				a.finishMemberForm(owner, func() {
+					owner.loaded, owner.at = result.changed, focusCancel
+					owner.review = review
+					owner.stage, owner.notice = memberStageForm, &err.Message
+					a.hiddenMemberNotice()
+				})
+				return
+			}
+			a.finishedCreateMember(owner, review, result.id, result.room, result.message, err)
+		}
 	})
 }
 
@@ -152,22 +163,28 @@ func (a *boardApp) hiddenMemberNotice() {
 	a.notice = &boardNotice{text: line + " · " + a.newMemberReopenHint()}
 }
 
+type launchResult struct {
+	id, message string
+	room        *string
+	changed     *launchLoaded
+}
+
 // launchMember is load.rs launch: refuse an existing name, recheck the
 // template, run the reviewed host command once, then observe the new bound
 // member; keep and squad steps follow only once it started.
-func launchMember(core *Core, review *memberReview) (string, *string, string, *SquadError) {
+func launchMember(core *Core, review *memberReview) (launchResult, *SquadError) {
 	before, err := core.JSONWithin([]string{"ls"}, 5*time.Second)
 	if err != nil {
-		return "", nil, "", err
+		return launchResult{}, err
 	}
 	rows, ok := Arr(Path(before, "identities"))
 	if !ok {
-		return "", nil, "", launchUnavailable("Identity list unavailable; nothing launched.")
+		return launchResult{}, launchUnavailable("Identity list unavailable; nothing launched.")
 	}
 	ids := map[string]bool{}
 	for _, row := range rows {
 		if Path(row, "name") == review.name || Path(row, "canonicalName") == review.name {
-			return "", nil, "", launchUnavailable("That identity already exists; nothing launched.")
+			return launchResult{}, launchUnavailable("That identity already exists; nothing launched.")
 		}
 		if id, ok := Str(Path(row, "id")); ok {
 			ids[id] = true
@@ -175,24 +192,24 @@ func launchMember(core *Core, review *memberReview) (string, *string, string, *S
 	}
 	outer := review.outer
 	if outer == nil {
-		return "", nil, "", launchUnavailable("Copy only; nothing created.")
+		return launchResult{}, launchUnavailable("Copy only; nothing created.")
 	}
 	loaded, err := readLaunch(core)
 	if err != nil {
-		return "", nil, "", err
+		return launchResult{}, err
 	}
 	again, err := loaded.prepare(review.host, review.session, review.command)
 	if err != nil {
-		return "", nil, "", err
+		return launchResult{changed: loaded}, err
 	}
 	if loaded.executable != review.command[0] || !slices.Equal(again, outer) {
-		return "", nil, "", launchUnavailable("Host launch changed; review again.")
+		return launchResult{changed: loaded}, launchUnavailable("Host command changed. Nothing launched.")
 	}
 	// Core owns name canonicalization: an alias is refused too.
 	if _, err := core.JSONWithOperands([]string{"identity", "show"}, []string{review.name}); err == nil {
-		return "", nil, "", launchUnavailable("That identity already exists; nothing launched.")
+		return launchResult{}, launchUnavailable("That identity already exists; nothing launched.")
 	} else if err.Code != "NAME_NOT_FOUND" {
-		return "", nil, "", err
+		return launchResult{}, err
 	}
 	launched, failure := runBounded(outer[0], outer[1:], nil, 10*time.Second, 65536)
 	failed := failure == nil && !launched.success
@@ -204,7 +221,7 @@ func launchMember(core *Core, review *memberReview) (string, *string, string, *S
 	for {
 		listed, err := core.JSONWithin([]string{"ls"}, max(time.Until(until), time.Millisecond))
 		if err != nil {
-			return "", nil, "", launchUnavailable("Launch outcome unknown: " + err.Message + " Draft kept; check public state before trying again.")
+			return launchResult{}, launchUnavailable("Launch outcome unknown: " + err.Message + " Draft kept; check public state before trying again.")
 		}
 		rows, _ := Arr(Path(listed, "identities"))
 		var found []string
@@ -217,7 +234,7 @@ func launchMember(core *Core, review *memberReview) (string, *string, string, *S
 		}
 		if len(found) == 1 {
 			room, message := keepAndJoin(core, review, found[0])
-			return found[0], room, message, nil
+			return launchResult{id: found[0], room: room, message: message}, nil
 		}
 		if len(found) > 1 || !time.Now().Before(until) {
 			break
@@ -231,7 +248,7 @@ func launchMember(core *Core, review *memberReview) (string, *string, string, *S
 	case failed:
 		detail = "Host command failed; a partial launch may exist."
 	}
-	return "", nil, "", launchUnavailable(detail + " Draft kept. Check public state before retrying; nothing was relaunched or closed.")
+	return launchResult{}, launchUnavailable(detail + " Draft kept. Check public state before retrying; nothing was relaunched or closed.")
 }
 
 // keepAndJoin keeps the started member when asked, then adds it to its

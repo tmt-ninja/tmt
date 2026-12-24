@@ -69,6 +69,10 @@ func operationResults(document any) string {
 
 // appliedText says in words what a finished change did.
 func (a *boardApp) appliedText(document any) string {
+	if member, ok := Str(Path(document, "alreadyMember")); ok {
+		squad, _ := Str(Path(document, "squad"))
+		return singleLine(member) + " is already in " + singleLine(squad) + "."
+	}
 	done := "Done."
 	if a.form == nil || a.form.operation == nil || a.form.operation.membership == nil {
 		return done

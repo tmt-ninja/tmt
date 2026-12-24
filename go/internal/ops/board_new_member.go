@@ -312,6 +312,9 @@ func (a *boardApp) loadMemberForm() {
 	id := owner.editID()
 	a.submit("Loading host templates…", func(core *Core) func(a *boardApp) {
 		loaded, err := readLaunch(core)
+		if err != nil && err.Code == "SQUAD_CORE_UNAVAILABLE" {
+			loaded, err = readLaunch(core)
+		}
 		var preset *launchPreset
 		problem := ""
 		if id != "" {
@@ -431,6 +434,9 @@ func (c *newMemberForm) runsLine() (string, string, bool) {
 	suffix := "copy only"
 	if review.outer != nil {
 		suffix = "e edit"
+		if c.review != nil && !slices.Equal(c.review.outer, review.outer) {
+			return safe(ShellLine(review.displayOuter)), suffix, true
+		}
 	}
 	return safe(ShellLine(review.displayCommand)), suffix, true
 }
@@ -534,6 +540,9 @@ func (c *newMemberForm) contentHeight(width uint16) int {
 func (c *newMemberForm) hint(unavailable bool) string {
 	switch {
 	case (c.stage == memberStageForm || c.stage == memberStageHosts) && unavailable:
+		if c.notice != nil {
+			return "Enter retry · Esc close"
+		}
 		return "Esc close"
 	case c.stage == memberStageForm && c.list != nil:
 		return "↑↓ choose · ⏎ pick · Esc back"
@@ -688,7 +697,7 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 	}
 	loadingText := "Loading host templates…"
 	if c.notice != nil {
-		loadingText = "Host templates unavailable. Close and reopen to retry."
+		loadingText = "Host templates unavailable. Press Enter to retry."
 	}
 	switch {
 	case c.stage == memberStageForm && c.loaded == nil:

@@ -156,6 +156,13 @@ func (a *boardApp) newMemberKey(key tui.KeyEvent) {
 	if c.stage == memberStageLaunching || c.stage == memberStageSaving {
 		return
 	}
+	if c.loaded == nil && (c.stage == memberStageForm || c.stage == memberStageHosts) {
+		if c.notice != nil && key.Code.Kind == tui.KeyEnter {
+			c.notice = nil
+			a.loadMemberForm()
+		}
+		return
+	}
 	if c.stage == memberStageForm && c.list == nil && dialogTab(key) {
 		c.stepFocus(backTab(key))
 		return

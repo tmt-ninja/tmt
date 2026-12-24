@@ -3,7 +3,31 @@ package ops
 import (
 	"slices"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
+
+func TestChangedRosterKeepsLiftWithoutWriting(t *testing.T) {
+	a := linkedScene(t, boardLooks()[0].look)
+	drawSized(a, 144, 36)
+	if !a.beginMove() {
+		t.Fatal("lift")
+	}
+	m := a.moving
+	old := placementEntry{member: "left"}
+	m.order.source = append(slices.Clone(m.order.source), old)
+	m.order.initial = m.order.source
+	m.order.draft = append(MemberOrder{old}, m.order.draft...)
+	a.movingKey(plainKey(tui.KeyCode{Kind: tui.KeyEnter}))
+	if a.moving != m || m.member != sceneMember || m.order.draft.index("left") >= 0 || m.order.draft.index(sceneMember) < 0 || len(a.jobs) != 0 {
+		t.Fatalf("lost or committed lift %+v", a.moving)
+	}
+	m.target = ptr("deleted")
+	a.applyMove()
+	if a.moving != m || !sameRoom(m.target, m.source) || a.confirm != nil || len(a.jobs) != 0 {
+		t.Fatal("drop redirected")
+	}
+}
 
 func orderOf(pairs ...string) MemberOrder {
 	var order MemberOrder

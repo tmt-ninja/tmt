@@ -186,10 +186,29 @@ func TestNewMemberRefreshesChangedLaunchWithoutRunningIt(t *testing.T) {
 	app.createMember(review)
 	runJobs(t, app, core)
 	next, problem := c.draft.review(c.loaded)
-	if problem != "" || c.stage != memberStageForm || next.name != "night-2" || next.outer[0] != "changed" || c.notice == nil {
+	if problem != "" || c.stage != memberStageForm || next.name != "night-2" || len(next.outer) == 0 || next.outer[0] != "changed" || c.notice == nil {
 		t.Fatalf("review %v, problem %q, notice %v", next, problem, c.notice)
+	}
+	if c.at != focusCancel || !strings.Contains(screenOf(app, 160, 48), "changed ") {
+		t.Fatal("changed command or Cancel focus missing")
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("old command ran", err)
+	}
+}
+
+func TestNewMemberRetriesTemplatesInPlace(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	app.workspaceAction("NewMember")
+	c := app.newMember
+	runJobs(t, app, fakeTMT(t, "exit 1"))
+	if c.notice == nil || !strings.Contains(screenOf(app, 120, 40), "Enter to retry") {
+		t.Fatal("missing retry")
+	}
+	pressKey(app, tui.KeyEnter, 0)
+	pressKey(app, tui.KeyEnter, 0)
+	core, _ := launchTMT(t)
+	if jobs := runJobs(t, app, core); len(jobs) != 1 || app.newMember != c || c.loaded == nil || c.notice != nil {
+		t.Fatal(jobs, c.notice)
 	}
 }

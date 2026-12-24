@@ -134,6 +134,16 @@ esac`)
 }
 
 func TestWorkspaceAlreadyInSquad(t *testing.T) {
+	t.Run("left before same-room move", func(t *testing.T) {
+		f := newMemberFixture(t, rosterMember("other", Obj()))
+		f.put(t, "room", `{"room":{"id":"room","name":"squad-p","revision":9,"retired":false}}`)
+		config, _ := LoadConfig(f.core)
+		room := &roomTarget{"room", "p", 3}
+		out, err := applyWorkspace(f.core, config, &workspaceOperation{kind: "assign", room: room, source: room, moveMember: true, member: ptr("sol")}, nil)
+		if err == nil || err.Code != "SQUAD_NOT_MEMBER" || out.Complete || strings.Contains(f.calls(), "room join") || strings.Contains(f.calls(), "room leave") {
+			t.Fatal(err, f.calls())
+		}
+	})
 	for _, kind := range []string{"add", "assign", "move"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newMemberFixture(t, rosterMember("sol", Obj()))
@@ -147,6 +157,9 @@ func TestWorkspaceAlreadyInSquad(t *testing.T) {
 			out, err := applyWorkspace(f.core, config, op, nil)
 			if err != nil || !out.Complete || Path(out.Document, "alreadyMember") != "sol" || Path(out.Document, "squad") != "p" {
 				t.Fatalf("outcome %s, error %v", Encode(out.Document), err)
+			}
+			if got := (&boardApp{}).appliedText(out.Document); got != "sol is already in p." {
+				t.Fatal(got)
 			}
 			for _, write := range []string{"room join", "room leave", "identity meta set", "identity meta rm"} {
 				if strings.Contains(f.calls(), write) {
