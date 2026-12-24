@@ -15,8 +15,11 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -446,8 +449,12 @@ func TestLiveOnePublisherWins(t *testing.T) {
 
 func TestLiveRunInRexSession(t *testing.T) {
 	bin := t.TempDir()
-	exe := filepath.Join(bin, "tmt")
-	if err := clitest.LinkBuild(t.Context(), exe, "../../../cmd/tmt", "-tags=nativecompat"); err != nil {
+	exe := filepath.Join(bin, flavor.Binary)
+	var flags []string
+	if flavor.NativeCompatible {
+		flags = append(flags, "-tags=nativecompat")
+	}
+	if err := clitest.LinkBuild(t.Context(), exe, "../../../cmd/tmt", flags...); err != nil {
 		t.Fatal(err)
 	}
 	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "tmt-state"))
@@ -473,7 +480,7 @@ esac`,
 			t.Fatal(err)
 		}
 	}
-	env := append(clitest.HostGuardEnv(), "HOME="+r.home, "TMT_HOME="+root.Dir, "PATH="+bin+":/usr/bin:/bin")
+	env := append(clitest.HostGuardEnv(), "HOME="+r.home, flavor.EnvHome+"="+root.Dir, "PATH="+bin+":/usr/bin:/bin")
 	run := func(status int, args ...string) []byte {
 		t.Helper()
 		got, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: exe, Args: args, Dir: r.home, Env: env,
@@ -488,6 +495,34 @@ esac`,
 		}
 		return got.Stdout
 	}
+	// Each launcher can still publish a snapshot after its child exits.
+	// Close only our own panes and observe both processes before removing state.
+	stop := func(name string) {
+		t.Helper()
+		rows, err := storage.ReadWorkspaceMember(t.Context(), root, name)
+		if err != nil || len(rows) != 1 || rows[0].Binding == nil {
+			t.Fatalf("binding for %s: %v, %v", name, rows, err)
+		}
+		session := rows[0].Binding.Session
+		if session.Runtime == nil || session.LaunchOwner == nil {
+			t.Fatalf("missing running processes for %s", name)
+		}
+		out := run(0, "stop", name, "--close", "--json")
+		var stopped struct{ Outcome, Pane string }
+		if json.Unmarshal(out, &stopped) != nil || stopped.Outcome != "stopped" || stopped.Pane != "closed" {
+			t.Fatalf("stop %s: %s", name, out)
+		}
+		observer := runtime.Observer{Process: process.Runner{}}
+		r.wait(name+" and its launcher to exit", func() bool {
+			for _, p := range []*core.ProcessIncarnation{session.Runtime, session.LaunchOwner} {
+				seen, err := observer.Observe(t.Context(), int(p.PID))
+				if err != nil || seen.Match(runtime.Incarnation{PID: int(p.PID), Start: p.StartIdentity}) != runtime.Gone {
+					return false
+				}
+			}
+			return true
+		})
+	}
 	args := []string{"run", "--json", "--host", "rex", "--session", "Team", "--save", "Worker", "/bin/cat"}
 	if out := run(3, args...); !bytes.Contains(out, []byte("driver install rex")) {
 		t.Fatalf("unapproved: %s", out)
@@ -499,6 +534,7 @@ esac`,
 		report.Session != "Team" || report.Status != "started" {
 		t.Fatalf("run: %s (%v)", out, err)
 	}
+	defer stop("Worker")
 	live := r.panes()
 	pane := live.seen(report.Pane)
 	want, err := filepath.EvalSymlinks(r.home)
@@ -517,7 +553,7 @@ esac`,
 			params := append([]string{"new-window", "-d", "-t", "=t:"}, clitest.PaneEnvironment(t, env)...)
 			server.Run(append(append(params, "--"), argv...)...)
 		} else {
-			launch := []string{"/usr/bin/env", "TMT_HOME=" + root.Dir, "PATH=" + bin + ":/usr/bin:/bin",
+			launch := []string{"/usr/bin/env", flavor.EnvHome + "=" + root.Dir, "PATH=" + bin + ":/usr/bin:/bin",
 				"TMUX_TMPDIR=" + filepath.Dir(filepath.Dir(server.Socket))}
 			r.pane("Team", append(launch, argv...)...)
 		}
@@ -532,9 +568,13 @@ esac`,
 	if id := cross("rex", "FromTmux"); id == pane.ID || live.seen(id).ID != id {
 		t.Fatalf("missing second Rex pane %s", id)
 	}
+	defer stop("FromTmux")
+	// Keep the session alive when its launched window closes.
+	server.Run("rename-session", "-t", "=t", "Team")
 	if id := cross("tmux", "FromRex"); strings.TrimSpace(server.Run("display-message", "-p", "-t", id, "#{session_name}:#{window_name}")) != "Team:FromRex" {
 		t.Fatalf("wrong tmux pane %s", id)
 	}
+	stop("FromRex")
 }
 
 func TestLiveLaunchOpensAPaneThatCloses(t *testing.T) {

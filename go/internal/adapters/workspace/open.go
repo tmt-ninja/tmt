@@ -368,7 +368,8 @@ type MemberLaunch struct {
 	Name, Session, Directory string
 	ID                       core.IdentityID
 	Argv                     []string
-	Here                     func(core.Binding, string) bool
+	Server                   core.ServerEvidence
+	Confirm                  func(context.Context, core.Binding, core.Identity) error
 }
 
 // Open opens once. A returned pane is never retried, even if the member
@@ -397,11 +398,33 @@ func (m MemberLaunch) Open(ctx context.Context, root home.Root, host OpenHost) (
 			return pane, false, nil
 		}
 	}
+	var confirmed core.Binding
+	here := func(b core.Binding) bool {
+		if b.PaneID != pane || b.Server.Host != m.Server.Host || b.Server.PID != m.Server.PID ||
+			b.Server.StartTime != m.Server.StartTime || m.Server.Socket != "" && b.Server.Socket != m.Server.Socket {
+			return false
+		}
+		confirmed = b
+		return true
+	}
 	results := confirmStarts(ctx, root, []startedMember{{
-		id: m.ID, here: func(b core.Binding) bool { return m.Here(b, pane) }, ended: ended,
+		id: m.ID, here: here, ended: ended,
 		retry: func(string) string { return "" },
 	}}, nil)
-	return pane, results[0].Status == "started", nil
+	started := results[0].Status == "started"
+	if started && m.Confirm != nil {
+		rows, err := storage.ReadWorkspacePreview(ctx, root, []core.IdentityID{m.ID})
+		if err != nil {
+			return pane, false, err
+		}
+		if len(rows) != 1 || rows[0].Binding == nil || rows[0].Binding.ID != confirmed.ID {
+			return pane, false, errors.New("the launched member changed panes")
+		}
+		if err := m.Confirm(ctx, confirmed, rows[0].Identity); err != nil {
+			return pane, false, err
+		}
+	}
+	return pane, started, nil
 }
 
 // homeDirectory stands in for a folder that was not recorded.

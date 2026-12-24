@@ -150,13 +150,17 @@ func (app application) runInSession(ctx context.Context, root home.Root, inv inv
 	if failure != nil {
 		return failure
 	}
-	request.Here = func(b core.Binding, pane string) bool {
-		return b.PaneID == pane && b.Server.Host == host && b.Server.PID == server.PID && b.Server.StartTime == server.StartTime &&
-			(target.socket == "" || target.socket == b.Server.Socket)
+	request.Server = server
+	if host == "tmux" {
+		client, err := app.tmux()
+		if err != nil {
+			return bindingFailure("HOST_NOT_AVAILABLE", err.Error(), 3)
+		}
+		request.Confirm = client.ConfirmSessionLaunch
 	}
 	request.Argv = append([]string{executable}, memberLaunchArguments(inv, resume, name, host)...)
 	pane, started, err := request.Open(ctx, root, target)
-	if err != nil {
+	if err != nil && pane == "" {
 		return bindingFailure("RUN_LAUNCH_FAILED", fmt.Sprintf("Could not confirm opening a pane in %s. Check the session before retrying. %v", host, err), 1)
 	}
 	r := sessionRunReport{Member: name, Host: host, Session: request.Session, Pane: pane, Status: "started"}
@@ -165,6 +169,9 @@ func (app application) runInSession(ctx context.Context, root home.Root, inv inv
 	if !started {
 		r.Status = "unconfirmed"
 		r.Message = fmt.Sprintf("Could not confirm %s in %s. The pane stays open. Look there and run %s check -- %s before starting it again.", name, where, flavor.Binary, core.CommandWord(name))
+		if err != nil {
+			r.Message += " " + err.Error()
+		}
 	}
 	return r
 }

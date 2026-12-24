@@ -1050,6 +1050,9 @@ With `--json` before the member, the result has `member`, `host`, `session`,
 `pane`, `status` and `message`. A member confirmed running in the opened pane
 returns `started` and exit 0. Otherwise a known pane stays open, with
 `unconfirmed`, exit 1 and a `tmt check` suggestion. TMT never retries the open.
+For tmux, the opener records the launch origin only after matching the new
+pane, server, process and member binding. The normal `stop --close` checks
+still apply, including keeping the last window of a tmux session open.
 
 `tmt host templates [--json]` reads, per host, the template its `launch`
 capability describes. It is read-only: it needs no caller pane and creates no

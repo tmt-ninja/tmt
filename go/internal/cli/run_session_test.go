@@ -91,4 +91,12 @@ func TestRunSessionFromScript(t *testing.T) {
 	if current := strings.TrimSpace(server.Run("display-message", "-p", "-t", "=Team 7:", "#{pane_id}")); current != report.Pane {
 		t.Fatalf("focus moved from %s to %s", report.Pane, current)
 	}
+	closed := w.run(0, "stop", "Worker", "--close", "--json")
+	var stopped struct{ Outcome, Pane string }
+	if err := json.Unmarshal([]byte(closed), &stopped); err != nil || stopped.Outcome != "stopped" || stopped.Pane != "closed" {
+		t.Fatalf("stop: %s (%v)", closed, err)
+	}
+	if got := panes(); strings.Contains(got, "Team 7 Worker ") || !strings.Contains(got, "Team 7 Next "+next.Pane+"\n") {
+		t.Fatalf("wrong window closed: %s", got)
+	}
 }

@@ -70,22 +70,54 @@ func (c Client) LaunchOwned(ctx context.Context, spec ports.LaunchSpec, identity
 		formatEqual("pane_dead", "0"),
 		formatEqual(openedOption, ""),
 	)
+	return pane, c.setLaunchOrigin(ctx, pane, condition, origin)
+}
+
+func (c Client) setLaunchOrigin(ctx context.Context, pane ports.PaneRef, condition string, origin []byte) error {
 	const refused = "TMT_GO_ORIGIN_REFUSED"
-	out, err := c.run(ctx, spec.Server, 128, nil, "if-shell", "-F", "-t", pane.PaneID, condition,
+	out, err := c.run(ctx, pane.Server, 128, nil, "if-shell", "-F", "-t", pane.PaneID, condition,
 		"set-option -p -t "+pane.PaneID+" "+openedOption+" "+tmuxCommandWord(origin), "display-message -p "+refused)
 	if err != nil {
-		return pane, err
+		return err
 	}
 	if strings.TrimSpace(out) == refused {
-		return pane, errors.New("tmux launch origin could not be recorded")
+		return errors.New("tmux launch origin could not be recorded")
 	}
-	return pane, nil
+	return nil
 }
 
 // Launch origin includes the identity, the server instance, and the pane's
 // process incarnation. A marker copied to a different pane cannot match.
 func launchOrigin(identity core.IdentityID, endpoint []string, start string) []string {
 	return append(append([]string{string(identity)}, endpoint...), start)
+}
+
+// ConfirmSessionLaunch upgrades the template's intent only for the pane
+// returned to this launch and the exact live binding confirmed there.
+func (c Client) ConfirmSessionLaunch(ctx context.Context, binding core.Binding, identity core.Identity) error {
+	ctx, cancel := context.WithTimeout(ctx, c.several())
+	defer cancel()
+	doc, raw, err := c.bindingDocument(ctx, binding, identity)
+	if err != nil {
+		return err
+	}
+	if doc == nil {
+		return errors.New("the launched pane binding changed")
+	}
+	origin, err := bindingOrigin(binding)
+	if err != nil {
+		return err
+	}
+	condition := andFormats(bindingCondition(binding, raw), formatEqual("socket_path", binding.Server.Socket),
+		formatEqual("pane_dead", "0"), formatEqual(openedOption, "1"))
+	return c.setLaunchOrigin(ctx, ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID}, condition, origin)
+}
+
+func bindingOrigin(binding core.Binding) ([]byte, error) {
+	return output.Marshal(launchOrigin(binding.IdentityID, []string{
+		binding.Server.Socket, strconv.FormatUint(binding.Server.PID, 10), binding.Server.StartTime,
+		binding.PaneID, strconv.FormatUint(binding.PanePID, 10),
+	}, *binding.PaneIncarnation))
 }
 
 // CloseOwnedPane closes only the verified pane opened for identity. Call it
@@ -111,10 +143,7 @@ func (c Client) CloseOwnedPane(ctx context.Context, binding core.Binding, identi
 		return PaneKept, nil
 	}
 	pane := binding.PaneID
-	origin, err := output.Marshal(launchOrigin(identity.ID, []string{
-		binding.Server.Socket, strconv.FormatUint(binding.Server.PID, 10), binding.Server.StartTime,
-		pane, strconv.FormatUint(binding.PanePID, 10),
-	}, *binding.PaneIncarnation))
+	origin, err := bindingOrigin(binding)
 	if err != nil {
 		return PaneKept, err
 	}
