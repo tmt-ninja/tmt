@@ -4686,6 +4686,7 @@ function OpenPage({
                       }}
                       binding={liveError || archived || shared ? undefined : snapshot.binding}
                       held={recoveryRequired && !archived && !shared}
+                      shared={!!shared && !archived && !liveError}
                       mentionPages={atPages}
                       blockPageHref={blockPageHref}
                       onCopyBlockLink={embedded ? undefined : copyBlockLink}

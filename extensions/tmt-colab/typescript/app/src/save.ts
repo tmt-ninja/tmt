@@ -161,6 +161,9 @@ export type MetadataAction =
   | 'template.set'
   | 'template.clear';
 
+/** Tells the window that a change was refused because the page is shared now (#8980). */
+export const SHARED_ELSEWHERE = 'colab:shared-elsewhere';
+
 /** The source is over the page limit; nothing was sent. */
 export class SaveTooLarge extends Error {
   constructor(

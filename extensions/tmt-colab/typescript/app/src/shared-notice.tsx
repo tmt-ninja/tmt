@@ -3,6 +3,7 @@ import { Link } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { SharePort, ShareView } from './share-port.js';
 import { text } from './strings.js';
+import { SHARED_ELSEWHERE } from './save.js';
 
 /** How the page here is shared, read when it opens and when `settled` comes back. While it is, the page
  * here is read-only: the shared one goes on in another place. */
@@ -20,6 +21,8 @@ export function useShared(port: SharePort | undefined, pageId: string, settled: 
     read();
     // It can be shared from the command line too: whoever comes back from there sees it.
     addEventListener('focus', read, { signal });
+    // An agent can have shared it meanwhile: then the page takes no more text.
+    addEventListener(SHARED_ELSEWHERE, read, { signal });
     return () => controller.abort();
   }, [port, pageId, settled]);
   return read?.page === pageId ? (read.shared ?? undefined) : undefined;

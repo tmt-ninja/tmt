@@ -245,3 +245,48 @@ test('a large page goes out and comes home by the dialog, however long it takes'
     way.close();
   }
 });
+
+test('what is typed while the page gets shared elsewhere stays in view', async () => {
+  test.setTimeout(90_000);
+  await withWorld(
+    async (world) => {
+      const json = (...args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+      const door = await startDoor(world, await freePort(), [], ['--app-dir', shareBuild.app]);
+      await service.start();
+      addWorkspace(world, service.base);
+      const { pageId, path } = json('page', 'create', '--title', 'Plan', '--no-open');
+      const intro = json('block', 'insert', pageId, '--type', 'paragraph', '--text', 'Start.')
+        .blockIds[0];
+      const owner = await pairBrowser(world, 'owner');
+      const [writer, other] = [await owner.context.newPage(), await owner.context.newPage()];
+      for (const page of [writer, other]) {
+        await page.goto(new URL(path, `${door.address}/`).href);
+        await expect(block(page, intro)).toContainText('Start.');
+      }
+      await typeAtEnd(writer, intro, ' Before.');
+      await expect(block(other, intro)).toContainText('Start. Before.');
+      const { dialog, manage } = sharing(other);
+      await manage();
+      await dialog.getByRole('button', { name: 'Share page' }).click();
+      await expect(dialog).toContainText('Shared in home.');
+
+      // Nothing tells this window, and nobody comes back to it.
+      await expect(writer.getByText(/^This page is shared\./)).toHaveCount(0);
+      await writer.keyboard.type(' Not lost.');
+      await expect(writer.getByText(/^This page is shared\./)).toBeVisible();
+      await expect(writer.getByText('Start. Before. Not lost.')).toBeVisible();
+      await expect(writer.getByRole('button', { name: 'Copy', exact: true })).toBeVisible();
+      await expect(writer.locator('[contenteditable="true"]')).toHaveCount(0);
+
+      await dialog.getByRole('button', { name: 'Stop sharing…' }).click();
+      await dialog.getByRole('button', { name: 'Stop sharing', exact: true }).click();
+      await expect(dialog).toContainText('Sharing has stopped.');
+      await writer.reload();
+      await writer.getByRole('button', { name: 'Keep and continue' }).click();
+      await expect(block(other, intro)).toContainText('Start. Before. Not lost.');
+    },
+    undefined,
+    { colab: shareBuild.bin },
+  );
+});

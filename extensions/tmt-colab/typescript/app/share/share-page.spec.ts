@@ -140,6 +140,23 @@ test('a visitor adds a picture and a file, which others see and download after a
   expect(readFileSync(await (await saved).path(), 'utf8')).toBe('From Sam.');
 });
 
+test('a visitor takes a picture back and makes it again', async ({ browser }) => {
+  const { edit } = await service.publish();
+  const [sam, kim] = await Promise.all([visitor(browser, edit.url), visitor(browser, edit.url)]);
+  await expect(block(sam, INTRO)).toContainText('Start.');
+  await addFiles(sam, 'point.png');
+  for (const page of [sam, kim])
+    await expect.poll(() => draws(page, 'point.png'), { timeout: 10_000 }).toBe(true);
+  await block(sam, INTRO).getByText('Start.').click();
+  await sam.keyboard.press('ControlOrMeta+z');
+  for (const page of [sam, kim])
+    await expect(page.getByRole('img', { name: 'point.png' })).toHaveCount(0);
+  await sam.keyboard.press('ControlOrMeta+Shift+z');
+  for (const page of [sam, kim])
+    await expect.poll(() => draws(page, 'point.png'), { timeout: 10_000 }).toBe(true);
+  await expect(sam.getByText('did not accept')).toHaveCount(0);
+});
+
 test('what was typed without a line survives a closed tab', async ({ browser }) => {
   const { edit } = await service.publish();
   const sam = await visitor(browser, edit.url);

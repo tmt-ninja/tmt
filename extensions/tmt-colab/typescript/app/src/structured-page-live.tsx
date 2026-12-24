@@ -103,6 +103,7 @@ export function LiveStructuredPage({
   removedOpen = false,
   onCloseRemoved,
   guest = false,
+  shared = false,
 }: {
   pageId?: string;
   blockDrafts?: BlockDraftStore;
@@ -146,6 +147,8 @@ export function LiveStructuredPage({
   onCloseRemoved?(): void;
   /** This person edits the page as a guest (#8764). */
   guest?: boolean;
+  /** The page takes no edits here while it is shared (#8980): text that did not reach it is shown. */
+  shared?: boolean;
 }) {
   const hash = useRouterState({ select: (state) => state.location.hash });
   // A link from another page names its block as the route's anchor (#6749); one on this page, as
@@ -169,7 +172,7 @@ export function LiveStructuredPage({
     () => (pageId && blockDrafts ? new BlockDraftSession(blockDrafts, pageId) : undefined),
     [pageId, blockDrafts],
   );
-  const recovery = editable ? session : undefined;
+  const recovery = editable || shared ? session : undefined;
   // Typed text sent while the page reconnects waits for the next live write, in this tab's order.
   const live = useRef(write);
   // Ended or archived instead of back: the waiting text fails, and stays in the device store.
@@ -205,8 +208,8 @@ export function LiveStructuredPage({
         recovery.store.recoveryOwner?.() === ownerRoot &&
         recovery.store.ownerDraftSession?.() === ownerSession &&
         (!ownerRoot || !!ownerSession);
-      void settled
-        .current()
+      // A shared page takes nothing more, so what is typed never settles: it only has to be kept.
+      void (shared ? recovery.waitForStorage() : settled.current())
         .catch(() => {})
         .then(async () => {
           if (!stillCurrent()) return undefined;
@@ -244,7 +247,7 @@ export function LiveStructuredPage({
           () => {},
         );
     },
-    [ownerRoot, ownerSession, recovery, setOfferScope],
+    [ownerRoot, ownerSession, recovery, setOfferScope, shared],
   );
   useEffect(() => {
     let active = true;
