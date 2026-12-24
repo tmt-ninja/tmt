@@ -1,5 +1,6 @@
 # QA-112 (#8858): a new user installs the newest public release as the website says, sets TMT up and
-# reaches a first agent. QA-109 (#8905): there, a clock that dies or hangs comes back by itself. The cases
+# reaches a first agent. QA-109 (#8905): there, a clock that dies or hangs comes back by itself. QA-192 (#9215):
+# an exact version brings the extensions that were released with it, read from the release tags. The cases
 # change the account they run in, so their scripts refuse every computer except a hosted runner. Started by
 # hand; the result gates nothing.
 name: QA first start
@@ -22,13 +23,15 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        case: [first-start, comes-back, comes-back-after-a-hang]
+        case: [first-start, comes-back, comes-back-after-a-hang, exact, down]
     env:
       GOFLAGS: -trimpath
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
       - uses: ./.github/actions/setup-go-toolchain
         with:
           go-mod: go/go.mod
@@ -51,8 +54,11 @@ jobs:
         env:
           CASE: ${{ matrix.case }}
         run: |
-          script=jobs.py
-          [ "$CASE" != first-start ] || script=first_start.py
+          case "$CASE" in
+            first-start) script=first_start.py ;;
+            exact|down) script=exact_version.py ;;
+            *) script=jobs.py ;;
+          esac
           mkdir -p "$RUNNER_TEMP/qa"
           env -u TMUX -u TMUX_PANE python3 "scripts/qa/cases/$script" "$CASE" --bin "$RUNNER_TEMP/tmt" \
             > "$RUNNER_TEMP/qa/$CASE.log" 2>&1 || { code=$?; cat "$RUNNER_TEMP/qa/$CASE.log"; exit "$code"; }
