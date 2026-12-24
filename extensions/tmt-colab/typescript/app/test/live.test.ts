@@ -1118,6 +1118,12 @@ it('a page that never attaches never reconnects for a missing object channel', a
 });
 it('slow Ask verification keeps one latest view while source export reads the committed decoder state', async () => {
   asks.project.mockClear();
+  // Work facts that never arrive: this test counts what the page itself publishes.
+  vi.stubGlobal('fetch', (input: URL | RequestInfo) =>
+    String(input).includes('/api/work-facts')
+      ? new Promise<Response>(() => {})
+      : Promise.reject(new Error('offline')),
+  );
   const live = new Live(
     new URL('https://example.test/colab/'),
     {
@@ -3930,3 +3936,57 @@ it('a burst of admitted page observations coalesces details reads and rejects th
     live.close();
   }
 });
+
+for (const { name, answers, states } of [
+  {
+    name: 'a busy serve\'s "not known" is asked again and never shown',
+    answers: [
+      { known: false, state: 'unknown' },
+      { known: true, state: 'discussing' },
+    ],
+    states: ['discussing'],
+  },
+  { name: 'a failed first read shows an unknown status', answers: ['fail'], states: ['unknown'] },
+  {
+    name: 'a status that stays not known is shown as unknown',
+    answers: [{ known: false, state: 'unknown' }],
+    states: ['unknown'],
+  },
+] as const)
+  it(`the first work facts: ${name} (#9155)`, async () => {
+    const pageId = '10000000-0000-4000-8000-000000000009';
+    let reads = 0;
+    vi.stubGlobal('fetch', (input: URL | RequestInfo) => {
+      if (!String(input).includes('/api/work-facts')) return new Promise<Response>(() => {});
+      const answer = answers[Math.min(reads++, answers.length - 1)]!;
+      if (answer === 'fail') return Promise.reject(new Error('offline'));
+      return Promise.resolve(
+        new Response(JSON.stringify({ pageId, ...answer, pulls: [], activity: null, asOfMs: 0 })),
+      );
+    });
+    const live = new Live(
+      new URL('https://example.test/colab/'),
+      {
+        space: 'space',
+        revision: '1',
+        owner: new Uint8Array(32),
+        projects: [],
+        projectPins: { names: [], automatic: true },
+        pages: [],
+      } as Bootstrap,
+      { deviceId: 'device' } as Registration,
+      { pageId, epoch: '1', sharing: 'private' } as PageInfo,
+    );
+    const seen: (string | undefined)[] = [];
+    const unsubscribe = live.subscribe(
+      (value) => seen.push(value.workFacts?.state),
+      () => {},
+    );
+    try {
+      await vi.waitFor(() => expect(seen.at(-1)).toBe(states[0]), { timeout: 3000 });
+      expect([...new Set(seen.filter((state) => state !== undefined))]).toEqual(states);
+    } finally {
+      unsubscribe();
+      live.close();
+    }
+  });
