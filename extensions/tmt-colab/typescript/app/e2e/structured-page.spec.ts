@@ -7753,39 +7753,57 @@ for (const kind of ['single', 'multiple', 'short'] as const) {
   });
 }
 
-test('discuss a choice as a comment, then explicitly adopt it and send the answer', async ({
-  page,
-}) => {
-  const host = await mountFixture(page, 'spec');
-  const card = host.locator('[data-block-id="' + QUESTION + '"]');
-  const image = card.getByRole('radio', { name: '圖片' });
-  await image.check();
-  await card.getByRole('button', { name: 'Discuss Mockup' }).click();
-  const input = card.locator('.question-discuss-panel').getByRole('combobox', { name: 'Message' });
-  await input.fill('Will this fit on a phone?');
-  await card.locator('.tmt-block-question-fold').click();
-  await expect(input).toBeHidden();
-  await card.locator('.tmt-block-question-fold').click();
-  await expect(input).toContainText('Will this fit on a phone?');
-  await input.press('Enter');
-  const note = { body: 'About “Mockup”\nWill this fit on a phone?' };
-  await expect.poll(() => page.evaluate(() => window.answers())).toEqual([note]);
-  await expect(image).toBeChecked();
-  await expect(image).toBeEnabled();
-  await card.getByRole('button', { name: 'Use in draft' }).click();
-  await expect(card.getByRole('radio', { name: 'Mockup' })).toBeChecked();
-  expect(await page.evaluate(() => window.answers())).toEqual([note]);
-  await card.getByRole('button', { name: 'Hide discussion' }).click();
-  await card.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect
-    .poll(() => page.evaluate(() => window.answers()))
-    .toEqual([
-      note,
-      { body: 'Answer to “先做哪個區塊？”: Mockup\nPage: 區塊編輯器', questionId: QUESTION },
-    ]);
-  await expect(card.getByRole('button', { name: 'Change answer' })).toBeVisible();
-  expect(await page.evaluate(() => window.sent)).toEqual([]);
-});
+for (const width of [1440, 390])
+  for (const theme of ['light', 'dark'] as const)
+    test(`discuss a choice as a comment, then explicitly adopt it and send the answer ${width} ${theme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme });
+      const host = await mountFixture(page, 'spec');
+      const card = host.locator('[data-block-id="' + QUESTION + '"]');
+      const image = card.getByRole('radio', { name: '圖片' });
+      await image.check();
+      await card.getByRole('button', { name: 'Discuss Mockup' }).click();
+      const input = card
+        .locator('.question-discuss-panel')
+        .getByRole('combobox', { name: 'Message' });
+      await input.fill('Will this fit on a phone?');
+      await card.locator('.tmt-block-question-fold').click();
+      await expect(input).toBeHidden();
+      await card.locator('.tmt-block-question-fold').click();
+      await expect(input).toContainText('Will this fit on a phone?');
+      await expect(image).toBeChecked();
+      const panel = card.locator('.question-discuss-panel');
+      await expect(panel).toBeVisible();
+      expect(
+        await panel.evaluate((node) => node.scrollWidth - node.clientWidth),
+      ).toBeLessThanOrEqual(1);
+      if (captureForReview) {
+        await page.mouse.move(0, 0);
+        await card.screenshot({
+          path: capturePath(`structured-question-${width}-${theme}-discussion.png`),
+        });
+      }
+      await input.press('Enter');
+      const note = { body: 'About “Mockup”\nWill this fit on a phone?' };
+      await expect.poll(() => page.evaluate(() => window.answers())).toEqual([note]);
+      await expect(image).toBeChecked();
+      await expect(image).toBeEnabled();
+      await card.getByRole('button', { name: 'Use in draft' }).click();
+      await expect(card.getByRole('radio', { name: 'Mockup' })).toBeChecked();
+      expect(await page.evaluate(() => window.answers())).toEqual([note]);
+      await card.getByRole('button', { name: 'Hide discussion' }).click();
+      await card.getByRole('button', { name: 'Send', exact: true }).click();
+      await expect
+        .poll(() => page.evaluate(() => window.answers()))
+        .toEqual([
+          note,
+          { body: 'Answer to “先做哪個區塊？”: Mockup\nPage: 區塊編輯器', questionId: QUESTION },
+        ]);
+      await expect(card.getByRole('button', { name: 'Change answer' })).toBeVisible();
+      expect(await page.evaluate(() => window.sent)).toEqual([]);
+    });
 
 test('answering and re-answering a question block causes zero layout shift (#8043)', async ({
   page,
