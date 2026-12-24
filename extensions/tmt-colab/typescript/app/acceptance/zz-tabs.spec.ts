@@ -1,5 +1,5 @@
 // @ts-nocheck: a measurement on a throwaway branch, never to merge (#9038).
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { buildTabWorld } from './harness/tab-world.js';
@@ -19,7 +19,7 @@ const LARGE = process.env.LARGE === 'true';
 const save = (name, value) => writeFileSync(join(out, name), typeof value === 'string' ? value : JSON.stringify(value));
 
 async function watch(page) {
-  await page.addInitScript(({ panel, place, off }) => {
+  await page.addInitScript(({ panel, place, off, names }) => {
     if (window === top) sessionStorage.setItem('zz-off', off);
     if (window === top && panel !== 'closed') sessionStorage.setItem('tmt:colab:side-panel', panel);
     const log = { shots: [], long: [], still: [], live: 0, click: 0, html: 0 };
@@ -33,6 +33,7 @@ async function watch(page) {
       return void requestAnimationFrame(look);
     }
     const labels=new WeakMap();
+    window.zz=(f,i)=>labels.set(f,names[i-1]);
     const detail=x=>x===null?'null':typeof x==='string'?'string '+x.length:Array.isArray(x)?'array '+x.length:x instanceof Element?x.tagName:typeof x==='object'?Object.keys(x).slice(0,4).join(','):String(x).slice(0,20);
     const diff=(a,b)=>Object.keys({...a,...b}).filter(k=>!Object.is(a?.[k],b?.[k]));
     let calls=0, first='', events=[];
@@ -110,7 +111,7 @@ async function watch(page) {
       requestAnimationFrame(read);
     };
     requestAnimationFrame(read);
-  }, { panel: PANEL, place: SCROLL, off: process.env.OFF ?? '' });
+  }, { names:JSON.parse(readFileSync(new URL("./render-labels.json",import.meta.url),"utf8")), panel: PANEL, place: SCROLL, off: process.env.OFF ?? '' });
 }
 
 const startTrace = (cdp) =>
