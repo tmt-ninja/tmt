@@ -138,5 +138,5 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 
 ## From an address to the page
 
-The door turns a secret into a `pageops.Visit`, which reaches one page and nothing else. MCP has no other way in. The browser's connection has
+The door turns a secret into a `share.Visit` ([Go](../../../go/internal/adapters/colab/share/visit.go)), which reaches one page and nothing else. MCP has no other way in. The browser's connection has
 the same checks. Each call checks the address again, and `GuestMay` holds in each.
