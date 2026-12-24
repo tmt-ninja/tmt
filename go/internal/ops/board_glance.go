@@ -53,8 +53,11 @@ type glanceState struct {
 	choice       int
 	armedMS      uint64
 	editing      bool
-	text         tui.Editor
-	sending      string
+	// tight: this frame's form does not fit, so the message field has no
+	// padding.
+	tight   bool
+	text    tui.Editor
+	sending string
 	// answered: this board sent the menu an answer, so what shows next is a
 	// new question, also when it looks the same.
 	answered bool
@@ -435,6 +438,41 @@ func (a *boardApp) glanceKey(key tui.KeyEvent) bool {
 	return true
 }
 
+// formOpen: the selected agent's form takes Enter, from the list too.
+func (a *boardApp) formOpen() bool {
+	_, menu := a.glanceMember()
+	return menu != nil
+}
+
+// formFooter is the bottom line's part of the keys while a form has the
+// keyboard: every key it takes for itself, and whether it takes them all.
+func (a *boardApp) formFooter() (takes func(event string) bool, own []keyHint) {
+	_, menu := a.glanceMember()
+	if menu == nil || a.input != nil || a.focused() != PaneReplies {
+		return nil, nil
+	}
+	g := &a.glance
+	switch {
+	case g.confirming:
+		return nil, []keyHint{{"y", "confirm"}, {"Esc", "back"}}
+	case g.asking:
+		return nil, []keyHint{{"⏎", "cancel it"}, {"Esc", "keep it"}}
+	case g.editing:
+		return nil, []keyHint{{"↑↓", "choose"}, {"⏎", "answer"}, {"Esc", "stop typing"}}
+	}
+	return func(event string) bool {
+		switch event {
+		case "up", "down", "left", "enter", "j", "k":
+			return true
+		case "esc":
+			return menu.cancels()
+		case "space":
+			return menu.options[min(g.choice, len(menu.options)-1)].check != ""
+		}
+		return len(event) == 1 && event[0] >= '1' && event[0] <= '9'
+	}, nil
+}
+
 // choose moves the choice. An option that takes text is ready for typing at
 // once, as in the agent's own terminal.
 func (g *glanceState) choose(menu *glanceMenu, at int) {
@@ -619,6 +657,9 @@ type formCard struct {
 	button               string
 	note                 string
 	cancels              bool
+	// unkeyed: another part of the board has the keyboard, so the buttons
+	// here take only the mouse.
+	unkeyed bool
 }
 
 func glanceKind(menu *glanceMenu) string {
@@ -685,6 +726,7 @@ func (a *boardApp) openForm(snapshot *OpsWorkspaceSnapshot, identity string) *fo
 				card.foot = nil
 			}
 		}
+		card.unkeyed = a.focused() != PaneReplies || a.input != nil
 		switch {
 		case g.sending == identity:
 			card.note, card.button, card.cancels = "Sending…", "", false
@@ -737,7 +779,7 @@ func (a *boardApp) openForm(snapshot *OpsWorkspaceSnapshot, identity string) *fo
 		card.note = message
 	}
 	if a.providerAnswerHint() != "" {
-		card.foot, card.button = []keyHint{{"f", "answer"}}, "Answer"
+		card.foot, card.button, card.unkeyed = []keyHint{{"f", "answer"}}, "Answer", true
 	} else {
 		card.foot = []keyHint{{"v", "screen"}, {"t", "answer in the terminal"}}
 	}
@@ -789,20 +831,11 @@ type formRow struct {
 	caret  int // cells from the row's start; 0 for none
 }
 
-// paintFormCard docks the form above the composer and returns the space left
-// for the chat.
-func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) tui.Rect {
-	a.glance.hits = a.glance.hits[:0]
-	a.glance.visibleScope = ""
-	if area.Width < 24 || area.Height < 4 {
-		return area
-	}
+// formRows is the card's text: what is asked, the options and the note.
+func (a *boardApp) formRows(card *formCard, inner int) (head, rows, foot []formRow, bodyRows int) {
 	look := a.look
-	focused := a.focused() == PaneReplies && a.input == nil
-	inner := int(area.Width) - 4
 	text, muted := look.role(clistyle.RoleText), look.role(clistyle.RoleMuted)
 	ink := look.role(clistyle.RoleWaiting).WithModifier(tui.ModifierBold)
-	var head, rows, foot []formRow
 	add := func(to *[]formRow, option int, picked bool, spans ...tui.Span) {
 		*to = append(*to, formRow{line: tui.LineFromSpans(spans...), option: option, picked: picked})
 	}
@@ -818,7 +851,7 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 	if len(card.body) > 0 {
 		add(&head, -1, false)
 	}
-	bodyRows := len(head)
+	bodyRows = len(head)
 	for _, part := range noteWrap(sanitize(card.question), inner) {
 		add(&head, -1, false, tui.StyledSpan(part, text.WithModifier(tui.ModifierBold)))
 	}
@@ -894,11 +927,52 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 	if card.note != "" {
 		add(&foot, -1, false, tui.StyledSpan(fitCaption(card.note, inner), ink))
 	}
-	// The question, the choice and the keys outlive the context above them.
-	limit := int(area.Height) - 2
+	return head, rows, foot, bodyRows
+}
+
+// formLimit is how many text rows a form may take from an area.
+func formLimit(height uint16) int {
+	limit := int(height) - 2
 	if limit > 16 {
 		limit = max(16, limit*3/4)
 	}
+	return limit
+}
+
+// formFits: every option shows with the form's usual blank rows.
+func (a *boardApp) formFits(card *formCard, area tui.Rect) bool {
+	head, rows, foot, bodyRows := a.formRows(card, int(area.Width)-4)
+	over := len(head) + len(rows) + len(foot) + 1 - formLimit(area.Height)
+	return over <= 0 || over < bodyRows
+}
+
+// formFitsBare: every option shows once the blank rows are gone.
+func (a *boardApp) formFitsBare(card *formCard, area tui.Rect) bool {
+	head, rows, foot, bodyRows := a.formRows(card, int(area.Width)-4)
+	kept := min(bodyRows, 1)
+	return kept+len(dropBlankRows(head[bodyRows:]))+len(dropBlankRows(rows))+len(foot) <= formLimit(area.Height)
+}
+
+func dropBlankRows(rows []formRow) []formRow {
+	return slices.DeleteFunc(rows, func(row formRow) bool { return row.option < 0 && row.line.Width() == 0 })
+}
+
+// paintFormCard docks the form above the composer and returns the space left
+// for the chat.
+func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) tui.Rect {
+	a.glance.hits = a.glance.hits[:0]
+	a.glance.visibleScope = ""
+	if area.Width < 24 || area.Height < 4 {
+		return area
+	}
+	look := a.look
+	focused := a.focused() == PaneReplies && a.input == nil
+	inner := int(area.Width) - 4
+	text, muted := look.role(clistyle.RoleText), look.role(clistyle.RoleMuted)
+	ink := look.role(clistyle.RoleWaiting).WithModifier(tui.ModifierBold)
+	head, rows, foot, bodyRows := a.formRows(card, inner)
+	// The question, the choice and the keys outlive the context above them.
+	limit := formLimit(area.Height)
 	if card.scopeState != "" && card.live {
 		if len(head)+len(rows)+len(foot)+1 <= limit && inner >= 24 {
 			a.glance.visibleScope = card.scopeState
@@ -915,7 +989,13 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 		cut := min(over+1, bodyRows)
 		head = append([]formRow{{line: tui.StyledLine("… "+itoa(cut)+" more lines · v shows the screen", muted), option: -1}}, head[cut:]...)
 	}
-	room := max(1, limit-len(head)-len(foot)-1)
+	room, frame := max(1, limit-len(head)-len(foot)-1), 3
+	if len(rows) > room {
+		// The options come before the blank rows around them.
+		head, rows = dropBlankRows(head), dropBlankRows(rows)
+		room, frame = max(1, limit-len(head)-len(foot)), 2
+	}
+	cut := ""
 	if len(rows) > room {
 		at := slices.IndexFunc(rows, func(row formRow) bool { return row.caret > 0 })
 		if at < 0 {
@@ -923,9 +1003,24 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 		}
 		from := min(max(0, at-room/2), len(rows)-room)
 		rows = rows[from : from+room]
+		shown := map[int]bool{}
+		for _, row := range rows {
+			if row.option >= 0 {
+				shown[row.option] = true
+			}
+		}
+		total := 0
+		for _, option := range card.options {
+			if option.check != "title" {
+				total++
+			}
+		}
+		if len(shown) < total {
+			cut = "   " + itoa(len(shown)) + " of " + itoa(total) + " options shown"
+		}
 	}
 	all := append(append(head, rows...), foot...)
-	height := min(uint16(len(all)+3), area.Height)
+	height := min(uint16(len(all)+frame), area.Height)
 	outer := tui.NewRect(area.X, area.Bottom()-height, area.Width, height)
 	glyph := cardGlyph{ascii: a.asciiGlyphs}
 	edge := look.role(clistyle.RoleWaiting)
@@ -942,6 +1037,9 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 		b.SetString(outer.X, y, glyph.pick("┃", "|"), edge.Patch(wash))
 	}
 	title := []tui.Span{roleChip("◆", clistyle.RoleWaiting, look), tui.StyledSpan("  "+card.kind, ink)}
+	if cut != "" {
+		title = append(title, tui.StyledSpan(cut, muted))
+	}
 	if card.tabs != "" {
 		title = append(title, tui.StyledSpan("   "+singleLine(card.tabs), muted))
 	}
@@ -998,7 +1096,9 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 	}
 	if card.button != "" {
 		label := " ⏎ " + card.button + " "
-		if card.scopeState != "" && a.glance.confirming {
+		if card.unkeyed {
+			label = " " + card.button + " "
+		} else if card.scopeState != "" && a.glance.confirming {
 			label = " y Confirm "
 		}
 		style := tui.ScreenChip(look.Theme, tui.ChipKindSecondary, tui.ChipStateHot, look.Depth)

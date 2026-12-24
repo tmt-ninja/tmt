@@ -276,6 +276,8 @@ func (a *boardApp) flowKey(k tui.KeyEvent) bool {
 		if k.Code == tui.CharKey('2') {
 			a.selectTab(TabActivity)
 		}
+	case k.Modifiers&^tui.KeyModShift == 0 && k.Code.Kind == tui.KeyChar && a.helpKey(string(k.Code.Char)):
+		a.openHelp(false)
 	case k.Code == tui.CharKey('H'):
 		a.flow.history = !a.flow.history
 		a.flow.page = 0

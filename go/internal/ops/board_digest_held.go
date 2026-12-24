@@ -78,7 +78,7 @@ func (a *boardApp) paintHeldCell(buffer *tui.Buffer, stripe tui.Rect, slots []fi
 		return
 	}
 	m, fresh := a.heldStatus(row.Target)
-	label, role := "?", clistyle.RoleMuted
+	label, role := "—", clistyle.RoleMuted
 	clock := cardGlyph{ascii: a.asciiGlyphs}.pick("◷", "@")
 	if a.labels.digestSource == 1 {
 		label = "…"

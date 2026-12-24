@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -508,7 +509,13 @@ func (a *boardApp) paintPolicyClock(b *tui.Buffer, r tui.Rect) {
 		} else if !snap.writes {
 			mode, role = "READ ONLY", clistyle.RoleMuted
 		}
-		detail = snap.shortTime(d.atMS) + "  " + d.timeZone
+		at := snap.shortTime(d.atMS)
+		if s.followNow && a.nowMS > d.atMS {
+			// The rules are read again only when one of them changes; the clock runs on.
+			at = time.UnixMilli(int64(a.nowMS)).In(snap.zone).Format("Mon 15:04")
+			a.clock.changesEvery(a.nowMS, 0, 60_000)
+		}
+		detail = at + "  " + d.timeZone
 		if a.digestOff() {
 			detail = "Digest off  ·  " + detail
 		}
