@@ -29,6 +29,9 @@ type paneGlance struct {
 	// Mark changes when a working screen shows anything new. Its timers and
 	// what stands below the status line do not count.
 	Mark string `json:"mark,omitempty"`
+	// Asks is what the agent's screen asks before its first conversation:
+	// "sign-in" or "trust"; empty when it asks neither or cannot be told.
+	Asks string `json:"asks,omitempty"`
 }
 
 type paneMenu struct {
@@ -70,6 +73,28 @@ var (
 	glanceTyped  = regexp.MustCompile(`(?i)^(?:type something|other\b|type (?:your|an) )`)
 	glanceBullet = regexp.MustCompile(`^\s*[⏺●•✻✶✳✢⎿]`)
 )
+
+// glanceTrust and glanceSignIn are what the providers' first screens ask before
+// a conversation can start. They are read only while none is recorded, so an
+// agent that writes about these words is not one that waits at them.
+var (
+	glanceTrust  = regexp.MustCompile(`(?i)\btrust (?:the (?:files|contents) (?:in|of)|this (?:folder|directory|project|workspace))|\bor one you trust\b`)
+	glanceSignIn = regexp.MustCompile(`(?i)\bselect login method\b|\b(?:sign|log)(?:ing)? in (?:with|via|using|to continue)\b|` +
+		`\buse the url below to sign in\b|\bpaste code here\b|\bhow would you like to authenticate\b`)
+)
+
+// glanceStart reads a screen on which no conversation has started.
+func glanceStart(screen string) string {
+	screen = strings.Join(strings.Fields(strings.Join(glanceLines(screen), " ")), " ")
+	trust, signIn := glanceTrust.MatchString(screen), glanceSignIn.MatchString(screen)
+	switch {
+	case trust && !signIn:
+		return "trust"
+	case signIn && !trust:
+		return "sign-in"
+	}
+	return ""
+}
 
 func glanceLines(screen string) []string {
 	screen = strings.ReplaceAll(glanceEscape.ReplaceAllString(screen, ""), "\r", "")

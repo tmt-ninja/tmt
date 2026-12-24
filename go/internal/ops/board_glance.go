@@ -39,6 +39,7 @@ type glanceMenu struct {
 type memberGlance struct {
 	phase, status, mark string
 	answerable          bool
+	asks                string
 	menu                *glanceMenu
 }
 
@@ -98,6 +99,9 @@ func parseGlance(document any) *memberGlance {
 	view.status, _ = Str(Path(document, "status"))
 	view.mark, _ = Str(Path(document, "mark"))
 	view.answerable, _ = Path(document, "answerable").(bool)
+	if asks, _ := Str(Path(document, "asks")); asks == "sign-in" || asks == "trust" {
+		view.asks = asks
+	}
 	raw := Path(document, "menu")
 	if raw == nil {
 		return view
@@ -135,7 +139,7 @@ func (g *memberGlance) equal(other *memberGlance) bool {
 	if g == nil || other == nil {
 		return g == other
 	}
-	if g.phase != other.phase || g.status != other.status || g.answerable != other.answerable || (g.menu == nil) != (other.menu == nil) {
+	if g.phase != other.phase || g.status != other.status || g.answerable != other.answerable || g.asks != other.asks || (g.menu == nil) != (other.menu == nil) {
 		return false
 	}
 	return g.menu == nil || g.menu.state == other.menu.state

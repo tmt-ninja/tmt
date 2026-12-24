@@ -26,6 +26,13 @@ func (app application) runAttach(ctx context.Context, root home.Root, inv invoca
 		return publish(stdout, stderr, failure, inv.json)
 	}
 	entry, failure := app.attachTarget(ctx, root, inv.operands[0], nil)
+	if failure == nil && entry.binding.Server.Host == "tmux" {
+		if inv.has("detach-others") {
+			return publish(stdout, stderr, bindingFailure("HOST_UNSUPPORTED",
+				"--detach-others works only on a built-in terminal. Nothing changed; attach to a tmux member without it.", 1), false)
+		}
+		return app.focusOrView(ctx, root, inv, true, stdout, stderr)
+	}
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}
@@ -212,7 +219,7 @@ func (app application) attachTarget(ctx context.Context, root home.Root, target 
 			core.CommandWord(string(entry.identity.Name))
 		return bindingEntry{}, failure
 	}
-	if entry.binding.Server.Host != "pty" {
+	if entry.binding.Server.Host != "pty" && (started != nil || entry.binding.Server.Host != "tmux") {
 		message := "This host does not provide a built-in terminal stream. Use " + flavor.Binary +
 			" focus <name> in its host. No pane input occurred."
 		return bindingEntry{}, bindingFailure("HOST_UNSUPPORTED", message, 1)

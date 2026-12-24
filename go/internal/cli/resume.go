@@ -47,6 +47,9 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	case inv.has("forget-launch"), inv.has("forget") && len(inv.operands) > 0:
 		return publish(stdout, stderr, app.runResumeForget(ctx, root, inv), false)
 	}
+	if status, handled := app.resumeSuspended(ctx, root, inv, stdout, stderr); handled {
+		return status
+	}
 	fail := func(report *output.Failure) int { return app.refuseLaunch(stdout, stderr, report) }
 	// Native run_observed loads the settings and requires channel opt-in
 	// before providers.toml and the launch host.

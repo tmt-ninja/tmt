@@ -193,7 +193,12 @@ func (a *boardApp) nextMemberNeedingYou() (string, bool) {
 // Jump and Talk on plain programs share the same terminal eligibility.
 func (a *boardApp) jumpToTerminal(row *Object) bool {
 	id, _ := Str(row.Get("id"))
-	if Path(row, "pane", "location", "host") != builtInHost || !uuidLike(id) {
+	if !uuidLike(id) {
+		return false
+	}
+	if _, inTmux := a.tmuxMember(id); inTmux && a.driver == tmuxHost {
+		return false // This tmux client goes to the pane itself.
+	} else if !inTmux && Path(row, "pane", "location", "host") != builtInHost && !a.endedMember(row) {
 		return false
 	}
 	a.openMemberFrame(id)
@@ -224,7 +229,7 @@ func (a *boardApp) applyTerminalLocated(identity string, answer located) {
 		starting, _ := a.frameRestarting(identity)
 		// Nor has one whose silent terminal was ended a known host at first.
 		term, _ := a.terminal.memberTerm(identity)
-		known := starting || term.gone || a.terminal.silent == identity
+		known := starting || term.gone || a.terminal.silent == identity || row != nil && a.endedMember(row)
 		if answer.unknown || !known && row != nil && Path(row, "pane", "location", "host") != builtInHost {
 			a.terminal.located(identity, answer, a.nowMS)
 			// Before the frame closes: it still has the typing that was not sent.
@@ -510,6 +515,7 @@ func (a *boardApp) renderMemberFrame(buffer *tui.Buffer) {
 	t.area = &screenArea
 	view := a.terminalView()
 	state := a.framedState()
+	denied := view != nil && view.condition.kind == conditionDenied
 	if view != nil && view.screen != nil {
 		screen := view.screen
 		live := view.condition.kind == conditionLive && state.kind == framedLive
@@ -533,6 +539,9 @@ func (a *boardApp) renderMemberFrame(buffer *tui.Buffer) {
 				text = streamOver(view.condition)
 			}
 		}
+		if denied {
+			text = "" // The reason stands below, with its command.
+		}
 		frameSay(buffer, screenArea, text, look)
 	}
 	over := view != nil && view.condition.ended()
@@ -548,6 +557,8 @@ func (a *boardApp) renderMemberFrame(buffer *tui.Buffer) {
 		over, hasNotice = false, false // the dialog says it
 	case over && hasNotice:
 		notice += " " + streamOver(view.condition) + " ⏎ tries again."
+	case denied:
+		notice = streamOver(view.condition) + "  ·  ⏎ tries again"
 	case over:
 		notice = streamOver(view.condition) + " ⏎ tries again."
 	case !hasNotice && state.failed != "":
@@ -628,6 +639,8 @@ func streamOver(c condition) string {
 		return "The terminal would not attach this view (" + reason + ")."
 	case conditionLost:
 		return "The terminal could not be reached: " + c.lost + "."
+	case conditionDenied:
+		return c.lost
 	}
 	return ""
 }
@@ -688,7 +701,12 @@ func (a *boardApp) paintFrameHeader(buffer *tui.Buffer, row tui.Rect, name strin
 	button := look.role(clistyle.RoleKeycap)
 	hit := func(h frameHit) *frameHit { return &h }
 	pieces := []framePiece{{"▌", mark, nil}, {" " + name + "  ", plain.WithModifier(tui.ModifierBold), nil}}
+	word, atShell := term.tmuxState()
 	switch {
+	case view != nil && view.condition.kind == conditionDenied:
+		pieces = append(pieces, framePiece{"○ not shown", look.role(clistyle.RoleMuted).Patch(bar), nil})
+	case atShell:
+		pieces = append(pieces, framePiece{word, look.role(clistyle.RoleBlocked).Patch(bar), nil})
 	case term.paused:
 		pieces = append(pieces, framePiece{"■ paused ", mark, nil}, framePiece{" Resume ", button, hit(frameHit{kind: hitResume})})
 	case frame.kind == framedStarting:

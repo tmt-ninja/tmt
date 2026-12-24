@@ -154,11 +154,12 @@ func (a *boardApp) memberOpenHint(target OpsTarget) *tui.Line {
 		return nil
 	}
 	row := snapshot.Rows[target]
-	if presence, _ := Str(row.Get("presence")); presence != "active" || a.conflictOf(target.Identity) != nil {
+	ended := a.endedMember(row)
+	if presence, _ := Str(row.Get("presence")); presence != "active" && !ended || a.conflictOf(target.Identity) != nil {
 		return nil
 	}
 	host, _ := Str(Path(row, "pane", "location", "host"))
-	if a.driver != "hosted" && host != builtInHost {
+	if a.driver != "hosted" && host != builtInHost && !ended {
 		if id, _ := Str(row.Get("id")); host != a.driver || id == "" {
 			return nil
 		}
@@ -439,7 +440,12 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 					state = tui.StyledLine(text, look.role(clistyle.RoleReview).WithModifier(tui.ModifierBold))
 					primaryWidth, attention = &width, []bool{true}
 				}
-				if glance != nil && glance.menu != nil {
+				if glance != nil && glance.asks != "" {
+					marker := "◆ " + glance.asks
+					width := clistyle.DisplayWidth(marker)
+					state = tui.StyledLine(marker, look.role(clistyle.RoleWaiting))
+					primaryWidth, attention = &width, []bool{true}
+				} else if glance != nil && glance.menu != nil {
 					marker := "◆ " + strings.ToLower(glanceKind(glance.menu))
 					width := clistyle.DisplayWidth(marker)
 					state = tui.LineFromSpans(tui.StyledSpan(marker, look.role(clistyle.RoleWaiting)), tui.StyledSpan(" "+glanceBrief(glance.menu), look.role(clistyle.RoleText)))

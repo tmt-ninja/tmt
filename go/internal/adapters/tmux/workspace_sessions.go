@@ -39,7 +39,9 @@ func parseWorkspaceSessionNames(output string) ([]string, error) {
 			strings.ContainsFunc(name, unicode.IsControl) {
 			return nil, errWorkspaceSessionNames
 		}
-		names = append(names, name)
+		if !isView(name) {
+			names = append(names, name)
+		}
 	}
 	return names, nil
 }

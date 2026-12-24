@@ -66,7 +66,12 @@ func (p *opsPaneSeat) glance(ctx context.Context) (paneGlance, *Fault) {
 	case evidence != core.BindingActive:
 		return paneGlance{}, unavailable()
 	}
-	return glancePane(text), nil
+	view := glancePane(text)
+	session := p.binding.Session
+	if session.RuntimeState == "running" && session.ProviderSessionID == nil && session.PlainProgram == nil {
+		view.Asks = glanceStart(text)
+	}
+	return view, nil
 }
 
 func (p *opsPaneSeat) answerable() bool {

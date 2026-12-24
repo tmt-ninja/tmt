@@ -1,0 +1,122 @@
+package run
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/ops"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+const (
+	// clientCols and clientRows are the terminal until the frame has drawn its room.
+	clientCols, clientRows = 80, 24
+	// clientEnds is how long a client whose terminal closed may take to leave.
+	clientEnds = time.Second
+)
+
+// serveClient runs argv on a private terminal and shows it. The
+// command only shows a pane, so its end never ends what runs there. The answer
+// is why the command refused, or nothing.
+func serveClient(ctx context.Context, argv []string, link *ops.TerminalLink, deliver func(ops.BoardEvent) bool) string {
+	const refused = "The member's terminal could not be opened here."
+	master, slave, err := sys.OpenPTY(clientCols, clientRows)
+	if err != nil {
+		return refused
+	}
+	defer master.Close()
+	command := exec.Command(argv[0], argv[1:]...)
+	command.Env = append(slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return name == "TMUX" || name == "TMUX_PANE" || name == "TERM"
+	}), "TERM=xterm-256color")
+	sys.CommandOnPTY(command, slave)
+	err = command.Start()
+	_ = slave.Close()
+	if err != nil {
+		return refused
+	}
+	left := make(chan error, 1)
+	go func() { left <- command.Wait() }()
+	// Closing the terminal hangs up the client.
+	hangUp := context.AfterFunc(ctx, func() { _ = master.Close() })
+	defer hangUp()
+
+	writer, finish := context.WithCancel(ctx)
+	defer finish()
+	go func() {
+		for {
+			select {
+			case <-writer.Done():
+				return
+			case msg := <-link.Writes():
+				switch msg.Tag {
+				case ptyprotocol.ClientResize:
+					if sys.ResizePTY(master, msg.Size.Cols, msg.Size.Rows) == nil {
+						link.Resized(msg.Size)
+					}
+				case ptyprotocol.ClientInput:
+					if _, err := master.Write(msg.Data); err != nil {
+						return
+					}
+				}
+			}
+		}
+	}()
+
+	link.Snapshot(ptyprotocol.Size{Cols: clientCols, Rows: clientRows}, nil)
+	var first strings.Builder
+	chunk := make([]byte, ptyprotocol.MaxOutput)
+	for {
+		n, err := master.Read(chunk)
+		if n > 0 {
+			if first.Len() < 4096 {
+				first.Write(chunk[:n])
+			}
+			link.Output(chunk[:n])
+			if !deliver(link.Show()) {
+				break
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	_ = master.Close()
+	select {
+	case err = <-left:
+	case <-time.After(clientEnds):
+		_ = command.Process.Kill()
+		err = <-left
+	}
+	if ctx.Err() != nil || err == nil {
+		return ""
+	}
+	if text := refusalOf(first.String()); text != "" {
+		return text
+	}
+	return refused
+}
+
+var clientStyle = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+
+// refusalOf is Core's reason and the command it names, from its `error:` and
+// `hint:` lines. tmux writes neither.
+func refusalOf(shown string) string {
+	var said []string
+	for line := range strings.Lines(clientStyle.ReplaceAllString(shown, "")) {
+		line = strings.TrimSpace(line)
+		if text, ok := strings.CutPrefix(line, "error: "); ok && len(said) == 0 {
+			said = append(said, strings.TrimSuffix(text, ".")+".")
+		} else if text, ok := strings.CutPrefix(line, "hint: "); ok && len(said) == 1 {
+			said = append(said, text)
+		}
+	}
+	return strings.Join(said, " ")
+}

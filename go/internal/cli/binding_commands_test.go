@@ -1016,6 +1016,7 @@ func TestListingProjectsOnlyCurrentRuntimeActivity(t *testing.T) {
 		{name: "live exact", marker: "working", runtime: runtime.Alive, last: 23, since: 22},
 		{name: "runtime unknown", marker: "unknown", last: 23},
 		{name: "runtime ended", marker: "ended", runtime: runtime.Gone, last: 23},
+		{name: "runtime suspended", marker: "paused", runtime: runtime.Suspended, last: 23},
 		{name: "reused pid has no activity", marker: "unknown", runtime: runtime.Alive, pidReused: true},
 		{name: "other session has no activity", marker: "unknown", runtime: runtime.Alive, sessionMismatch: true},
 		{name: "offline keeps resume only", marker: "unknown", offline: true},

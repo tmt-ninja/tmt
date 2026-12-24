@@ -355,7 +355,7 @@ tmux, Herdr or Rex hosts it. `run`/`resume` default to this host outside a verif
 `--host tmux|herdr|rex|pty` selects explicitly and never silently falls back. `HostKind`
 keeps the existing `External` shape for the reserved `pty` grammar. `Host::for_server`
 reaches its in-process `host::pty` driver; no executable approval is involved.
-`tmt attach` and plain `focus` reach a built-in member; terminal views discover its
+`tmt attach` and plain `focus` reach a built-in member, and from outside tmux a tmux one; terminal views discover its
 stream through the public `terminal.stream` API rather than deriving socket paths.
 An implicit caller with a built-in locator and no tmux locator is that member for every
 caller-scoped command (talk, x, inbox as well as name, whoami and unbind), never an

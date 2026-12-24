@@ -77,6 +77,8 @@ const (
 	PhaseIdle
 	PhaseEnded
 	PhaseShell
+	// PhasePaused: the agent is suspended, as by Ctrl-Z, until it is resumed.
+	PhasePaused
 )
 
 // ObservedActivity is Core's public session activity of an ls row.
@@ -109,6 +111,11 @@ func ObservedActivityOf(row any) ObservedActivity {
 		activity.Phase = PhaseWorking
 	case state == "idle":
 		activity.Phase = PhaseIdle
+	case state == "paused":
+		activity.Phase = PhasePaused
+	case Path(row, "presence") == "offline" && Path(row, "resume", "session") != nil:
+		// Its terminal is gone, and its conversation can be resumed.
+		activity.Phase = PhaseEnded
 	}
 	if activity.Phase == PhaseWorking || activity.Phase == PhaseIdle {
 		activity.SinceMS = ms("sinceMs")

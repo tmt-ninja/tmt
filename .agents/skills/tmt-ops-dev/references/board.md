@@ -822,6 +822,20 @@ and a partial read never moves it.
 breaks and tabs into spaces. The Run form refuses several lines, because joined commands mean
 something else.
 
+### Members in tmux
+
+`z` on a tmux member fills the same frame, unless the board itself runs in tmux, where `z`
+focuses the pane. Core has no stream for it: `ops/run/terminal_client.go` runs `tmt attach` on a
+private PTY without `TMUX`. That opens a tmux session of its own over the same windows
+(`adapters/tmux/attach.go`, `View`): it changes no window, pane or size that another client sees,
+tmux ends it with its client, also after a crash, and Core's scans leave it out. Closing the frame hangs up only
+that client. A client that the person detaches closes the frame; Core's refusal stays in it, with
+the command that works. The member's state comes from its row: while it is paused, the header
+says to type `fg` and keys still reach the pane.
+
+A row says `ended` for a member with a resumable conversation and no terminal; `z` opens its ended
+frame. It says `sign-in` or `trust` while `pane.glance` reports that in `asks`.
+
 ## Checklist controller
 
 `App::context_menu` owns the context action menu for configured Menu bindings and

@@ -134,6 +134,40 @@ func focusHostUnsupported(swap bool) *output.Failure {
 	return bindingFailure("HOST_UNSUPPORTED", message, 1)
 }
 
+// focusElsewhere refuses a member that this client cannot show, and names the
+// command that does.
+func (app application) focusElsewhere(entry bindingEntry) *output.Failure {
+	if entry.identity == nil || entry.binding == nil {
+		return focusHostUnsupported(false)
+	}
+	failure := bindingFailure("HOST_UNSUPPORTED", fmt.Sprintf("%s runs in %s, which this command cannot show from here. Nothing changed.",
+		entry.identity.Name, entry.binding.Server.Host), 1)
+	switch entry.binding.Server.Host {
+	case "tmux", "pty":
+		failure.Suggestion = "Go to it in a terminal with: " + newBindingCLI(app.store, app.caller.lookup).reachCommand(entry.identity.Name, *entry.binding)
+	default:
+		failure.Suggestion = "Go to it inside " + entry.binding.Server.Host + " with: " + flavor.Binary + " focus -- " + core.CommandWord(string(entry.identity.Name))
+	}
+	return failure
+}
+
+// showFailure says why tmux showed the member no longer, or not at all.
+func (app application) showFailure(entry bindingEntry, err error) *output.Failure {
+	name := entry.identity.Name
+	command := newBindingCLI(app.store, app.caller.lookup).reachCommand(name, *entry.binding)
+	message := fmt.Sprintf("tmux could not show %s here, or its client ended early. The member was not stopped.", name)
+	switch {
+	case errors.Is(err, tmux.ErrViewOtherPane):
+		message = fmt.Sprintf("%s is not the active pane of its tmux window, and showing it here would change that for everybody who looks at the window. Nothing changed.", name)
+		command = flavor.Binary + " focus -- " + core.CommandWord(string(name))
+	case errors.Is(err, tmux.ErrViewOldTmux):
+		message = fmt.Sprintf("%s can be shown here without a change for its other clients only by tmux 3.2 or newer. Nothing changed.", name)
+	}
+	failure := bindingFailure("ATTACH_FAILED", message, 1)
+	failure.Suggestion = "Go to it in a terminal with: " + command
+	return failure
+}
+
 func focusChanged() *output.Failure {
 	return bindingFailure("RECONCILIATION_FAILED", "Could not verify the selected pane. Inspect the client before retrying.", 1)
 }
@@ -147,6 +181,12 @@ func focusStoreFailure() *output.Failure {
 }
 
 func (app application) runFocus(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
+	return app.focusOrView(ctx, root, inv, false, stdout, stderr)
+}
+
+// focusOrView goes to a member. From outside tmux, separate shows a tmux
+// member without a change for its other clients; otherwise its session goes there.
+func (app application) focusOrView(ctx context.Context, root home.Root, inv invocation, separate bool, stdout, stderr io.Writer) int {
 	swap := inv.has("into")
 	external, failure := app.externalFocusSelection(ctx, root)
 	if failure != nil {
@@ -165,8 +205,8 @@ func (app application) runFocus(ctx context.Context, root home.Root, inv invocat
 	if app.caller.lookup != nil && app.tmux != nil {
 		caller, hasCaller = focusCaller(app.caller.lookup)
 	}
-	if external.Caller == nil && !hasCaller && (swap || inv.has("client") || inv.json || !app.interactiveTerminal(stdout, stderr)) ||
-		swap && caller.PaneID == "" {
+	outside := external.Caller == nil && !hasCaller
+	if outside && (swap || inv.has("client")) || swap && caller.PaneID == "" {
 		return publish(stdout, stderr, focusHostUnsupported(swap), inv.json)
 	}
 	var client tmux.Client
@@ -184,10 +224,20 @@ func (app application) runFocus(ctx context.Context, root home.Root, inv invocat
 
 	selector := inv.operands[0]
 	var terminal bindingEntry
+	interactive := !inv.json && app.interactiveTerminal(stdout, stderr)
+	if outside && !interactive && app.store == nil {
+		// Nothing is recorded yet, and this refusal records nothing.
+		if _, err := os.Lstat(root.Database); err != nil {
+			return publish(stdout, stderr, focusHostUnsupported(false), inv.json)
+		}
+	}
 	report := withIdentityStore(ctx, root, app.store, focusStoreFailure(), func(store ports.Store) output.Report {
 		entry, direct, failure := focusSelectionWithTargets(ctx, store, selector, external.Targets)
 		if failure != nil {
 			return failure
+		}
+		if outside && !interactive {
+			return app.focusElsewhere(entry)
 		}
 		if entry.binding != nil && entry.binding.Server.Host == "pty" {
 			if swap {
@@ -203,7 +253,23 @@ func (app application) runFocus(ctx context.Context, root home.Root, inv invocat
 			return focusExternalTarget(ctx, root, external, selector, entry, direct, app.caller.lookup)
 		}
 		if !hasCaller {
-			return focusHostUnsupported(swap)
+			switch {
+			case !direct && entry.identity == nil:
+				return identityMissing(selector)
+			case !direct && entry.binding == nil:
+				return focusInactive(selector)
+			case entry.binding == nil || entry.binding.Server.Host != "tmux":
+				return app.focusElsewhere(entry)
+			}
+			var err error
+			if client, err = app.tmux(); err != nil {
+				return app.focusElsewhere(entry)
+			}
+			if _, failure := plainFocusTarget(ctx, root, store, client, entry.binding.Server.Socket, selector, entry, direct); failure != nil {
+				return failure
+			}
+			terminal = entry
+			return nil
 		}
 		if !swap {
 			// Native resolves the target before it looks for the invoking
@@ -215,12 +281,27 @@ func (app application) runFocus(ctx context.Context, root home.Root, inv invocat
 				return focusHostUnsupported(false)
 			}
 		}
+		if !swap && !direct && entry.binding != nil && entry.binding.Server.Host == "tmux" && entry.binding.Server.Socket != caller.Socket {
+			return app.focusElsewhere(entry)
+		}
 		return focusTmux(ctx, root, store, inv, client, caller, view, entry, direct)
 	})
 	if report != nil {
 		return publish(stdout, stderr, report, inv.json)
 	}
 	out, _ := stdout.(*os.File)
+	if terminal.binding.Server.Host == "tmux" {
+		diagnostics, _ := stderr.(*os.File)
+		pane := ports.PaneRef{Server: terminal.binding.Server.Socket, PaneID: terminal.binding.PaneID}
+		show := client.Attach
+		if separate {
+			show = client.View
+		}
+		if err := show(ctx, pane, app.stdin, out, diagnostics); err != nil {
+			return publish(stdout, stderr, app.showFailure(terminal, err), false)
+		}
+		return 0
+	}
 	return app.attachEntry(ctx, root, terminal, false, out, stdout, stderr)
 }
 

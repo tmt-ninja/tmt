@@ -274,7 +274,7 @@ func (a *boardApp) paintSquadBanner(w *paneWriter, area tui.Rect, squad *OpsSqua
 	}
 	if tall {
 		// Shrink the legend as a whole so later states are not clipped.
-		labels := []string{"blocked", "waiting", "working", "idle", "ended", "shell", "stale", "unknown"}
+		labels := []string{"blocked", "waiting", "working", "idle", "paused", "ended", "shell", "stale", "unknown"}
 		var pulse tui.Line
 		for _, compact := range []bool{false, true} {
 			pulse = tui.Line{}

@@ -150,6 +150,9 @@ func parseWorkspaceTopology(text, socket string) (WorkspaceTopology, error) {
 				}
 			}
 		}
+		if isView(row[5]) {
+			continue
+		}
 		parsed, err := parseWorkspaceTopologyRow(row)
 		if err != nil {
 			return WorkspaceTopology{}, err

@@ -24,7 +24,11 @@ const (
 )
 
 // streamAddress is where Core published a member's terminal stream.
-type streamAddress struct{ socket, pane string }
+type streamAddress struct {
+	socket, pane string
+	// focus is the tmux member that a client of the board's own shows instead.
+	focus string
+}
 
 // memberTerm is what Core said runs on the member's kept terminal.
 type memberTerm struct {
@@ -34,6 +38,9 @@ type memberTerm struct {
 	shell bool
 	// gone: the supervisor ended too and holds nothing.
 	gone bool
+	// tmux: a tmux client of the board's own shows the pane. suspended: its
+	// agent is paused there, which only its shell can end.
+	tmux, suspended bool
 }
 
 type locatedKind int
@@ -72,6 +79,8 @@ const (
 	conditionEvicted
 	conditionRefused
 	conditionLost
+	// conditionDenied: Core would not show a tmux member here, and says why.
+	conditionDenied
 )
 
 // condition is what the open stream is doing.
@@ -86,7 +95,7 @@ type condition struct {
 
 // ended: the connection is over until the frame is opened again.
 func (c condition) ended() bool {
-	return c.kind == conditionEvicted || c.kind == conditionRefused || c.kind == conditionLost
+	return c.kind == conditionEvicted || c.kind == conditionRefused || c.kind == conditionLost || c.kind == conditionDenied
 }
 
 type frameMenu int
@@ -234,7 +243,7 @@ func (t *terminalTab) address(identity string) (streamAddress, bool) {
 	if seen := t.seen[identity]; seen != nil && seen.located.kind == locatedStream {
 		// Keep the final screen during a recheck, but never connect a
 		// fresh stream to an address that Core has yet to confirm.
-		if seen.located.address.socket == "" || seen.stale && (t.open == nil || t.open.identity != identity || t.open.address != seen.located.address) {
+		if seen.located.address == (streamAddress{}) || seen.stale && (t.open == nil || t.open.identity != identity || t.open.address != seen.located.address) {
 			return streamAddress{}, false
 		}
 		return seen.located.address, true
@@ -399,7 +408,7 @@ func (t *terminalTab) modes() vt100.Modes {
 
 // streamEvent is what the stream reader reports.
 type streamEvent struct {
-	kind     string // connecting, screen, exited, evicted, refused, lost, input-not-sent, input-unconfirmed
+	kind     string // connecting, screen, exited, evicted, refused, lost, denied, input-not-sent, input-unconfirmed
 	attempt  uint32
 	screen   *programScreen
 	exit     ptyprotocol.Exit
@@ -447,6 +456,10 @@ func (t *terminalTab) apply(epoch uint64, event streamEvent) bool {
 			return true
 		}
 		open.view.condition = condition{kind: conditionLost, lost: event.lost}
+	case "denied":
+		// What is on the screen is Core's own message.
+		open.view.screen = nil
+		open.view.condition = condition{kind: conditionDenied, lost: event.lost}
 	case "input-not-sent":
 		notice := noticeNotSent
 		return t.setNotice(identity, &notice)

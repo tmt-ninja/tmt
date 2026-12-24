@@ -15,17 +15,19 @@ import (
 // One reader and one writer per open terminal. Detaching closes only our
 // connection, never the supervisor. No queued input transfers to a new link.
 type terminalWorker struct {
-	link   *ops.TerminalLink
-	events chan ops.BoardEvent
-	cancel context.CancelFunc
-	done   chan struct{}
+	// executable is Core, which shows a member of another host.
+	executable string
+	link       *ops.TerminalLink
+	events     chan ops.BoardEvent
+	cancel     context.CancelFunc
+	done       chan struct{}
 }
 
 func (w *terminalWorker) stop() {
 	if w.link != nil {
 		w.cancel()
 		<-w.done
-		*w = terminalWorker{}
+		*w = terminalWorker{executable: w.executable}
 	}
 }
 
@@ -37,6 +39,7 @@ func (w *terminalWorker) sync(link *ops.TerminalLink) {
 	if link == nil {
 		return
 	}
+	executable := w.executable
 	ctx, cancel := context.WithCancel(context.Background())
 	w.link, w.cancel, w.events, w.done = link, cancel, make(chan ops.BoardEvent, 1), make(chan struct{})
 	go func() {
@@ -48,6 +51,10 @@ func (w *terminalWorker) sync(link *ops.TerminalLink) {
 			case <-ctx.Done():
 				return false
 			}
+		}
+		if link.Focus != "" {
+			deliver(link.Left(serveClient(ctx, []string{executable, "attach", "--", link.Focus}, link, deliver)))
+			return
 		}
 		if err := serveTerminal(ctx, link, deliver); err != nil {
 			deliver(link.Ended(ptyprotocol.ServerMessage{}))

@@ -839,6 +839,9 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 		if err != nil || !decimal(row[5]) {
 			return nil, restoreUnexpected("a number")
 		}
+		if isView(row[3]) {
+			continue
+		}
 		session := sessions[row[2]]
 		if session == nil {
 			session = &pending{name: row[3], marker: row[10], first: row}

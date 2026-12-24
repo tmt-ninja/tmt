@@ -410,8 +410,8 @@ func parseScopedBindingRows(text, socket string, scope map[string]bool, withPane
 			Pane: ports.PaneRef{Server: socket, PaneID: paneID}, Session: values[0], Window: values[1],
 			PaneIndex: paneIndex, Command: values[2], PID: int(parsed), CurrentDir: values[3], Active: values[4] == "1",
 		}
-		attached := strings.TrimLeft(values[5], "0") != ""
-		if previous, found := details[paneID]; !found || attached && !previous.attached {
+		attached := strings.TrimLeft(values[5], "0") != "" && !isView(pane.Session)
+		if previous, found := details[paneID]; !found || attached && !previous.attached || isView(previous.pane.Session) {
 			details[paneID] = detail{pane, attached}
 		}
 	}

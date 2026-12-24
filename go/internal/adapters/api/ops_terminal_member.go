@@ -54,7 +54,7 @@ func (s *requestSession) respondOpsTerminalMember(ctx context.Context, request R
 	}
 	if binding.Server.Host != "pty" {
 		if request.Operation == opsTerminalResume {
-			return nil, &Fault{Code: "TERMINAL_RESUME_UNSUPPORTED", Message: "Only a member on the built-in host can be resumed."}
+			return nil, &Fault{Code: "TERMINAL_RESUME_UNSUPPORTED", Message: "Only a member on the built-in host can be resumed from here. In its own pane, type fg."}
 		}
 		return nil, opsTerminalUnavailable()
 	}
