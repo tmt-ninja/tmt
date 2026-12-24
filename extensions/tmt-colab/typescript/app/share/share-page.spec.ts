@@ -112,7 +112,7 @@ class Service {
         blocks: {
           [INTRO]: block('B', 'paragraph', { text: { s: 'Start.', marks: [] } }),
           [SECOND]: block('C', 'paragraph', { text: { s: 'More.', marks: [] } }),
-          [HTML]: block('D', 'mockup', { props: { title: 'Sketch', markup: SPY } }),
+          [HTML]: block('D', 'mockup', { props: { markup: SPY } }),
         },
         addresses: [edit.given, view.given],
       }),
