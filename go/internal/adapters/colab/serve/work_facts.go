@@ -380,20 +380,26 @@ func (s *Server) workFacts(ctx context.Context, device colabstore.DeviceContext,
 	if !known {
 		return out, nil
 	}
-	if !s.writer.TryLock() {
-		if req.Exclusion != nil {
-			return nil, ErrUnavailable
+	// A save can still hold the writer after its receipt. Only registered
+	// questions can bind answers. Keep the busy refusal for exclusion edits.
+	registry, _ := meta["questions"].([]any)
+	var states []any
+	if len(registry) > 0 || req.Exclusion != nil {
+		if !s.writer.TryLock() {
+			if req.Exclusion != nil {
+				return nil, ErrUnavailable
+			}
+			return out, nil
 		}
-		return out, nil
-	}
-	states, err := s.owner.QuestionStates(ctx, v, true)
-	s.writer.Unlock()
-	if err != nil {
-		return nil, err
+		states, err = s.owner.QuestionStates(ctx, v, true)
+		s.writer.Unlock()
+		if err != nil {
+			return nil, err
+		}
 	}
 	waiting := openQuestions(states) > 0
 	if meta["pageType"] != "blocks" {
-		if registry, _ := meta["questions"].([]any); len(registry) == 0 {
+		if len(registry) == 0 {
 			states = nil
 		}
 		var summary struct{ Waiting bool }
