@@ -48,6 +48,7 @@ export interface BlockLockLayerProps {
   readonly onSections: (agents: ReadonlyMap<string, OutlineAgent>) => void;
 }
 interface Question {
+  readonly block: HTMLElement;
   readonly holder: BlockLock['holder'];
   readonly left: number;
   readonly top: number;
@@ -344,18 +345,20 @@ export function BlockLockLayer(props: BlockLockLayerProps) {
     const ask = (event: MouseEvent) => {
       const target = event.target as Element;
       if (target.closest('.block-lock-layer')) return;
-      let block = target.closest<HTMLElement>('[data-block-id]');
+      const clicked = target.closest<HTMLElement>('[data-block-id]');
+      let block = clicked;
       let holder: BlockLock['holder'] | undefined;
       while (block && !holder) {
         const id = block.dataset.blockId!;
         holder = holding.find((visit) => visit.locked.has(id))?.holder;
         block = block.parentElement?.closest<HTMLElement>('[data-block-id]') ?? null;
       }
-      if (!holder) return setQuestion(undefined);
+      if (!clicked || !holder) return setQuestion(undefined);
       if (asked.current.has(holder.id)) return;
       asked.current.add(holder.id);
       const origin = page.getBoundingClientRect();
       setQuestion({
+        block: clicked,
         holder,
         left: Math.max(0, Math.min(event.clientX - origin.left, origin.width - QUESTION_WIDTH)),
         top: event.clientY - origin.top + 20,
@@ -364,6 +367,31 @@ export function BlockLockLayer(props: BlockLockLayerProps) {
     page.addEventListener('click', ask);
     return () => page.removeEventListener('click', ask);
   }, [stage, holding]);
+  // The click opens the editor after the question was asked. Keep its last selection as
+  // focus leaves for the buttons, including when someone tabs through Wait first.
+  const resume = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const { block } = open;
+    const remember = ({ target }: FocusEvent) => {
+      if (!(target instanceof HTMLElement) || !target.isContentEditable) return;
+      const selection = document.getSelection();
+      const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : undefined;
+      resume.current = () => {
+        if (!block.contains(target) || !target.isContentEditable) return;
+        target.focus({ preventScroll: true });
+        if (selection && range && target.contains(range.commonAncestorContainer)) {
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+      };
+    };
+    block.addEventListener('blur', remember, true);
+    return () => {
+      block.removeEventListener('blur', remember, true);
+      resume.current = undefined;
+    };
+  }, [open]);
   useEffect(() => {
     if (!done) return;
     const timer = setTimeout(() => setDone(undefined), DONE_MS);
@@ -490,7 +518,10 @@ export function BlockLockLayer(props: BlockLockLayerProps) {
               type="button"
               variant="primary"
               label={strings.edit}
-              onActivate={() => setQuestion(undefined)}
+              onActivate={() => {
+                resume.current?.();
+                setQuestion(undefined);
+              }}
             />
           </div>
         </div>

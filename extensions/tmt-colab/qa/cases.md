@@ -214,6 +214,24 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** No edit is refused as too many changes. Both tabs show the same text at the end,
   and after a reload.
 
+### QA-071 Type immediately after choosing Edit anyway
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. At 1440 px, click between two letters in an unlocked paragraph. Type `NEW` and reload.
+     Check that the letters stayed where you clicked before testing the locked paragraph.
+  2. On a fresh copy, have an agent lock the paragraph with `tmt colab block lock PAGE BLOCK`.
+     Click in the same place, click Edit anyway and type `NEW` immediately without clicking again.
+  3. Check the paragraph on screen, with `tmt colab block get PAGE BLOCK --json` and after reload.
+  4. Repeat on a fresh copy with Enter on Edit anyway. Repeat all steps at 390 px.
+  5. At both widths, open a shared page as a visitor with an edit link. Click inside a paragraph,
+     type `NEW` immediately and reload. Visitors see no agent lock question.
+- **Expected:** The caret stays at the chosen position. Each check shows `NEW` there exactly once,
+  with the original letters on either side.
+- **Reproduce:** On published alpha.764 both unlocked controls passed. In all four locked trials
+  the editor lost focus and none of the letters appeared or were saved (#9133).
+
 ### QA-060 Walk and select over blocks with the keys and the mouse
 
 - **Kind:** functional
