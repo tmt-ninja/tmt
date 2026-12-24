@@ -111,6 +111,45 @@ func TestAPlainResumeStartsAnEndedMember(t *testing.T) {
 		})
 	}
 
+	// #9137: a start on a locked store leaves the member's pane open with a
+	// shell and records no agent.
+	forget := func(t *testing.T, w *restartWorld) {
+		if _, err := w.database().ExecContext(w.ctx, `UPDATE bindings SET runtime_state='unknown', runtime_pid=NULL,
+			runtime_start_identity=NULL, observed_provider_session_id=NULL, launch_owner_pid=NULL,
+			launch_owner_start_identity=NULL, last_transition=NULL`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("in another pane when no agent was recorded", func(t *testing.T, w *restartWorld) {
+		first := w.start("worker", "claude")
+		session := w.starts()[0].Session
+		w.quit("worker", first)
+		w.backAtShell(first)
+		forget(t, w)
+		second := w.terminal()
+		w.say(second, "clear; "+w.tmt+" resume -- worker; echo status $?")
+		w.until("answered", func() bool { return len(w.starts()) > 1 || endStatus.MatchString(w.screen(second)) })
+		if screen := w.screen(second); endStatus.MatchString(screen) {
+			t.Fatalf("the member did not start:\n%s", screen)
+		}
+		if again := w.runsIn("worker", second, 2); again.Session != session {
+			t.Errorf("started %s, want its own conversation %s", again.Session, session)
+		}
+	})
+	run("not beside an agent that was not recorded", func(t *testing.T, w *restartWorld) {
+		w.start("worker", "claude")
+		forget(t, w)
+		second := w.terminal()
+		w.say(second, "clear; "+w.tmt+" resume worker; echo status $?")
+		w.until("answered", func() bool { return endStatus.MatchString(w.screen(second)) })
+		if screen := w.screen(second); strings.Contains(screen, "status 0") || !strings.Contains(screen, "No new agent was launched") {
+			t.Errorf("not refused:\n%s", screen)
+		}
+		if got := w.starts(); len(got) != 1 {
+			t.Fatalf("starts = %+v", got)
+		}
+	})
+
 	// #8902: a failed start marked the conversation, resume then asked for
 	// --retry, that for --move, and that again for --retry.
 	run("in another pane after failed starts", func(t *testing.T, w *restartWorld) {

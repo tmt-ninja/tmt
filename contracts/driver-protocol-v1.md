@@ -859,6 +859,10 @@ a start; a workspace restore runs `resume` and holds no launch code.
 - **Plain `resume` moves a member whose agent has ended** and whose old pane is
   still open, as `--move` does, except a built-in terminal, where it starts again.
   `--move` in the member's own pane is a plain `resume`.
+- **A member without a recorded agent** in an open pane, as after a start that failed on a
+  busy store, moves the same way, with `--move` or without, when the terminal of that pane
+  holds a shell and nothing else. Any other process there, also a background one, refuses the
+  move and names the steps by hand, because it may be the member's agent.
 - **Plain `resume` never moves a running member.** It answers `ALREADY_RUNNING`
   (exit 5) with the host and pane, here or in another host. An agent that is
   suspended or cannot be confirmed is `RUNTIME_CONFLICT` (exit 5). An agent whose

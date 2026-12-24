@@ -13,6 +13,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/verifiedstop"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -248,12 +249,9 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 	if captured.PriorBinding == nil || !sameMovedAttachment(old, *captured.PriorBinding) {
 		return nil, moveRefusal("IDENTITY_CONFLICT", "The old binding changed before moving, so nothing was stopped.")
 	}
-	var starting *core.ProcessIncarnation
-	if old.Session.Runtime != nil {
-		var other *output.Failure
-		if starting, other = bindings.startedElsewhere(ctx, identitySelection{explicit: new(string(captured.Identity.ID))}); other != nil {
-			return nil, other
-		}
+	starting, other := bindings.startedElsewhere(ctx, identitySelection{explicit: new(string(captured.Identity.ID))})
+	if other != nil {
+		return nil, other
 	}
 	server, pane, err := target.probe(ctx)
 	if err != nil || pane == nil {
@@ -304,7 +302,7 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 	if !sameMovedAttachment(after.PriorBinding, *old) || !sameMovedSession(after, *refreshed) {
 		return nil, moveRefusal("IDENTITY_CONFLICT", "The old binding or remembered session changed after the stop.")
 	}
-	return &replacedAgent{agent: *old.Session.Runtime, starting: starting}, nil
+	return &replacedAgent{binding: old.ID, agent: old.Session.Runtime, starting: starting}, nil
 }
 
 // moveByHand refuses a stop that TMT cannot prove, and names the steps that a
@@ -389,6 +387,20 @@ func proveMoveSource(ctx context.Context, bindings bindingCLI, snapshot core.Res
 			old.Server.Host, snapshot.Identity.Name, old.Server.Host))
 	}
 	session := snapshot.Selected
+	if old.Session.Runtime == nil && evidence == core.BindingActive {
+		// Its start failed before an agent was recorded (#9137). A start that
+		// comes later shows its launch when the binding is taken over.
+		only, err := onlyShell(ctx, old)
+		if err != nil {
+			failure := moveRefusal("PROCESS_ERROR", fmt.Sprintf(
+				"The computer did not tell in time what runs in %s's old pane %s, so nothing was stopped.", snapshot.Identity.Name, old.PaneID))
+			failure.Suggestion = "Run the same command again: " + resumeCommand(snapshot.Identity.Name)
+			return moveSource{}, failure
+		}
+		if only {
+			return moveSource{old: old, evidence: evidence}, nil
+		}
+	}
 	if old.Session.Runtime == nil || old.Session.Runtime.PID == 0 || old.Session.Runtime.PID > math.MaxInt32 {
 		return moveSource{}, moveByHand("RESUME_UNAVAILABLE", snapshot, old,
 			"TMT did not record which process runs %s's remembered session in pane %s, so nothing was stopped.")
@@ -431,6 +443,17 @@ func proveMoveSource(ctx context.Context, bindings bindingCLI, snapshot core.Res
 			"%s's agent in pane %s is suspended, so it was not stopped. Continue it there with fg.", snapshot.Identity.Name, old.PaneID))
 	}
 	return source, nil
+}
+
+// onlyShell proves that no agent runs in the pane of a member without a
+// recorded one: its terminal holds a shell and nothing else.
+func onlyShell(ctx context.Context, old core.Binding) (bool, error) {
+	if old.PanePID == 0 || old.PanePID > math.MaxInt32 {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, tmux.RequiredCallerTimeout)
+	defer cancel()
+	return runtime.Observer{Process: process.Runner{}}.OnlyProcess(ctx, int(old.PanePID), bindingShell)
 }
 
 // movableProcess is the driver's RuntimeLifecycle::movable_process: only a
