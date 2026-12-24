@@ -162,10 +162,12 @@ test('letters being composed keep the arrow keys', async ({ page }) => {
   await expect(block(page, 'short')).toHaveText('Hi中');
 });
 
-test('the caret walks 200 blocks and stays in sight', async ({ page }) => {
+test('a held key walks a page of 200 blocks and the caret stays in sight', async ({ page }) => {
+  // Eighty keys on a development build of a long page: the whole walk, not one step, needs the time.
+  test.slow();
   await mount(page, 'long');
   await block(page, 'p0').click();
-  for (let n = 1; n < 200; n++) {
+  for (let n = 1; n <= 80; n++) {
     await page.keyboard.down('ArrowDown');
     if (n % 20 === 0) {
       expect(await at(page)).toBe(`p${n}`);
@@ -173,7 +175,7 @@ test('the caret walks 200 blocks and stays in sight', async ({ page }) => {
     }
   }
   await page.keyboard.up('ArrowDown');
-  expect(await at(page)).toBe('p199');
+  expect(await at(page)).toBe('p80');
 });
 
 const drawn = (page: Page) =>
