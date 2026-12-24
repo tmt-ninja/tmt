@@ -236,42 +236,6 @@ export function validText(value: unknown, bytes: number): value is string {
   );
 }
 
-/** Per-character marks: the flags and the interned values of the valued marks. */
-class Attrs {
-  flags = 0;
-  values: number[] = Array<number>(MARKS.length - FLAGS).fill(0);
-  get(mark: number): number {
-    return mark < FLAGS ? (this.flags >> mark) & 1 : this.values[mark - FLAGS]!;
-  }
-  set(mark: number, value: number) {
-    if (mark < FLAGS) this.flags = (this.flags & ~(1 << mark)) | ((value !== 0 ? 1 : 0) << mark);
-    else this.values[mark - FLAGS] = value;
-  }
-}
-
-/** The canonical projection of per-character marks: maximal runs of one mark and value, ordered
- * by start, end and mark. */
-function marksOf(attrs: Attrs[], table: string[]): Mark[] {
-  const runs: [number, number, number, number][] = [];
-  for (let mark = 0; mark < MARKS.length; mark++) {
-    let start = 0;
-    while (start < attrs.length) {
-      const value = attrs[start]!.get(mark);
-      let end = start + 1;
-      while (end < attrs.length && attrs[end]!.get(mark) === value) end++;
-      if (value !== 0) runs.push([start, end, mark, value]);
-      start = end;
-    }
-  }
-  runs.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3]);
-  return runs.map(([from, to, mark, value]) => ({
-    from,
-    to,
-    mark: MARKS[mark]!,
-    ...(mark >= FLAGS ? { value: table[value - 1]! } : {}),
-  }));
-}
-
 /** Parse `{"s","marks"}`: exact keys, text within `bytes`, marks only when `rich`, ranges inside
  * the text, valid values, one value per mark and character, and the canonical order and run
  * merging (so a value has exactly one spelling). */
@@ -284,9 +248,11 @@ export function validateRich(
   const { s, marks } = value as Record<string, unknown>;
   requireValue(validText(s, bytes));
   requireValue(Array.isArray(marks) && (rich || marks.length === 0));
-  const chars = Array.from(s as string);
-  const attrs = chars.map(() => new Attrs());
-  const table: string[] = [];
+  let length = 0;
+  if (marks.length > 0) for (const _ of s as string) length++;
+  // The latest run of each mark: runs are in order, so only it can touch the next one.
+  const runs: { to: number; value: unknown }[] = [];
+  let before = [-1, -1, -1];
   for (const mark of marks as unknown[]) {
     keys(mark, ['from', 'to', 'mark'], ['value']);
     const { from, to, mark: name, value: given } = mark as Record<string, unknown>;
@@ -295,20 +261,18 @@ export function validateRich(
     requireValue(index >= 0);
     requireValue(Number.isSafeInteger(from) && Number.isSafeInteger(to));
     const [a, b] = [from as number, to as number];
-    requireValue(a >= 0 && a < b && b <= chars.length);
-    let interned = 1;
+    requireValue(a >= 0 && a < b && b <= length);
     if (index < FLAGS) requireValue(!Object.hasOwn(mark as object, 'value'));
-    else {
-      requireValue(validMarkValue(name, given));
-      const at = table.indexOf(given as string);
-      interned = (at >= 0 ? at : table.push(given as string) - 1) + 1;
-    }
-    for (let i = a; i < b; i++) {
-      requireValue(attrs[i]!.get(index) === 0);
-      attrs[i]!.set(index, interned);
-    }
+    else requireValue(validMarkValue(name, given));
+    // Ordered by start, end and mark.
+    const [start, end, last] = before;
+    requireValue(a > start! || (a === start && (b > end! || (b === end && index > last!))));
+    before = [a, b, index];
+    // One value per mark and character, and two runs that touch are one if their value is.
+    const run = runs[index];
+    requireValue(!run || a > run.to || (a === run.to && given !== run.value));
+    runs[index] = { to: b, value: given };
   }
-  requireValue(canonical(value) === canonical({ s, marks: marksOf(attrs, table) }));
 }
 
 /** One run of a `Y.Text` delta: its characters and the attributes on them. */
@@ -317,32 +281,41 @@ export interface Run {
   attributes?: Record<string, unknown>;
 }
 /** The canonical text value of a `Y.Text`'s delta. Only plain string runs are text, and only the
- * closed marks are attributes; anything else is a rejection. */
+ * closed marks are attributes; anything else is a rejection. Each mark is a maximal run of one value,
+ * and they are ordered by start, end and mark. */
 export function richFromRuns(runs: Run[]): RichText {
-  const chars: string[] = [];
-  const attrs: Attrs[] = [];
-  const table: string[] = [];
+  let s = '';
+  let at = 0;
+  const open: ({ from: number; value: unknown } | undefined)[] = [];
+  const found: { mark: Mark; index: number }[] = [];
+  const end = (index: number) => {
+    const { from, value } = open[index]!;
+    const mark = { from, to: at, mark: MARKS[index]!, ...(index < FLAGS ? {} : { value }) } as Mark;
+    found.push({ mark, index });
+    open[index] = undefined;
+  };
   for (const run of runs) {
     requireValue(typeof run.insert === 'string');
-    const one = new Attrs();
+    const values: unknown[] = [];
     for (const [name, value] of Object.entries(run.attributes ?? {})) {
       const index = (MARKS as readonly string[]).indexOf(name);
       requireValue(index >= 0);
-      if (index < FLAGS) {
-        requireValue(value === true);
-        one.set(index, 1);
-      } else {
-        requireValue(validMarkValue(name, value));
-        const at = table.indexOf(value as string);
-        one.set(index, (at >= 0 ? at : table.push(value as string) - 1) + 1);
-      }
+      requireValue(index < FLAGS ? value === true : validMarkValue(name, value));
+      values[index] = value;
     }
-    for (const char of Array.from(run.insert as string)) {
-      chars.push(char);
-      attrs.push(one);
+    if (run.insert === '') continue;
+    // A mark goes on over the next run while its value stays the same.
+    for (let index = 0; index < MARKS.length; index++) {
+      if (open[index] && open[index]!.value !== values[index]) end(index);
+      if (!open[index] && values[index] !== undefined)
+        open[index] = { from: at, value: values[index] };
     }
+    s += run.insert;
+    for (const _ of run.insert) at++;
   }
-  return { s: chars.join(''), marks: marksOf(attrs, table) };
+  open.forEach((run, index) => run && end(index));
+  found.sort((a, b) => a.mark.from - b.mark.from || a.mark.to - b.mark.to || a.index - b.index);
+  return { s, marks: found.map(({ mark }) => mark) };
 }
 
 /** A block of this type has text, and may carry marks only when `richType`. */
@@ -806,5 +779,6 @@ export function validateBlocks(blocks: unknown): asserts blocks is Record<string
       requireValue(count <= BLOCK_TABLE_ROWS);
     }
   }
-  requireValue(byteLength(canonical(blocks)) <= BLOCK_DOCUMENT_BYTES);
+  // The order of the keys does not change the size.
+  requireValue(byteLength(JSON.stringify(blocks)) <= BLOCK_DOCUMENT_BYTES);
 }
