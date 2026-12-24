@@ -3,7 +3,9 @@
 package cli
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -254,12 +256,21 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		pane := w.begin("worker", "claude", "--permission-mode plan --add-dir .")
 		// The clock learns it from the process, once and without a start.
 		forget()
-		w.detached("tick")
-		var known string
-		if err := w.database().QueryRowContext(w.ctx, "SELECT CAST(options AS TEXT) FROM identity_start_options").Scan(&known); err != nil ||
-			!strings.Contains(known, `"plan"`) || len(w.given()) != 1 {
-			t.Fatalf("learned %q, %v", known, err)
+		clock := w.terminal()
+		w.say(clock, w.tmt+" tick")
+		w.until("the clock to learn", func() bool {
+			var known string
+			err := w.database().QueryRowContext(w.ctx, "SELECT CAST(options AS TEXT) FROM identity_start_options").Scan(&known)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				t.Fatal(err)
+			}
+			return strings.Contains(known, `"plan"`)
+		})
+		if len(w.given()) != 1 {
+			t.Fatalf("the clock started an agent: %+v", w.given())
 		}
+		w.server.Run("send-keys", "-t", clock, "C-c") // It runs until its minute ends.
+		w.backAtShell(clock)
 		// A restart learns it too.
 		forget()
 		w.done(w.restart("worker"))
