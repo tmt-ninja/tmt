@@ -4,6 +4,8 @@ package colabcmd
 
 import (
 	"bytes"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -43,5 +45,25 @@ func TestOnlyAPersonChangesTheShareWorkspaces(t *testing.T) {
 	refuse("COLAB_INPUT_INVALID", "tmt colab share workspace ls", "share", "workspace", "default", "wrok")
 	if got := run("share", "workspace", "remove", "home")["workspaces"].([]any); len(got) != 0 {
 		t.Fatal(got)
+	}
+}
+
+func TestAStopGoesOnWhileItIsUnfinished(t *testing.T) {
+	unfinished, full := refusal{503, "COLAB_SHARE_UNFINISHED"}, refusal{409, "COLAB_SHARE_NO_ROOM"}
+	for _, c := range []struct {
+		answers []error
+		asked   int
+		last    error
+	}{
+		{[]error{nil}, 1, nil},
+		{[]error{unfinished, unfinished, nil}, 3, nil},
+		{[]error{unfinished, full}, 2, full},
+		{slices.Repeat([]error{unfinished}, 10), 10, unfinished},
+	} {
+		asked := 0
+		_, err := stopSharing(func() (sharing, error) { asked++; return sharing{}, c.answers[asked-1] })
+		if asked != c.asked || !errors.Is(err, c.last) {
+			t.Error(c.asked, asked, err)
+		}
 	}
 }

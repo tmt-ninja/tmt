@@ -213,8 +213,22 @@ func TestSlowUploadsKeepNoPlaceOfOtherRequests(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
 	s.sharePlan()
 	codes := make(chan int, uploads)
+	arrived := func(most int) {
+		t.Helper()
+		for deadline := time.Now().Add(requestWait); len(s.uploads) < most; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal(len(s.uploads))
+			}
+		}
+	}
 	var bodies []*io.PipeWriter
-	for range uploads {
+	for n := range uploads {
+		if n == 4 { // a few slow senders keep nobody waiting
+			arrived(n)
+			if code, raw := s.upload(editLink, 43, "a.txt", []byte("a")); code != 200 {
+				t.Error(code, raw)
+			}
+		}
 		body, out := io.Pipe()
 		bodies = append(bodies, out)
 		go func() {
@@ -222,12 +236,7 @@ func TestSlowUploadsKeepNoPlaceOfOtherRequests(t *testing.T) {
 			codes <- code
 		}()
 	}
-	// A write returns when the client sends it, which can be before the service has its place.
-	for deadline := time.Now().Add(requestWait); len(s.uploads) < uploads; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal(len(s.uploads))
-		}
-	}
+	arrived(uploads)
 	if n := len(s.requests); n != 0 {
 		t.Error("places taken:", n)
 	}

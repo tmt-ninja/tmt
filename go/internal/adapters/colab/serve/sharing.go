@@ -91,7 +91,7 @@ func (s *Server) applySharing(ctx context.Context, operation, id string, payload
 			out["comments"] = p.Comments
 		}
 	}
-	if err != nil && ctx.Err() != nil {
+	if err != nil && ctx.Err() != nil && operation == "share.stop" && !in.KeepLocal {
 		err = errUnfinished
 	}
 	if err != nil {
@@ -464,7 +464,11 @@ func (s *Server) stopSharing(ctx context.Context, id string) (p shares.Page, err
 		if err != nil {
 			return p, err
 		}
-		if err = s.takeHome(ctx, w, &p, home); err != nil {
+		until := time.Now().Add(s.filesWithin)
+		files := func(page string) (map[string]string, error) {
+			return s.filesHome(ctx, w, p, page, home.Files, until)
+		}
+		if err = s.takeHome(ctx, &p, home, files); err != nil {
 			return p, err
 		}
 		p.State = shares.AtHome
@@ -508,16 +512,15 @@ func (s *Server) giveUpShared(ctx context.Context, id string, confirmed bool) (p
 // takeHome stores the shared text in the page it came from, as one more change,
 // or in a new page when that one does not take it. Comments that find no room
 // beside the text get pages of their own. A second try finds what the first made.
-func (s *Server) takeHome(ctx context.Context, w shares.Workspace, p *shares.Page, home *shares.Home) error {
+func (s *Server) takeHome(ctx context.Context, p *shares.Page, home *shares.Home, files bringing) error {
 	comments, err := commentsAsBlocks(p.Remote, home.Threads)
 	if err != nil {
 		return err
 	}
-	if err = s.writeHome(ctx, w, p, home, comments); err == nil || !doesNotFit(err) {
+	if err = s.writeHome(ctx, p, home, comments, files); err == nil || !doesNotFit(err) {
 		return err
 	}
-	if err = s.writeHome(ctx, w, p, home, nil); doesNotFit(err) {
-		files := func(id string) (map[string]string, error) { return s.filesHome(ctx, w, p, id, home.Files) }
+	if err = s.writeHome(ctx, p, home, nil, files); doesNotFit(err) {
 		if len(home.Files) == 0 {
 			files = nil
 		}
@@ -544,8 +547,8 @@ func (s *Server) takeHome(ctx context.Context, w shares.Workspace, p *shares.Pag
 }
 
 // writeHome gives the page here the shared text and the comments, after the files.
-func (s *Server) writeHome(ctx context.Context, w shares.Workspace, p *shares.Page, home *shares.Home, comments []any) error {
-	names, err := s.filesHome(ctx, w, p, p.ID, home.Files)
+func (s *Server) writeHome(ctx context.Context, p *shares.Page, home *shares.Home, comments []any, files bringing) error {
+	names, err := files(p.ID)
 	if err != nil {
 		return err
 	}
@@ -560,11 +563,14 @@ func (s *Server) writeHome(ctx context.Context, w shares.Workspace, p *shares.Pa
 	})
 }
 
+// bringing gives a page its files, and says which of them got other IDs.
+type bringing = func(page string) (names map[string]string, err error)
+
 // filesHome gives a page the files that it does not have yet. They keep their
 // IDs. Only a file whose ID a try used that was cut off gets another, which names
 // has. They come some at a time, so that a second try goes on where this one was
 // cut off, and never all are in memory.
-func (s *Server) filesHome(ctx context.Context, w shares.Workspace, p *shares.Page, id string, files []shares.File) (names map[string]string, err error) {
+func (s *Server) filesHome(ctx context.Context, w shares.Workspace, p shares.Page, id string, files []shares.File, until time.Time) (names map[string]string, err error) {
 	cut, err := nativePage{s}.Capture(ctx, id)
 	if err != nil {
 		return nil, err
@@ -603,9 +609,15 @@ func (s *Server) filesHome(ctx context.Context, w shares.Workspace, p *shares.Pa
 	// Nobody writes to the page, and List compares it again.
 	target := objectchannel.Target{Current: func(context.Context, colabmodel.AttachmentDescriptor, string) error { return nil }}
 	list := func(some []objectchannel.File) error {
-		return objectchannel.List(ctx, nativePage{s}, id, some, func(u objectchannel.Upload, sealed []byte) error {
+		err := objectchannel.List(ctx, nativePage{s}, id, some, func(u objectchannel.Upload, sealed []byte) error {
 			return client.Resume(ctx, target, u, sealed)
 		})
+		// A step that time cuts off leaves files at home that no page lists, so
+		// none is begun late.
+		if err == nil && time.Now().After(until) {
+			err = errUnfinished
+		}
+		return err
 	}
 	var some []objectchannel.File
 	size := uint64(0)
@@ -616,7 +628,7 @@ func (s *Server) filesHome(ctx context.Context, w shares.Workspace, p *shares.Pa
 			}
 			some, size = nil, 0
 		}
-		data, err := w.Download(ctx, *p, f)
+		data, err := w.Download(ctx, p, f)
 		if err != nil {
 			return nil, err
 		}
@@ -640,7 +652,7 @@ func doesNotFit(err error) bool {
 
 // newHome makes a page for what came home, or finishes the one that an earlier
 // try made. A page near its limits can be too large to be made in one step.
-func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.Home, comments []any, files func(id string) (names map[string]string, err error)) (string, error) {
+func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.Home, comments []any, files bringing) (string, error) {
 	id := workID(domain, s.Space(), key)
 	content, err := s.homeContent(object{"html": "", "meta": object{"pageType": "blocks"}, "blocks": object{}}, home, comments)
 	if err != nil {
