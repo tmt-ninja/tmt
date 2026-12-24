@@ -21,7 +21,12 @@ type opsTerminalResetResult struct {
 	Silent     bool            `json:"silent"`
 	Shell      bool            `json:"shell"`
 	Running    []string        `json:"running"`
+	// Seen goes back with the end: it is what the person was asked about.
+	Seen []string `json:"seen,omitempty"`
 }
+
+// opsTerminalChanged: more runs there than the person agreed to end.
+const opsTerminalChanged = "TERMINAL_CHANGED"
 
 // respondOpsTerminalReset ends what runs in a member's built-in terminal and
 // keeps the terminal, the member and everything recorded for it. check only
@@ -32,6 +37,7 @@ func (s *requestSession) respondOpsTerminalReset(ctx context.Context, request Re
 		IdentityID core.IdentityID `json:"identityId"`
 		Check      bool            `json:"check,omitempty"`
 		Silent     bool            `json:"silent,omitempty"`
+		Seen       []string        `json:"seen,omitempty"`
 	}
 	if !decodeObject(request.Input, &input) || !validOpsReferenceID(string(input.IdentityID)) || input.Check && input.Silent {
 		return nil, invalid()
@@ -56,7 +62,7 @@ func (s *requestSession) respondOpsTerminalReset(ctx context.Context, request Re
 	result := opsTerminalResetResult{IdentityID: identity.ID, Silent: programs.Silent, Shell: programs.Kept || agentEndedInShell(*binding),
 		Running: append([]string{}, programs.Jobs...)}
 	if input.Check || programs.Ended {
-		result.Reset = programs.Ended
+		result.Reset, result.Seen = programs.Ended, programs.Seen
 		return result, nil
 	}
 	if s.isPerson == nil || !s.isPerson(ctx) {
@@ -64,13 +70,16 @@ func (s *requestSession) respondOpsTerminalReset(ctx context.Context, request Re
 		return nil, &Fault{Code: core.HumanRequired, Message: fmt.Sprintf("Only a person may reset the terminal of %s; nothing was ended. The user can do it on their own terminal with: %s restart -- %s",
 			identity.Name, flavor.Binary, core.CommandWord(string(identity.Name)))}
 	}
+	if len(input.Seen) == 0 {
+		return nil, invalid()
+	}
 	switch {
 	case programs.Silent && !input.Silent:
 		err = context.DeadlineExceeded
 	case programs.Silent:
-		err = pty.EndSilentTerminal(ctx, s.root, *identity, *binding)
+		err = pty.EndSilentTerminal(ctx, s.root, *identity, *binding, input.Seen)
 	default:
-		err = pty.EndTerminalProgram(ctx, s.root, *identity, *binding, true)
+		err = pty.EndTerminalProgram(ctx, s.root, *identity, *binding, input.Seen)
 	}
 	if err != nil {
 		return nil, opsResetFault(string(identity.Name), err)
@@ -80,7 +89,10 @@ func (s *requestSession) respondOpsTerminalReset(ctx context.Context, request Re
 }
 
 func opsResetFault(name string, err error) *Fault {
+	var changed *pty.ProgramsChanged
 	switch {
+	case errors.As(err, &changed):
+		return &Fault{Code: opsTerminalChanged, Message: fmt.Sprintf("The terminal of %s changed: %s. Nothing was ended.", name, changed)}
 	case errors.Is(err, pty.ErrHostBusy):
 		return &Fault{Code: "TERMINAL_RESET_UNCONFIRMED", Message: fmt.Sprintf("This computer is too busy to tell what runs in the terminal of %s; nothing was ended. Try again.", name)}
 	case pty.TerminalSilent(err):

@@ -352,9 +352,9 @@ func applyEdit(core *Core, plan *editPlan, config *Config, preset *launchPreset,
 			lines = editFailed(lines, "Runtime settings", err)
 			return stop()
 		}
-		if _, err := runtime.send(core); holdsTerminal(err) {
-			plan.held = err // Its question follows over the terminal.
-		} else if err != nil {
+		_, held, err := runtime.attempt(core)
+		plan.held = held // Its question follows over the terminal.
+		if err != nil {
 			lines = append(lines, "✕ Not restarted · "+err.Message)
 			return stop()
 		}

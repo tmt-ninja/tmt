@@ -390,7 +390,7 @@ func (app application) terminalOccupant(ctx context.Context, root home.Root, ide
 		failure.Suggestion = "Try again with: " + again
 		return failure
 	}
-	agreed := false
+	end := pty.EndTerminalProgram
 	switch {
 	case err != nil && newBindingCLI(app.store, nil).processGone(ctx, core.ProcessIncarnation{PID: binding.Server.PID, StartIdentity: binding.Server.StartTime}):
 		return nil, nil // The terminal is gone, and nothing is left in it.
@@ -410,25 +410,24 @@ func (app application) terminalOccupant(ctx context.Context, root home.Root, ide
 		if answer := ask(reason + " This ends it and its agent; the last turn may be lost. End it and start " + name + " again?"); answer != saidYes {
 			return nil, refuse("TERMINAL_SILENT", reason, answer)
 		}
-		return func() *output.Failure {
-			if err := pty.EndSilentTerminal(ctx, root, identity, *binding); err != nil {
-				return unfinished(err)
-			}
-			return nil
-		}, nil
+		end = pty.EndSilentTerminal
 	case len(programs.Jobs) > 0:
 		reason := jobsInShell(programs.Jobs, name)
 		if answer := ask(reason + " and will end. End it and start " + name + "?"); answer != saidYes {
 			return nil, refuse(terminalBusy, reason+".", answer)
 		}
-		agreed = true
 	}
 	return func() *output.Failure {
-		// Read and proven again right before the signal.
-		var running *pty.ProgramsRunning
-		err := pty.EndTerminalProgram(ctx, root, identity, *binding, agreed)
-		if errors.As(err, &running) {
-			return refuse(terminalBusy, jobsInShell(running.Names, name)+".", notAsked)
+		// Read and proven again right before the signal. A yes counts only for
+		// what it was asked about.
+		var changed *pty.ProgramsChanged
+		err := end(ctx, root, identity, *binding, programs.Seen)
+		if errors.As(err, &changed) && changed.Now.Kept {
+			next, failure := app.terminalOccupant(ctx, root, identity, binding, again, ask)
+			if failure == nil && next != nil {
+				failure = next()
+			}
+			return failure
 		}
 		if err != nil {
 			return unfinished(err)
@@ -461,6 +460,10 @@ func (app application) askPerson(ctx context.Context, json bool, stderr io.Write
 			return notAsked
 		}
 		if _, err := io.WriteString(stderr, clistyle.Escape(question)+" [y/N] "); err != nil {
+			return notAsked
+		}
+		// An answer typed before the question was for something else.
+		if err := process.DropTerminalInput(app.stdin); err != nil {
 			return notAsked
 		}
 		if yes, err := readConsentAnswer(app.stdin, false); err != nil || !yes {

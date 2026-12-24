@@ -40,8 +40,8 @@ func TestAShellOnTheBoardGoesBackToTheAgent(t *testing.T) {
 	h.click(" New ")
 	h.shows("◌ starting…")
 	runJobs(t, h.b.app, core)
-	h.shows("The terminal is in use", "sleep runs in the shell of the terminal and will", "› Cancel", "End it and start new")
-	if got := calls(); !strings.Contains(got, "restart --new --json -- "+sceneMember) || strings.Contains(got, "terminal.reset") {
+	h.shows("The terminal is in use", "sleep runs in the shell of", "› Cancel", "End it and start new")
+	if got := calls(); !strings.Contains(got, "restart --new --json -- "+sceneMember) || strings.Contains(got, `"seen"`) {
 		t.Fatalf("calls %s", got)
 	}
 	h.click("Cancel")
@@ -49,10 +49,53 @@ func TestAShellOnTheBoardGoesBackToTheAgent(t *testing.T) {
 	h.click(" Resume ")
 	runJobs(t, h.b.app, core)
 	h.click("End it and resume")
-	accepted, agreed := coreCalls(t, `,"foreground":"shell"`, restartAccepted)
+	accepted, agreed := coreCalls(t, `,"ended":{"code":0}`, restartAccepted)
 	runJobs(t, h.b.app, accepted)
-	if got := agreed(); !strings.Contains(got, "restart --json -- "+sceneMember) || strings.Count(got, "api") < 1 {
+	if got := agreed(); !strings.Contains(got, "restart --json -- "+sceneMember) || !strings.Contains(got, `"seen":["7 a"]`) {
 		t.Fatalf("calls %s", got)
+	}
+}
+
+// A yes counts only for what the question named: when more runs by then, the
+// board ends nothing and asks about that.
+func TestAChangedTerminalIsAskedAboutAgain(t *testing.T) {
+	for _, way := range []string{"restart", "reset"} {
+		t.Run(way, func(t *testing.T) {
+			h := newHostedTerminal(t, "$ ")
+			h.answered(located{kind: locatedStream, term: memberTerm{shell: true}})
+			calls := filepath.Join(t.TempDir(), "calls")
+			core := func(running string) *Core {
+				return fakeTMT(t, `case "$1" in
+restart) `+shellBusy+` ;;
+*) request=$(cat); printf '%s\n' "$request" >> '`+calls+`'
+case "$request" in
+*'"check":true'*) printf '%s\n' '{"reset":false,"silent":false,"shell":true,"running":["`+running+`"],"seen":["7 `+running+`"]}' ;;
+*terminal.reset*) printf '%s\n' '{"error":{"code":"TERMINAL_CHANGED","message":"The terminal of worker changed."}}'; exit 1 ;;
+*) printf '%s\n' '{"operations":[]}' ;;
+esac ;;
+esac`)
+			}
+			yes := "End it and resume"
+			if way == "reset" {
+				yes = "Reset terminal"
+				h.b.app.resetFramed()
+			} else {
+				h.click(" Resume ")
+			}
+			runJobs(t, h.b.app, core("sleep"))
+			h.shows("sleep")
+			h.rested()
+			h.input("\x1b[B")
+			h.rested()
+			h.input("\r")
+			changed := core("claude")
+			runJobs(t, h.b.app, changed)
+			runJobs(t, h.b.app, changed) // The board reads the terminal again.
+			h.shows("claude", yes, "› Cancel")
+			if got := readText(t, calls); strings.Count(got, `"seen":["7 sleep"]`) != 1 || strings.Contains(got, `"seen":["7 claude"]`) {
+				t.Fatalf("calls %s", got)
+			}
+		})
 	}
 }
 
@@ -65,7 +108,7 @@ func TestARestartFromEditAsksAboutTheShell(t *testing.T) {
 	core := fakeTMT(t, `case "$1" in
 restart) `+shellBusy+` ;;
 ls) printf '%s\n' '{"identities":[{"id":"`+sceneMember+`","name":"worker"}]}' ;;
-*) printf '%s\n' '{"operations":[]}' ;;
+*) printf '%s\n' '{"reset":false,"silent":false,"shell":true,"running":["sleep"],"seen":["7 a"]}' ;;
 esac`)
 	config, _ := configAt(t, "")
 	h.b.app.newMember = &newMemberForm{shown: true, stage: memberStageLaunching, loaded: &launchLoaded{config: config}, edit: &memberEdit{}}
@@ -75,9 +118,9 @@ esac`)
 	if h.b.app.newMember != nil || !h.b.app.isFramed() {
 		t.Fatalf("frame %t, Edit %+v", h.b.app.isFramed(), h.b.app.newMember)
 	}
-	h.shows("The terminal is in use", "sleep runs in the shell of the terminal and will", "› Cancel", "End it and resume")
+	h.shows("The terminal is in use", "sleep runs in the shell of", "› Cancel", "End it and resume")
 	h.click("End it and resume")
-	accepted, agreed := coreCalls(t, `,"foreground":"shell"`, restartAccepted)
+	accepted, agreed := coreCalls(t, `,"ended":{"code":0}`, restartAccepted)
 	runJobs(t, h.b.app, accepted)
 	if got := agreed(); !strings.Contains(got, "restart --driver=codex --model=two --json -- "+sceneMember) {
 		t.Fatalf("calls %s", got)
@@ -92,6 +135,17 @@ func TestTheQuestionAboutAShellIsAnsweredWithKeys(t *testing.T) {
 	core, _ := coreCalls(t, `,"foreground":"shell"`, shellBusy)
 	h.b.app.relaunchFramed(ptyprotocol.RelaunchResume, nil)
 	runJobs(t, h.b.app, core)
+	// An Enter that comes with the question answers nothing, on either choice.
+	h.input("\r")
+	h.shows("The terminal is in use", "› Cancel")
+	h.input("\x1b[B")
+	h.input("\r")
+	h.shows("The terminal is in use", "› End it and resume")
+	if len(h.b.app.jobs) != 0 {
+		t.Fatal("an early Enter went on")
+	}
+	h.input("\x1b[A")
+	h.shows("› Cancel")
 	h.rested()
 	h.input("x")
 	h.shows("The terminal is in use")
@@ -103,9 +157,9 @@ func TestTheQuestionAboutAShellIsAnsweredWithKeys(t *testing.T) {
 	h.draw()
 	h.draw()
 	h.input("\r")
-	accepted, agreed := coreCalls(t, `,"foreground":"shell"`, restartAccepted)
+	accepted, agreed := coreCalls(t, `,"ended":{"code":0}`, restartAccepted)
 	runJobs(t, h.b.app, accepted)
-	if got := agreed(); !strings.Contains(got, "restart --json -- "+sceneMember) || strings.Count(got, "api") < 1 || h.sent() != "" {
+	if got := agreed(); !strings.Contains(got, "restart --json -- "+sceneMember) || !strings.Contains(got, `"seen":["7 a"]`) || h.sent() != "" {
 		t.Fatalf("calls %s", got)
 	}
 }

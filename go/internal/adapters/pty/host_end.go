@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,7 +39,26 @@ type TerminalPrograms struct {
 	Jobs []string
 	// Inside: this process itself runs in the terminal.
 	Inside bool
-	tree   []runtime.TerminalProcess
+	// Seen names, by process number and start, all that a person is asked
+	// about: the supervisor, the program in its terminal and what that started.
+	// What those start in turn belongs to them.
+	Seen []string
+	tree []runtime.TerminalProcess
+}
+
+func (p *TerminalPrograms) see(server core.ServerEvidence) {
+	name := func(process runtime.Incarnation) string { return strconv.Itoa(process.PID) + " " + process.Start }
+	p.Seen = []string{name(runtime.Incarnation{PID: int(server.PID), Start: server.StartTime})}
+	for i, process := range p.tree {
+		if i == 0 || process.Job {
+			p.Seen = append(p.Seen, name(process.Incarnation))
+		}
+	}
+}
+
+// newSince: something runs that is not in seen. Less than that is no change.
+func (p *TerminalPrograms) newSince(seen []string) bool {
+	return slices.ContainsFunc(p.Seen, func(process string) bool { return !slices.Contains(seen, process) })
 }
 
 // ErrHostBusy: this computer took too long to list its processes. That is no
@@ -48,11 +68,15 @@ var ErrHostBusy = errors.New("this computer is too busy to list its processes")
 // ErrCallerInside: a process cannot end the terminal it runs in.
 var ErrCallerInside = errors.New("this command runs in that terminal")
 
-// ProgramsRunning: the shell runs programs that nobody agreed to end.
-type ProgramsRunning struct{ Names []string }
+// ProgramsChanged: something runs in the terminal that was not there when its
+// programs were read, so nobody agreed to its end.
+type ProgramsChanged struct{ Now TerminalPrograms }
 
-func (e *ProgramsRunning) Error() string {
-	return strings.Join(e.Names, ", ") + " runs in the shell"
+func (e *ProgramsChanged) Error() string {
+	if len(e.Now.Jobs) == 0 {
+		return "another program runs there now"
+	}
+	return strings.Join(e.Now.Jobs, ", ") + " runs there now"
 }
 
 func terminalStopper() verifiedstop.Stopper {
@@ -87,6 +111,7 @@ func ReadTerminalPrograms(ctx context.Context, root home.Root, identity core.Ide
 		return programs, ErrTerminalUnverified
 	}
 	programs.tree, programs.Jobs = tree, runtime.JobNames(tree)
+	programs.see(binding.Server)
 	programs.Inside = slices.ContainsFunc(tree, func(process runtime.TerminalProcess) bool { return process.PID == os.Getpid() })
 	// The tree hangs from the same supervisor before and after it was read.
 	return programs, liveSupervisor(ctx, binding)
@@ -119,10 +144,10 @@ func liveSupervisor(ctx context.Context, binding core.Binding) error {
 }
 
 // EndTerminalProgram ends what runs in the member's terminal and keeps the
-// terminal: a shell or an agent, and what it started there. Without force it
-// refuses to end a shell that runs a program. The supervisor reports the end;
-// the member's binding is unchanged.
-func EndTerminalProgram(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, force bool) error {
+// terminal: a shell or an agent, and what it started there. It ends only what is
+// in seen, from an earlier read, and refuses with ProgramsChanged when there is
+// more. The supervisor reports the end; the member's binding is unchanged.
+func EndTerminalProgram(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, seen []string) error {
 	programs, err := ReadTerminalPrograms(ctx, root, identity, binding)
 	switch {
 	case err != nil:
@@ -133,8 +158,8 @@ func EndTerminalProgram(ctx context.Context, root home.Root, identity core.Ident
 		return context.DeadlineExceeded
 	case programs.Inside:
 		return ErrCallerInside
-	case !force && len(programs.Jobs) > 0:
-		return &ProgramsRunning{Names: programs.Jobs}
+	case programs.newSince(seen):
+		return &ProgramsChanged{Now: programs}
 	}
 	stopper, first := terminalStopper(), programs.tree[0].Incarnation
 	// A paused program answers no hangup; the end below still ends it.
@@ -182,17 +207,20 @@ func endLeftBehind(ctx context.Context, stopper verifiedstop.Stopper, tree []run
 // EndSilentTerminal ends a terminal whose supervisor does not answer: first
 // the supervisor, then what it left on the terminal. The member's terminal is
 // gone afterwards; its record stays. One that answers after all keeps its
-// terminal, and only what runs in it ends.
-func EndSilentTerminal(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) error {
+// terminal, and only what runs in it ends. seen is as for EndTerminalProgram.
+func EndSilentTerminal(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, seen []string) error {
 	programs, err := ReadTerminalPrograms(ctx, root, identity, binding)
 	if err != nil {
 		return err
 	}
 	if !programs.Silent {
-		return EndTerminalProgram(ctx, root, identity, binding, true)
+		return EndTerminalProgram(ctx, root, identity, binding, seen)
 	}
 	if programs.Inside {
 		return ErrCallerInside
+	}
+	if programs.newSince(seen) {
+		return &ProgramsChanged{Now: programs}
 	}
 	stopper := terminalStopper()
 	supervisor := runtime.Incarnation{PID: int(binding.Server.PID), Start: binding.Server.StartTime}

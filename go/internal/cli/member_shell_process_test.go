@@ -26,6 +26,7 @@ type terminalAnswer struct {
 	Pane       string
 	Socket     string
 	Error      struct{ Code, Message string }
+	Seen       []string
 }
 
 func (w *restartWorld) api(operation string, input map[string]any) (answer terminalAnswer) {
@@ -74,13 +75,26 @@ func (p person) answers(command, question, answer string) {
 	p.w.say(p.pane, answer)
 }
 
-// reset is the board's reset, which Core takes only from a person.
-func (p person) reset(id any) (answer terminalAnswer) {
+// reset is the board's reset, which Core takes only from a person: it reads
+// what runs, and the yes names that.
+func (p person) reset(id any) terminalAnswer {
 	p.w.t.Helper()
+	return p.agrees(id, p.w.api("terminal.reset", map[string]any{"identityId": id, "check": true}).Seen)
+}
+
+func (p person) agrees(id any, seen []string) (answer terminalAnswer) {
+	p.w.t.Helper()
+	input, err := json.Marshal(map[string]any{"version": 1, "operation": "terminal.reset", "input": map[string]any{"identityId": id, "seen": append([]string{}, seen...)}})
+	if err != nil {
+		p.w.t.Fatal(err)
+	}
+	request := filepath.Join(p.w.dir, "reset-request.json")
+	if err := os.WriteFile(request, input, 0o600); err != nil {
+		p.w.t.Fatal(err)
+	}
 	file := filepath.Join(p.w.dir, "reset.json")
 	_ = os.Remove(file)
-	p.w.say(p.pane, `clear; echo '{"version":1,"operation":"terminal.reset","input":{"identityId":"`+id.(string)+`"}}' | `+
-		flavor.Binary+" api > "+file+".part; mv "+file+".part "+file)
+	p.w.say(p.pane, "clear; "+flavor.Binary+" api < "+request+" > "+file+".part; mv "+file+".part "+file)
 	p.w.until("reset answered", func() bool {
 		raw, err := os.ReadFile(file)
 		return err == nil && json.Unmarshal(raw, &answer) == nil
@@ -169,19 +183,59 @@ func TestAMembersShellStartsItsAgent(t *testing.T) {
 	}
 	answers(flavor.Binary+" whoami", "0", "worker (saved)")
 
-	// From outside, a program in the shell is named before it is ended.
-	w.say(view, "clear; sleep 300")
-	w.until("busy", func() bool {
-		return len(w.api("terminal.reset", map[string]any{"identityId": id["identityId"], "check": true}).Running) == 1
+	check := func() terminalAnswer {
+		return w.api("terminal.reset", map[string]any{"identityId": id["identityId"], "check": true})
+	}
+	busy := func() {
+		t.Helper()
+		w.say(view, "clear; sleep 300")
+		w.until("busy", func() bool { return len(check().Running) == 1 })
+	}
+
+	// A yes counts only for what the person saw: an agent that took the place of
+	// the program since the question lives.
+	busy()
+	seen := check().Seen
+	w.say(other.pane, "clear; "+flavor.Binary+" restart worker")
+	other.shows("sleep runs in the shell of worker's terminal and will end.")
+	other.shows("[y/N]")
+	w.server.Run("send-keys", "-t", view, "C-c")
+	w.say(view, "clear; "+flavor.Binary+" resume; echo status:$?.")
+	started(5)
+	w.until("bound", func() bool {
+		return w.api("terminal.stream", id).Foreground == "" && w.member("worker").RunningDriver == "claude"
 	})
+	ended := len(w.ended())
+	w.say(other.pane, "y")
+	other.shows("could not be freed")
+	if answer := other.agrees(id["identityId"], seen); answer.Error.Code != "TERMINAL_CHANGED" || !strings.Contains(answer.Error.Message, "Nothing was ended") {
+		t.Fatalf("an old yes: %+v", answer)
+	}
+	w.say(view, "still here")
+	w.until("answered", func() bool { records := w.records(); return records[len(records)-1].Kind == "stop" })
+	if len(w.ended()) != ended || len(w.starts()) != 5 {
+		t.Fatalf("an old yes ended the new agent: %+v", w.records())
+	}
+	w.say(view, "/quit")
+	shows("status:0.")
+
+	// From outside, a program in the shell is named before it is ended.
+	busy()
 	status, refusal := w.detached("restart", "worker")
 	if status != 1 || !strings.Contains(refusal, "sleep runs in the shell") || !strings.Contains(refusal, flavor.Binary+" restart -- worker") {
 		t.Fatalf("restart over a busy shell: %d %s", status, refusal)
 	}
-	other.answers("restart worker", "sleep runs in the shell of worker's terminal and will end.", "n")
+	// A yes that was typed before the question answers nothing.
+	w.server.Run("send-keys", "-t", other.pane, "clear; "+flavor.Binary+" restart worker", "Enter", "y", "Enter")
+	other.shows("sleep runs in the shell of worker's terminal and will end.")
+	other.shows("[y/N]")
+	w.say(other.pane, "n")
 	other.shows("Nothing was ended")
+	if running := check().Running; len(running) != 1 || running[0] != "sleep" {
+		t.Fatalf("an early yes ended the program: %q", running)
+	}
 	other.answers("restart worker", "sleep runs in the shell", "y")
-	started(5)
+	started(6)
 	if member := w.settled("worker", "done"); member.Pane != place {
 		t.Fatalf("the restart left the terminal: %+v", member)
 	}
@@ -193,8 +247,12 @@ func TestAMembersShellStartsItsAgent(t *testing.T) {
 	if answer := w.api("terminal.stream", id); answer.Ended == nil || answer.Pane != place {
 		t.Fatalf("after the reset: %+v", answer)
 	}
+	// The board's row says so at once.
+	if state := w.member("worker").Session.Activity.State; state != "ended" {
+		t.Fatalf("after the reset the member is %q", state)
+	}
 	w.run(0, "restart", "worker")
-	started(6)
+	started(7)
 }
 
 // Neither a suspended agent nor a terminal that does not answer holds a member

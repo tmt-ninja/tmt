@@ -49,6 +49,7 @@ ls) printf '%s\n' '{"identities":[]}' ;;
 *) request=$(cat); printf '%s\n' "$request" >> '`+calls+`'
 case "$request" in
 *capabilities*) printf '%s\n' '{"operations":["terminal.stream"]}' ;;
+*'"check":true'*) printf '%s\n' '{"reset":false,"silent":false,"shell":true,"running":["sleep"],"seen":["7 a"]}' ;;
 *) printf '%s\n' '{"identityId":"`+sceneMember+`","host":"pty","socket":"/private/test.sock","pane":"pty_test","paused":false`+row+`}' ;;
 esac ;;
 esac`)

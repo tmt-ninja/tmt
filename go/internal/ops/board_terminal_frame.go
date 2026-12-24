@@ -54,10 +54,15 @@ func (a *boardApp) terminalMemberName() string {
 		return shell.title
 	}
 	if identity, ok := a.terminal.framedIdentity(); ok {
-		if row := a.identityRow(identity); row != nil {
-			if name, ok := Str(row.Get("name")); ok {
-				return name
-			}
+		return a.memberName(identity)
+	}
+	return "agent"
+}
+
+func (a *boardApp) memberName(identity string) string {
+	if row := a.identityRow(identity); row != nil {
+		if name, ok := Str(row.Get("name")); ok {
+			return name
 		}
 	}
 	return "agent"
@@ -443,9 +448,14 @@ func (a *boardApp) frameCall(progress, operation string, input any, within time.
 			if a.notice = nil; a.terminal.acting == identity {
 				a.terminal.acting = ""
 			}
-			if err != nil {
+			framed, _ := a.terminal.framedIdentity()
+			switch {
+			case operation == "terminal.reset" && holdsTerminal(err) && framed == identity:
+				a.resetFramed() // It changed since the question: ask about what is there now.
+			case err != nil:
 				a.terminal.restart = &frameRestart{identity: identity, failed: a.noticeNames(refusalText(err.Message))}
 			}
+			a.refreshWanted = true
 			a.terminal.recheck(identity)
 		}
 	})
