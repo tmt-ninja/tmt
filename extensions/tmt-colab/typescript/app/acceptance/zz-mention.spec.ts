@@ -85,10 +85,12 @@ for (const mode of ['normal','held','early','arrow']) test('mention '+mode, asyn
       const positions=async()=>menu.getByRole('option').evaluateAll(rows=>rows.map(r=>[r.textContent,Math.round(r.getBoundingClientRect().y),r.getAttribute('aria-selected')]));
       const before=await positions();
       if(mode!=='early'){
+        await page.screenshot({path:join(out,'first.png')});
         await expect.poll(()=>timeline.some(([what])=>what==='answered')).toBeTruthy();
         await expect(menu.getByText('@reviewer',{exact:true})).toBeVisible();
         await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
       }
+      if(mode!=='early')await page.screenshot({path:join(out,'answered.png')});
       const after=await positions();
       timeline.push(['rows',before,after]);
       const choice=await marked.textContent();
