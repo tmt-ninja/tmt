@@ -71,7 +71,10 @@ vi.mock('../src/registration.js', async (original) => ({
   register: setup.register,
   verifyRegistration: setup.verify,
 }));
-vi.mock('../src/ask-remote.js', () => ({ createRemoteClient: setup.remote }));
+vi.mock('../src/ask-remote.js', async (original) => ({
+  ...(await original<typeof import('../src/ask-remote.js')>()),
+  createRemoteClient: setup.remote,
+}));
 vi.mock('../src/title-cache.js', () => ({
   TitleCache: class {
     remember = setup.titleRemember;
@@ -323,6 +326,7 @@ it('closing a tab aborts page signals and fences Remote methods, certification a
   for (const result of [
     remote.context(),
     remote.listAgents(),
+    remote.listAgents('presentation'),
     remote.send({ operationId: 'op', agentId: 'agent', message: 'message' }),
     remote.operation('op'),
     remote.result('request'),

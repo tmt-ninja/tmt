@@ -165,12 +165,13 @@ export async function mountedTransport(
     if (!local) return { registration, remote };
     try {
       const port = await createRemoteClient(mount, undefined, registration.remoteSession);
+      const listAgents = sessionAgentList(
+        () => port.listAgents(),
+        () => current.remote === remote && !replacement,
+      );
       remote = {
         context: () => owned(() => port.context()),
-        listAgents: sessionAgentList(
-          () => port.listAgents(),
-          () => !lifetime.signal.aborted && current.remote === remote && !replacement,
-        ),
+        listAgents: (use) => owned(() => listAgents(use)),
         send: (input) => owned(() => port.send(input)),
         operation: (id) => owned(() => port.operation(id)),
         result: (id) => owned(() => port.result(id)),
