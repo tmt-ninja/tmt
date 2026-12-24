@@ -4565,6 +4565,39 @@ test('mockups start near the view a few at a time, and a far one only once it is
   ).toBeVisible();
 });
 
+// The mount and the design system both read the markup; a page of mockups paid for each reading.
+test('a mockup frame parses its markup once in the app (#9038)', async ({ page }) => {
+  await servePageRuntime(page);
+  await page.addInitScript(() => {
+    if (window !== top) return;
+    const parsed = { count: 0 };
+    Object.assign(window, { parsed });
+    const parse = DOMParser.prototype.parseFromString;
+    DOMParser.prototype.parseFromString = function (source, type) {
+      if (String(source).includes('Parsed once')) parsed.count++;
+      return parse.call(this, source, type);
+    };
+  });
+  await page.goto(fixturePage);
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', {
+      mockup: {
+        preset: '390',
+        theme: 'light',
+        markup: '<main><h1>Parsed once</h1><tmt-ui-button>Act</tmt-ui-button></main>',
+      },
+    });
+  });
+  const mock = page.locator('[data-block-id="mock"]').first();
+  await mock.scrollIntoViewIfNeeded();
+  await expect(mock.frameLocator('iframe').getByRole('button', { name: 'Act' })).toBeVisible();
+  await expect(mock.locator('.tmt-block-mockup-frame')).not.toHaveAttribute('aria-busy');
+  expect(
+    await page.evaluate(() => (window as unknown as { parsed: { count: number } }).parsed.count),
+  ).toBe(1);
+});
+
 test('a mockup keeps one frame through size changes, and drawn again reserves its height', async ({
   page,
 }) => {
