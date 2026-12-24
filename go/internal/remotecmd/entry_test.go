@@ -1,6 +1,7 @@
 package remotecmd
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -9,6 +10,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -319,6 +321,9 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 	if got := w.run(true, "stop"); !strings.Contains(got, reopen) {
 		t.Fatalf("stop = %s", got)
 	}
+	if got := w.foregroundStart(); !strings.Contains(got, reopen) || strings.Contains(got, "Network entry ready") {
+		t.Fatalf("a plain start in the foreground = %s", got)
+	}
 	if got := w.run(true, "serve", "--background"); !strings.Contains(got, reopen) || strings.Contains(got, "Network entry ready") {
 		t.Fatalf("a plain start = %s", got)
 	}
@@ -395,6 +400,32 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 	if err := remotestore.ConfirmStop(ctx, state); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// foregroundStart is all that serve --foreground prints. It writes the whole
+// text before it looks for a stop, so its first line is enough to wait for.
+func (w accessWorld) foregroundStart() string {
+	w.t.Helper()
+	c := exec.CommandContext(w.ctx, w.exe, "serve", "--foreground")
+	w.configure(c)
+	stdout, err := c.StdoutPipe()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if err := clitest.Start(c); err != nil {
+		w.t.Fatal(err)
+	}
+	out := bufio.NewReader(stdout)
+	first, err := out.ReadString('\n')
+	if err != nil {
+		w.t.Fatalf("serve --foreground = %q: %v, %v", first, err, c.Wait())
+	}
+	w.run(true, "stop", "--json")
+	rest, err := io.ReadAll(out)
+	if err := errors.Join(err, c.Wait()); err != nil {
+		w.t.Fatalf("serve --foreground: %v %s%s", err, first, rest)
+	}
+	return first + string(rest)
 }
 
 // badRecords are records of an entry in valid JSON that no serve would have written.

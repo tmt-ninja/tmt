@@ -222,6 +222,7 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 					}
 					return nil
 				}
+				ready.LastEntry = lastEntry
 				return publish(out, ready, opts, false)
 			})
 		})
