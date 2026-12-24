@@ -123,11 +123,15 @@ func TestRunRefreshesBoundWorkspaceBeforeForeground(t *testing.T) {
 	otherPane := strings.TrimSpace(server.Run("new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}"))
 	t.Setenv("TMUX_PANE", otherPane)
 	run("Reviewer")
-	if data, err := os.ReadFile(index); err != nil || string(data) != damaged {
-		t.Fatalf("damaged index changed: %q (%v)", data, err)
+	if kept, err := filepath.Glob(index + ".damaged-*"); err != nil || len(kept) != 1 {
+		t.Fatalf("the damaged index was not kept: %q (%v)", kept, err)
 	}
-	if data, err := os.ReadFile(latest); err != nil || !bytes.Equal(data, prior) {
-		t.Fatalf("published capture changed after refusal: %v", err)
+	data, err := os.ReadFile(latest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next, err := workspace.DecodeSnapshot(data); err != nil || len(next.Panes) != 2 {
+		t.Fatalf("a damaged index stopped the capture: %+v (%v)", next, err)
 	}
 }
 

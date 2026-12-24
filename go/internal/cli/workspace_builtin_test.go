@@ -240,8 +240,8 @@ func TestWorkspaceBuiltinProtectedBaselineFollowsIdentityRemoval(t *testing.T) {
 	}
 	args := []string{"rm", string(a.ID), "--force", "--json"}
 	invoke(0, args...)
-	check(goPath) // A malformed protected index fails the native forget advisory.
-	// The second forced removal still reports its committed identity result.
+	check(goPath)
+	// A malformed index stops no later removal. The next save makes it again.
 	index := filepath.Join(goPath, "generations.json")
 	const damaged = "not a valid generation index"
 	if err := os.WriteFile(index, []byte(damaged), 0600); err != nil {
@@ -253,7 +253,11 @@ func TestWorkspaceBuiltinProtectedBaselineFollowsIdentityRemoval(t *testing.T) {
 		t.Fatalf("forget failure replaced the removal result: %s (%v)", removed, err)
 	}
 	if data, err := os.ReadFile(index); err != nil || string(data) != damaged {
-		t.Fatalf("failed advisory changed the index: %s (%v)", data, err)
+		t.Fatalf("the removal changed the index: %s (%v)", data, err)
+	}
+	source, err := workspace.AcquireBuiltinSource(root, "", "")
+	if err != nil || len(source.Members()) != 0 {
+		t.Fatalf("a restore still starts %+v (%v)", source.Members(), err)
 	}
 }
 

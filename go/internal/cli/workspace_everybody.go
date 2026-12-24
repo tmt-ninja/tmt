@@ -41,7 +41,12 @@ type restorePart struct {
 	failure *output.Failure
 }
 
-func (p restorePart) origin() string { return hostOrigin(p.source.Host, p.source.Socket) }
+func (p restorePart) origin() string {
+	if p.source.Host == "tmux" && p.source.Socket == "" {
+		return "A tmux server that no readable file names"
+	}
+	return hostOrigin(p.source.Host, p.source.Socket)
+}
 
 func hostOrigin(host, socket string) string {
 	switch host {
@@ -78,7 +83,7 @@ func (app application) findEverybody(root home.Root, asked bool) everybody {
 			continue
 		}
 		if err != nil {
-			part.failure = workspaceSnapshotFailure(err, "WORKSPACE_RESTORE_UNAVAILABLE", false)
+			part.failure = storeFailure(root, "tmux", socket, err, "WORKSPACE_RESTORE_UNAVAILABLE")
 		}
 		part.source.Document = document
 		servers = append(servers, part)
@@ -92,18 +97,22 @@ func (app application) findEverybody(root home.Root, asked bool) everybody {
 	now := wallClock{}.NowMs()
 	for i, part := range servers {
 		recent := now-int64(part.savedAt()) < askedServerAge.Milliseconds()
-		if i == main || asked && (recent || part.failure != nil) {
+		if i == main || asked && recent || part.failure != nil {
 			found.parts = append(found.parts, part)
 		} else if len(part.source.Members()) != 0 {
 			found.later = append(found.later, part)
 		}
+	}
+	for _, folder := range workspace.UnnamedStores(root) {
+		found.parts = append(found.parts, restorePart{source: workspace.Source{Host: "tmux"}, failure: bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE",
+			"None of its saved files can be read. They stay in "+folder+". To start a member by itself, run "+flavor.Binary+" resume <name>.", 1)})
 	}
 	builtin, err := workspace.AcquireBuiltinSource(root, "", "")
 	if err == nil {
 		found.parts = append(found.parts, restorePart{source: builtin})
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		found.parts = append(found.parts, restorePart{source: workspace.Source{Host: "pty"},
-			failure: workspaceSnapshotFailure(err, "WORKSPACE_RESTORE_UNAVAILABLE", false)})
+			failure: storeFailure(root, "pty", "", err, "WORKSPACE_RESTORE_UNAVAILABLE")})
 	}
 	found.withRest(root)
 	return found
@@ -469,6 +478,14 @@ func (e everybody) notOpenedText() string {
 	return text.String()
 }
 
+// indexText tells that a restore went on from the saved files alone.
+func (p restorePart) indexText() string {
+	if !p.source.Document.IndexRebuilt {
+		return ""
+	}
+	return "the index of its saved workspaces is damaged, so this was found from the saved files themselves"
+}
+
 func (p restorePart) unreadableText() string {
 	if p.source.Document.Unreadable == nil {
 		return ""
@@ -521,7 +538,7 @@ func (r everybodyReport) Human(w io.Writer) error {
 		if err := report.Human(&text); err != nil {
 			return err
 		}
-		for _, note := range []string{r.parts[i].unreadableText(), r.parts[i].damagedText()} {
+		for _, note := range []string{r.parts[i].indexText(), r.parts[i].unreadableText(), r.parts[i].damagedText()} {
 			if note != "" {
 				fmt.Fprintf(&text, "  %s: %s\n", r.parts[i].origin(), note)
 			}
@@ -594,12 +611,16 @@ func (r everybodyReport) JSON() any {
 	}
 	missing := append(append([]missingMember{}, r.saved...), r.others...)
 	var damaged []string
+	var rebuilt []openSource
 	for _, part := range r.parts {
+		if part.source.Document.IndexRebuilt {
+			rebuilt = append(rebuilt, openSource{part.source.Host, part.source.Socket})
+		}
 		if part.note.Damaged != "" {
 			damaged = append(damaged, part.note.Damaged)
 		}
 	}
-	return joinedDocument{r.reports[r.primary].JSON(), others, missing, r.unchecked, r.found.ended(), damaged, r.found.notOpened}
+	return joinedDocument{r.reports[r.primary].JSON(), others, missing, r.unchecked, r.found.ended(), damaged, rebuilt, r.found.notOpened}
 }
 
 // joinedDocument appends members to a finished document, in its own order.
@@ -610,6 +631,7 @@ type joinedDocument struct {
 	unchecked string
 	ended     []endedMember
 	damaged   []string
+	rebuilt   []openSource
 	notOpened []*workspace.WindowsNotOpened
 }
 
@@ -624,9 +646,10 @@ func (d joinedDocument) MarshalJSON() ([]byte, error) {
 		Unchecked string          `json:"missingUnknown,omitempty"`
 		Ended     []endedMember   `json:"endedBefore,omitempty"`
 		Damaged   []string        `json:"damagedLists,omitempty"`
+		Rebuilt   []openSource    `json:"damagedIndexes,omitempty"`
 
 		NotOpened []*workspace.WindowsNotOpened `json:"windowsNotOpened,omitempty"`
-	}{d.others, d.missing, d.unchecked, d.ended, d.damaged, d.notOpened})
+	}{d.others, d.missing, d.unchecked, d.ended, d.damaged, d.rebuilt, d.notOpened})
 	if err != nil {
 		return nil, err
 	}
@@ -638,8 +661,12 @@ func (d joinedDocument) MarshalJSON() ([]byte, error) {
 func (app application) restoreEverybody(ctx context.Context, root home.Root, inv invocation, found everybody, target *templateHost, progress func(name, message string)) output.Report {
 	report := everybodyReport{parts: found.parts, found: found}
 	whole := context.WithoutCancel(ctx)
-	ctx, stop := interruptRestore(ctx)
-	defer stop()
+	// One lock over all hosts: between two of them another restore could begin.
+	ctx, end, failure := beginRestore(ctx, root)
+	if failure != nil {
+		return failure
+	}
+	defer end()
 	outcomes := make(map[string]memberOutcome)
 	own := app.ownTmuxSocket()
 	report.primary = slices.IndexFunc(found.parts, func(part restorePart) bool { return own != "" && part.source.Socket == own })
@@ -760,7 +787,7 @@ func (app application) describe(ctx context.Context, root home.Root, out io.Writ
 			fmt.Fprintf(out, ", with %s", counted(plan.Others, "plain shell or TMT command", "plain shells and TMT commands"))
 		}
 		fmt.Fprintln(out)
-		notes := append([]string{part.unreadableText(), part.damagedText()}, plan.Waiting...)
+		notes := append([]string{part.indexText(), part.unreadableText(), part.damagedText()}, plan.Waiting...)
 		var unnamed []string
 		for _, member := range part.members {
 			if member.Ended {

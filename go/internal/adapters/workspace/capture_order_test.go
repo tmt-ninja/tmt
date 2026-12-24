@@ -3,7 +3,6 @@ package workspace
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,21 +14,18 @@ import (
 // are stat-checked and the protected one read and verified only when a
 // changed snapshot is published (generations.rs publish_with :203-211).
 // So an unchanged capture spends none of its 200 ms on them, and a damaged
-// retained or protected generation refuses a changed capture, not every
-// capture.
+// retained or protected generation refuses neither kind of capture (#8960).
 func TestWorkspaceUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations(t *testing.T) {
-	for name, damage := range map[string]func(t *testing.T, path string) error{
-		"the protected generation is gone": func(t *testing.T, path string) error {
+	for name, damage := range map[string]func(t *testing.T, path string){
+		"the protected generation is gone": func(t *testing.T, path string) {
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
-			return os.ErrNotExist
 		},
-		"the protected generation is other bytes": func(t *testing.T, path string) error {
+		"the protected generation is other bytes": func(t *testing.T, path string) {
 			if err := os.WriteFile(path, []byte(`{"version":1}`), 0600); err != nil {
 				t.Fatal(err)
 			}
-			return errSnapshot
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -70,7 +66,7 @@ func TestWorkspaceUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations(t *tes
 				*catalogue.Protected != catalogue.Entries[0].ID {
 				t.Fatalf("setup catalogue = %+v, %v; want two generations with the first protected", catalogue, err)
 			}
-			wantErr := damage(t, filepath.Join(store, "auto-"+catalogue.Entries[0].ID[2:]+".json"))
+			damage(t, filepath.Join(store, "auto-"+catalogue.Entries[0].ID[2:]+".json"))
 			latest := filepath.Join(store, "latest.json")
 			before, err := os.ReadFile(latest)
 			if err != nil {
@@ -80,12 +76,12 @@ func TestWorkspaceUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations(t *tes
 			if published || !observed || err != nil {
 				t.Errorf("an unchanged capture = published %v, observed %v, %v; want the host observed and nothing published or refused", published, observed, err)
 			}
-			published, observed, err = capture(at(4, 2))
-			if published || !observed || !errors.Is(err, wantErr) {
-				t.Errorf("a changed capture = published %v, observed %v, %v; want %v after the observation", published, observed, err, wantErr)
-			}
 			if after, err := os.ReadFile(latest); err != nil || !bytes.Equal(after, before) {
 				t.Errorf("latest.json changed: %v", err)
+			}
+			published, observed, err = capture(at(4, 2))
+			if !published || !observed || err != nil {
+				t.Errorf("a changed capture = published %v, observed %v, %v; want it published", published, observed, err)
 			}
 		})
 	}

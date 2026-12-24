@@ -139,7 +139,7 @@ func builtinSource(choice BuiltinRestoreChoice) Source {
 	}
 	snapshot.Sessions = []SnapshotSession{session}
 	document := Document{Snapshot: snapshot, Bytes: saved.bytes, Digest: saved.entry.Digest,
-		Baseline: saved.baseline, Unreadable: saved.unreadable, RequiresConfirmation: choice.RequiresConsent}
+		Baseline: saved.baseline, Unreadable: saved.unreadable, IndexRebuilt: saved.rebuilt, RequiresConfirmation: choice.RequiresConsent}
 	if saved.entry.Generation != nil {
 		document.Generation = &Generation{ID: *saved.entry.Generation, Agents: uint16(saved.entry.Agents), Panes: uint16(saved.entry.Panes)}
 	}
