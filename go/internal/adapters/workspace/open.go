@@ -47,6 +47,8 @@ type Source struct {
 	Progress func(name, message string)
 	// Held are members that do not start before a person agreed to it.
 	Held map[core.IdentityID]bool
+	// Refuse decides about the commands that panes were saved with.
+	Refuse RefuseCommand
 	// Name is the selector the person gave, nil for the default choice.
 	Name *string
 	// builtin is the exact choice of a built-in snapshot.
@@ -228,6 +230,7 @@ func (s Source) plan(ctx context.Context, root home.Root, executable, destinatio
 	rows := s.panes(records, executable, destination)
 	skipRunningMembers(ctx, rows, records, running)
 	holdMembers(rows, s.Held)
+	holdCommands(rows, s.Refuse)
 	return rows, records, nil
 }
 

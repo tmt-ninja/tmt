@@ -320,8 +320,12 @@ func TestWorkspaceRestoreRevivesPrivateExternalCommand(t *testing.T) {
 	defer cancel()
 	binary := filepath.Join(t.TempDir(), flavor.Binary)
 	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
-	for _, tc := range []struct{ name, executable, homeKey string }{
-		{"go", binary, flavor.EnvHome},
+	for _, tc := range []struct {
+		name, executable, homeKey string
+		refused                   []string
+	}{
+		{"go", binary, flavor.EnvHome, nil},
+		{"a Core command", binary, flavor.EnvHome, []string{"tmt", "run", "planted", "tmt-revivalfixture"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			world := t.TempDir()
@@ -347,6 +351,10 @@ func TestWorkspaceRestoreRevivesPrivateExternalCommand(t *testing.T) {
 			for i := range len(body) {
 				checksum = (checksum>>1 | (checksum&1)<<15) + uint16(body[i])
 			}
+			saved := []string{"tmt", "revivalfixture", literal}
+			if tc.refused != nil {
+				saved = append(tc.refused, literal)
+			}
 			layout := fmt.Sprintf("%04x,%s", checksum, body)
 			snapshot := workspace.Snapshot{
 				CapturedAtMs: 9, Server: workspace.SnapshotServer{Socket: server.Socket,
@@ -356,7 +364,7 @@ func TestWorkspaceRestoreRevivesPrivateExternalCommand(t *testing.T) {
 				Windows: []workspace.SnapshotWindow{{ID: "@1", Name: "saved-window", Layout: layout, VisibleLayout: layout,
 					Width: 80, Height: 24, ActivePane: "%1"}},
 				Panes: []workspace.SnapshotPane{{ID: "%1", Window: "@1", Cwd: world, Width: 80, Height: 24,
-					Command: &workspace.SnapshotCommand{Argv: []string{"tmt", "revivalfixture", literal},
+					Command: &workspace.SnapshotCommand{Argv: saved,
 						Owner: core.ProcessIncarnation{PID: 11, StartIdentity: "historical-owner"}}}},
 			}
 			if published, err := workspace.PublishRecorded(root, snapshot); err != nil || !published {
@@ -386,6 +394,15 @@ func TestWorkspaceRestoreRevivesPrivateExternalCommand(t *testing.T) {
 				return report
 			}
 			first := restore()
+			if tc.refused != nil {
+				if len(first.Revival) != 1 || first.Revival[0].Status != "needs_you" || !strings.Contains(first.Revival[0].Message, "starts only extensions") {
+					t.Fatalf("a saved Core command = %+v", first)
+				}
+				if _, err := os.Stat(record); !os.IsNotExist(err) {
+					t.Fatalf("a saved Core command ran: %v", err)
+				}
+				return
+			}
 			if first.LayoutOnly || first.Status != "completed" || len(first.Revival) != 1 || first.Revival[0].Status != "relaunched" {
 				t.Fatalf("revival report = %+v", first)
 			}
