@@ -54,17 +54,26 @@
     {
       "name": "again",
       "runs": 3,
-      "what": "the same permission question twice, built-in host"
+      "what": "the same permission question twice, built-in host",
+      "open": [
+        9008
+      ]
     },
     {
       "name": "again-tmux",
       "runs": 3,
-      "what": "the same in tmux"
+      "what": "the same in tmux",
+      "open": [
+        9008
+      ]
     },
     {
       "name": "stray",
       "runs": 3,
-      "what": "Enter in the moment when the question comes back"
+      "what": "Enter in the moment when the question comes back",
+      "open": [
+        9008
+      ]
     },
     {
       "name": "stray-other",
@@ -74,7 +83,10 @@
     {
       "name": "typed",
       "runs": 3,
-      "what": "the question closes while the person types an answer"
+      "what": "the question closes while the person types an answer",
+      "open": [
+        9009
+      ]
     }
   ],
   "automated_by": "Nothing yet; the fixes of #9008 and #9009 bring their own tests"
