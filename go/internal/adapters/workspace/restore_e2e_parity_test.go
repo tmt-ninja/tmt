@@ -1903,7 +1903,11 @@ func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleC
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = os.RemoveAll(gateDir) })
+		t.Cleanup(func() {
+			if err := os.RemoveAll(gateDir); err != nil {
+				t.Error(err)
+			}
+		})
 		fake := w.restoreProgram("fake", restoreGatedFakeSource)
 		var gates []restoreGate
 		for index, executable := range []string{"claude", "tmt-workspace-board"} {
@@ -1914,9 +1918,14 @@ func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleC
 			w.install(fake, executable, map[string]string{"Gate": gate.gate, "Report": gate.report, "Done": gate.done})
 		}
 		w.recoveryInput(savedElsewhere(saved))
-		var live []struct {
-			pid   int
-			start sys.ProcessStart
+		live := make(map[int]sys.ProcessStart)
+		record := func(pid int) {
+			t.Helper()
+			observed, ok := sys.ReadProcessStarts(w.ctx, []int{pid})
+			if !ok || len(observed) != 1 || observed[0].State == 'X' || observed[0].State == 'Z' {
+				t.Fatalf("cannot observe live restored process %d", pid)
+			}
+			live[pid] = observed[0]
 		}
 		resumeStarted := false
 		var revived []string
@@ -1938,9 +1947,10 @@ func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleC
 						return err == nil
 					})
 				}
-				w.waitFor(5*time.Second, "restored provider/board process absence", func() bool {
-					for _, process := range live {
-						if processLive(w.ctx, process.pid, process.start) {
+				w.waitFor(5*time.Second, "restored provider, resume launcher and board to exit", func() bool {
+					for pid, start := range live {
+						now, ok := sys.ReadProcessStarts(w.ctx, []int{pid})
+						if !ok || len(now) != 1 || (now[0].State != 'X' && now[0].SameStart(start)) {
 							return false
 						}
 					}
@@ -1990,15 +2000,17 @@ func TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleC
 				})
 			}
 			agent, board := w.readReport(gates[0].report), w.readReport(gates[1].report)
-			for _, report := range []restoreReport{agent, board} {
-				observed, ok := sys.ReadProcessStarts(w.ctx, []int{report.PID})
-				if !ok || len(observed) != 1 {
-					t.Fatalf("cannot observe fake %d", report.PID)
-				}
-				live = append(live, struct {
-					pid   int
-					start sys.ProcessStart
-				}{report.PID, observed[0]})
+			record(agent.PID)
+			record(board.PID)
+			// The board replaces its launcher. The provider's parent still
+			// captures the workspace after recording the provider's exit,
+			// even when tmux already names the shell as the pane command.
+			owner := live[agent.PID].Parent
+			record(owner)
+			rows := w.tableRows("SELECT launch_owner_pid FROM bindings WHERE identity_id = ? AND runtime_pid = ?",
+				records["Exact Agent"], agent.PID)
+			if len(rows) != 1 || rows[0]["launch_owner_pid"] != int64(owner) {
+				t.Fatalf("provider %d parent %d does not match resume binding %v", agent.PID, owner, rows)
 			}
 			resume := slices.Index(agent.Argv, "--resume")
 			if resume < 0 || resume+1 >= len(agent.Argv) || agent.Argv[resume+1] != session {
