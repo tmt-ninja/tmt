@@ -788,7 +788,10 @@ func resumeSessionPresenceFailure(ctx context.Context, snapshot *core.ResumeSnap
 	var failure *output.Failure
 	switch selectedSessionPresence(ctx, snapshot, lookup) {
 	case runtime.SessionMissing:
-		where := sessionFolderHint(snapshot, "resume")
+		where := ""
+		if variable := runtime.SessionRootVariable(driver); variable != "" && snapshot.Profile() == "" {
+			where = fmt.Sprintf(" If %s keeps it in another folder, set %s to that folder and resume again.", driver, variable)
+		}
 		failure = bindingFailure("RESUME_UNAVAILABLE", fmt.Sprintf(
 			"%s was not started: %s no longer has its conversation %s.%s To start a new conversation from its notes instead, run: %s resume --new -- %s",
 			name, driver, session.ProviderSession, where, flavor.Binary, core.CommandWord(string(name))), 1)
@@ -810,16 +813,6 @@ func selectedSessionPresence(ctx context.Context, snapshot *core.ResumeSnapshot,
 		return runtime.SessionUnknown
 	}
 	return runtime.ProbeSessionPresence(ctx, session.Driver, session.ProviderSession, lookup)
-}
-
-// sessionFolderHint: this command may look in another folder than the agent.
-func sessionFolderHint(snapshot *core.ResumeSnapshot, verb string) string {
-	driver := snapshot.Selected.Driver
-	variable := runtime.SessionRootVariable(driver)
-	if variable == "" || snapshot.Profile() != "" {
-		return ""
-	}
-	return fmt.Sprintf(" If %s keeps it in another folder, set %s to that folder and %s again.", driver, variable, verb)
 }
 
 // prepareExactResume resumes the selected session. Native run.rs applies

@@ -40,43 +40,77 @@ func ProcessArgv(pid int) ([]string, ArgsStatus) {
 	return readProcessArgv(pid)
 }
 
+// ProcessEnvironment reads the variables that keep accepts from the environment
+// a process was started with. The rest, which can hold secrets, is dropped
+// here. Callers own incarnation checks around it.
+func ProcessEnvironment(pid int, keep func(name string) bool) (map[string]string, ArgsStatus) {
+	if pid <= 0 {
+		return nil, ArgsGone
+	}
+	raw, status := readProcessEnvironment(pid)
+	if status != ArgsRead {
+		return nil, status
+	}
+	return parseEnvironment(raw, keep)
+}
+
+// parseEnvironment reads NUL-terminated NAME=value entries. A system that
+// withholds them answers none at all, which is unreadable, not empty.
+func parseEnvironment(raw []byte, keep func(name string) bool) (map[string]string, ArgsStatus) {
+	kept, found := map[string]string{}, false
+	for entry := range bytes.SplitSeq(raw, []byte{0}) {
+		name, value, ok := bytes.Cut(entry, []byte{'='})
+		if !ok || len(name) == 0 {
+			continue
+		}
+		found = true
+		if _, seen := kept[string(name)]; !seen && keep(string(name)) {
+			kept[string(name)] = string(value)
+		}
+	}
+	if !found {
+		return nil, ArgsUnreadable
+	}
+	return kept, ArgsRead
+}
+
 // parseProcargs2 reads the macOS KERN_PROCARGS2 layout: a native-endian argc,
 // the exec path and its NUL, NUL padding, then argc NUL-terminated arguments
-// (the environment after them is never read). Anything short of that, or an
+// (the environment after them is the rest it answers). Anything short of that, or an
 // argc outside 1..4096, is unreadable: a truncated buffer is never a shorter
 // argument vector.
-func parseProcargs2(raw []byte) ([]string, bool) {
+func parseProcargs2(raw []byte) (argv []string, environment []byte, ok bool) {
 	if len(raw) < 4 {
-		return nil, false
+		return nil, nil, false
 	}
 	count := int32(binary.NativeEndian.Uint32(raw[:4]))
 	if count < 1 || count > 4096 {
-		return nil, false
+		return nil, nil, false
 	}
 	rest := raw[4:]
 	end := bytes.IndexByte(rest, 0)
 	if end < 0 {
-		return nil, false
+		return nil, nil, false
 	}
 	rest = rest[end:]
 	start := bytes.IndexFunc(rest, func(r rune) bool { return r != 0 })
 	if start < 0 {
-		return nil, false
+		return nil, nil, false
 	}
 	rest = rest[start:]
-	argv := make([]string, 0, count)
+	argv = make([]string, 0, count)
 	for range count {
 		end := bytes.IndexByte(rest, 0)
 		if end < 0 {
-			return nil, false
+			return nil, nil, false
 		}
 		argv = append(argv, strings.ToValidUTF8(string(rest[:end]), "�"))
 		rest = rest[end+1:]
 	}
 	if argv[0] == "" {
-		return nil, false
+		return nil, nil, false
 	}
-	return argv, true
+	return argv, rest, true
 }
 
 // parseCmdline reads Linux /proc/<pid>/cmdline: NUL-terminated arguments.

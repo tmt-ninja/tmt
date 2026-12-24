@@ -20,7 +20,27 @@ func processCommName(pid int) (string, ArgsStatus) {
 }
 
 func readProcessArgv(pid int) ([]string, ArgsStatus) {
-	file, err := os.Open("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	raw, status := readProcessFile(pid, "cmdline")
+	if status != ArgsRead {
+		return nil, status
+	}
+	argv, ok := parseCmdline(raw)
+	if !ok {
+		return nil, ArgsUnreadable
+	}
+	return argv, ArgsRead
+}
+
+func readProcessEnvironment(pid int) ([]byte, ArgsStatus) {
+	raw, status := readProcessFile(pid, "environ")
+	if status == ArgsRead && len(raw) > ArgsLimit {
+		return nil, ArgsUnreadable
+	}
+	return raw, status
+}
+
+func readProcessFile(pid int, name string) ([]byte, ArgsStatus) {
+	file, err := os.Open("/proc/" + strconv.Itoa(pid) + "/" + name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, ArgsGone
@@ -34,9 +54,5 @@ func readProcessArgv(pid int) ([]string, ArgsStatus) {
 	if err != nil {
 		return nil, ArgsUnreadable
 	}
-	argv, ok := parseCmdline(raw)
-	if !ok {
-		return nil, ArgsUnreadable
-	}
-	return argv, ArgsRead
+	return raw, ArgsRead
 }

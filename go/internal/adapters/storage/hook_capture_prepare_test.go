@@ -365,6 +365,34 @@ func TestAgyStopCaptureFencesRememberedModeBeforeEnqueue(t *testing.T) {
 	}
 }
 
+// Only a kept receipt of a later moment, or none that can be missing, tells.
+func TestMayHaveEndedTurn(t *testing.T) {
+	store, _, input := agyActiveCaptureFixture(t)
+	id := input.Expected.IdentityID
+	const since = uint64(1789000000000)
+	check := func(from, now uint64, want bool) {
+		t.Helper()
+		if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+			got, err := tx.Bindings().MayHaveEndedTurn(id, from, now)
+			if err == nil && got != want {
+				t.Errorf("from %d at %d = %v", from, now, got)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(since, since+1, false)
+	check(since, since+hookRetentionMs-1, false)
+	check(since, since+hookRetentionMs, true)
+	if _, err := store.db.ExecContext(t.Context(), `INSERT INTO hook_capture_receipts(event_id,identity_id,batch_id,outcome,committed_ms)
+		VALUES('one',?,NULL,'committed',?),('other','another',NULL,'committed',?)`, id, since, since+9); err != nil {
+		t.Fatal(err)
+	}
+	check(since, since+1, true)
+	check(since+1, since+2, false)
+}
+
 func TestRecordUnpublishedCaptureMatchesNativeDisposition(t *testing.T) {
 	store, _, input := agyActiveCaptureFixture(t)
 	input.ObservedAtMs = uint64(time.Now().UnixMilli())

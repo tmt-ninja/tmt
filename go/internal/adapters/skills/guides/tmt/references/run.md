@@ -134,8 +134,9 @@ driver's new session even when one is remembered.
 
 To restart a member where it is, from anywhere, run `{{binary}} restart <name>`. It returns
 within a few seconds; "Restart requested" is no success yet, and `{{binary}} ls --json` shows
-the progress as `operation`. A conversation that the tool never saved, or no longer has,
-refuses before anything stops and names `--new`; ask the user before you use it. The same
+the progress as `operation`. A conversation that the tool no longer has refuses before anything
+stops and names `--new`; ask the user before you use it. An agent that had no turn yet
+gets a new conversation, and the answer says so. The same
 tool continues its conversation: TMT stops the old agent with one TERM and its launcher
 starts the next one in the same pane, folder and environment. `--model` and `--effort` change the setting and
 keep it for later resumes. `--driver codex` changes the tool: it continues that tool's own

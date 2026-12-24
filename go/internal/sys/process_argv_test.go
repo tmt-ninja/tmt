@@ -22,8 +22,8 @@ func procargs(count int32, body string) []byte {
 // Native tmt-sys procargs2_reads_exactly_argc_arguments_after_the_padded_exec_path
 // and a_malformed_or_truncated_procargs2_buffer_is_unreadable (#7366).
 func TestProcargs2ReadsExactlyArgcArgumentsAndRefusesMalformedBuffers(t *testing.T) {
-	got, ok := parseProcargs2(procargs(2, "/bin/sleep\x00\x00\x00\x00renamed\x0030\x00HOME=/x\x00"))
-	if !ok || !slices.Equal(got, []string{"renamed", "30"}) {
+	got, environment, ok := parseProcargs2(procargs(2, "/bin/sleep\x00\x00\x00\x00renamed\x0030\x00HOME=/x\x00"))
+	if !ok || string(environment) != "HOME=/x\x00" || !slices.Equal(got, []string{"renamed", "30"}) {
 		t.Fatalf("procargs2 = %q, %v", got, ok)
 	}
 	for _, raw := range [][]byte{
@@ -38,7 +38,7 @@ func TestProcargs2ReadsExactlyArgcArgumentsAndRefusesMalformedBuffers(t *testing
 		procargs(1, "/bin/sleep\x00\x00sleep"),
 		procargs(1, "/bin/sleep\x00\x00\x00"),
 	} {
-		if got, ok := parseProcargs2(raw); ok {
+		if got, _, ok := parseProcargs2(raw); ok {
 			t.Fatalf("procargs2 %q = %q", raw, got)
 		}
 	}
@@ -58,6 +58,25 @@ func TestCmdlineSplitsOnNULAndRefusesEmptyOrOversizedVectors(t *testing.T) {
 		if got, ok := parseCmdline([]byte(raw)); ok {
 			t.Fatalf("cmdline of %d bytes = %q", len(raw), got)
 		}
+	}
+}
+
+// Only the asked names leave the reader, here from this live process.
+func TestProcessEnvironmentKeepsOnlyWhatIsAskedFor(t *testing.T) {
+	keep := func(name string) bool { return name == "HOME" || name == "EMPTY" }
+	got, status := ProcessEnvironment(os.Getpid(), keep)
+	if status != ArgsRead || len(got) != 1 || got["HOME"] == "" {
+		t.Fatalf("own environment %q, status %v", got, status)
+	}
+	got, status = parseEnvironment([]byte("SECRET=s\x00HOME=/a=b\x00\x00EMPTY=\x00HOME=/later\x00"), keep)
+	if empty, set := got["EMPTY"]; status != ArgsRead || len(got) != 2 || got["HOME"] != "/a=b" || !set || empty != "" {
+		t.Fatalf("environment %q, status %v", got, status)
+	}
+	if got, status := parseEnvironment(nil, keep); status != ArgsUnreadable {
+		t.Fatalf("withheld environment = %q, %v", got, status)
+	}
+	if _, status := ProcessEnvironment(0, keep); status != ArgsGone {
+		t.Fatalf("no process: %v", status)
 	}
 }
 

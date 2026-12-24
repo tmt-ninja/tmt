@@ -48,6 +48,9 @@ type MemberOperation struct {
 	Effort string     `json:"effort,omitempty"`
 	// Fresh starts a new conversation from the member's notes.
 	Fresh bool `json:"fresh,omitempty"`
+	// Unstarted: the old agent had no conversation yet, so it is asked for no
+	// handoff and the new one gets none.
+	Unstarted bool `json:"unstarted,omitempty"`
 	// WhenIdle never stops the member inside a turn, however long it queued.
 	WhenIdle bool `json:"whenIdle,omitempty"`
 	// Accepted stands for the start options that a person agreed to miss.

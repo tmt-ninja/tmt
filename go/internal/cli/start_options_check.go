@@ -715,7 +715,7 @@ func (app application) checkBuiltInStart(ctx context.Context, root home.Root, in
 
 // checkRestartOptions checks what a restart is about to start: when it is asked
 // for, and by its worker before anything reaches the old agent.
-func (app application) checkRestartOptions(ctx context.Context, root home.Root, view restartView, operation core.MemberOperation,
+func (app application) checkRestartOptions(ctx context.Context, root home.Root, view restartView, operation *core.MemberOperation,
 	inv invocation, stderr io.Writer,
 ) (*startOptionsPlan, *output.Failure) {
 	providers, failure := readLaunchProviders(root)

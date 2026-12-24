@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -94,6 +95,23 @@ func ProbeSessionPresence(ctx context.Context, driver core.DriverName, session s
 func SessionRootVariable(driver core.DriverName) string {
 	return map[core.DriverName]string{core.DriverClaude: "CLAUDE_CONFIG_DIR", core.DriverCodex: "CODEX_HOME",
 		"agy": "ANTIGRAVITY_APP_DATA_DIR"}[driver]
+}
+
+// ProcessFolders looks up what decides where the providers of a running process
+// keep their conversations, as that process was started. It is nil when that
+// cannot be read or the process is not the one meant.
+func ProcessFolders(ctx context.Context, observer Observer, process Incarnation) func(string) (string, bool) {
+	found, status := sys.ProcessEnvironment(process.PID, func(name string) bool {
+		return name == "HOME" || invoke.IsProviderHomeKey(name)
+	})
+	if status != sys.ArgsRead {
+		return nil
+	}
+	// Read after it, so that the number was not another process there.
+	if observed, err := observer.Observe(ctx, process.PID); err != nil || observed.Match(process) != Alive {
+		return nil
+	}
+	return func(name string) (string, bool) { value, set := found[name]; return value, set }
 }
 
 // probeExactSession mirrors native session_presence::probe_exact. A

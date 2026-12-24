@@ -16,40 +16,50 @@ func processCommName(pid int) (string, ArgsStatus) {
 }
 
 func readProcessArgv(pid int) ([]string, ArgsStatus) {
+	argv, _, status := readProcargs2(pid)
+	return argv, status
+}
+
+func readProcessEnvironment(pid int) ([]byte, ArgsStatus) {
+	_, environment, status := readProcargs2(pid)
+	return environment, status
+}
+
+func readProcargs2(pid int) ([]string, []byte, ArgsStatus) {
 	raw, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil {
 		// macOS answers EINVAL both for a zombie and for another user's
 		// process; a signal probe alone cannot distinguish a setuid
 		// parent from an unreadable process owned by the caller.
 		if errors.Is(err, unix.ESRCH) {
-			return nil, ArgsGone
+			return nil, nil, ArgsGone
 		}
 		if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
 			switch probe := unix.Kill(pid, 0); {
 			case probe == nil:
 				info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 				if err != nil {
-					return nil, ArgsUnreadable
+					return nil, nil, ArgsUnreadable
 				}
 				start, ok := darwinProcessStart(pid, info)
 				if !ok {
-					return nil, ArgsUnreadable
+					return nil, nil, ArgsUnreadable
 				}
-				return nil, procargs2Failure(start.State, info.Eproc.Pcred.P_ruid, info.Eproc.Ucred.Uid, uint32(os.Geteuid()))
+				return nil, nil, procargs2Failure(start.State, info.Eproc.Pcred.P_ruid, info.Eproc.Ucred.Uid, uint32(os.Geteuid()))
 			case errors.Is(probe, unix.EPERM):
-				return nil, ArgsDenied
+				return nil, nil, ArgsDenied
 			case errors.Is(probe, unix.ESRCH):
-				return nil, ArgsGone
+				return nil, nil, ArgsGone
 			}
 		}
-		return nil, ArgsUnreadable
+		return nil, nil, ArgsUnreadable
 	}
 	if len(raw) > ArgsLimit {
-		return nil, ArgsUnreadable
+		return nil, nil, ArgsUnreadable
 	}
-	argv, ok := parseProcargs2(raw)
+	argv, environment, ok := parseProcargs2(raw)
 	if !ok {
-		return nil, ArgsUnreadable
+		return nil, nil, ArgsUnreadable
 	}
-	return argv, ArgsRead
+	return argv, environment, ArgsRead
 }

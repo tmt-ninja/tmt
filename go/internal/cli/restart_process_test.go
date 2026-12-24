@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -321,6 +320,24 @@ func (w *restartWorld) requestFailedLaunch(name, driver string, options ...strin
 	}
 }
 
+// forget removes a conversation of Claude from the world's own folder.
+func (w *restartWorld) forget(session string) {
+	w.t.Helper()
+	if err := os.Remove(filepath.Join(w.dir, "claude", "projects", "fake", session+".jsonl")); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// turn has the member take one message and end its turn.
+func (w *restartWorld) turn(name, pane string) {
+	w.t.Helper()
+	w.say(pane, "hello")
+	w.until(name+" to end a turn", func() bool {
+		return slices.ContainsFunc(w.records(), func(r fakeAgentRecord) bool { return r.Pane == pane && r.Kind == "stop" }) &&
+			w.member(name).Session.Activity.State == "idle"
+	})
+}
+
 func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 	bin := t.TempDir()
 	tmt := filepath.Join(bin, flavor.Binary)
@@ -554,41 +571,47 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			t.Fatalf("again %v, failure %+v, %d changes, ended %+v", again, failure, changes, w.ended())
 		}
 	})
-	// QA-167: no restart is queued for a conversation known to be gone.
-	// Run the offered command as printed, in the same world.
+	// A new pane has its own environment, so the conversation of an ended member
+	// is looked for there, and the reason names a step that works.
 	run("a missing conversation needs an explicit fresh start", func(t *testing.T, w *restartWorld) {
 		pane := w.start("worker", "claude")
 		session := w.starts()[0].Session
 		w.quit("worker", pane)
 		w.backAtShell(pane)
-		if err := os.Remove(filepath.Join(w.dir, "claude", "projects", "fake", session+".jsonl")); err != nil {
-			t.Fatal(err)
+		w.forget(session)
+		w.detached("restart", "worker")
+		member := w.settled("worker", "failed", "done")
+		if member.Operation.State != "failed" || !strings.Contains(member.Operation.Reason, "claude no longer has its conversation") || len(w.starts()) != 1 {
+			t.Fatalf("operation %+v, starts %+v\n%s", member.Operation, w.starts(), w.screens())
 		}
-		status, text := w.detached("restart", "worker")
-		if status != 1 || !strings.Contains(text, "claude has no saved conversation of worker to continue. Nothing was started") || strings.Contains(text, "✓") ||
-			w.member("worker").Operation != nil || len(w.starts()) != 1 {
-			t.Fatalf("restart %d: %s, launches %+v", status, text, w.starts())
-		}
-		next := w.named(text)
-		if next != "restart --new -- worker" {
-			t.Fatalf("next step %q", next)
-		}
-		w.run(0, strings.Fields(next)...)
+		w.run(0, "restart", "--new", "--", "worker")
 		if member := w.settled("worker", "done", "failed"); member.Operation.State != "done" || member.Resume.Session == "" || member.Resume.Session == session || len(w.starts()) != 2 {
 			t.Fatalf("fresh start %+v, launches %+v", member, w.starts())
 		}
 	})
-	// Claude saves nothing before the first turn, so its restart could not
-	// continue. It is refused while the agent still runs, and asks it nothing.
-	run("a running agent without a saved conversation is not stopped", func(t *testing.T, w *restartWorld) {
+	// Claude saves nothing before the first turn: there is nothing to continue,
+	// and nothing to lose.
+	run("an agent before its first turn starts a new conversation", func(t *testing.T, w *restartWorld) {
 		pane := w.start("worker", "claude")
 		session := w.starts()[0].Session
-		if err := os.Remove(filepath.Join(w.dir, "claude", "projects", "fake", session+".jsonl")); err != nil {
-			t.Fatal(err)
+		w.forget(session)
+		if text := w.run(0, "restart", "--effort", "high", "--", "worker"); !strings.Contains(text, "with a new conversation") {
+			t.Errorf("restart said %q", text)
 		}
+		member, starts := w.settled("worker", "done", "failed"), w.starts()
+		if member.Operation.State != "done" || member.Pane != pane || member.Resume.Session == session || len(starts) != 2 ||
+			starts[1].Resumed || starts[1].Prompt != "" || starts[1].Effort != "high" || slices.ContainsFunc(w.records(), func(r fakeAgentRecord) bool { return r.Kind == "prompt" }) {
+			t.Fatalf("member %+v operation %+v, log %+v", member, member.Operation, w.records())
+		}
+	})
+	run("a lost conversation is not left behind unasked", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		session := w.starts()[0].Session
+		w.turn("worker", pane)
+		w.forget(session)
 		status, text := w.detached("restart", "--effort", "high", "--", "worker")
 		if member := w.member("worker"); status != 1 || !strings.Contains(text, "claude has no saved conversation of worker to continue. Nothing was stopped") ||
-			member.Operation != nil || member.RunningDriver != "claude" || len(w.records()) != 1 {
+			member.Operation != nil || member.RunningDriver != "claude" || len(w.ended()) != 0 {
 			t.Fatalf("restart %d: %s, member %+v, log %+v", status, text, member, w.records())
 		}
 		next := w.named(text)
@@ -598,6 +621,22 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 		w.run(0, strings.Fields(next)...)
 		if member := w.settled("worker", "done", "failed"); member.Operation.State != "done" || member.Pane != pane || member.Resume.Session == session {
 			t.Fatalf("fresh start %+v, operation %+v", member, member.Operation)
+		}
+	})
+	// The command knows another folder than the agent, whose own one counts.
+	run("a conversation in the agent's own folder is continued from anywhere", func(t *testing.T, w *restartWorld) {
+		pane := w.shell()
+		w.say(pane, "export CLAUDE_CONFIG_DIR="+filepath.Join(w.dir, "own"))
+		w.say(pane, w.tmt+" run --save worker claude")
+		w.until("worker idle", func() bool { return w.member("worker").Session.Activity.State == "idle" })
+		w.turn("worker", pane)
+		session := w.starts()[0].Session
+		if _, err := os.Stat(filepath.Join(w.dir, "own", "projects", "fake", session+".jsonl")); err != nil {
+			t.Fatal(err)
+		}
+		member, starts := w.restart("worker"), w.starts()
+		if member.Operation.State != "done" || member.Pane != pane || member.Resume.Session != session || len(starts) != 2 || !starts[1].Resumed {
+			t.Fatalf("member %+v operation %+v, starts %+v", member, member.Operation, starts)
 		}
 	})
 	// QA-164: an agent at its sign-in has told of no conversation and answers nothing.
@@ -624,17 +663,27 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 		w.until("at the sign-in", func() bool { return len(w.starts()) == 1 && w.member("worker").Pane == pane })
 		w.beforeStop(`UPDATE identity_session_preferences SET remembered_harness = 'claude', runtime_mode = 'default',
 			provider_session_id = 'ed3e0815-19b0-468f-897d-c4217150d2df'`)
-		var agent int
-		if err := w.database().QueryRowContext(w.ctx, "SELECT runtime_pid FROM bindings").Scan(&agent); err != nil {
+		var agent core.ProcessIncarnation
+		if err := w.database().QueryRowContext(w.ctx, "SELECT runtime_pid, runtime_start_identity FROM bindings").Scan(&agent.PID, &agent.StartIdentity); err != nil {
 			t.Fatal(err)
 		}
 		status, text := w.detached("restart", "worker")
 		if member := w.settled("worker", "done", "failed"); status != 1 || !strings.Contains(text, "nothing was stopped") ||
-			member.Operation.State != "failed" || syscall.Kill(agent, 0) != nil || len(w.starts()) != 1 {
+			member.Operation.State != "failed" || !processAlive(w.ctx, &agent) || len(w.starts()) != 1 {
 			t.Fatalf("restart %d: %s, member %+v, operation %+v", status, text, member, member.Operation)
 		}
 		// Its cleanup types into the agent, which reads once at the sign-in.
 		w.mode("claude-login", false)
+	})
+	run("a first turn that begins just before the stop keeps its agent", func(t *testing.T, w *restartWorld) {
+		w.start("worker", "claude")
+		w.forget(w.starts()[0].Session)
+		w.beforeStop(`UPDATE identity_session_preferences SET driver_state = json_set(driver_state, '$.activity.state', 'working')`)
+		status, text := w.detached("restart", "worker")
+		if member := w.settled("worker", "done", "failed"); status != 1 || !strings.Contains(text, "worker has begun its first turn since this restart was asked for. Nothing was stopped") ||
+			member.Operation.State != "failed" || member.RunningDriver != "claude" || len(w.ended()) != 0 || len(w.starts()) != 1 {
+			t.Fatalf("restart %d: %s, member %+v, operation %+v", status, text, member, member.Operation)
+		}
 	})
 	run("a failed start loses no conversation", func(t *testing.T, w *restartWorld) {
 		w.start("worker", "claude")

@@ -113,12 +113,12 @@ func TestRestartRefusesAnUnverifiedFirstLaunch(t *testing.T) {
 	op := core.MemberOperation{Kind: core.MemberRestart, Runtime: b.Session.Runtime, Fresh: true}
 	app := application{store: store}
 	// A live launcher and child alone do not prove the binding.
-	f := app.checkRestartSource(t.Context(), root, view, op)
+	f := app.checkRestartSource(t.Context(), root, view, &op)
 	if f == nil || f.Code != "RESTART_FAILED" || !strings.Contains(f.Suggestion, flavor.Binary+" restart --new -- worker") {
 		t.Fatalf("unverified program: %+v", f)
 	}
 	op.Runtime = b.Session.LaunchOwner
-	if f := app.checkRestartSource(t.Context(), root, view, op); f == nil || f.Code != "IDENTITY_CONFLICT" {
+	if f := app.checkRestartSource(t.Context(), root, view, &op); f == nil || f.Code != "IDENTITY_CONFLICT" {
 		t.Fatalf("different program: %+v", f)
 	}
 }
@@ -132,11 +132,12 @@ func TestRestartChecksAnEndedConversationBeforeQueueing(t *testing.T) {
 	app.caller.lookup = func(key string) (string, bool) { return dir, key == "CLAUDE_CONFIG_DIR" }
 	id := core.Identity{Name: "Test Worker"}
 	const session = "ed3e0815-19b0-468f-897d-c4217150d2df"
-	view := restartView{identity: id, resume: core.ResumeSnapshot{Identity: id, Selected: &core.ResumeSession{Driver: core.DriverClaude, ProviderSession: session}}}
+	// Its terminal is gone, so this command's own folder decides.
+	view := restartView{identity: id, binding: &core.Binding{Server: core.ServerEvidence{Host: "pty", PID: uint64(os.Getpid()), StartTime: "ps-v1:Sat Jan 01 00:00:00 2000"}}, resume: core.ResumeSnapshot{Identity: id, Selected: &core.ResumeSession{Driver: core.DriverClaude, ProviderSession: session}}}
 	op := core.MemberOperation{Kind: core.MemberRestart, From: core.DriverClaude, Driver: core.DriverClaude}
 	check := func(missing bool) {
 		t.Helper()
-		f := app.checkRestartSource(t.Context(), home.Root{Dir: dir}, view, op)
+		f := app.checkRestartSource(t.Context(), home.Root{Dir: dir}, view, &op)
 		if !missing {
 			if f != nil {
 				t.Fatal(f)
