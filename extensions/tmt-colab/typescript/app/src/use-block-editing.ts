@@ -1231,7 +1231,9 @@ export function useBlockEditing(
 
   // A selected block the page no longer draws leaves the selection.
   useEffect(() => {
-    setSelection((now) => settleSelection(tree, now));
+    // The tree as it is when this applies: a paste between the drawing and this effect selected
+    // blocks that `tree` does not have yet.
+    setSelection((now) => settleSelection(treeRef.current, now));
   }, [tree]);
 
   // The page's text for the focused block moved: merge it into what the editor shows.
