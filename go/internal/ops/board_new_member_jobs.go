@@ -221,7 +221,7 @@ func launchMember(core *Core, review *memberReview) (launchResult, *SquadError) 
 	for {
 		listed, err := core.JSONWithin([]string{"ls"}, max(time.Until(until), time.Millisecond))
 		if err != nil {
-			return launchResult{}, launchUnavailable("Launch outcome unknown: " + err.Message + " Draft kept; check public state before trying again.")
+			return launchResult{}, launchProblem(loaded, review.host, launched, "Launch outcome unknown: "+err.Message+" Draft kept; check public state before trying again.")
 		}
 		rows, _ := Arr(Path(listed, "identities"))
 		var found []string
@@ -236,7 +236,10 @@ func launchMember(core *Core, review *memberReview) (launchResult, *SquadError) 
 			room, message := keepAndJoin(core, review, found[0])
 			return launchResult{id: found[0], room: room, message: message}, nil
 		}
-		if len(found) > 1 || !time.Now().Before(until) {
+		if len(found) > 1 {
+			return launchResult{}, launchUnavailable("Several agents match. Check Agents before retrying.")
+		}
+		if !time.Now().Before(until) {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -248,7 +251,24 @@ func launchMember(core *Core, review *memberReview) (launchResult, *SquadError) 
 	case failed:
 		detail = "Host command failed; a partial launch may exist."
 	}
-	return launchResult{}, launchUnavailable(detail + " Draft kept. Check public state before retrying; nothing was relaunched or closed.")
+	return launchResult{}, launchProblem(loaded, review.host, launched, detail+" Draft kept. Check public state before retrying; nothing was relaunched or closed.")
+}
+
+// Only advise after observation failed. Core's PTY startup report includes
+// child text, so it cannot prove absence and must never be echoed verbatim.
+func launchProblem(loaded *launchLoaded, host string, run *effectRun, fallback string) *SquadError {
+	if host != builtInHost || run == nil || run.code == nil || *run.code != 1 {
+		return launchUnavailable(fallback)
+	}
+	if override, err := loaded.config.LaunchOverride(host); err != nil || override != nil {
+		return launchUnavailable(fallback)
+	}
+	detail := string(run.stderr)
+	if strings.Contains(detail, "The requested command ended during startup (exit status 1)") &&
+		strings.Contains(detail, "Could not find the requested executable. No agent was launched") {
+		return launchUnavailable("Missing program reported. Check Agents before retrying.")
+	}
+	return launchUnavailable(fallback)
 }
 
 // keepAndJoin keeps the started member when asked, then adds it to its

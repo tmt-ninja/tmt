@@ -176,6 +176,7 @@ type effectRun struct {
 	success bool
 	code    *int
 	stdout  string
+	stderr  []byte
 }
 
 func runEffect(program string, args []string, input []byte) (*effectRun, *invoke.Error) {
@@ -189,7 +190,7 @@ func runBounded(program string, args []string, input []byte, timeout time.Durati
 	if err != nil {
 		return nil, err
 	}
-	run := &effectRun{success: !output.Status.Signaled && output.Status.Code == 0, stdout: string(output.Stdout)}
+	run := &effectRun{success: !output.Status.Signaled && output.Status.Code == 0, stdout: string(output.Stdout), stderr: output.Stderr}
 	if !output.Status.Signaled {
 		run.code = &output.Status.Code
 	}

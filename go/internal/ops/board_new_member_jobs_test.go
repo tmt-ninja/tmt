@@ -197,6 +197,84 @@ func TestNewMemberRefreshesChangedLaunchWithoutRunningIt(t *testing.T) {
 	}
 }
 
+func TestNewMemberMissingProgramAfterFailedObservation(t *testing.T) {
+	for _, which := range []string{"missing", "bound", "ambiguous", "override", "other"} {
+		t.Run(which, func(t *testing.T) {
+			root := t.TempDir()
+			host := filepath.Join(root, "launch")
+			report := "error: The requested command ended during startup (exit status 1)"
+			if which != "other" {
+				report += "\nerror: Could not find the requested executable. No agent was launched"
+			}
+			writeRawExecutable(t, host, "echo '"+report+"\nprivate output' >&2\necho started >> '"+root+"/starts'\nexit 1\n")
+			observed := "exit 1"
+			switch which {
+			case "bound":
+				observed = `echo '{"identities":[{"id":"new-id","name":"night-2","location":{"host":"pty"}}]}'`
+			case "ambiguous":
+				observed = `echo '{"identities":[{"id":"one","name":"night-2","location":{"host":"pty"}},{"id":"two","name":"night-2","location":{"host":"pty"}}]}'`
+			}
+			core := fakeTMT(t, `case "$1" in
+host) echo '{"version":1,"hosts":[{"host":"pty","state":"builtin","launch":{"argv":["`+host+`","{session}","{command}"],"placeholders":["session","command"]}}]}' ;;
+config) echo '{"paths":{"global":"`+root+`/config.toml"}}' ;;
+api) cat >/dev/null; echo '{"drivers":[]}' ;;
+identity) echo '{"error":{"code":"NAME_NOT_FOUND","message":"no such identity"}}'; exit 1 ;;
+ls) if [ -e '`+root+`/starts' ]; then `+observed+`; else echo '{"identities":[]}'; fi ;;
+*) exit 9 ;;
+esac`)
+			app := sceneBoard(t, boardLooks()[0].look)
+			app.workspaceAction("NewMember")
+			runJobs(t, app, core)
+			c := app.newMember
+			if c == nil || c.loaded == nil {
+				t.Fatal("missing launch templates")
+			}
+			if which == "override" {
+				if err := c.loaded.config.setLaunch("pty", []string{host, "{session}", "{command}"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c.draft.set(slotName, "night-2")
+			c.draft.set(slotTool, "missing-tool")
+			c.draft.set(slotHost, "pty")
+			c.draft.saved = false
+			review, problem := c.draft.review(c.loaded)
+			if problem != "" {
+				t.Fatal(problem)
+			}
+			result, err := launchMember(core, review)
+			if starts, readErr := os.ReadFile(filepath.Join(root, "starts")); readErr != nil || string(starts) != "started\n" {
+				t.Fatalf("launch attempts %q, %v", starts, readErr)
+			}
+			if which == "bound" {
+				if err != nil || result.id != "new-id" {
+					t.Fatal(result, err)
+				}
+				return
+			}
+			if err == nil || strings.Contains(err.Message, "private output") {
+				t.Fatal(err)
+			}
+			if which == "ambiguous" {
+				if result.id != "" || !strings.Contains(err.Message, "Several agents match") {
+					t.Fatal(result, err)
+				}
+				return
+			}
+			if which != "missing" {
+				if !strings.HasPrefix(err.Message, "Launch outcome unknown") {
+					t.Fatal(err)
+				}
+				return
+			}
+			app.finishedCreateMember(c, review, "", nil, "", err)
+			if c.draft.text(slotTool) != "missing-tool" || !strings.Contains(screenOf(app, 80, 43), "Missing program reported. Check Agents before retrying.") {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestNewMemberRetriesTemplatesInPlace(t *testing.T) {
 	app := sceneBoard(t, boardLooks()[0].look)
 	app.workspaceAction("NewMember")
