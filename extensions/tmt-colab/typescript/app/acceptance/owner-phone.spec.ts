@@ -254,3 +254,101 @@ test('a refused file or a machine that went silent does not leave the phone with
     { networkColab: true },
   );
 });
+
+test('touch walk at 390', async () => {
+  test.setTimeout(180000);
+  await withWorld(async world => {
+    const { context, block, stored, path } = await phone(world);
+    const page = await pair(world, context);
+    page.setDefaultTimeout(7000);
+    const photo = (name: string) => page.screenshot({
+      path: process.env.RUNNER_TEMP + '/walk/' + name + '.png',
+      animations: 'disabled',
+    });
+    const link = page.getByRole('link', { name: /Trip/ }).first();
+    await expect(link).toBeVisible({timeout:30000});
+    await photo('01-work');
+    await link.tap();
+    const p = page.locator('[data-block-id="' + block + '"]');
+    await expect(p).toContainText('We leave.', {timeout:30000});
+    await photo('02-tap-open');
+    await p.tap();
+    await p.locator('[contenteditable=true]').press(textEnd);
+    await page.keyboard.insertText(' By train.');
+    await expect.poll(stored, {timeout:30000}).toBe('We leave. By train.');
+    await photo('03-edited');
+    const open = async () => {
+      await page.setViewportSize({width:390,height:844});
+      await page.goto(ORIGIN + path);
+      await expect(p).toContainText('We leave. By train.', {timeout:30000});
+      const close = page.getByRole('button',{name:'Close (Esc)'}).last();
+      if (await close.isVisible()) await close.tap();
+    };
+    const check = async (name:string, walk:()=>Promise<void>) => {
+      try { await open(); await walk(); }
+      catch (error) {
+        await photo(name + '-stopped');
+        expect.soft(false, name + ' ' + String(error).split('\n')[0]).toBe(true);
+      }
+    };
+    const chat = page.getByTestId('chat-panel');
+    const start = async () => {
+      await page.getByRole('button',{name:/^Chat/}).last().tap();
+      await expect(chat).toBeVisible();
+    };
+    const message = chat.getByRole('combobox',{name:'Message'});
+    await check('04-chat', async () => {
+      await start();
+      await message.tap();
+      await page.keyboard.insertText('Bring a ticket?');
+      await page.setViewportSize({width:390,height:488});
+      await photo('04-short');
+      await chat.getByRole('button',{name:'Send',exact:true}).tap();
+      await expect(message).toHaveText('');
+      await expect(chat).toContainText('Bring a ticket?');
+      await photo('05-sent');
+      await open();
+      if (!await chat.isVisible()) await start();
+      await expect(chat).toContainText('Bring a ticket?');
+      await photo('06-reopened');
+    });
+    await check('07-photo', async () => {
+      await start();
+      const attach = chat.getByRole('button',{name:'Attach files'});
+      await photo('07-attach');
+      const [picker] = await Promise.all([page.waitForEvent('filechooser'),attach.tap()]);
+      await picker.setFiles({name:'ticket.png',mimeType:'image/png',buffer:await p.screenshot()});
+      await message.tap();
+      await page.keyboard.insertText('Ticket photo');
+      await photo('08-ready');
+      await chat.getByRole('button',{name:'Send',exact:true}).tap();
+      await expect(message).toHaveText('');
+      await expect(chat).toContainText('Ticket photo');
+      await photo('09-photo-sent');
+      await open();
+      if (!await chat.isVisible()) await start();
+      await expect(chat).toContainText('Ticket photo');
+      await photo('10-photo-reopened');
+    });
+    await check('11-select', async () => {
+      const at = await p.boundingBox();
+      const session = await context.newCDPSession(page);
+      await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:at!.x+53,y:at!.y+14}]});
+      // Duration of a long press, independent of page readiness.
+      await new Promise(resolve=>setTimeout(resolve,850));
+      await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      await session.detach();
+      await expect.poll(()=>page.evaluate(()=>String(getSelection()).trim())).toMatch(/\w/);
+      await photo('11-selection');
+      await page.getByRole('button',{name:'Annotate',exact:true}).tap();
+      const panel=page.getByRole('dialog',{name:'Annotate selection'});
+      await panel.getByRole('combobox',{name:'Message'}).tap();
+      await page.keyboard.insertText('Which train?');
+      await photo('12-annotation');
+      await panel.getByRole('button',{name:/^(Send|Comment)$/}).tap();
+      await expect(panel).toHaveCount(0);
+      await expect(page.getByText('Which train?', {exact:true}).first()).toBeVisible();
+      await photo('13-comment');
+    });
+  },undefined,{networkColab:true});
+});
