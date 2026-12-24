@@ -139,6 +139,7 @@ type PageResult struct {
 	Ops      []AppliedOp
 	Replaced map[string]any  // blocks as they were, where the change took content away
 	Typed    map[string]bool // of those, the ones that only typing changed
+	Receipt  BlockReceipt    // what the edits of blocks did
 }
 
 // ApplyChange makes a change on a page: all of it, or nothing. trash is the
@@ -152,12 +153,13 @@ func ApplyChange(p PageState, trash map[string]any, ops []PageOp, attribution ma
 	maps.Copy(before.Blocks, trash)
 	now, edited := before, map[string]bool{}
 	var done []AppliedOp
+	receipt := BlockReceipt{Ops: []map[string]string{}, Dropped: []map[string]any{}}
 	for _, op := range ops {
 		was := now
 		var err error
 		switch {
 		case op.Edit != nil:
-			now, err = editPage(now, op.Edit, attribution)
+			now, err = editPage(now, op.Edit, attribution, &receipt)
 		case op.Text != nil || op.Format != nil:
 			now.Blocks, err = withBlock(now.Blocks, op.ID, func(b fieldsMap) error { return changeText(now.Blocks, b, op) })
 			if err != nil {
@@ -181,7 +183,9 @@ func ApplyChange(p PageState, trash map[string]any, ops []PageOp, attribution ma
 			done = append(done, change)
 		}
 	}
-	return settle(p, before, now, done, edited), nil
+	r := settle(p, before, now, done, edited)
+	r.Receipt = receipt
+	return r, nil
 }
 
 // ReplaceContent is the change that gives a page this content.
@@ -302,17 +306,20 @@ func changeText(blocks, block fieldsMap, op PageOp) error {
 	return err
 }
 
-// editPage makes a structured edit. Only changed blocks are checked again.
-func editPage(p PageState, structured, attribution fieldsMap) (PageState, error) {
+// editPage makes a structured edit, and adds what it did with blocks to receipt.
+// Only changed blocks are checked again.
+func editPage(p PageState, structured, attribution fieldsMap, receipt *BlockReceipt) (PageState, error) {
 	body := obj(structured["body"])
 	switch structured["kind"] {
 	case "conversion", "purge", nil:
 		return p, ErrInvalid
 	case "blocks":
-		blocks, err := changeBlocks(p.Blocks, body, attribution, nil)
+		var did BlockReceipt
+		blocks, err := changeBlocks(p.Blocks, body, attribution, &did)
 		if err != nil {
 			return p, err
 		}
+		receipt.Ops, receipt.Dropped = append(receipt.Ops, did.Ops...), append(receipt.Dropped, did.Dropped...)
 		ops := body["ops"].([]any)
 		for _, op := range ops {
 			if obj(op)["action"] == "add-row" && tableRows(blocks, stringOf(obj(op)["id"])) > blockTableRows {

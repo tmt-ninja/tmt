@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -80,7 +81,7 @@ func checkBlock(ctx context.Context, o *page.Owner, id, block string) error {
 func linkableBlock(blocks object, block string) error {
 	entry, ok := blocks[block].(object)
 	if !ok || colabschema.BlockHidden(blocks, block) || entry["type"] == "row" {
-		return errors.New("COLAB_BLOCK_NOT_FOUND")
+		return pageops.ErrNoBlock
 	}
 	return nil
 }

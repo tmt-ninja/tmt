@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 )
@@ -256,12 +257,12 @@ func (c *command) blockLock(ctx context.Context, id string, args []string) error
 		ids := map[string]bool{}
 		named := []any{}
 		for _, arg := range args {
-			key, e := resolveBlock(id, blocks, arg)
+			key, e := pageops.Resolve(id, blocks, arg)
 			if e != nil {
 				return lockChange{}, e
 			}
 			if blocks[key] == nil {
-				return lockChange{}, errors.New("COLAB_BLOCK_NOT_FOUND")
+				return lockChange{}, pageops.ErrNoBlock
 			}
 			if !ids[key] {
 				ids[key] = true
