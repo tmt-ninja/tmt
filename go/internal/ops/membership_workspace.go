@@ -267,7 +267,7 @@ func createSquad(core *Core, config *Config, name string, leader *string, member
 		}
 		if reviewed != nil {
 			if err := plan.sameAs(reviewed); err != nil {
-				return Outcome{}, err
+				return done(Obj("coreLeads", plan.preview.document)), nil
 			}
 		}
 		reviewed = plan.preview

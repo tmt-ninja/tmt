@@ -169,3 +169,69 @@ func TestWorkspaceAlreadyInSquad(t *testing.T) {
 		})
 	}
 }
+
+func TestChangedLeadReviewReturnsToCancel(t *testing.T) {
+	f := newLeadFixture(t)
+	squad := &Squad{Name: "a", RoomID: "a"}
+	member := leadTwo
+	first, err := setReviewedLead(f.core, squad, &member, nil)
+	if err != nil || !first.Complete {
+		t.Fatal(err, Encode(first.Document))
+	}
+	old, err := leadsPreviewFrom(first.Document.Get("coreLeads"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.leads(`{"identityId":"` + leadOne + `","name":"one","retired":false}`)
+	next, err := setReviewedLead(f.core, squad, &member, old)
+	op := &workspaceOperation{kind: "lead", member: &member, room: &roomTarget{"a", "a", 1}}
+	draft := &workspaceDraft{kind: kindLead, stage: stagePending, operation: &workspaceChange{membership: op, leads: old}}
+	app := &boardApp{form: draft}
+	app.finishedWorkspace(next.Document, next.Complete, err)
+	if draft.stage != stageReview || draft.review.Focus != reviewCancel(false) || draft.operation.membership != op || draft.operation.leads == old || strings.Contains(draft.reviewText(), "external") || !strings.Contains(draft.reviewText(), "two") {
+		t.Fatalf("review %q, stage %v, result %s", draft.reviewText(), draft.stage, draft.result)
+	}
+	f.untouched(t)
+}
+
+func TestIncompleteSquadRereadsBeforeDeleteReview(t *testing.T) {
+	for _, which := range []string{"partial", "missing member", "moved", "unavailable"} {
+		t.Run(which, func(t *testing.T) {
+			root, core := newDeleteFixture(t)
+			a := sceneBoard(t, boardLooks()[0].look)
+			s := a.snapshot()
+			s.Roster.Squads = []OpsSquad{{RoomID: departRoom, Name: "product", Observation: ObservationPartial}}
+			if which == "missing member" {
+				s.Roster.Squads[0].Observation = ObservationComplete
+				s.Roster.Squads[0].Members = []string{"absent"}
+				s.Rows[squadTarget(departRoom)] = Obj("name", "product", "revision", Num(3))
+			}
+			a.workspace.Selected = ptr(squadTarget(departRoom))
+			a.deleteSquadBegin()
+			if a.form != nil || len(a.jobs) != 1 {
+				t.Fatal("expected one read before review")
+			}
+			if which == "moved" {
+				a.workspace.Selected = ptr(poolTarget())
+			}
+			if which == "unavailable" {
+				core = fakeTMT(t, `echo '{"error":{"code":"UNAVAILABLE","message":"tmux did not answer."}}'; exit 1`)
+			}
+			runJobs(t, a, core)
+			if which == "moved" || which == "unavailable" {
+				if a.form != nil {
+					t.Fatal("opened stale review")
+				}
+				if which == "unavailable" && (a.notice == nil || !strings.Contains(a.notice.text, "tmux did not answer")) {
+					t.Fatal(a.notice)
+				}
+			} else if a.form == nil || a.form.stage != stageReview || a.form.review.Focus != reviewCancel(false) || len(a.form.close.squad.members) != 1 || a.form.close.squad.members[0] != [2]string{departWorker, "worker"} {
+				t.Fatal("wrong roster or focus", a.form)
+			}
+			calls, _ := os.ReadFile(filepath.Join(root, "calls"))
+			if strings.Contains(string(calls), "room leave") || strings.Contains(string(calls), "rooms.retire") {
+				t.Fatal(string(calls))
+			}
+		})
+	}
+}

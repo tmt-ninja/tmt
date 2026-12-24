@@ -189,8 +189,8 @@ func TestNewMemberRefreshesChangedLaunchWithoutRunningIt(t *testing.T) {
 	if problem != "" || c.stage != memberStageForm || next.name != "night-2" || len(next.outer) == 0 || next.outer[0] != "changed" || c.notice == nil {
 		t.Fatalf("review %v, problem %q, notice %v", next, problem, c.notice)
 	}
-	if c.at != focusCancel || !strings.Contains(screenOf(app, 160, 48), "changed ") {
-		t.Fatal("changed command or Cancel focus missing")
+	if c.at != focusCancel || !strings.Contains(screenOf(app, 160, 48), "changed ") || *c.notice != "The start command changed. Check it, then start." {
+		t.Fatal("changed command, notice or Cancel focus missing")
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("old command ran", err)
@@ -202,7 +202,7 @@ func TestNewMemberRetriesTemplatesInPlace(t *testing.T) {
 	app.workspaceAction("NewMember")
 	c := app.newMember
 	runJobs(t, app, fakeTMT(t, "exit 1"))
-	if c.notice == nil || !strings.Contains(screenOf(app, 120, 40), "Enter to retry") {
+	if c.notice == nil || !strings.Contains(screenOf(app, 120, 40), "TMT could not read how to start here. ⏎ tries again.") {
 		t.Fatal("missing retry")
 	}
 	pressKey(app, tui.KeyEnter, 0)

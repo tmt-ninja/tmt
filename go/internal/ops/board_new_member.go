@@ -697,7 +697,7 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 	}
 	loadingText := "Loading host templates…"
 	if c.notice != nil {
-		loadingText = "Host templates unavailable. Press Enter to retry."
+		loadingText = "TMT could not read how to start here. ⏎ tries again."
 	}
 	switch {
 	case c.stage == memberStageForm && c.loaded == nil:

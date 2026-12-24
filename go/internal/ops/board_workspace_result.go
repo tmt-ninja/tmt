@@ -111,7 +111,10 @@ func (a *boardApp) finishedWorkspace(document any, complete bool, err *SquadErro
 		return
 	}
 	leads := Path(document, "coreLeads")
-	if err == nil && complete && Path(leads, "status") == "preview" {
+	// Reopen only a standalone lead change. A squad created before
+	// its lead changed must still report that partial result.
+	leadReview := a.form != nil && a.form.kind == kindLead && Path(document, "changed") == false && Path(document, "created") == nil
+	if err == nil && (complete || leadReview) && Path(leads, "status") == "preview" {
 		preview, previewErr := leadsPreviewFrom(leads)
 		if previewErr == nil && a.form != nil && a.form.stage == stagePending && a.form.operation != nil {
 			draft := a.form

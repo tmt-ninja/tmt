@@ -141,29 +141,62 @@ func (a *boardApp) deleteSquadBegin() {
 		return
 	}
 	snapshot, target := a.snapshot(), a.workspaceRoom(selected.Room)
-	var squad *OpsSquad
-	if snapshot != nil {
-		for index := range snapshot.Roster.Squads {
-			if snapshot.Roster.Squads[index].RoomID == selected.Room {
-				squad = &snapshot.Roster.Squads[index]
-			}
-		}
-	}
+	squad := a.rosterSquad(selected.Room)
 	if target == nil || squad == nil {
-		a.say("The squad is not fully observed; refresh first.")
+		a.readDeleteSquad(*selected)
 		return
+	}
+	// The sorted list omits missing identities. Check every link first.
+	for _, id := range squad.Members {
+		if found := snapshot.Roster.Members[id]; found == nil || found.ID != id {
+			a.readDeleteSquad(*selected)
+			return
+		}
 	}
 	var members [][2]string
 	for _, id := range placementMembers(&snapshot.Roster, &selected.Room) {
-		found, ok := snapshot.Roster.Members[id]
-		if !ok || found == nil {
-			a.say("The squad is not fully observed; refresh first.")
-			return
-		}
+		found := snapshot.Roster.Members[id]
 		members = append(members, [2]string{found.ID, found.Name})
 	}
-	lead := squad.Lead != nil
-	a.form = &workspaceDraft{kind: kindDeleteSquad, stage: stageReview, room: target, identities: snapshot.Roster.Members,
+	a.reviewDeleteSquad(target, members, squad.Lead != nil)
+}
+
+func (a *boardApp) readDeleteSquad(selected OpsTarget) {
+	viewer, prior := a.viewer(), a.form
+	requested := roomTarget{id: selected.Room, name: selected.Room}
+	if held := a.rosterSquad(selected.Room); held != nil {
+		requested.name = held.Name
+	}
+	a.submit("Checking squad membership…", func(core *Core) func(*boardApp) {
+		squad, err := requested.current(core)
+		var target roomTarget
+		var members []*Member
+		if err == nil {
+			var room any
+			members, room, err = squad.RosterSnapshot(core, false)
+			if err == nil {
+				target, err = deletionTarget(squad, room)
+			}
+		}
+		return func(a *boardApp) {
+			if a.form != prior || !a.stripEnabled() || a.snapshot() == nil || a.tab != TabAgents || a.workspace.Selected == nil || *a.workspace.Selected != selected || !sameViewer(viewer, a.viewer()) {
+				return
+			}
+			if err != nil {
+				a.say("Nothing deleted. TMT could not read the squad. " + singleLine(err.Message))
+				return
+			}
+			rows := make([][2]string, 0, len(members))
+			for _, member := range members {
+				rows = append(rows, [2]string{member.ID, member.Name})
+			}
+			a.reviewDeleteSquad(&target, rows, len(leadsOf(members)) != 0)
+		}
+	})
+}
+
+func (a *boardApp) reviewDeleteSquad(target *roomTarget, members [][2]string, lead bool) {
+	a.form = &workspaceDraft{kind: kindDeleteSquad, stage: stageReview, room: target, identities: a.snapshot().Roster.Members,
 		shown: true, losesLead: lead, review: reviewStart(kindDeleteSquad, false),
 		close: &closeDialog{viewer: a.viewer(), squad: &frozenSquad{room: *target, members: members, lead: lead}}}
 	if lead {

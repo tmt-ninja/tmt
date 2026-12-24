@@ -203,7 +203,7 @@ func launchMember(core *Core, review *memberReview) (launchResult, *SquadError) 
 		return launchResult{changed: loaded}, err
 	}
 	if loaded.executable != review.command[0] || !slices.Equal(again, outer) {
-		return launchResult{changed: loaded}, launchUnavailable("Host command changed. Nothing launched.")
+		return launchResult{changed: loaded}, launchUnavailable("The start command changed. Check it, then start.")
 	}
 	// Core owns name canonicalization: an alias is refused too.
 	if _, err := core.JSONWithOperands([]string{"identity", "show"}, []string{review.name}); err == nil {
