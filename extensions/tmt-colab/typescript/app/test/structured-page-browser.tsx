@@ -525,6 +525,8 @@ const LAYOUT_PAGE: BlockRecord[] = (() => {
     },
     question('q1'),
     question('q2', 'root', false),
+    block('toggle', 'card', undefined, { title: 'More', collapsible: true }),
+    block('toggle-p', 'paragraph', 'Extra detail', {}, 'toggle'),
   ];
 })();
 

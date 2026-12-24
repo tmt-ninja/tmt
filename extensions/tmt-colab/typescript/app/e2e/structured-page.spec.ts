@@ -7476,7 +7476,7 @@ for (const dir of ['ltr', 'rtl'] as const)
     const aligned = async () => {
       const box = (await doc.boundingBox())!;
       const edge = dir === 'ltr' ? box.x + box.width - 24 : box.x;
-      for (const id of ['prose', 'in-p', 'plain-p'])
+      for (const id of ['prose', 'in-p', 'plain-p', 'toggle-p'])
         await expect.poll(async () => (await action(id).boundingBox())?.x).toBeCloseTo(edge, 0);
       for (const id of ['quote', 'first', 'second'])
         await expect.poll(async () => (await marker(id).boundingBox())?.x).toBeCloseTo(edge, 0);

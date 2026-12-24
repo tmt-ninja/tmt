@@ -1698,7 +1698,7 @@ for (const width of [1440, 1280]) {
       };
       for (const at of [901, 1024, 1280, 1440, 1600]) {
         await page.setViewportSize({ width: at, height: 900 });
-        // Wait for the ResizeObserver-owned lane to apply the new measure, then check that it
+        // Wait for the new viewport width to take effect, then check that the lane
         // stays there on successive animation frames.
         await expect.poll(() => plainAction.evaluate(laneOffset)).toBeCloseTo(4, 0);
         const frames: number[] = [];
