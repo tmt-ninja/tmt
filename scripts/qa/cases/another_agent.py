@@ -52,14 +52,14 @@ def switch(w):
     w.check(DRAFT in board.text() and DRAFT not in seen['anna'], 'the text begun for anna is still there, and was not sent', board.text()[-2500:])
 
 
-def sentence(text):
+def sentence(text, pause=1):
     """A person types to bert at once. The list has the keyboard, so nothing of it may change a member or run anywhere."""
     def case(w):
         _, board = clicked(w)
         before, ran = w.must('ls'), w.home + '/ran'
         for key in text:
             board.send(key, .06)
-        time.sleep(1)
+        time.sleep(pause)
         board.send('\r', 3)
         after = w.must('ls')
         w.check(before == after, f'"{text}" and Enter right after the click change no member', f'before:\n{before}\nafter:\n{after}')
@@ -67,6 +67,23 @@ def sentence(text):
     return case
 
 
+def command(w):
+    """The other side of `sentence-bang`: ! still opens the form of a command, and Enter runs it once it can be read."""
+    _, board = clicked(w)
+    ran = w.home + '/ran'
+    for key in '!touch $HOME/ran':
+        board.send(key, .06)
+    time.sleep(1)
+    w.check('touch $HOME/ran' in board.text() and not os.path.exists(ran), 'the form shows the whole command, and it did not run yet', board.text()[-2500:])
+    board.send('\r')
+    try:
+        until('the command', lambda: os.path.exists(ran), 5, Failed)
+    except Failed:
+        pass
+    w.check(os.path.exists(ran), 'Enter in the open form runs it', board.text()[-2500:])
+
+
 if __name__ == '__main__':
     main({'switch': switch, 'sentence': sentence('ok yes do it'), 'sentence-x': sentence('x-ray the build'),
-          'sentence-t': sentence('try it; echo it >$HOME/ran')}, __doc__)
+          'sentence-t': sentence('try it; echo it >$HOME/ran'),
+          'sentence-bang': sentence('!touch $HOME/ran', .06), 'command': command}, __doc__)

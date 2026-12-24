@@ -146,7 +146,7 @@ func baselineCommand(req object) (object, error) {
 				return nil, err
 			}
 			reply["chunks"] = encodedList(updates)
-		} else if _, err := contentUpdates(d, true, before, view, chunk); err != nil {
+		} else if _, err := contentUpdates(d, true, true, before, view, chunk); err != nil {
 			return nil, err
 		}
 		update, err = canonicalUpdate(crdt.EncodeStateAsUpdateV1(d, nil))
@@ -270,7 +270,11 @@ func prepareCommand(frame []byte) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	updates, err := changeContent(d, inputs, before, next, updateBytes-1024)
+	change := changeContent
+	if isWriteBack(req) {
+		change = changeInSteps
+	}
+	updates, err := change(d, inputs, before, next, updateBytes-1024)
 	if err != nil {
 		return nil, err
 	}
@@ -282,6 +286,12 @@ func prepareCommand(frame []byte) (object, error) {
 		batch = object{"kind": "updates", "updates": encodedList(updates)}
 	}
 	return object{"batch": batch, "projection_digest": digest}, nil
+}
+
+// isWriteBack reports whether an edit is the page's owner writing back what so
+// far only the page store has.
+func isWriteBack(req object) bool {
+	return asObject(req["structured"])["kind"] == "content"
 }
 
 // viewDigest names a projection by its canonical JSON.

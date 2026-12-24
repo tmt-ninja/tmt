@@ -73,7 +73,10 @@
     {
       "name": "close-claude",
       "runs": 3,
-      "what": "stop --close, Claude"
+      "what": "stop --close, Claude",
+      "open": [
+        8858
+      ]
     },
     {
       "name": "close-codex",
@@ -83,12 +86,18 @@
     {
       "name": "marks-lost",
       "runs": 3,
-      "what": "the driver's file is gone"
+      "what": "the driver's file is gone",
+      "open": [
+        8858
+      ]
     },
     {
       "name": "marks-damaged",
       "runs": 3,
-      "what": "the driver's file is damaged"
+      "what": "the driver's file is damaged",
+      "open": [
+        8858
+      ]
     }
   ],
   "automated_by": "Go tests of the Rex driver cover single calls, not a restart"

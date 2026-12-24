@@ -62,7 +62,7 @@ func TestBoardCronReview(t *testing.T) {
 				return b
 			}
 			b := draw(110, 38)
-			if !bufferContains(b, "next 24h: 48") || !bufferContains(b, "Next:") || key != 'n' && !bufferContains(b, "Viewed revision: 17") {
+			if !bufferContains(b, "next 24h: 48") || !bufferContains(b, "Next:") || bufferContains(b, "revision") {
 				t.Fatal(d.review.text)
 			}
 			draw(14, 6)

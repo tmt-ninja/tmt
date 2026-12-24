@@ -402,7 +402,7 @@ recorded agent process lived there for 3 seconds, `failed` that its command or a
 `unconfirmed` that neither was seen in time, for example because an older agent of the member has
 not ended yet. The command alone never counts as a start. A failed or unconfirmed start makes the
 restore partial, with exit 1. A failed start whose conversation could not be opened names
-`tmt resume --retry` first; `--new` follows as the way to a new conversation. Restore starts a
+the plain `tmt resume`, which tries it again. Restore starts a
 server in `tmux-<uid>` only when it made that directory or finds a real one that belongs to this
 user and is closed to other users; otherwise it opens nothing there and says why. When none of the
 saved members exist in this data directory, a full restore opens nothing and returns

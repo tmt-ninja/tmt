@@ -113,7 +113,7 @@ func (h *ShareService) failed(w http.ResponseWriter, err error) {
 		h.refuse(w, http.StatusConflict, "SHARE_OPEN")
 	case errors.Is(err, errShareExists), errors.Is(err, pagestore.ErrAddressTaken):
 		h.refuse(w, http.StatusConflict, "SHARE_EXISTS")
-	case errors.Is(err, colabstore.ErrCapacity), errors.Is(err, colabstore.ErrSpaceFull), errors.Is(err, colabstore.ErrSpaceUsedUp):
+	case errors.Is(err, colabstore.ErrCapacity):
 		h.refuse(w, http.StatusRequestEntityTooLarge, "CAPACITY")
 	case errors.Is(err, errShareInvalid):
 		h.refuse(w, http.StatusBadRequest, "INVALID")

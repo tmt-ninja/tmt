@@ -128,6 +128,12 @@ func (c *CoreClient) checkUntil(agent string, lines *uint64, stop func() bool, d
 	return reply, err
 }
 
+// EnsureClock lets Core bring its background clock back when it is gone. Core
+// decides, so there is nothing to report. No request of a browser reaches it.
+func (c *CoreClient) EnsureClock(stop func() bool) {
+	_, _ = c.call([]string{"api"}, apiInput("service.ensure", empty{}), stop, time.Now().Add(CoreCall), OutputLimit)
+}
+
 // API sends one public api request with an output bound.
 func (c *CoreClient) API(input []byte, stop func() bool, limit int) (jsontext.Value, error) {
 	return c.call([]string{"api"}, input, stop, time.Now().Add(CoreCall), limit)

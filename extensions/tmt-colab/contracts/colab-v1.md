@@ -2128,7 +2128,7 @@ followed again in that process, and the difference is reported without any conte
 
 - **Written back** five seconds after the last letter, at the latest 30 seconds after the first one,
   before a command or a button reads or writes the page, and when the serve stops. All of it becomes one
-  signed update. It is stored only if `space.db` still has the content that the text was typed on;
+  signed update, or several in one transaction when one may not hold it. It is stored only if `space.db` still has the content that the text was typed on;
   otherwise the page store follows that first and tries again.
 - **The mark.** Before the first such change of a page is stored, `space.db` gets a row for the page in
   `unwritten_pages` and its version becomes 31, one above the schema's. Writing back removes the row in
@@ -2146,7 +2146,7 @@ followed again in that process, and the difference is reported without any conte
   its author and stays also if the command then fails. While another process holds the lock the command
   waits or is refused as any write is. If the page store or its key cannot be opened, the command names
   the cause and leaves both files as they are.
-- **A full page** is combined once, as `page compact` does, to make room for what was typed.
+- **A full page** is combined once, as for [any other write](#decoder-isolation-compaction-and-limits), to make room for what was typed.
 
 #### A tab on its page
 
@@ -2473,9 +2473,13 @@ pair atomically prunes both covered prefixes and superseded unpinned checkpoints
 After a prune commits, the local Store best-effort returns up to 64 free SQLite pages
 to disk with incremental vacuum; reclaim failure never fails or rolls back the write.
 
-Every edit the serve commits combines its own tail once that is due: a CLI write or an HTML save
-before its receipt, any other browser edit after it. Typing without a pause therefore does not fill
-the page's limit of recent changes. The serve also cleans idle pages, one page a minute at most and
+Every edit the serve commits, and every update it takes from another device, combines the tails
+that are due: a CLI write or an HTML save before its receipt, any other browser edit or update after
+it. The tail of each owner device is due from 50 changes or 1 MiB, and all of them together from 100
+changes or 2 MiB, whether the page's history is shared or not; another device's tail is combined by an
+[owner fold](#owner-fold-3983). Writing without a pause, from any number of owner devices, therefore
+does not fill the page's limit of recent changes. A write that still meets that limit, of whatever
+kind, has every owner device's tail combined once and goes on. The serve also cleans idle pages, one page a minute at most and
 without requiring an object channel. A page is idle after five minutes with no write, or after an hour while it holds an
 unreleased edit lock. The visit reads the page and prepares its changes on a decoder of its own with
 no lock held. The serving path's locks cover only each commit, whose equality guard and publication
@@ -6492,7 +6496,8 @@ running Colab and Remote services and never starts another service, pairs a brow
 changes access or writes content. Explicit opening ignores the automatic-open setting
 and noninteractive-terminal suppression, using the shared `tmt-invoke` opener; like every
 browser handoff it only prints the link under an agent (nonempty `TMT_AGENT`) unless
-`--open` is passed. `--no-open` and `--json` suppress launching. Missing, deleted and ambiguous pages refuse
+`--open` is passed. Over SSH without a display it also opens nothing unless `--open` is passed:
+it prints the link, and on standard error the tunnel command for the other computer. `--no-open` and `--json` suppress launching. Missing, deleted and ambiguous pages refuse
 before opening. Archived pages print their link and open read-only in the paired local browser. An unavailable
 service prints the current link/path and next step. Opener failure warns once and
 retains the link. JSON adds `spaceId`, full `pageId` (null for home), `running` and
@@ -8208,7 +8213,8 @@ codes apply; failures exit 1. The browser home empty state names this command.
 `tmt colab page read <page> [--json]` captures existing state through the
 owner-authenticated fold and isolated decoder. Raw stdout is exact admitted UTF-8
 source, without an added newline; stderr carries the verified head, epoch and
-page revision. JSON is `{spaceId,pageId,source,title,epoch,membershipHead,
+page revision. A page of blocks and a dashboard have no source: without `--json` the command refuses
+with `COLAB_INPUT_INVALID` and names the command that reads them. JSON is `{spaceId,pageId,source,title,epoch,membershipHead,
 revision,memoryLimit,usage}` (`usage` is defined under
 [Page usage and requested compaction](#page-usage-and-requested-compaction-2846)) with optional bounded `publisherAgent` and `originalAuthor` and optional complete `creationRecipient`, omitted
 when absent. `membershipHead` is `{revision,statementHash}` with decimal
@@ -8673,8 +8679,8 @@ its own to combine, naming `tmt colab page compact`.
 
 The numbers are the write path's own: the tail count and bytes `admit_deltas` refuses at, and the
 gzipped state `admit_gzip` refuses at. A refusal caused by the tail (`COLAB_CAPACITY`: more than
-200 changes or 4 MiB since the checkpoints) names `tmt colab page compact <page>` before the
-export-and-recreate way out; one caused by the source size or the gzipped state does not, because
+200 changes or 4 MiB since the checkpoints) comes only after combining could not make room, and
+names `tmt colab page compact <page>` before the export-and-recreate way out; one caused by the source size or the gzipped state does not, because
 combining changes does not make those smaller.
 
 `tmt colab page compact <page> [--json]` combines the root-local device's own stream, then folds the

@@ -85,26 +85,23 @@ test('creating past the 2 MiB source limit refuses by name and creates nothing',
       };
     expect(read(small.pageId).source).toBe(replacement);
 
-    // A fresh 2 MiB tail plus a fully different 2 MiB replacement exceeds the
-    // retained 4 MiB budget. Refusal preserves both exact source and revision.
-    const before = read(atLimit.pageId);
-    let replace = '';
-    try {
-      run(
-        world,
-        world.binaries.colab,
-        patchArgs(world, atLimit.pageId, ['--file', '-', '--json']),
-        'z'.repeat(2 * MIB),
-      );
-    } catch (error) {
-      replace = (error as Error).message;
-    }
-    expect(replace).toContain('COLAB_CAPACITY');
-    expect(replace).toContain(atLimit.pageId);
-    expect(replace).toContain('4 MiB');
-    expect(replace).toContain('tmt colab export');
-    expect(read(atLimit.pageId)).toEqual(before);
-    expect(before.source).toBe(atLimitSource);
+    // A fresh 2 MiB tail plus a fully different 2 MiB replacement exceeds the retained 4 MiB
+    // budget. The tail is combined once, and the edit goes through (#8976).
+    expect(read(atLimit.pageId).source === atLimitSource).toBe(true);
+    const next = 'z'.repeat(2 * MIB);
+    run(
+      world,
+      world.binaries.colab,
+      patchArgs(world, atLimit.pageId, ['--file', '-', '--json']),
+      next,
+    );
+    expect(read(atLimit.pageId).source === next).toBe(true);
+    const door = await startDoor(world, await freePort());
+    const page = await openPage(door, await pairBrowser(world, 'limit-reader'), atLimit);
+    await page.reload();
+    await (await pageAction(page, 'Source')).click();
+    const box = page.getByRole('textbox', { name: 'Page source', exact: true });
+    expect((await box.inputValue()) === next).toBe(true);
     let refusal = '';
     try {
       createPage(world, 'Over the limit', text(2 * MIB + 1));

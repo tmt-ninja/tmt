@@ -58,7 +58,7 @@ func TestAPageNearItsLimitComesHomeWithItsComments(t *testing.T) {
 	for _, count := range []int{2047, 2048} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			f, h := sharingFixture(t)
-			must(t, f.fill(t.Context(), id(1), grown(f.blocks(t), count, 1)))
+			must(t, f.Server.fill(t.Context(), id(1), grown(f.blocks(t), count, 1)))
 			f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
 			h.Lock()
 			for _, p := range h.pages {
@@ -92,6 +92,26 @@ func TestAPageNearItsLimitComesHomeWithItsComments(t *testing.T) {
 				t.Fatalf("%q", said)
 			}
 		})
+	}
+}
+
+func TestAPageWithTooManyChangesTakesItsTextHome(t *testing.T) {
+	f, h := sharingFixture(t)
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	f.fill(t)
+	h.Lock()
+	for _, p := range h.pages {
+		p["blocks"].(object)[id(typedBlock)].(object)["text"] = object{"s": "Changed there.", "marks": []any{}}
+	}
+	h.Unlock()
+	if stopped := f.guestAction(t, 101, "share.stop", object{}, 200); stopped["saved"] != nil {
+		t.Fatal(stopped)
+	}
+	if got := text(f.blocks(t)[id(typedBlock)]); got != "Changed there." {
+		t.Fatal(got)
+	}
+	if u := f.usage(t); u.Updates >= u.UpdateLimit {
+		t.Fatal("not combined:", u)
 	}
 }
 
@@ -147,7 +167,7 @@ func TestFourMegabytesOfTextComeHome(t *testing.T) {
 			if refused := (codedError{}); !errors.As(err, &refused) || refused.code != "COLAB_SHARE_TOO_LARGE" {
 				t.Fatal(err)
 			}
-			must(t, f.fill(t.Context(), saved, object{})) // it is not closed
+			must(t, f.Server.fill(t.Context(), saved, object{})) // it is not closed
 		})
 	}
 }

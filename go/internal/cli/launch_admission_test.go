@@ -51,7 +51,7 @@ func TestForegroundLaunchAdmissionMatchesNativeOutcomes(t *testing.T) {
 		{"live", false, runtime.Observation{State: runtime.Alive, Incarnation: exact}, attached, false, false},
 		{"stopped", false, runtime.Observation{State: runtime.Suspended, Incarnation: exact}, attached, false, false},
 		{"resume live", true, runtime.Observation{State: runtime.Alive, Incarnation: exact}, attached, false, false},
-		{"resume unknown", true, runtime.Observation{}, "TMT cannot confirm that the recorded agent in pane %1 has ended.", false, false},
+		{"resume unknown", true, runtime.Observation{}, "TMT could not read process 4242 of Direct, which may still run in pane %1. No new agent was launched.", false, false},
 		{"gone", false, runtime.Observation{State: runtime.Gone}, "", true, false},
 		{"resume gone", true, runtime.Observation{State: runtime.Gone}, "", true, false},
 		{"reused pid", false, reused, "", true, false},

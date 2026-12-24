@@ -1,0 +1,44 @@
+{
+  "id": "QA-152",
+  "title": "Comments, pictures and foreign blocks on a shared page",
+  "area": "colab",
+  "severity": "medium",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
+    "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one.",
+    "Before the sharing, the page has a small picture, one at the present size limit of Colab, an HTML block, a mockup, a question and a work item."
+  ],
+  "steps": [
+    "Each person comments on a passage, answers the other one, changes and deletes an own comment. An MCP client comments, too.",
+    "Try to change or to delete the comment of somebody else, also of a person with the same link, and to resolve a thread.",
+    "Try to change the HTML block, the mockup, the question and the work item.",
+    "The second person mentions an agent in a comment."
+  ],
+  "expect": [
+    "Comments and answers are equal at both people and for the MCP client, with the name that the person chose or that the MCP address has.",
+    "Both pictures are drawn at both people. The HTML block, the mockup, the question and the work item are shown.",
+    "What cannot be changed here offers no control for it, or says so with the reason. A request made by hand is refused.",
+    "The mention wakes no agent, and the page does not promise that it does."
+  ],
+  "symptom": [
+    "A picture stays an empty frame at the other person."
+  ],
+  "control": "A plain comment arrives.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}

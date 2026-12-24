@@ -18,9 +18,11 @@ const (
 	usageFineMaxWindow   = 60 * 60 * 1000
 	usageRollupWidth     = 300000
 	usageRollupRetention = 32 * core.RetentionDayMs
-	usageMaxBuckets      = 720
-	usageMaxWakeTurns    = 1000
-	wakeTurnRetention    = 30 * core.RetentionDayMs
+	// A bucket of this width holds at least one whole rollup slot.
+	usageWideBucket   = 2 * usageRollupWidth
+	usageMaxBuckets   = 720
+	usageMaxWakeTurns = 1000
+	wakeTurnRetention = 30 * core.RetentionDayMs
 )
 
 var _ ports.UsageStore = (*Storage)(nil)
@@ -90,11 +92,7 @@ func readConsumptionIdentity(r records, id core.IdentityID, q core.ConsumptionHi
 	}
 	history.Found, history.Retired = true, retired
 
-	fine, err := readUsageBuckets(r, id, page.RetainedFromMs, page.ThroughMs, false)
-	if err != nil {
-		return history, err
-	}
-	if err := selectClosedUsageSeed(&history, fine); err != nil {
+	if err := readClosedUsageSeed(r, &history, page.RetainedFromMs, page.ThroughMs); err != nil {
 		return history, err
 	}
 	if !history.Reporting {
@@ -106,10 +104,20 @@ func readConsumptionIdentity(r records, id core.IdentityID, q core.ConsumptionHi
 	}
 
 	rollupThrough := page.ThroughMs / usageRollupWidth * usageRollupWidth
-	var longest uint64
+	var longest, longestFine uint64
 	for _, window := range q.WindowsMs {
-		if window > usageFineMaxWindow {
+		switch {
+		case window > usageFineMaxWindow:
 			longest = max(longest, window)
+		case usageBucketWidth(window, usageFineWidth, q.MaxBuckets) < usageWideBucket:
+			longestFine = max(longestFine, window)
+		}
+	}
+	var fine []storedUsageBucket
+	if longestFine > 0 {
+		fine, err = readUsageBuckets(r, id, subtractUsageMs(page.ThroughMs, longestFine), page.ThroughMs, false)
+		if err != nil {
+			return history, err
 		}
 	}
 	var rollup []storedUsageBucket
@@ -132,6 +140,11 @@ func readConsumptionIdentity(r records, id core.IdentityID, q core.ConsumptionHi
 		width := usageResolution(window)
 		if width == usageRollupWidth {
 			rows, through = rollup, rollupThrough
+		} else if bucket := usageBucketWidth(window, width, q.MaxBuckets); bucket >= usageWideBucket {
+			rows, err = readWideUsageBuckets(r, id, subtractUsageMs(through, window), through, bucket)
+			if err != nil {
+				return history, err
+			}
 		}
 		view, err := projectUsageWindow(rows, window, through, width, q.MaxBuckets)
 		if err != nil {
@@ -149,33 +162,40 @@ func readConsumptionIdentity(r records, id core.IdentityID, q core.ConsumptionHi
 	return history, nil
 }
 
-func selectClosedUsageSeed(identity *core.ConsumptionIdentity, rows []storedUsageBucket) error {
-	var last *storedUsageBucket
-	for i := range rows {
-		row := &rows[i]
-		if row.snapshot != nil {
-			identity.Reporting = true
-			if row.sampled != nil && (identity.AvailableFromMs == nil || *row.sampled < *identity.AvailableFromMs) {
-				identity.AvailableFromMs = row.sampled
-			}
-		}
-		if row.sampled != nil {
-			last = row
-		}
-	}
-	// A more recent sampled row without a seed must not fall back to an older
-	// session's cumulative counters.
-	if last == nil || last.snapshot == nil {
+// readClosedUsageSeed finds the first successful observation and the last
+// sample of the retained rows. A sample's time lies in its row, so the rows'
+// order is the samples' order.
+func readClosedUsageSeed(r records, identity *core.ConsumptionIdentity, from, through uint64) error {
+	const retained = " FROM consumption_buckets WHERE identity_id=? AND from_ms>=? AND from_ms<?"
+	err := r.one("SELECT sampled_at_ms"+retained+" AND latest IS NOT NULL ORDER BY from_ms LIMIT 1",
+		identity.ID, from, through).Scan(&identity.AvailableFromMs)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
+	if err != nil {
+		return err
+	}
+	identity.Reporting = true
+	var sampled *uint64
+	var snapshot []byte
+	err = r.one("SELECT sampled_at_ms,latest"+retained+" AND sampled_at_ms IS NOT NULL ORDER BY from_ms DESC LIMIT 1",
+		identity.ID, from, through).Scan(&sampled, &snapshot)
+	// A more recent sampled row without a seed must not fall back to an older
+	// session's cumulative counters.
+	if errors.Is(err, sql.ErrNoRows) || err == nil && snapshot == nil {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	var latest core.ConsumptionLatest
-	if err := decodeUsageJSON(last.snapshot, &latest); err != nil {
+	if err := decodeUsageJSON(snapshot, &latest); err != nil {
 		return err
 	}
 	if !validConsumptionReading(&latest) {
 		return errUsageEvidence
 	}
-	identity.LastSampleAtMs, identity.Latest = last.sampled, &latest
+	identity.LastSampleAtMs, identity.Latest = sampled, &latest
 	return nil
 }
 

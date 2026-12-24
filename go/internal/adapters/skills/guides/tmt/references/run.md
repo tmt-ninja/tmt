@@ -115,19 +115,19 @@ launches, resume checks that a Claude or Codex session still has its transcript.
 A session that is gone or expired, or whose file TMT may not read, is refused
 with `RESUME_UNAVAILABLE` and `error.reason` `session_missing` or
 `session_unreadable`; nothing is marked or forgotten. A resume
-that fails before the provider confirms the session marks it stale
-(`session_stale`); a stale session needs `{{binary}} resume --retry <name>` or
-`{{binary}} resume --forget <name>`. `--retry` also tries a session the check refused,
+that fails before the provider confirms the session keeps the session and marks
+it stale; the next `{{binary}} resume <name>` tries it again, without an option.
+`--retry` skips the transcript check,
 and `--move` skips the check, as does a resume that replays a wrapper (a launch
 preset whose executable file name is not the driver's own). A wrapper installed
 under the driver's own name, such as `~/bin/claude` that sets `CLAUDE_CONFIG_DIR`,
-is still checked; use `--retry` for it. The gone, unreadable and stale refusals
-end with `Start fresh from its notes: {{binary}} resume --new -- <name>`. `--new` keeps the
+is still checked; set that variable for the resume too. Only the refusal of a gone
+session offers a new conversation, with `{{binary}} resume --new -- <name>`. `--new` keeps the
 identity and starts its driver (the remembered one, else the preferred one) with
 a fresh session. Bounded notes and open-request metadata are its first message,
 as in a driver switch; nothing is stopped or asked of an old agent. It replays
 the old session's launch preset. The old session stays remembered until the new
-session starts, so a failed start keeps it for `--retry`. `--new` cannot be
+session starts, so a failed start keeps it for `resume`. `--new` cannot be
 combined with `--retry`, `--move`, `--show` or `--forget*`. With `--driver` it starts that
 driver's new session even when one is remembered.
 

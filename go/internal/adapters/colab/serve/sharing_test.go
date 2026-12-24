@@ -358,7 +358,7 @@ func TestAShareThatFailsLeavesThePageAsItWas(t *testing.T) {
 	must(t, f.try(t, object{"op": "insert", "id": id(33), "type": "paragraph", "text": "Mine again."}))
 }
 
-func TestMoreTextThanOneChangeHoldsComesHomeInANewPage(t *testing.T) {
+func TestMoreTextThanOneChangeHoldsComesHome(t *testing.T) {
 	f, h := sharingFixture(t)
 	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
 	h.Lock()
@@ -371,10 +371,10 @@ func TestMoreTextThanOneChangeHoldsComesHomeInANewPage(t *testing.T) {
 		}
 	}
 	h.Unlock()
-	saved, _ := f.guestAction(t, 101, "share.stop", object{}, 200)["saved"].(string)
-	v, err := f.owner.Read(t.Context(), saved)
-	must(t, err)
-	if n := len(text(v.Content["blocks"].(object)[id(1009)])); n != 60<<10 {
+	if stopped := f.guestAction(t, 101, "share.stop", object{}, 200); stopped["saved"] != nil {
+		t.Fatal(stopped)
+	}
+	if n := len(text(f.blocks(t)[id(1009)])); n != 60<<10 {
 		t.Fatal(n)
 	}
 }

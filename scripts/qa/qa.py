@@ -70,8 +70,10 @@ def faults(case):
     if len(set(names)) != len(names):
         wrong.append('two variants have one name')
     for variant in case['variants']:
-        if set(variant) - {'name', 'runs', 'what'} or not variant.get('what') or not isinstance(variant.get('runs'), int) or variant['runs'] < 1:
+        if set(variant) - {'name', 'runs', 'what', 'open'} or not variant.get('what') or not isinstance(variant.get('runs'), int) or variant['runs'] < 1:
             wrong.append(f'variant {variant.get("name")} needs name, runs and what')
+        elif 'open' in variant and (not variant['open'] or not isinstance(variant['open'], list) or not all(isinstance(number, int) for number in variant['open'])):
+            wrong.append(f'open of variant {variant["name"]} is not a list of issue numbers')
         elif f"'{variant['name']}'" not in source and not all(f"'{part}'" in source for part in variant['name'].split('-', 1)):
             wrong.append(f'the script does not know the variant {variant["name"]}')
     return wrong
@@ -120,7 +122,7 @@ def overview(case, last):
         result = ('fail' if counts['fail'] else 'not tested' if counts['not tested'] or not rows
                   else 'pass' if counts['pass'] >= variant['runs'] else 'too few runs')
         newest = rows[-1] if rows else {}
-        lines.append({'variant': variant['name'], 'what': variant.get('what'), 'required_runs': variant['runs'], 'result': result, 'runs': len(rows),
+        lines.append({'variant': variant['name'], 'what': variant.get('what'), 'required_runs': variant['runs'], 'open': variant.get('open', []), 'result': result, 'runs': len(rows),
                       'passed': counts['pass'], 'failed': counts['fail'], 'version': newest.get('version'), 'commit': newest.get('commit'),
                       'at': newest.get('at'), 'evidence': newest.get('evidence')})
     return lines
@@ -153,6 +155,10 @@ def selected(args):
     return chosen
 
 
+def issues(numbers):
+    return ', '.join(f'#{number}' for number in sorted(set(numbers)))
+
+
 def short(commit):
     """The first letters of the commit, and each part that comes from another one."""
     first, *others = (commit or '').split(' ')
@@ -170,7 +176,8 @@ def show_list(args):
         for row in rows:
             state = row['result'] if row['variant'] else 'not tested (no script)'
             seen = f'{row["passed"]} of {row["runs"]} runs, {row["required_runs"]} needed  {row["at"]}  {row["version"]} {short(row["commit"])}' if row['runs'] else ''
-            print(f'        {row["variant"] or "-":18} {state:12} {seen}'.rstrip())
+            known = f'  open: {issues(row["open"])}' if row['open'] else ''
+            print(f'        {row["variant"] or "-":18} {state:12} {seen}{known}'.rstrip())
     rows = [row for _, rows in chosen for row in rows]
     print(f'\n{len(chosen)} cases, {len(rows)} variants: ' + ', '.join(
         f'{sum(row["result"] == kind for row in rows)} {kind}' for kind in ('pass', 'fail', 'too few runs', 'not tested')))
@@ -258,9 +265,13 @@ def one(case, variant, number, args, build, batch):
         reasons = [line.strip() for line in log if line.startswith(('FAIL ', 'NOT TESTED '))]
     if row['result'] != 'pass':
         row['reasons'] = reasons[:8]
+    known = next((v['open'] for v in case['variants'] if v['name'] == variant and 'open' in v), [])
+    if known:
+        row['open'] = known
     with open(RESULTS, 'a') as file:  # One short line in one write: parallel runs do not mix.
         file.write(json.dumps(row, ensure_ascii=False) + '\n')
-    print(f'{row["result"]:10} {case["id"]} {variant} #{number} {row["seconds"]}s' + ''.join(f'\n           {line[:200]}' for line in row.get('reasons', [])), flush=True)
+    state = f' (known: {issues(known)})' if known and row['result'] == 'fail' else ''
+    print(f'{row["result"]:10} {case["id"]} {variant} #{number} {row["seconds"]}s{state}' + ''.join(f'\n           {line[:200]}' for line in row.get('reasons', [])), flush=True)
     return row
 
 
@@ -285,8 +296,14 @@ def run(args):
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         rows = [row for row in [future.result() for future in [pool.submit(one, *job, args, build, batch) for job in jobs]] if row]
     counts = {kind: sum(row['result'] == kind for row in rows) for kind in ('pass', 'fail', 'not tested')}
+    known = [row for row in rows if row['result'] == 'fail' and row.get('open')]
     print(', '.join(f'{count} {kind}' for kind, count in counts.items()) + (', stopped before the end' if STOPPED else ''))
-    return 1 if counts['fail'] else 2 if counts['not tested'] or STOPPED else 0
+    if known:
+        print(f'{len(known)} of the failures are known: {issues(number for row in known for number in row["open"])}; {counts["fail"] - len(known)} are new')
+    for case, variant in sorted({(row['case'], row['variant']) for row in rows if row.get('open')}):
+        if all(row['result'] == 'pass' for row in rows if (row['case'], row['variant']) == (case, variant)):
+            print(f'{case} {variant} passes now: when its issue is closed, take `open` out of the case')
+    return 1 if counts['fail'] > len(known) else 2 if counts['not tested'] or STOPPED else 3 if known else 0
 
 
 def main():

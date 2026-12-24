@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -222,19 +223,36 @@ func (d *directory) acquire(holder Holder, now uint64) (*Lease, error) {
 			_ = lock.Close()
 		}
 	}()
-	locked, err := sys.TryLockExclusive(lock)
-	if err != nil {
-		return nil, err
-	}
-	if !locked {
+	for try := 0; ; try++ {
+		locked, err := sys.TryLockExclusive(lock)
+		if err != nil {
+			return nil, err
+		}
+		if locked {
+			break
+		}
 		status, err := d.status(now)
 		if err != nil {
 			return nil, err
 		}
-		return nil, &BusyError{Status: status}
+		// A reader of the status holds the lock for a moment; only a clock keeps it.
+		if status.State == "running" || status.State == "unconfirmed" || try == 20 {
+			return nil, &BusyError{Status: status}
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
-	if _, err := d.readHolder(); err != nil {
+	left, err := d.readHolder()
+	if err != nil {
 		return nil, err
+	}
+	if left != nil {
+		// The last clock crashed. This record is about to lose the time.
+		_, _ = d.changeService(false, func(r *ServiceRecord) bool {
+			ended := r.ended(left)
+			changed := ended != r.EndedAtMs
+			r.EndedAtMs = ended
+			return changed
+		})
 	}
 	if err := d.writeHolder(holder); err != nil {
 		return nil, err

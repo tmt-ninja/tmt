@@ -67,6 +67,8 @@ type backgroundWatch struct {
 	grace      time.Duration
 	idle       time.Duration
 	end        atomic.Bool
+	// idled is set when the clock ends because it has no work.
+	idled atomic.Bool
 	// stop ends the watch and waits for it.
 	stop func()
 }
@@ -97,6 +99,18 @@ func beginBackground(ctx context.Context, root home.Root, store *storage.Storage
 		watch.run(watched, cancel, backgroundCheck)
 	}()
 	return watched, watch, nil
+}
+
+// unneeded reports whether the clock ends for lack of work and still has none.
+// The watch looks only once a minute, so work can have come since.
+func (w *backgroundWatch) unneeded() bool {
+	if !w.idled.Load() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	needed, err := w.needed(ctx)
+	return err == nil && !needed
 }
 
 // asked reads the record. A record without this clock's token belongs to a
@@ -139,6 +153,7 @@ func (w *backgroundWatch) run(ctx context.Context, cancel context.CancelFunc, ev
 		} else if asked.IsZero() {
 			asked = now
 		}
+		w.idled.Store(idle)
 		w.end.Store(!asked.IsZero())
 		if !asked.IsZero() && now.Sub(asked) >= w.grace {
 			cancel()
@@ -155,6 +170,10 @@ func backgroundFault(err error, now uint64) *ServiceFault {
 		return nil
 	}
 	code, message, _ := Failure(err)
+	var hung *hungError
+	if errors.As(err, &hung) {
+		code, message = "SERVICE_CLOCK_HUNG", hung.Error()
+	}
 	for _, host := range []error{errClockHost, errClockTmux} {
 		if errors.Is(err, host) {
 			code, message = "TICK_HOST_UNREACHABLE", host.Error()

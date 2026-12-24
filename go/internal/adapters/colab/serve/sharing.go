@@ -546,8 +546,8 @@ func (s *Server) wholeText(ctx context.Context, v *page.View, content object) (*
 	return s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: object{"kind": "content", "action": "page.write-back", "body": content}})
 }
 
-// doesNotFit reports a text that a page here does not take, also because it
-// differs in more than one change can hold.
+// doesNotFit reports a text that a page here does not take. The changes that it
+// had since they were last combined are no reason: the write combines them first.
 func doesNotFit(err error) bool {
 	var refused *colabschema.BlockRefused
 	code := contentCode(err)
@@ -583,41 +583,22 @@ func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.H
 	return id, s.fill(ctx, id, blocks)
 }
 
-// fill adds the blocks that a new page does not have yet. A change holds 256 KiB.
+// fill adds the blocks that a new page does not have yet.
 func (s *Server) fill(ctx context.Context, id string, blocks object) error {
-	roomy := false
 	for more := true; more; {
 		err := nativePage{s}.commit(ctx, id, func(v *page.View) (*page.Publication, error) {
 			old, _ := v.Content["blocks"].(object)
-			now, left, err := addBlocks(old, blocks, 100<<10)
+			now, left, err := addBlocks(old, blocks, 1<<20)
 			if more = left; err != nil || len(now) == len(old) {
 				return nil, err
 			}
 			return s.wholeText(ctx, v, object{"html": v.Content["html"], "meta": v.Content["meta"], "blocks": now})
 		})
-		if errors.Is(err, colabstore.ErrCapacity) && !roomy {
-			// The changes since the page was made are too many. Combine them.
-			roomy, more = true, true
-			err = s.combine(ctx, id)
-		} else {
-			roomy = false
-		}
 		if err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func (s *Server) combine(ctx context.Context, id string) error {
-	s.writer.Lock()
-	defer s.writer.Unlock()
-	defer s.pause(id)()
-	v, err := s.owner.ReadToWrite(ctx, id)
-	if err == nil {
-		_, err = s.owner.Compact(ctx, v, s.local, s.local.ID)
-	}
-	return err
 }
 
 // addBlocks adds blocks that a page does not have, parents first, until step

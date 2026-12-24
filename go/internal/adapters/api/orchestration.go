@@ -271,6 +271,9 @@ func (s *requestSession) writeOrchestration(ctx context.Context, input jsontext.
 	if failure != nil {
 		return nil, orchestrationWriteFault(failure)
 	}
+	if s.service.Ensure != nil {
+		_, _ = s.service.Ensure(ctx, s.store) // a new job may need the clock
+	}
 	return result, nil
 }
 

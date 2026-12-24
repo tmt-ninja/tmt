@@ -21,7 +21,8 @@ another host, or runs twice. --builtin also types `tmt workspace restore --host 
 helps to tell the causes apart and is not the proof.
 Two more cases cover a pane that is taken over (second cause in #8844): `stores` runs a second
 TMT data directory from inside a member's pane; `nested`, `nestedrun` and `nestedname` start or name
-a member in another terminal that was itself started from a tmux pane.
+a member in another terminal that was itself started from a tmux pane. restore_teams.py holds small
+teams whose saved workspace is partial, replaced, damaged or half restored.
 
 Every program runs with TMT's test guard, so none can reach the person's own tmux server; a
 run in which the guard had to refuse something counts as broken. Before any member opens, the
@@ -29,7 +30,7 @@ panes prove that they are private, as tmuxtest.CheckPane does (#8846).
 Exit status: 0 no member lost in any run, 1 members lost, 2 the script itself failed."""
 import argparse, concurrent.futures, json, os, re, shlex, shutil, signal, sqlite3, subprocess, sys, tempfile, threading, time, traceback
 
-import world  # The fake agent, beside this file.
+import restore_teams, world  # Beside this file.
 TMUX = shutil.which('tmux') or '/opt/homebrew/bin/tmux'
 KINDS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'detached', 'rebootls', 'coldls', 'coldboard', 'lostbefore', 'busy', 'busier')
 BUSY = {'busy': .3, 'busier': .6}  # Seconds that each tmux call of TMT takes longer (#8948).
@@ -115,6 +116,13 @@ class World:
         if code:
             raise Broken(f'tmux {argv[0]}: {out.strip()}')
         return out.strip()
+
+    def slow(self, seconds):
+        """Every tmux call of TMT takes this much longer, as on a busy computer."""
+        os.unlink(self.bin + '/tmux')
+        with open(self.bin + '/tmux', 'w') as f:
+            f.write(f'#!/bin/sh\nsleep {seconds}\nexec {TMUX} "$@"\n')
+        os.chmod(self.bin + '/tmux', 0o755)
 
     def type(self, pane, line):
         self.tmux('send-keys', '-t', pane, '-l', line)
@@ -477,8 +485,8 @@ def one(kind, number, args):
     world.settle = args.settle
     lost = None
     try:
-        if kind in EXTRA:
-            faults, said = world.takeover(kind)
+        if kind in EXTRA or kind in restore_teams.CASES:
+            faults, said = world.takeover(kind) if kind in EXTRA else restore_teams.run(world, kind)
             lost = [{'member': f, 'host': 'tmux', 'provider': '', 'why': '', 'named': True} for f in faults]
             result.update(members=2, unsaved=[], lost=lost, said=said[-6000:])
             return result
@@ -516,10 +524,7 @@ def one(kind, number, args):
             world.install(args.new)
             result['unsaved'] = None  # Reading it here would already touch the store.
         if kind in BUSY:
-            os.unlink(world.bin + '/tmux')
-            with open(world.bin + '/tmux', 'w') as f:
-                f.write(f'#!/bin/sh\nsleep {BUSY[kind]}\nexec {TMUX} "$@"\n')
-            os.chmod(world.bin + '/tmux', 0o755)
+            world.slow(BUSY[kind])
         if kind == 'reuse':
             old = {m['name']: m['pane'] for m in expected.values()}
             world.tmux('new-session', '-d', '-s', 'fresh', '-x', '200', '-y', '60', '/bin/sh')
@@ -622,7 +627,7 @@ def main():
     args = p.parse_args()
     args.new, args.old = os.path.realpath(args.new), os.path.realpath(args.old)
     kinds = args.only.split(',')
-    if set(kinds) - set(KINDS + EXTRA):
+    if set(kinds) - set(KINDS + EXTRA) - set(restore_teams.CASES):
         p.error('unknown situation')
     out = f'{args.out}/{time.strftime("%m%d-%H%M%S")}'
     os.makedirs(out)
@@ -638,7 +643,7 @@ def main():
                 print(f'{r["kind"]:11}#{r["run"]:<3} BROKEN {r["broken"][:600]}', flush=True)
             else:
                 print(f'{r["kind"]:11}#{r["run"]:<3} lost {len(r["lost"])}/{r["members"]} {r["seconds"]}s '
-                      + '; '.join(f'{l["member"]} ({l["host"]} {l["why"]}{"" if l["named"] else ", SILENT"})' for l in r['lost'])
+                      + '; '.join(f'{l["member"]} ({l["host"]} {l["why"]}{"" if l["named"] else ", SILENT"})' if l['why'] else l['member'] for l in r['lost'])
                       + (f' | not in a snapshot: {", ".join(r["unsaved"])}' if r['unsaved'] else ''), flush=True)
                 if r['lost']:  # The details below are in a temporary folder of the case.
                     print('what the restore said:\n    ' + r['said'].replace('\n', '\n    '), flush=True)

@@ -1,0 +1,44 @@
+{
+  "id": "QA-141",
+  "title": "A view link reads and never writes, also with a request made by hand",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
+    "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one.",
+    "The view link, the edit link, and an MCP address of each kind for the same page."
+  ],
+  "steps": [
+    "Open the view link, read, and look for any way to type, comment, move or upload.",
+    "By hand, with the secret of the view link and with the view address of an agent: send every request that writes, through the browser's API and through MCP. Edit, comment, upload, new address, end of the sharing.",
+    "Send the same with a wrong secret and with none, and with the secret of one kind at the entry of the other kind."
+  ],
+  "expect": [
+    "The page shows new text of the others and offers no control that writes. It says that this link is for reading.",
+    "The view address of an agent lists only the tools that read.",
+    "The service refuses every request made by hand, also a comment. The page and its comments stay the same.",
+    "Without a right secret the service gives nothing, also not the title."
+  ],
+  "symptom": [
+    "Somebody with the view link changes the page.",
+    "The page hides the button, but the service takes the request."
+  ],
+  "control": "The same requests with the edit link are accepted where a guest may do them; so the requests themselves are right.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}

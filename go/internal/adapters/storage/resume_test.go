@@ -155,7 +155,7 @@ func TestReadResumePinsExactActiveIdentityAndStoredEvidence(t *testing.T) {
 	editResumeFixture(t, store, `UPDATE bindings SET runtime_state='running',runtime_pid=100,
 		runtime_start_identity='new-child',observed_provider_session_id=? WHERE id=?`, savedResumeSession, bindingID1)
 	err := store.Write(t.Context(), func(tx ports.StoreTx) error {
-		return tx.Bindings().VerifyResume(*got, core.ResumePlan{})
+		return tx.Bindings().VerifyResume(*got)
 	})
 	requireResumeFailure(t, err, "RUNTIME_CONFLICT", "resume_drift")
 }
@@ -169,7 +169,6 @@ func TestVerifyResumeRefusesSavedEvidenceBeforeMutation(t *testing.T) {
 	tests := []struct {
 		name, update, reset, code, reason string
 	}{
-		{"stale", "stale_at_ms=2000", "stale_at_ms=NULL", "RESUME_UNAVAILABLE", "session_stale"},
 		{"driver", "remembered_harness='gemini'", "remembered_harness='claude'", "RESUME_UNSUPPORTED", "unsupported_driver"},
 		{"mode", "runtime_mode='unsupported'", "runtime_mode='default'", "RESUME_UNSUPPORTED", "unsupported_mode"},
 		// Native drivers/pi.rs resume passes only MODE_DEFAULT.
@@ -181,11 +180,11 @@ func TestVerifyResumeRefusesSavedEvidenceBeforeMutation(t *testing.T) {
 			editResumeFixture(t, store, "UPDATE identity_session_preferences SET "+test.update+" WHERE identity_id=?", bindingOwnerID)
 			current := resumeFixtureSnapshot(t, store, bindingOwnerID)
 			err := store.Write(t.Context(), func(tx ports.StoreTx) error {
-				return tx.Bindings().VerifyResume(*prior, core.ResumePlan{})
+				return tx.Bindings().VerifyResume(*prior)
 			})
 			requireResumeFailure(t, err, "RUNTIME_CONFLICT", "resume_drift")
 			err = store.Write(t.Context(), func(tx ports.StoreTx) error {
-				if err := tx.Bindings().VerifyResume(*current, core.ResumePlan{}); err != nil {
+				if err := tx.Bindings().VerifyResume(*current); err != nil {
 					return err
 				}
 				_, err := tx.Bindings().Reserve(reservation, nil)
@@ -208,14 +207,14 @@ func TestVerifyResumeRefusesSavedEvidenceBeforeMutation(t *testing.T) {
 		editResumeFixture(t, store, "UPDATE identity_session_preferences SET remembered_harness='codex',runtime_mode=? WHERE identity_id=?", mode, bindingOwnerID)
 		current := resumeFixtureSnapshot(t, store, bindingOwnerID)
 		writeBindingTest(t, store, func(tx ports.StoreTx) error {
-			return tx.Bindings().VerifyResume(*current, core.ResumePlan{})
+			return tx.Bindings().VerifyResume(*current)
 		})
 	}
 	// Native PiRuntime::resume admits a remembered Pi session in its default mode.
 	editResumeFixture(t, store, "UPDATE identity_session_preferences SET remembered_harness='pi',runtime_mode='default' WHERE identity_id=?", bindingOwnerID)
 	current := resumeFixtureSnapshot(t, store, bindingOwnerID)
 	writeBindingTest(t, store, func(tx ports.StoreTx) error {
-		return tx.Bindings().VerifyResume(*current, core.ResumePlan{})
+		return tx.Bindings().VerifyResume(*current)
 	})
 }
 
@@ -242,7 +241,7 @@ func TestResumeFenceSurvivesActivationAndAdmissionRequiresIt(t *testing.T) {
 	driftedPreset := strings.Replace(preset, "saved-wrapper", "changed-wrapper", 1)
 	replacePreset(driftedPreset)
 	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
-		return tx.Bindings().VerifyResume(*original, core.ResumePlan{})
+		return tx.Bindings().VerifyResume(*original)
 	}); err != nil {
 		t.Fatalf("preset-only change refused the resume: %v", err)
 	}
@@ -253,7 +252,7 @@ func TestResumeFenceSurvivesActivationAndAdmissionRequiresIt(t *testing.T) {
 	reservation := reservationFixture(bindingID1, bindingOwnerID, "%1")
 	var binding *core.Binding
 	writeBindingTest(t, store, func(tx ports.StoreTx) error {
-		if err := tx.Bindings().VerifyResume(*original, core.ResumePlan{}); err != nil {
+		if err := tx.Bindings().VerifyResume(*original); err != nil {
 			return err
 		}
 		ok, err := tx.Bindings().Reserve(reservation, nil)
@@ -261,7 +260,7 @@ func TestResumeFenceSurvivesActivationAndAdmissionRequiresIt(t *testing.T) {
 		return nil
 	})
 	writeBindingTest(t, store, func(tx ports.StoreTx) error {
-		if err := tx.Bindings().VerifyResume(*original, core.ResumePlan{}); err != nil {
+		if err := tx.Bindings().VerifyResume(*original); err != nil {
 			return err
 		}
 		var err error
@@ -367,7 +366,7 @@ func TestResumePresetProjectionAndFence(t *testing.T) {
 		t.Fatalf("preset projection = %+v, matching = %t", projected, current.Selected.HasMatchingPreset)
 	}
 	err := store.Write(t.Context(), func(tx ports.StoreTx) error {
-		return tx.Bindings().VerifyResume(*current, core.ResumePlan{})
+		return tx.Bindings().VerifyResume(*current)
 	})
 	if err != nil {
 		t.Fatalf("exact matching preset refused: %v", err)
@@ -1221,27 +1220,25 @@ func TestResumeDriverActivationFencesChannelWithoutRememberedSession(t *testing.
 	})
 }
 
-func TestResumeRetryWaivesOnlyCapturedStaleEvidence(t *testing.T) {
+func TestAStaleSessionIsResumedOnlyAsCaptured(t *testing.T) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)
 	seedResumeFixture(t, store)
 	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
 	capture := func() *core.ResumeSnapshot { return resumeFixtureSnapshot(t, store, bindingOwnerID) }
-	verify := func(snapshot *core.ResumeSnapshot, retry bool) error {
+	verify := func(snapshot *core.ResumeSnapshot) error {
 		return store.Read(t.Context(), func(tx ports.StoreTx) error {
-			return tx.Bindings().VerifyResume(*snapshot, core.ResumePlan{Retry: retry})
+			return tx.Bindings().VerifyResume(*snapshot)
 		})
 	}
 
-	// run_command/resume.rs::retry_and_an_undecided_probe_keep_todays_resume
-	// and a_present_session_resumes_and_a_stale_one_still_needs_retry.
+	// A failed start marks the session; the next resume tries it again (#8902).
 	before := capture()
 	editResumeFixture(t, store, `UPDATE identity_session_preferences
 		SET stale_at_ms=2000,resume_pending_at_ms=2100 WHERE identity_id=?`, bindingOwnerID)
-	requireResumeFailure(t, verify(before, true), "RUNTIME_CONFLICT", "resume_drift")
+	requireResumeFailure(t, verify(before), "RUNTIME_CONFLICT", "resume_drift")
 	stale := capture()
-	requireResumeFailure(t, verify(stale, false), "RESUME_UNAVAILABLE", "session_stale")
-	if err := verify(stale, true); err != nil {
+	if err := verify(stale); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ set, restore, reason string }{
@@ -1249,7 +1246,7 @@ func TestResumeRetryWaivesOnlyCapturedStaleEvidence(t *testing.T) {
 		{"runtime_mode='unsupported'", "runtime_mode='default'", "unsupported_mode"},
 	} {
 		editResumeFixture(t, store, "UPDATE identity_session_preferences SET "+tc.set+" WHERE identity_id=?", bindingOwnerID)
-		requireResumeFailure(t, verify(capture(), true), "RESUME_UNSUPPORTED", tc.reason)
+		requireResumeFailure(t, verify(capture()), "RESUME_UNSUPPORTED", tc.reason)
 		editResumeFixture(t, store, "UPDATE identity_session_preferences SET "+tc.restore+" WHERE identity_id=?", bindingOwnerID)
 	}
 
@@ -1259,16 +1256,6 @@ func TestResumeRetryWaivesOnlyCapturedStaleEvidence(t *testing.T) {
 		Resume: &core.ResumeExpectation{IdentityID: bindingOwnerID, Driver: core.DriverClaude,
 			ProviderSession: savedResumeSession, Fence: stale.Fence},
 	}
-	writeBindingTest(t, store, func(tx ports.StoreTx) error {
-		repo := tx.Bindings()
-		_, err := repo.BeginResumeLaunch(intent)
-		requireResumeFailure(t, err, "RESUME_UNAVAILABLE", "session_stale")
-		intent.Resume.Retry = true
-		_, err = repo.CreateLaunchIntent(intent)
-		requireResumeFailure(t, err, "RESUME_UNAVAILABLE", "session_stale")
-		return nil
-	})
-
 	runtime := core.ProcessIncarnation{PID: 602, StartIdentity: "retry-child"}
 	var successor *ports.LaunchIntent
 	var admitted *core.Binding
@@ -1276,16 +1263,10 @@ func TestResumeRetryWaivesOnlyCapturedStaleEvidence(t *testing.T) {
 		repo := tx.Bindings()
 		var err error
 		successor, err = repo.BeginResumeLaunch(intent)
-		if err != nil || successor == nil || !successor.Resume.Retry ||
+		if err != nil || successor == nil ||
 			successor.Resume.PendingAtMs == nil || *successor.Resume.PendingAtMs != intent.CreatedAtMs {
 			t.Fatalf("begin exact retry = %+v, %v", successor, err)
 		}
-		altered := *successor
-		expectation := *altered.Resume
-		expectation.Retry = false
-		altered.Resume = &expectation
-		_, err = repo.AdmitLaunch(ports.LaunchAdmission{Intent: altered, Runtime: runtime, ObservedAtMs: 2600})
-		requireResumeFailure(t, err, "RESUME_UNAVAILABLE", "session_stale")
 		got, err := repo.AdmitLaunch(ports.LaunchAdmission{Intent: *successor, Runtime: runtime, ObservedAtMs: 2600})
 		if err != nil || got == nil || got.Session.ProviderSessionID == nil || *got.Session.ProviderSessionID != savedResumeSession {
 			t.Fatalf("retry admission = %+v, %v", got, err)
@@ -1407,7 +1388,7 @@ func TestReconcileResumePurgesOnlyUnregisteredSessionEvidence(t *testing.T) {
 			!matchBinding(next.PriorBinding, &binding, false) || next.PreferredDriver == nil || *next.PreferredDriver != core.DriverClaude {
 			t.Fatalf("reconciled selection = %+v", next)
 		}
-		requireResumeFailure(t, tx.Bindings().VerifyResume(*next, core.ResumePlan{}), "RESUME_UNAVAILABLE", "no_remembered_session")
+		requireResumeFailure(t, tx.Bindings().VerifyResume(*next), "RESUME_UNAVAILABLE", "no_remembered_session")
 		return nil
 	})
 	if after := preserved(); !reflect.DeepEqual(after, before) {
@@ -1540,7 +1521,7 @@ func TestResumeChannelPlanFencesLeaseAndLifecycleMode(t *testing.T) {
 			}
 			writeBindingTest(t, store, func(tx ports.StoreTx) error {
 				repo := tx.Bindings()
-				if err := repo.VerifyResume(*captured, plan); err != nil {
+				if err := repo.VerifyResume(*captured); err != nil {
 					return err
 				}
 				pending, err := repo.BeginResumeLaunch(intent)
@@ -1636,23 +1617,18 @@ func TestResumeChannelPlanFencesLeaseAndLifecycleMode(t *testing.T) {
 
 // Native run.rs resume_mode lets an explicit --channel or --no-channel
 // override any remembered choice, for any preferred driver, so storage admits
-// both policies; the plan still fences drift through the resume digest.
-func TestVerifyResumeAdmitsEitherChannelPolicyLikeNative(t *testing.T) {
+// each remembered one; the plan still fences drift through the resume digest.
+func TestVerifyResumeAdmitsAnyRememberedChannel(t *testing.T) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)
 	seedResumeFixture(t, store)
 	editResumeFixture(t, store, `UPDATE identity_session_preferences SET
 		preferred_harness='claude',remembered_harness='codex',runtime_mode='embedded',channel=1 WHERE identity_id=?`, bindingOwnerID)
-	required, plain := true, false
 	verify := func() {
 		t.Helper()
 		snapshot := resumeFixtureSnapshot(t, store, bindingOwnerID)
 		if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
-			repo := tx.Bindings()
-			if err := repo.VerifyResume(*snapshot, core.ResumePlan{Channel: &required}); err != nil {
-				return err
-			}
-			return repo.VerifyResume(*snapshot, core.ResumePlan{Channel: &plain})
+			return tx.Bindings().VerifyResume(*snapshot)
 		}); err != nil {
 			t.Fatal(err)
 		}

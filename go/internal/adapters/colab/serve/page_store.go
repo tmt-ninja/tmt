@@ -33,8 +33,8 @@ const (
 
 type typedPages struct {
 	mu    sync.Mutex
-	wrote []*page.Publication // not announced yet
-	turns map[string]func()   // resumes a page that a command is about to write
+	tells []func(context.Context) // what open tabs have not been told yet
+	turns map[string]func()       // resumes a page that a command is about to write
 }
 
 // startPages opens the page store if it is on, and also when a former serve
@@ -238,14 +238,31 @@ func (s *Server) writeBack(ctx context.Context, id string) {
 	s.hub.Lock()
 	defer s.hub.Unlock()
 	s.announceWritten(ctx)
-	s.combineOwnTail(ctx, id)
+	s.combineTails(ctx, id)
 }
 
-// wrote keeps a write-back for the tabs that read signed updates. It runs under
-// locks of every kind, so the next announcement or the timer sends it.
+// wrote keeps a write-back for the tabs that read signed updates.
 func (s *Server) wrote(p *page.Publication) {
+	s.tellNext(func(ctx context.Context) {
+		updates, writer, err := p.Updates()
+		if err != nil {
+			s.disconnect(p.Manifest().PageID)
+			return
+		}
+		s.sendUpdates(ctx, p.Manifest(), updates, writer, false)
+	})
+}
+
+// folded keeps the notice of a checkpoint that made room for a write.
+func (s *Server) folded(cp colabstore.Envelope) {
+	s.tellNext(func(ctx context.Context) { s.notifyCheckpoint(ctx, cp) })
+}
+
+// tellNext runs under locks of every kind, so the next announcement or the
+// timer does the telling.
+func (s *Server) tellNext(tell func(context.Context)) {
 	s.typed.mu.Lock()
-	s.typed.wrote = append(s.typed.wrote, p)
+	s.typed.tells = append(s.typed.tells, tell)
 	s.typed.mu.Unlock()
 	time.AfterFunc(0, func() {
 		s.hub.Lock()
@@ -263,20 +280,15 @@ func (s *Server) shortened(id string) {
 	})
 }
 
-// announceWritten sends the write-backs so far, in order and before anything
+// announceWritten sends what was written back or combined so far, in order and before anything
 // that this device signed later. The caller holds the hub.
 func (s *Server) announceWritten(ctx context.Context) {
 	s.typed.mu.Lock()
-	list := s.typed.wrote
-	s.typed.wrote = nil
+	list := s.typed.tells
+	s.typed.tells = nil
 	s.typed.mu.Unlock()
-	for _, p := range list {
-		updates, writer, err := p.Updates()
-		if err != nil {
-			s.disconnect(p.Manifest().PageID)
-			continue
-		}
-		s.sendUpdates(ctx, p.Manifest(), updates, writer, false)
+	for _, tell := range list {
+		tell(ctx)
 	}
 }
 

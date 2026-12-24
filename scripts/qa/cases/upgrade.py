@@ -1,5 +1,5 @@
 """QA-102: a new version arrives while a member's terminal is open and a message is not sent yet."""
-import os, sys, time
+import glob, os, sys, termios, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import Board, Failed, NotTested, Terminal, main, until
 
@@ -9,6 +9,16 @@ RELOADED = 'Board reloaded'
 def recorder(w):
     w.must('run', '--host', 'pty', '--save', 'rec', w.bin + '/recorder')
     return until('the recorder', lambda: next((a['pid'] for a in w.agents() if a['provider'] == 'recorder'), None))
+
+
+def reloading(w, seconds):
+    """The old board leaves a file for the new one while it reloads. It exists for a moment only."""
+    end = time.time() + seconds
+    while time.time() < end:
+        if glob.glob(w.home + '/.cache/**/reload/resume-*.json', recursive=True):
+            return True
+        time.sleep(.002)
+    return False
 
 
 def noticed(w, board):
@@ -30,8 +40,9 @@ def keys(w):
     board.send('please fix', .5)
     w.check(w.received(pid) == b'please fix', 'control: typed text arrives before the new version', w.received(pid))
     w.touch_ops()
-    time.sleep(6)  # Long enough for a board without keys to notice the version and reload.
-    w.check('reload waiting' in board.lines()[0], 'the header says that a new version waits', board.lines()[0])
+    moved = reloading(w, 6)  # Long enough for a board without keys to notice the version and reload.
+    time.sleep(1)
+    w.check(moved or 'reload waiting' in board.lines()[0], 'the board moved to the new version, or its header says that one waits', board.lines()[0])
     for key in ' the menu now':
         board.send(key, .15)
     time.sleep(1)
@@ -40,7 +51,54 @@ def keys(w):
     w.check('Rename' not in board.text() and len(w.agents()) == 1, 'no key started something on the board', board.text()[:1500])
     if board.lines()[0].startswith('▌ rec'):
         board.send('\x07', 1)
-        w.check(noticed(w, board), 'the board moves to the new version once the terminal is closed', board.text()[-600:])
+        w.check(moved or noticed(w, board), 'the board moves to the new version, at the latest once the terminal is closed', board.text()[-600:])
+
+
+def during(panel):
+    def case(w):
+        """A person types without a stop while the board reloads, five times. The script of tui-claude-10 for #8850."""
+        pid = None if panel else recorder(w)
+        if panel:
+            w.must('run', '--host', 'pty', '--save', 'rec', 'claude')
+        w.squad('qa', 'rec')
+        board = Board(w, 'rec')
+        if panel:
+            board.send('t', .2)
+            board.wait('Typing into')
+            board.send(f'exec {w.bin}/recorder\r', 1.5)
+            pid = until('the recorder', lambda: next((a['pid'] for a in w.agents() if a['provider'] == 'recorder'), None))
+        else:
+            board.zoom('READY recorder')
+        time.sleep(1)
+        want = b'before'
+        board.send('before', .8)
+        if w.received(pid) != want:
+            raise NotTested(f'control: typed text does not arrive before the new version: {w.received(pid)}')
+        there = lambda: 'Typing into' in board.text() if panel else board.lines()[0].startswith('▌ rec')
+        for turn in range(1, 6):
+            w.touch_ops()
+            started = reloading(w, 12)
+            w.check(started, f'reload {turn} begins while the terminal is open', board.lines()[0])
+            if not started:
+                return
+            text = f'<{turn}:'.encode() + 'abc測試\x03\r'.encode() * 12 + b'>'
+            for at in range(len(text)):  # One byte at a time, for about a second.
+                board.send(text[at:at + 1], .006)
+            want += text
+            end = time.time() + 10
+            while time.time() < end and w.received(pid) != want:
+                time.sleep(.1)
+            got = w.received(pid)
+            w.check(got == want, f'reload {turn}: the program gets exactly the {len(text)} bytes that were typed', f'{len(got)} of {len(want)} bytes, end: {got[-90:]}')
+            w.check(there() and not board.ended, f'reload {turn}: the board shows the same terminal', board.text()[:900])
+            if got != want or board.ended:
+                return
+            time.sleep(.5)
+        board.send('\x07', .8)
+        board.send('q', 1.5)
+        mode = termios.tcgetattr(board.fd)[3]
+        w.check(all(mode & flag for flag in (termios.ICANON, termios.ECHO, termios.ISIG)), 'after q the terminal has its first modes', oct(mode))
+    return case
 
 
 def draft(w):
@@ -83,4 +141,4 @@ def attach(w):
 
 
 if __name__ == '__main__':
-    main({'keys': keys, 'draft': draft, 'attach': attach}, __doc__)
+    main({'keys': keys, 'during': during(False), 'during-panel': during(True), 'draft': draft, 'attach': attach}, __doc__)

@@ -1,0 +1,283 @@
+"""Small teams for QA-101 whose saved workspace is partial, replaced, damaged or half restored (#8959, #8960, #8948).
+
+Each case gets a private World of restore_proof.py and returns (faults, what TMT said); no fault is right.
+The rule behind all of them: after a restart, one plain restore brings back every member that was saved
+and was not taken out on purpose, once, on the host where it was last."""
+import glob, json, os, re, time
+
+WAIT = 25
+
+
+def settled(w, ready, seconds=WAIT):
+    end = time.time() + seconds
+    while time.time() < end and not ready():
+        time.sleep(.2)
+    return ready()
+
+
+def team(w, *members):
+    w.install(w.new)
+    w.private()
+    for name, host in members:
+        w.start(name, host, 'codex' if name[-1] in '24680' else 'claude', 'run')
+    time.sleep(2)
+    return {name: w.member(name) for name, _ in members}
+
+
+def running(w, member):
+    return [a for a in w.agents() if a['session'] == member['session']]
+
+
+def judge(w, members, away=()):
+    """Every member once, on its host; nobody of `away`."""
+    settled(w, lambda: all(running(w, m) for m in members.values()), 15)
+    time.sleep(1.5)
+    faults = []
+    for name, m in members.items():
+        copies, now = len(running(w, m)), w.member(name)
+        if copies != 1:
+            faults.append(f'{name} runs {copies} times')
+        elif now['host'] != m['host']:
+            faults.append(f'{name} is on {now["host"]}, was on {m["host"]}')
+    return faults + [f'{name} was taken out on purpose and came back' for name, m in away if running(w, m)]
+
+
+def shell(w):
+    """The first terminal after a restart."""
+    if w.run('tmux', '-S', w.sock, 'list-sessions')[0]:
+        return w.tmux('new-session', '-d', '-s', '0', '-x', '200', '-y', '60', '-P', '-F', '#{pane_id}', '/bin/sh')
+    return w.tmux('new-window', '-d', '-P', '-F', '#{pane_id}', '/bin/sh')
+
+
+def saved(w):
+    return '\n'.join(w.run('tmt', 'workspace', 'ls', *option)[1] for option in (['--socket', w.sock], ['--host', 'pty']))
+
+
+def partial(w):
+    """Most of the team came back by hand, that team was saved, and the computer went down again."""
+    members = team(w, *((f'T{n}', 'tmux') for n in range(1, 7)), *((f'P{n}', 'pty') for n in range(1, 5)))
+    w.kill_all()
+    for n in range(1, 6):  # Five: more than half, also when the last save has not come yet.
+        w.type(shell(w), f'tmt resume T{n}')
+        settled(w, lambda: running(w, members[f'T{n}']))
+    for n in range(1, 4):
+        w.run('tmt', 'resume', '--host', 'pty', f'P{n}')
+    time.sleep(4)
+    before = saved(w)
+    w.kill_all()
+    said = w.restore()
+    return judge(w, members), before + said
+
+
+def newteam(w):
+    """After a restart the person starts two new members first, and restores then."""
+    members = team(w, ('Old1', 'tmux'), ('Old2', 'tmux'))
+    w.kill_all()
+    for name in ('New3', 'New4'):
+        w.start(name, 'tmux', 'claude', 'run', shell(w))
+        members[name] = w.member(name)
+    time.sleep(3)
+    said = w.restore()
+    return judge(w, members), said
+
+
+def unbound(host):
+    def case(w):
+        members = team(w, ('Stay1', host), ('Leave2', host), *([('Stay3', host)] if host == 'pty' else []))
+        away = members.pop('Leave2')
+        pane = w.pane.get('Leave2')
+        if host == 'pty':
+            pane = shell(w)
+            w.type(pane, 'tmt attach Leave2')
+            time.sleep(2)
+        w.type(pane, 'sh:tmt unbind')
+        if not settled(w, lambda: not (w.member('Leave2') or {}).get('host')):
+            raise RuntimeError(f'not tested: tmt unbind did not detach the member: {w.screen(pane)[-600:]}')
+        w.type(pane, '/exit')
+        settled(w, lambda: not running(w, away))
+        time.sleep(3)
+        w.kill_all()
+        said = w.restore()
+        return judge(w, members, [('Leave2', away)]), said
+    return case
+
+
+def moved(w):
+    """A member moved from the built-in host to tmux; later the built-in team saved again."""
+    members = team(w, ('Stay1', 'pty'), ('Mover3', 'pty'))
+    w.type(shell(w), 'tmt resume Mover3 --move')
+    if not settled(w, lambda: (w.member('Mover3') or {}).get('host') == 'tmux' and running(w, members['Mover3'])):
+        raise RuntimeError('not tested: the member did not move')
+    time.sleep(2)
+    members['Mover3'] = w.member('Mover3')
+    w.start('Late5', 'pty', 'claude', 'run')
+    members['Late5'] = w.member('Late5')
+    time.sleep(3)
+    w.kill_all()
+    said = w.restore()
+    return judge(w, members), said
+
+
+def damaged(which):
+    def case(w):
+        """A file of the saved tmux workspace is damaged; a member that starts later is saved anyway."""
+        members = team(w, ('Early1', 'tmux'), ('Early3', 'tmux'))
+        folder = os.path.dirname(next(f for f in glob.glob(w.home + '/tmt/workspace/*/generations.json') if '/pty/' not in f))
+        files = {'latest': [folder + '/latest.json'], 'index': [folder + '/generations.json'],
+                 'oldest': sorted(glob.glob(folder + '/auto-*.json'), key=os.path.getmtime)[:1],
+                 'newest': sorted(glob.glob(folder + '/auto-*.json'), key=os.path.getmtime)[-1:]}[which]
+        for path in files:
+            with open(path, 'w') as file:
+                file.write('{damaged')
+        if which != 'index':
+            w.start('Late5', 'tmux', 'claude', 'run')
+            members['Late5'] = w.member('Late5')
+            time.sleep(3)
+        listed = saved(w)
+        w.kill_all()
+        said = w.restore()
+        faults = judge(w, members)
+        name = os.path.basename(files[0]).removeprefix('auto-')[:12]
+        if name not in listed:
+            faults.append(f'`tmt workspace ls` does not name the damaged file {os.path.basename(files[0])[:20]}')
+        return faults, listed + said
+    return case
+
+
+def ask(w, number):
+    """Types a restore without waiting for its end; answers its question when it comes."""
+    pane, done = shell(w), f'{w.root}/at-once-{number}'
+    w.type(pane, f'tmt workspace restore; echo $? > {done}')
+    return pane, done
+
+
+def answered(w, asked):
+    waiting, end = {pane for pane, _ in asked}, time.time() + 90
+    while time.time() < end and not all(w.finished(done) for _, done in asked):
+        for pane in list(waiting):
+            if 'Which one?' in (w.screen(pane).rstrip().splitlines() or [''])[-1]:
+                w.type(pane, '')
+                waiting.discard(pane)
+        time.sleep(.05)
+    return '\n'.join(w.screen(pane) for pane, _ in asked)
+
+
+def together(w):
+    """Two terminals restore at the same moment."""
+    members = team(w, *((f'T{n}', 'tmux') for n in range(1, 7)))
+    w.kill_all()
+    panes = [shell(w), shell(w)]
+    asked = [(pane, f'{w.root}/at-once-{n}') for n, pane in enumerate(panes)]
+    for pane, done in asked:
+        w.type(pane, f'tmt workspace restore; echo $? > {done}')
+    settled(w, lambda: all('Which one?' in w.screen(pane) for pane in panes), 15)
+    said = answered(w, asked)
+    names = w.tmux('list-sessions', '-F', '#{session_name}').split()
+    faults = judge(w, members)
+    if any('restored' in name for name in names):
+        faults.append(f'the workspace was built twice: sessions {names}')
+    if 'partial restore' in said:
+        faults.append('two restores disturb each other: "partial restore", where the second should say that one is running')
+    return faults, said
+
+
+def interrupted(w):
+    """Ctrl-C ends the restore after the layout and before the first start; the person types it again."""
+    members = team(w, *((f'T{n}', 'tmux') for n in range(1, 7)))
+    windows = len(w.tmux('list-panes', '-a', '-F', '#{pane_id}').split())
+    w.kill_all()
+    pane, done = ask(w, 0)
+    if not settled(w, lambda: 'Which one?' in w.screen(pane), 15):
+        raise RuntimeError('not tested: the restore asked nothing')
+    w.type(pane, '')
+    end = time.time() + 20
+    while time.time() < end and len(w.tmux('list-panes', '-a', '-F', '#{pane_id}').split()) < windows + 1:
+        time.sleep(.01)
+    w.tmux('send-keys', '-t', pane, 'C-c')
+    settled(w, lambda: w.finished(done) or w.screen(pane).rstrip().endswith('$'), 15)
+    time.sleep(3)
+    first, reached = w.screen(pane), [name for name, m in members.items() if running(w, m)]
+    if len(reached) == len(members):
+        raise RuntimeError('not tested: the interrupt came too late, everybody runs')
+    said = w.restore()
+    faults = judge(w, members)
+    if faults and said.startswith('exit 0'):
+        faults.append('the second restore ends with exit 0 although members do not run')
+    return faults, f'started before the interrupt: {reached}\n{first}\n===== typed again\n{said}'
+
+
+def pruned(w):
+    """New members and many saves come before the restore, in the same hour; the old team must still be there."""
+    members = team(w, ('Old1', 'tmux'), ('Old2', 'tmux'))
+    w.kill_all()
+    for n in range(3, 11):  # More saves than the five newest that TMT keeps.
+        w.start(f'New{n}', 'tmux', 'claude', 'run', shell(w))
+        members[f'New{n}'] = w.member(f'New{n}')
+        time.sleep(1.2)
+    time.sleep(2)
+    old = json.dumps([open(f).read() for f in glob.glob(w.home + '/tmt/workspace/*/auto-*.json')])
+    said = w.restore()
+    faults = judge(w, members)
+    faults += [f'no saved file has {name} any more' for name in ('Old1', 'Old2') if members[name]['id'] not in old]
+    return faults, saved(w) + said
+
+
+def unknown(w):
+    """A second restore while a live member is between two conversations, so its state is unknown."""
+    members = team(w, ('Clear1', 'tmux'), ('Other2', 'tmux'))
+    w.type(w.pane['Clear1'], '/half-clear')
+    state = lambda: w.query('SELECT b.runtime_state FROM bindings b JOIN identities i ON i.id=b.identity_id WHERE i.name=?', 'Clear1')
+    if not settled(w, lambda: state() == [('unknown',)], 10):
+        raise RuntimeError(f'not tested: the state is {state()}')
+    said = w.restore()
+    faults = judge(w, members)
+    if re.search(r'^Not running|Clear1.*not running', said, re.M):
+        faults.append('the restore calls a member that runs "not running"')
+    return faults, said
+
+
+def midreboot(w):
+    """A restore on a busy computer stops in the middle, the part that runs is saved, and then the whole computer restarts."""
+    members = team(w, *((f'T{n}', 'tmux') for n in range(1, 7)), *((f'P{n}', 'pty') for n in range(1, 3)))
+    w.kill_all()
+    w.slow(.4)
+    first = w.restore()
+    w.slow(0)
+    time.sleep(4)
+    ran = [name for name, m in members.items() if running(w, m)]
+    if not 4 <= sum(name[0] == 'T' for name in ran) < 6:  # More than half, so that the part counts as a whole team.
+        raise RuntimeError(f'not tested: the first restore started {ran}')
+    for name in ran:  # The person works on with the ones that run, and starts one more.
+        pane = (w.member(name) or {}).get('pane')
+        if members[name]['host'] == 'tmux' and pane:
+            w.type(pane, 'hello')
+    w.start('Late9', 'tmux', 'claude', 'run', shell(w))
+    members['Late9'] = w.member('Late9')
+    time.sleep(4)
+    before = saved(w)
+    w.kill_all()
+    said = w.restore()
+    return judge(w, members), f'ran before the reboot: {ran}\n{first}\n{before}\n===== after the reboot\n{said}'
+
+
+def by_hand(w, faults, said):
+    """What a person can still do: the command that TMT names for each missing member. It changes no verdict."""
+    missing, back = [f.split()[0] for f in faults if f.endswith(' runs 0 times')], []
+    for name in missing:
+        if name in said and 'tmt resume' in said:
+            w.type(shell(w), f'tmt resume {name}')
+            member = w.member(name)
+            if settled(w, lambda: running(w, member)):
+                back.append(name)
+    return f'missing {missing}; back by the command that TMT names: {back}\n' if missing else ''
+
+
+def run(w, kind):
+    faults, said = CASES[kind](w)
+    return faults, by_hand(w, faults, said) + said
+
+
+CASES = {'partial': partial, 'newteam': newteam, 'unboundtmux': unbound('tmux'), 'unboundpty': unbound('pty'), 'moved': moved,
+         'badlatest': damaged('latest'), 'badoldest': damaged('oldest'), 'badnewest': damaged('newest'), 'badindex': damaged('index'),
+         'together': together, 'interrupted': interrupted,
+         'pruned': pruned, 'unknown': unknown, 'midreboot': midreboot}

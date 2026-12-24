@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -35,7 +36,7 @@ func TestHelpExampleFilesWork(t *testing.T) {
 	}
 	id := w.json(0, "identity", "create", "Worker")["identity"].(map[string]any)["id"].(string)
 	example := exampleFile(t, "orch job add")
-	const placeholder = "<ID of the agent, from tmt identity ls --json>"
+	const placeholder = "<ID of the agent, from " + flavor.Binary + " identity ls --json>"
 	if strings.Count(example, placeholder) != 1 {
 		t.Fatalf("example = %s", example)
 	}
@@ -78,6 +79,59 @@ func TestOrchSaysWhyAndWhatToDoNext(t *testing.T) {
 		if text := stdout.String() + stderr.String(); status != test.status || !strings.Contains(text, test.want) {
 			t.Errorf("%q = %d %q, want %d with %q", test.args, status, text, test.status, test.want)
 		}
+	}
+}
+
+// A change and a preview start with their one fact, not with a table of our own words.
+func TestOrchChangesSayTheirOneFact(t *testing.T) {
+	w := newOrchPlanWorld(t)
+	for _, name := range []string{"Alice", "Bob"} {
+		w.json(0, "identity", "create", name)
+	}
+	id := w.json(0, "identity", "ls")["identities"].([]any)[0].(map[string]any)["id"].(string)
+	plan := filepath.Join(t.TempDir(), "plan.json")
+	job := filepath.Join(t.TempDir(), "job.json")
+	for path, text := range map[string]string{
+		plan: `{"id":"22222222-2222-4222-8222-222222222222","name":"Shift","revision":1,"priority":2,"enabled":true,"targets":[{"kind":"all"}],"schedule":{"kind":"always"},"fields":{"state":"focus"}}`,
+		job:  `{"ownerIdentityId":"` + id + `","message":"Look.","schedule":{"kind":"at","zone":"UTC","at":"09:00"}}`,
+	} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.json(0, "orch", "job", "add", "--file", job, "--identity", "Alice", "--yes")
+	for _, test := range []struct {
+		want string
+		args []string
+	}{
+		{"No message between Alice and Bob waits. Their talk limit starts again.\nNot saved. To do it, run the same command again with --yes.\n",
+			[]string{"orch", "talks", "resume", "Alice", "Bob"}},
+		{"No message between Alice and Bob waits. Their talk limit starts again.\n✓ Saved\n",
+			[]string{"orch", "talks", "resume", "Alice", "Bob", "--yes"}},
+		{"Only a preview, nothing is saved. It changes now: ", []string{"orch", "preview", "--file", plan}},
+		{"Change j1 of Alice.\n✓ Nothing to save: it is already like this\n",
+			[]string{"orch", "job", "edit", "j1", "--file", job, "--identity", "Alice", "--yes"}},
+		{"Clock\n  state  stopped\n", []string{"tick", "status"}},
+	} {
+		var stdout, stderr bytes.Buffer
+		status := w.cli.run(t.Context(), test.args, &stdout, &stderr)
+		if text := stdout.String() + stderr.String(); status != 0 || !strings.HasPrefix(text, test.want) {
+			t.Errorf("%q = %d\n got %q\nwant %q", test.args, status, text, test.want)
+		}
+	}
+}
+
+func TestJobSendNamesTheJobAndItsMessage(t *testing.T) {
+	preview := orchestration.JobRunPreview{DisplayID: "j1", Message: "Look.", OperationID: "f920fb75-63a9-42eb-b9e0-680a678fb1f3"}
+	var out bytes.Buffer
+	if err := printOrchJobSendPreview(&out, preview); err != nil {
+		t.Fatal(err)
+	}
+	if err := (orchJobSendReport{preview: preview, run: &orchestration.JobRunView{}}).Human(&out); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.String(), "Send j1 once now.\n  message  Look.\n✓ Accepted j1\n"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }
 

@@ -439,6 +439,9 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 		if member.Operation.State != "failed" || !strings.HasPrefix(member.Operation.Reason, "codex ended before it was ready (exit status 1).") {
 			t.Fatalf("operation %+v", member.Operation)
 		}
+		if text := w.run(0, "ls", "--", "worker"); !strings.Contains(text, "Try again: "+flavor.Binary+" restart --driver codex -- worker") {
+			t.Errorf("the way back leaves out the change:\n%s", text)
+		}
 		w.mode("codex-die", false)
 		if member = w.restart("worker"); member.Operation.State != "done" || member.RunningDriver != "codex" {
 			t.Fatalf("again: %+v operation %+v", member, member.Operation)

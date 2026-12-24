@@ -2,9 +2,13 @@ package tick
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 const (
@@ -32,6 +36,8 @@ type ServiceHolder struct {
 	Build         string `json:"build"`
 	StartedAtMs   uint64 `json:"startedAtMs"`
 	HeartbeatAtMs uint64 `json:"heartbeatAtMs"`
+	// LeaseExpired means that the clock hangs: a start replaces it.
+	LeaseExpired bool `json:"leaseExpired"`
 }
 
 // ServiceStatus is the one document that the board and the CLI show.
@@ -43,7 +49,9 @@ type ServiceStatus struct {
 	Scheduled     bool           `json:"scheduled"`
 	Holder        *ServiceHolder `json:"holder"`
 	StoppedAtMs   *uint64        `json:"stoppedAtMs"`
-	LastError     *ServiceFault  `json:"lastError"`
+	// EndedAtMs is when the last clock ended, for any reason; nil while one runs.
+	EndedAtMs *uint64       `json:"endedAtMs"`
+	LastError *ServiceFault `json:"lastError"`
 	// PathRecorded reports a PATH of a person's terminal for the clock. Without
 	// one it has the standard folders only; PathError says why a record is unused.
 	PathRecorded bool   `json:"pathRecorded"`
@@ -75,12 +83,17 @@ func ObserveService(root home.Root, need ServiceNeed, now uint64) (ServiceStatus
 		status.PathError = err.Error()
 	}
 	held := clock.State == "running" || clock.State == "unconfirmed"
-	if held && clock.Holder != nil && record.starting(now) && clock.Holder.StartedAtMs >= *record.AttemptAtMs {
-		// The new clock holds the lease but has not passed its self-test.
+	if held && clock.Holder != nil && record.starting(now) &&
+		(clock.Holder.StartedAtMs >= *record.AttemptAtMs || clock.Holder.Token == record.Replaces) {
+		// The new clock has not passed its self-test, or ends a hung one first.
 		held = false
 	}
 	if held && clock.Holder != nil {
 		status.Holder = record.holder(*clock.Holder)
+		status.Holder.LeaseExpired = clock.hung(now) != nil
+	}
+	if !held {
+		status.EndedAtMs = record.ended(clock.Holder)
 	}
 	switch {
 	case held:
@@ -97,6 +110,30 @@ func ObserveService(root home.Root, need ServiceNeed, now uint64) (ServiceStatus
 	return status, nil
 }
 
+// ended is when the last clock that worked ended. A crash leaves its holder
+// behind, and the last heartbeat is the last sign of life.
+func (r ServiceRecord) ended(left *Holder) *uint64 {
+	if left == nil || r.Clock != nil && r.Clock.Token != left.Token || r.EndedAtMs != nil && *r.EndedAtMs >= left.HeartbeatAtMs {
+		return r.EndedAtMs
+	}
+	return &left.HeartbeatAtMs
+}
+
+// missedFrom is where the search for missed jobs begins, or 0 for none. It goes
+// one minute further back than the end: the last pass over the jobs may not have
+// finished. A time that already ran does not run again. Times during a person's
+// stop are not missed.
+func (r ServiceRecord) missedFrom(now uint64) uint64 {
+	if r.StoppedAtMs != nil || r.EndedAtMs == nil || *r.EndedAtMs >= now || *r.EndedAtMs <= uint64(minuteMillis) {
+		return 0
+	}
+	from := *r.EndedAtMs - uint64(minuteMillis)
+	if r.JobsFromMs != nil {
+		from = max(from, *r.JobsFromMs)
+	}
+	return from
+}
+
 func (r ServiceRecord) holder(clock Holder) *ServiceHolder {
 	kind := "foreground"
 	switch {
@@ -108,10 +145,12 @@ func (r ServiceRecord) holder(clock Holder) *ServiceHolder {
 	return &ServiceHolder{Kind: kind, PID: clock.PID, Build: clock.Build, StartedAtMs: clock.StartedAtMs, HeartbeatAtMs: clock.HeartbeatAtMs}
 }
 
-// attempted reports an attempt less than within ago. An attempt in the future
-// is a wall clock that went back; it must not block starts.
+// attempted reports an attempt less than within away from now. It can lie a
+// little after now: a caller reads the time before it waits for the record, and
+// another one was faster. An attempt further in the future is a wall clock that
+// went back; it must not block starts.
 func (r ServiceRecord) attempted(now, within uint64) bool {
-	return r.AttemptAtMs != nil && now >= *r.AttemptAtMs && now-*r.AttemptAtMs < within
+	return r.AttemptAtMs != nil && max(now, *r.AttemptAtMs)-min(now, *r.AttemptAtMs) < within
 }
 
 // starting is an attempt whose clock has reported neither success nor failure.
@@ -119,44 +158,115 @@ func (r ServiceRecord) starting(now uint64) bool {
 	return r.attempted(now, serviceStartWait) && r.Background == "" && r.LastError == nil
 }
 
+// Moment is one reading of the two clocks that a start needs.
+type Moment struct {
+	WallMs uint64
+	// AwakeMs does not advance while the computer sleeps.
+	AwakeMs uint64
+}
+
+func Now() Moment {
+	return Moment{WallMs: uint64(time.Now().UnixMilli()), AwakeMs: sys.AwakeMs()}
+}
+
 // BeginAutomaticStart claims the one start that is allowed now. The caller
-// spawns a clock only when it returns true.
-func BeginAutomaticStart(root home.Root, need ServiceNeed, now uint64) (bool, error) {
-	if need.Mode != ServiceAuto || !need.Scheduled {
-		return false, nil
+// spawns a clock only when it returns true. In manual mode a person must have
+// started the clock before. A hung clock needs a second look.
+func BeginAutomaticStart(root home.Root, need ServiceNeed, at Moment) (bool, error) {
+	now := at.WallMs
+	if !need.Scheduled {
+		return false, rest(root)
 	}
-	return beginStart(root, now, ChangeService, func(r *ServiceRecord) bool {
-		return r.StoppedAtMs == nil && !r.attempted(now, serviceStartEvery)
+	if need.Mode != ServiceAuto {
+		if record, err := ReadService(root); err != nil || !record.Kept {
+			return false, err
+		}
+	}
+	return beginStart(root, now, ChangeService, func(r *ServiceRecord, hung *Holder) (start, changed bool) {
+		if r.StoppedAtMs != nil || need.Mode != ServiceAuto && !r.Kept || r.attempted(now, serviceStartEvery) {
+			return false, false
+		}
+		if hung == nil {
+			return true, true
+		}
+		since, seen := r.sighted(hung, at.AwakeMs)
+		if !seen {
+			r.AtRest, r.Hang = false, &HangSight{Token: hung.Token, HeartbeatAtMs: hung.HeartbeatAtMs, SeenAwakeMs: at.AwakeMs}
+		}
+		start = seen && since >= hangConfirm
+		return start, start || !seen
 	})
 }
 
-// BeginRequestedStart is a person's start: it ends a stop, needs no schedule
-// and may begin again from a damaged record.
-func BeginRequestedStart(root home.Root, now uint64) (bool, error) {
+// rest records that a clock which ended is not needed, so nobody brings it back.
+func rest(root home.Root) error {
+	if record, err := ReadService(root); err != nil || record.AtRest || record.Clock == nil {
+		return err
+	}
+	_, err := ChangeService(root, func(r *ServiceRecord) bool {
+		changed := !r.AtRest
+		r.AtRest = true
+		return changed
+	})
+	return err
+}
+
+// BeginRequestedStart is a person's start: it ends a stop, needs no schedule,
+// replaces a hung clock at once and may begin again from a damaged record.
+func BeginRequestedStart(root home.Root, mode string, now uint64) (bool, error) {
 	if _, err := ReplaceService(root, func(r *ServiceRecord) bool {
-		changed := r.StoppedAtMs != nil
-		r.StoppedAtMs = nil
+		changed := r.StoppedAtMs != nil || mode == ServiceManual && !r.Kept
+		if r.StoppedAtMs != nil {
+			r.StoppedAtMs, r.JobsFromMs = nil, &now
+		}
+		r.Kept = r.Kept || mode == ServiceManual
 		return changed
 	}); err != nil {
 		return false, err
 	}
-	return beginStart(root, now, ReplaceService, func(r *ServiceRecord) bool { return !r.starting(now) })
+	return beginStart(root, now, ReplaceService, func(r *ServiceRecord, _ *Holder) (bool, bool) {
+		start := !r.starting(now)
+		return start, start
+	})
 }
 
-func beginStart(root home.Root, now uint64, change func(home.Root, func(*ServiceRecord) bool) (ServiceRecord, error), allowed func(*ServiceRecord) bool) (bool, error) {
+// WantClock follows a change that may need a clock. A clock that is about to
+// end without work would else record that nobody has to bring it back.
+func WantClock(root home.Root) error {
+	if record, err := ReadService(root); err != nil || record.Clock == nil {
+		return err
+	}
+	// The lock of the record orders this against the end of that clock.
+	_, err := ChangeService(root, func(r *ServiceRecord) bool {
+		changed := r.AtRest
+		r.AtRest = false
+		return changed
+	})
+	return err
+}
+
+// beginStart lets decide claim a start, or only change the record.
+func beginStart(root home.Root, now uint64, change func(home.Root, func(*ServiceRecord) bool) (ServiceRecord, error), decide func(*ServiceRecord, *Holder) (start, changed bool)) (bool, error) {
 	clock, err := Status(root, now)
 	if err != nil {
 		return false, err
 	}
-	if clock.State == "running" || clock.State == "unconfirmed" {
+	hung := clock.hung(now)
+	if clock.State == "running" || clock.State == "unconfirmed" && hung == nil {
 		return false, nil
 	}
 	begun := false
 	_, err = change(root, func(r *ServiceRecord) bool {
-		if begun = allowed(r); begun {
-			r.AttemptAtMs, r.Background, r.EndToken, r.LastError = &now, "", "", nil
+		start, changed := decide(r, hung)
+		if begun = start; begun {
+			// Until the new clock works, somebody has to go on asking for it.
+			r.AtRest = false
+			r.AttemptAtMs, r.Background, r.EndToken, r.LastError, r.Hang, r.Replaces = &now, "", "", nil, nil, ""
+			if hung != nil {
+				r.Replaces = hung.Token
+			}
 		}
-		return begun
+		return changed
 	})
 	return begun && err == nil, err
 }
@@ -168,10 +278,43 @@ func StopService(root home.Root, now uint64) error {
 		if r.StoppedAtMs != nil {
 			return false
 		}
-		r.StoppedAtMs = &now
+		r.StoppedAtMs, r.Kept = &now, false
 		return true
 	})
 	return err
+}
+
+// beginClock records the clock that begins to work, and answers from where on
+// it looks for missed jobs. A record that cannot be changed costs only that.
+func beginClock(root home.Root, clock *ClockProcess, now uint64) (missedFrom uint64) {
+	if _, err := ChangeService(root, func(r *ServiceRecord) bool {
+		missedFrom = r.missedFrom(now)
+		r.Clock, r.AtRest, r.Hang, r.Replaces = clock, false, nil, ""
+		return true
+	}); err != nil {
+		return 0
+	}
+	return missedFrom
+}
+
+// endClock records the orderly end of the clock with token. It must not bring
+// back a home that was removed. A clock that is being replaced stood still since
+// its last heartbeat. unneeded runs under the lock of the record, so a change
+// that needs a clock comes either before it or before WantClock.
+func endClock(root home.Root, token string, now, heartbeat uint64, unneeded func() bool) {
+	if _, gone := os.Stat(filepath.Join(root.Dir, dirName)); gone != nil {
+		return
+	}
+	_, _ = ChangeService(root, func(r *ServiceRecord) bool {
+		if r.Clock == nil || r.Clock.Token != token {
+			return false
+		}
+		if r.Replaces == token {
+			now = min(now, heartbeat)
+		}
+		r.EndedAtMs, r.AtRest = &now, unneeded != nil && unneeded()
+		return true
+	})
 }
 
 // EndBackgroundClock asks the running background clock to end without a

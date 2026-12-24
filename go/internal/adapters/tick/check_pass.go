@@ -40,7 +40,12 @@ type checkPass struct {
 	// verify proves that this clock still owns the lease and the schema.
 	verify func(context.Context) error
 	seen   map[checkRevision]int64
+	// missed is the time without a clock before this one.
+	missed missedRange
 }
+
+// missedRange ends when a clock began; from is 0 without a gap.
+type missedRange struct{ from, through int64 }
 
 type checkRevision struct {
 	id       string
@@ -152,6 +157,12 @@ func (p *checkPass) due(ctx context.Context, entry tickJob, now uint64, seen map
 	first, known := p.seen[key]
 	if !known {
 		first = int64(now) - minuteMillis
+		if p.missed.from != 0 {
+			first = min(first, p.missed.from)
+			if job.ChangedMs != nil {
+				first = max(first, min(*job.ChangedMs, int64(now)-minuteMillis))
+			}
+		}
 	}
 	seen[key] = first
 	if job.Pause != nil || !job.OwnerAvailable {
@@ -210,6 +221,16 @@ func (p *checkPass) due(ctx context.Context, entry tickJob, now uint64, seen map
 			break
 		}
 		newest = later
+	}
+	if newest == nil && p.missed.from != 0 {
+		// Nobody could run it, so its last time runs once now.
+		slot, exists, err := newestMissed(calendar, job, max(base, p.missed.from), p.missed.through)
+		if err != nil {
+			return nil, ErrInvalid
+		}
+		if exists {
+			newest = &slot
+		}
 	}
 	if newest == nil {
 		return nil, p.lane.Miss(ctx, job.ID, job.Revision, *oldest, floor)

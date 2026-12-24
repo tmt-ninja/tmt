@@ -865,6 +865,12 @@ a start; a workspace restore runs `resume` and holds no launch code.
   pane is proven gone is ending, not running: `resume` waits up to 10 s for that
   exact process and its launcher to end, then starts. If they do not end, it
   refuses with `RUNTIME_CONFLICT` and names the process.
+- **After a failed start** the session is marked stale and kept. The next `resume`
+  tries it again without an option. A new conversation is offered only when the
+  provider's transcript of the session is gone.
+- **"Started" on the built-in host** is said once the agent reported its session, or
+  still runs 5 s after its launch. An agent that ended by then is `COMMAND_EXITED`
+  with its last output and a status that is not 0.
 - **A start on a busy machine:** each tmux command of `run` and `resume` has 5 s
   to answer. The refusal names the one that did not; it is never sent again. When
   only the member's record changed, because another command cleared its lost pane,
@@ -943,8 +949,8 @@ ordinary `tmt resume` in its place, so the pane, folder and environment stay. Th
 never types into a pane. When no launcher is left, the built-in host relaunches the
 member's own terminal, a host with a launch template opens a pane, and any other host
 fails with the command to run. Model or effort given to a restart is kept in the
-session's launch preset; `tmt resume --model` stays one-off. A restart also tries again a
-session that looked gone, since each one is an explicit request.
+session's launch preset; `tmt resume --model` stays one-off. A restart skips
+the transcript check, because a conversation without a turn has no transcript yet.
 
 #### `usage`
 

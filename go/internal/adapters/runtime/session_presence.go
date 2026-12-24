@@ -89,6 +89,13 @@ func ProbeSessionPresence(ctx context.Context, driver core.DriverName, session s
 	return SessionUnknown
 }
 
+// SessionRootVariable names the setting of the folder where a provider keeps
+// its conversations, or nothing when it is not one variable.
+func SessionRootVariable(driver core.DriverName) string {
+	return map[core.DriverName]string{core.DriverClaude: "CLAUDE_CONFIG_DIR", core.DriverCodex: "CODEX_HOME",
+		"agy": "ANTIGRAVITY_APP_DATA_DIR"}[driver]
+}
+
 // probeExactSession mirrors native session_presence::probe_exact. A
 // missing tree is inconclusive. Within a readable tree, only an ENOENT at
 // the expected location proves absence. Check the leaf's type before

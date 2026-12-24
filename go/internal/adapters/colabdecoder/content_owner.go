@@ -190,6 +190,7 @@ func (o *Owner) PrepareContent(batch Batch, base object, edit ContentEdit, stop 
 	if req, err = parseFrame(header); err != nil {
 		return nil, nil, err
 	}
+	batch.writeBack = isWriteBack(req)
 	expected, err := editedView(base, req, edit.Receipt)
 	if err != nil {
 		return nil, nil, err

@@ -1,7 +1,7 @@
 package ops
 
 import (
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -103,26 +103,46 @@ func DeleteSquad(core *Core, name string, room *string, print bool, consent Cons
 	return outcome, nil
 }
 
+// rosterChange says who joined or left since the review; empty when nobody did.
+func rosterChange(core *Core, roster []*Member, reviewed []string) string {
+	var joined, left, changes []string
+	current := make([]string, 0, len(roster))
+	for _, member := range roster {
+		current = append(current, member.ID)
+		if !slices.Contains(reviewed, member.ID) {
+			joined = append(joined, member.Name)
+		}
+	}
+	for _, id := range reviewed {
+		if slices.Contains(current, id) {
+			continue
+		}
+		name := "A deleted agent"
+		if known, _, err := coreIdentity(core, id); err == nil {
+			name = known.name
+		}
+		left = append(left, name)
+	}
+	if len(joined) > 0 {
+		changes = append(changes, andList(joined)+" joined")
+	}
+	if len(left) > 0 {
+		changes = append(changes, andList(left)+" left")
+	}
+	return strings.Join(changes, " and ")
+}
+
 func deleteRoom(core *Core, room roomTarget, members []string, stepDown *leadPlan) (Outcome, *SquadError) {
 	squad := &Squad{Name: room.name, RoomID: room.id}
 	roster, shown, err := squad.RosterSnapshot(core, false)
 	if err != nil {
 		return Outcome{}, err
 	}
-	if current, err := deletionTarget(squad, shown); err != nil {
+	if _, err := deletionTarget(squad, shown); err != nil {
 		return Outcome{}, err
-	} else if current != room {
-		return Outcome{}, roomChanged("The squad changed. Review it again before deleting.")
 	}
-	current := make([]string, 0, len(roster))
-	for _, member := range roster {
-		current = append(current, member.ID)
-	}
-	frozen := append([]string(nil), members...)
-	sort.Strings(current)
-	sort.Strings(frozen)
-	if strings.Join(current, "\x00") != strings.Join(frozen, "\x00") || len(current) != len(frozen) {
-		return Outcome{}, roomChanged("The squad's agents changed; close and refresh before deleting.")
+	if changed := rosterChange(core, roster, members); changed != "" {
+		return Outcome{}, roomChanged(changed + " in the meantime. Review the squad again, then delete it.")
 	}
 	moved := []any{}
 	document := Obj("squad", squad.Name, "moved", moved, "failed", nil, "closed", false)

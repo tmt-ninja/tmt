@@ -2,6 +2,7 @@ package page
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -102,7 +103,7 @@ func TestDiscardHistoryKeepsAPageOfBlocks(t *testing.T) {
 	}
 }
 
-func TestCombineOwnTailWaitsForItsTriggerAndKeepsThePage(t *testing.T) {
+func TestCombiningWaitsForItsTriggerAndKeepsThePage(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
 	page := id(7)
@@ -118,14 +119,15 @@ func TestCombineOwnTailWaitsForItsTriggerAndKeepsThePage(t *testing.T) {
 		f.commit(t, job, colabstore.New)
 	}
 	edit(0)
-	if combined, err := f.CombineOwnTail(ctx, read(), f.local); err != nil || combined {
-		t.Fatal("combined below the trigger", combined, err)
+	if due := read().DueTails(f.local); len(due) > 0 {
+		t.Fatal("due below the trigger", due)
 	}
 	edit(1)
 	before := read()
-	combined, err := f.CombineOwnTail(ctx, before, f.local)
-	if err != nil || !combined {
-		t.Fatal("past 1 MiB not combined", err)
+	combined := 0
+	_, err := f.CombineTails(ctx, before, f.local, before.DueTails(f.local), func(string, int, *View) { combined++ })
+	if err != nil || combined != 1 {
+		t.Fatal("past 1 MiB not combined", combined, err)
 	}
 	after := read()
 	used, err := after.Usage(f.local.ID)
@@ -186,5 +188,44 @@ func TestSmallEditsOfALargePageWriteOnlyTheChange(t *testing.T) {
 	}
 	if u := usage(); u.Updates != 0 || u.StateBytes > created.StateBytes+8192 {
 		t.Fatalf("after compaction %+v, created %+v", u, created)
+	}
+}
+
+func TestAPageIsTheSameWithoutTheBlocksDeletedLongAgo(t *testing.T) {
+	page := func(blocks Object) Object { return Object{"html": "", "blocks": blocks} }
+	text, gone := Object{"text": "a"}, Object{"text": "b", "deleted": Object{}}
+	before := page(Object{"1": text, "2": gone})
+	for name, c := range map[string]struct {
+		after Object
+		same  bool
+	}{
+		"combined":            {page(Object{"1": text, "2": gone}), true},
+		"purged":              {page(Object{"1": text}), true},
+		"a shown block gone":  {page(Object{"2": gone}), false},
+		"a block added":       {page(Object{"1": text, "3": text}), false},
+		"a block edited also": {page(Object{"1": gone}), false},
+	} {
+		if sameButPurged(before, c.after) != c.same {
+			t.Error(name)
+		}
+	}
+	if len(before["blocks"].(Object)) != 2 {
+		t.Error("changed the page it compared")
+	}
+}
+
+// When the changes cannot be combined, a write is refused with what to do.
+func TestAFullPageThatCannotBeCombinedNamesTheCommand(t *testing.T) {
+	f := setup(t)
+	f.Room = func(context.Context, string) error { return colabstore.ErrCapacity }
+	half := strings.Repeat("a", 2<<20)
+	f.write(t, f.local, 60, half, nil)
+	before := f.read(t)
+	_, err := f.PrepareContent(t.Context(), before, f.local, id(61), colabdecoder.ContentEdit{Source: strings.Repeat("z", len(half))})
+	if !errors.Is(err, colabstore.ErrCapacity) || !strings.Contains(err.Error(), "4 MiB") || !strings.Contains(err.Error(), "tmt colab page compact "+id(1)) || !strings.Contains(err.Error(), "tmt colab export "+id(1)) {
+		t.Fatal(err)
+	}
+	if f.read(t).Revision != before.Revision {
+		t.Fatal("a refused write changed the page")
 	}
 }

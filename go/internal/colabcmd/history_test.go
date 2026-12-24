@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"os"
 	"path/filepath"
@@ -399,5 +400,63 @@ func TestReadOutPublishesPrivateSource(t *testing.T) {
 	}
 	if err := c.local(t.Context(), []string{"page", "read", id, "--out", human}); !errors.Is(err, page.ErrSourcePublication) || !errors.Is(err, os.ErrExist) {
 		t.Fatal(err)
+	}
+}
+
+// Over SSH the browser of this computer is not the person's (#8970).
+func TestOpenOverSSHPrintsTheLinkInsteadOfOpeningABrowser(t *testing.T) {
+	c, run := testLocalCommand(t)
+	c.core = filepath.Join(t.TempDir(), "fixture-core")
+	launched := c.core + ".launched"
+	if err := os.WriteFile(c.core, []byte(`#!/bin/sh
+case "$1 $2" in
+ "remote status") echo '{"running":true,"origin":"http://127.0.0.1:8888","path":"/r/abcdefghijklmnop","machineId":"55555555-5555-4555-8555-555555555555"}' ;;
+ "remote launch") echo "$3" > "`+launched+`"; echo '{"version":1,"link":"http://127.0.0.1:8888/remote/pair#auto=x","state":"opened","opened":true}' ;;
+ *) exit 1 ;;
+esac
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"TMT_AGENT", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "DISPLAY", "WAYLAND_DISPLAY"} {
+		t.Setenv(name, "")
+	}
+	run("page", "create", "--title", "Space", "--no-open")
+	lock, err := colabstore.AcquireServeLock(c.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	var out strings.Builder
+	c.out, c.json = &out, false
+	const link = "http://127.0.0.1:8888/colab/"
+	for _, x := range []struct {
+		name  string
+		env   map[string]string
+		args  []string
+		opens bool
+	}{
+		{"at this computer", nil, nil, true},
+		{"over SSH", map[string]string{"SSH_CONNECTION": "192.0.2.1 5000 192.0.2.2 22"}, nil, false},
+		{"over SSH, asked for", map[string]string{"SSH_TTY": "/dev/ttys001"}, []string{"--open"}, true},
+		{"over SSH with a display", map[string]string{"SSH_TTY": "/dev/pts/1", "DISPLAY": "localhost:10.0"}, nil, true},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			for name, value := range x.env {
+				t.Setenv(name, value)
+			}
+			out.Reset()
+			os.Remove(launched)
+			if err := c.open(t.Context(), x.args); err != nil {
+				t.Fatal(err)
+			}
+			_, missing := os.Stat(launched)
+			first, _, _ := strings.Cut(out.String(), "\n")
+			if (missing == nil) != x.opens || x.opens && first != "opened in your browser: "+link || !x.opens && first != link {
+				t.Fatalf("launched %v, printed %q", missing == nil, out.String())
+			}
+		})
+	}
+	if help := overSSH("http://127.0.0.1:8888"); !strings.Contains(help, "ssh -N -L 8888:127.0.0.1:8888 HOST\n") || !strings.Contains(help, "tmt remote pair") {
+		t.Fatal(help)
 	}
 }
