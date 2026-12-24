@@ -84,7 +84,7 @@ block with code runs in a frame of another origin, which cannot read the address
 A file comes as `multipart/form-data` with one part, whose field `name` is a new UUID that the browser made and whose `filename` is the file's name.
 It has 1 byte to 8 MiB, and a page has at most 128 files, also counting those that no block shows. After the answer the file is on the disk,
 and the tab writes the block that shows it as any other change; a block that names an unknown file is refused. Nobody can read the file
-before a block shows it. The same request again is no error and adds nothing. After `SHARE_EXISTS` the browser takes a new ID. A file that no block shows when the sharing stops does not go home.
+before a block shows it. The same request again is no error and adds nothing. After `SHARE_EXISTS` the browser takes a new ID. At most 4 files come in at once, from all visitors together. One more gets 503, so a tab sends its files one after the other and tries again a little later. A file that no block shows when the sharing stops does not go home.
 
 The requests of `/api/guest/` carry `Authorization: Bearer <secret>`. 401 means that the address was ended or never was one.
 Any other failure means: try again.
