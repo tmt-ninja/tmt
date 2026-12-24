@@ -4,6 +4,7 @@ package pty
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,7 +29,10 @@ type MemberCallerEvidence struct {
 	Marker     *core.BindingMarker
 	// Relaunching is visible only to the exact, in-member launcher process.
 	Relaunching bool
-	processID   int
+	// Shell: Program is the shell of a kept terminal, and Marker still names
+	// the member's last program.
+	Shell     bool
+	processID int
 }
 
 func exactMemberPath(root home.Root, id, socket string) bool {
@@ -39,8 +43,8 @@ func exactMemberPath(root home.Root, id, socket string) bool {
 
 // ObserveMemberCaller checks a supplied socket and pane claim against the
 // kernel peer, the supervisor's state and the caller's pinned process chain.
-// A valid kept terminal with no running member, or one that is not the
-// process's ancestor, yields nil.
+// In the shell of a kept terminal, Program is that shell. A terminal whose
+// program ended, or one that is not the process's ancestor, yields nil.
 func ObserveMemberCaller(ctx context.Context, root home.Root, id, socket string, processID int) (*MemberCallerEvidence, error) {
 	if !exactMemberPath(root, id, socket) || processID <= 0 {
 		return nil, ErrTerminalUnverified
@@ -76,7 +80,7 @@ func (c *TerminalConnection) observeCaller(ctx context.Context, id, socket strin
 	if first.Tag != ptyprotocol.ReplyState || uint64(first.SupervisorPID) != c.peerPID {
 		return nil, ErrTerminalUnverified
 	}
-	if first.Ended != nil || first.Shell {
+	if first.Ended != nil {
 		return nil, nil
 	}
 	// Native host/pty.rs::snapshot_from exposes a pending replacement
@@ -89,7 +93,13 @@ func (c *TerminalConnection) observeCaller(ctx context.Context, id, socket strin
 	if err != nil {
 		return nil, err
 	}
-	depth := slices.Index(chain, int(first.PanePID))
+	program := int(first.PanePID)
+	if first.Shell {
+		if program, err = c.shellProcess(); err != nil {
+			return nil, err
+		}
+	}
+	depth := slices.Index(chain, program)
 	if depth < 0 {
 		return nil, nil
 	}
@@ -107,9 +117,14 @@ func (c *TerminalConnection) observeCaller(ctx context.Context, id, socket strin
 		return nil, err
 	}
 	if fresh.Tag != ptyprotocol.ReplyState || fresh.SupervisorPID != first.SupervisorPID ||
-		fresh.PanePID != first.PanePID || fresh.Ended != nil || fresh.Shell ||
+		fresh.PanePID != first.PanePID || fresh.Ended != nil || fresh.Shell != first.Shell ||
 		fresh.Relaunching != first.Relaunching || fresh.Relaunching && (depth != 0 || fresh.Marker != nil) {
 		return nil, ErrTerminalUnverified
+	}
+	if fresh.Shell {
+		if again, err := c.shellProcess(); err != nil || again != program {
+			return nil, ErrTerminalUnverified
+		}
 	}
 	current, err := observer.ObserveStarts(ctx, segment)
 	if err != nil {
@@ -126,10 +141,30 @@ func (c *TerminalConnection) observeCaller(ctx context.Context, id, socket strin
 		return nil, err
 	}
 	return &MemberCallerEvidence{
-		PaneID: id, Socket: socket, Depth: depth, Marker: marker, Relaunching: fresh.Relaunching, processID: processID,
+		PaneID: id, Socket: socket, Depth: depth, Marker: marker, Relaunching: fresh.Relaunching, Shell: fresh.Shell, processID: processID,
 		Supervisor: core.ProcessIncarnation{PID: c.peerPID, StartIdentity: current[int(first.SupervisorPID)].Start},
-		Program:    core.ProcessIncarnation{PID: uint64(first.PanePID), StartIdentity: current[int(first.PanePID)].Start},
+		Program:    core.ProcessIncarnation{PID: uint64(program), StartIdentity: current[program].Start},
 	}, nil
+}
+
+// ErrShellUnreported: a supervisor of an older version cannot name the shell
+// it runs, so nobody in that shell can be proven.
+var ErrShellUnreported = errors.New("the terminal's supervisor is older and cannot name its shell")
+
+// shellProcess asks the supervisor which process its shell is.
+func (c *TerminalConnection) shellProcess() (int, error) {
+	features, err := c.control(ptyprotocol.Control{Tag: ptyprotocol.ControlFeatures})
+	if err != nil || features.Tag != ptyprotocol.ReplyFeatures || features.Features&ptyprotocol.FeatureShellProcess == 0 {
+		return 0, ErrShellUnreported
+	}
+	reply, err := c.control(ptyprotocol.Control{Tag: ptyprotocol.ControlShellProcess})
+	if err != nil {
+		return 0, err
+	}
+	if reply.Tag != ptyprotocol.ReplyShellProcess || reply.PanePID == 0 {
+		return 0, ErrTerminalUnverified
+	}
+	return int(reply.PanePID), nil
 }
 
 // WaitLauncher waits until the parent launcher is listening for the result.
@@ -154,7 +189,8 @@ func (e MemberCallerEvidence) PublishBinding(ctx context.Context, root home.Root
 	if err != nil || name.CanonicalName() != identity.CanonicalName || binding.IdentityID != identity.ID ||
 		identity.ID == "" || binding.ID == "" || !core.ValidUUID(binding.Server.ID) ||
 		!e.matchesBindingEndpoint(binding) ||
-		expected != nil && *expected == "" {
+		expected != nil && *expected == "" ||
+		e.Shell && (expected == nil || e.Marker == nil || e.Marker.IdentityID != identity.ID) {
 		return false, ErrTerminalUnverified
 	}
 	marker, err := output.Marshal(driverprotocol.Marker{
@@ -189,7 +225,7 @@ func (e MemberCallerEvidence) PublishBinding(ctx context.Context, root home.Root
 // still advertises the exact binding. The supervisor compares the key again.
 func (e MemberCallerEvidence) ClearBinding(ctx context.Context, root home.Root, binding core.Binding) (bool, error) {
 	if e.Relaunching || binding.ID == "" || binding.IdentityID == "" || !core.ValidUUID(binding.Server.ID) ||
-		!e.matchesBindingEndpoint(binding) {
+		!e.matchesBindingEndpoint(binding) && !e.matchesKeptBinding(binding) {
 		return false, ErrTerminalUnverified
 	}
 	var applied bool
@@ -212,9 +248,18 @@ func (e MemberCallerEvidence) ClearBinding(ctx context.Context, root home.Root, 
 	return applied, err
 }
 
-func (e MemberCallerEvidence) matchesBindingEndpoint(binding core.Binding) bool {
+func (e MemberCallerEvidence) matchesServer(binding core.Binding) bool {
 	return binding.Server.Host == "pty" && binding.PaneID == e.PaneID && binding.Server.Socket == e.Socket &&
-		binding.Server.PID == e.Supervisor.PID && binding.Server.StartTime == e.Supervisor.StartIdentity &&
+		binding.Server.PID == e.Supervisor.PID && binding.Server.StartTime == e.Supervisor.StartIdentity
+}
+
+// matchesKeptBinding is the binding a kept terminal keeps while its shell runs.
+func (e MemberCallerEvidence) matchesKeptBinding(binding core.Binding) bool {
+	return e.Shell && e.matchesServer(binding) && e.Marker != nil && binding.PanePID == e.Marker.PanePID
+}
+
+func (e MemberCallerEvidence) matchesBindingEndpoint(binding core.Binding) bool {
+	return e.matchesServer(binding) &&
 		binding.PanePID == e.Program.PID && binding.PaneIncarnation != nil && *binding.PaneIncarnation == e.Program.StartIdentity
 }
 
@@ -238,7 +283,7 @@ func (e MemberCallerEvidence) withCurrentCaller(ctx context.Context, root home.R
 			return err
 		}
 		if current == nil || current.Supervisor != e.Supervisor || current.Program != e.Program ||
-			current.Relaunching != e.Relaunching {
+			current.Relaunching != e.Relaunching || current.Shell != e.Shell {
 			return ErrTerminalUnverified
 		}
 		return action(client, current)

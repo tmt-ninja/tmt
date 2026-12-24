@@ -28,6 +28,11 @@ func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) pt
 			return s.terminalDetails(request.Tag != ptyprotocol.ControlTerminal, request.Tag == ptyprotocol.ControlTerminalNamedDetail)
 		}
 	}
+	if s.shellPublication(request) {
+		s.state.panePID, s.state.key, s.state.marker = request.PanePID, request.Key, request.Marker
+		s.state.shell = false
+		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyApplied, Applied: true}
+	}
 	if reply, handled := s.state.bindingControl(request); handled {
 		if request.Tag == ptyprotocol.ControlInspect {
 			reply.Paused = s.paused()
@@ -54,9 +59,11 @@ func (s *memberService) control(request ptyprotocol.Control, pending *[]byte) pt
 	case ptyprotocol.ControlFeatures:
 		var features uint32
 		if terminal == nil {
-			features = ptyprotocol.FeatureStopKeys
+			features = ptyprotocol.FeatureStopKeys | ptyprotocol.FeatureShellProcess
 		}
 		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyFeatures, Features: features}
+	case ptyprotocol.ControlShellProcess:
+		return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyShellProcess, PanePID: s.shellProcess()}
 	case ptyprotocol.ControlStopKey:
 		if terminal != nil {
 			return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyError, Text: "this supervisor serves a terminal, not a member"}

@@ -378,6 +378,8 @@ func TestFeaturesAndStopKeyRepliesRoundTrip(t *testing.T) {
 	for _, r := range []ControlReply{
 		{Tag: ReplyFeatures, Features: FeatureStopKeys},
 		{Tag: ReplyFeatures, Features: math.MaxUint32},
+		{Tag: ReplyShellProcess, PanePID: 4242},
+		{Tag: ReplyShellProcess},
 		{Tag: ReplyStopKeyed, StopKeyed: StopKeyTyped},
 		{Tag: ReplyStopKeyed, StopKeyed: StopKeyNotForeground},
 		{Tag: ReplyStopKeyed, StopKeyed: StopKeyReplaced},
@@ -512,6 +514,7 @@ func TestClientFramesRouteEveryControlKindLikeNative(t *testing.T) {
 		{Tag: ControlTerminalRename, Name: &name},
 		{Tag: ControlTerminalNamedDetail},
 		{Tag: ControlFeatures},
+		{Tag: ControlShellProcess},
 	} {
 		var payload []byte
 		control.WritePayload(&payload)
@@ -520,7 +523,7 @@ func TestClientFramesRouteEveryControlKindLikeNative(t *testing.T) {
 			t.Fatalf("client frame %#x = %+v, %v", control.Kind(), got, err)
 		}
 	}
-	if _, err := ReadClientMessage(0x35, nil); err == nil {
-		t.Fatal("kind 0x35 routed as a control")
+	if _, err := ReadClientMessage(0x36, nil); err == nil {
+		t.Fatal("kind 0x36 routed as a control")
 	}
 }

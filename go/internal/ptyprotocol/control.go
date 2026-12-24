@@ -32,6 +32,7 @@ const (
 	ctrlTerminalNamedDetail byte = 0x32
 	ctrlStopKey             byte = 0x33
 	ctrlFeatures            byte = 0x34
+	ctrlShellProcess        byte = 0x35
 
 	replyState           byte = 0xa0
 	replyApplied         byte = 0xa1
@@ -46,6 +47,7 @@ const (
 	replyTerminalNamedDetails byte = 0xa9
 	replyStopKeyed            byte = 0xaa
 	replyFeatureBits          byte = 0xab
+	replyShellProcess         byte = 0xac
 
 	flagResume         byte = 0x01
 	flagRelaunch       byte = 0x02
@@ -63,6 +65,9 @@ const (
 	// FeatureStopKeys is bit 0 of a Features reply: a member supervisor
 	// answers StopKey (native control.rs FEATURE_STOP_KEYS, #7252).
 	FeatureStopKeys uint32 = 0x1
+	// FeatureShellProcess is bit 1: a member supervisor answers ShellProcess
+	// and lets that shell publish its member's next binding (#9080).
+	FeatureShellProcess uint32 = 0x2
 	// StopCommandLimit is the longest driver quit command StopKey types.
 	StopCommandLimit = 16
 
@@ -241,6 +246,10 @@ const (
 	// leads the terminal's foreground group (Key is the StopKey, Command the
 	// slash command).
 	ControlStopKey
+	// ControlShellProcess asks for the process of the shell that a member
+	// supervisor runs on its kept terminal. State keeps reporting the member's
+	// last program.
+	ControlShellProcess
 )
 
 // Control is a Core-internal control frame on the supervisor socket.
@@ -306,6 +315,8 @@ func (c Control) Kind() byte {
 		return ctrlFeatures
 	case ControlStopKey:
 		return ctrlStopKey
+	case ControlShellProcess:
+		return ctrlShellProcess
 	default:
 		return 0
 	}
@@ -407,6 +418,8 @@ func ReadControl(kind byte, payload []byte) (Control, error) {
 		}
 	case ctrlFeatures:
 		c = Control{Tag: ControlFeatures}
+	case ctrlShellProcess:
+		c = Control{Tag: ControlShellProcess}
 	case ctrlStopKey:
 		pidBytes, err := takeBytes(&b, 8)
 		if err != nil {
@@ -571,6 +584,8 @@ const (
 	ReplyTerminalDetail
 	ReplyStopKeyed
 	ReplyFeatures
+	// ReplyShellProcess carries PanePID, zero when no such shell runs.
+	ReplyShellProcess
 )
 
 // ControlReply is the supervisor's reply to a Core-internal control frame.
@@ -635,6 +650,8 @@ func (r ControlReply) Kind() byte {
 		return replyStopKeyed
 	case ReplyFeatures:
 		return replyFeatureBits
+	case ReplyShellProcess:
+		return replyShellProcess
 	default:
 		return 0
 	}
@@ -676,6 +693,8 @@ func (r ControlReply) WritePayload(out *[]byte) {
 		*out = append(*out, byte(r.StopKeyed))
 	case ReplyFeatures:
 		*out = binary.BigEndian.AppendUint32(*out, r.Features)
+	case ReplyShellProcess:
+		*out = binary.BigEndian.AppendUint32(*out, r.PanePID)
 	case ReplyApplied:
 		*out = append(*out, boolByte(r.Applied))
 	case ReplyCapabilities:
@@ -852,6 +871,12 @@ func ReadControlReply(kind byte, payload []byte) (ControlReply, error) {
 			return ControlReply{}, err
 		}
 		r = ControlReply{Tag: ReplyFeatures, Features: binary.BigEndian.Uint32(fb)}
+	case replyShellProcess:
+		pid, err := takeBytes(&b, 4)
+		if err != nil {
+			return ControlReply{}, err
+		}
+		r = ControlReply{Tag: ReplyShellProcess, PanePID: binary.BigEndian.Uint32(pid)}
 	case replyApplied:
 		ab, err := takeBytes(&b, 1)
 		if err != nil {

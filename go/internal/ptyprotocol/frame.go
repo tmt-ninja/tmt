@@ -180,8 +180,9 @@ func (m ClientMessage) Encode() []byte {
 
 // ReadClientMessage decodes one client frame given its kind byte and payload bytes.
 func ReadClientMessage(kind byte, payload []byte) (ClientMessage, error) {
-	// Native lib.rs ClientMessage::read: every control kind, 0x20..=0x34.
-	if kind >= 0x20 && kind <= 0x34 {
+	// Native lib.rs ClientMessage::read: every control kind, 0x20..=0x34,
+	// and Go's own ShellProcess after them.
+	if kind >= 0x20 && kind <= ctrlShellProcess {
 		ctrl, err := ReadControl(kind, payload)
 		if err != nil {
 			return ClientMessage{}, err
