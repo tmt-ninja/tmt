@@ -157,3 +157,24 @@ func TestWithoutStartOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestSameKept(t *testing.T) {
+	options := func(kept string) core.StartOptions {
+		return core.StartOptions{Kept: strings.Fields(kept), Folder: "/p"}
+	}
+	for _, test := range []struct {
+		driver core.DriverName
+		a, b   string
+		same   bool
+	}{
+		{core.DriverClaude, "--permission-mode plan --verbose", "--permission-mode plan --verbose", true},
+		{core.DriverClaude, "--permission-mode plan --permission-mode default", "--permission-mode default --permission-mode plan", false},
+		{core.DriverClaude, "--chrome --no-chrome", "--no-chrome --chrome", false},
+		{core.DriverCodex, "-s read-only --sandbox danger-full-access", "--sandbox danger-full-access -s read-only", false},
+		{core.DriverCodex, "-a never -a untrusted", "-a untrusted -a never", false},
+	} {
+		if sameKept(test.driver, options(test.a), options(test.b)) != test.same {
+			t.Errorf("%q and %q: same is not %t", test.a, test.b, test.same)
+		}
+	}
+}

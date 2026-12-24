@@ -230,7 +230,8 @@ func learnStartOptions(ctx context.Context, root home.Root, store ports.Store, r
 	})
 }
 
-// sameKept compares what the kept words mean, wherever they were typed.
+// sameKept compares what the kept words mean, wherever they were typed. Their
+// order counts: of two options for the same thing the last one can decide.
 func sameKept(driver core.DriverName, a, b core.StartOptions) bool {
 	meaning := func(options core.StartOptions) ([]string, bool) {
 		words, ok := giveStartOptions(driver, options.Kept, nil, options.Folder, "", nil)
@@ -238,7 +239,6 @@ func sameKept(driver core.DriverName, a, b core.StartOptions) bool {
 		for _, option := range startOptionTables[driver].split(words) {
 			found = append(found, strings.Join(option.words, "\x00"))
 		}
-		slices.Sort(found)
 		return found, ok
 	}
 	left, known := meaning(a)

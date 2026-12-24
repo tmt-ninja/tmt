@@ -254,11 +254,21 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		if len(w.given()) != 1 {
 			t.Fatalf("started: %+v", w.given())
 		}
+		// The last of two decides, so their order counts.
+		w.say(pane, "clear; "+w.tmt+" run worker claude --permission-mode acceptEdits --permission-mode plan")
+		w.idle("worker", "claude", pane)
+		w.quit("worker", pane)
+		w.backAtShell(pane)
+		w.say(pane, "clear; TMT_AGENT=claude "+w.tmt+" run worker claude --permission-mode plan --permission-mode acceptEdits")
+		w.shows(pane, "Only a person changes the start options of a member")
+		if len(w.given()) != 2 {
+			t.Fatalf("started: %+v", w.given())
+		}
 		w.say(pane, "clear; "+w.tmt+" run worker claude --permission-mode acceptEdits")
-		w.shows(pane, "change from `claude --permission-mode plan` to `claude --permission-mode acceptEdits`")
+		w.shows(pane, "to `claude --permission-mode acceptEdits`")
 		w.idle("worker", "claude", pane)
 		w.done(w.restart("worker"))
-		w.gave(3, "claude", "--permission-mode", "acceptEdits")
+		w.gave(4, "claude", "--permission-mode", "acceptEdits")
 	})
 	run("a member of an older release", func(t *testing.T, w *restartWorld) {
 		forget := func() {
@@ -285,8 +295,8 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		}
 		w.server.Run("send-keys", "-t", clock, "C-c") // It runs until its minute ends.
 		w.backAtShell(clock)
-		// Another start's record that comes in between stays.
-		forget()
+		// Another start's record that comes in between stays, with and without
+		// one before it.
 		store, err := storage.Open(w.ctx, w.root)
 		if err != nil {
 			t.Fatal(err)
@@ -296,21 +306,33 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		if err := w.database().QueryRowContext(w.ctx, "SELECT id FROM identities WHERE name = 'worker'").Scan(&id); err != nil {
 			t.Fatal(err)
 		}
-		read, err := readRecordedStart(w.ctx, store, id, "")
-		if err != nil || read.identity == nil {
-			t.Fatal(read, err)
+		record := func(mode string) *core.StartOptions {
+			t.Helper()
+			options := core.StartOptions{Kept: []string{"--permission-mode", mode}}
+			if err := store.Write(w.ctx, func(tx ports.StoreTx) error {
+				return tx.Bindings().RecordStartOptions(id, core.DriverClaude, options)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return &options
 		}
-		other := core.StartOptions{Kept: []string{"--permission-mode", "default"}}
-		if err := store.Write(w.ctx, func(tx ports.StoreTx) error {
-			return tx.Bindings().RecordStartOptions(id, core.DriverClaude, other)
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if err := learnStartOptions(w.ctx, w.root, store, &read); err != nil || !reflect.DeepEqual(read.options[core.DriverClaude].Options, &other) {
-			t.Fatalf("read %+v, %v", read.options, err)
-		}
-		if read, err = readRecordedStart(w.ctx, store, id, ""); err != nil || !reflect.DeepEqual(read.options[core.DriverClaude].Options, &other) {
-			t.Fatalf("stored %+v, %v", read.options, err)
+		for _, before := range []string{"", "acceptEdits"} {
+			forget()
+			if before != "" {
+				record(before)
+			}
+			read, err := readRecordedStart(w.ctx, store, id, "")
+			if err != nil || read.identity == nil {
+				t.Fatal(read, err)
+			}
+			read.resume.PriorBinding.Session.LaunchOwner = nil // as if typed by hand
+			other := record("default")
+			if err := learnStartOptions(w.ctx, w.root, store, &read); err != nil || !reflect.DeepEqual(read.options[core.DriverClaude].Options, other) {
+				t.Fatalf("read %+v, %v", read.options, err)
+			}
+			if read, err = readRecordedStart(w.ctx, store, id, ""); err != nil || !reflect.DeepEqual(read.options[core.DriverClaude].Options, other) {
+				t.Fatalf("stored %+v, %v", read.options, err)
+			}
 		}
 		// A restart learns it too.
 		forget()
