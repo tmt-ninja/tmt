@@ -633,7 +633,7 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** Step 1 makes nothing, and each refusal says that the space holds at most 1,000 pages and
   that deleting pages makes room. Everything in step 2 works. Step 3 makes the page.
 
-### QA-052 Delete many pages, then go on working in the space
+### QA-053 Delete many pages, then go on working in the space
 
 - **Kind:** functional
 - **Severity:** high

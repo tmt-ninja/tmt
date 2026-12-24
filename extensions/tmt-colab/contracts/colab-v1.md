@@ -6066,10 +6066,13 @@ Owner discovery on the mounted socket uses read-only `GET /api/session` and
 every data route for a device whose revocation the serve has recorded, registered or not.
 Session returns exactly `{deviceId, publicKey, grantRevision, name}`; revision
 is decimal text. It works before Colab extension-key registration and forwards
-no credential. Pages returns exactly `{spaceId, ownerKey, revision, projects, pages}`;
+no credential. Pages returns exactly `{spaceId, ownerKey, revision, projects, pages, pageIds}`;
 `projects` is the space's [project names](#projects-3747), sorted by code point;
 `pages` names no deleted page. A row carries `shortLength`, 9 to 36, when the first 8 characters of
 its ID do not name it alone among all pages the space has had, deleted ones included; that many do.
+`pageIds` repeats the IDs of `pages`, in ID order, each exactly `{pageId, deleted: false}`. Only an app
+loaded before #8678 uses it: it refuses a list without it, and its reader would then see an error
+in place of the notice to reload. It goes once no release before #8678 is upgraded from.
 Browser discovery caps the complete serialized metadata response at 2 MiB.
 
 ### Live page list
@@ -7179,7 +7182,8 @@ else of it, and does not send it.
 
 `GET /api/pages/named/<selector>`, owner-only like the list, answers what a selector names: the start
 of a page ID, at least 8 characters, or a work number. The answer is exactly `{pages, more}`: at most
-20 entries `{pageId, deleted}` in ID order, and whether there are more. It carries no title. The
+20 entries `{pageId, deleted}` in ID order, and whether there are more. It carries no title. A selector
+that is neither, or that names no page, gets an empty `pages`. The
 browser opens a listed page by itself only when the selector is at least as long as that page's
 `shortLength` (else 8), or is its work number, and asks here otherwise. The CLI resolves every page
 operand the same way. `tmt colab ls --deleted` lists the deleted pages in parts.
@@ -7926,7 +7930,7 @@ The cache holds each page's _own_ work (its manual state and direct sub-pages); 
 never cached, because a page's progress changes when a sub-page's state does.
 `summary` is at most `{comments:4294967295, waiting, needsYou:350, author:128 bytes, work:{counts
 to 256}, parent}` per page (the author escapes to at most 256 bytes on the wire), so a full space of
-1,000 pages with the longest labels measures 956,185 bytes before titles and revision pairs.
+1,000 pages with the longest labels measures 1,022,197 bytes before titles and revision pairs.
 The browser boundary test also checks the 2 MiB discovery cap with revision pairs.
 The owner adds titles only while the encoded reply fits.
 

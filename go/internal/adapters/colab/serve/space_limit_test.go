@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -292,6 +293,29 @@ func TestAnOpenListDropsAPageDeletedMeanwhile(t *testing.T) {
 	}
 	if ids := named(f.request(t, "GET", "/api/pages/after/"+before.Token, nil, device(t, 4), 200)); !slices.Equal(ids, []string{id(1 << 20)}) {
 		t.Fatal("again", ids)
+	}
+}
+
+// An app loaded before #8678 refuses a list whose pageIds are not exactly its
+// pages, in ID order; its reader could then not be told to reload.
+func TestAListStaysReadableForAnAppThatWasOpenBefore(t *testing.T) {
+	f := start(t)
+	f.register(t, 4)
+	f.create(t)
+	f.seedPages(t, 1<<20, 3)
+	f.deleteSeeded(t, 1<<20+1, 1)
+	must(t, f.owner.Store.SetPinned(t.Context(), id(1<<20+2), true))
+	var list struct {
+		Pages   []object `json:"pages"`
+		PageIDs []object `json:"pageIds"`
+	}
+	must(t, json.Unmarshal(f.request(t, "GET", "/api/pages", nil, device(t, 4), 200), &list))
+	want := []object{}
+	for _, n := range []int{1, 1 << 20, 1<<20 + 2} {
+		want = append(want, object{"pageId": id(n), "deleted": false})
+	}
+	if len(list.Pages) != len(want) || !reflect.DeepEqual(list.PageIDs, want) {
+		t.Fatal(list.PageIDs)
 	}
 }
 

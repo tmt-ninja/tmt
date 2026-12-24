@@ -14,6 +14,11 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
+// ListedID is one entry of Catalog.PageIDs.
+type ListedID struct {
+	ID      string `json:"pageId"`
+	Deleted bool   `json:"deleted"`
+}
 type ProjectPins struct {
 	Names     []string `json:"names"`
 	Automatic bool     `json:"automatic"`
@@ -49,15 +54,19 @@ type CatalogPage struct {
 	Updated   *int64  `json:"lastUpdateAtMs"`
 }
 type Catalog struct {
-	StatementHash string        `json:"-"`
-	Token         string        `json:"listToken"`
-	Space         string        `json:"spaceId"`
-	Owner         string        `json:"ownerKey"`
-	Revision      string        `json:"revision"`
-	IDs           []string      `json:"-"`
-	Pages         []CatalogPage `json:"pages"`
-	Projects      []string      `json:"projects"`
-	Pins          ProjectPins   `json:"projectPins"`
+	StatementHash string `json:"-"`
+	Token         string `json:"listToken"`
+	// PageIDs repeats the IDs of Pages, in ID order. An app loaded before
+	// #8678 refuses a list without them, and could then not tell its reader to
+	// reload. This app does not read them.
+	PageIDs  []ListedID    `json:"pageIds"`
+	Space    string        `json:"spaceId"`
+	Owner    string        `json:"ownerKey"`
+	Revision string        `json:"revision"`
+	IDs      []string      `json:"-"`
+	Pages    []CatalogPage `json:"pages"`
+	Projects []string      `json:"projects"`
+	Pins     ProjectPins   `json:"projectPins"`
 }
 
 func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
@@ -71,7 +80,7 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 
 func catalog(ctx context.Context, tx *sql.Tx, key *Keyring) (*Catalog, error) {
 	var err error
-	c := &Catalog{Space: key.space, Owner: b64(key.owner[:]), Revision: "0", IDs: []string{}, Pages: []CatalogPage{}, Projects: []string{}, Pins: ProjectPins{Names: []string{}}}
+	c := &Catalog{Space: key.space, Owner: b64(key.owner[:]), Revision: "0", IDs: []string{}, Pages: []CatalogPage{}, Projects: []string{}, PageIDs: []ListedID{}, Pins: ProjectPins{Names: []string{}}}
 	var exists bool
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM owner_state)").Scan(&exists); err != nil {
 		return nil, err
@@ -135,6 +144,7 @@ WHERE `+notRecordedDeleted+` ORDER BY p.page`)
 			return nil, ErrInvalid
 		}
 		p.ShortLength, live = live[0].ShortLength, live[1:]
+		c.PageIDs = append(c.PageIDs, ListedID{ID: p.ID})
 		a, err := membership.Fold(p.ID)
 		if err != nil {
 			return nil, err

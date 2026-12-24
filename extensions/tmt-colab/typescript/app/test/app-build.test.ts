@@ -68,6 +68,16 @@ it.each([
   expect(w.notified()).toBe(0);
 });
 
+it('asks at once, also within the minute, after a reply this build cannot read', async () => {
+  const w = watch({ loaded: '/a/index-XXXXXXXX.js', served: '/a/index-XXXXXXXX.js' });
+  await w.instance.check();
+  w.state.served = '/a/index-YYYYYYYY.js';
+  expect(await w.instance.check()).toBe(false);
+  expect(await w.instance.check(true)).toBe(true);
+  expect(w.state.reads).toBe(2);
+  expect(w.notified()).toBe(1);
+});
+
 it('reads the served build at most once a minute and retries after an offline blip', async () => {
   const w = watch({ loaded: '/a/index-XXXXXXXX.js', served: new Error('offline') });
   await w.instance.check();

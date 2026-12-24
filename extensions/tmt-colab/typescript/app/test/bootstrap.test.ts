@@ -48,6 +48,9 @@ async function response(pages: unknown[], extra: unknown[] = []) {
     ].sort(),
     projectPins: { names: [], automatic: true },
     pages,
+    pageIds: pages
+      .map((page) => ({ pageId: (page as { pageId: string }).pageId, deleted: false }))
+      .sort((a, b) => (a.pageId < b.pageId ? -1 : 1)),
   });
   vi.stubGlobal('fetch', async () => new Response(body));
   return body;
@@ -220,7 +223,7 @@ it('keeps 1000 worst-sized work rows and parents inside the bounded response', a
   const bytes = new TextEncoder().encode(body).length;
   expect(bytes).toBeLessThan(DISCOVERY_BYTES);
   // Pin the contract's measured payload before titles and optional revision pairs.
-  expect(bytes).toBe(956_185);
+  expect(bytes).toBe(1_022_197);
   const revision = 'a'.repeat(64);
   const versioned = await response(
     pages.map((page) => ({ ...page, revision: `v1:${revision}`, contentRevision: revision })),

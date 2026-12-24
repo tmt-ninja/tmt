@@ -383,6 +383,51 @@ test('mounted owner discovers a pinned space; registration failure stays blocked
   await expect(page.locator('iframe')).toHaveCount(0);
 });
 
+test('a list from a newer version tells an open tab to reload', async ({ page, context }) => {
+  const built = (hash: string) => `/assets/index-${hash}.js`;
+  const [oldEntry, newEntry] = [built('OLDOLD12'), built('NEWNEW34')];
+  const f = await fixture(page);
+  let upgraded = false;
+  await context.route(
+    (url) => url.pathname === mount || url.pathname === '/colab/',
+    async (route) => {
+      const response = await route.fetch();
+      const entry = `${upgraded ? newEntry : oldEntry}?fixture=upgrade`;
+      const body = (await response.text()).replace(/\/src\/main\.tsx(?:\?[^"']*)?/, entry);
+      await route.fulfill({ response, body });
+    },
+  );
+  for (const entry of [oldEntry, newEntry])
+    await context.route(
+      (url) => url.pathname === entry,
+      (route) => route.fulfill({ contentType: 'text/javascript', body: "import '/src/main.tsx';" }),
+    );
+  await openMountedList(page, mount);
+  await showAllPages(page);
+  await page.locator(`[data-page-id="${pageId}"] a`).click();
+  await expect(page).toHaveURL(/\/p\//);
+  const notice = page.locator('[data-update-notice]');
+  await expect(notice).toHaveCount(0);
+  // The upgrade comes right after the tab last asked which version is served.
+  upgraded = true;
+  await page.route(`**${mount}api/pages`, (route) =>
+    route.fulfill({
+      json: {
+        spaceId: f.space,
+        ownerKey: c.encodeBinary(f.ownerKey),
+        revision: '2',
+        projects: [],
+        projectPins: { names: [], automatic: true },
+        pages: [],
+        fromALaterVersion: true,
+      },
+    }),
+  );
+  await page.goBack();
+  await expect(notice).toHaveText(`${text.updated}${text.reload}`);
+  await expect(page.getByRole('heading', { name: text.error, level: 2 })).toBeVisible();
+});
+
 test('discovery cannot silently replace an existing mount pin or conflicting fragment', async ({
   page,
 }) => {

@@ -520,6 +520,8 @@ export async function discover(
       ? ['projectOrders']
       : []),
     'pages',
+    // For apps loaded before #8678 (contract: Page limit); not used here.
+    ...(value !== null && typeof value === 'object' && 'pageIds' in value ? ['pageIds'] : []),
     // The live list's token (contract: Live page list); read by `listRevisions`, not here.
     ...(value !== null && typeof value === 'object' && 'listToken' in value ? ['listToken'] : []),
   ]);
@@ -581,6 +583,10 @@ export async function discover(
       value.projectPins.names.length <= PROJECT_PINS &&
       projectNames(value.projectPins.names) &&
       value.projectPins.names.every((name: unknown) => known.has(name)),
+  );
+  requireValue(
+    value.pageIds === undefined ||
+      (Array.isArray(value.pageIds) && value.pageIds.every((page) => page?.deleted === false)),
   );
   const visibleIds = new Set<string>();
   for (const page of value.pages) {

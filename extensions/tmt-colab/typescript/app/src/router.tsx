@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { previewTransport } from './local-pages.js';
 import { PageMenu as BrowserMenu } from './page-menu.js';
 import { useEditLockLayer } from './edit-lock-layer.js';
+import { ShellNotices } from './shell-notices.js';
 import { ShellPage } from './shell-page.js';
 import { PageStateMenu, PageWorkBand, showsComputedStatus } from './work-band-live.js';
 import {
@@ -1002,7 +1003,7 @@ const root = createRootRouteWithContext<AppContext>()({
         view
       );
     return inHost(
-      <>
+      <ShellNotices>
         <AppHeader
           title={
             listFailure
@@ -1061,7 +1062,7 @@ const root = createRootRouteWithContext<AppContext>()({
             </NoticeCard>
           )}
         </main>
-      </>,
+      </ShellNotices>,
     );
   },
   notFoundComponent: () => (
@@ -1086,7 +1087,10 @@ async function loadSpaceHome(context: AppContext, refreshingList: boolean) {
   try {
     loaded = await context.transport.spaceHome();
   } catch (error) {
-    if (!isOrdinaryListReadFailure(error)) throw error;
+    if (!isOrdinaryListReadFailure(error)) {
+      void buildWatch.check(true);
+      throw error;
+    }
     // Replacing the list with the retry view would discard the dialog's pending acknowledgment.
     if (refreshingList && context.managedList.current) return context.managedList.current;
     throw new HomeReadFailure(error);
