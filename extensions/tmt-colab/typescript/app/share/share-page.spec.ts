@@ -130,6 +130,23 @@ async function visitor(browser: Browser, url: string) {
   await page.goto(url);
   return page;
 }
+/** The names of what this browser keeps for itself. */
+const kept = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<string>((resolve, reject) => {
+        const open = indexedDB.open('tmt-colab');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const keys = open.result.transaction('keys').objectStore('keys').getAllKeys();
+          keys.onerror = () => reject(keys.error);
+          keys.onsuccess = () => {
+            open.result.close();
+            resolve(keys.result.join('\n'));
+          };
+        };
+      }),
+  );
 async function typeAtEnd(page: Page, id: string, words: string) {
   await block(page, id).getByText(/\S/).first().click();
   await page.keyboard.press('End');
@@ -178,9 +195,11 @@ test('what was typed without a line survives a closed tab', async ({ browser }) 
   await expect(block(sam, INTRO)).toContainText('Start.');
   await service.kill();
   await expect(sam.getByText('Reconnecting…')).toBeVisible();
-  await typeAtEnd(sam, INTRO, ' Kept.');
+  await typeAtEnd(sam, INTRO, '');
+  // All at once: the draft is sealed, so its record only tells that something was kept.
+  await sam.keyboard.insertText(' Kept.');
   await expect(block(sam, INTRO)).toContainText('Start. Kept.');
-  await sam.waitForTimeout(1_000); // the draft is written a moment after the last key
+  await expect.poll(() => kept(sam)).toContain(`guest:${service.page}`);
   const context = sam.context();
   await sam.close();
   await service.start();
