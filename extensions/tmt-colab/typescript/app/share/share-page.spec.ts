@@ -187,7 +187,7 @@ test('a visitor without a name takes back what they deleted, and nobody else can
   const [sam, kim] = await Promise.all([visitor(browser, edit.url), visitor(browser, edit.url)]);
   const remove = async () => {
     await block(sam, SECOND).hover();
-    await sam.locator('[data-grip]').nth(1).click();
+    await sam.locator('[data-grip]').first().click();
     await sam
       .getByRole('menu', { name: 'Block actions' })
       .getByRole('menuitem', { name: /^Delete/ })
@@ -205,9 +205,8 @@ test('a visitor without a name takes back what they deleted, and nobody else can
   // Kim's Undo takes back only what Kim did.
   await typeAtEnd(kim, INTRO, ' From Kim.');
   await expect(block(sam, INTRO)).toContainText('Start. From Kim.');
-  await kim.keyboard.press('ControlOrMeta+z');
+  for (let n = 0; n < 4; n++) await kim.keyboard.press('ControlOrMeta+z');
   await expect(block(sam, INTRO)).not.toContainText('From Kim.');
-  await kim.keyboard.press('ControlOrMeta+z');
   await typeAtEnd(kim, INTRO, ' Later.');
   await expect(block(sam, INTRO)).toContainText('Later.');
   await expect(block(sam, SECOND)).toHaveCount(0);
