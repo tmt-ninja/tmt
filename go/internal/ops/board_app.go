@@ -228,6 +228,11 @@ type boardApp struct {
 	// help is the open `?` panel.
 	help        *boardHelp
 	lastSetting string
+	// coreSettings is the open TMT settings panel; lastCoreSetting and
+	// coreDrafts outlive it.
+	coreSettings    *coreSettings
+	lastCoreSetting string
+	coreDrafts      map[string]string
 	// settings is the open Settings overlay.
 	settings *settingsOverlay
 	// work is the Colab owner-list read behind ticket chips and # references.

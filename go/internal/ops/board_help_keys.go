@@ -36,7 +36,7 @@ func (a *boardApp) helpEvent(event tui.Event) {
 		case !h.settings && key.Code.Kind == tui.KeyDown && a.snapshot() != nil && h.ui.list.Scroll.Offset() >= h.ui.list.Scroll.Limit():
 			h.settings = true
 			return
-		case h.settings && key.Code.Kind == tui.KeyUp && selected == "layout":
+		case h.settings && key.Code.Kind == tui.KeyUp && selected == "tmt":
 			ui.frame = nil
 			h.settings = false
 			return
@@ -75,6 +75,8 @@ func (a *boardApp) chooseSetting(id string) {
 	}
 	a.lastSetting = id
 	switch id {
+	case "tmt":
+		a.openCoreSettings()
 	case "layout":
 		a.openWorkspaceLayout()
 	case "motion":
