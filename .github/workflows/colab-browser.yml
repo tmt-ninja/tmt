@@ -29,7 +29,7 @@ jobs:
   changes:
     name: Select affected Colab browser checks
     # Adding the acceptance label reads the selection too, so a selected head never runs twice.
-    if: github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')
+    if: (github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/gui-keys-codex/9057-trial') && (github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance'))
     concurrency:
       group: colab-browser-changes-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && '-label' || '' }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -222,7 +222,7 @@ jobs:
 
   colab-webkit-macos:
     name: Colab WebKit conformance (macOS)
-    if: github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
+    if: (github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/gui-keys-codex/9057-trial') && (github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut))
     concurrency:
       group: colab-browser-webkit-macos-${{ github.ref }}
       cancel-in-progress: false
@@ -662,3 +662,32 @@ jobs:
     permissions:
       issues: write
     uses: ./.github/workflows/report-scheduled-failure.yml
+
+  trial:
+    permissions:
+      contents: read
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/gui-keys-codex/9057-trial'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GOFLAGS: -trimpath
+      COLAB_APP_TEST_PORT: '49057'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tooling
+      - working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - uses: ./.github/actions/install-chromium-deps
+      - working-directory: extensions/tmt-colab/typescript/app
+        run: |
+          pnpm exec playwright install chromium
+          pnpm exec playwright test e2e/structured-page.spec.ts --grep "9057 trial" --workers=1 --trace on
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: keys-9057
+          path: extensions/tmt-colab/typescript/app/test-results/
+          if-no-files-found: error
+          retention-days: 7

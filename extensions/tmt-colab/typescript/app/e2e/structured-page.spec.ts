@@ -7224,3 +7224,77 @@ for (const [width, theme] of [
     expect(afterResendConfirm).toEqual(beforeResend);
     expect(await shifts()).toEqual({ cls: 0, total: 0 });
   });
+
+test.describe('9057 trial', () => {
+  test.use({video:'on'})
+  for(const width of [1440,390]) test('input at '+width, async ({page:p},info)=>{
+    test.setTimeout(90000)
+    await p.setViewportSize({width,height:844})
+    const host=await mountFixture(p,'spec')
+    await host.locator('[data-block-id="code"]').first().waitFor({state:'attached'})
+    p.setDefaultTimeout(2500)
+    const fs=await import('node:fs')
+    const log=(data:unknown)=>fs.appendFileSync(info.outputPath('events.jsonl'),JSON.stringify(data)+'\n')
+    const block=(id:string)=>host.locator(id==='cell'?'[data-cell-row="r2"][data-cell-column="use"]':'[data-block-id="'+id+'"]').first()
+    let seq=0
+    async function record(action:string){
+      const state=await p.evaluate(()=>{
+        const a=document.activeElement!,s=getSelection()!,r=s.rangeCount?s.getRangeAt(0).getBoundingClientRect():null
+        const id=(e:Element|null)=>e?.closest('[data-block-id]')?.getAttribute('data-block-id')
+        return {active:id(a),tag:a.tagName,editor:a.getAttribute('contenteditable'),cell:a.closest('[data-cell-row]')?.getAttribute('data-cell-row'),offsets:[s.anchorOffset,s.focusOffset],text:s.toString().slice(0,90),xy:r&&[r.x,r.y],selected:[...document.querySelectorAll('[data-block-id][data-selected]')].map(id),scroll:scrollY}
+      })
+      log({seq:++seq,action,...state})
+    }
+    async function point(id:string){
+      const b=await block(id).boundingBox()
+      if(!b)throw Error(id)
+      return {x:b.x+Math.min(60,b.width/2),y:b.y+Math.min(14,b.height/2)}
+    }
+    const errors:string[]=[]
+    async function visit(name:string,id:string,keys:string,other?:string){
+      try{
+        await block(id).evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}))
+        const a=await point(id)
+        await p.mouse.click(a.x,a.y)
+        await record(name+' click '+id)
+        for(const k of keys.split(' ').filter(Boolean)){
+          if(k==='shot'){await p.screenshot({path:info.outputPath(seq+'-'+name+'.png')});continue}
+          if(k==='shift'||k==='drag'){
+            const b=await point(other!)
+            if(k==='shift'){
+              await p.keyboard.down('Shift')
+              try{await p.mouse.click(b.x,b.y)}finally{await p.keyboard.up('Shift')}
+            }else{
+              await p.mouse.move(a.x,a.y);await p.mouse.down()
+              try{await p.mouse.move(b.x,b.y,{steps:24})}finally{await p.mouse.up()}
+            }
+          }else await p.keyboard.press(k)
+          await record(name+' '+k)
+        }
+        await p.screenshot({path:info.outputPath(seq+'-'+name+'-end.png')})
+      }catch(e){errors.push(name+': '+String(e));log({name,error:String(e)})}
+    }
+    await visit('heading','kinds','ArrowUp ArrowDown End ArrowRight Home ArrowLeft')
+    await visit('card','card-p','Control+End ArrowDown ArrowDown')
+    await visit('wrap','long','ArrowDown ArrowDown ArrowUp Control+Home ArrowUp Control+End shot ArrowDown ArrowDown ArrowDown ArrowDown')
+    await visit('short','short','ArrowDown ArrowUp')
+    await visit('empty','empty','ArrowUp ArrowDown ArrowRight ArrowLeft')
+    await visit('todo','task','ArrowUp ArrowDown End ArrowRight')
+    await visit('code','code','Control+Home ArrowDown ArrowDown ArrowUp ArrowUp Control+End ArrowRight')
+    await visit('table','cell','ArrowUp ArrowDown Home ArrowLeft End ArrowRight')
+    await visit('nested','n2','ArrowUp ArrowDown Shift+ArrowDown Shift+ArrowDown Shift+ArrowUp')
+    await visit('picture','order','Home ArrowLeft ArrowUp ArrowUp ArrowUp')
+    await visit('objects','order','Escape ArrowUp shot ArrowUp shot ArrowUp shot ArrowDown')
+    await visit('shiftDown','long','Control+End ArrowLeft Shift+ArrowDown shot Shift+ArrowDown Shift+ArrowDown shot Shift+ArrowUp')
+    await visit('shiftUp','long','Control+Home ArrowRight Shift+ArrowUp Shift+ArrowUp shot Shift+ArrowDown')
+    await visit('shiftClick','l1','shift','l3')
+    await visit('reverseClick','l3','shift','l1')
+    await visit('drag','l1','drag','l3')
+    await visit('reverseDrag','l3','drag','l1')
+    await visit('escape','l1','Escape Shift+ArrowDown Shift+ArrowDown shot Shift+ArrowUp')
+    await visit('menu','empty','/ ArrowDown shot Escape Backspace')
+    await visit('edit','l1','Escape Shift+ArrowDown Control+c Control+v shot Control+z shot')
+    await visit('replace','n1','Escape Shift+ArrowDown x shot Control+z')
+    expect(errors).toEqual([])
+  })
+})

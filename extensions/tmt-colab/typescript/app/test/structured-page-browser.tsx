@@ -170,6 +170,11 @@ const SPEC_PAGE: BlockRecord[] = (() => {
       ['被點到的那一塊', 'italic'],
       ['agent', 'code'],
     ),
+    block('short','paragraph','a'),
+    block('empty','paragraph',''),
+    block('empty2','paragraph',''),
+    block('task','todo','Check the next page',{checked:false}),
+    block('code','code','let answer = 42;\nreturn answer;'),
     block('table', 'table', undefined, {
       label: '區塊',
       columns: [
