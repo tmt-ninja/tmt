@@ -17,6 +17,12 @@ import (
 
 func init() {
 	usages = append(usages,
+		"share start PAGE [--workspace NAME] [--yes] [--json]",
+		"share ls [PAGE] [--json]",
+		"share address PAGE [--view] [--mcp NAME] [--json]",
+		"share url PAGE ADDRESS [--json]",
+		"share end PAGE ADDRESS [--json]",
+		"share stop PAGE [--json]",
 		"share workspace ls [--json]",
 		"share workspace add NAME ADDRESS --key-file FILE|- [--json]",
 		"share workspace remove NAME [--json]",
@@ -27,10 +33,317 @@ func init() {
 // shareService runs the commands of the share service. Any other word is one of
 // today's share commands.
 func (c *command) shareService(ctx context.Context, args []string) (known bool, err error) {
-	if len(args) == 0 || args[0] != "workspace" {
+	if len(args) == 0 {
 		return false, nil
 	}
-	return true, c.shareWorkspace(ctx, args[1:])
+	verb, args := args[0], args[1:]
+	switch verb {
+	case "workspace":
+		return true, c.shareWorkspace(ctx, args)
+	case "ls", "list":
+		return true, c.sharedPages(ctx, args)
+	case "start", "address", "url", "end", "stop":
+		return true, c.sharePage(ctx, verb, args)
+	}
+	return false, nil
+}
+
+// sharing is what the serve answers about a page.
+type sharing struct {
+	Share   sharingView `json:"share"`
+	Address string      `json:"address"`
+	URL     string      `json:"url"`
+	Saved   string      `json:"saved"`
+}
+
+type sharingView struct {
+	Shared *struct {
+		Workspace string `json:"workspace"`
+		Reachable bool   `json:"reachable"`
+		Addresses []struct {
+			ID     string `json:"id"`
+			Right  string `json:"right"`
+			Client string `json:"client"`
+			Name   string `json:"name,omitempty"`
+		} `json:"addresses"`
+	} `json:"shared"`
+	Workspaces []struct {
+		Name    string `json:"name"`
+		Address string `json:"address"`
+		Default bool   `json:"default"`
+	} `json:"workspaces"`
+	Goes *struct {
+		Pictures int      `json:"pictures"`
+		Files    int      `json:"files"`
+		Bytes    uint64   `json:"bytes"`
+		Missing  []string `json:"missing"`
+	} `json:"goes"`
+	Unavailable string `json:"unavailable"`
+}
+
+func (c *command) askSharing(ctx context.Context, id, operation string, payload object) (sharing, error) {
+	var out sharing
+	err := c.post(ctx, serve.SharingPath, object{"version": 1, "page": id, "operation": operation, "payload": payload}, &out)
+	return out, err
+}
+
+func (c *command) sharePage(ctx context.Context, verb string, args []string) error {
+	var words []string
+	var workspace, name string
+	var yes, view, mcp bool
+	command := "share " + verb
+	for ; len(args) > 0; args = args[1:] {
+		flag, value, joined := strings.Cut(args[0], "=")
+		takes := func() bool {
+			if !joined && len(args) > 1 {
+				value, args = args[1], args[1:]
+			}
+			return value != "" && !strings.HasPrefix(value, "-")
+		}
+		command += " " + shellWord(args[0])
+		switch {
+		case !strings.HasPrefix(flag, "-"):
+			words = append(words, args[0])
+			continue
+		case flag == "--yes" && !joined && verb == "start":
+			yes = true
+			continue
+		case flag == "--view" && !joined && verb == "address":
+			view = true
+			continue
+		case flag == "--workspace" && verb == "start" && workspace == "" && takes():
+			workspace = value
+		case flag == "--mcp" && verb == "address" && !mcp && takes():
+			mcp, name = true, value
+		default:
+			return errInputInvalid
+		}
+		if !joined {
+			command += " " + shellWord(value)
+		}
+	}
+	want := 1
+	if verb == "url" || verb == "end" {
+		want = 2
+	}
+	if len(words) != want {
+		return errInputInvalid
+	}
+	if err := c.personOnly(command); err != nil {
+		return err
+	}
+	id, err := c.pageID(ctx, words[0])
+	if err != nil {
+		return err
+	}
+	var out sharing
+	switch verb {
+	case "start":
+		return c.startSharing(ctx, id, words[0], workspace, yes)
+	case "address":
+		payload := object{"right": "edit", "client": "browser"}
+		if view {
+			payload["right"] = "view"
+		}
+		if mcp {
+			payload["client"], payload["name"] = "mcp", name
+		}
+		if out, err = c.askSharing(ctx, id, "share.address", payload); err != nil {
+			return err
+		}
+		return c.printAddress(ctx, id, out.Address, out.Share)
+	case "url":
+		if out, err = c.askSharing(ctx, id, "share.read", object{}); err != nil {
+			return err
+		}
+		address, err := out.Share.address(words[1])
+		if err != nil {
+			return err
+		}
+		return c.printAddress(ctx, id, address, out.Share)
+	case "end":
+		if out, err = c.askSharing(ctx, id, "share.read", object{}); err != nil {
+			return err
+		}
+		address, err := out.Share.address(words[1])
+		if err != nil {
+			return err
+		}
+		if out, err = c.askSharing(ctx, id, "share.end", object{"address": address}); err != nil {
+			return err
+		}
+		return c.say(object{"pageId": id, "ended": address, "share": out.Share.Shared}, "Ended. Nobody can open %s any more.", address)
+	}
+	if out, err = c.askSharing(ctx, id, "share.stop", object{}); err != nil {
+		return err
+	}
+	if out.Saved != "" {
+		return c.say(object{"pageId": id, "stopped": true, "saved": out.Saved}, "The page is no longer shared. Its text did not fit into the page here, so it is in a new page: %s", out.Saved)
+	}
+	return c.say(object{"pageId": id, "stopped": true}, "The page is no longer shared, and its text is here again.")
+}
+
+// address finds one address of the page by its ID, or by the start of it.
+func (v sharingView) address(selector string) (string, error) {
+	var found []string
+	if v.Shared != nil && len(selector) >= 8 {
+		for _, a := range v.Shared.Addresses {
+			if strings.HasPrefix(a.ID, selector) {
+				found = append(found, a.ID)
+			}
+		}
+	}
+	if len(found) != 1 {
+		return "", errors.New("COLAB_SHARE_ADDRESS_UNKNOWN")
+	}
+	return found[0], nil
+}
+
+func (c *command) say(value object, format string, args ...any) error {
+	if c.json {
+		return c.print(value)
+	}
+	_, err := fmt.Fprintf(c.out, format+"\n", args...)
+	return err
+}
+
+// startSharing says what goes out and where before anything does.
+func (c *command) startSharing(ctx context.Context, id, selector, workspace string, yes bool) error {
+	out, err := c.askSharing(ctx, id, "share.read", object{})
+	if err != nil {
+		return err
+	}
+	view := out.Share
+	switch {
+	case view.Shared != nil:
+		return errors.New("COLAB_SHARE_EXISTS")
+	case view.Goes == nil:
+		return errors.New("COLAB_SHARE_BLOCKS_ONLY")
+	case len(view.Goes.Missing) > 0:
+		return says(errors.New("COLAB_SHARE_FILE_MISSING"), "Nothing was shared: the page shows files that are not here: %s. Add them again or delete their blocks, then share the page.", strings.Join(view.Goes.Missing, ", "))
+	}
+	address := ""
+	for _, w := range view.Workspaces {
+		if w.Name == workspace || workspace == "" && w.Default {
+			workspace, address = w.Name, w.Address
+		}
+	}
+	if address == "" {
+		return errors.New("COLAB_SHARE_WORKSPACE_UNKNOWN")
+	}
+	goes := fmt.Sprintf("1 page, %s, %s, %s", count(view.Goes.Pictures, "picture"), count(view.Goes.Files, "file"), size(view.Goes.Bytes))
+	what := fmt.Sprintf("This goes to the workspace %s (%s): %s. Everyone with the address can change it there, and the page here is read-only until you stop.", workspace, address, goes)
+	if !yes && c.ask != nil {
+		if yes, err = c.ask(what + " Share it? [y/N] "); err != nil {
+			return err
+		}
+		if !yes {
+			_, err = fmt.Fprintln(c.out, "Nothing was shared.")
+			return err
+		}
+	}
+	if !yes {
+		return says(errConfirm, "Nothing was shared yet. %s To share it, run: tmt colab share start %s --workspace %s --yes", what, shellWord(selector), workspace)
+	}
+	if out, err = c.askSharing(ctx, id, "share.start", object{"workspace": workspace}); err != nil {
+		return err
+	}
+	if !c.json {
+		if _, err = fmt.Fprintf(c.out, "Shared in the workspace %s: %s.\n", workspace, goes); err != nil {
+			return err
+		}
+	}
+	if out.Share.Shared == nil || len(out.Share.Shared.Addresses) != 1 {
+		return errors.New("COLAB_OUTCOME_UNKNOWN")
+	}
+	return c.printAddress(ctx, id, out.Share.Shared.Addresses[0].ID, out.Share)
+}
+
+func count(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
+func size(bytes uint64) string {
+	switch {
+	case bytes >= 1_000_000:
+		return fmt.Sprintf("%.1f MB", float64(bytes)/1e6)
+	case bytes >= 1000:
+		return fmt.Sprintf("%d kB", bytes/1000)
+	}
+	return fmt.Sprintf("%d bytes", bytes)
+}
+
+// printAddress gives the person the whole address. Whoever has it can use it.
+func (c *command) printAddress(ctx context.Context, id, address string, view sharingView) error {
+	out, err := c.askSharing(ctx, id, "share.copy", object{"address": address})
+	if err != nil {
+		return err
+	}
+	for _, a := range view.Shared.Addresses {
+		if a.ID == address {
+			return c.say(object{"pageId": id, "workspace": view.Shared.Workspace, "address": a, "url": out.URL}, "%s\n%s in a %s; whoever has this address can use it. Its ID is %s.", out.URL, map[string]string{"edit": "View and edit", "view": "View only"}[a.Right], map[string]string{"browser": "browser", "mcp": "MCP client"}[a.Client], a.ID)
+		}
+	}
+	return errors.New("COLAB_SHARE_ADDRESS_UNKNOWN")
+}
+
+// sharedPages lists what is shared. It shows no address that opens a page.
+func (c *command) sharedPages(ctx context.Context, args []string) error {
+	list, err := shares.Read(c.root)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	switch {
+	case len(args) == 0:
+		for _, p := range list.Pages {
+			ids = append(ids, p.ID)
+		}
+	case len(args) == 1 && !strings.HasPrefix(args[0], "-"):
+		id, err := c.pageID(ctx, args[0])
+		if err != nil {
+			return err
+		}
+		ids = []string{id}
+	default:
+		return errInputInvalid
+	}
+	rows := []object{}
+	for _, id := range ids {
+		out, err := c.askSharing(ctx, id, "share.read", object{})
+		if err != nil {
+			return err
+		}
+		rows = append(rows, object{"pageId": id, "share": out.Share.Shared})
+		if c.json {
+			continue
+		}
+		if s := out.Share.Shared; s == nil {
+			fmt.Fprintf(c.out, "%s  not shared\n", id)
+		} else {
+			state := ""
+			switch {
+			case !s.Reachable:
+				state = "  (the service does not answer)"
+			case len(s.Addresses) == 0:
+				state = "  (nobody can open it; tmt colab share stop " + id + " brings the text back)"
+			}
+			fmt.Fprintf(c.out, "%s  %s%s\n", id, s.Workspace, state)
+			for _, a := range s.Addresses {
+				fmt.Fprintf(c.out, "  %s  %s  %s  %s\n", a.ID, a.Right, a.Client, a.Name)
+			}
+		}
+	}
+	if c.json {
+		return c.print(object{"pages": rows})
+	}
+	if len(rows) == 0 {
+		_, err = fmt.Fprintln(c.out, "No page is shared.")
+	}
+	return err
 }
 
 func (c *command) shareWorkspace(ctx context.Context, args []string) error {
@@ -148,6 +461,7 @@ func workspaceRefusal(err error) error {
 		shares.ErrAddress: "The workspace was not added: for now a share service runs on this computer only. Give its address with the port, such as http://127.0.0.1:7420.",
 		shares.ErrKey:     "The workspace was not added: this is not the owner key of a share service. Use the key file that the service made at its first start.",
 		shares.ErrTaken:   "The workspace was not added: another one has this name. Choose another name, or remove that one first.",
+		shares.ErrInUse:   "The workspace was not removed: a page is still shared there, and its key is needed to stop that. Stop sharing the page first.",
 		shares.ErrUnknown: "There is no share workspace with this name, so nothing was changed. tmt colab share workspace ls lists them.",
 	} {
 		if errors.Is(err, cause) {

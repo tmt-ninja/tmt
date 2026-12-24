@@ -1,5 +1,6 @@
-// Package shares keeps the share workspaces of this computer: where a page can
-// be shared, and with which key.
+// Package shares keeps what this computer shares: the workspaces a page can go
+// to, with their keys, and the pages that are in one, with their addresses. It
+// also speaks to the share service of a workspace.
 package shares
 
 import (
@@ -17,10 +18,10 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
 )
 
-// The file is private because it holds the keys. They are in no answer.
+// The file is private because it holds the keys and the addresses.
 const (
-	fileName  = "share-workspaces.json"
-	fileBytes = 1 << 20
+	fileName  = "shares.json"
+	fileBytes = 4 << 20
 )
 
 var (
@@ -30,6 +31,7 @@ var (
 	ErrTaken       = errors.New("there is a workspace with this name")
 	ErrUnknown     = errors.New("there is no workspace with this name")
 	ErrNoWorkspace = errors.New("there is no workspace")
+	ErrInUse       = errors.New("a page is shared in this workspace")
 )
 
 // Workspace is one share service. Key is its owner key.
@@ -43,6 +45,7 @@ type Workspace struct {
 type Workspaces struct {
 	List    []Workspace `json:"workspaces"`
 	Default string      `json:"default"`
+	Pages   []Page      `json:"pages,omitempty"`
 }
 
 // Find returns the named workspace, or the default one without a name. It never
@@ -94,6 +97,10 @@ func (w *Workspaces) Remove(name string) error {
 	i := w.index(name)
 	if i < 0 {
 		return ErrUnknown
+	}
+	// Without its key nobody could end the addresses or take the text home.
+	if slices.ContainsFunc(w.Pages, func(p Page) bool { return p.Workspace == name }) {
+		return ErrInUse
 	}
 	w.List = slices.Delete(w.List, i, i+1)
 	if w.Default == name {
