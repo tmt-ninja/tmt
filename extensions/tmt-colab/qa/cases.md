@@ -516,7 +516,7 @@ IDs are never reused. A removed case leaves a gap.
 
 ## Document tabs
 
-### QA-044 Switch between tabs while pages load slowly
+### QA-050 Switch between tabs while pages load slowly
 
 - **Kind:** functional
 - **Severity:** high
@@ -526,6 +526,19 @@ IDs are never reused. A removed case leaves a gap.
   3. Open more tabs until "+N" shows. Choose a page from that list, then a tab on the row.
 - **Expected:** One tab bar shows at all times. Every tab is equally wide and stays where it is during
   every switch. The page from "+N" takes the row's last place and keeps it when another tab is chosen.
+
+### QA-045 Open a second page from the tab bar
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Open one page. Find its tab, then choose "+" and pick another page.
+  2. Choose "+" again and pick the first page. Choose "+" once more and press Escape.
+  3. Scroll each page down and up. Repeat step 1 on a phone with the tabs button.
+- **Expected:** One page has a tab with no close button. "+" lists recent pages first; the chosen page
+  opens in its own tab and shows at once. A page that is open already is shown, not opened twice. Escape
+  returns to "+". Once a page's heading has scrolled away, its state and to-do count show at the right
+  end of the bar, and no tab moves.
 
 ## Page store and backup
 

@@ -130,6 +130,10 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	var contentY uint16
 	if selected.Kind == TargetMember && raw != nil {
 		contentY = a.renderMemberHeader(buffer, area, title, raw, selected, squad)
+		if conflict := a.conflictOf(selected.Identity); conflict != nil && contentY < area.Bottom() {
+			tui.PaintLeft(buffer, tui.NewRect(area.X, contentY, area.Width, 1), a.conflictLine(conflict, int(area.Width)))
+			contentY++
+		}
 	} else if selected.Kind == TargetSquad && squad != nil {
 		contentY = area.Y
 	} else {

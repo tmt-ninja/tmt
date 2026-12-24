@@ -1,5 +1,14 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Check, ChevronDown, FileText, Layers, LoaderCircle, UsersRound, X } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  FileText,
+  Layers,
+  LoaderCircle,
+  Plus,
+  UsersRound,
+  X,
+} from 'lucide-react';
 import { BrowserAvatar } from './avatar.js';
 import { browserUiClasses } from './static.js';
 
@@ -13,7 +22,9 @@ const c = {
   tabMark: 'tmt-ui-document-tab-mark',
   tabSync: 'tmt-ui-document-tab-sync',
   tabIcon: 'tmt-ui-document-tab-icon',
+  tabEmoji: 'tmt-ui-document-tab-emoji',
   more: 'tmt-ui-document-tabs-more',
+  add: 'tmt-ui-document-tabs-add',
   list: 'tmt-ui-document-tabs-list',
   scrim: 'tmt-ui-document-tabs-scrim',
   sheet: 'tmt-ui-document-tabs-sheet',
@@ -27,6 +38,8 @@ export interface BrowserDocumentTab {
   title: string;
   /** What the page is: a plain page (the default), a team's Work page or an agent's own page. */
   kind?: 'page' | 'team' | 'agent';
+  /** The page's own icon, one emoji, in place of its kind's. */
+  icon?: string;
   /** The page needs the reader: an attention dot on the tab. */
   attention?: boolean;
   /** Showing its last frame while it connects again: a small sync ring. */
@@ -56,6 +69,12 @@ const onButton = (event: { target: EventTarget }) =>
 
 /** A tab's mark: the agent's avatar, or a team or page icon. */
 function TabIcon({ tab }: { tab: BrowserDocumentTab }) {
+  if (tab.icon)
+    return (
+      <span className={`${c.tabIcon} ${c.tabEmoji}`} aria-hidden="true">
+        {tab.icon}
+      </span>
+    );
   if (tab.kind === 'agent')
     return <BrowserAvatar name={tab.title} kind="agent" size="s" decorative />;
   const Icon = tab.kind === 'team' ? UsersRound : FileText;
@@ -65,6 +84,8 @@ function TabIcon({ tab }: { tab: BrowserDocumentTab }) {
 /** The room the overflow button takes, the gap after each tab, and the row's own edges, in px
  * (`document-tabs.css`). */
 export const DOCUMENT_TABS_MORE_WIDTH = 72;
+/** The "+" and its gap. */
+export const DOCUMENT_TABS_ADD_WIDTH = 28;
 const TAB_GAP = 2;
 const ROW_EDGES = 6;
 /** The widest a tab gets, and the narrowest before the rest wait in the list. */
@@ -110,14 +131,17 @@ export interface BrowserDocumentTabsProps {
   onClose(id: string): void;
   /** Close every tab but this one; available in both lists. */
   onCloseOthers?(id: string): void;
+  /** A "+" after the tabs, and the sheet's first row on a phone. `opener` takes the focus back. */
+  add?: { label: string; onAdd(opener: HTMLElement): void };
   words?: BrowserDocumentTabsWords;
 }
 
 /**
  * Document tabs (#7522): the pages open in this window, one row that never wraps, every tab equally
- * wide. Tabs that do not fit wait in a "+N" list; the current one is always on the row. Left and Right move between tabs,
- * Home and End go to the ends, Enter or Space opens one, Delete closes it. Drawing only: the host
- * owns which pages are open, which is current and what each one's attention is.
+ * wide. Tabs that do not fit wait in a "+N" list; the current one is always on the row. The only tab
+ * cannot be closed while its page is on screen. Left and Right move between tabs, Home and End go to
+ * the ends, Enter or Space opens one, Delete closes it. Drawing only: the host owns which pages are
+ * open, which is current and what each one's attention is.
  */
 export function BrowserDocumentTabs({
   tabs,
@@ -126,6 +150,7 @@ export function BrowserDocumentTabs({
   onSelect,
   onClose,
   onCloseOthers,
+  add,
   words = ENGLISH,
 }: BrowserDocumentTabsProps) {
   const strip = useRef<HTMLDivElement>(null);
@@ -144,15 +169,17 @@ export function BrowserDocumentTabs({
   // The tab last called from the list keeps the row's last place when another one is chosen, so
   // choosing a tab on the row changes nothing else there.
   const [called, setCalled] = useState(current);
-  let layout = documentTabsLayout(tabs, called, width);
+  const room = width - (add ? DOCUMENT_TABS_ADD_WIDTH : 0);
+  let layout = documentTabsLayout(tabs, called, room);
   if (current !== undefined && layout.hidden.some((tab) => tab.id === current)) {
     setCalled(current);
-    layout = documentTabsLayout(tabs, current, width);
+    layout = documentTabsLayout(tabs, current, room);
   }
   const { shown, hidden, tabWidth } = layout;
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const canExpand = compact || hidden.length > 0;
+  const closable = tabs.length > 1 || current === undefined;
   useLayoutEffect(() => {
     if (!listOpen) return;
     if (!canExpand) {
@@ -227,7 +254,7 @@ export function BrowserDocumentTabs({
     else if (event.key === 'Home') next = shown[0]!.id;
     else if (event.key === 'End') next = shown.at(-1)!.id;
     else if (event.key === 'Enter' || event.key === ' ') onSelect(shown[at]!.id);
-    else if (event.key === 'Delete') {
+    else if (event.key === 'Delete' && closable) {
       next = (shown[at + 1] ?? shown[at - 1])?.id;
       onClose(shown[at]!.id);
     } else return;
@@ -302,7 +329,25 @@ export function BrowserDocumentTabs({
                 <strong>{words.count(tabs.length)}</strong>
                 {closeOthers}
               </div>
-              <ul className={c.list}>{tabs.map(row)}</ul>
+              <ul className={c.list}>
+                {add && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        // The sheet goes; its button has the focus when the search takes it.
+                        trigger.current!.focus();
+                        setListOpen(false);
+                        add.onAdd(trigger.current!);
+                      }}
+                    >
+                      <Plus aria-hidden="true" />
+                      <span className={c.tabTitle}>{add.label}</span>
+                    </button>
+                  </li>
+                )}
+                {tabs.map(row)}
+              </ul>
             </div>
           </>
         )}
@@ -330,7 +375,7 @@ export function BrowserDocumentTabs({
               }}
               onClick={() => tab.id !== current && onSelect(tab.id)}
               onMouseDown={(event) => event.button === 1 && event.preventDefault()}
-              onAuxClick={(event) => event.button === 1 && close(tab.id)}
+              onAuxClick={(event) => event.button === 1 && closable && close(tab.id)}
             >
               <span className={c.tabMark} data-syncing={tab.syncing || undefined}>
                 <TabIcon tab={tab} />
@@ -343,18 +388,20 @@ export function BrowserDocumentTabs({
                   <span className={c.visuallyHidden}>{words.needsYou}</span>
                 </>
               )}
-              <button
-                type="button"
-                className={c.tabClose}
-                tabIndex={-1}
-                aria-label={words.close(tab.title)}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  close(tab.id);
-                }}
-              >
-                <X aria-hidden="true" />
-              </button>
+              {closable && (
+                <button
+                  type="button"
+                  className={c.tabClose}
+                  tabIndex={-1}
+                  aria-label={words.close(tab.title)}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    close(tab.id);
+                  }}
+                >
+                  <X aria-hidden="true" />
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -384,6 +431,17 @@ export function BrowserDocumentTabs({
               </ul>
             )}
           </div>
+        )}
+        {add && (
+          <button
+            type="button"
+            className={c.add}
+            aria-label={add.label}
+            title={add.label}
+            onClick={(event) => add.onAdd(event.currentTarget)}
+          >
+            <Plus aria-hidden="true" />
+          </button>
         )}
       </div>
     </div>

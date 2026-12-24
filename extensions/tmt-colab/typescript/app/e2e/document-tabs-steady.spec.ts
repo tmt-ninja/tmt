@@ -98,9 +98,11 @@ const shown = async (page: Page, n: number) => {
   await expect(body.getByText(`Body of ${TITLES[n]}`).first()).toBeVisible();
 };
 const tab = (page: Page, n: number) => page.locator(`[data-document-tab="${id(n)}"]`);
-/** What was drawn since the last call. */
-const frames = (page: Page) =>
-  page.evaluate(() => (window as unknown as Recording).tabFrames.splice(0));
+/** What was drawn since the last call, up to a frame after it: a busy machine draws few. */
+const frames = async (page: Page) => {
+  await page.waitForFunction(() => (window as unknown as Recording).tabFrames.length > 2);
+  return page.evaluate(() => (window as unknown as Recording).tabFrames.splice(0));
+};
 
 const moved = (from?: [number, number], to?: [number, number]) =>
   !!from && !!to && (Math.abs(from[0] - to[0]) > 0.5 || Math.abs(from[1] - to[1]) > 0.5);
@@ -222,6 +224,92 @@ test('late titles and a slow first page move nothing (#8815)', async ({ page }) 
   steady(all.slice(all.findIndex((frame) => frame.bars > 0)), 'opening the window');
 });
 
+// One open page keeps its own tab in the bar (#8814): there from the first frame that has a bar, and
+// as wide whatever the page is or is called.
+for (const [width, theme] of [
+  [1440, 'light'],
+  [980, 'dark'],
+] as const)
+  test(`one page has its tab from the first frame at ${width} (#8814)`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    const widths = new Set<number>();
+    for (const [n, what] of [
+      [5, 'long'],
+      [10, 'chinese'],
+      [13, 'untitled'],
+      [15, 'blocks-icon'],
+      [16, 'archived'],
+    ] as const)
+      await test.step(what, async () => {
+        await mount(page, `/colab/pages/${id(n)}`, { wait: 600, listWait: 900 });
+        const own = tab(page, n);
+        await expect(own).toHaveAttribute('aria-selected', 'true');
+        const body = page.locator('#tabs-fixture');
+        await expect(
+          (BLOCKS.includes(n) ? body : body.frameLocator('iframe')).getByText(/^Body of /).first(),
+        ).toBeVisible();
+        // The list's facts arrive last: the page's "needs you" dot is one of them.
+        if (n === 10) await expect(own).toHaveAccessibleName(/needs you/);
+        if (n === 15) await expect(own).toContainText('🧭');
+        await page.waitForTimeout(500);
+        const all = await frames(page);
+        const drawn = all.slice(all.findIndex((frame) => frame.bars > 0));
+        steady(drawn, what);
+        widths.add(Math.round(drawn[0]!.boxes[id(n)]![1]));
+        await expect(page.locator('#tabs-fixture [data-document-tab]')).toHaveCount(1);
+        await own.hover();
+        await expect(own.getByRole('button', { name: /^Close/ })).toHaveCount(0);
+        // The page's name stands once in the bar, in its tab.
+        await expect(page.locator('#tabs-fixture .tmt-ui-topbar-title-current')).toBeHidden();
+        await reviewScreenshot(page, `8814-one-tab-${what}-${width}-${theme}.png`);
+      });
+    expect([...widths]).toHaveLength(1);
+  });
+
+// A side panel and an open thread stand beside a lone tab as beside several (#8814).
+for (const [width, theme] of [
+  [1440, 'light'],
+  [980, 'dark'],
+  [390, 'light'],
+] as const)
+  test(`a lone tab keeps its place beside a panel and a thread at ${width} (#8814)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    await mount(page, `/colab/pages/${id(3)}`, { large: true });
+    await shown(page, 3);
+    const view = page.locator('#tabs-fixture');
+    const own =
+      width === 390 ? page.getByRole('button', { name: '1 tab', exact: true }) : tab(page, 3);
+    await expect(own).toBeInViewport({ ratio: 1 });
+    const rest = (await own.boundingBox())!;
+    await view
+      .getByRole('button', { name: /^Comments/ })
+      .first()
+      .click();
+    const panel = view.getByRole('complementary', { name: 'Page panel' });
+    await expect(panel).toBeVisible();
+    await reviewScreenshot(page, `8814-one-tab-panel-${width}-${theme}.png`);
+    await panel.locator('.tmt-thread-card').first().click();
+    await expect(view.getByTestId('comment-thread')).toBeVisible();
+    await reviewScreenshot(page, `8814-one-tab-thread-${width}-${theme}.png`);
+    // A phone's sheet lies over the page and its bar; beside a wide panel the tab is whole.
+    if (width !== 390) {
+      const beside = (await own.boundingBox())!;
+      expect(beside.x).toBe(rest.x);
+      expect(beside.x + beside.width).toBeLessThanOrEqual((await panel.boundingBox())!.x);
+    }
+    await panel
+      .getByRole('button', { name: /^Close/ })
+      .first()
+      .click();
+    await expect(panel).toHaveCount(0);
+    expect(await own.boundingBox()).toEqual(rest);
+  });
+
 test('the phone keeps one button in one place (#8815)', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mount(page, at(8), { wait: 600 });
@@ -234,6 +322,14 @@ test('the phone keeps one button in one place (#8815)', async ({ page }) => {
     .click();
   await shown(page, 3);
   steady(await frames(page), 'on a phone');
+  // With no name in the bar, the room kept for it leaves the page under it in reach.
+  const count = (await page.getByRole('button', { name: '8 tabs' }).boundingBox())!;
+  expect(
+    await page.evaluate(
+      ([x, y]) => !!document.elementFromPoint(x!, y!)?.closest('.tmt-ui-shell-bar'),
+      [count.x + count.width + 40, count.y + count.height / 2],
+    ),
+  ).toBe(false);
 });
 
 test('pages with 131 threads move nothing either (#8815)', async ({ page }) => {

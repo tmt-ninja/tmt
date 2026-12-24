@@ -168,13 +168,21 @@ or non-runnable launcher cannot trigger a restart. `BoardSession.ReloadDue`
 in `board_session.go` waits for a second of idle time and checks `reloadBlocked`
 before capturing session state.
 
-After worker shutdown and terminal restoration, `BoardSession.Restart` tries
-to save a private `reload/resume-<pid>.json` under the Ops cache and execs
-the launcher. A failed exec removes the snapshot and returns `SQUAD_RELOAD_FAILED`.
+`ReloadDue` then stops the input reader (`run/input.go`): what is typed from now on
+stays in the terminal for the next process. Input that was read but not handled ends
+that attempt. It saves a private `reload/resume-<pid>.json` under the Ops cache; Talk
+drafts that cannot be saved hold the reload. After worker shutdown
+`BoardSession.Restart` execs the launcher. The terminal stays in raw mode over the
+exec, and the snapshot carries its modes from before the board, which the last board
+restores. A failed exec restores them, removes the snapshot and returns
+`SQUAD_RELOAD_FAILED`.
 `board_resume.go` checks the snapshot's size, version, pid and freshness
 on one-time admission. `restorePending` restores controls, shell tab, tree
 expansion, focus, follow mode and scroll offsets once the view is loaded.
 It restores the selected target only if the roster still contains it.
+`typingCarried` in `board_carry_typing.go` names the terminal with the keys, or says
+that it has something only this process knows. `restoreTyping` opens it again and
+gives it what was typed meanwhile, or says that it did not come back.
 The snapshot carries session state, never durable preferences.
 
 ## Source rows and workspace identity
@@ -283,6 +291,7 @@ The snapshot carries session state, never durable preferences.
   In list focus, the keyboard path remains Settings (default comma), then Actions; no direct default
   menu key is added. Member `m` lifts its roster appearance for display-only ordering
   and nesting. Actions → Move to squad keeps the guarded membership operation.
+  ↑↓ step through the groups in list order (`movingTargets`) and stop at both ends.
   Ops stores placement by squad UUID (or Common pool) and member UUID in its
   versioned `member-placement.json` under the Ops state root. The base roster
   supplies authority. No read deletes a saved place: a member whose parent is not
@@ -417,7 +426,7 @@ coalesce on the existing worker at two-second intervals, with one exit flush
 after terminal restoration; pane-kill keeps the last published hint. Active
 search drafts do not publish; only committed search is retained. Composer drafts,
 launch scope and hidden-room reveal stay session-only. In-place reload carries
-the layer and controls through the same App seam, preserving scope and explicit
+Talk drafts, the layer and controls through the same App seam, preserving scope and explicit
 hidden/missing action refusal. Hidden squads, panels, keys, theme and the
 startup-tab default remain shared Config preferences. Authored Config sort is a
 cold default; interactive sort changes only the current layer.

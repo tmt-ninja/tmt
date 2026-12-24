@@ -3004,6 +3004,10 @@ svg.tmt-ui-tree-chevron {
   font-size: 13px;
 }
 
+.tmt-ui-document-tabs > * {
+  pointer-events: auto;
+}
+
 .tmt-ui-document-tabs-row {
   box-sizing: border-box;
   display: flex;
@@ -3123,6 +3127,36 @@ svg.tmt-ui-tree-chevron {
 .tmt-ui-document-tab-close:hover {
   background: var(--tmt-ui-surface-hover);
   color: var(--tmt-ui-color-text);
+}
+
+.tmt-ui-document-tabs-add {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--tmt-ui-color-secondary);
+  cursor: pointer;
+}
+.tmt-ui-document-tabs-add > svg {
+  width: 14px;
+  height: 14px;
+}
+.tmt-ui-document-tabs-add:hover {
+  background: var(--tmt-ui-surface-command);
+  color: var(--tmt-ui-color-text);
+}
+.tmt-ui-document-tabs-add:active {
+  background: var(--tmt-ui-surface-hover);
+}
+.tmt-ui-document-tabs-add:focus-visible {
+  outline: var(--tmt-ui-rule-width) solid var(--tmt-ui-color-focus);
+  outline-offset: -1px;
 }
 .tmt-ui-document-tabs-more {
   position: relative;
@@ -3247,6 +3281,13 @@ svg.tmt-ui-tree-chevron {
   height: 14px;
   color: var(--tmt-ui-color-secondary);
 }
+.tmt-ui-document-tab-emoji {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1;
+}
 .tmt-ui-document-tabs-more > button > svg,
 .tmt-ui-document-tabs-list li > button:first-child > svg {
   flex: none;
@@ -3254,7 +3295,7 @@ svg.tmt-ui-tree-chevron {
   height: 14px;
 }
 
-.tmt-ui-document-tabs-list li > button:first-child > svg {
+.tmt-ui-document-tabs-list li > button:first-child > :is(svg, .tmt-ui-document-tab-emoji) {
   margin-inline: 5px;
 }
 

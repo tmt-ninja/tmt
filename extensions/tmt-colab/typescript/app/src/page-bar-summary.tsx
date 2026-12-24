@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { browserUiClasses as ui } from '@tmt/browser-ui/static';
+import type { ShellPillSummary } from '@tmt/browser-ui/shell';
 import { BrowserProgressBar, useShellBar } from '@tmt/browser-ui/react';
 import {
   Popover,
@@ -45,6 +46,49 @@ function keepEditing(event: Event) {
   const active = document.activeElement;
   if (active instanceof HTMLElement && active.matches('input, textarea, [contenteditable="true"]'))
     event.preventDefault();
+}
+
+/** A state's dot and word, with the page's to-dos as a bar and a count. */
+function StateMark({
+  label,
+  tone,
+  progress,
+}: {
+  label: string;
+  tone: string;
+  progress?: { done: number; total: number };
+}) {
+  return (
+    <>
+      <span className={ui.stateMark} data-shape="dot" data-tone={tone} aria-hidden="true" />
+      <span className="page-bar-status-label">{label}</span>
+      {progress && (
+        <span className="page-bar-status-progress" aria-hidden="true">
+          <BrowserProgressBar size="s" share={progress.done / progress.total} />
+          <span className="page-bar-status-count">
+            {progress.done}/{progress.total}
+          </span>
+        </span>
+      )}
+    </>
+  );
+}
+
+/** The state of a page whose own heading has scrolled away (#8814): the tab names the page, and this
+ * stands at the bar's other end, where its place is always kept. */
+export function PageStateChip({ status, progress }: ShellPillSummary) {
+  const todos = progress && progress.total > 0 ? progress : undefined;
+  if (!status) return null;
+  return (
+    <span className={`page-bar-status page-state-chip ${ui.countChip}`} title={status.label}>
+      <StateMark label={status.label} tone={status.tone} progress={todos} />
+      {todos && (
+        <span className="tmt-ui-visually-hidden">
+          {text.pageBar.todos(todos.done, todos.total)}
+        </span>
+      )}
+    </span>
+  );
 }
 
 /**
@@ -156,27 +200,15 @@ export function PageBarSummary({
   const shownState = inMeta ? (
     label
   ) : (
-    <>
-      <span
-        className={ui.stateMark}
-        data-shape="dot"
-        data-tone={
-          manualState === undefined
-            ? computed.tone
-            : computedTone(manualState === 'in-progress' ? 'working' : state)
-        }
-        aria-hidden="true"
-      />
-      <span className="page-bar-status-label">{label}</span>
-      {progress && (
-        <span className="page-bar-status-progress" aria-hidden="true">
-          <BrowserProgressBar size="s" share={progress.done / progress.total} />
-          <span className="page-bar-status-count">
-            {progress.done}/{progress.total}
-          </span>
-        </span>
-      )}
-    </>
+    <StateMark
+      label={label}
+      tone={
+        manualState === undefined
+          ? computed.tone
+          : computedTone(manualState === 'in-progress' ? 'working' : state)
+      }
+      progress={progress}
+    />
   );
   const stateClass = inMeta ? 'page-meta-state' : `page-bar-status ${ui.countChip}`;
   const trigger = (

@@ -297,3 +297,64 @@ it('closing a row of the list moves the focus to the row in its place, then to t
   expect(host.querySelector('ul')).toBeNull();
   act(() => root.unmount());
 });
+
+it.each([1300, 240])(
+  'one page at %i px has its tab, no close button, and a "+" (#8814)',
+  (width) => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const onAdd = vi.fn();
+    const onClose = vi.fn();
+    const draw = (current?: string) =>
+      act(() =>
+        root.render(
+          <BrowserDocumentTabs
+            tabs={[{ ...tabs[0]!, icon: '🧭' }]}
+            current={current}
+            label="Open pages"
+            onSelect={() => {}}
+            onClose={onClose}
+            add={{ label: 'Open a page in a new tab', onAdd }}
+          />,
+        ),
+      );
+    draw('p1');
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    if (trigger) act(() => trigger.click());
+    expect(host.querySelector('[aria-label="Close Page 1"]')).toBeNull();
+    expect(host.querySelector('.tmt-ui-document-tab-emoji')!.textContent).toBe('🧭');
+    if (trigger) {
+      // First in the phone's sheet, which closes; the focus goes back to the sheet's own button.
+      const first = host.querySelector<HTMLButtonElement>('[role="dialog"] li button')!;
+      expect(first.textContent).toBe('Open a page in a new tab');
+      act(() => first.click());
+      expect(host.querySelector('[role="dialog"]')).toBeNull();
+      expect(onAdd).toHaveBeenCalledWith(trigger);
+    } else {
+      act(() =>
+        host!
+          .querySelector('[role="tab"]')!
+          .dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })),
+      );
+      expect(onClose).not.toHaveBeenCalled();
+      const plus = host.querySelector<HTMLButtonElement>(
+        '[aria-label="Open a page in a new tab"]',
+      )!;
+      act(() => plus.click());
+      expect(onAdd).toHaveBeenCalledWith(plus);
+      // Beside a list, where no page is on screen, a lone tab closes.
+      draw();
+      expect(host.querySelector('[aria-label="Close Page 1"]')).not.toBeNull();
+    }
+    root.unmount();
+  },
+);

@@ -752,7 +752,7 @@
   ],
   "System": "tmt-gui",
   "Version": "0.1.0",
-  "Hash": "sha256-ef953eb8f74f2e4f95b4489d25d046b1daf231c75f680e70d17b8107b772e591",
+  "Hash": "sha256-661573b7b39b6160fcac0da7cc1586bf0afb85a72d6855a7a13cdfbe95415a56",
   "Prefix": "tmt-ui",
   "Components": {
     "tmt-ui-action": {

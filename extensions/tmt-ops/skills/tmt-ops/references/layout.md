@@ -53,10 +53,12 @@ An open board reloads itself in place, keeping its pid, shell section, exact sel
 expanded room UUIDs, pool expansion and search, when the `tmt-ops` it was started
 from is replaced (for example by `tmt extension upgrade ops` or `tmt upgrade`) or
 when `tmt ops ui --reload-all` asks every open board to. The board waits until it
-has been idle for a second and nothing is open or unsaved. A member's terminal with
-the keys (full screen or in its panel), a composer, search, overlay, reader, pending
-request, loading view or running command holds the reload; so does text kept after
-Esc, such as a Talk draft or a form. Meanwhile the footer, or a full-screen
+has been idle for a second and nothing is open or unsaved. A composer, search,
+overlay, reader, pending request, loading view or running command holds the reload; so
+does a form kept after Esc. Talk drafts and an open terminal (full screen or in its
+panel) are carried over, and what you type meanwhile goes to that terminal. A
+terminal holds the reload only while it has a selection, an open menu, a view that is
+scrolled back or input that is not sent yet. Meanwhile the footer, or a full-screen
 terminal's header, says `reload waiting` and what holds it. For unsent text, `^P`
 offers `Reload now`, which names what would be lost and asks once. After the reload
 the footer says `Board reloaded · tmt-ops X`.

@@ -123,13 +123,23 @@ type restoredSend struct {
 	keepReply    keepReplyMark
 }
 
+// waitingMessage is a message from someone else that still waits for delivery.
+type waitingMessage struct {
+	restoredSend
+	// from is the sender's identity, nil when Core recorded none; earlier says
+	// that messages older than this one were not read.
+	from    *string
+	earlier bool
+}
+
 // convDetail is what a conversation shows for one row.
 type convDetail struct {
 	reply *convReply
 	// finals are the newest settled finals, oldest first; reply is the last.
-	finals []convReply
-	agent  *finalsKey
-	sent   []restoredSend
+	finals  []convReply
+	agent   *finalsKey
+	sent    []restoredSend
+	waiting []waitingMessage
 }
 
 // messages need bodies: the finals, else the one reply.
@@ -271,7 +281,7 @@ func (a *boardApp) conversationDetail(target OpsTarget) *convDetail {
 		last := detail.finals[len(detail.finals)-1]
 		detail.reply = &last
 	}
-	detail.sent = a.detailSent(id, sender)
+	detail.sent, detail.waiting = a.detailSent(id, sender)
 	if sender != nil {
 		detail.agent = &finalsKey{sender: *sender, agent: id}
 	}
@@ -283,8 +293,10 @@ func optionalLess(a, b *uint64) bool {
 	return a == nil && b != nil || a != nil && b != nil && *a < *b
 }
 
-func (a *boardApp) detailSent(id string, sender *string) []restoredSend {
+// detailSent is the viewer's own sends, and the others that still wait.
+func (a *boardApp) detailSent(id string, sender *string) ([]restoredSend, []waitingMessage) {
 	var sends []restoredSend
+	var waiting []waitingMessage
 	for _, held := range a.rowDetails.agentSent {
 		if sender == nil || held.key.sender != *sender || held.key.agent != id {
 			continue
@@ -297,11 +309,20 @@ func (a *boardApp) detailSent(id string, sender *string) []restoredSend {
 				continue
 			}
 			truncated, _ := Bool(send.Get("truncated"))
-			sends = append(sends, restoredSend{request: request, atMS: at, text: text, truncated: truncated, capture: readCapture(send),
-				messageState: messageState(send), canSendNow: canSendNow(send), working: isWorking(send), keepReply: keepReplyMarkOf(send.Get("keepReply"))})
+			held := restoredSend{request: request, atMS: at, text: text, truncated: truncated, capture: readCapture(send),
+				messageState: messageState(send), canSendNow: canSendNow(send), working: isWorking(send), keepReply: keepReplyMarkOf(send.Get("keepReply"))}
+			if other, ok := send.Get("waitingFrom").(*Object); ok {
+				message := waitingMessage{restoredSend: held, earlier: other.Get("earlier") == true}
+				if from, ok := Str(other.Get("identityId")); ok {
+					message.from = &from
+				}
+				waiting = append(waiting, message)
+				continue
+			}
+			sends = append(sends, held)
 		}
 	}
-	return sends
+	return sends, waiting
 }
 
 // detailFinals are the newest settled finals to the viewer's requests,

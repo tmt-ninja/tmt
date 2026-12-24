@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,9 +13,10 @@ import (
 // new process loads; a row that is gone falls back to the usual start.
 
 const (
-	resumeVersion  = 3
-	resumeFreshMS  = 60_000
-	resumeMaxBytes = 64 * 1024
+	resumeVersion = 3
+	resumeFreshMS = 60_000
+	// Room for several long Talk drafts; more than this holds the reload.
+	resumeMaxBytes = 1024 * 1024
 	// boardAllTab is tabs.rs ALL: the home view's tab name.
 	boardAllTab = "@all"
 )
@@ -31,6 +33,10 @@ type boardResume struct {
 	follow         bool
 	scrolls        []paneOffset
 	search         string
+	drafts         map[draftKey]composerDraft
+	// terminalSettings are the terminal's modes from before the board.
+	terminalSettings string
+	typing           *carriedTyping
 }
 
 func resumePath(directory string, pid int) string {
@@ -53,11 +59,19 @@ func (r *boardResume) write(directory string, pid int, nowMS uint64) error {
 	for _, each := range r.scrolls {
 		scrolls = append(scrolls, []any{each.pane.Title(), uint64(each.offset)})
 	}
+	var typing any
+	if r.typing != nil {
+		typing = Obj("framed", r.typing.framed, "terminal", r.typing.terminal)
+	}
 	document := Obj("version", uint64(resumeVersion), "pid", uint64(pid), "writtenAtMs", nowMS, "tab", r.tab, "view", r.layer,
 		"controls", controls, "shell", shell, "squadsExpanded", stringsJSON(r.squadsExpanded), "poolExpanded", r.poolExpanded,
 		"scope", stringsJSON(r.visibility.Scope), "revealHidden", r.visibility.RevealHidden, "selected", selected,
-		"focus", uint64(r.focus), "follow", r.follow, "scrolls", scrolls, "expanded", []any{}, "search", r.search)
-	return cacheReplace(resumePath(directory, pid), []byte(Encode(document)))
+		"focus", uint64(r.focus), "follow", r.follow, "scrolls", scrolls, "expanded", []any{}, "search", r.search, "drafts", draftsJSON(r.drafts), "terminalSettings", r.terminalSettings, "typing", typing)
+	raw := []byte(Encode(document))
+	if len(raw) > resumeMaxBytes {
+		return errors.New("The board's state is too large to carry.")
+	}
+	return cacheReplace(resumePath(directory, pid), raw)
 }
 
 func stringsJSON(values []string) []any {
@@ -187,6 +201,19 @@ func decodeResume(document any, pid int, nowMS uint64) *boardResume {
 	if resume.search, ok = Str(object.Get("search")); !ok {
 		return nil
 	}
+	resume.terminalSettings, _ = Str(object.Get("terminalSettings"))
+	if value := object.Get("typing"); value != nil {
+		in := carriedFields{value: value}
+		resume.typing = &carriedTyping{framed: in.flag("framed"), terminal: in.text("terminal")}
+		if in.bad {
+			return nil
+		}
+	}
+	if object.Has("drafts") {
+		if resume.drafts, ok = decodeDrafts(object.Get("drafts")); !ok {
+			return nil
+		}
+	}
 	return resume
 }
 
@@ -244,10 +271,11 @@ func (a *boardApp) resume(ratios map[string]uint16, ratioOrder []string, layer s
 			}
 		}
 	}
+	typing, _ := a.typingCarried()
 	return &boardResume{tab: boardAllTab, layer: layer, controls: a.controlsNow(ratios, ratioOrder), shell: a.tab,
 		squadsExpanded: expanded, poolExpanded: a.workspace.PoolExpanded,
 		visibility: OpsVisibility{Scope: append([]string(nil), a.workspace.Visibility.Scope...), RevealHidden: a.workspace.Visibility.RevealHidden},
-		selected:   selected, focus: a.focus, follow: a.follow, scrolls: a.scrollList()}
+		selected:   selected, focus: a.focus, follow: a.follow, scrolls: a.scrollList(), drafts: a.composer.drafts, typing: typing}
 }
 
 // restorePending puts a carried state back once the home view exists.
@@ -271,6 +299,9 @@ func (a *boardApp) restorePending() {
 		a.scrolls[each.pane] = each.offset
 	}
 	a.follow = r.follow
+	if len(r.drafts) > 0 {
+		a.composer.drafts = r.drafts
+	}
 	if r.selected != nil && a.present(&a.snapshot().Roster, *r.selected) {
 		target := *r.selected
 		a.workspace.Selected = &target
@@ -279,15 +310,24 @@ func (a *boardApp) restorePending() {
 
 // reloadBusy: the board waits for an answer that only this process can take.
 func (a *boardApp) reloadBusy() bool {
-	return a.view == nil || a.loading || a.pendingResume != nil || a.inFlight > 0 ||
+	return a.view == nil || a.loading || a.pendingResume != nil || a.pendingTyping != nil || a.inFlight > 0 ||
 		a.recovery != nil && a.recovery.pending != ""
+}
+
+// reloadLoses names what a reload cannot carry: every kept text but the
+// Talk drafts, and those too once they could not be written.
+func (a *boardApp) reloadLoses(held boardHeld) []string {
+	if a.reload.uncarried {
+		return append(held.messages, held.unsent...)
+	}
+	return held.unsent
 }
 
 // reloadBlocked: replacing the process now would lose something held or
 // awaited (app/carry.rs reload_blocked).
 func (a *boardApp) reloadBlocked() bool {
 	held := a.held()
-	return a.reloadBusy() || held.terminal || held.open || len(held.unsent) > 0 && !a.reload.now
+	return a.reloadBusy() || held.terminal || held.open || len(a.reloadLoses(held)) > 0 && !a.reload.now
 }
 
 // reloadWaiting says that a due reload is held back, and what lets it go;
@@ -301,9 +341,9 @@ func (a *boardApp) reloadWaiting() string {
 		return reloadWaiting + " · leave the terminal"
 	case held.open:
 		return reloadWaiting + " · finish or Esc"
-	case len(held.unsent) > 0 && a.goToAvailable():
+	case len(a.reloadLoses(held)) > 0 && a.goToAvailable():
 		return reloadWaiting + " · unsent text · ^P Reload now"
-	case len(held.unsent) > 0:
+	case len(a.reloadLoses(held)) > 0:
 		return reloadWaiting + " · unsent text"
 	}
 	return reloadWaiting
@@ -311,7 +351,7 @@ func (a *boardApp) reloadWaiting() string {
 
 // reloadNow is Go to's Reload now: it asks once when text would be lost.
 func (a *boardApp) reloadNow() {
-	unsent := a.unsent()
+	unsent := a.reloadLoses(a.held())
 	if len(unsent) == 0 {
 		a.reload.now = true
 		return

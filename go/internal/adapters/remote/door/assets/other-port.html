@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en" data-tmt-page="other-port">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TMT answers at another port</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { max-width: 40rem; margin: 12vh auto; padding: 0 1.5rem; font: 1rem/1.6 system-ui, sans-serif; }
+      h1 { font-size: 1.5rem; line-height: 1.3; }
+      h2 { margin-top: 2rem; font-size: 1.125rem; }
+      code { font-family: ui-monospace, monospace; }
+      pre { padding: 0.75rem 1rem; overflow-x: auto; border: 1px solid; border-radius: 0.5rem; }
+    </style>
+  </head>
+  <body>
+    <h1>TMT answers only at port __TMT_PORT__</h1>
+    <p>This page was opened through another port, so nothing was shown. A tunnel to this TMT must use the same port on both sides:</p>
+    <pre><code>ssh -L __TMT_PORT__:127.0.0.1:__TMT_PORT__ &lt;the computer that runs TMT&gt;</code></pre>
+    <p>Then open <code>http://127.0.0.1:__TMT_PORT__/</code> here.</p>
+    <h2>If port __TMT_PORT__ is taken here</h2>
+    <p>Choose another port on the computer that runs TMT, and use it on both sides:</p>
+    <pre><code>tmt remote stop
+tmt remote serve --port &lt;another port&gt;</code></pre>
+    <p>Browsers that were paired at port __TMT_PORT__ must be paired again.</p>
+  </body>
+</html>

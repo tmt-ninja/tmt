@@ -19,7 +19,7 @@ func observedMember(row any) *OpsMember {
 	if !ok {
 		return nil
 	}
-	member := &OpsMember{ID: id, Name: name, Waiting: waitsOnYou(row)}
+	member := &OpsMember{ID: id, Name: name, Waiting: waitsOnYou(row) || readMemberConflict(row) != nil}
 	if state, ok := Str(Path(row, "state")); ok {
 		member.State = &state
 	}
@@ -156,6 +156,10 @@ func snapshotFromAcquired(squads []Squad, got *acquired, listed any) OpsWorkspac
 			member := observedMember(row.value)
 			if member == nil {
 				continue
+			}
+			// A squad's own rows do not carry what the listing found.
+			if readMemberConflict(result.Rows[memberTarget(nil, member.ID)]) != nil {
+				member.Waiting = true
 			}
 			rank := row.rank
 			projected.Members = append(projected.Members, member.ID)

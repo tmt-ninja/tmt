@@ -504,10 +504,13 @@ for (const width of [1440, 390]) {
       await composer.fill('@Agent 1 Exact unsent draft retained on collapse.');
       // Use a real parent-document outside click. The empty bar passes through to the frame.
       await page.evaluate(() => window.scrollTo(0, 0));
-      await page
-        .locator('#ask-page-fixture .page-mobile-title')
-        .getByRole('heading', { name: 'Unrelated live title', exact: true })
-        .click();
+      // A phone's sheet covers the title, and its bar holds the tabs button: the free end of the bar.
+      if (width === 390) await page.mouse.click(width - 10, 6);
+      else
+        await page
+          .locator('#ask-page-fixture .page-mobile-title')
+          .getByRole('heading', { name: 'Unrelated live title', exact: true })
+          .click();
       await expect(thread).toHaveCount(0);
       // The associated marker opens the thread's Discussion view with its quote, draft and bound mention.
       const marker = page

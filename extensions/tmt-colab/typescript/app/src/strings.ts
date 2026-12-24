@@ -335,6 +335,8 @@ export const text = {
     loading: 'Loading pages…',
     empty: 'No pages yet.',
     noOtherPages: 'No other pages in this space.',
+    newTab: 'Open a page in a new tab',
+    tabsFull: 'No more tabs fit in this window. Close a tab and try again.',
     noMatch: 'No matching pages.',
     failed: "Couldn't load pages. Close and try again.",
     shortcut: (command: boolean) => `Search pages · ${command ? '⌘K' : 'Ctrl+K'}`,

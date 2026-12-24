@@ -154,7 +154,7 @@ func (a *boardApp) memberOpenHint(target OpsTarget) *tui.Line {
 		return nil
 	}
 	row := snapshot.Rows[target]
-	if presence, _ := Str(row.Get("presence")); presence != "active" {
+	if presence, _ := Str(row.Get("presence")); presence != "active" || a.conflictOf(target.Identity) != nil {
 		return nil
 	}
 	host, _ := Str(Path(row, "pane", "location", "host"))
@@ -465,7 +465,11 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 					primaryWidth, attention = &width, []bool{true, snapshot.FormsStale}
 				}
 				// So does what Core is doing to the member.
-				if operation := a.operationOf(row.Target.Identity); operation != nil {
+				operation := a.operationOf(row.Target.Identity)
+				if a.conflictOf(row.Target.Identity) != nil {
+					operation = &memberOperation{state: "needs_you"}
+				}
+				if operation != nil {
 					if shown, ok := a.operationState(operation, stateWidth); ok {
 						width := shown.Width()
 						state, primaryWidth, attention = shown, &width, []bool{true}

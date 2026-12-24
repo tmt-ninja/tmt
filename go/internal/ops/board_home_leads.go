@@ -76,9 +76,11 @@ func (t *sentTexts) remember(request string, text *string) {
 // sentKey is one agent's durable requests from this viewer.
 type sentKey struct{ sender, agent string }
 
-// readWith is the newest own sends as {requestId, preparedAtMs, truncated,
-// text}, oldest first: one list, then at most sentShows full prompts that
-// their preview cuts, the cache lacks and streamed does not hold. A cut
+// readWith is what the committed conversation cannot hold: the newest own
+// sends as {requestId, preparedAtMs, truncated, text}, oldest first, then the
+// messages of others that still wait for delivery (waitingFrom). It takes one
+// list, then for own sends at most sentShows full prompts that their preview
+// cuts, the cache lacks and streamed does not hold. A cut
 // preview still waiting for its prompt ends in "…"; truncated is only for a
 // prompt Core no longer retains.
 func (k sentKey) readWith(core *Core, texts *sentTexts, streamed func(string) bool, show func(string) (any, *SquadError)) ([]*Object, *SquadError) {
@@ -90,18 +92,26 @@ func (k sentKey) readWith(core *Core, texts *sentTexts, streamed func(string) bo
 	if err != nil {
 		return nil, err
 	}
-	var own []*Object
+	var own, others []*Object
 	for _, item := range items {
 		_, prepared := U64(item.Get("preparedAtMs"))
-		if Equal(item.Get("kind"), "request") && Equal(Path(item, "sender", "identityId"), k.sender) && Equal(item.Get("recipientId"), k.agent) && prepared {
+		switch {
+		case !Equal(item.Get("kind"), "request") || !Equal(item.Get("recipientId"), k.agent) || !prepared:
+		case Equal(Path(item, "sender", "identityId"), k.sender):
 			own = append(own, item)
+		case waitsForDelivery(item):
+			others = append(others, item)
 		}
 	}
-	sort.SliceStable(own, func(i, j int) bool {
-		a, _ := U64(own[i].Get("preparedAtMs"))
-		b, _ := U64(own[j].Get("preparedAtMs"))
-		return a < b
-	})
+	oldestFirst := func(items []*Object) {
+		sort.SliceStable(items, func(i, j int) bool {
+			a, _ := U64(items[i].Get("preparedAtMs"))
+			b, _ := U64(items[j].Get("preparedAtMs"))
+			return a < b
+		})
+	}
+	oldestFirst(own)
+	oldestFirst(others)
 	kept := own[max(len(own)-sentRestored, 0):]
 	budget := sentShows
 	for index := len(kept) - 1; index >= 0 && budget > 0; index-- {
@@ -141,7 +151,29 @@ func (k sentKey) readWith(core *Core, texts *sentTexts, streamed func(string) bo
 		}
 		sends = append(sends, send)
 	}
+	_, pageCut := Path(document, "nextBefore").(*Object)
+	for index, item := range others {
+		sends = append(sends, waitingFrom(item, pageCut && index == 0))
+	}
 	return sends, nil
+}
+
+// waitsForDelivery: nothing of this message reached the agent yet, and it can
+// still go. Any later state is the committed conversation's to show.
+func waitsForDelivery(item *Object) bool {
+	label := messageState(item)
+	return label != nil && (label.state == feedbackSent || label.state == feedbackBatched || label.state == feedbackWaiting)
+}
+
+// waitingFrom is another sender's message that still waits. Its text is the
+// list's preview; earlier says that the list ended before older messages.
+func waitingFrom(item *Object, earlier bool) *Object {
+	text, retained := Str(item.Get("preview"))
+	if retained && !wholePreview(item) {
+		text += "…"
+	}
+	return Obj("requestId", item.Get("requestId"), "preparedAtMs", item.Get("preparedAtMs"), "truncated", !retained, "text", text,
+		"messageState", item.Get("messageState"), "waitingFrom", Obj("identityId", Path(item, "sender", "identityId"), "earlier", earlier))
 }
 
 // wholePreview: Core cut nothing from this item's prompt.

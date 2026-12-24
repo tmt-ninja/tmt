@@ -66,7 +66,7 @@ func (a *boardApp) openAttention() {
 			it.room = rooms[r.Target.Room]
 		}
 		if r.Activity != nil {
-			obs := r.Activity.label(stale, a.nowMS)
+			obs := a.conflictLabel(id, r.Activity.label(stale, a.nowMS))
 			it.activity = obs.state
 			if obs.age != nil {
 				it.activity += " " + *obs.age

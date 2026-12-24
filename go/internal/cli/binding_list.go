@@ -1010,9 +1010,9 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		}
 		if withSupport {
 			row.driverSupport = listingDriverSupport(row, entry.display, entry.preferred)
-			row.operation = settledOperation(ctx, restartView{identity: *entry.entry.identity, binding: entry.entry.binding,
-				display: entry.display, operation: entry.operation})
 		}
+		row.operation = settledOperation(ctx, restartView{identity: *entry.entry.identity, binding: entry.entry.binding,
+			display: entry.display, operation: entry.operation})
 		rows = append(rows, row)
 	}
 	slices.SortFunc(rows, func(a, b bindingPresence) int {
@@ -1217,6 +1217,9 @@ func (r bindingListReport) Human(w io.Writer) error {
 		if err := row.conflict.writeWarning(w, term, row.identity.Name); err != nil {
 			return err
 		}
+		if err := row.writeFailedOperation(w, term); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -1227,6 +1230,17 @@ func (c *bindingConflictDocument) writeWarning(w io.Writer, term clistyle.Termin
 	}
 	return clistyle.WriteWarning(w, term, fmt.Sprintf("Pane %s runs on, but no longer carries the mark of %s: another TMT data directory took it, or it was cleared. %s stays recorded there.",
 		c.Pane, name, name), "If it is still "+string(name)+"'s pane, run in it: "+c.NextStep+". If not, run in it: "+flavor.Binary+" unbind")
+}
+
+// writeFailedOperation says what did not happen to the member, and how to try
+// it again. It stands until the next operation replaces it.
+func (p bindingPresence) writeFailedOperation(w io.Writer, term clistyle.Terminal) error {
+	o := p.operation
+	if o == nil || o.State != core.OperationFailed {
+		return nil
+	}
+	return clistyle.WriteWarning(w, term, fmt.Sprintf("%s: the last %s failed. %s", p.identity.Name, o.Kind, o.Reason),
+		fmt.Sprintf("Try again: %s %s -- %s", flavor.Binary, o.Kind, core.CommandWord(string(p.identity.Name))))
 }
 
 func (p bindingPresence) writeListRow(table *clistyle.Table, userHome string) {
@@ -1302,15 +1316,16 @@ func (b bindingCLI) listTarget(ctx context.Context, target, socket string) outpu
 	}
 	row := rows[0]
 	return bindingReport{document: struct {
-		Target   string                   `json:"target"`
-		Identity identityDocument         `json:"identity"`
-		Presence string                   `json:"presence"`
-		Pane     *bindingPaneDocument     `json:"pane"`
-		Session  bindingSessionDocument   `json:"session"`
-		Address  *string                  `json:"address"`
-		Driver   *string                  `json:"driver"`
-		Conflict *bindingConflictDocument `json:"conflict,omitempty"`
-	}{target, identityJSON(row.identity), row.presence, row.pane, row.session, row.address, row.driver, row.conflict},
+		Target    string                   `json:"target"`
+		Identity  identityDocument         `json:"identity"`
+		Presence  string                   `json:"presence"`
+		Pane      *bindingPaneDocument     `json:"pane"`
+		Session   bindingSessionDocument   `json:"session"`
+		Address   *string                  `json:"address"`
+		Driver    *string                  `json:"driver"`
+		Operation *memberOperationDocument `json:"operation,omitempty"`
+		Conflict  *bindingConflictDocument `json:"conflict,omitempty"`
+	}{target, identityJSON(row.identity), row.presence, row.pane, row.session, row.address, row.driver, row.operation, row.conflict},
 		render: row.writeDetail}
 }
 
@@ -1352,7 +1367,10 @@ func (p bindingPresence) writeDetail(w io.Writer) error {
 	if err := p.conflict.writeWarning(w, term, p.identity.Name); err != nil {
 		return err
 	}
-	return p.session.Learning.writeWarning(w, term, "")
+	if err := p.session.Learning.writeWarning(w, term, ""); err != nil {
+		return err
+	}
+	return p.writeFailedOperation(w, term)
 }
 
 func detailValue(text string) string {

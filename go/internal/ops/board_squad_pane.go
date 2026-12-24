@@ -94,7 +94,7 @@ func (a *boardApp) memberState(target OpsTarget, width int) tui.Line {
 	if row.Activity == nil {
 		return tui.StyledLine(stateGlyph(nil, a.glyphs())+" unknown", a.role(clistyle.RoleMuted))
 	}
-	primary, task, todo := a.activityProjection(row, row.Activity.label(a.activityStale(), a.nowMS), width)
+	primary, task, todo := a.activityProjection(row, a.conflictLabel(target.Identity, row.Activity.label(a.activityStale(), a.nowMS)), width)
 	if task != nil {
 		primary = append(primary, *task)
 	}

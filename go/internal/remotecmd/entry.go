@@ -6,6 +6,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/mount"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objecthub"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/pairing"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/session"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
@@ -15,10 +16,12 @@ import (
 // networkEntry is the second entry of one Remote process. It shares the store
 // and the machine key with the loopback entry and nothing else: it has its own
 // listener, origin, window, sessions and routes, so a grant or a cookie of one
-// entry means nothing on the other. It has no mounts, no Core operations, no
-// owner reads and no object channel.
+// entry means nothing on the other. It has no Core operations and no owner
+// reads. Colab is mounted only in a build with networkColab, behind a proxy,
+// and only for the owner's confirmed browser.
 type networkEntry struct {
 	door     *door.Door
+	routes   *door.Routes
 	site     *door.Site
 	sessions *session.Sessions
 	invites  *pairing.Invites
@@ -47,8 +50,25 @@ func openNetworkEntry(admission door.Admission, binding door.NetworkBinding, roo
 	if binding.TLS == "direct" {
 		routes.WithPeerLimit()
 	}
-	site := door.NewSite(routes, mount.Config{Root: root, Origin: origin, Prefix: prefix, Sessions: sessions}, door.NewPages(origin, machine.ID, window, prefix))
-	return &networkEntry{door: listener, site: site, sessions: sessions, invites: invites, binding: binding}, nil
+	return &networkEntry{door: listener, routes: routes, sessions: sessions, invites: invites, binding: binding}, nil
+}
+
+// open completes the routes. Both entries share the object hub, which knows a
+// reader by its own session, never by an address.
+func (n *networkEntry) open(root string, hub *objecthub.Service) {
+	colab := carriesColab(networkColab, n.binding)
+	cfg := mount.Config{Root: root, Origin: n.door.Origin, Prefix: n.invites.Prefix, Sessions: n.sessions, OwnerOnly: colab}
+	if colab && hub != nil {
+		cfg.ObjectRead = hub.ServeRead
+		cfg.Prepare = prepareOrigin(hub, n.sessions)
+	}
+	n.site = door.NewSite(n.routes, cfg, door.NewPages(cfg.Origin, n.invites.Machine, n.invites.Window, cfg.Prefix))
+}
+
+// carriesColab reports whether an entry mounts Colab. A page needs its
+// WebSocket, and a direct TLS listener has no upgrade.
+func carriesColab(built bool, binding door.NetworkBinding) bool {
+	return built && binding.TLS == "proxy"
 }
 
 // start serves the entry until ctx ends. A listener that fails stops the whole
@@ -67,6 +87,8 @@ func (n *networkEntry) close() error {
 	if n.wait != nil {
 		return n.wait()
 	}
-	n.site.Shutdown()
+	if n.site != nil {
+		n.site.Shutdown()
+	}
 	return n.door.Close()
 }

@@ -772,7 +772,7 @@ subtree beneath browser mounts. There is no browser revocation route.
 
 ### The owner's browser on another machine (#8762)
 
-The serve accepts this device class, but nothing can reach it yet: the network entry of Remote has no route to Colab.
+The serve accepts this device class, but in a released build nothing can reach it: the network entry of Remote then has no route to Colab.
 
 A device context is a **remote owner** if Remote reports a network origin, a member with role `owner` and kind
 `person`, a `browser`, and `confirmed: true`. Remote sets `confirmed` only for a device whose key the owner approved with
@@ -798,6 +798,9 @@ Three frames can carry more than their type says, so the serve checks what is in
   only a note and may change.
 
 `object` lets this browser read and upload the files and images of a page.
+
+Remote refuses this browser every Core operation and the device list, so the page creates no Core client. A comment or a
+Chat message records without asking an agent, and no Remote state shows.
 
 Creating, sharing, archiving and deleting pages, sub-pages, storage, templates, projects, settings, and which agent a
 page or question belongs to stay with a browser of this machine.
@@ -6572,7 +6575,9 @@ entry. Work and the page list show the same tabs (#8723): there `-<page UUID>` i
 left, whose place the next page they open takes. A page link Colab copies or hands to page content
 never carries it. Only the page on screen is opened: an inactive tab is a title from the owner's list and holds no connection. A mounted address
 outside the app has no tabs. The window draws one tab bar beside its pages, never inside one: a page that
-opens, loads or leaves neither adds a bar nor moves a tab (#8815).
+opens, loads or leaves neither adds a bar nor moves a tab (#8815). It shows for one open page too, and
+its "+" opens a chosen page in a tab of its own, or refuses in words when the 4096 characters are full
+(#8814).
 
 ### Browser settings reference (#4710)
 

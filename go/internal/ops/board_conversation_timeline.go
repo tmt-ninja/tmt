@@ -777,6 +777,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 	}
 	paint.folded()
 	history.finish(s, paint)
+	paint.folded()
 	for _, card := range runs {
 		s.timelineRun(paint, card)
 	}
@@ -998,7 +999,11 @@ const (
 	legacyRecent
 	legacyTerminalSend
 	legacyChecklist
+	legacyWaiting
 )
+
+// waitingShown is how many waiting messages of others the chat lists.
+const waitingShown = 20
 
 type legacyEntry struct {
 	kind      legacyKind
@@ -1013,12 +1018,17 @@ type legacyEntry struct {
 	index     int
 	terminal  terminalSend
 	checklist *notesPresentation
+	waiting   waitingMessage
+	// more counts the older waiting messages above the first listed one.
+	more int
 }
 
 func (e legacyEntry) time() uint64 {
 	switch e.kind {
 	case legacyInput:
 		return e.send.atMS
+	case legacyWaiting:
+		return e.waiting.atMS
 	case legacyLocal:
 		return e.local.startedMS
 	case legacyCapture:
@@ -1080,6 +1090,7 @@ func newLegacyHistory(s *convSession, page *timelinePage) *legacyHistory {
 			events = append(events, legacyEntry{kind: legacyInput, send: send})
 		}
 	}
+	events = append(events, s.waitingEntries(inputs)...)
 	for _, entry := range s.outgoing {
 		if request := entry.request(); !entry.pending() && (request == nil || !inputs[*request]) {
 			events = append(events, legacyEntry{kind: legacyLocal, local: entry})
@@ -1208,6 +1219,32 @@ func newLegacyHistory(s *convSession, page *timelinePage) *legacyHistory {
 	return &legacyHistory{events: ordered, committedInputs: inputs}
 }
 
+// waitingEntries are the waiting messages the committed stream does not hold
+// yet: the newest waitingShown, and those the viewer's filter leaves out.
+func (s *convSession) waitingEntries(committed map[string]bool) []legacyEntry {
+	var entries []legacyEntry
+	shown, first := 0, -1
+	for index := len(s.waiting) - 1; index >= 0; index-- {
+		message := s.waiting[index]
+		if committed[message.request] {
+			continue
+		}
+		if !s.leavesOut(message) {
+			if shown == waitingShown {
+				entries[first].more++
+				entries[first].waiting.earlier = entries[first].waiting.earlier || message.earlier
+				continue
+			}
+			shown, first = shown+1, len(entries)
+		}
+		entries = append(entries, legacyEntry{kind: legacyWaiting, waiting: message})
+	}
+	return entries
+}
+
+// leavesOut is betweenAgents for a waiting message.
+func (s *convSession) leavesOut(message waitingMessage) bool { return s.onlyUs && message.from != nil }
+
 func (h *legacyHistory) boundary() { h.previousChecklist = false }
 
 func (h *legacyHistory) through(s *convSession, paint *convPaint, through uint64, painted map[string]bool) {
@@ -1231,6 +1268,12 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 	context := s.context
 	event := h.events[0]
 	h.events = h.events[1:]
+	if event.kind == legacyWaiting && s.leavesOut(event.waiting) {
+		paint.hidden++
+		paint.hiddenAll++
+		return
+	}
+	paint.folded()
 	checklist := event.kind == legacyChecklist
 	if !checklist || !h.previousChecklist {
 		paint.separate()
@@ -1262,6 +1305,31 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 		if send.capture != nil && send.capture.state == captureNoAnswer {
 			paint.caption("No turn output was captured for this message.")
 		}
+	case legacyWaiting:
+		message := event.waiting
+		if event.more > 0 {
+			count := itoa(event.more)
+			if message.earlier {
+				count += "+"
+			}
+			paint.notice(feedbackLabel(deliveryFeedback{state: feedbackWaiting, text: count + " more waiting for delivery"}, paint.glyphs))
+			paint.separate()
+		}
+		name := "unknown sender"
+		if message.from != nil {
+			name = "unknown agent"
+			if agent, ok := paint.inventory.agents[*message.from]; ok {
+				name = agent.name
+			}
+		}
+		start, at := len(paint.lines), message.atMS
+		paint.header(exchangeSender{name: "from " + name}, context.name, paint.clock.stamp("", &at), true, 0, "request "+message.request)
+		paint.body(message.text, true, name, noteSource{kind: "message", author: name, atMS: &at, reference: "request " + message.request})
+		paint.original(message.request, start)
+		if message.truncated {
+			paint.caption(clistyle.MarkWarning.Glyph(paint.glyphs) + " input truncated · source not fully retained")
+		}
+		paint.caption(feedbackLabel(*message.messageState, paint.glyphs))
 	case legacyLocal:
 		s.timelineLocal(paint, event.local)
 	case legacyTerminalSend:

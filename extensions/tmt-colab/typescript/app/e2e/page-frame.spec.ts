@@ -19,6 +19,11 @@ async function mount(page: Page) {
 }
 const app = (page: Page) => page.locator('#reentry-fixture');
 const frame = (page: Page) => app(page).locator('[data-page-frame]');
+/** The bar's name of the page: its tab (#8814), or the title beside a phone's tabs button. */
+const barTitle = (page: Page, name: string) =>
+  page.viewportSize()!.width > 900
+    ? app(page).getByRole('tab', { name, exact: true })
+    : app(page).getByRole('heading', { level: 1, name });
 const spinner = (page: Page) => frame(page).getByRole('status', { name: 'Opening page' });
 /** Holds the next page load until `release()`, and records whether a frame was ever on screen. */
 async function holdNextOpen(page: Page) {
@@ -66,7 +71,7 @@ test('a held open shows the frame by 400 ms and keeps it for at least 200 ms', a
   await expect(frame(page)).toBeVisible();
 
   // The real header with the title the list already held and one spinner, nothing of the page.
-  await expect(app(page).getByRole('heading', { level: 1, name: 'Alpha plan' })).toBeVisible();
+  await expect(barTitle(page, 'Alpha plan')).toBeVisible();
   await expect(spinner(page)).toBeVisible();
   await expect(frame(page).locator('[data-frame-line]')).toHaveCount(0);
   await expect(frame(page).getByText(/opening page/i)).toHaveCount(0);
@@ -164,7 +169,7 @@ test('a page the list never held opens on the neutral word, not a guessed title'
   });
   await page.clock.runFor(450);
   await expect(frame(page)).toBeVisible();
-  await expect(app(page).getByRole('heading', { level: 1, name: 'Opening page…' })).toBeVisible();
+  await expect(barTitle(page, 'Opening page…')).toBeVisible();
   // Leave before the unknown page answers, so its refusal never reaches the log.
   await page.evaluate(() => {
     location.hash = '/';
@@ -212,9 +217,7 @@ for (const scheme of ['light', 'dark'] as const) {
 
       // The header is intact, and the spinner is the middle of the area below it: the area a loaded
       // page gets, from the header to the bottom of the window.
-      const title = await app(page)
-        .getByRole('heading', { level: 1, name: 'Alpha plan' })
-        .boundingBox();
+      const title = await barTitle(page, 'Alpha plan').boundingBox();
       const area = await frame(page).locator('.page-opening').boundingBox();
       const mark = await spinner(page).boundingBox();
       expect(title!.y + title!.height).toBeLessThanOrEqual(area!.y + 0.5);

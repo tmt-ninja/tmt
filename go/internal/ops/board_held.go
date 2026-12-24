@@ -8,11 +8,14 @@ import (
 // boardHeld is what the person has in this board that a new process would
 // not have.
 type boardHeld struct {
-	// terminal: a member's terminal has the keys, full screen or in its panel.
+	// terminal: a member's terminal has the keys and something that a reload
+	// cannot carry, such as a selection or a view that is scrolled back.
 	terminal bool
 	// open: a dialog, menu, editor or lifted row has the keys.
 	open bool
-	// unsent names each text that was kept without being sent or saved, and
+	// messages names each Talk draft, which a reload carries.
+	messages []string
+	// unsent names each other text that was kept without being sent or saved, and
 	// each command that would end with this process.
 	unsent []string
 }
@@ -21,12 +24,30 @@ type boardHeld struct {
 // unsaved". A surface that takes keys, or keeps text after Esc, reports here;
 // a reload and a session handoff both ask.
 func (a *boardApp) held() boardHeld {
+	_, carried := a.typingCarried()
 	return boardHeld{
-		terminal: a.isFramed() || a.typingSelectedTerminal(),
+		terminal: !carried,
 		open: a.modalOpen() || a.input != nil || a.searching || a.glance.editing && a.glance.typed() ||
 			a.moving != nil || a.saved.moving != nil || a.kept.picker != nil,
-		unsent: a.unsent(),
+		messages: a.unsentMessages(),
+		unsent:   a.unsent(),
 	}
+}
+
+func sortedDrafts(drafts map[draftKey]composerDraft) []draftKey {
+	return slices.SortedFunc(maps.Keys(drafts), draftKey.compare)
+}
+
+func (a *boardApp) unsentMessages() []string {
+	var messages []string
+	for _, key := range sortedDrafts(a.composer.drafts) {
+		name := "an agent"
+		if snapshot := a.snapshot(); snapshot != nil && snapshot.Roster.Members[key.recipient] != nil {
+			name = singleLine(snapshot.Roster.Members[key.recipient].Name)
+		}
+		messages = append(messages, "a message to "+name)
+	}
+	return messages
 }
 
 func (a *boardApp) unsent() []string {
@@ -35,13 +56,6 @@ func (a *boardApp) unsent() []string {
 		if kept {
 			unsent = append(unsent, name)
 		}
-	}
-	for _, key := range slices.SortedFunc(maps.Keys(a.composer.drafts), draftKey.compare) {
-		name := "an agent"
-		if snapshot := a.snapshot(); snapshot != nil && snapshot.Roster.Members[key.recipient] != nil {
-			name = singleLine(snapshot.Roster.Members[key.recipient].Name)
-		}
-		keep(true, "a message to "+name)
 	}
 	for _, draft := range a.notes.drafts {
 		keep(!draft.untouched() && !draft.sent(), "a checklist item")

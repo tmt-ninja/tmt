@@ -20,7 +20,11 @@ export interface Door {
  * Real tmt-remote door with real tmt-colab mounted on its owner-only socket. It returns once Colab's
  * object channel is up, as Remote's own status reports it, so a spec never races its setup (#6351).
  */
-export async function startDoor(world: AcceptanceWorld, port = 0): Promise<Door> {
+export async function startDoor(
+  world: AcceptanceWorld,
+  port = 0,
+  network: readonly string[] = [],
+): Promise<Door> {
   // As a real install and startServe have them: the serve's object-channel handshake asks
   // `tmt remote status` through core, which finds Remote only on the world's PATH. Without the
   // links Remote's first setups are refused and it retries only after its cooldown (#6351).
@@ -30,6 +34,7 @@ export async function startDoor(world: AcceptanceWorld, port = 0): Promise<Door>
     '--json',
     '--port',
     String(port),
+    ...network,
   ]);
   const descriptor = await remote.event((value) => typeof value.address === 'string');
   const colab = world.spawn(`colab-serve-${Date.now()}`, world.binaries.colab, [

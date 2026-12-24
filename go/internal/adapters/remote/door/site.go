@@ -68,7 +68,11 @@ func (s *Site) extra(path string) string {
 func (s *Site) ExtraAppRoute(path string) bool { return s.Routes.invites == nil && s.extra(path) != "" }
 func (s *Site) extension(path string) (string, string, bool) {
 	if s.Routes.invites != nil {
-		return "", "", false // The network entry has no route to an extension.
+		// The network entry reaches Colab only through the owner's mount.
+		if bare, _, _ := strings.Cut(path, "?"); s.cfg.OwnerOnly && (AppExtension(bare) != "" || strings.HasPrefix(bare, s.Mounts.Base())) {
+			return s.Mounts.ExtensionOf(path)
+		}
+		return "", "", false
 	}
 	if name, base, ok := s.Mounts.ExtensionOf(path); ok {
 		return name, base, true
@@ -77,6 +81,33 @@ func (s *Site) extension(path string) (string, string, bool) {
 		return name, s.Mounts.Base() + name + "/", true
 	}
 	return "", "", false
+}
+
+// networkApp reports the browser routes that a network entry has only while
+// the owner's mount is on. The pages carry no authority; the mount asks for the
+// owner's confirmed browser on every request.
+func (s *Site) networkApp(path string) bool {
+	if !s.cfg.OwnerOnly {
+		return false
+	}
+	bare, _, _ := strings.Cut(path, "?")
+	_, short := ShortPage(bare)
+	return path == "/sdk/shell.js" || short || AppExtension(bare) != ""
+}
+
+// networkModules is what the shell shows to a network owner: Colab, for a
+// browser that the mount admits, and nothing that manages this machine.
+func (s *Site) networkModules(ctx context.Context, d session.DeviceContext) []module {
+	list := []module{}
+	if !s.cfg.OwnerOnly || !d.RemoteOwner() {
+		return list
+	}
+	for _, m := range s.shell.snapshot(ctx) {
+		if m.Extension == "colab" && m.Module == "" {
+			list = append(list, m)
+		}
+	}
+	return list
 }
 func (s *Site) Admit(r *http.Request) (int, *Reply) {
 	p := r.RequestURI
@@ -91,7 +122,12 @@ func (s *Site) Admit(r *http.Request) (int, *Reply) {
 			return s.Pages.admit(r)
 		case s.Mounts.Base() + "-/shell":
 		default:
-			return s.Routes.Admit(r)
+			if s.networkApp(p) {
+				return s.Pages.admit(r)
+			}
+			if !s.cfg.OwnerOnly || !strings.HasPrefix(p, s.Mounts.Base()) || strings.HasPrefix(p, s.Mounts.Base()+"-/") {
+				return s.Routes.Admit(r)
+			}
 		}
 	}
 	if key, ok := strings.CutPrefix(p, s.Mounts.Base()+"-/"); ok {
@@ -174,7 +210,7 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 						return nil, session.ErrClosed
 					}
 					v["origins"] = []string{n.Origin}
-					v["modules"] = []any{}
+					v["modules"] = s.networkModules(ctx, a.Context)
 				} else {
 					v["modules"] = s.shell.snapshot(ctx)
 				}

@@ -315,7 +315,7 @@ On an agent row, `m` lifts that appearance. ↑↓ reorder siblings, → nests u
 member, ← places it after its former parent, Enter drops and Esc cancels. This saved grouping
 only affects the board. Left/Right fold and unfold a member's children, including terminals.
 A removed parent leaves its children one level higher. Use Actions → Move to squad to change
-membership (Common pool leaves the squad); `tmt ops squad add` keeps the old membership.
+membership (Common pool, above the first squad, leaves the squad); `tmt ops squad add` keeps the old membership.
 Right-click a visible Agents row to select it and open Actions, or open Settings
 (default comma) and choose Actions. Leave squad and Close and delete are also named actions, each opening its own
 review. The delete

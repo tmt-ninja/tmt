@@ -85,15 +85,14 @@ one), Source, Removed blocks… (a page of the page store, for who can write it)
 Every Colab page route (an open page, its opening frame, a shell page) uses the
 [shared flat bar surface](../../../../design/browser-ui/README.md#shared-top-bar), at rest and
 scrolled; Work and section routes keep the standard bar. On a page route the bar reserves no background and no rule, content passes under the bare
-bar area, and only the pill keeps its own opaque fill (Ben, 12-02). The bar names no project; the
-meta line's label chips do. So nothing unbacked sits over content: on a mounted block page, when
-the page heading passes above the bar, Colab reports the visibility change and the shell joins the
-page icon, ticket and title into the pill. On a page whose title sits in the bar (an HTML or shell page),
-that happens once the window scrolls. The capsule reuses the meta line’s computed state and live
-to-do count; on a phone it shows their dot and number. The bar's title returns when the heading
-comes back into view or the window returns to the top. On a phone, the bar's status and label
-sub-row and its edge meter step away once the window scrolls (the pill's status and meter stand for
-them), the page's top keeping the row's room; the outline strip, a control over content, keeps its
+bar area, and only the pill, the tabs and the state chip keep their own opaque fill (Ben, 12-02).
+The bar names no project; the meta line's label chips do. The page's tab carries its icon and title
+at all times, so the pill keeps to its module (#8814). When the page heading passes above the bar, a
+chip at the bar's right end shows the meta line's computed state and live to-do count, on a phone
+their dot and number, until the heading comes back into view. Its place is always kept. A mount
+without document tabs joins the icon, ticket, title and state into the pill instead. On a phone, the
+bar's status and label sub-row and its edge meter step away once the window scrolls, the page's top
+keeping the row's room; the outline strip, a control over content, keeps its
 fill.
 The title metadata carries the existing computed state and live to-do count,
 then quiet project labels. The state word opens status details. More → Projects… opens the
@@ -615,8 +614,10 @@ While recovery is required, the active Drawer presents the connection owner's ex
 Reconnect action in a mark-and-word notice below its header. It owns no connection
 state, probe or timer, and reconnect keeps the composer and draft mounted.
 
-Document tabs (#7522) show in the shared bar while a page other than the one on screen is open, on
-pages, Work, the page list and a page that cannot open. `document-search.ts`
+Document tabs (#7522) show in the shared bar while a page is open: on every page, also when it is the
+only one (#8814), and on Work, the page list and a page that cannot open. "+" after the tabs, and
+first in a phone's sheet, opens the page search with recent pages first; the chosen page gets a tab
+of its own, or the one it has, and is shown. `document-search.ts`
 owns the `tabs=` value and `document-tabs.tsx` its actions; the root route keeps the set across
 navigations. On a wide bar the strip replaces the title and the pill keeps to its module; from 900px
 down a count button comes before the title, so it never moves. Host-drawn page links use

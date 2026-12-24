@@ -780,7 +780,7 @@ test('a page icon reaches the page, the bar and the list, and the owner changes 
     await expect(tile).toHaveText('🧭');
     await expect(tile).toBeFocused();
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-    await expect(bar.locator('.tmt-ui-shell-pill-icon')).toHaveText('🧭');
+    await expect(bar.locator('[data-document-tab] .tmt-ui-document-tab-icon')).toHaveText('🧭');
     await expect(bar.getByRole('button', { name: 'Change page icon' })).toHaveCount(0);
     await expect.poll(() => summary()?.icon, { timeout: 15_000 }).toBe('🧭');
     await backToPageList(page);

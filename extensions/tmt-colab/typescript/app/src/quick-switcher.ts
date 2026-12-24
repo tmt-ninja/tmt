@@ -15,6 +15,8 @@ export interface RankOptions {
   /** A page that is never offered, such as the one the switcher was opened on (applied before `limit`). */
   exclude?: string;
   limit?: number;
+  /** Without free text, the most recent pages first, before pinned and waiting ones. */
+  recentFirst?: boolean;
 }
 
 /** How well one word matches a page, best (0) to weakest: title prefix, a title word's prefix,
@@ -48,9 +50,10 @@ export function rankPages(
   pages: readonly PageSummary[],
   query: PageFilter,
   opened: ReadonlyMap<string, number>,
-  { exclude, limit = SWITCHER_RESULTS }: RankOptions = {},
+  { exclude, limit = SWITCHER_RESULTS, recentFirst = false }: RankOptions = {},
 ): SwitcherResult[] {
   const words = fold(query.text).split(/\s+/).filter(Boolean);
+  const recent = recentFirst && !words.length;
   const ranked: {
     result: SwitcherResult;
     strength: number;
@@ -79,8 +82,8 @@ export function rankPages(
       result: { page, ...(words.length ? { matched: STRENGTHS[strength] } : {}) },
       strength,
       // Pinned pages lead only when nothing was typed: a pin never hides a better match.
-      pin: !words.length && page.pinned ? index : Infinity,
-      waiting: page.summary?.waiting === true,
+      pin: !words.length && !recent && page.pinned ? index : Infinity,
+      waiting: !recent && page.summary?.waiting === true,
       at: recency(page, opened),
     });
   }
