@@ -684,12 +684,9 @@ func (b *BoardSession) Close() {
 	}
 }
 
-// FinishUnread drains, after the lanes joined, the acknowledgments a frame
-// already admitted and the pending local marks; a failure says how to
-// retry. A walk continuation is a new read and waits for the next start.
-func (b *BoardSession) FinishUnread(core *Core) *SquadError {
-	return b.app.finishUnread(core)
-}
+// FinishUnread writes, after the lanes joined, the read marks that Core has
+// not taken, or keeps them for the next board; what it returns was lost.
+func (b *BoardSession) FinishUnread(core *Core) string { return b.app.finishUnread(core) }
 
 // changeCursor is Core's change cursor (changes.rs cursors); nil when
 // Core cannot say.

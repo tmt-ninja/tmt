@@ -2,6 +2,7 @@ package ops
 
 import (
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -72,7 +73,8 @@ func (a *boardApp) TakeJobs() []LaneJob {
 	a.offerWorkRead()
 	a.offerSkillsRead()
 	a.offerLocalUnread()
-	if job, ok := a.unread.writer.offer(); ok {
+	a.recallReads()
+	if job, ok := a.unread.writer.offer(time.Now()); ok {
 		a.jobs = append(a.jobs, job)
 	}
 	jobs := a.track(a.jobs)

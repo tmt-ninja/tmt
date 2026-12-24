@@ -425,9 +425,9 @@ func (s *leadsState) acknowledged(completed ackCompleted) {
 	}
 }
 
-// finishedUnread applies an acknowledgment write's outcome; a failure says
-// how to retry (controller.rs finished_unread).
-func (a *boardApp) finishedUnread(completed *ackCompleted, failure string) {
+// finishedUnread applies an acknowledgment write's outcome. refused is why
+// Core will never take it; another failure is written again without a word.
+func (a *boardApp) finishedUnread(completed *ackCompleted, refused *SquadError) {
 	if completed != nil {
 		a.leads.acknowledged(*completed)
 		if o := a.unreadOverlay; o != nil && a.view != nil && a.view.meID != nil && *a.view.meID == completed.actor {
@@ -438,19 +438,14 @@ func (a *boardApp) finishedUnread(completed *ackCompleted, failure string) {
 		}
 	}
 	a.unreadObserved()
-	if held := a.unread.writer.failure(); held != "" {
-		failure = held
-	}
-	if failure != "" {
-		a.notice = &boardNotice{text: "Unread update failed: " + failure + " " + a.unread.writer.recovery(), failed: true}
+	if ackRefused(refused) {
+		a.notice = &boardNotice{text: "Some messages were not marked as read. They stay unread.", failed: true}
 	}
 }
 
-// unreadObserved settles writer failures and local marks against the held
-// page.
+// unreadObserved settles local marks against the held page.
 func (a *boardApp) unreadObserved() {
 	if page := a.unreadPage(); page != nil {
-		a.unread.writer.observed(page)
 		a.unread.local.observe(page)
 	}
 }

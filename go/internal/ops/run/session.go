@@ -2,6 +2,7 @@ package run
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/signal"
 	"strings"
@@ -126,21 +127,25 @@ func UI(core *ops.Core, options ops.BoardOptions, streams ops.Streams) (int, *op
 	board.Close()
 	trace.Stage("exit.view_state", started, true)
 	started = time.Now()
-	unreadErr := board.FinishUnread(core)
-	trace.Stage("exit.acknowledgments", started, unreadErr == nil)
+	lost := board.FinishUnread(core)
+	trace.Stage("exit.acknowledgments", started, lost == "")
 	trace.Close(streams.Stderr)
+	// The reload or the jump comes first: it returns only when none is due or
+	// it could not start. A read mark that was not written, or a worker whose
+	// end is not confirmed, must not stop it.
+	restart := board.Restart()
+	if restart != nil && board.Restarting() {
+		// Keys for a member's terminal are no commands for the shell.
+		_ = sys.DropTerminalInput(tty.in)
+	}
+	if lost != "" {
+		tty.leave()
+		fmt.Fprintln(streams.Stderr, lost)
+	}
+	if restart != nil {
+		return 1, restart
+	}
 	if err != nil {
-		return 1, err
-	}
-	// The reloaded board reads the unread state again; it must get its drafts.
-	if unreadErr != nil && !board.Restarting() {
-		return 1, unreadErr
-	}
-	if err := board.Restart(); err != nil {
-		if board.Restarting() {
-			// Keys for a member's terminal are no commands for the shell.
-			_ = sys.DropTerminalInput(tty.in)
-		}
 		return 1, err
 	}
 	return status, nil

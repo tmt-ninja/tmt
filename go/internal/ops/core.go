@@ -404,13 +404,18 @@ func (c *Core) APIWithin(operation string, input any, within time.Duration) (any
 
 // APIWrite attributes its originator: an identity, or anonymous.
 func (c *Core) APIWrite(operation string, input any, identity string) (any, *SquadError) {
+	return c.APIWriteWithin(operation, input, identity, coreTimeout)
+}
+
+// APIWriteWithin is APIWrite bounded by within.
+func (c *Core) APIWriteWithin(operation string, input any, identity string, within time.Duration) (any, *SquadError) {
 	request := Obj("version", Num(1), "operation", operation, "input", input)
 	if identity != "" {
 		request.Set("identity", identity)
 	} else {
 		request.Set("originator", "anonymous")
 	}
-	return c.apiRequest(request, coreTimeout)
+	return c.apiRequest(request, within)
 }
 
 func (c *Core) apiRequest(request *Object, timeout time.Duration) (any, *SquadError) {

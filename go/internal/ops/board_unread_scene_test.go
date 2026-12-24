@@ -84,7 +84,7 @@ func unreadScene(t *testing.T, app *boardApp, scene string) {
 		if scene == "unread-core-conflict" {
 			outcome = ackOutcome{kind: ackConflict, current: 2}
 		}
-		app.finishedUnread(&ackCompleted{actor: actor, items: []ackItem{{answer: answer, outcome: outcome}}}, "")
+		app.finishedUnread(&ackCompleted{actor: actor, items: []ackItem{{answer: answer, outcome: outcome}}}, nil)
 		app.focus = 1
 	}
 	switch scene {
@@ -118,7 +118,7 @@ func unreadScene(t *testing.T, app *boardApp, scene string) {
 		for _, answer := range app.unreadPage().answers(sceneMember) {
 			completed.items = append(completed.items, ackItem{answer: answer, outcome: ackOutcome{kind: ackAcknowledged}})
 		}
-		app.finishedUnread(&completed, "")
+		app.finishedUnread(&completed, nil)
 	}
 }
 
