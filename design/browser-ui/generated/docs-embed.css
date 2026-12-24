@@ -6796,6 +6796,11 @@ tmt-tui-frame,
 @scope (.tmt-design-docs) {
 
 
+.tmt-ui-shell-open > .tmt-ui-shell-brand-machine {
+  max-width: 12ch;
+  line-height: 1.4;
+}
+
 .tmt-ui-shell {
   --tmt-ui-shell-bar-height: var(--tmt-ui-header-height);
   --tmt-ui-shell-head-top: var(--tmt-ui-shell-bar-height);
