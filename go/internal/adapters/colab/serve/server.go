@@ -328,7 +328,7 @@ func (s *Server) Run(ctx context.Context, door string) error {
 	cleaned()
 	written()
 	revoked()
-	s.shareWork.running.Wait()
+	s.shareWork.end()
 	s.objects.Close()
 	s.tunnels.Wait()
 	if err != nil {

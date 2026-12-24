@@ -64,21 +64,17 @@ func (s *Server) shareJob(operation, id, payload string) *shareJob {
 			return nil
 		}
 	}
-	job := &shareJob{operation: operation, payload: payload, done: make(chan struct{})}
+	ctx, cancel := context.WithTimeout(context.Background(), shareWorkWithin)
+	job := &shareJob{operation: operation, payload: payload, cancel: cancel, done: make(chan struct{})}
 	if w.pages == nil {
 		w.pages = map[string]*shareJob{}
 	}
 	w.pages[id] = job
-	w.running.Go(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), shareWorkWithin)
+	w.running.Add(1)
+	// The same timer-started worker as watchRelease.
+	time.AfterFunc(0, func() {
+		defer w.running.Done()
 		defer cancel()
-		go func() {
-			select {
-			case <-s.closed:
-				cancel()
-			case <-ctx.Done():
-			}
-		}()
 		for {
 			job.out, job.err = s.applySharing(ctx, operation, id, []byte(payload))
 			if !errors.Is(job.err, errUnfinished) || ctx.Err() != nil {

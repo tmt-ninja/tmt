@@ -124,3 +124,22 @@ func TestTheServeEndsWhatNobodyAsksForAgain(t *testing.T) {
 		t.Fatal("the stop did not go on:", view)
 	}
 }
+
+func TestTheServeEndsWithoutWaitingForAShareToGoOut(t *testing.T) {
+	f := typedFixture(t)
+	h := sharesWith(t, f)
+	f.shareAnswer = 20 * time.Millisecond
+	h.slowly(t, "POST", "pages/")
+	f.unfinished(t, 100, "share.start", object{"workspace": "home"})
+	h.Lock()
+	h.fail = nil // the held request stays held, and taking the page back works
+	h.Unlock()
+	began := time.Now()
+	f.shareWork.end()
+	if took := time.Since(began); took > 5*time.Second {
+		t.Fatal(took)
+	}
+	if view := f.settled(t); view["shared"] != nil {
+		t.Fatal("not undone:", view)
+	}
+}

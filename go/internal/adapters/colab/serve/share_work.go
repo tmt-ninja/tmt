@@ -1,6 +1,9 @@
 package serve
 
-import "sync"
+import (
+	"context"
+	"sync"
+)
 
 // shareWork is the starts and stops of sharing that go on apart from the
 // request that asked for them (sharingRequest).
@@ -12,7 +15,18 @@ type shareWork struct {
 
 type shareJob struct {
 	operation, payload string
+	cancel             context.CancelFunc
 	done               chan struct{} // closed when out and err are there
 	out                object
 	err                error
+}
+
+// end cuts off what runs and waits for it. No request may come any more.
+func (w *shareWork) end() {
+	w.Lock()
+	for _, job := range w.pages {
+		job.cancel()
+	}
+	w.Unlock()
+	w.running.Wait()
 }
