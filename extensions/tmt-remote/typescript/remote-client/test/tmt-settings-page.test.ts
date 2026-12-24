@@ -3,7 +3,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 import type { ShellAnswer, ShellMenu } from '@tmt/browser-ui/shell';
 import { moduleLinks, tmtSettingsPage } from '../src/tmt-settings-page.js';
 import type { RemoteShell } from '../src/remote-shell.js';
-import { mockSettingsSource, type TmtSettings } from '../src/settings-source.js';
+import {
+  mockSettingsSource,
+  type CoreSetting,
+  type CoreSettingGroup,
+  type TmtSettings,
+} from '../src/settings-source.js';
 
 // A minimal DOM: only what the page builds and reads, enough to click, key and read text.
 class Node {
@@ -173,10 +178,31 @@ const rowTitles = () =>
     )
     .map((node) => node.textContent);
 
+const setting = (over: Partial<CoreSetting> = {}): CoreSetting => ({
+  key: 'exchange.retentionDays',
+  title: 'Keep messages',
+  summary: 'Finished messages older than this are deleted.',
+  applies: 'At the next cleanup.',
+  kind: 'number',
+  default: 90,
+  defaultLabel: '90 days',
+  value: 90,
+  valueLabel: '90 days',
+  changed: false,
+  command: 'tmt config set exchange.retentionDays 90 --global',
+  ...over,
+});
+const group = (id: string, settings: CoreSetting[], advanced = false): CoreSettingGroup => ({
+  id,
+  title: `Group ${id}`,
+  advanced,
+  settings,
+});
+
 const sample: TmtSettings = {
   sample: false,
   general: {
-    rows: [{ name: 'Upgrade channel', value: 'alpha', description: 'Where upgrades look' }],
+    rows: [group('messages', [setting()])],
   },
   identities: {
     rows: [
@@ -517,15 +543,7 @@ it('renders General with the theme choice, stores a pick and applies it to the r
   expect(stored.get('tmt-ui-theme')).toBe('dark');
   tabs[2]!.fire('keydown', { key: 'Home', preventDefault: prevent });
   expect(stored.has('tmt-ui-theme')).toBe(false);
-  expect(rowTitles()).toEqual(['Upgrade channel']);
-  // The description sits under the label and the value in the state cell.
-  const detail = section().all((node) => node.className === 'tmt-ui-list-description');
-  expect(detail.map((node) => node.textContent)).toEqual(['Where upgrades look']);
-  expect(
-    section()
-      .all((node) => node.className === 'tmt-ui-list-state')
-      .map((node) => node.textContent),
-  ).toEqual(['alpha']);
+  expect(section().textContent).toContain('Keep messages');
   expect(note().hidden).toBe(true);
 });
 
@@ -591,7 +609,7 @@ it('says why a section is empty, and marks sample data', async () => {
   hash = '#identities';
   hashchange!();
   expect(section().textContent).toContain('Identities could not be read.');
-  const mock = await mockSettingsSource.read();
+  const mock = await mockSettingsSource.read(route.signal);
   expect(mock.sample).toBe(true);
   tmtSettingsPage(shell(), mockSettingsSource);
   await settle();
@@ -665,45 +683,61 @@ it('leaves a page without its markup alone', () => {
   expect(menus).toEqual([]);
 });
 
-it('General follows the approved appearance and terminal-card hierarchy without reference values', async () => {
-  tmtSettingsPage(shell());
+it('General lists the catalog in its order and words, with the detail of each setting', async () => {
+  const groups = [
+    group('names', [
+      setting({ key: 'ui.paneBadge', title: 'Agent names', kind: 'switch', valueLabel: 'On' }),
+    ]),
+    group('messages', [setting({ value: 30, valueLabel: '30 days', changed: true })]),
+    group(
+      'advanced',
+      [
+        setting({
+          key: 'timeout',
+          title: 'Wait for a reply',
+          command: undefined,
+          filePath: 'defaults.timeout',
+          reason: 'It can only be changed in the settings file.',
+        }),
+      ],
+      true,
+    ),
+  ];
+  tmtSettingsPage(shell(), { read: async () => ({ ...sample, general: { rows: groups } }) });
   await settle();
-  expect(section().textContent).toContain('Appearance');
-  expect(section().textContent).toContain('Core configuration');
-  expect(section().textContent).toContain('This browser cannot read Core settings yet.');
-  expect(section().textContent).toContain('View machine configuration in your terminal.');
-  expect(section().textContent).toContain('Saved in this browser only.');
-  expect(section().textContent.match(/tmt config show/g)).toHaveLength(1);
+  const text = section().textContent;
+  const places = ['Appearance', 'Group names', 'Group messages', 'Group advanced'].map((title) =>
+    text.indexOf(title),
+  );
+  expect(places.every((place, index) => place > (places[index - 1] ?? -1))).toBe(true);
+  expect(text).toContain('30 daysDefault: 90 days');
+  expect(text).toContain('Default: 90 days · Takes effect: at the next cleanup.');
+  expect(text).toContain('It can only be changed in the settings file.');
+  expect(text).toContain('Change defaults.timeout in the file that tmt config show names.');
   expect(
     section().all(
       (node) => node.href === '/settings#modules' && node.textContent === 'Browse modules →',
     ),
   ).toHaveLength(1);
-  expect(section().textContent).not.toContain('Reference defaults');
-  expect(section().textContent).not.toContain('5000');
-  expect(section().textContent).not.toContain('2000');
 });
 
-it('General keeps non-default source values and specific refusal details', async () => {
-  const injected: TmtSettings = {
-    ...sample,
-    general: {
-      rows: [{ name: 'Injected setting', value: '19 s', description: 'Observed test value' }],
-    },
-    sample: true,
-  };
-  tmtSettingsPage(shell(), { read: async () => injected });
-  await settle();
-  expect(section().textContent).toContain('19 s');
-  expect(note().textContent).toContain('Sample data');
-  route.abort();
-  route = new AbortController();
-  tmtSettingsPage(shell(), {
-    read: async () => ({ ...sample, general: { rows: [], unavailable: 'Permission refused.' } }),
+for (const [reason, copies] of [
+  ['Run `tmt upgrade` in a terminal.', ['Copy tmt upgrade']],
+  ['Your machine did not answer. Reload the page to try again.', []],
+] as const)
+  it(`General without the catalog offers the command that its reason names: ${copies.length}`, async () => {
+    tmtSettingsPage(shell(), {
+      read: async () => ({ ...sample, general: { rows: [], unavailable: reason } }),
+    });
+    await settle();
+    expect(section().textContent).toContain('Appearance');
+    expect(section().textContent).toContain(reason.replaceAll('`', ''));
+    expect(
+      section()
+        .all((node) => (node.getAttribute('aria-label') ?? '').startsWith('Copy '))
+        .map((node) => node.getAttribute('aria-label')),
+    ).toEqual(copies);
   });
-  await settle();
-  expect(section().textContent).toContain('Permission refused.');
-});
 
 for (const denied of [false, true])
   it(`General command Copy reports ${denied ? 'denial' : 'success'} without executing it`, async () => {
@@ -711,14 +745,18 @@ for (const denied of [false, true])
       denied ? Promise.reject(new Error('denied')) : Promise.resolve(),
     );
     vi.stubGlobal('navigator', { clipboard: { writeText } });
-    tmtSettingsPage(shell());
+    tmtSettingsPage(shell(), { read: async () => sample });
     await settle();
     const copy = section().all(
-      (node) => node.attributes.get('aria-label') === 'Copy tmt config show',
+      (node) =>
+        node.attributes.get('aria-label') ===
+        'Copy tmt config set exchange.retentionDays 90 --global',
     )[0]!;
     copy.fire('click');
     await settle();
-    expect(writeText).toHaveBeenCalledExactlyOnceWith('tmt config show');
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(
+      'tmt config set exchange.retentionDays 90 --global',
+    );
     expect(section().textContent).toContain(
       denied ? 'Copy failed. Select the command and copy it manually.' : 'Copied.',
     );
@@ -802,7 +840,7 @@ it('renders remaining sample command references as code when changing sections',
     note()
       .all((node) => node.tag === 'code')
       .map((node) => node.textContent),
-  ).toEqual(['tmt ls', 'tmt extension ls', 'tmt driver ls']);
+  ).toEqual(['tmt config ls', 'tmt ls', 'tmt extension ls', 'tmt driver ls']);
   hash = '#identities';
   hashchange!();
   expect(note().hidden).toBe(true);

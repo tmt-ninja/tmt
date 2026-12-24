@@ -1,14 +1,14 @@
-/** TMT Settings follows the shell's section menu. General owns browser appearance and Core
- * guidance; Identities has a read-only table and local detail; Modules and Drivers & hooks list
+/** TMT Settings follows the shell's section menu. General owns browser appearance and Core's
+ * settings; Identities has a read-only table and local detail; Modules and Drivers & hooks list
  * read-only records. SettingsSource owns the records; only the shared browser theme choice is
  * persisted. */
+import { coreSettingsView } from './tmt-settings-core.js';
 import { driversView } from './tmt-settings-drivers.js';
 import { identitiesView } from './tmt-settings-identities.js';
 import { modulesView } from './tmt-settings-modules.js';
-import { element, settingsCard, settingsNotice, settingsReadOnly } from './tmt-settings-parts.js';
-import { commandCopy } from './command-copy.js';
+import { element, settingsCard } from './tmt-settings-parts.js';
 import { pageLoading } from './page-loading.js';
-import { notAvailable, notInBrowser } from './not-available.js';
+import { notAvailable } from './not-available.js';
 import { createIcon } from '@tmt/browser-ui/glyph';
 import { browserUiClasses } from '@tmt/browser-ui/static';
 import type { ShellAnswer } from '@tmt/browser-ui/shell';
@@ -35,13 +35,6 @@ const THEME_LABELS: Record<ThemeChoice, string> = {
   dark: 'Dark',
 };
 
-/** One list row: a title, a detail and a state word. */
-interface SettingsRow {
-  title: string;
-  detail: string;
-  state: string;
-}
-
 /** A module's own settings page, from the composed shell's description of it. */
 export interface ModuleLink {
   label: string;
@@ -54,44 +47,6 @@ export function moduleLinks(answer: ShellAnswer | undefined): Map<string, Module
   for (const module of answer?.modules ?? [])
     links.set(module.extension, { label: module.rail.label, href: module.settings[0]?.path });
   return links;
-}
-
-/** General's rows: each setting's name, description and value. */
-const generalRows = (settings: TmtSettings): SettingsRow[] =>
-  settings.general.rows.map((row) => ({
-    title: row.name,
-    detail: row.description,
-    state: row.value,
-  }));
-
-function row(item: SettingsRow): HTMLLIElement {
-  const node = document.createElement('li');
-  node.className = 'tmt-ui-list-row';
-  node.dataset.leading = '';
-  const sign = document.createElement('div');
-  sign.className = 'tmt-ui-list-leading';
-  sign.setAttribute('aria-hidden', 'true');
-  // The label and its description stack on the left; the state, the value, sits on the right.
-  const name = document.createElement('div');
-  name.className = 'tmt-ui-list-title';
-  const label = document.createElement('span');
-  label.className = 'tmt-ui-list-label';
-  label.textContent = item.title;
-  name.append(label);
-  if (item.detail) {
-    const detail = document.createElement('span');
-    detail.className = 'tmt-ui-list-description';
-    detail.textContent = item.detail;
-    name.append(detail);
-  }
-  const info = document.createElement('div');
-  info.className = 'tmt-ui-list-meta';
-  const state = document.createElement('div');
-  state.className = 'tmt-ui-list-state';
-  state.textContent = item.state;
-  info.append(state);
-  node.append(sign, name, info);
-  return node;
 }
 
 /** The theme choice: one tab per theme; picking one stores it for this browser and applies it. */
@@ -183,33 +138,9 @@ function themePreview(theme: ThemeChoice): HTMLElement {
   return preview;
 }
 
-function generalView(settings: TmtSettings, appearance: HTMLElement): HTMLElement[] {
-  const core = settingsCard('Core configuration', 'tmt-settings-core-title');
-  core.append(settingsReadOnly());
-  const rows = generalRows(settings);
-  if (rows.length) {
-    const list = element('ul', 'tmt-ui-list');
-    list.append(...rows.map(row));
-    core.append(list);
-  }
-  if (!rows.length || settings.general.unavailable) {
-    const warning = settingsNotice(
-      settings.general.unavailable
-        ? 'This browser cannot read Core settings yet.'
-        : 'No settings to show.',
-      'View machine configuration in your terminal.',
-    );
-    const reason = settings.general.unavailable;
-    if (reason && reason !== notInBrowser('TMT settings', 'tmt config show')) {
-      const detail = element('p');
-      notAvailable(detail, reason);
-      warning.append(detail);
-    }
-    warning.append(commandCopy('tmt config show'));
-    core.append(warning);
-  } else core.append(commandCopy('tmt config show'));
+function generalView(appearance: HTMLElement, core: readonly HTMLElement[]): HTMLElement[] {
   const primary = element('div', 'tmt-settings-stack');
-  primary.append(appearance, core);
+  primary.append(appearance, ...core);
   const modules = settingsCard('Module settings', 'tmt-settings-modules-title');
   const tile = element('span', browserUiClasses.glyphTile);
   tile.append(createIcon('box'));
@@ -255,12 +186,15 @@ export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = set
   head.append(sections);
   main.replaceChildren(head);
   let appearance: HTMLElement | undefined;
+  // Kept while the page is open, so a section change keeps the search and the open rows.
+  let core: HTMLElement[] | undefined;
   let modules: ReturnType<typeof modulesView> | undefined;
   function sectionContent(section: Section): HTMLElement[] {
     if (!settings) return [pageLoading()];
     if (section === 'general') {
       appearance ??= appearanceCard(shell.signal);
-      return generalView(settings, appearance);
+      core ??= coreSettingsView(settings.general);
+      return generalView(appearance, core);
     }
     if (section === 'identities') return identitiesView(settings);
     if (section === 'modules') {
@@ -283,7 +217,7 @@ export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = set
       if (!note.hidden)
         notAvailable(
           note,
-          'Sample data: Core has no web read of this machine yet. `tmt ls`, `tmt extension ls` and `tmt driver ls` show the real values.',
+          'Sample data: `tmt config ls`, `tmt ls`, `tmt extension ls` and `tmt driver ls` show the real values.',
         );
     }
     const page = document.getElementById('tmt-settings-page');
@@ -334,7 +268,7 @@ export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = set
   });
   paint();
   void source
-    .read()
+    .read(shell.signal)
     .catch(() => unavailableSettings('Settings could not be read.'))
     .then((next) => {
       if (!live()) return;

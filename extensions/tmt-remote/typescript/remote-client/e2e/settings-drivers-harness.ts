@@ -49,7 +49,7 @@ tmtSettingsPage(
     async read() {
       window.driverSourceReads++;
       if (mode === 'failed') throw new Error('Injected read failure');
-      const base = await settingsSource.read();
+      const base = await settingsSource.read(controller.signal);
       return mode === 'unavailable' ? base : driverFixture(mode, base);
     },
   },
