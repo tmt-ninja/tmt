@@ -448,3 +448,30 @@ test('nothing on the page is watched before the first lock and after the last', 
   await expect(frames(page)).toHaveCount(0);
   await expect.poll(live).toBe(before);
 });
+
+test.use({video:'on',permissions:['clipboard-read','clipboard-write']})
+for(const width of [390,1440])test('9057 final other agent '+width,async({page:p},info)=>{
+ const fs=await import('node:fs')
+ await p.setViewportSize({width,height:844})
+ await p.route('**/sdk/mount',r=>r.fulfill({status:204}))
+ await p.goto('/test/ask-page-browser.html')
+ await run(p,'mount',{structured:true,structuredOutline:true,selectOutlineBlocks:true,outlineSections:4})
+ await expect(p.getByRole('heading',{name:'Section 4',exact:true})).toBeAttached()
+ const all=p.locator('[data-block-id]'),ids=await all.evaluateAll(ns=>ns.map(n=>n.getAttribute('data-block-id')!))
+ await run(p,'setEditLocks',[lock([ids[1]!])]);await expect(frames(p).first()).toBeVisible()
+ const log=async(label:string)=>{
+  const row=await p.evaluate(()=>({focus:document.activeElement?.closest('[data-block-id]')?.getAttribute('data-block-id'),editor:document.activeElement?.getAttribute('contenteditable'),selected:[...document.querySelectorAll('[data-block-id][data-selected]')].map(n=>n.getAttribute('data-block-id')),y:scrollY}))
+  fs.appendFileSync(info.outputPath('lock.jsonl'),JSON.stringify({label,...row,ask:await p.getByRole('button',{name:'Edit anyway'}).isVisible(),clip:label==='copy'?(await p.evaluate(()=>navigator.clipboard.readText())).slice(0,70):undefined})+'\n')
+  await p.screenshot({path:info.outputPath(label+'.png')})
+ }
+ await all.nth(0).click({position:{x:45,y:14}});await log('start')
+ await p.keyboard.press('ArrowDown');await log('enter')
+ await p.keyboard.press('Control+End');await p.keyboard.press('ArrowDown');await log('leave')
+ await all.nth(0).click({position:{x:45,y:14}})
+ await p.keyboard.press('Shift+ArrowDown');await log('range')
+ await p.evaluate(()=>navigator.clipboard.writeText('sentinel'))
+ await p.keyboard.press('Control+c');await log('copy')
+ await all.nth(1).click({position:{x:65,y:16},timeout:3000});await log('click')
+ const edit=p.getByRole('button',{name:'Edit anyway'})
+ if(await edit.isVisible()){await edit.click();await log('ack')}
+})

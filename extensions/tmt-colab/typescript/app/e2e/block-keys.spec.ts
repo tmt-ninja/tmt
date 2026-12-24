@@ -491,3 +491,113 @@ test('the text of a numbered to-do does not move when the caret enters it', asyn
   expect(Math.abs(typing.left - rest.left)).toBeLessThan(1.5);
   expect(Math.abs(typing.top - rest.top)).toBeLessThan(1);
 });
+
+test.use({video:'on',permissions:['clipboard-read','clipboard-write']})
+for (const width of [390,1440]) test('9057 final '+width,async({page:p},info)=>{
+ test.setTimeout(105000)
+ p.setDefaultTimeout(4000)
+ await p.setViewportSize({width,height:844})
+ const fs=await import('node:fs'),bad:string[]=[]
+ const log=(data:any)=>fs.appendFileSync(info.outputPath('records.jsonl'),JSON.stringify(data)+'\n')
+ p.on('pageerror',e=>log({pageError:e.message}))
+ const b=(id:string)=>block(p,id).first(), key=(k:string)=>p.keyboard.press(k)
+ const snap=async(label:string)=>{
+   const state=await p.evaluate(()=>{
+     const a=document.activeElement!,s=getSelection()!,e=a.closest('[contenteditable=true]')
+     return {focus:a.closest('[data-block-id]')?.getAttribute('data-block-id'),text:e?.textContent,offset:s.focusOffset,selected:[...document.querySelectorAll('[data-block-id][data-selected]')].map(n=>n.getAttribute('data-block-id')),dialog:!!document.querySelector('[role=dialog]'),sent:window.sent?.map((o:any)=>o.op),count:document.querySelectorAll('[data-block-id]').length}
+   })
+   log({label,...state})
+   await p.screenshot({path:info.outputPath(label+'.png')})
+ }
+ const scene=async(name:string,fn:()=>Promise<void>)=>{
+   try{await fn();log({pass:name})}catch(e){bad.push(name);log({fail:name,error:String(e).slice(0,650)});await snap(name+'-error').catch(()=>{})}
+ }
+ const select=async()=>{
+   await mount(p,'spec')
+   await b('l1').click({position:{x:48,y:12}})
+   await b('l3').click({position:{x:48,y:12},modifiers:['Shift']})
+   expect(await at(p)).toEqual(['l1','l2','l3'])
+ }
+ await scene('viewer',async()=>{
+   await mount(p,'spec')
+   await b('order').click({position:{x:60,y:12}})
+   await key('Escape');await press(p,'ArrowUp',3);await key('ArrowDown')
+   await p.getByRole('button',{name:'Image 1: open viewer',exact:true}).first().click()
+   const dialog=p.getByRole('dialog');await expect(dialog).toBeVisible()
+   const before=await where(p),ids=await drawn(p)
+   await p.evaluate(()=>navigator.clipboard.writeText('sentinel9057'))
+   await snap('viewer-open')
+   for(const k of ['ArrowDown','ArrowUp','Shift+ArrowUp','Control+c','Control+x','Delete','x','Control+a','ArrowRight']){
+     await key(k);log({k,state:await where(p),dialog:await dialog.isVisible(),clip:await p.evaluate(()=>navigator.clipboard.readText())})
+   }
+   await snap('viewer-after')
+   expect(await where(p)).toEqual(before);expect(await drawn(p)).toEqual(ids)
+   expect(await p.evaluate(()=>window.sent.length)).toBe(0)
+   await expect(dialog).toBeVisible();await key('Escape');await snap('viewer-closed')
+ })
+ await scene('card',async()=>{
+   await mount(p)
+   const ids=await drawn(p)
+   await b('inside').click({position:{x:50,y:12}})
+   await key('Control+End');await key('ArrowDown');await snap('card-skip')
+   expect(await at(p)).toMatch(/^row1\./)
+   await key('ArrowUp');expect(await at(p)).toBe('inside')
+   await b('inside').evaluate(e=>e.scrollIntoView({block:'center'}))
+   const a=await center(p,'inside'),z=(await p.locator('[data-cell-row=row2][data-cell-column=b]').first().boundingBox())!
+   await p.mouse.move(a.x,a.y);await p.mouse.down();await p.mouse.move(z.x+15,z.y+12,{steps:18});await p.mouse.up()
+   await key('Control+c');await snap('card-copy')
+   const clip=await p.evaluate(()=>navigator.clipboard.readText());log({clip})
+   expect(clip).toContain('Not drawn');await key('Control+x');await snap('card-cut')
+   await key('Control+z');await expect.poll(()=>drawn(p)).toEqual(ids)
+   await expect.poll(()=>p.evaluate(()=>window.serveText('hidden'))).toBe('Not drawn')
+   await snap('card-restored')
+   await expect(b('hidden')).not.toBeVisible()
+ })
+ for(const [name,text] of [['hebrew','שלום עולם'],['arabic','مرحبا بالعالم']])await scene(name!,async()=>{
+   await mount(p);await b('blank').click();await p.keyboard.insertText(text!)
+   await key('Home');await snap(name+'-home');await key('ArrowRight');await snap(name+'-right')
+   const right=await at(p)
+   await b('blank').click();await key('End');await key('ArrowLeft');await snap(name+'-left')
+   expect([right,await at(p)]).toEqual(['short','blank2'])
+ })
+ for(const mode of ['immediate','settled','chinese'])await scene(mode,async()=>{
+   await select();const ids=await drawn(p)
+   const original=await p.evaluate(()=>['l1','l2','l3'].map(id=>window.serveText(id)))
+   const start=Date.now()
+   if(mode==='chinese'){
+     await key('z')
+     const c=await p.context().newCDPSession(p)
+     await c.send('Input.imeSetComposition',{text:'ㄓㄨ',selectionStart:2,selectionEnd:2})
+     await snap('composing')
+     for(const k of ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight']){
+       for(const type of ['rawKeyDown','keyUp'] as const)await c.send('Input.dispatchKeyEvent',{type,key:k,code:k,windowsVirtualKeyCode:229})
+       log({ime:k,state:await where(p)})
+     }
+     await c.send('Input.insertText',{text:'中'});await c.detach()
+   }else await p.keyboard.type(mode==='immediate'?'xyz':'new words')
+   if(mode!=='immediate'){
+     await snap(mode+'-typed')
+     const id=await at(p) as string
+     await expect.poll(()=>p.evaluate(id=>window.serveText(id),id)).toBe(mode==='chinese'?'z中':'new words')
+   }
+   await key('Control+z');const undo=Date.now()
+   log({mode,first:await where(p),count:(await drawn(p)).length})
+   await expect.poll(()=>drawn(p)).toEqual(ids)
+   await expect.poll(()=>p.evaluate(()=>['l1','l2','l3'].map(id=>window.serveText(id)))).toEqual(original)
+   log({mode,toUndo:undo-start,restoredAfter:Date.now()-undo})
+   await snap(mode+'-undo')
+ })
+ await scene('directComposition',async()=>{
+   await select()
+   const c=await p.context().newCDPSession(p)
+   await c.send('Input.imeSetComposition',{text:'zhong',selectionStart:5,selectionEnd:5})
+   await c.send('Input.insertText',{text:'中'});await c.detach()
+   await snap('direct-commit')
+ })
+ await scene('doubleUndo',async()=>{
+   await select();const ids=await drawn(p)
+   for(const k of ['Control+x','Control+v','Control+z','Control+z'])await key(k)
+   await expect.poll(()=>drawn(p)).toEqual(ids);await snap('double-undo')
+ })
+ expect(bad).toEqual([])
+})
