@@ -28,6 +28,10 @@ func TestTailscaleSteps(t *testing.T) {
 		if tc.want == nil && out.Len() != 0 {
 			t.Errorf("%s: %s", name, out.String())
 		}
+		if text := out.String(); tc.want != nil && (!strings.HasPrefix(text, "This needs Tailscale 1.104.4 or newer") ||
+			strings.Index(text, "  tailscale version\n") > strings.Index(text, "  tailscale serve")) {
+			t.Errorf("%s: the version does not come first:\n%s", name, text)
+		}
 		for _, line := range tc.want {
 			if !strings.Contains(out.String(), line) {
 				t.Errorf("%s: %q is not in\n%s", name, line, out.String())

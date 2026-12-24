@@ -44,7 +44,9 @@ credentials, query, fragment or explicit default port.
   peer addresses. Restrict the backend to the TLS terminator, preserve Host and
   Origin, and disable request body logging. Forwarding headers confer no authority.
   For a `*.ts.net` origin in front of a loopback listener, `serve` prints the `tailscale serve`
-  command that a person runs and the one that takes it back. Remote runs no Tailscale command.
+  command that a person runs, always to that local port and never to a Unix socket, and the one that takes it back.
+  Before them it names the oldest Tailscale version to use (1.104.4) and the command that shows it. Remote reads no
+  version and runs no Tailscale command.
 
 Host must equal the public authority. POST and upgrades require the exact Origin,
 including on CLI requests. Reject foreign and null origins. No cross-origin API

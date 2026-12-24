@@ -28,11 +28,13 @@ func tailscaleSteps(out io.Writer, b door.NetworkBinding) error {
 	if !ok {
 		return nil
 	}
-	_, err := fmt.Fprintf(out, `Only your own Tailscale network can reach it, once you run this:
+	_, err := fmt.Fprintf(out, `This needs Tailscale 1.104.4 or newer, as older versions have two known faults in serve. Check yours first, and update it if it is older:
+  tailscale version
+With the Mac app, tailscale is /Applications/Tailscale.app/Contents/MacOS/Tailscale.
+Only your own Tailscale network can reach the entry, once you run this:
   tailscale serve --bg --https=%[1]s http://%[2]s
 Tailscale keeps this also after Remote stops and after a reboot, and then passes your devices on to whatever program uses port %[3]d next. So take it back when you close the entry:
   tailscale serve --https=%[1]s off
-With the Mac app, tailscale is /Applications/Tailscale.app/Contents/MacOS/Tailscale.
 Then invite a device: tmt remote members invite <name> --role owner --confirm
 `, public, listen, listen.Port())
 	return err
