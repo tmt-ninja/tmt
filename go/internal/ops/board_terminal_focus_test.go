@@ -149,7 +149,9 @@ func TestLettersForATerminalThatDidNotOpenRunNothing(t *testing.T) {
 func TestAnotherRowChosenWhileATerminalOpensKeepsTheKeys(t *testing.T) {
 	h := openingHost(t)
 	a := h.b.app
+	// A click chooses the row; it ends the run of typing that t began.
 	a.workspaceSelect(0)
+	a.typed = typedRun{}
 	chosen := *a.workspace.Selected
 	core, _ := recordingTMT(t, `{"terminalId":"`+focusTerminal+`","socket":"/tmp/t3.sock","busy":false,"createdMs":3,"shell":"zsh"}`)
 	runJobs(t, a, core)

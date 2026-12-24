@@ -88,6 +88,8 @@ type boardApp struct {
 	// working is the agents' working state from working.read (#8040).
 	working workingReads
 	look    Look
+	// typed is the run of typing that the list's shortcuts leave alone.
+	typed typedRun
 	// terminal is the member frame's stream state.
 	terminal terminalTab
 	// tabHits are the tab strip\'s painted tabs.
