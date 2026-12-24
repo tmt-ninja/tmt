@@ -39,7 +39,7 @@ func launcherInstall(t *testing.T) (root, program string) {
 		if err := os.MkdirAll(filepath.Join(root, name), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		installLauncher(t, filepath.Join(root, name, "tmt-ops"), name)
+		installLauncher(t, filepath.Join(root, name, "tmt-ops"), name+" "+carriedField)
 	}
 	flipCurrent(t, root, "one")
 	program = filepath.Join(root, "tmt-ops")
@@ -77,6 +77,72 @@ func TestAFlippedCurrentLinkOrARewrittenBinaryIsAReplacement(t *testing.T) {
 	installLauncher(t, filepath.Join(root, "two", "tmt-ops"), "two, rebuilt")
 	if !watch.poll(start) || watch.reason != reloadReplaced {
 		t.Fatal("a rewritten binary is noticed")
+	}
+}
+
+func TestAWordIsFoundAcrossTheReadsOfAFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "program")
+	for before, want := range map[int]bool{0: true, 1<<20 - 3: true, 1 << 20: true, 3<<20 - 1: true, -1: false} {
+		body := strings.Repeat("x", max(before, 0))
+		if want {
+			body += carriedField + "x"
+		}
+		installLauncher(t, path, body)
+		if got := fileContains(path, carriedField); got != want {
+			t.Errorf("after %d bytes: %v", before, got)
+		}
+	}
+	if fileContains(filepath.Join(t.TempDir(), "none"), carriedField) {
+		t.Error("a missing program counts as older")
+	}
+}
+
+func TestARestartWaitsForAnUpgradeThatIsUnderWay(t *testing.T) {
+	root, program := launcherInstall(t)
+	watch := watchOver(program, t.TempDir(), 1_000)
+	watch.restartFor = time.Minute
+	if !watch.carry(&boardResume{}, nowMS()) {
+		t.Fatal("not carried")
+	}
+	if err := os.Remove(program); err != nil {
+		t.Fatal(err)
+	}
+	tries, left := 0, errors.New("the board ended")
+	defer func() {
+		if recover() != left || tries != 3 {
+			t.Fatalf("%d tries", tries)
+		}
+	}()
+	_ = watch.restart(func(launcher *reloadLauncher) error {
+		if tries++; tries == 2 {
+			if err := os.Symlink(filepath.Join(root, "two", "tmt-ops"), program); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !reloadRunnable(launcher.program) {
+			return os.ErrNotExist
+		}
+		if tries == 3 {
+			panic(left) // An exec does not return.
+		}
+		return os.ErrNotExist
+	})
+}
+
+func TestAFailedRestartKeepsUnsentMessagesInAFile(t *testing.T) {
+	_, program := launcherInstall(t)
+	text := tui.NewEditor("unsent words")
+	for name, drafts := range map[string]map[draftKey]composerDraft{"none": nil, "one": {{sceneMember, sceneMember}: {text: text}}} {
+		watch := watchOver(program, t.TempDir(), 1_000)
+		if !watch.carry(&boardResume{drafts: drafts}, nowMS()) {
+			t.Fatal("not carried")
+		}
+		err := watch.restart(func(*reloadLauncher) error { return os.ErrPermission })
+		path := resumePath(watch.directory, os.Getpid())
+		raw, _ := os.ReadFile(path)
+		if kept := drafts != nil; strings.Contains(string(raw), "unsent words") != kept || strings.Contains(err.Message, "Your unsent messages are in "+path) != kept {
+			t.Errorf("%s: %q, file %q", name, err.Message, raw)
+		}
 	}
 }
 
