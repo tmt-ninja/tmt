@@ -438,7 +438,8 @@ a release cut, weekly or manual run exercises the full app, or a PR changes an e
 serve/door/assets/reader-entry input or an input selected by `selectColabApp`. There
 `COLAB_SERVE_REQUIRED=1` fails a missing binary, and the JSON report guard requires every
 listed case to pass exactly once with zero skips; component-only runs keep the named
-missing-native skip. On failure, the served job uploads its Playwright traces, JSON reports
+missing-native skip. The job also runs `test:share` against the share service, an
+executable built with the tag `colabshare` for this test alone. On failure, the served job uploads its Playwright traces, JSON reports
 and captures as `colab-served-results` for seven days.
 Stop and report if the served step exceeds 90 seconds or the job 15 minutes
 ([rollout request](https://github.com/tmt-ninja/tmt/issues/3126#issuecomment-7899463861)).

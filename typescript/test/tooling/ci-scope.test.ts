@@ -6357,13 +6357,14 @@ describe('required CI gate', () => {
     expect(binaries).toContain(
       'cp go/bin/examples/provider-script-fixture go/bin/examples/serve-proxy-fixture "$out/real-binaries/examples/"'
     );
-    // Built for the browser tests of the page store (#8101) and of the owner's remote mount (#8762)
-    // alone; archtest keeps their names out of every release and package step.
+    // Built for the browser tests of the page store (#8101), of the owner's remote mount (#8762) and
+    // of the share service (#8980) alone; archtest keeps their names out of every release and package step.
     for (const line of [
       'sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab-unpackaged-page-store-on "$(cat go/internal/colabcmd/VERSION)"\n',
       '(cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,networkcolab -o bin/tmt-remote-unpackaged-network-colab ./cmd/tmt-remote)\n',
+      '(cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,colabshare -o bin/tmt-colab-unpackaged-share ./cmd/tmt-colab)\n',
       'CGO_ENABLED=0 go build -trimpath -o bin/examples/serve-proxy-fixture ./test/fixtures/serve-proxy-fixture\n',
-      'cp go/bin/tmt-colab-unpackaged-page-store-on go/bin/tmt-remote-unpackaged-network-colab "$out/real-binaries/"\n',
+      'cp go/bin/tmt-colab-unpackaged-page-store-on go/bin/tmt-colab-unpackaged-share go/bin/tmt-remote-unpackaged-network-colab "$out/real-binaries/"\n',
     ])
       expect(binaries).toContain(line);
     expect(binaries).not.toContain('-p tmt-adapters');
@@ -6587,6 +6588,13 @@ describe('required CI gate', () => {
     expect(served).toContain("TMT_AGENT: '1'");
     expect(served).toContain('BROWSER: /usr/bin/true');
     expect(served).toContain('COLAB_SERVE_APP_DIR: ${{ runner.temp }}/colab-served-app');
+    // The share service (#8980) runs on its own executable, and a change of its spec selects it.
+    expect(served).toContain(
+      'COLAB_SHARE_BIN: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab-unpackaged-share'
+    );
+    expect(served).toContain('pnpm --filter @tmt/colab-app --fail-if-no-match test:share --output');
+    for (const file of ['share/share-page.spec.ts', 'playwright.share.config.ts'])
+      expect(selectColabServed([`extensions/tmt-colab/typescript/app/${file}`]), file).toBe(true);
     expect(served).toContain(
       'cp -R ../extensions/tmt-colab/typescript/app/dist "$COLAB_SERVE_APP_DIR"'
     );
