@@ -1,0 +1,41 @@
+{
+  "id": "QA-142",
+  "title": "Work goes on without a line and comes together again",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
+    "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one.",
+    "A line between each person and the service that can be cut."
+  ],
+  "steps": [
+    "Cut the line of the second person for 5 seconds, for 5 minutes, and until that computer slept or its browser was closed. Both people type meanwhile, also in the same paragraph.",
+    "Cut both lines, type at both, and bring them back in either order."
+  ],
+  "expect": [
+    "Each page says that it is not connected and what happens to the typing. It goes on by itself when the line is back, without a reload.",
+    "Everything that a person could type is in the page once afterwards. Where both changed the same words, both versions stay. Both people see the same page."
+  ],
+  "symptom": [
+    "The page looks connected while nothing arrives.",
+    "Text typed without a line is gone after the reload."
+  ],
+  "control": "With the line up, the same edits arrive on both sides.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}
