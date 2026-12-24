@@ -2616,10 +2616,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
   - Run harness :975 waits for a libc interposer to pause SQLite close while
     holding the WAL checkpoint lock. `TestRunSuspendedHoldsNoStorageMatchesNative`
     verifies that real Ctrl-Z stops both the launcher and its direct child
-    after close, with no open storage while suspended. The separate window
-    while the checkpoint lock is held remains open in #7462. A Go
-    SIGTSTP subscription was withdrawn after it swallowed later Ctrl-Z
-    in Docker E2E run 48713643176.
+    after close, with no open storage while suspended.
+    `TestAWriteEndsBeforeItsProcessIsSuspended` covers a Ctrl-Z in a write and in
+    the close checkpoint, and that every later Ctrl-Z stops the process too.
   - Run harness :1138 gates the native libc read of the owned child's stat.
     Go uses direct kernel reads. `TestStoppedObservationAdmitsOnlyTheExactStoppedChild`,
     `TestStoppedLaunchKeepsExactOwnershipAsUnknown` and

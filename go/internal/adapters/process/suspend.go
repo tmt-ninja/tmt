@@ -13,10 +13,12 @@ import (
 // command until the person types fg.
 func SuspendBetweenWrites() {
 	requests := make(chan os.Signal, 1)
-	sys.CatchSuspend(requests)
+	if !sys.CatchSuspend(requests) {
+		return
+	}
 	go func() {
 		for range requests {
-			sys.SuspendWhenFree(requests, func(stop func()) { go stop() })
+			sys.SuspendWhenFree(requests)
 		}
 	}()
 }

@@ -7,11 +7,19 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// defaultAction gives a signal its default action. The zero action is SIG_DFL.
-func defaultAction(signal syscall.Signal) error {
+// signalAction reports whether a signal is ignored, and gives it its default
+// action on change. The zero action is SIG_DFL.
+func signalAction(signal syscall.Signal, change bool) (ignored bool, _ error) {
+	// The handler comes first; the rest is larger than any system's action.
+	var before [8]uintptr
 	var action struct{ handler, flags, restorer, mask uint64 }
-	if _, _, err := unix.RawSyscall6(unix.SYS_RT_SIGACTION, uintptr(signal), uintptr(unsafe.Pointer(&action)), 0, unsafe.Sizeof(action.mask), 0, 0); err != 0 {
-		return err
+	set := unsafe.Pointer(&action)
+	if !change {
+		set = nil
 	}
-	return nil
+	_, _, err := unix.RawSyscall6(unix.SYS_RT_SIGACTION, uintptr(signal), uintptr(set), uintptr(unsafe.Pointer(&before)), unsafe.Sizeof(action.mask), 0, 0)
+	if err != 0 {
+		return false, err
+	}
+	return before[0] == 1, nil
 }

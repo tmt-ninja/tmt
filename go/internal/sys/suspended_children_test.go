@@ -98,17 +98,13 @@ func TestContinueSuspendedChildren(t *testing.T) {
 		if err := syscall.Kill(-pid, syscall.SIGTSTP); err != nil {
 			t.Fatal(err)
 		}
-		for until := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
-			var status syscall.WaitStatus
-			if got, err := syscall.Wait4(pid, &status, syscall.WNOHANG|syscall.WUNTRACED, nil); err != nil {
-				t.Fatal(err)
-			} else if got == pid && status.Stopped() {
-				break
-			}
-			if time.Now().After(until) {
-				t.Fatalf("%s: the starter did not stop", when)
-			}
+		var status syscall.WaitStatus
+		if _, err := syscall.Wait4(pid, &status, syscall.WUNTRACED, nil); err != nil || !status.Stopped() {
+			t.Fatalf("%s: the starter did not stop: %v, %v", when, status, err)
 		}
+		// macOS can lose a continue that comes in the same instant as the stop,
+		// for a plain C program too. A person's fg comes later.
+		time.Sleep(5 * time.Millisecond)
 		if err := syscall.Kill(-pid, syscall.SIGCONT); err != nil {
 			t.Fatal(err)
 		}

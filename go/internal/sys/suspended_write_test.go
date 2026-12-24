@@ -4,6 +4,7 @@ package sys_test
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -49,15 +50,6 @@ func TestAWriteEndsBeforeItsProcessIsSuspended(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = sys.KillChildGroup(child.Process.Pid) }()
-	// A shell offers fg once this wait has reported the stop.
-	stopped := func() bool {
-		var status syscall.WaitStatus
-		pid, err := syscall.Wait4(child.Process.Pid, &status, syscall.WNOHANG|syscall.WUNTRACED, nil)
-		if err != nil || pid != 0 && !status.Stopped() {
-			t.Fatalf("the process ended: %v, %v", status, err)
-		}
-		return pid != 0
-	}
 	reader := bufio.NewReader(output)
 	// Every Ctrl-Z stops it again, not only the first.
 	for range suspendedWrites {
@@ -68,12 +60,28 @@ func TestAWriteEndsBeforeItsProcessIsSuspended(t *testing.T) {
 		if err := store.Write(t.Context(), func(ports.StoreTx) error { return nil }); err != nil {
 			t.Fatalf("a write beside a suspended process: %v", err)
 		}
-		for until := time.Now().Add(10 * time.Second); !stopped(); time.Sleep(5 * time.Millisecond) {
-			if time.Now().After(until) {
-				t.Fatal("the process did not stop after its write")
+		var status syscall.WaitStatus
+		if _, err := syscall.Wait4(child.Process.Pid, &status, syscall.WUNTRACED, nil); err != nil || !status.Stopped() {
+			t.Fatalf("the process did not stop after its write: %v, %v", status, err)
+		}
+		// macOS can lose a continue that comes in the same instant as the stop,
+		// for a plain C program too. A person's fg comes later.
+		for try := 0; ; try++ {
+			if err := child.Process.Signal(sys.ContinueSignal); err != nil {
+				t.Fatal(err)
+			}
+			if err := output.(*os.File).SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			line, err := reader.ReadString('\n')
+			if line == "continued\n" {
+				break
+			}
+			if !errors.Is(err, os.ErrDeadlineExceeded) || try == 5 {
+				t.Fatalf("the process did not go on: %q, %v", line, err)
 			}
 		}
-		if err := child.Process.Signal(sys.ContinueSignal); err != nil {
+		if err := output.(*os.File).SetReadDeadline(time.Time{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -111,5 +119,8 @@ func TestSuspendedWriteChild(t *testing.T) {
 		}
 		// The stop comes after the write; nothing else runs before it.
 		time.Sleep(200 * time.Millisecond)
+		if _, err := os.Stdout.WriteString("continued\n"); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
