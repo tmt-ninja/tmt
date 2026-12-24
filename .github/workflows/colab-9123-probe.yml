@@ -12,8 +12,11 @@ jobs:
       fail-fast: false
       matrix:
         version: [before, after]
+        blocks: [30,600]
     env:
       VERSION_SIDE: ${{ matrix.version }}
+      TABS: ${{ matrix.blocks }}
+      ROUNDS: 10
       GOFLAGS: -trimpath
       TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
       TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
@@ -21,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: ${{ matrix.version == 'before' && '46d26330ce9c00ceb06c77f8c8b37ce2786bdcb1' || '0c2663fc06553db3d7c5a2ff8a2196bcd1338eb4' }}
+          ref: ${{ matrix.version == 'before' && '17baf8a5274cdd74374b1028f476a75c7846448a' || '8fb352baf649caf8afea6e98fd7657dd1e9bfeb9' }}
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -69,26 +72,16 @@ jobs:
       - name: Test directory and admission
         if: always() && steps.chrome.outcome == 'success' && matrix.version == 'after'
         working-directory: typescript
-        run: pnpm --filter @tmt/colab-app --fail-if-no-match test test/live-ask.test.ts test/ask-ledger.test.ts test/agent-directory.test.ts test/ask-person.test.ts test/live.test.ts
-      - name: Add identical acceptance inputs to both builds
+        run: pnpm --filter @tmt/colab-app --fail-if-no-match test test/registration.test.ts test/session-limit.test.ts test/live-ask.test.ts test/ask-ledger.test.ts test/agent-directory.test.ts test/ask-person.test.ts test/live.test.ts
+      - name: Replay 51634955485 and verify a spent budget
         if: always() && steps.chrome.outcome == 'success'
         run: |
           folder=extensions/tmt-colab/typescript/app/acceptance
-          cp measurement/$folder/{agent-status.spec.ts,zz-count.spec.ts} "$folder/"
+          cp measurement/$folder/zz-oldpage.spec.ts "$folder/"
           git rev-parse HEAD
-          shasum -a 256 go/bin/real-binaries/tmt*
-      - name: Test first visits, returns and agent changes
-        if: always() && steps.chrome.outcome == 'success'
-        working-directory: typescript
-        run: |
-          times=1
-          if [ "$VERSION_SIDE" = after ]; then times=10; fi
-          env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off --repeat-each="$times" agent-status.spec.ts -g "document tabs share"
-      - name: Count per-device calls
-        if: always() && steps.chrome.outcome == 'success'
-        working-directory: typescript
-        run: env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off zz-count.spec.ts
-      - name: Check existing status, tab drawing and tab return
+          cd typescript
+          env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off zz-oldpage.spec.ts
+      - name: Controlled admission clock
         if: always() && steps.chrome.outcome == 'success' && matrix.version == 'after'
         working-directory: typescript
-        run: env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off agent-status.spec.ts block-draws.spec.ts tab-place.spec.ts --grep-invert "document tabs share"
+        run: env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:browser mounted.spec.ts -g 'unconfirmed admission|registration failure stays blocked' --trace off
