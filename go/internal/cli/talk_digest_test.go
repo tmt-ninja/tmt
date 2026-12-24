@@ -402,3 +402,16 @@ func TestTalkExplicitFyiDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestTheTextOfAScrolledPaneSaysNotToSendAgain(t *testing.T) {
+	var out strings.Builder
+	report := talkReport{RequestID: "req_1", Target: "worker", Status: "queued", WaitingFor: "pane_in_mode"}
+	if err := report.Human(&out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"nothing was typed", "goes out by itself", "do not send it again"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("%q is missing: %s", want, out.String())
+		}
+	}
+}

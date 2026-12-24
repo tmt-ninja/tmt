@@ -321,7 +321,7 @@ func (r talkReport) Human(w io.Writer) error {
 	target := r.Target
 	term := outputTerminal(w)
 	if r.WaitingFor == "pane_in_mode" {
-		if _, err := fmt.Fprintf(w, "Queued %s: somebody is scrolling in the tmux pane of %s, so nothing was typed. It goes out by itself after they leave copy mode.\n",
+		if _, err := fmt.Fprintf(w, "Queued %s: somebody is scrolling in the tmux pane of %s, so nothing was typed. It goes out by itself after they leave copy mode; do not send it again.\n",
 			r.RequestID, clistyle.Escape(target)); err != nil {
 			return err
 		}
