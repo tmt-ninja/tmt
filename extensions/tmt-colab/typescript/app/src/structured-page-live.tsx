@@ -347,6 +347,8 @@ export function LiveStructuredPage({
     selectionRequest,
     selectForKeyboard,
     selectStop,
+    selectRange,
+    pageClipboard,
     pageKey,
     toast,
     undo,
@@ -590,6 +592,8 @@ export function LiveStructuredPage({
       selectionRequest={selectionRequest}
       onSelectBlock={write ? selectForKeyboard : undefined}
       onSelectStop={write ? selectStop : undefined}
+      onSelectRange={write ? selectRange : undefined}
+      onPageClipboard={write ? pageClipboard : undefined}
       onPageKey={editable ? pageKey : undefined}
       toast={toast}
       onUndo={undo}

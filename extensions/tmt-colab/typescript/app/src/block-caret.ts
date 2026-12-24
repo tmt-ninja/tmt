@@ -72,9 +72,15 @@ const middle = (box: Line) => (box.top + box.bottom) / 2;
 /** The drawn lines of a text, top to bottom. An empty text is one line: its own box. */
 function lines(root: Element): Line[] {
   const range = document.createRange();
-  range.selectNodeContents(root);
   const out: Line[] = [];
-  const boxes = Array.from(range.getClientRects()).filter((box) => box.height > 0);
+  // Only the characters' boxes: a range over the element also gives the box of the whole paragraph.
+  const boxes = spots(root)
+    .flatMap(({ node }) => {
+      if (node instanceof Element) return [node.getBoundingClientRect()];
+      range.selectNodeContents(node);
+      return [...range.getClientRects()];
+    })
+    .filter((box) => box.height > 0);
   boxes.sort((a, b) => a.top - b.top);
   for (const box of boxes) {
     const last = out.at(-1);
@@ -117,7 +123,7 @@ function nearest(root: Element, line: Line, x: number): number {
     text[low - 1] !== '\n'
   )
     low--;
-  return [...text.slice(0, low)].length;
+  return Array.from(text.slice(0, low)).length;
 }
 
 /** The caret as drawn (the moving end of a selection): its x and its line. */

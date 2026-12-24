@@ -490,6 +490,10 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   scroll-margin-top: calc(var(--page-bar-size) + var(--colab-anchor-gap));
   scroll-margin-bottom: 24px;
 }
+/* While the mouse selects whole blocks (#9057), the browser marks no letters on its way. */
+[data-slot='block-doc'][data-selecting] {
+  user-select: none;
+}
 /* The compact HTML outline starts under the bar. A wide outline uses the frame’s left gutter. */
 .html-outline {
   position: absolute;

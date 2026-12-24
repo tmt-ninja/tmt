@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  type ClipboardEvent,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { blockKeyAction, insertGroups, nextBlockMenuItem } from '@tmt/browser-ui/blocks';
 import {
   type BlockOp,
@@ -34,6 +42,7 @@ import {
 import {
   type BlockSelection,
   extendSelection,
+  extendTo,
   selectBlock,
   selectedIds,
   settleSelection,
@@ -71,7 +80,8 @@ import {
   stops,
   textElement,
 } from './block-caret.js';
-import { PASTE_BLOCKS, pasted, type PastedBlock } from './block-paste.js';
+import { copiedBlocks } from './block-copy.js';
+import { insertPasted, PASTE_BLOCKS, pasted, type PastedBlock } from './block-paste.js';
 import type { TextRange } from './block-text-editor.js';
 import { applyOps } from './block-apply.js';
 import { MARKDOWN_CLOSERS, typedMarkdown } from './block-markdown.js';
@@ -1371,8 +1381,9 @@ export function useBlockEditing(
       const current = sync.current;
       const root = event.currentTarget;
       const page = root.closest('[data-slot="block-doc"]');
-      if (!direction || !current || !page || event.shiftKey || range.from !== range.to)
+      if (!direction || !current || !page || event.altKey || event.ctrlKey || event.metaKey)
         return false;
+      if (!event.shiftKey && range.from !== range.to) return false;
       const upright = direction === 'up' || direction === 'down';
       if (!upright && at !== (direction === 'left' ? 0 : [...text].length)) return false;
       const { id, cell } = current;
@@ -1382,6 +1393,18 @@ export function useBlockEditing(
           ? kept.x
           : (caretX(root) ?? root.getBoundingClientRect().left);
       const line = upright ? lineStep(root, direction, x) : undefined;
+      if (event.shiftKey) {
+        // Letters while the selection stays in the text; past its edge, whole blocks. A cell's
+        // selection goes over to its table first.
+        if (line !== undefined) return false;
+        const block = cell?.table ?? id;
+        const ids = drawnBlocks(page, treeRef.current).map((one) => one.dataset.blockId!);
+        const next =
+          ids[ids.indexOf(block) + (direction === 'up' || direction === 'left' ? -1 : 1)];
+        if (!cell && !next) return false;
+        selectInstead({ anchor: block, focus: cell ? block : next! });
+        return true;
+      }
       if (line !== undefined) {
         placeCaret(root, line);
         revealCaret(root);
@@ -1394,7 +1417,7 @@ export function useBlockEditing(
       enter(next, direction, x);
       return true;
     },
-    [enter],
+    [enter, selectInstead],
   );
   /** A new empty row after `after` (last when absent), its first cell focused: one gesture. */
   const addRowTo = useCallback(
@@ -2492,8 +2515,14 @@ export function useBlockEditing(
         }
       }
       const restored = ops.filter((op) => op.op === 'restore').map((op) => op.id);
-      if (restored.length && sync.current?.id !== restored[0])
+      if (restored.length && sync.current?.id !== restored[0]) {
+        // The editor of a paragraph this step takes away goes with it.
+        if (ops.some((op) => op.op === 'delete' && op.id === sync.current?.id)) {
+          sync.current = undefined;
+          setEditing(undefined);
+        }
         setSelection({ anchor: restored[0]!, focus: restored[restored.length - 1]! });
+      }
       void out(undefined, ops);
     },
     [edit, out, fits, open, questionRefused],
@@ -2743,6 +2772,75 @@ export function useBlockEditing(
     (id: string, x: number) => selectInstead({ ...selectBlock(id), caretX: x }),
     [selectInstead],
   );
+  /** Whole blocks from `anchor`, else from where the person types or what is selected, to `focus`
+   * (#9057). False leaves the press to the browser: they are nowhere, or in that same text. */
+  const selectRange = useCallback(
+    (focus: string, anchor?: string): boolean => {
+      const current = sync.current;
+      const from = anchor ?? current?.cell?.table ?? current?.id ?? selection?.anchor;
+      if (from === undefined || !treeRef.current.visible(from)) return false;
+      if (anchor === undefined && current && from === focus) return false;
+      selectInstead(extendTo(selectBlock(from), focus));
+      return true;
+    },
+    [selection, selectInstead],
+  );
+  /** The selected blocks as they are drawn; none while the person types or a control has focus. */
+  const chosen = useCallback(
+    (event: { currentTarget: Element; target: EventTarget }) => {
+      const own = event.target;
+      if (!selection || sync.current) return [];
+      if (
+        own instanceof Element &&
+        own.closest('input, textarea, select, [contenteditable="true"]')
+      )
+        return [];
+      const ids = drawnBlocks(event.currentTarget, treeRef.current);
+      return selectedIds(
+        treeRef.current,
+        selection,
+        ids.map((block) => block.dataset.blockId!),
+      );
+    },
+    [selection],
+  );
+  /** Copy, cut and paste while blocks are selected (#9057). True when the page did it. */
+  const pageClipboard = useCallback(
+    (event: ClipboardEvent): boolean => {
+      const ids = chosen(event);
+      const tree = treeRef.current;
+      if (!ids.length) return false;
+      if (event.type === 'paste') {
+        const plain = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
+        const result = pasted('paragraph', event.clipboardData.getData('text/html'), plain);
+        if (result && 'tooLarge' in result) {
+          noticeRef.current(strings.blockEdit.pasteTooLarge(PASTE_BLOCKS));
+          return true;
+        }
+        const blocks = result?.blocks ?? [{ type: 'paragraph' as const, text: plain, marks: [] }];
+        if (!blocks.some(({ text }) => text)) return false;
+        if (blocks.some(({ text }) => byteLength(text) > BLOCK_TEXT_BYTES)) {
+          noticeRef.current(strings.blockEdit.pasteTooLong(BLOCK_TEXT_BYTES / 1024));
+          return true;
+        }
+        const made = insertPasted(tree, ids.at(-1)!, blocks, () => crypto.randomUUID());
+        if (gesture(made.ops)) setSelection({ anchor: made.ids[0]!, focus: made.ids.at(-1)! });
+        return true;
+      }
+      // Letters selected in a drawn text are the browser's own copy.
+      if (event.type === 'copy' && getSelection()?.isCollapsed === false) return false;
+      const copy = copiedBlocks(tree, ids);
+      event.clipboardData.setData('text/plain', copy.text);
+      event.clipboardData.setData('text/html', copy.html);
+      if (event.type === 'cut')
+        deleteIds(
+          ids,
+          drawnBlocks(event.currentTarget, tree).map((block) => block.dataset.blockId!),
+        );
+      return true;
+    },
+    [chosen, gesture, deleteIds],
+  );
   const openBlockMenu = useCallback(
     (id: string) => {
       selectForKeyboard(id);
@@ -2777,6 +2875,38 @@ export function useBlockEditing(
       return sent;
     },
     [edit, open, out, leave],
+  );
+  /** Typing over several selected blocks puts one new paragraph in their place (#9057). */
+  const typeOver = useCallback(
+    (text: string, ids: readonly string[]) => {
+      const before = treeRef.current;
+      const id = crypto.randomUUID();
+      const ops = [
+        insertBlock(before, { id, type: 'paragraph', after: ids[0], text }),
+        ...deleteBlocks(before, ids),
+      ];
+      if (guestRefused(ops)) return;
+      setSelection(undefined);
+      setBlockMenu(undefined);
+      arriving.current = id;
+      open(edit(id, text), [...text].length);
+      history.current.replaced(before, ops, {
+        id,
+        type: 'paragraph',
+        parent: before.parentOf(ids[0]!)!,
+        pos: '',
+        props: {},
+        text,
+        deleted: false,
+      });
+      // The letter came from a key, so the next one goes on with the same run.
+      freshRun.current = false;
+      lastKeyAt.current = Date.now();
+      void out(undefined, ops).then((sent) => {
+        if (!sent && arriving.current === id) arriving.current = undefined;
+      });
+    },
+    [edit, open, out, guestRefused],
   );
   /** Add opens the picker without creating a block until a type is chosen. */
   const insertAfter = useCallback(
@@ -2860,11 +2990,24 @@ export function useBlockEditing(
         if (next) enter(next, direction, selection.caretX);
         return true;
       }
+      const command = event.altKey || event.ctrlKey || event.metaKey;
+      const control =
+        target instanceof Element &&
+        target.closest('button, a[href], [role="menuitem"], [role="option"]');
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'a') {
+        if (ids.length) setSelection({ anchor: ids[0]!, focus: ids.at(-1)! });
+        return true;
+      }
+      // One typed character; Space keeps scrolling the page.
+      if (!command && !control && [...event.key].length === 1 && event.key !== ' ') {
+        const over = selectedIds(tree, selection, ids);
+        if (over.length < 2) return false;
+        typeOver(event.key, over);
+        return true;
+      }
       if (
         event.key === 'Tab' &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey &&
+        !command &&
         target instanceof HTMLElement &&
         target.dataset.blockId === selection.focus
       ) {
@@ -2948,6 +3091,7 @@ export function useBlockEditing(
       gesture,
       guest,
       enter,
+      typeOver,
     ],
   );
   const selected = useMemo(() => selectedIds(tree, selection), [tree, selection]);
@@ -3054,6 +3198,8 @@ export function useBlockEditing(
     selectionFocus: selection?.focus,
     selectForKeyboard,
     selectStop,
+    selectRange,
+    pageClipboard,
     selectionRequest: selection,
     pageKey,
     blockMenu,

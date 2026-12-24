@@ -195,6 +195,27 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** No edit is refused as too many changes. Both tabs show the same text at the end,
   and after a reload.
 
+### QA-060 Walk and select over blocks with the keys and the mouse
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page with a heading, paragraphs that wrap, a short and an empty one, lists, an open and
+     a closed card, a table, code, a picture and a question. Use a wide and a phone-width window.
+  2. Hold Down from the first text to the last and Up back again. Repeat with Left and Right over
+     two short texts. Compose a word with an input method and use the arrows in its list.
+  3. In the middle of a text hold Shift and press Down until several blocks are selected, then Up.
+     Select the same blocks with Shift+click, and again by dragging the mouse from one text into
+     another, also past the edge of the window.
+  4. Copy the selection, paste it, undo. Cut it, undo. Type a sentence over it, undo once.
+  5. Repeat step 4 as a guest with a question in the selection.
+- **Expected:** Each press moves the caret one drawn line or to the next block, near the same
+  horizontal place, and it stays in sight, clear of the bars. Closed cards are passed over. While a
+  word is composed the arrows belong to the input method. Letters are selected inside one block and
+  whole blocks beyond it, with no other text marked. The paste keeps headings, lists, to-dos and
+  marks. One undo brings every replaced or cut block back in its place. A guest's change that would
+  remove the question is refused with the reason and changes nothing.
+
 ### QA-010 Recover from a refused Chat send
 
 - **Kind:** functional
