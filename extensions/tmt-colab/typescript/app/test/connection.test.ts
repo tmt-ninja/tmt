@@ -22,6 +22,7 @@ const provenance = vi.hoisted(() => ({
   ownerOnly: true,
   priorOwnerOnly: false,
   cursors: [] as unknown[],
+  refusal: undefined as Error | undefined,
 }));
 vi.mock('../src/fold.js', () => ({
   Fold: class {
@@ -52,6 +53,7 @@ vi.mock('../src/catchup.js', () => ({
         }
       : null;
     async admitValue() {
+      if (provenance.refusal) throw provenance.refusal;
       return true;
     }
     close() {}
@@ -121,6 +123,7 @@ afterEach(() => {
   provenance.ownerOnly = true;
   provenance.priorOwnerOnly = false;
   provenance.cursors = [];
+  provenance.refusal = undefined;
   closedFolds.mockClear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -491,6 +494,45 @@ it.each(['REMOTE_RATE_LIMITED', 'REMOTE_REPLAY', 'Decoder failed or exceeded its
     const error = await again.ready.catch((reason: unknown) => reason);
     expect(error).toMatchObject({ message });
     expect(error).not.toBeInstanceOf(ResumeRejected);
+  },
+);
+
+it.each([
+  ['Page unavailable', false],
+  ['Access ended', false],
+  ['Invalid sync value', true],
+] as const)(
+  'a catch-up of a kept state that throws "%s" is read from the start: %s (#9038)',
+  async (message, fresh) => {
+    const { connection: first } = await open(false, undefined, { retain: vi.fn() });
+    provenance.cursors = [
+      {
+        streamId: author,
+        namespace: 'content',
+        seq: '4',
+        envelopeHash: encodeBinary(new Uint8Array(32)),
+      },
+    ];
+    await first.run(async () => {});
+    const again = new Connection(
+      first.admission,
+      new URL('https://example.test/colab/'),
+      'private',
+      vi.fn(),
+      vi.fn(),
+      undefined,
+      false,
+      undefined,
+      false,
+      { resume: first.leave()!, retain: vi.fn() },
+    );
+    const refusal = new Error(message);
+    provenance.refusal = refusal;
+    Socket.current.receive({ ...scope, type: 'catchup', streams: [], more: false });
+    const error = await again.ready.catch((reason: unknown) => reason);
+    if (fresh) expect(error).toMatchObject({ cause: refusal });
+    else expect(error).toBe(refusal);
+    expect(error instanceof ResumeRejected).toBe(fresh);
   },
 );
 

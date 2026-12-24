@@ -27,6 +27,7 @@ import type { PageView } from './transport.js';
 import { PAGE_STORE_PROTOCOL, type PageChannel, type PageLine } from './page-channel.js';
 import { Frames } from './frames.js';
 import {
+  classify,
   RECEIPT_TIMED_OUT,
   REPLY_TIMED_OUT,
   ResumeRejected,
@@ -623,7 +624,9 @@ export class Connection {
         whole = await this.#catchup.admitValue(frame);
       } catch (error) {
         // What does not fit the kept data says nothing about the page: it is read from the start.
-        if (!this.#resume || error instanceof ResumeRejected) throw error;
+        // An error that names its reason (the page is gone, access ended) keeps it.
+        if (!this.#resume || !(error instanceof Error) || classify(error).cause !== 'generic')
+          throw error;
         throw new ResumeRejected('Retained state does not fit', { cause: error });
       }
       if (!whole) return;
