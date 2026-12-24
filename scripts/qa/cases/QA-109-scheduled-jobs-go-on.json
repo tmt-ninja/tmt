@@ -97,6 +97,16 @@
       "open": [
         8905
       ]
+    },
+    {
+      "name": "comes-back",
+      "runs": 1,
+      "what": "an installed TMT, on a hosted runner only: the clock dies and another one comes by itself; the missed job runs once"
+    },
+    {
+      "name": "comes-back-after-a-hang",
+      "runs": 1,
+      "what": "the same with a clock that hangs"
     }
   ],
   "automated_by": "Tests of #8801 cover the background clock"

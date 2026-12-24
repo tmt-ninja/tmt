@@ -1,6 +1,7 @@
 # QA-112 (#8858): a new user installs the newest public release as the website says, sets TMT up and
-# reaches a first agent. The case changes the account it runs in, so scripts/qa/cases/first_start.py
-# refuses every computer except a hosted runner. Started by hand; its result gates nothing.
+# reaches a first agent. QA-109 (#8905): there, a clock that dies or hangs comes back by itself. The cases
+# change the account they run in, so their scripts refuse every computer except a hosted runner. Started by
+# hand; the result gates nothing.
 name: QA first start
 on:
   workflow_dispatch:
@@ -14,13 +15,14 @@ permissions:
 
 jobs:
   first-start:
-    name: First start (${{ matrix.os }})
+    name: ${{ matrix.case }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        case: [first-start, comes-back, comes-back-after-a-hang]
     env:
       GOFLAGS: -trimpath
     steps:
@@ -45,16 +47,20 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/tmt"
           CGO_ENABLED=0 go build -tags nativecompat -o "$RUNNER_TEMP/tmt/" ./cmd/tmt ./cmd/tmt-ops ./cmd/tmt-digest
-      - name: Install, set up and reach a first agent
+      - name: Install, set up and run the case
+        env:
+          CASE: ${{ matrix.case }}
         run: |
+          script=jobs.py
+          [ "$CASE" != first-start ] || script=first_start.py
           mkdir -p "$RUNNER_TEMP/qa"
-          env -u TMUX -u TMUX_PANE python3 scripts/qa/cases/first_start.py first-start --bin "$RUNNER_TEMP/tmt" \
-            > "$RUNNER_TEMP/qa/first-start.log" 2>&1 || { code=$?; cat "$RUNNER_TEMP/qa/first-start.log"; exit "$code"; }
-          cat "$RUNNER_TEMP/qa/first-start.log"
+          env -u TMUX -u TMUX_PANE python3 "scripts/qa/cases/$script" "$CASE" --bin "$RUNNER_TEMP/tmt" \
+            > "$RUNNER_TEMP/qa/$CASE.log" 2>&1 || { code=$?; cat "$RUNNER_TEMP/qa/$CASE.log"; exit "$code"; }
+          cat "$RUNNER_TEMP/qa/$CASE.log"
       - name: Keep the log of a run that did not pass
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: qa-first-start-${{ matrix.os }}
-          path: ${{ runner.temp }}/qa/first-start.log
+          name: qa-${{ matrix.case }}-${{ matrix.os }}
+          path: ${{ runner.temp }}/qa/${{ matrix.case }}.log
           retention-days: 14

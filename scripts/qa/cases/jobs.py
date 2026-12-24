@@ -1,6 +1,7 @@
 """QA-109: a scheduled job goes on after the board closes, the computer restarts and an upgrade."""
 import json, os, re, signal, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
+import first_start
 from world import Failed, NotTested, Terminal, main, until
 
 TEXT = 'job-tick'
@@ -159,5 +160,55 @@ def says_so(stop):
     return case
 
 
+
+def comes_back(stop):
+    """An installed TMT in its normal mode: the clock dies or hangs, nobody does anything, another one
+    comes and the missed job runs once. It installs a public release: only on a hosted runner."""
+    def case(w):
+        view, _ = first_start.install(w)
+        if not view:
+            return
+        said = first_start.accept(view, 'clear; tmt setup; echo "setup: $?"', 'setup: ', 60)
+        if 'setup: 0' not in said:
+            raise NotTested('control: `tmt setup` does not succeed:\n' + said)
+        if w.tmt('ops', '--version')[0]:
+            w.must('extension', 'install', 'ops', '--yes', timeout=120)
+        w.member('worker')
+        w.squad('qa', 'worker')
+        w.must('ops', 'squad', 'cron', 'add', 'qa', 'worker', '--every', '1m', TEXT, '--identity', 'worker')
+        status = lambda: json.loads(w.must('service', 'status', '--json'))
+        holder = lambda: (status().get('holder') or {}).get('pid')
+        board = Terminal(w, 'tmt', 'ops', 'ui', cols=170)
+        board.wait('Actions')
+        old = until('a clock that nobody started', holder, 90)
+        if status()['mode'] != 'auto' or not more(w, 1, 130):
+            raise NotTested('control: no job runs in auto mode:\n' + json.dumps(status()))
+        time.sleep(5)
+        title = lambda: board.text().splitlines()[0]
+        if 'clock' in title():
+            raise NotTested('control: the title speaks of the clock while it runs: ' + title())
+        before, since = len(ran(w)), time.time()
+        os.kill(old, stop)
+        told = []
+        def back():
+            if re.search(r'(no clock|clock silent) for \d+[sm] · 1 jobs? waits? · Start', title()):
+                told.append(round(time.time() - since))
+            return holder() not in (None, old) and status()['state'] == 'running'
+        try:
+            until('another clock', back, 240, Failed)
+        except Failed:
+            raise Failed(f'another clock comes by itself; after 4 minutes: {json.dumps(status())}\n{title()}') from None
+        took = round(time.time() - since)
+        w.check(took <= (75 if stop == signal.SIGKILL else 180), 'another clock comes by itself, soon', f'{took} s')
+        w.check(told, 'meanwhile the title says since when there is none', f'back after {took} s; {title()}')
+        until('the title to be calm again', lambda: 'clock' not in title(), 15, Failed)
+        w.check(more(w, before + 1, 90), 'the missed job runs')
+        returned = time.time()
+        more(w, before + 3, 150)
+        w.check(len([t for t in ran(w)[before:] if t < returned + 40]) == 1, 'and it runs once, not once for each missed minute', [round(t - since) for t in ran(w)[before:]])
+        steady(w, since)
+    return case
+
+
 if __name__ == '__main__':
-    main({'clock-gone': says_so(signal.SIGKILL), 'clock-hangs': says_so(signal.SIGSTOP), 'clock-crashed': clock_crashed, 'board-closed': board_closed, 'restarted': restarted, 'upgraded': upgraded(True), 'upgraded-mid-turn': upgraded(False)}, __doc__)
+    main({'comes-back': comes_back(signal.SIGKILL), 'comes-back-after-a-hang': comes_back(signal.SIGSTOP), 'clock-gone': says_so(signal.SIGKILL), 'clock-hangs': says_so(signal.SIGSTOP), 'clock-crashed': clock_crashed, 'board-closed': board_closed, 'restarted': restarted, 'upgraded': upgraded(True), 'upgraded-mid-turn': upgraded(False)}, __doc__)
