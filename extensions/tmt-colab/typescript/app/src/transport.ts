@@ -103,6 +103,10 @@ export interface PageSnapshot extends PageSummary {
   readonly attachmentsReady?: boolean;
   readonly shell?: Projection['shell'];
   readonly blocks?: Projection['blocks'];
+  readonly seq?: PageView['seq'];
+  /** A first hint: the binding decides again before each owner-only read. */
+  readonly ownerOnlyContent?: PageView['ownerOnlyContent'];
+  readonly ownerOnlyWorkBundle?: PageView['ownerOnlyWorkBundle'];
   readonly convertedAt?: Projection['convertedAt'];
   /** The page's sub-pages and summary (`meta.work`); never on a dashboard. */
   readonly work?: Projection['work'];
