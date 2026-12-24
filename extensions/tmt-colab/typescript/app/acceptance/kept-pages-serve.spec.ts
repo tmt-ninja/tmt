@@ -70,7 +70,10 @@ test('a kept page is not shown to a device that was removed meanwhile', async ()
   test.setTimeout(150_000);
   await withWorld(async (world) => {
     const { browser, plan, notes, page, block, show } = await twoTabs(world, 'removed');
+    const address = () => new URL(page.url()).pathname;
+    const planAddress = address();
     await show(notes);
+    expect(address()).not.toBe(planAddress);
     revokeMachine(world, browser);
     await expect(page.locator('.tmt-ui-notice')).toContainText(text.failurePairingRemoved, {
       timeout: 90_000,
@@ -79,7 +82,7 @@ test('a kept page is not shown to a device that was removed meanwhile', async ()
     await expect(page.locator('[data-document-tab]')).toHaveCount(0);
     await expect(block(notes.block)).toHaveCount(0);
     await page.goBack();
-    await expect.poll(() => new URL(page.url()).pathname).toContain(plan.id);
+    await expect.poll(address).toBe(planAddress);
     await expect(page.locator('.tmt-ui-notice')).toContainText(text.failurePairingRemoved);
     await expect(block(plan.block)).toHaveCount(0);
   });
