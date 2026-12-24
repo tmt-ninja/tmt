@@ -1,4 +1,4 @@
-"""QA-163: an upgrade changes the form of the store, and the person goes back to the version before."""
+"""QA-169: an upgrade changes the form of the store, and the person goes back to the version before."""
 import glob, os, shutil, sqlite3, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import Failed, NotTested, main
