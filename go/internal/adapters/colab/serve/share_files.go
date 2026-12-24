@@ -23,7 +23,11 @@ import (
 var errFilesFull = errors.New("the page has as many files as it can hold")
 
 // uploads is how many files come in at once. More are refused, not kept waiting.
-const uploads = 4
+const uploads = 16
+
+// sharedFiles is what the files of a page may take. All must find room on one
+// page at home, also beside the step that a way home left when it was cut off.
+const sharedFiles = objectchannel.PageBytes - 9<<20
 
 // uploadWithin bounds one upload.
 const uploadWithin = 2 * time.Minute
@@ -102,12 +106,12 @@ func (h *ShareService) addFile(ctx context.Context, a pagestore.Address, f newFi
 	if err != nil {
 		return err
 	}
-	count := 0
+	var listed []colabmodel.AttachmentDescriptor
 	for _, c := range v.AttachmentCandidates() {
 		if c.Source != "document" {
 			continue
 		}
-		if count++; c.Descriptor.AttachmentID == f.id {
+		if listed = append(listed, c.Descriptor); c.Descriptor.AttachmentID == f.id {
 			had, err := h.shareFile(v, f.id)
 			if err == nil && (c.Descriptor.Filename != f.name || !bytes.Equal(had, f.data)) {
 				err = errShareExists
@@ -115,7 +119,9 @@ func (h *ShareService) addFile(ctx context.Context, a pagestore.Address, f newFi
 			return err
 		}
 	}
-	if count >= colabmodel.DocumentAttachments {
+	if room, err := objectchannel.Room(listed, sharedFiles, uint64(len(f.data))); err != nil {
+		return err
+	} else if !room {
 		return errFilesFull
 	}
 	if _, err = h.owner.CombineGuests(ctx, v, h.local); err != nil {

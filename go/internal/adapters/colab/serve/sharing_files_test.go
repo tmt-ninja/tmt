@@ -4,17 +4,20 @@ package serve
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/extobjects"
 )
 
 // addThere puts a picture on the only page of the service, as a visitor does.
@@ -124,6 +127,66 @@ func TestAsManyFilesAsAPageHoldsComeHome(t *testing.T) {
 		must(t, err)
 		if n := len(v.AttachmentCandidates()); n != want {
 			t.Errorf("files of %s: %d, not %d", page, n, want)
+		}
+	}
+}
+
+func TestAPageHasRoomForFilesUpToBothLimits(t *testing.T) {
+	const large = colabmodel.AttachmentPlaintextBytes
+	page := func(count int, bytes string) []colabmodel.AttachmentDescriptor {
+		return slices.Repeat([]colabmodel.AttachmentDescriptor{{PlaintextBytes: bytes}}, count)
+	}
+	for _, c := range []struct {
+		listed []colabmodel.AttachmentDescriptor
+		more   []uint64
+		room   bool
+	}{
+		{page(127, "1"), []uint64{1}, true},
+		{page(127, "1"), []uint64{1, 1}, false},
+		{page(3, fmt.Sprint(large)), []uint64{large, large, large, large}, true},
+		{page(4, fmt.Sprint(large)), []uint64{large, large, large, large}, false},
+		{nil, slices.Repeat([]uint64{large}, 8), false},
+	} {
+		if room, err := objectchannel.Room(c.listed, objectchannel.PageBytes, c.more...); err != nil || room != c.room {
+			t.Error(len(c.listed), len(c.more), room, err)
+		}
+	}
+}
+
+func TestAStopThatTakesTooLongSaysThatItGoesOn(t *testing.T) {
+	f, attach := withFiles(t)
+	h := sharesWith(t, f)
+	old := attach("plan.png", []byte("old"))
+	f.command(t, object{"op": "insert", "id": id(12), "type": "image", "props": object{"images": []any{object{"src": "colab-attachment:" + old, "alt": "Old"}}}})
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	h.addThere(t, id(12), old, []byte("old"))
+	h.addThere(t, id(41), id(71), []byte("new"))
+	ctx, cancel := context.WithCancel(t.Context())
+	h.Lock()
+	h.fail = func(_, path string) int {
+		if strings.HasSuffix(path, id(71)) {
+			cancel()
+		}
+		return 0
+	}
+	h.Unlock()
+	_, err := f.applySharing(ctx, "share.stop", id(1), []byte("{}"))
+	if refused := (codedError{}); !errors.As(err, &refused) || refused.code != "COLAB_SHARE_UNFINISHED" {
+		t.Fatal(err)
+	}
+	if stopped := f.guestAction(t, 101, "share.stop", object{}, 200); stopped["saved"] != nil {
+		t.Fatal(stopped)
+	}
+	if got := f.pictureIn(t, id(1), id(41)); string(got) != "new" {
+		t.Fatal(string(got))
+	}
+}
+
+func TestAFullStoreAtHomeIsNamed(t *testing.T) {
+	for limit, elsewhere := range map[extobjects.Limit]bool{extobjects.LimitNamespaceBytes: true, extobjects.LimitExtensionBytes: false} {
+		err := error(objectchannel.Refusal{Failure: extobjects.ErrorCode{Code: extobjects.CodeCapacity, Limit: limit}})
+		if refused := (codedError{}); doesNotFit(err) != elsewhere || !errors.As(sharingRefusal(err), &refused) || refused.code != "COLAB_SHARE_NO_ROOM" {
+			t.Error(limit, err)
 		}
 	}
 }

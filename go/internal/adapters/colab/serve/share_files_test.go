@@ -15,6 +15,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objects"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
@@ -185,6 +186,26 @@ func TestAnAddressThatEndsDuringAnUploadAddsNothing(t *testing.T) {
 	must(t, err)
 	if n := len(v.AttachmentCandidates()); n != 1 {
 		t.Fatal(n)
+	}
+}
+
+func TestAPageTakesNoMoreFilesThanFitAtHome(t *testing.T) {
+	if home := objects.ContractQuotas().NamespaceBytes; home != objectchannel.PageBytes {
+		t.Fatal("the store at home has another limit:", home)
+	}
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	large := make([]byte, colabmodel.AttachmentPlaintextBytes)
+	for n := range 6 {
+		if code, raw := s.upload(editLink, 41+n, "a.bin", large); code != 200 {
+			t.Fatal(n, code, raw)
+		}
+	}
+	if code, raw := s.upload(editLink, 47, "a.bin", large); code != 409 || raw != `{"code":"FILES_FULL"}` {
+		t.Fatal(code, raw)
+	}
+	if code, raw := s.upload(editLink, 48, "a.txt", []byte("a small one")); code != 200 {
+		t.Fatal(code, raw)
 	}
 }
 
