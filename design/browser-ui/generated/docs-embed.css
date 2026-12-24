@@ -3754,6 +3754,8 @@ svg.tmt-ui-tree-chevron {
   display: none;
 }
 .tmt-side-panel[data-leaving] {
+  
+  display: flex !important;
   pointer-events: none;
 }
 

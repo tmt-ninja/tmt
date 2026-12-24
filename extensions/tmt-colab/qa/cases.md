@@ -486,6 +486,26 @@ IDs are never reused. A removed case leaves a gap.
   Focus moves to the result and Tab reaches the next request. On a phone the result lines up
   with the waiting request and its destination stays clear of the timestamp.
 
+### QA-065 See the side panel slide
+
+- **Kind:** visual
+- **Severity:** medium
+- **Steps:**
+  1. In an installed Colab, not a dev server, open a page of blocks in a window 1440 wide. The system
+     must not ask for reduced motion.
+  2. Open and close Chat, Comments and Resources from the rail.
+  3. Press Chat twice, the second time while the panel is still on its way.
+  4. Repeat on a long page with many threads, and at 390 wide.
+- **Expected:** The panel slides from its edge and back in about 200 ms and the page's column moves
+  with it; at 390 it comes from below. The panel itself is seen all the way out as well. The second
+  press turns it round from where it is.
+- **Reproduce:** Read the time of `--tmt-ui-motion-base` with `parseFloat` alone in
+  `design/browser-ui/src/side-rail/side-motion.ts`. A build writes 180 ms as `.18s`, so the panel
+  stands in its place at once, while a dev server still shows it slide.
+- **Automated by:** `the side panel is seen on its way in and out` in
+  `typescript/app/acceptance/layout-shift.spec.ts`
+- **Origin:** #9128
+
 ## Devices and open pages
 
 ### QA-028 Revoke a device with several tabs open
