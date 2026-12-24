@@ -3460,7 +3460,7 @@ for (const width of [1440, 390])
       await expect(details.locator('summary')).toHaveText('Details');
       await expect(details).toContainText('Expecting');
       await expect(broken.locator('.structured-diagram-line')).toHaveCount(6);
-      await expect(broken.locator('svg')).toHaveCount(0);
+      await expect(broken.locator('.structured-diagram svg')).toHaveCount(0);
       // A kind the page does not draw, or a directive, is never drawn and says why.
       await expect(host.locator('[data-block-id="other"]').getByRole('status')).toHaveText(
         text.diagram.kind,
@@ -3468,7 +3468,9 @@ for (const width of [1440, 390])
       await expect(host.locator('[data-block-id="directive"]').getByRole('status')).toContainText(
         'remove the %%{…}%% directive',
       );
-      await expect(host.locator('[data-block-id="directive"] svg')).toHaveCount(0);
+      await expect(host.locator('[data-block-id="directive"] .structured-diagram svg')).toHaveCount(
+        0,
+      );
       if (theme === 'dark')
         expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).not.toBe(
           'rgb(255, 255, 255)',
@@ -3594,7 +3596,9 @@ for (const [kind, drawn] of Object.entries(KIND_DRAWINGS))
 
 test('each kind at its bound draws, and the time it takes is logged (#6746)', async ({ page }) => {
   await mountFixture(page, 'diagrams');
-  await expect(page.locator('[data-block-id="flow"] svg')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('[data-block-id="flow"] .structured-diagram svg')).toBeVisible({
+    timeout: 30_000,
+  });
   const timings = await page.evaluate(async () => {
     const draw = '/src/diagram-draw.ts';
     const admit = '/src/diagram-source.ts';
@@ -3666,7 +3670,9 @@ test('a hostile source of each kind draws as text: no link, menu or handler surv
     void dialog.dismiss();
   });
   await mountFixture(page, 'diagrams');
-  await expect(page.locator('[data-block-id="flow"] svg')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('[data-block-id="flow"] .structured-diagram svg')).toBeVisible({
+    timeout: 30_000,
+  });
   const found = await page.evaluate(async () => {
     const draw = '/src/diagram-draw.ts';
     const admit = '/src/diagram-source.ts';
@@ -4062,7 +4068,7 @@ test('a refused diagram shows its reason without loading Mermaid (#7025)', async
   const diagram = host.locator('[data-block-id="other"]');
   await expect(diagram.getByRole('status')).toHaveText(text.diagram.kind);
   await expect(diagram.locator('.structured-diagram')).toHaveAttribute('data-state', 'refused');
-  await expect(diagram.locator('svg')).toHaveCount(0);
+  await expect(diagram.locator('.structured-diagram svg')).toHaveCount(0);
   expect(loaded).toEqual([]);
 });
 
@@ -4083,7 +4089,9 @@ test('a page without a diagram never loads the diagram drawer (#6746)', async ({
     document.getElementById('structured-page-fixture')?.remove();
     (await import(path)).mount('diagrams');
   });
-  await expect(page.locator('[data-block-id="flow"] svg')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('[data-block-id="flow"] .structured-diagram svg')).toBeVisible({
+    timeout: 30_000,
+  });
   expect(loaded.some((url) => url.includes('diagram-draw'))).toBe(true);
 });
 
