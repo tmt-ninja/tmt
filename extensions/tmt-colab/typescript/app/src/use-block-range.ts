@@ -1,9 +1,17 @@
-import { useEffect, useRef, type MouseEvent, type PointerEvent, type SyntheticEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent,
+  type SyntheticEvent,
+} from 'react';
 
 /** How close to the window's edge a drag scrolls the page, and how far in one second at the edge
  * itself: less further in, so a person can stop where they want. */
 const EDGE_PX = 48;
 const SCROLL_PX = 900;
+/** A press beside the text that moves less is a click. */
+const SLACK_PX = 5;
 
 /** What takes its own press and click inside a block. */
 export const OWN_CLICK =
@@ -36,10 +44,16 @@ export function useBlockRange(
   root: () => HTMLElement | null,
   /** Select from `anchor`, or from where the person is now, to `focus`; false when nowhere. */
   onSelect: ((focus: string, anchor?: string) => boolean) | undefined,
+  /** Letters in a block were marked. */
+  onLetters?: () => void,
 ) {
+  const letters = useRef(onLetters);
+  letters.current = onLetters;
   const select = useRef(onSelect);
   select.current = onSelect;
-  const press = useRef<{ id: string; over?: string } | undefined>(undefined);
+  /** Where the mouse went down: in a block, or beside the text (no `id`), where the block it is
+   * level with, or else the first one it reaches, is the first one selected. */
+  const press = useRef<{ id?: string; over?: string; x: number; y: number } | undefined>(undefined);
   /** The press selected blocks, so the click that ends it opens no editor. */
   const took = useRef(false);
 
@@ -53,6 +67,10 @@ export function useBlockRange(
       if (!now || !host) return;
       const id = under(host, at.x, at.y)?.dataset.blockId;
       if (!id || id === (now.over ?? now.id)) return;
+      if (now.id === undefined) {
+        if (Math.hypot(at.x - now.x, at.y - now.y) < SLACK_PX) return;
+        now.id = under(host, now.x, now.y)?.dataset.blockId ?? id;
+      }
       now.over = id;
       took.current = true;
       host.dataset.selecting = '';
@@ -89,11 +107,36 @@ export function useBlockRange(
       frame = 0;
       delete root()?.dataset.selecting;
     };
+    /** A press beside the text: left or right of it, or between two blocks. */
+    const beside = (event: globalThis.PointerEvent) => {
+      const host = root();
+      const target = event.target;
+      if (!host || !(target instanceof Element) || !select.current) return;
+      if (event.button !== 0 || event.shiftKey || event.pointerType === 'touch') return;
+      if (blockOf(target) || !(target.contains(host) || host.contains(target))) return;
+      // The window's own scroll bar is no place on the page.
+      if (target.closest(OWN_CLICK) || event.clientX >= document.documentElement.clientWidth)
+        return;
+      press.current = { x: event.clientX, y: event.clientY };
+      host.dataset.selecting = '';
+    };
+    const marked = () => {
+      const now = getSelection();
+      if (press.current?.over || !now || now.isCollapsed) return;
+      // Not from a window over the page: ⌘A in a full-size picture marks the page behind it.
+      if (document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return;
+      if (blockOf(now.anchorNode?.parentElement ?? null) && root()?.contains(now.anchorNode))
+        letters.current?.();
+    };
+    addEventListener('pointerdown', beside);
+    document.addEventListener('selectionchange', marked);
     addEventListener('pointermove', move);
     addEventListener('pointerup', end);
     addEventListener('pointercancel', end);
     return () => {
       end();
+      removeEventListener('pointerdown', beside);
+      document.removeEventListener('selectionchange', marked);
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', end);
       removeEventListener('pointercancel', end);
@@ -106,9 +149,10 @@ export function useBlockRange(
       const block = blockOf(event.target);
       if (!block || !select.current || event.button !== 0 || event.pointerType === 'touch') return;
       if ((event.target as Element).closest(OWN_CLICK)) return;
-      if (!event.shiftKey) press.current = { id: block.dataset.blockId! };
+      if (!event.shiftKey)
+        press.current = { id: block.dataset.blockId!, x: event.clientX, y: event.clientY };
     },
-    onMouseDown: (event: MouseEvent) => {
+    onMouseDown: (event: ReactMouseEvent) => {
       const block = blockOf(event.target);
       if (!block || !event.shiftKey || event.button !== 0) return;
       if ((event.target as Element).closest(OWN_CLICK)) return;
@@ -119,6 +163,8 @@ export function useBlockRange(
     onClickCapture: (event: SyntheticEvent) => {
       if (!took.current) return;
       took.current = false;
+      // A key pressed on a control: no drag ends in it.
+      if (event.nativeEvent instanceof MouseEvent && !event.nativeEvent.detail) return;
       event.preventDefault();
       event.stopPropagation();
     },

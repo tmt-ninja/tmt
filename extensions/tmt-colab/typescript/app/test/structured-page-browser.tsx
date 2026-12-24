@@ -99,7 +99,8 @@ async function samplePng(tint: string): Promise<Uint8Array> {
 }
 const SPEC_PAGE: BlockRecord[] = (() => {
   let at = 0;
-  const pos = () => String.fromCharCode(66 + at++);
+  // A letter each would run out after Z, and nothing could be put beside such a block.
+  const pos = () => `B${String(at++).padStart(3, '0')}V`;
   const block = (
     id: string,
     type: BlockRecord['type'],
@@ -1481,6 +1482,7 @@ export function mount(
       selectStop,
       selectRange,
       pageClipboard,
+      endSelection,
       pageKey,
       toast,
       undo,
@@ -1598,6 +1600,7 @@ export function mount(
           onSelectStop={selectStop}
           onSelectRange={selectRange}
           onPageClipboard={pageClipboard}
+          onMarkLetters={endSelection}
           onPageKey={pageKey}
           toast={toast}
           onFilesRefused={refuseFiles}

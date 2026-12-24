@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vite-plus/test';
 import { applyOps } from '../src/block-apply.js';
-import { copiedBlocks, cutBlocks } from '../src/block-copy.js';
+import { copiedBlocks, cutBlocks, lostBlocks } from '../src/block-copy.js';
 import { BlockHistory } from '../src/block-history.js';
 import { type BlockOp, type BlockRecord, PAGE_PARENT } from '../src/block-model.js';
 import { deleteBlocks, insertBlock } from '../src/block-ops.js';
-import { insertPasted, pasted } from '../src/block-paste.js';
+import { insertPasted, pasted, type PastedBlock } from '../src/block-paste.js';
 import { BlockTree } from '../src/block-tree.js';
 
 const block = (id: string, pos: string, extra: Partial<BlockRecord> = {}): BlockRecord => ({
@@ -79,22 +79,82 @@ describe('copied blocks (#9057)', () => {
     ]);
   });
 
-  it('a callout stays a callout, and only values it may have are taken', () => {
-    const props = { tone: 'blocked', label: 'Stop "here"', heading: 'A & b' };
-    const one = new BlockTree([block('call', 'B', { type: 'callout', props, text: 'Words' })]);
-    const { html, text } = copiedBlocks(one, ['call']);
-    expect(pasted('paragraph', html, text)).toEqual({
-      blocks: [{ type: 'callout', text: 'Words', marks: [], props }],
-    });
-    const foreign =
-      '<div data-tmt-block="callout" data-tone="loud" data-heading="' +
-      `${'x'.repeat(257)}" data-label="ok" data-other="1">Words</div>`;
-    expect(pasted('paragraph', foreign, 'Words')).toEqual({
-      blocks: [{ type: 'callout', text: 'Words', marks: [], props: { label: 'ok' } }],
-    });
-    expect(
-      pasted('paragraph', '<div data-tmt-block="mockup">Words</div>', 'Words'),
-    ).toBeUndefined();
+  const pastes = (html: string, text = 'Words') => {
+    const result = pasted('paragraph', html, text);
+    return result && 'blocks' in result ? result.blocks : result;
+  };
+
+  it('every text block comes back with its settings, spaces and colors', () => {
+    const own = (id: string, pos: string, type: BlockRecord['type'], props = {}, more = {}) =>
+      block(id, pos, { type, props, ...more });
+    const blocks = [
+      own('todo', 'B', 'todo', { checked: true, assignee: 'ann', due: '2026-12-30', indent: 1 }),
+      own('topic', 'C', 'heading', { level: 2, topic: true, code: 'T-12AB' }),
+      own('quote', 'D', 'quote'),
+      own('code', 'E', 'code', { language: 'sh', filename: 'try.sh' }, { text: '\n  a\n\n' }),
+      own('call', 'F', 'callout', { tone: 'blocked', label: 'Stop "here"', heading: 'A & b' }),
+      own('empty', 'G', 'paragraph', {}, { text: '' }),
+      own('soft', 'H', 'paragraph', { tone: 'muted' }),
+      own(
+        'colors',
+        'I',
+        'paragraph',
+        {},
+        {
+          text: ' two  spaces ',
+          marks: [
+            { from: 1, to: 4, mark: 'color', value: 'red' },
+            { from: 2, to: 6, mark: 'highlight', value: 'green' },
+          ],
+        },
+      ),
+    ];
+    const page = new BlockTree(blocks);
+    const ids = blocks.map(({ id }) => id);
+    const { html, text } = copiedBlocks(page, ids);
+    const back = pastes(html, text) as PastedBlock[];
+    expect(back.map(({ type, text, props = {} }) => ({ type, text, props }))).toEqual(
+      blocks.map(({ type, text, props }) => ({ type, text, props })),
+    );
+    expect(back.at(-1)!.marks).toEqual(blocks.at(-1)!.marks);
+    expect(lostBlocks(page, ids)).toEqual([]);
+  });
+
+  it('takes only settings and colors that such a block may have', () => {
+    const written = (type: string, props: unknown, inside = 'Words') => {
+      const node = document.createElement('div');
+      node.dataset.tmtBlock = type;
+      node.dataset.tmtProps = typeof props === 'string' ? props : JSON.stringify(props);
+      node.innerHTML = inside;
+      return pastes(node.outerHTML);
+    };
+    const words = { text: 'Words', marks: [] };
+    const long = 'x'.repeat(257);
+    expect(written('callout', { tone: 'loud', heading: long, label: 'ok', other: 1 })).toEqual([
+      { type: 'callout', ...words, props: { label: 'ok' } },
+    ]);
+    expect(written('todo', { due: 'soon', checked: 'yes', thread: 'a', assignee: 'ann' })).toEqual([
+      { type: 'todo', ...words, props: { assignee: 'ann' } },
+    ]);
+    expect(written('heading', { level: 3, topic: true })).toEqual([
+      { type: 'heading', ...words, props: { level: 3 } },
+    ]);
+    for (const bad of ['{', 'null', '[1]', '"x"'])
+      expect(written('quote', bad)).toEqual([{ type: 'quote', ...words }]);
+    for (const type of ['mockup', 'question', 'constructor'])
+      expect(written(type, {})).toBeUndefined();
+    expect(written('quote', {}, '<span data-tmt-color="url(x)">Words</span>')).toEqual([
+      { type: 'quote', ...words },
+    ]);
+  });
+
+  it('names what a paste does not bring back', () => {
+    const page = new BlockTree([
+      block('card', 'B', { type: 'card', text: undefined }),
+      block('todo', 'C', { type: 'todo', props: { thread: 'a' } }),
+      block('at', 'D', { marks: [{ from: 0, to: 2, mark: 'agent', value: 'ann' }] }),
+    ]);
+    expect(lostBlocks(page, ['card', 'todo', 'at'])).toEqual(['card', 'setting', 'mention']);
   });
 
   it('a card copies its title, and a cut leaves what no clipboard holds', () => {

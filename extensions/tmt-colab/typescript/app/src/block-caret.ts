@@ -1,4 +1,4 @@
-import { TEXT_TYPES } from './block-model.js';
+import { PAGE_PARENT, TEXT_TYPES } from './block-model.js';
 import type { BlockTree } from './block-tree.js';
 
 /**
@@ -240,6 +240,14 @@ export function drawnBlocks(root: Element, tree: BlockTree): HTMLElement[] {
       '[data-block-id]:not(details[data-slot="card-block"]:not([open]) *)',
     ),
   ].filter((block) => tree.visible(block.dataset.blockId!));
+}
+
+/** The block that stands for `id` on the screen: its card while that is closed (#9057). */
+export function drawnAs(tree: BlockTree, id: string): string {
+  const parent = tree.get(id)?.parent;
+  if (parent === undefined || parent === PAGE_PARENT) return id;
+  const card = document.querySelector(`[data-block-id="${CSS.escape(parent)}"]`);
+  return card?.querySelector('details[data-slot="card-block"]:not([open])') ? parent : id;
 }
 
 /** Every stop of the caret. A card is none itself: the caret goes to the text inside it. */

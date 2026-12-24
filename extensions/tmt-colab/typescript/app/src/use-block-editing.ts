@@ -70,6 +70,7 @@ import {
 import {
   caretX,
   type Direction,
+  drawnAs,
   drawnBlocks,
   entry,
   lineStep,
@@ -81,7 +82,7 @@ import {
   stops,
   textElement,
 } from './block-caret.js';
-import { copiedBlocks, cutBlocks } from './block-copy.js';
+import { copiedBlocks, cutBlocks, lostBlocks } from './block-copy.js';
 import { insertPasted, PASTE_BLOCKS, pasted, type PastedBlock } from './block-paste.js';
 import type { TextRange } from './block-text-editor.js';
 import { applyOps } from './block-apply.js';
@@ -516,6 +517,10 @@ const overPage = ({ currentTarget, target }: { currentTarget: Element; target: E
     at?.closest('[role="dialog"], [role="alertdialog"]'),
   );
 
+/** ⌘A, or Ctrl+A. */
+const allKey = (event: KeyboardEvent) =>
+  (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'a';
+
 /** Undo or redo from the keyboard, with the platform's command key: ⌘Z and ⌘⇧Z (or ⌘Y) on macOS,
  * Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) elsewhere. Ctrl+Y on macOS stays the text field's own. */
 function historyKey(event: KeyboardEvent): 'undo' | 'redo' | undefined {
@@ -702,6 +707,12 @@ export function useBlockEditing(
     setSettledTree(tree);
     setSelection(settleSelection(tree, selection));
   }
+  // One selection at a time (#9057): blocks that are selected end the marking of letters, and
+  // letters that are marked end the selection of blocks (`useBlockRange`).
+  useEffect(() => {
+    if (selection && !sync.current) getSelection()?.removeAllRanges();
+  }, [selection]);
+  const endSelection = useCallback(() => setSelection(undefined), []);
   const [toast, setToast] = useState<DeleteToast>();
   /** Batches waiting longer than `SAVE_SLOW_MS`; while any does, the status line says so. */
   const [slow, setSlow] = useState(0);
@@ -1365,11 +1376,20 @@ export function useBlockEditing(
       sync.current = undefined;
       setEditing(undefined);
       setMenuAt(undefined);
-      // Letters that were selected are not any more, and the comment button they had goes too.
-      getSelection()?.removeAllRanges();
       setSelection(next);
     },
     [leave],
+  );
+  /** ⌘A with a whole text marked already, or with blocks selected: every block (#9057). */
+  const selectAll = useCallback(
+    (at: Element) => {
+      const page = at.closest('[data-slot="block-doc"]');
+      const ids = page ? drawnBlocks(page, treeRef.current) : [];
+      if (!ids.length) return;
+      const [anchor, focus] = [ids[0]!, ids.at(-1)!].map((block) => block.dataset.blockId!);
+      selectInstead({ anchor: anchor!, focus: focus!, still: true });
+    },
+    [selectInstead],
   );
   /** The x that ↑ and ↓ keep over lines and blocks (#9057), with the place they left the caret at:
    * a caret found anywhere else (a click, typing, ←) starts from its own x. */
@@ -1489,6 +1509,11 @@ export function useBlockEditing(
         void settle().then(() => replayRef.current(step));
         return true;
       }
+      if (allKey(event) && range.from === 0 && range.to === [...text].length) {
+        current.typed(text);
+        selectAll(event.currentTarget);
+        return true;
+      }
       const formatKey = formatKeyOf(event);
       if (formatKey || event.key === 'Enter') return true;
       if ((event.altKey || event.metaKey || event.ctrlKey) && !(event.key in ARROWS)) return false;
@@ -1512,7 +1537,7 @@ export function useBlockEditing(
       // Tab never leaves the table, even at its first cell.
       return true;
     },
-    [focusCell, addRowTo, settle, leave, walk],
+    [selectAll, focusCell, addRowTo, settle, leave, walk],
   );
 
   /** Enter at scalar `at`: the rest of the text starts a new block, focused at its start. */
@@ -1963,6 +1988,18 @@ export function useBlockEditing(
     },
     [edit, open, out, flush, turnFocused, typedOps, ready],
   );
+  /** What this person may paste: a guest sets no topic and no assignee, so those stay behind. */
+  const pastable = useCallback(
+    (blocks: readonly PastedBlock[]) =>
+      guest
+        ? blocks.map(({ props, ...block }): PastedBlock => {
+            if (!given(props)) return { ...block, ...(props && { props }) };
+            const { topic: _topic, code: _code, assignee: _assignee, ...rest } = props!;
+            return { ...block, props: rest };
+          })
+        : blocks,
+    [guest],
+  );
   /** Text or HTML pasted into the focused block: blocks when it holds structure, else the editor's
    * own paste. A paste too large to make blocks of goes in as plain text, with a notice. */
   const pasteStructure = useCallback(
@@ -1992,10 +2029,10 @@ export function useBlockEditing(
         return false;
       }
       current.typed(text);
-      void pasteInto(current, range, result.blocks);
+      void pasteInto(current, range, pastable(result.blocks));
       return true;
     },
-    [pasteInto],
+    [pasteInto, pastable],
   );
 
   /** The insert menu's choice: the slash paragraph turns into another text type in place, and a
@@ -2301,6 +2338,11 @@ export function useBlockEditing(
       }
       const collapsed = range.from === range.to;
       if (current?.id !== id) return false;
+      if (allKey(event) && range.from === 0 && range.to === [...text].length) {
+        current.typed(text);
+        selectAll(event.currentTarget);
+        return true;
+      }
       if (event.altKey || event.metaKey || event.ctrlKey) {
         if (!(event.key in ARROWS)) return false;
         current.typed(text);
@@ -2458,6 +2500,7 @@ export function useBlockEditing(
       return false;
     },
     [
+      selectAll,
       split,
       join,
       pick,
@@ -2561,7 +2604,10 @@ export function useBlockEditing(
           sync.current = undefined;
           setEditing(undefined);
         }
-        setSelection({ anchor: restored[0]!, focus: restored[restored.length - 1]! });
+        setSelection({
+          anchor: drawnAs(tree, restored[0]!),
+          focus: drawnAs(tree, restored[restored.length - 1]!),
+        });
       }
       // Selected blocks this step takes away (a paste, a copy) hand the selection to the one before
       // them, so the keys stay on the page.
@@ -2569,8 +2615,11 @@ export function useBlockEditing(
       if (!restored.length && !sync.current && gone.size) {
         const order = tree.flat().map((block) => block.id);
         const first = order.findIndex((id) => gone.has(id));
-        const near = order.slice(0, Math.max(first, 0)).at(-1) ?? order.find((id) => !gone.has(id));
-        setSelection((now) => (now && gone.has(now.focus) && near ? selectBlock(near) : now));
+        const near =
+          order.slice(0, Math.max(first, 0)).at(-1) ??
+          order.find((id) => ![...gone].some((one) => tree.within(id, one)));
+        const next = near === undefined ? undefined : selectBlock(drawnAs(tree, near));
+        setSelection((now) => (now && gone.has(now.focus) ? next : now));
       }
       void out(undefined, ops);
     },
@@ -2721,7 +2770,7 @@ export function useBlockEditing(
       const above = ids.slice(0, first).reverse().find(stays);
       // What was cut pastes after the selected block, so back where it was.
       const next = cut ? (above ?? below) : (below ?? above);
-      setSelection(next ? selectBlock(next) : undefined);
+      setSelection(next ? selectBlock(drawnAs(before, next)) : undefined);
       clearTimeout(toastTimer.current);
       setToast((now) => ({ count: ops.length, kept: cut?.kept, id: (now?.id ?? 0) + 1 }));
       toastTimer.current = setTimeout(() => setToast(undefined), TOAST_MS);
@@ -2865,29 +2914,45 @@ export function useBlockEditing(
     (event: ClipboardEvent): boolean => {
       const ids = chosen(event);
       const tree = treeRef.current;
-      if (!ids.length) return false;
+      // An empty page has nothing to select, and still takes a paste.
+      const bare = event.target === event.currentTarget && !sync.current && !tree.children().length;
+      if (!ids.length && !(bare && event.type === 'paste')) return false;
       if (event.type === 'paste') {
         const plain = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
         const result = pasted('paragraph', event.clipboardData.getData('text/html'), plain);
         if (result && 'tooLarge' in result) {
-          noticeRef.current(strings.blockEdit.pasteTooLarge(PASTE_BLOCKS));
+          noticeRef.current(strings.blockEdit.pasteTooMany(PASTE_BLOCKS));
           return true;
         }
         const blocks = result?.blocks ?? [{ type: 'paragraph' as const, text: plain, marks: [] }];
-        if (!blocks.some(({ text }) => text)) return false;
+        if (!result && !plain) return false;
         if (blocks.some(({ text }) => byteLength(text) > BLOCK_TEXT_BYTES)) {
           noticeRef.current(strings.blockEdit.pasteTooLong(BLOCK_TEXT_BYTES / 1024));
           return true;
         }
-        const made = insertPasted(tree, ids.at(-1)!, blocks, () => crypto.randomUUID());
-        if (gesture(made.ops)) setSelection({ anchor: made.ids[0]!, focus: made.ids.at(-1)! });
+        // Several selected blocks are replaced, as letters are. One is where the keys are, also
+        // after a cut: the paste goes in after it.
+        const over = ids.length > 1;
+        const made = insertPasted(tree, over ? ids[0] : ids.at(-1), pastable(blocks), () =>
+          crypto.randomUUID(),
+        );
+        // The next paste goes on after this one.
+        if (gesture([...made.ops, ...(over ? deleteBlocks(tree, ids) : [])]))
+          setSelection(selectBlock(made.ids.at(-1)!));
         return true;
       }
       // Letters selected in a drawn text are the browser's own copy.
       if (event.type === 'copy' && getSelection()?.isCollapsed === false) return false;
       const cut = event.type === 'cut' ? cutBlocks(tree, ids) : undefined;
       if (cut && guestRefused(deleteBlocks(tree, ids))) return true;
-      const kept = cut?.stay.length ? strings.blockDelete.kept(cut.stay.length) : undefined;
+      const lost = lostBlocks(tree, cut?.take ?? []);
+      const kept =
+        [
+          cut?.stay.length && strings.blockDelete.kept(cut.stay.length),
+          lost.length && strings.blockDelete.lost(lost),
+        ]
+          .filter(Boolean)
+          .join(' ') || undefined;
       if (cut && !cut.take.length) {
         if (kept) noticeRef.current(kept);
         return true;
@@ -2901,7 +2966,7 @@ export function useBlockEditing(
       }
       return true;
     },
-    [chosen, gesture, deleteIds, guestRefused],
+    [chosen, gesture, deleteIds, guestRefused, pastable],
   );
   const openBlockMenu = useCallback(
     (id: string) => {
@@ -3027,42 +3092,50 @@ export function useBlockEditing(
           return true;
         }
       }
-      const selecting = Boolean(selection) && !sync.current;
+      const command = event.altKey || event.ctrlKey || event.metaKey;
+      // After Escape the focus rests on a block that is not selected: ↑, ↓ and Enter go on from it.
+      const rests =
+        !command &&
+        target instanceof HTMLElement &&
+        ['ArrowUp', 'ArrowDown', 'Enter'].includes(event.key)
+          ? target.dataset.blockId
+          : undefined;
+      const at = selection ?? (rests === undefined ? undefined : selectBlock(rests));
+      const selecting = Boolean(at) && !sync.current;
       const step = historyKey(event);
       if (step) {
         replay(step);
         return true;
       }
       const action = blockKeyAction(event, selecting);
-      if (!selection || !selecting) return false;
+      if (!at || !selecting) return false;
       const tree = treeRef.current;
       const ids = drawnBlocks(event.currentTarget, tree).map((block) => block.dataset.blockId!);
       const direction = ARROWS[event.key];
       if (
         direction &&
-        selection.caretX !== undefined &&
+        at.caretX !== undefined &&
         !event.shiftKey &&
         !event.metaKey &&
         !(MAC ? event.ctrlKey : event.altKey) &&
         target instanceof HTMLElement &&
-        target.dataset.blockId === selection.focus
+        target.dataset.blockId === at.focus
       ) {
-        const from = { id: selection.focus };
-        const next = nextStop(stops(event.currentTarget, tree), from, direction, selection.caretX);
-        if (next) enter(next, direction, selection.caretX);
+        const from = { id: at.focus };
+        const next = nextStop(stops(event.currentTarget, tree), from, direction, at.caretX);
+        if (next) enter(next, direction, at.caretX);
         return true;
       }
-      const command = event.altKey || event.ctrlKey || event.metaKey;
       const control =
         target instanceof Element &&
         target.closest('button, a[href], [role="menuitem"], [role="option"]');
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'a') {
-        if (ids.length) selectInstead({ anchor: ids[0]!, focus: ids.at(-1)!, still: true });
+      if (allKey(event)) {
+        selectAll(event.currentTarget);
         return true;
       }
       // One typed character; Space keeps scrolling the page.
       if (!command && !control && [...event.key].length === 1 && event.key !== ' ') {
-        const over = selectedIds(tree, selection, ids);
+        const over = selectedIds(tree, at, ids);
         if (over.length < 2) return false;
         typeOver(event.key, over);
         return true;
@@ -3071,9 +3144,9 @@ export function useBlockEditing(
         event.key === 'Tab' &&
         !command &&
         target instanceof HTMLElement &&
-        target.dataset.blockId === selection.focus
+        target.dataset.blockId === at.focus
       ) {
-        const items = selectedIds(tree, selection, ids).filter((id) => {
+        const items = selectedIds(tree, at, ids).filter((id) => {
           const type = tree.get(id)?.type;
           return type === 'list' || type === 'todo';
         });
@@ -3085,38 +3158,39 @@ export function useBlockEditing(
       }
       switch (action) {
         case 'menu':
-          openBlockMenu(selection.focus);
+          openBlockMenu(at.focus);
           return true;
         case 'delete':
-          deleteIds(selectedIds(tree, selection, ids), ids);
+          deleteIds(selectedIds(tree, at, ids), ids);
           return true;
         case 'escape':
-          setSelection(undefined);
+          // Several blocks give way to the one the keys are at.
+          setSelection(at.anchor === at.focus ? undefined : selectBlock(at.focus));
           return true;
         case 'move-up':
         case 'move-down':
-          act(action, selection.focus);
+          act(action, at.focus);
           return true;
         case 'duplicate':
-          act('duplicate', selection.focus);
+          act('duplicate', at.focus);
           return true;
         case 'extend-previous':
         case 'extend-next':
           setSelection(
-            extendSelection(tree, selection, action === 'extend-previous' ? 'up' : 'down', ids),
+            extendSelection(tree, at, action === 'extend-previous' ? 'up' : 'down', ids),
           );
           return true;
         case 'previous':
         case 'next': {
-          const at = ids.indexOf(selection.focus) + (action === 'previous' ? -1 : 1);
-          const next = ids[Math.max(0, Math.min(ids.length - 1, at))];
+          const to = ids.indexOf(at.focus) + (action === 'previous' ? -1 : 1);
+          const next = ids[Math.max(0, Math.min(ids.length - 1, to))];
           if (next) setSelection(selectBlock(next));
           return true;
         }
       }
-      if (event.key === 'Enter' && selection.anchor === selection.focus) {
+      if (event.key === 'Enter' && at.anchor === at.focus) {
         // The question card owns Enter, including when an answer control already has focus.
-        if (treeRef.current.get(selection.focus)?.type === 'question') return false;
+        if (treeRef.current.get(at.focus)?.type === 'question') return false;
         // Events from the block's controls (including its menus and viewer) reach this handler
         // before their native activation. Enter on the block surface still enters its editor.
         if (
@@ -3127,10 +3201,10 @@ export function useBlockEditing(
         )
           return false;
         // A table is entered at its first cell, or by adding its first row.
-        const table = treeRef.current.get(selection.focus);
+        const table = treeRef.current.get(at.focus);
         const first = table?.type === 'table' && tableColumns(table.props)[0];
         const row = first && treeRef.current.rows(table.id)[0];
-        if (!first) focus(selection.focus);
+        if (!first) focus(at.focus);
         else if (row) focusCell(table.id, row.id, first.id);
         else void addRowTo(table.id);
         return true;
@@ -3153,7 +3227,7 @@ export function useBlockEditing(
       gesture,
       guest,
       enter,
-      selectInstead,
+      selectAll,
       typeOver,
     ],
   );
@@ -3264,6 +3338,7 @@ export function useBlockEditing(
     selectStop,
     selectRange,
     pageClipboard,
+    endSelection,
     selectionRequest: selection,
     pageKey,
     blockMenu,

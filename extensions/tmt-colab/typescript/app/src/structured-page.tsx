@@ -343,6 +343,8 @@ export interface StructuredPageProps {
   onSelectStop?(id: string, x: number): void;
   /** Select whole blocks to `focus`, from `anchor` or where the person is; false when nowhere. */
   onSelectRange?(focus: string, anchor?: string): boolean;
+  /** Letters were marked in a block: blocks that were selected are not any more (#9057). */
+  onMarkLetters?(): void;
   /** Copy, cut or paste for the selected blocks; true when the page did it. */
   onPageClipboard?(event: ClipboardEvent): boolean;
   /** Changes only when something selects a block on purpose (a menu action, a key, a click), not
@@ -571,7 +573,7 @@ export function StructuredPage(props: StructuredPageProps) {
     [props.onMove],
   );
   const { drag, start, wasDrag } = useBlockDrag(props.tree, () => root.current, drop);
-  const range = useBlockRange(rootElement, props.onSelectRange);
+  const range = useBlockRange(rootElement, props.onSelectRange, props.onMarkLetters);
   // A block selected on purpose from its own handle (the ⋯ menu's items keep focus on the handle)
   // takes keyboard focus. Only a new request does: a handle a person tabbed to keeps focus while
   // the page redraws (#6221).
@@ -612,6 +614,17 @@ export function StructuredPage(props: StructuredPageProps) {
     };
   }, [focus]);
   if (!props.selectionFocus) focus.applied = undefined;
+  // Blocks that go away with the focus and leave none selected (a whole page was cut) leave it to
+  // the page, so undo and paste still have where to go (#9057).
+  useLayoutEffect(() => {
+    const page = root.current;
+    const active = document.activeElement;
+    if (!page || props.selectionFocus || props.editing || !focus.inBlocks) return;
+    if (active && active !== document.body) return;
+    page.tabIndex = -1;
+    page.focus({ preventScroll: true });
+    page.addEventListener('blur', () => page.removeAttribute('tabindex'), { once: true });
+  });
   const commentInput = useRef({ tree: props.tree, annotations: props.annotations });
   commentInput.current = { tree: props.tree, annotations: props.annotations };
   useLayoutEffect(() => {

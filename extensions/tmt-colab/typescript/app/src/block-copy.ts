@@ -1,6 +1,6 @@
 import { type BlockRecord, tableColumns, TEXT_TYPES } from './block-model.js';
 import type { BlockTree } from './block-tree.js';
-import { CALLOUT_PROPS } from './block-paste.js';
+import { KEPT_PROPS } from './block-paste.js';
 import type { Mark } from './blocks.js';
 
 /**
@@ -22,6 +22,7 @@ const TAGS: Partial<Record<Mark['mark'], string>> = {
   strike: 's',
   underline: 'u',
   highlight: 'mark',
+  color: 'span',
 };
 
 /** The text with its marks: cut where any mark starts or ends, so tags always nest. */
@@ -37,7 +38,11 @@ function inline(text: string, marks: readonly Mark[] = []): string {
     for (const mark of marks) {
       if (mark.from > from || mark.to <= from) continue;
       const tag = TAGS[mark.mark];
-      if (tag) part = `<${tag}>${part}</${tag}>`;
+      const color =
+        mark.mark === 'color' || mark.mark === 'highlight'
+          ? ` data-tmt-${mark.mark}="${escaped(mark.value ?? '')}"`
+          : '';
+      if (tag) part = `<${tag}${color}>${part}</${tag}>`;
       else if (mark.mark === 'link') part = `<a href="${escaped(mark.value ?? '')}">${part}</a>`;
     }
     out += part;
@@ -45,23 +50,53 @@ function inline(text: string, marks: readonly Mark[] = []): string {
   return out;
 }
 
-/** A list item or to-do inside as many lists as its indent asks for. */
-function item(block: BlockRecord): string {
-  const tag = block.type === 'list' && block.props.style === 'number' ? 'ol' : 'ul';
-  const box =
-    block.type === 'todo' ? `<input type="checkbox"${block.props.checked ? ' checked' : ''}>` : '';
-  const depth = typeof block.props.indent === 'number' ? block.props.indent : 0;
-  const body = `<${tag}><li>${box}${inline(block.text ?? '', block.marks)}</li></${tag}>`;
-  return `<${tag}><li>`.repeat(depth) + body + `</li></${tag}>`.repeat(depth);
+/** What only a TMT page reads: the block's type, and its settings that `pasted` takes back. */
+function own({ type, props }: BlockRecord): string {
+  const kept = (KEPT_PROPS[type] ?? []).filter((name) => props[name] !== undefined);
+  const json = JSON.stringify(Object.fromEntries(kept.map((name) => [name, props[name]])));
+  return ` data-tmt-block="${type}"${kept.length ? ` data-tmt-props="${escaped(json)}"` : ''}`;
 }
 
-/** A callout as a plain box for any app, with what `pasted` needs to make it a callout again. */
-function callout({ props, text, marks }: BlockRecord): string {
-  const kept = CALLOUT_PROPS.filter((name) => typeof props[name] === 'string')
-    .map((name) => ` data-${name}="${escaped(props[name] as string)}"`)
-    .join('');
-  return `<div data-tmt-block="callout"${kept}>${inline(text ?? '', marks)}</div>`;
+/** A text block as any app reads it, and with `own` as a TMT page does. */
+function textBlock(block: BlockRecord): string {
+  const { type, props } = block;
+  const text = block.text ?? '';
+  // The first line feed in a `<pre>` is not part of its text.
+  if (type === 'code') return `<pre${own(block)}>\n${escaped(text)}</pre>`;
+  const inside = inline(text, block.marks);
+  if (type === 'list' || type === 'todo') {
+    // Inside as many lists as its indent asks for.
+    const tag = type === 'list' && props.style === 'number' ? 'ol' : 'ul';
+    const box = type === 'todo' ? `<input type="checkbox"${props.checked ? ' checked' : ''}>` : '';
+    const depth = typeof props.indent === 'number' ? props.indent : 0;
+    const item = `<${tag}><li${own(block)}>${box}${inside}</li></${tag}>`;
+    return `<${tag}><li>`.repeat(depth) + item + `</li></${tag}>`.repeat(depth);
+  }
+  const tag =
+    type === 'heading'
+      ? `h${props.level === 3 ? 3 : 2}`
+      : type === 'quote'
+        ? 'blockquote'
+        : type === 'callout'
+          ? 'div'
+          : 'p';
+  return `<${tag}${own(block)}>${inside}</${tag}>`;
 }
+
+/** What `ids` lose on their way over the clipboard, to say so after a cut. */
+export function lostBlocks(tree: BlockTree, ids: readonly string[]): LostKind[] {
+  const lost = new Set<LostKind>();
+  for (const id of ids) {
+    const block = tree.get(id);
+    if (!block) continue;
+    if (block.type === 'table' || block.type === 'card') lost.add(block.type);
+    else if (Object.keys(block.props).some((name) => !KEPT_PROPS[block.type]?.includes(name)))
+      lost.add('setting');
+    if (block.marks?.some(({ mark }) => mark === 'agent' || mark === 'block')) lost.add('mention');
+  }
+  return [...lost];
+}
+export type LostKind = 'table' | 'card' | 'mention' | 'setting';
 
 /** What a cut of `ids` may take: only what the clipboard can hold. A picture, a mockup, a question
  * or a line stays, and so does a card around it, without its other blocks. */
@@ -105,13 +140,7 @@ export function copiedBlocks(tree: BlockTree, ids: readonly string[]) {
     }
     if (block.text === undefined) continue;
     text.push(block.text);
-    if (block.type === 'list' || block.type === 'todo') html.push(item(block));
-    else if (block.type === 'callout') html.push(callout(block));
-    else if (block.type === 'code') html.push(`<pre>${escaped(block.text)}</pre>`);
-    else {
-      const tag = block.type === 'heading' ? `h${block.props.level === 3 ? 3 : 2}` : 'p';
-      html.push(`<${tag}>${inline(block.text, block.marks)}</${tag}>`);
-    }
+    html.push(textBlock(block));
   }
   return { text: text.join('\n\n'), html: html.join('') };
 }

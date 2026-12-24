@@ -216,6 +216,15 @@ IDs are never reused. A removed case leaves a gap.
   8. Repeat step 4 as a guest with a question in the selection.
   9. Select from a callout over a card, code, a picture and a question to a text, in light and in dark.
      Cut it, paste it elsewhere, undo twice.
+  10. In a text press Command+A twice (Ctrl+A on Windows and Linux) and Delete, then undo. Repeat
+      with a cut, a paste and two undos. Do the same beside a closed card: cut the block after it,
+      paste, undo twice.
+  11. Select blocks by dragging, then mark a word in another block with the mouse and press Delete.
+      Start a drag left of the text, right of it, and between two blocks.
+  12. Cut a to-do with a date and an assignee, a topic, a quote, code with a file name, and words
+      with a color and a green highlight. Paste them. Copy two blocks and paste them over three
+      others, undo once.
+  13. With blocks selected press Escape, then Down and Enter.
 - **Expected:** Each press moves the caret one drawn line or to the next block, near the same
   horizontal place, and it stays in sight, clear of the bars. Closed cards are passed over. While a
   word is composed the arrows belong to the input method. Letters are selected inside one block and
@@ -224,7 +233,12 @@ IDs are never reused. A removed case leaves a gap.
   lost. The page behind a full-size picture or mockup does not change. In step 7 the caret goes on
   to the next block or back to the one before. In step 9 the blocks read as one blue selection
   with no comment button of selected letters left. The cut leaves the picture and the question and
-  says so; the callout is pasted as a callout, and the undo restores the page. A guest's change that would
+  says so; the callout is pasted as a callout, and the undo restores the page. In step 10 the first press
+  marks the text, the second selects the page, and no undo or paste is lost, also on the empty page;
+  a text in a closed card is never selected by itself. In step 11 the word ends the selection of the
+  blocks and Delete removes none of them; each drag selects whole blocks. In step 12 all of it comes
+  back as it was, the cut's notice names what a paste does not bring back, and the pasted blocks take
+  the place of the three. In step 13 the keys go on from the last block. A guest's change that would
   remove the question is refused with the reason and changes nothing.
 
 ### QA-010 Recover from a refused Chat send

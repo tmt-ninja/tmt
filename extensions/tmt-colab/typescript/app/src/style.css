@@ -506,6 +506,9 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 [data-slot='block-doc'] {
   isolation: isolate;
 }
+[data-slot='block-doc']:focus {
+  outline: none;
+}
 .tmt-block[data-chosen] {
   background: var(--tmt-ui-surface-highlight-blue);
 }
@@ -3009,6 +3012,8 @@ p.question-history,
 }
 .structured-topic-surfaces {
   position: absolute;
+  /* Behind the tint between two selected blocks as well. */
+  z-index: -2;
   inset: 0;
   pointer-events: none;
 }
