@@ -52,7 +52,7 @@ import { SessionEndedError, SessionEvictedError, type RemoteClient } from './ask
 import { classify, ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
 import { Admission } from './admission.js';
 import { shareView } from './share-view.js';
-import type { KeptPage, KeptPages } from './kept-pages.js';
+import type { KeptPage, KeptPages, ShownPart } from './kept-pages.js';
 import { blocksOverFrame, Connection, SAVE_REPLY_MS, type RetainedFold } from './connection.js';
 import { PageChannel } from './page-channel.js';
 import { Writer, type OwnCompaction } from './writer.js';
@@ -197,9 +197,18 @@ export class Live implements PageBinding {
   #closed = false;
   #unwatch: (() => void) | undefined;
   #retainedFold: RetainedFold | null = null;
+  /** The discussion as the page was left with it, shown until this connection has verified its own.
+   * It goes with the kept state: a page that is read from the start shows none of it. */
+  #before: ShownPart['discussion'];
   #discardFold() {
     this.#retainedFold?.fold.close();
     this.#retainedFold = null;
+  }
+  #shownDiscussion(): ShownPart['discussion'] {
+    const view = this.#threadProjection?.view;
+    if (!view) return this.#before;
+    const { own, asks, threads, threadPresentations, editLocks } = view;
+    return { own, asks, threads, threadPresentations, editLocks };
   }
   /** A page that is left while it is live and whole keeps its state for the way back, and so does
    * one that is waiting for its connection to come back: only a lost connection retains a fold. */
@@ -208,7 +217,16 @@ export class Live implements PageBinding {
     const state = this.#connection?.leave() ?? this.#retainedFold;
     if (!state) return;
     this.#retainedFold = null;
-    return { state, texts: this.texts.hold(), asks: this.#verifiedAsks };
+    return {
+      state,
+      texts: this.texts.hold(),
+      asks: this.#verifiedAsks,
+      shown: {
+        discussion: this.#shownDiscussion(),
+        workFacts: this.#workFacts?.known ? this.#workFacts : undefined,
+        todoNumbers: this.#todoNumbers,
+      },
+    };
   }
   #opening: LiveOpen | null = null;
   #attempts = 0;
@@ -248,7 +266,12 @@ export class Live implements PageBinding {
   ) {
     const left = kept?.take(page.pageId);
     this.#retainedFold = left?.state ?? null;
-    if (left) this.#verifiedAsks = left.asks;
+    if (left) {
+      this.#verifiedAsks = left.asks;
+      this.#before = left.shown.discussion;
+      this.#workFacts = left.shown.workFacts;
+      this.#todoNumbers = { ...left.shown.todoNumbers };
+    }
     // What is typed in this tab goes on where it was, and so does the order of what it shows: a
     // save the binding before still waits for ends in the same order.
     this.texts = (before?.texts ?? left?.texts ?? new PageChannel()).hold();
@@ -902,7 +925,10 @@ export class Live implements PageBinding {
       if (this.#retainedFold && a.retainAuthors(this.#retainedFold.objects.admission)) {
         resume = this.#retainedFold;
         this.#retainedFold = null;
-      } else this.#discardFold();
+      } else {
+        this.#discardFold();
+        this.#before = undefined;
+      }
       // From here on the connection owns the kept state: it closes it, retains it or, when the
       // reader leaves again, hands it on.
       let c: Connection;
@@ -913,6 +939,7 @@ export class Live implements PageBinding {
         if (!open.connection) resume?.fold.close();
         if (!resume || !(error instanceof ResumeRejected)) throw error;
         requireValue(this.#owns(open));
+        this.#before = undefined;
         c = connect(await admission());
         await c.ready;
       }
@@ -939,9 +966,11 @@ export class Live implements PageBinding {
   }
   /** Before the first verified view: the admitted document and own maps, without the threads and
    * asks still being verified. Those are absent rather than empty, so nothing unverified can read
-   * as verified, and the page shows once the connection is admitted. */
+   * as verified, and the page shows once the connection is admitted. A page this window left shows
+   * the ones it verified then; its locks only while nothing says otherwise. */
   #showDocument(value: PageView) {
     if (this.#discussionVerified) return;
+    const before = this.#before;
     const {
       asks: _asks,
       threads: _threads,
@@ -951,7 +980,14 @@ export class Live implements PageBinding {
     } = value;
     this.#projection = {
       ...document,
-      discussionPending: true,
+      ...(before
+        ? {
+            asks: before.asks,
+            threads: before.threads,
+            threadPresentations: before.threadPresentations,
+            ...(before.own === value.own && { editLocks: before.editLocks }),
+          }
+        : { discussionPending: true }),
       askUnavailable: this.#projection.askUnavailable ?? false,
       agentActivity: this.#projection.agentActivity,
       messageStates: this.#projection.messageStates,

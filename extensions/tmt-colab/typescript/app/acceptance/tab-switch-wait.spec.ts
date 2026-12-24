@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { reviewScreenshot } from '../e2e/captures.js';
-import { freePort } from './harness/ask.js';
+import { backToComments, commentsClose, discussionThread } from '../test/comments-region.js';
+import { annotationInput, freePort } from './harness/ask.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import type { AcceptanceWorld } from './harness/world.js';
@@ -15,7 +16,7 @@ test.afterEach(disposeActiveWorlds);
 /** Two pages of blocks and an HTML page in three tabs; Plan shows. */
 async function threeTabs(world: AcceptanceWorld) {
   const door = await startDoor(world, await freePort());
-  const owner = await pairBrowser(world, 'owner');
+  const owner = await pairBrowser(world, 'owner', { talk: true });
   const { TMT_AGENT: _, ...person } = world.env();
   const colab = async (...args: string[]) =>
     (await promisify(execFile)(world.binaries.colab, args, { env: person })).stdout;
@@ -176,6 +177,131 @@ for (const width of [1440, 390])
         await reviewScreenshot(page, `9038-opened-${title}-${width}.png`);
         if (before) expect(await place(), title).toEqual(before);
         await page.unrouteAll({ behavior: 'wait' });
+      }
+    });
+  });
+
+/** Every word, icon and button on the screen, with its place. The tab row and its list show the press
+ * itself, and the time since the last change goes on. */
+const screen = (page: Page) => page.evaluate(() => window.onScreen());
+declare global {
+  interface Window {
+    onScreen(): string[];
+    /** The screen as the first frame with this block painted it. */
+    firstFrame: Promise<string[]>;
+  }
+}
+async function watchScreen(page: Page) {
+  await page.evaluate(() => {
+    window.onScreen = () => {
+      const seen: string[] = [];
+      for (const node of document.body.querySelectorAll('*')) {
+        if (node.closest('.tmt-ui-document-tabs, [role="dialog"], .page-connection')) continue;
+        if (node.parentElement?.closest('svg')) continue;
+        const words = [...node.childNodes]
+          .filter((child) => child.nodeType === Node.TEXT_NODE)
+          .map((child) => child.textContent!.trim())
+          .join(' ')
+          .trim();
+        if (!words && !node.matches('svg, img, button')) continue;
+        if (words.startsWith('Updated')) continue;
+        if (!node.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+        const { left, top, width, height } = node.getBoundingClientRect();
+        if (!width || !height || top >= innerHeight || top + height <= 0) continue;
+        if (left >= innerWidth || left + width <= 0) continue;
+        const name = words || node.getAttribute('aria-label') || node.tagName.toLowerCase();
+        seen.push(`${name} | ${[left, top, width, height].map(Math.round).join(' ')}`);
+      }
+      return seen;
+    };
+  });
+}
+
+/** A page that was left comes back whole: its first frame is the one it settles in, with its comments,
+ * their number, its status and its progress. */
+for (const width of [1440, 390])
+  test(`the first frame of a return is the page as it was left, ${width}px wide`, async () => {
+    test.setTimeout(120_000);
+    await withWorld(async (world) => {
+      const { page, colab, plan, notes } = await threeTabs(world);
+      const live = () =>
+        expect(page.locator('.page-connection .status-label')).toHaveText('Live', {
+          timeout: 20_000,
+        });
+      await live();
+      const tasks = join(world.root, 'tasks.json');
+      writeFileSync(
+        tasks,
+        JSON.stringify([
+          { op: 'insert', id: randomUUID(), type: 'todo', text: 'Done.', props: { checked: true } },
+          { op: 'insert', id: randomUUID(), type: 'todo', text: 'Open.' },
+        ]),
+      );
+      await colab('block', 'batch', plan.pageId, '--file', tasks);
+      await expect(page.getByText('Open.')).toBeVisible();
+      const block = page.locator(`[data-block-id="${plan.ids[0]}"]`);
+      await block.hover();
+      await block.getByRole('button', { name: 'Comment on block', exact: true }).click();
+      const compose = page.getByRole('dialog', { name: 'Annotate selection' });
+      await (await annotationInput(compose)).fill('About the plan');
+      await compose.getByRole('button', { name: /^(Send|Comment)$/ }).click();
+      await expect(discussionThread(page)).toContainText('About the plan', { timeout: 20_000 });
+      await backToComments(page).click();
+      await commentsClose(page, 'discussion').click();
+      await page.setViewportSize({ width, height: 900 });
+      const show = async ({ pageId, title, ids }: typeof plan) => {
+        const tab = page.locator(`[data-document-tab="${pageId}"]`);
+        if (await tab.isVisible()) await tab.click();
+        else {
+          await page.getByRole('button', { name: '3 tabs', exact: true }).click();
+          await page
+            .getByRole('dialog', { name: '3 tabs' })
+            .getByRole('button', { name: title, exact: true })
+            .click();
+        }
+        await expect(page.locator(`[data-block-id="${ids[0]}"]`)).toBeVisible();
+        await live();
+      };
+      /** The screen once it has been the same for two seconds. */
+      const settled = async () => {
+        let last: string[] = [];
+        await expect
+          .poll(
+            async () => {
+              const now = await screen(page);
+              const same = JSON.stringify(now) === JSON.stringify(last);
+              last = now;
+              return same;
+            },
+            { intervals: [2000], timeout: 30_000 },
+          )
+          .toBe(true);
+        return last;
+      };
+      await watchScreen(page);
+      for (const round of [1, 2]) {
+        await show(notes);
+        await settled();
+        await page.evaluate((id) => {
+          window.firstFrame = new Promise((resolve) => {
+            const look = () => {
+              if (!document.querySelector(`[data-block-id="${id}"]`))
+                return requestAnimationFrame(look);
+              // After this frame is painted, before anything the next one brings.
+              const { port1, port2 } = new MessageChannel();
+              port1.onmessage = () => resolve(window.onScreen());
+              port2.postMessage(null);
+            };
+            requestAnimationFrame(look);
+          });
+        }, plan.ids[0]!);
+        await show(plan);
+        const first = await page.evaluate(() => window.firstFrame);
+        const last = await settled();
+        await reviewScreenshot(page, `9038-return-${width}-${round}.png`);
+        // The page did have something to lose.
+        expect(last.filter((line) => /^(1|Discussing|1\/2) /.test(line)).length).toBeGreaterThan(0);
+        expect(first, `return ${round}`).toEqual(last);
       }
     });
   });
