@@ -13035,8 +13035,10 @@ async function pairingPage(link) {
 			return;
 		}
 	}
-	const named = element("name");
-	if (network && named.value === named.defaultValue) named.value = deviceNameSuggestion(navigator.userAgent);
+	if (network) {
+		const name = element("name");
+		if (name.value === name.defaultValue) name.value = deviceNameSuggestion(navigator.userAgent);
+	}
 	form.hidden = false;
 	let parsed;
 	try {
