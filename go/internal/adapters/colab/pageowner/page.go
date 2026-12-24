@@ -556,12 +556,25 @@ func (p *Page) JoinGuest(ctx context.Context, member, device, name, writer strin
 	defer p.mu.Unlock()
 	s, j, err := p.join(ctx, &Sub{Device: device, Name: name, Writer: writer, Guest: member}, fresh, 0, now)
 	if err == nil {
-		page := *j.Page
-		s.meta = colabschema.GuestMeta(page.Meta, page.Blocks)
-		page.HTML, page.Meta = "", s.meta
-		j.Page = &page
+		s.forGuest(&j)
 	}
 	return s, j, err
+}
+
+// WatchGuest is JoinGuest for one who only reads.
+func (p *Page) WatchGuest(member string) (*Sub, Joined) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s, j := p.enter(&Sub{Guest: member}, 0)
+	s.forGuest(&j)
+	return s, j
+}
+
+func (s *Sub) forGuest(j *Joined) {
+	page := *j.Page
+	s.meta = colabschema.GuestMeta(page.Meta, page.Blocks)
+	page.HTML, page.Meta = "", s.meta
+	j.Page = &page
 }
 
 // EndGuest ends a guest's connections. Their grant is gone from the store.

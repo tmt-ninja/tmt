@@ -53,6 +53,7 @@ type Server struct {
 	peers       map[*peer]bool
 	guests      map[*guestPeer]bool // under hub; nil unless this serve is a hub
 	guestGone   chan struct{}       // a removal that Remote has to hear of
+	files       FileStore           // a share service's files; nil in any other serve
 	readers     readerSessions
 	attach      attachSlots
 	tunnels     sync.WaitGroup
@@ -79,10 +80,12 @@ func (s *Server) Catalog(ctx context.Context) (*colabstore.Catalog, error) {
 }
 
 // A checked copy uses the original's key. A move opens the stores itself
-// under the same lock, before applying either setting.
+// under the same lock, before applying either setting. A share service has a
+// space of its own kind.
 type opening struct {
-	key  *pagestore.KeyFile
-	move bool
+	key   *pagestore.KeyFile
+	move  bool
+	share bool
 }
 
 func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...opening) (*Server, error) {
@@ -109,7 +112,11 @@ func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...open
 	if err != nil {
 		return nil, err
 	}
-	s.owner.Store, err = colabstore.Open(ctx, root, nil)
+	if len(copy) > 0 && copy[0].share {
+		s.owner.Store, err = colabstore.OpenShared(ctx, root)
+	} else {
+		s.owner.Store, err = colabstore.Open(ctx, root, nil)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -154,15 +161,7 @@ func BindWithLock(ctx context.Context, root, exe string, app *App, inherit bool)
 	}()
 	// It can fail while somebody reads. Commits then keep their promise without it.
 	_ = s.owner.Store.UseLog(ctx)
-	s.app = app
-	s.root, s.exe = root, exe
-	s.templateSlot = make(chan struct{}, 1)
-	s.lookupSlot = make(chan struct{}, 1)
-	s.holds = make(chan struct{}, 4)
-	s.objectSlots = make(chan struct{}, 2)
-	s.rekeyDue = make(chan struct{}, 1)
-	s.endedDue = make(chan struct{}, 1)
-	s.owner.Rekeyed = s.rekeyed
+	s.equip(root, exe, app)
 	dir, err := os.Open(filepath.Join(root, "colab"))
 	if err != nil {
 		return nil, err
@@ -214,6 +213,18 @@ func BindWithLock(ctx context.Context, root, exe string, app *App, inherit bool)
 	}
 	ok = true
 	return s, nil
+}
+
+func (s *Server) equip(root, exe string, app *App) {
+	s.app = app
+	s.root, s.exe = root, exe
+	s.templateSlot = make(chan struct{}, 1)
+	s.lookupSlot = make(chan struct{}, 1)
+	s.holds = make(chan struct{}, 4)
+	s.objectSlots = make(chan struct{}, 2)
+	s.rekeyDue = make(chan struct{}, 1)
+	s.endedDue = make(chan struct{}, 1)
+	s.owner.Rekeyed = s.rekeyed
 }
 
 func (s *Server) release() error { return errors.Join(s.cleanup(), s.lock.Close()) }
