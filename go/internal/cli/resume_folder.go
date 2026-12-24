@@ -88,7 +88,7 @@ func exactConversation(ctx context.Context, store ports.Store, snapshot *core.Re
 	if snapshot.Selected != nil && snapshot.Selected.Driver == driver {
 		return snapshot, nil
 	}
-	if !driver.HasNativeResumeRuntime() {
+	if !driver.HasNativeResumeRuntime() || snapshot.Identity.ID == "" {
 		return nil, nil
 	}
 	var choice *core.ResumeSnapshot

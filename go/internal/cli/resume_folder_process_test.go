@@ -5,7 +5,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
-	"slices"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -150,8 +150,8 @@ func TestAResumeStartsInTheFolderOfItsConversation(t *testing.T) {
 			})
 			w.startedIn(starts, home)
 			_, launcher, _ := w.builtInProcesses()
-			if !slices.Contains(strings.Split(w.system("/usr/sbin/lsof", "-a", "-p", launcher, "-d", "cwd", "-Fn"), "\n"), "n"+home) {
-				t.Errorf("the launcher is not in %s", home)
+			if got := w.workingFolder(launcher); got != home {
+				t.Errorf("the launcher is in %s; want %s", got, home)
 			}
 		}
 		back := func(starts int) string {
@@ -192,4 +192,23 @@ func TestAResumeStartsInTheFolderOfItsConversation(t *testing.T) {
 		w.idle("worker", "claude", second)
 		w.startedIn(3, home)
 	})
+}
+
+// workingFolder asks the system for the folder that a process is in.
+func (w *restartWorld) workingFolder(pid string) string {
+	w.t.Helper()
+	if runtime.GOOS == "linux" {
+		folder, err := os.Readlink("/proc/" + pid + "/cwd")
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		return folder
+	}
+	for line := range strings.Lines(w.system("/usr/sbin/lsof", "-a", "-p", pid, "-d", "cwd", "-Fn")) {
+		if folder, ok := strings.CutPrefix(strings.TrimSpace(line), "n"); ok {
+			return folder
+		}
+	}
+	w.t.Fatal("lsof names no folder of process " + pid)
+	return ""
 }
