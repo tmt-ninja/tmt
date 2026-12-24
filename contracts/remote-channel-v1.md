@@ -114,8 +114,9 @@ browser proof and the security review of #8762:
   the WebSocket, needs a live session of a remote owner: role `owner`, kind person, a `browser`, and
   `confirmed:true`. All others get 404 before Colab hears of the request. Headers of a proxy never count.
 - The shell read lists the Colab module for such a browser, and no module for any other owner.
-- Both entries share the object hub. A file read is bound to the session that asked for it. After a removal no
-  further part of a file is read; a part that is already being written may finish.
+- Both entries share the object hub. A file read is bound to the session that asked for it. Access
+  is checked right before each part of a file is written. After a removal no further part passes that check; a part
+  that passed it before may still go out.
 - The mount needs `--tls proxy`. With `--tls direct`, which has no WebSocket upgrade, Colab stays closed as in a released
   build.
 - No Core operation becomes available, so no request from the network adds, changes or runs a job.

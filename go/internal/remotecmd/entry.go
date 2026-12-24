@@ -109,19 +109,23 @@ func (n *networkEntry) kept() (door.NetworkBinding, error) {
 	return b, nil
 }
 
-// entryRecordBytes bounds the record of an entry. A background start hands it to
-// its launcher together with the readiness, in one frame of 4096 bytes.
+// entryRecordBytes bounds the record of an entry.
 const entryRecordBytes = 2048
 
+// rememberEntry keeps the entry b in place of an earlier one. When b cannot be
+// kept, the earlier one goes too: its command would open something else.
 func rememberEntry(ctx context.Context, store *remotestore.Store, b door.NetworkBinding) error {
 	raw, err := json.Marshal(b)
+	if err == nil && rememberedEntry(string(raw)) == nil {
+		err = errors.New("the options of the network entry are too long to keep")
+	}
+	if err == nil {
+		err = store.RememberEntry(ctx, string(raw))
+	}
 	if err != nil {
-		return err
+		return errors.Join(err, store.ForgetEntry(ctx))
 	}
-	if rememberedEntry(string(raw)) == nil {
-		return errors.New("the options of the network entry are too long to keep")
-	}
-	return store.RememberEntry(ctx, string(raw))
+	return nil
 }
 
 // rememberedEntry reads the record of the last entry. A record that serve would

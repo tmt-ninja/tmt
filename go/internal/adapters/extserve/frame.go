@@ -82,17 +82,32 @@ func encodePayload(value any) ([]byte, error) {
 
 // WriteFrame writes one record of at most limit bytes, header included.
 func WriteFrame(conn *net.UnixConn, tag byte, value any, limit int) error {
+	frame, err := encodeFrame(tag, value, limit)
+	if err != nil {
+		return err
+	}
+	if _, err := conn.Write(frame); err != nil {
+		return ErrBroken
+	}
+	return nil
+}
+
+func encodeFrame(tag byte, value any, limit int) ([]byte, error) {
 	payload, err := encodePayload(value)
 	if err != nil || len(payload) > limit-header {
-		return ErrBroken
+		return nil, ErrBroken
 	}
 	frame := make([]byte, header, header+len(payload))
 	frame[0] = tag
 	binary.BigEndian.PutUint32(frame[1:], uint32(len(payload)))
-	if _, err := conn.Write(append(frame, payload...)); err != nil {
-		return ErrBroken
-	}
-	return nil
+	return append(frame, payload...), nil
+}
+
+// ReadyFits reports whether Ready can send value in one record. A product asks
+// before it adds something that its readiness does not need.
+func (h *Handshake) ReadyFits(value any) bool {
+	_, err := encodeFrame(Ready, value, h.Timing.RecordBytes)
+	return err == nil
 }
 
 // ReadFrame reads one Ready or Failed record before deadline. Its payload is

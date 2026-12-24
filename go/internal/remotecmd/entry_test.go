@@ -23,6 +23,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/session"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -242,6 +243,22 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 		t.Errorf("a refused request reached Core: %s, %v", after[min(len(after), len(calls)):], err)
 	}
 
+	sessionRows := func(id string) (n int) {
+		t.Helper()
+		db, err := sql.Open("sqlite", filepath.Join(state, "remote", "remote.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM sessions WHERE session_id=?", id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := sessionRows(kept); n != 1 {
+		t.Fatalf("a live session has %d rows", n)
+	}
+
 	// A restart, as an upgrade makes it, keeps the entry of the run that it
 	// replaces: the same port, and a paired device signs in again by itself.
 	if got := checkDocument(t, w.run(true, "restart", "--json")); got.text("outcome") != "restarted" || got.text("networkOrigin") != entryOrigin {
@@ -252,6 +269,13 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 	}
 	if got := ask("network.status", `{}`); !strings.Contains(got, `"memberId"`) {
 		t.Fatalf("network.status after the restart = %s", got)
+	}
+	// The run before left no session, and its ID means nothing in the new window.
+	if _, err := device.signed(ctx, kept, "network.status", jsontext.Value(`{}`)); err == nil || got.status != 404 {
+		t.Fatalf("a session of the run before = %d, %v", got.status, err)
+	}
+	if n := sessionRows(kept); n != 0 {
+		t.Fatalf("the run before left %d rows of a session", n)
 	}
 	if got := w.run(true, "restart"); !strings.Contains(got, "Its network entry is open again at "+entryOrigin) {
 		t.Fatalf("restart = %s", got)
@@ -268,14 +292,22 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 	if err := login(ctx, old, save, "", "", log, log, front); err != nil {
 		t.Fatal("rotate on the network entry:", err)
 	}
-	w.run(true, "restart", "--json")
+	if got := checkDocument(t, w.run(true, "restart", "--json")); got.text("outcome") != "restarted" {
+		t.Fatalf("restart after the rotation = %v", got)
+	}
 	device = file.Current
 	device.transport, before.Current.transport = front, front
-	if _, err := before.Current.open(ctx); err == nil || device.Client == before.Current.Client {
-		t.Fatalf("the replaced key opened a session (%v)", err)
-	}
 	if got := ask("network.status", `{}`); !strings.Contains(got, `"memberId"`) {
 		t.Fatalf("network.status with the new key = %s", got)
+	}
+	// The new key found the window of this run. The old one is refused in that window.
+	if device.Window == before.Current.Window || device.Client == before.Current.Client {
+		t.Fatalf("the restart kept the window %s, or the rotation the device %s", device.Window, device.Client)
+	}
+	before.Current.Window = device.Window
+	refused, err := before.Current.signed(ctx, "new", "session.open", map[string]string{"clientNonce": nonce()})
+	if err != nil || refused.SessionID != "new" || !strings.Contains(string(refused.Payload), `"code":"REMOTE_DEVICE_REVOKED"`) {
+		t.Fatalf("the replaced key in the new window = %s, status %d, %v", refused.Payload, got.status, err)
 	}
 	w.run(true, "members", "remove-machine", device.Client, "--json")
 	if _, err := device.open(ctx); err == nil {
@@ -330,7 +362,9 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for name, record := range badRecords(t) {
+	records := badRecords(t)
+	_, records["a reminder that does not fit"] = wideEntry(t)
+	for name, record := range records {
 		change("INSERT INTO network_entry VALUES (1, ?) ON CONFLICT(singleton) DO UPDATE SET binding=excluded.binding", record)
 		if got := w.run(true, "serve", "--background"); !strings.Contains(got, "Door ready") || strings.Contains(got, "network entry") {
 			t.Fatalf("a start with a record of %s = %s", name, got)
@@ -376,6 +410,7 @@ func badRecords(t *testing.T) map[string]string {
 		"another way of TLS":               func(b *door.NetworkBinding) { b.TLS = "none" },
 		"control characters in a path":     func(b *door.NetworkBinding) { b.TLS, b.ProxyPeers, b.Cert, b.Key = "direct", "", "/a\nb", "/k" },
 		"a hidden character in a path":     func(b *door.NetworkBinding) { b.TLS, b.ProxyPeers, b.Cert, b.Key = "direct", "", "/a\u202eb", "/k" },
+		"an option as a path":              func(b *door.NetworkBinding) { b.TLS, b.ProxyPeers, b.Cert, b.Key = "direct", "", "--x", "/k" },
 		"too many peers":                   func(b *door.NetworkBinding) { b.ProxyPeers += strings.Repeat(",127.0.0.1/32", 400) },
 	} {
 		b := door.NetworkBinding{Listen: "127.0.0.1:18762", PublicOrigin: "https://desk.tail.ts.net:8443", TLS: "proxy", ProxyPeers: "127.0.0.1/32"}
@@ -390,6 +425,56 @@ func badRecords(t *testing.T) map[string]string {
 		records[name] = string(raw)
 	}
 	return records
+}
+
+// wideEntry is an entry that can be kept, but whose reminder is too long for the
+// readiness: these separators take three bytes in the record and six there.
+func wideEntry(t *testing.T) (door.NetworkBinding, string) {
+	t.Helper()
+	b := door.NetworkBinding{Listen: "127.0.0.1:18762", PublicOrigin: "https://desk.tail.ts.net:8443", TLS: "direct", Cert: "/" + strings.Repeat("\u2028", 640), Key: "/k"}
+	raw, err := json.Marshal(b)
+	if err != nil || rememberedEntry(string(raw)) == nil {
+		t.Fatalf("the wide entry counts as none (%d bytes): %v", len(raw), err)
+	}
+	return b, string(raw)
+}
+
+func TestTheReadinessLeavesOutAReminderThatDoesNotFit(t *testing.T) {
+	ready := descriptor{Address: "http://127.0.0.1:65535/r/" + strings.Repeat("a", 32), Binding: "loopback-http", Machine: remoteprotocol.NewID(), Profile: "local-v1", Calls: 2, State: "ready", Window: remoteprotocol.NewID()}
+	small := door.NetworkBinding{Listen: "127.0.0.1:18762", PublicOrigin: "https://desk.example", TLS: "proxy", ProxyPeers: "127.0.0.1/32"}
+	if got := ready.withLastEntry(&small); got.LastEntry == nil || *got.LastEntry != small {
+		t.Fatalf("a short reminder is missing: %+v", got)
+	}
+	wide, _ := wideEntry(t)
+	if got := ready.withLastEntry(&wide); got != ready || !handshake.ReadyFits(got) {
+		t.Fatalf("a reminder that does not fit = %+v", got)
+	}
+}
+
+func TestANewEntryThatCannotBeKeptRemovesTheOldRecord(t *testing.T) {
+	ctx := t.Context()
+	store, err := remotestore.OpenServing(ctx, filepath.Join(t.TempDir(), "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	b := door.NetworkBinding{Listen: "127.0.0.1:18762", PublicOrigin: "https://desk.example", TLS: "proxy", ProxyPeers: "127.0.0.1/32"}
+	if err := rememberEntry(ctx, store, b); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := store.RememberedEntry(ctx); err != nil || rememberedEntry(raw) == nil {
+		t.Fatalf("the first entry was not kept: %q, %v", raw, err)
+	}
+	b.Listen, b.ProxyPeers = "127.0.0.1:18763", b.ProxyPeers+strings.Repeat(",127.0.0.1/32", 400)
+	if err := b.Check(); err != nil {
+		t.Fatal("serve would not take the second entry:", err)
+	}
+	if err := rememberEntry(ctx, store, b); err == nil {
+		t.Fatal("a record that is too long was kept")
+	}
+	if raw, err := store.RememberedEntry(ctx); err != nil || raw != "" {
+		t.Fatalf("the record of the entry before = %q, %v", raw, err)
+	}
 }
 
 func TestARecordThatServeWouldNotTakeIsNone(t *testing.T) {

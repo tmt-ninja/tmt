@@ -72,6 +72,12 @@ func (s *Store) RememberEntry(ctx context.Context, binding string) error {
 	return err
 }
 
+// ForgetEntry drops what RememberEntry kept.
+func (s *Store) ForgetEntry(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM network_entry")
+	return err
+}
+
 // RememberedEntry is what RememberEntry kept; empty is none.
 func (s *Store) RememberedEntry(ctx context.Context) (string, error) {
 	var binding string

@@ -206,7 +206,7 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 				if stop.Load() {
 					return &handshake.Cancelled
 				}
-				ready := descriptor{Address: origin + prefix, Binding: "loopback-http", Machine: machine.ID, Profile: "local-v1", Calls: 2, State: "ready", Window: window, LastEntry: lastEntry}
+				ready := descriptor{Address: origin + prefix, Binding: "loopback-http", Machine: machine.ID, Profile: "local-v1", Calls: 2, State: "ready", Window: window}
 				if network != nil {
 					if err := network.start(ctx, store, stop); err != nil {
 						return err
@@ -217,7 +217,7 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 					ready.NetworkAddress = network.door.Origin + prefix
 				}
 				if h != nil {
-					if err := h.Ready(ready); err != nil {
+					if err := h.Ready(ready.withLastEntry(lastEntry)); err != nil {
 						return err
 					}
 					return nil

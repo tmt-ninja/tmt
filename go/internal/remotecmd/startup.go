@@ -136,6 +136,16 @@ type descriptor struct {
 	LastEntry *door.NetworkBinding `json:"lastEntry,omitzero"`
 }
 
+// withLastEntry adds the last entry if the whole record still fits. It is a
+// reminder for a person, and no start fails because of it.
+func (d descriptor) withLastEntry(b *door.NetworkBinding) descriptor {
+	with := d
+	if with.LastEntry = b; handshake.ReadyFits(with) {
+		return with
+	}
+	return d
+}
+
 func validateReady(raw legacy.RawMessage) (legacy.RawMessage, *extserve.StartupError) {
 	var d descriptor
 	if json.Unmarshal(raw, &d, json.RejectUnknownMembers(true)) != nil || d.Profile != "local-v1" || d.State != "ready" || d.Binding != "loopback-http" || d.Calls != 2 || !remoteprotocol.CoreID(d.Machine) || !remoteprotocol.CoreID(d.Window) {

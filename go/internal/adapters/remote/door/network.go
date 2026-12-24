@@ -51,6 +51,9 @@ func (b NetworkBinding) parse() (listen netip.AddrPort, peers []netip.Prefix, er
 		if b.ProxyPeers != "" || b.Cert == "" || b.Key == "" {
 			return listen, nil, invalidBinding("--tls direct needs --tls-cert <path> and --tls-key <path>, and no --proxy-peers.")
 		}
+		if strings.HasPrefix(b.Cert, "--") || strings.HasPrefix(b.Key, "--") {
+			return listen, nil, invalidBinding("the paths of --tls-cert and --tls-key cannot begin with two hyphens. Write ./ before such a name.")
+		}
 		if strings.ContainsFunc(b.Cert+b.Key, func(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf) }) {
 			return listen, nil, invalidBinding("the paths of --tls-cert and --tls-key hold a character that a terminal does not show. Rename the file or its folder.")
 		}

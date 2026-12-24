@@ -1,6 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
+import {
+  chromium,
+  expect,
+  test,
+  type BrowserContext,
+  type Page,
+  type Response,
+} from '@playwright/test';
 import { annotationInput, freePort, run } from './harness/ask.js';
 import { startDoor } from './harness/browser.js';
 import { textEnd } from './harness/structured-page.js';
@@ -84,6 +91,15 @@ async function enroll(
   );
   await page.close();
   return invite.memberId;
+}
+
+/** Remote signs its answer to a known key, also a refusal, which has no status of its own. */
+async function refusal(response: Response): Promise<string | undefined> {
+  const { payload } = (await response.json()) as { payload: string };
+  const answer = JSON.parse(Buffer.from(payload, 'base64url').toString()) as {
+    error?: { code: string };
+  };
+  return answer.error?.code;
 }
 
 /** The status of a request that carries the browser's own cookie. */
@@ -234,7 +250,7 @@ test('the owner works on a page from another machine, until the device is remove
         response.url().endsWith(`${prefix}/append`),
       );
       await page.goto(`${ORIGIN}${created.path}`);
-      expect((await signIn).status()).not.toBe(200);
+      expect(await refusal(await signIn)).toBe('REMOTE_DEVICE_REVOKED');
       expect(await status(page, `${mount}api/pages`)).toBe(404);
       await expect(page.locator('[data-block-id]')).toHaveCount(0);
       const renewedPage = await fresh.newPage();
