@@ -348,14 +348,15 @@ a snapshot of it is refused with the command that starts its members.
 - **At the end** the members are observed as `tmt ls` does. Each member of an opened snapshot that does not run is named with the
   reason and the command that brings it back, then each other known member that runs nowhere: those recorded in a pane, and
   those that are in no pane. Those in no pane are named and not started,
-  because a person may have taken them out of it.
+  because a person may have taken them out of it. A member whose pane is open runs only when its agent, its launch or its
+  plain program does; a pane that went on as a shell is named (`pane_without_agent`), also when its agent was stopped.
 
 The JSON document is that of the caller's tmux server, else of the built-in host, else of the newest snapshot, unchanged, with
 two more fields, and `endedBefore`, `damagedLists` and `windowsNotOpened` when there is something to say. `others` holds the document of each other host, or `{host, socket?, status, ...}` with `status`
 `failed` and `error`, or `not_opened` and `nextStep`. `missing` holds `{identityId, name, host, reason, message, nextStep}`
 for each member that does not run; `host` is null for a member in no pane, and `nextStep` is null only when nothing can bring the
 member back. `reason` is the status of its restore row, `not_running`, `not_opened`, `unconfirmed`, `conflict`,
-`identity_missing`, `not_in_snapshot`, `server_not_opened`, `host_not_saved`, `no_pane` or `no_session`. `missingUnknown` says why nobody could be
+`identity_missing`, `not_in_snapshot`, `server_not_opened`, `host_not_saved`, `pane_without_agent`, `no_pane` or `no_session`. `missingUnknown` says why nobody could be
 observed. The exit status is 1 when any host was refused or restored in part or a saved member does not run, whatever the
 reason, and 130 when a person stopped it.
 
