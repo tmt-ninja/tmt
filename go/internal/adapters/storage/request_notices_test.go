@@ -63,6 +63,66 @@ func TestNoticeReplyReplayDoesNotWrite(t *testing.T) {
 	requireNoNoticeWrites(t, store, before)
 }
 
+// replyKeys are the acknowledgment keys of member's reply to request.
+func replyKeys(t *testing.T, store *Storage, member core.IdentityID, request core.RequestID, now uint64) []ResponseTimelineAck {
+	t.Helper()
+	page, err := store.ReadResponseTimeline(t.Context(), ResponseTimelineQuery{IdentityID: member, Limit: 50, NowMs: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range page.Entries {
+		if entry.Kind == "reply" && *entry.RequestID == request {
+			return entry.Acknowledgements
+		}
+	}
+	t.Fatalf("no reply entry: %+v", page.Entries)
+	return nil
+}
+
+// A key lets a reader acknowledge the reply; by itself it delivers nothing and
+// acknowledges nothing.
+func TestReplyKeepsItsAcknowledgmentKeyBesideTheDelivery(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	store := holdStorageFixture(t)
+	service := NewRequestService(store, &requestClock{ms: 10_000})
+	in := holdRequest()
+	member, asker := in.Originator.IdentityID, in.Recipient
+	in.Originator.IdentityID, in.Recipient, in.Route.Recipient, in.Wait = asker, member, member, false
+	prepared, err := service.EnqueueWithNotifications(ctx, in, core.NotificationPolicy{DeadlineMs: 20_000, TimeoutMs: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := core.SubmitResponse{RequestID: in.RequestID, Receipt: prepared.Receipt, Body: "result"}
+	for range 2 { // The same reply again adds no key.
+		if _, hint, err := service.SubmitResponseWithHint(ctx, reply, nil); err != nil || hint != nil {
+			t.Fatalf("held reply: %+v %v", hint, err)
+		}
+	}
+	item, err := service.ShowX(ctx, *asker, core.XOutgoing, in.RequestID)
+	if err != nil || item.Exchange.Acknowledged {
+		t.Fatalf("the reply is unread: %+v %v", item, err)
+	}
+	want := []ResponseTimelineAck{{IdentityID: *asker, RequestID: in.RequestID, Revision: item.Exchange.Revision}}
+	if keys := replyKeys(t, store, *member, in.RequestID, 10_000); !slices.Equal(keys, want) {
+		t.Fatalf("keys %+v, want %+v", keys, want)
+	}
+	var held string
+	if err := store.db.QueryRowContext(ctx, "SELECT group_concat(source||':'||kind) FROM focus_items WHERE request_id=?", in.RequestID).
+		Scan(&held); err != nil || held != "result:result" {
+		t.Fatalf("Digest holds %q %v", held, err)
+	}
+	if _, got, err := service.ResultByPrefix(ctx, string(in.RequestID)); err != nil || got.Status != core.ResponseAvailable || got.Final.Body != reply.Body {
+		t.Fatalf("result %+v %v", got, err)
+	}
+	if ack, err := service.AckX(ctx, *asker, core.XOutgoing, in.RequestID, want[0].Revision); err != nil || !ack.Changed {
+		t.Fatalf("acknowledgment by the key: %+v %v", ack, err)
+	}
+	if keys := replyKeys(t, store, *member, in.RequestID, 10_000); !slices.Equal(keys, want) {
+		t.Fatalf("keys after the acknowledgment %+v", keys)
+	}
+}
+
 func TestNoticeBadReceiptCannotReleaseWaiter(t *testing.T) {
 	parallelStorageFixture(t)
 	store, service, _, reply, policy := noticeFixture(t, true)

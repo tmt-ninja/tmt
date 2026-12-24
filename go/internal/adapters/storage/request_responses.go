@@ -204,8 +204,21 @@ func storeFinal(r records, attempt core.RequestAttempt, body string, now uint64)
 		if err := raiseAttention(r, attempt.RequestID, *attempt.Originator.IdentityID, false); err != nil {
 			return core.FinalResponse{}, err
 		}
+		if err := freezeReplyAcknowledgement(r, attempt.RequestID); err != nil {
+			return core.FinalResponse{}, err
+		}
 	}
 	return final, nil
+}
+
+// freezeReplyAcknowledgement keeps the originator's revision with the reply it
+// was raised for, so that a reader of the timeline can acknowledge that body.
+func freezeReplyAcknowledgement(r records, request core.RequestID) error {
+	_, err := r.exec(`INSERT INTO capture_acknowledgements(entry_sequence,request_id,identity_id,revision)
+		SELECT e.sequence,a.request_id,a.originator_identity_id,a.attention_revision
+		FROM request_attempts a JOIN capture_entries e ON e.kind='reply' AND e.request_id=a.request_id
+		WHERE a.request_id=? ON CONFLICT DO NOTHING`, request)
+	return err
 }
 
 // A reply joins the recipient's captured incoming request, when one exists.
