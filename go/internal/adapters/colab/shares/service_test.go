@@ -1,0 +1,149 @@
+package shares
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+const (
+	localPage  = "10000000-0000-4000-8000-000000000001"
+	remotePage = "10000000-0000-4000-8000-000000000002"
+	fileID     = "30000000-0000-4000-8000-000000000001"
+)
+
+func served(t *testing.T, answer http.HandlerFunc) Workspace {
+	t.Helper()
+	s := httptest.NewServer(answer)
+	t.Cleanup(s.Close)
+	return Workspace{"home", s.URL, key}
+}
+
+func TestAPageGoesOutWithItsFilesAndHashesOnly(t *testing.T) {
+	p := Page{ID: localPage, Workspace: "home", Remote: remotePage, Addresses: []Address{NewAddress(Browser, true, ""), NewAddress(MCP, false, "Robin")}}
+	var sent string
+	w := served(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/owner/pages/"+remotePage || r.Header.Get("Authorization") != "Bearer "+key {
+			t.Error(r.Method, r.URL, r.Header)
+		}
+		form, err := r.MultipartReader()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		part, _ := form.NextPart()
+		raw, _ := io.ReadAll(part)
+		sent = string(raw)
+		if part.FormName() != "page" {
+			t.Error(part.FormName())
+		}
+		part, err = form.NextPart()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		raw, _ = io.ReadAll(part)
+		if part.FormName() != fileID || part.FileName() != `a "b" 圖.png` || string(raw) != "bytes" {
+			t.Error(part.FormName(), part.FileName(), string(raw))
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if err := w.Publish(t.Context(), p, Text{Title: "Plan", Blocks: map[string]any{}}, []File{{ID: fileID, Name: `a "b" 圖.png`, Data: []byte("bytes")}}); err != nil {
+		t.Fatal(err)
+	}
+	var page struct {
+		Title     string
+		Addresses []struct {
+			Hash, Kind, Name string
+			Edit             bool
+		}
+	}
+	if err := json.Unmarshal([]byte(sent), &page); err != nil || page.Title != "Plan" || len(page.Addresses) != 2 || page.Addresses[1].Name != "Robin" || !page.Addresses[0].Edit || page.Addresses[1].Edit {
+		t.Fatal(sent, err)
+	}
+	for i, a := range p.Addresses {
+		secret, _ := base64.RawURLEncoding.DecodeString(a.Secret)
+		sum := sha256.Sum256(secret)
+		if len(secret) != 32 || strings.Contains(sent, a.Secret) || page.Addresses[i].Hash != base64.RawURLEncoding.EncodeToString(sum[:]) {
+			t.Fatal(sent)
+		}
+	}
+	if u := p.URL(w, p.Addresses[0]); u != w.Address+"/"+remotePage+"#"+p.Addresses[0].Secret {
+		t.Fatal(u)
+	}
+	if u := p.URL(w, p.Addresses[1]); u != w.Address+"/mcp/"+remotePage+"/"+p.Addresses[1].Secret {
+		t.Fatal(u)
+	}
+}
+
+func TestARefusalIsNotASilence(t *testing.T) {
+	status, body := http.StatusConflict, `{"code":"SHARE_EXISTS"}`
+	w := served(t, func(w http.ResponseWriter, r *http.Request) {
+		if status == http.StatusFound {
+			w.Header().Set("Location", "http://192.0.2.1/")
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	})
+	p := Page{Remote: remotePage}
+	var refused *Refused
+	if err := w.EndAll(t.Context(), p); !errors.As(err, &refused) || refused.Code != "SHARE_EXISTS" || errors.Is(err, ErrUnreachable) {
+		t.Fatal(err)
+	}
+	// Another program on the port, or one that sends the key elsewhere.
+	for _, status = range []int{http.StatusNotFound, http.StatusFound} {
+		body = "<html>"
+		if err := w.EndAll(t.Context(), p); !errors.Is(err, ErrUnreachable) || errors.As(err, &refused) && refused.Status == status {
+			t.Fatal(status, err)
+		}
+	}
+	// Taken out already.
+	status, body = http.StatusNotFound, `{"code":"NOT_FOUND"}`
+	if err := w.Drop(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Workspace{"home", "http://127.0.0.1:1", key}).Reach(t.Context()); !errors.Is(err, ErrUnreachable) || strings.Contains(err.Error(), key) {
+		t.Fatal(err)
+	}
+}
+
+func TestAPageComesHomeWholeOrNotAtAll(t *testing.T) {
+	data := "bytes"
+	w := served(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/owner/pages/"+remotePage {
+			_, _ = io.WriteString(w, `{"meta":{"title":"Plan"},"blocks":{"b":{"pos":1}},"threads":[],"replies":[],"files":[{"id":"`+fileID+`","name":"a.png","bytes":5}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, data)
+	})
+	home, err := w.Fetch(t.Context(), Page{Remote: remotePage})
+	if err != nil || home.Meta.Title != "Plan" || string(home.Files[0].Data) != "bytes" || home.Blocks["b"].(map[string]any)["pos"] != json.Number("1") {
+		t.Fatal(home, err)
+	}
+	data = "byt"
+	if home, err = w.Fetch(t.Context(), Page{Remote: remotePage}); !errors.Is(err, ErrUnreachable) {
+		t.Fatal(home, err)
+	}
+}
+
+func TestAWorkspaceStaysWhileAPageIsThere(t *testing.T) {
+	w := Workspaces{List: []Workspace{{"home", "http://127.0.0.1:1", key}}, Default: "home"}
+	w.Put(Page{ID: localPage, Workspace: "home", State: Starting})
+	w.Put(Page{ID: localPage, Workspace: "home", State: Shared})
+	if p, err := w.Page(localPage); err != nil || p.State != Shared || len(w.Pages) != 1 {
+		t.Fatal(w.Pages, err)
+	}
+	if err := w.Remove("home"); !errors.Is(err, ErrInUse) {
+		t.Fatal(err)
+	}
+	w.Forget(localPage)
+	if _, err := w.Page(localPage); !errors.Is(err, ErrNotShared) || w.Remove("home") != nil {
+		t.Fatal(w, err)
+	}
+}
