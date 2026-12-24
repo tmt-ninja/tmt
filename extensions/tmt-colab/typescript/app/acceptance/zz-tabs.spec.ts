@@ -64,7 +64,7 @@ async function watch(page) {
 const startTrace = (cdp) =>
   cdp.send('Tracing.start', {
     transferMode: 'ReturnAsStream',
-    traceConfig: { includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-v8.cpu_profiler', 'blink.user_timing', 'loading', 'latencyInfo', ...(process.env.WHY === 'true' ? ['disabled-by-default-devtools.timeline.invalidationTracking', 'disabled-by-default-devtools.timeline.stack', 'disabled-by-default-blink.debug'] : [])] },
+    traceConfig: { includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-v8.cpu_profiler', 'blink.user_timing', 'loading', 'latencyInfo', ...(process.env.STRIP === 'true' ? ['disabled-by-default-devtools.screenshot'] : []), ...(process.env.WHY === 'true' ? ['disabled-by-default-devtools.timeline.invalidationTracking', 'disabled-by-default-devtools.timeline.stack', 'disabled-by-default-blink.debug'] : [])] },
   });
 async function stopTrace(cdp) {
   const done = new Promise((resolve) => cdp.once('Tracing.tracingComplete', resolve));

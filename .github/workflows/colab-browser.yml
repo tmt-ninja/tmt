@@ -11,6 +11,7 @@ on:
       few_comments: { type: boolean, default: false }
       what: { type: string, default: '["tabs"]', description: 'tabs, large (two pages of 600 blocks), large-no-diagrams, agent (a page written meanwhile), kept (memory of a kept page)' }
       why: { type: boolean, default: false, description: 'Traces name what made each style pass needed' }
+      strip: { type: boolean, default: false, description: 'Traces hold a picture of each frame; not for timing' }
       base: { type: string, default: '', description: 'A commit to measure in the same job, in turns' }
 permissions: {}
 jobs:
@@ -101,6 +102,7 @@ jobs:
           KEPT: ${{ matrix.what == 'kept' }}
           BASE: ${{ inputs.base }}
           WHY: ${{ inputs.why }}
+          STRIP: ${{ inputs.strip }}
         run: |
           set -o pipefail
           { nproc; lscpu | grep 'Model name'; } | tee "$SPEED_DIR/machine.txt"
