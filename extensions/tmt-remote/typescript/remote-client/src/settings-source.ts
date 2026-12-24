@@ -6,6 +6,7 @@
  * terminal shows the same facts (`tmt config ls`, `tmt ls`, `tmt extension ls`, `tmt driver ls`,
  * `tmt setup --status`).
  */
+import { coreAccess } from './core-settings.js';
 import { notInBrowser } from './not-available.js';
 import { ownerRead, type OwnerReadReason } from './owner-reads.js';
 
@@ -78,8 +79,16 @@ export interface CoreSettingGroup {
   settings: readonly CoreSetting[];
 }
 
+/** What this browser may change now. It describes; Remote checks each change again. */
+export interface CoreAccess {
+  /** The keys this browser may change; empty with a `readOnlyReason`. */
+  writable: readonly string[];
+  readOnlyReason: null | 'local_cli_required';
+}
+
 export interface TmtSettings {
-  general: Part<CoreSettingGroup>;
+  /** Without `access` the settings are only shown. */
+  general: Part<CoreSettingGroup> & { access?: CoreAccess };
   identities: Part<IdentityRow>;
   modules: Part<ModuleRow>;
   drivers: Part<DriverRow>;
@@ -176,11 +185,11 @@ const CONFIG_REASONS: Record<OwnerReadReason | 'no-session' | 'unreachable', str
 
 export const settingsSource: SettingsSource = {
   async read(signal) {
-    const answer = await ownerRead<{ groups: CoreSettingGroup[] }>('config', signal);
+    const answer = await ownerRead<{ groups: CoreSettingGroup[] } & CoreAccess>('config', signal);
     const settings = unavailableSettings(notInBrowser('TMT settings', 'tmt config show'));
     settings.general =
       answer.state === 'ok'
-        ? { rows: answer.payload.groups }
+        ? { rows: answer.payload.groups, access: coreAccess(answer.payload) }
         : {
             rows: [],
             unavailable:

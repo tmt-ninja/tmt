@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { coreSettings } from '../src/core-settings.js';
+import { coreAccess, coreSettings } from '../src/core-settings.js';
 import { openSession, type Session } from '../src/device.js';
 import type { CoreSetting } from '../src/settings-source.js';
 import { typedNumber } from '../src/tmt-settings-control.js';
@@ -91,6 +91,13 @@ test('a view that is read-only names no writable key', async () => {
   expect(await client.show()).toEqual(readOnly);
   door.managementReply = () => ({ ...readOnly, writable: [setting.key] });
   await expect(client.show()).rejects.toThrow();
+});
+
+test('the settings read says what this browser may change, in the shape of the view', () => {
+  const payload = { groups, writable: [setting.key], readOnlyReason: null };
+  expect(coreAccess(payload)).toEqual({ writable: [setting.key], readOnlyReason: null });
+  expect(() => coreAccess({ ...payload, readOnlyReason: 'local_cli_required' })).toThrow();
+  expect(() => coreAccess({})).toThrow();
 });
 
 test('a typed number is stored in its own unit and kept inside its limits', () => {

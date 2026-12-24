@@ -2363,6 +2363,13 @@ other member, so the file paths and a folder's own value stay on the machine. `i
 stands for Core's `problem`, whose text names a local path. The read changes nothing. A Core
 without the catalog is `not_installed`.
 
+The payload also has `writable` and `readOnlyReason`, the two members of the
+[Core settings view](#core-settings), for the Session that asks: the keys that its browser may change
+now, or an empty list and `local_cli_required`. Both only describe the present and authorize nothing:
+`core.settings.set` checks everything again. The door computes them after each read with the same
+check as `core.settings.show`, outside the part that requests share, so a withdrawn choice shows at
+the next read. With them the settings page opens without a signed call.
+
 **Limits payload** (`state:"ok"`): `limitHistory[]`, the weekly-limit samples the board keeps in its local cache,
 as printed by `tmt ops limits --json` (a read-only command; it needs no Core and never writes): `provider` (a driver
 ID), an optional `account` (`{key,label}` as Core names it in `rateLimits.account`, present only for an account
@@ -2397,7 +2404,8 @@ argument.
 **Bounds.** The door never schedules a read. One request at a time runs a given route; concurrent
 requests wait for it (at most 12 seconds in total, then `timeout`), and a finished answer, ok or
 unavailable, answers every request for the next 5 seconds, so any number of tabs cost at most one read
-per route per 5 seconds. Nothing runs between requests and nothing is persisted. Each subprocess
+per route per 5 seconds. The settings answer is not kept: only requests that overlap share it, so a page that
+is loaded again after a change shows the change. Nothing runs between requests and nothing is persisted. Each subprocess
 captures at most 2 MiB of stdout; an answer is at most 256 KiB (settings), 512 KiB (limits) or 1 MiB (Digest) and a larger
 one is `too_large`; each simulation shares the Digest cap, and each range and interval
 pair is its own route. The browser refreshes Digest usage and the simulation it shows

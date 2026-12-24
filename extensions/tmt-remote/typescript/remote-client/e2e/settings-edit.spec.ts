@@ -16,7 +16,7 @@ test.afterAll(() => removeSettingsHost(host));
 
 const row = (page: Page, key: string) => page.locator(`[data-key="${key}"]`);
 const status = (page: Page, key: string) => row(page, key).locator('.tmt-settings-value-status');
-/** Opens General and waits until Remote has answered what this browser may change. */
+/** Opens General and waits until it says what this browser may change. */
 async function open(page: Page, state: string, width = 1440, theme = 'light') {
   await openSettings(page, host, origin, { section: 'general', state, width, theme });
   await expect(page.locator('.tmt-settings-access')).not.toBeEmpty();

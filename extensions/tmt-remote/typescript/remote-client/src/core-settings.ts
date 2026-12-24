@@ -6,13 +6,10 @@
 import type { Session } from './device.js';
 import { exact, object, valid } from './management-codec.js';
 import { ClientError, RefusalError, verifiedSessionRequest } from './operations.js';
-import type { CoreSettingGroup, CoreValue } from './settings-source.js';
+import type { CoreAccess, CoreSettingGroup, CoreValue } from './settings-source.js';
 
-export interface CoreSettingsView {
+export interface CoreSettingsView extends CoreAccess {
   groups: readonly CoreSettingGroup[];
-  /** The keys this browser may change now; empty with a `readOnlyReason`. */
-  writable: readonly string[];
-  readOnlyReason: null | 'local_cli_required';
 }
 export interface CoreSettingChange {
   key: string;
@@ -43,13 +40,17 @@ function groups(value: unknown): readonly CoreSettingGroup[] {
   }
   return value as CoreSettingGroup[];
 }
+/** The two members that the signed view and the door's settings read have in common. */
+export function coreAccess({ writable, readOnlyReason }: Partial<CoreAccess>): CoreAccess {
+  valid(Array.isArray(writable) && writable.every((key) => typeof key === 'string'));
+  valid(readOnlyReason === null || readOnlyReason === 'local_cli_required');
+  valid(readOnlyReason === null || writable!.length === 0);
+  return { writable, readOnlyReason } as CoreAccess;
+}
 function view(value: unknown): CoreSettingsView {
   const row = object(value);
   exact(row, ['groups', 'writable', 'readOnlyReason']);
-  valid(Array.isArray(row.writable) && row.writable.every((key) => typeof key === 'string'));
-  valid(row.readOnlyReason === null || row.readOnlyReason === 'local_cli_required');
-  valid(row.readOnlyReason === null || row.writable.length === 0);
-  return { ...row, groups: groups(row.groups) } as CoreSettingsView;
+  return { groups: groups(row.groups), ...coreAccess(row) };
 }
 function outcome(value: unknown): CoreSettingOutcome {
   const row = object(value);

@@ -1,6 +1,6 @@
 /** Core's settings catalog as the owner read `config` serves it, with a made-up name. */
 import type { CoreSettings } from '../src/core-settings.js';
-import type { CoreSettingGroup, CoreValue } from '../src/settings-source.js';
+import type { CoreAccess, CoreSettingGroup, CoreValue } from '../src/settings-source.js';
 
 export const catalogGroups: readonly CoreSettingGroup[] = [
   {
@@ -575,6 +575,11 @@ const WRITABLE = [
   'exchange.retentionDays',
 ];
 
+export const sampleAccess = (mode: string): CoreAccess =>
+  mode === 'other-browser'
+    ? { writable: [], readOnlyReason: 'local_cli_required' }
+    : { writable: WRITABLE, readOnlyReason: null };
+
 /** Stands in for the signed operations: it keeps the values, and answers as `mode` says. */
 export function sampleRemote(mode: string): CoreSettings | undefined {
   if (
@@ -600,12 +605,7 @@ export function sampleRemote(mode: string): CoreSettings | undefined {
   return {
     async show() {
       await answered();
-      const chosen = mode !== 'other-browser';
-      return {
-        groups: structuredClone(groups),
-        writable: chosen ? WRITABLE : [],
-        readOnlyReason: chosen ? null : 'local_cli_required',
-      };
+      return { groups: structuredClone(groups), ...sampleAccess(mode) };
     },
     async set({ key, value }) {
       await answered();

@@ -110,7 +110,20 @@ var writable = []string{
 // Writable reports whether key is on the closed list.
 func Writable(key string) bool { return slices.Contains(writable, key) }
 
-// WritableKeys are the keys of the closed list that this Core lists.
-func (g Groups) WritableKeys() []string {
-	return slices.DeleteFunc(slices.Clone(writable), func(key string) bool { _, ok := g.Setting(key); return !ok })
+// Access tells a browser what it may change now. It describes and authorizes
+// nothing: every change is checked again.
+type Access struct {
+	Writable []string `json:"writable"`
+	// ReadOnlyReason says why Writable is empty for a browser that is not the
+	// chosen owner browser.
+	ReadOnlyReason *string `json:"readOnlyReason"`
+}
+
+// Access is what the chosen owner browser, or any other one, may change: the
+// keys of the closed list that this Core lists, or none.
+func (g Groups) Access(chosen bool) Access {
+	if !chosen {
+		return Access{Writable: []string{}, ReadOnlyReason: new("local_cli_required")}
+	}
+	return Access{Writable: slices.DeleteFunc(slices.Clone(writable), func(key string) bool { _, ok := g.Setting(key); return !ok })}
 }

@@ -9692,6 +9692,16 @@ function groups(value) {
 	}
 	return value;
 }
+/** The two members that the signed view and the door's settings read have in common. */
+function coreAccess({ writable, readOnlyReason }) {
+	valid(Array.isArray(writable) && writable.every((key) => typeof key === "string"));
+	valid(readOnlyReason === null || readOnlyReason === "local_cli_required");
+	valid(readOnlyReason === null || writable.length === 0);
+	return {
+		writable,
+		readOnlyReason
+	};
+}
 function view(value) {
 	const row = object(value);
 	exact(row, [
@@ -9699,12 +9709,9 @@ function view(value) {
 		"writable",
 		"readOnlyReason"
 	]);
-	valid(Array.isArray(row.writable) && row.writable.every((key) => typeof key === "string"));
-	valid(row.readOnlyReason === null || row.readOnlyReason === "local_cli_required");
-	valid(row.readOnlyReason === null || row.writable.length === 0);
 	return {
-		...row,
-		groups: groups(row.groups)
+		groups: groups(row.groups),
+		...coreAccess(row)
 	};
 }
 function outcome(value) {
@@ -10242,7 +10249,7 @@ function unavailableCard(reason) {
 	card.append(warning);
 	return card;
 }
-/** `remote` asks Remote what this browser may change; without it the settings are only shown. */
+/** `remote` sends a change; without it, or without `part.access`, the settings are only shown. */
 function coreSettingsView(part, remote, signal) {
 	if (part.unavailable || !part.rows.length) return [unavailableCard(part.unavailable ?? "There are no settings to show.")];
 	const top = element$1("div", "tmt-settings-find");
@@ -10283,6 +10290,16 @@ function coreSettingsView(part, remote, signal) {
 		};
 	});
 	let writable = [];
+	const allow = (now) => {
+		({writable} = now);
+		if (now.readOnlyReason === null) {
+			access.textContent = "A change is saved at once.";
+			return;
+		}
+		const how = element$1("a", "tmt-settings-link", "Choose this browser");
+		how.href = "/remote/settings";
+		access.replaceChildren("Only the browser that you chose as owner browser can change these. ", how);
+	};
 	const show = (rows) => {
 		const now = new Map(rows.flatMap(({ settings }) => settings).map((each) => [each.key, each]));
 		for (const row of groups.flatMap(({ rows }) => rows)) {
@@ -10311,7 +10328,7 @@ function coreSettingsView(part, remote, signal) {
 			if (result.state === "refused") return REFUSED[result.reason];
 			try {
 				const view = await remote.show();
-				({writable} = view);
+				allow(view);
 				show(view.groups);
 				const held = view.groups.flatMap(({ settings }) => settings).find(({ key }) => key === setting.key);
 				const wanted = value ?? setting.default;
@@ -10321,20 +10338,10 @@ function coreSettingsView(part, remote, signal) {
 			}
 		}
 	};
-	remote?.show().then((view) => {
-		if (signal?.aborted) return;
-		({writable} = view);
-		show(view.groups);
-		if (view.readOnlyReason === null) {
-			access.textContent = "A change is saved at once.";
-			return;
-		}
-		const how = element$1("a", "tmt-settings-link", "Choose this browser");
-		how.href = "/remote/settings";
-		access.replaceChildren("Only the browser that you chose as owner browser can change these. ", how);
-	}).catch(() => {
-		if (!signal?.aborted) access.textContent = "These are only shown: this browser could not ask to change them.";
-	});
+	if (remote && part.access) {
+		allow(part.access);
+		show(part.rows);
+	}
 	let unfolded = false;
 	let searching = false;
 	input.addEventListener("input", () => {
@@ -10715,7 +10722,10 @@ var CONFIG_REASONS = {
 var settingsSource = { async read(signal) {
 	const answer = await ownerRead("config", signal);
 	const settings = unavailableSettings(notInBrowser("TMT settings", "tmt config show"));
-	settings.general = answer.state === "ok" ? { rows: answer.payload.groups } : {
+	settings.general = answer.state === "ok" ? {
+		rows: answer.payload.groups,
+		access: coreAccess(answer.payload)
+	} : {
 		rows: [],
 		unavailable: CONFIG_REASONS[answer.state === "unavailable" ? answer.reason : answer.state]
 	};

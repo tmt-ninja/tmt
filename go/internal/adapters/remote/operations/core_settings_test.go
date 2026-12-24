@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/session"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
@@ -319,5 +320,74 @@ func TestALostCoreSettingAnswerIsReadNotRepeated(t *testing.T) {
 	}
 	if writes != 1 {
 		t.Fatalf("Core was asked to write %d times", writes)
+	}
+}
+
+// The page learns from the door's settings read what this browser may change;
+// the signed operation says the same. Neither authorizes a change.
+func TestBothSettingsReadsAgreeOnWhatABrowserMayChange(t *testing.T) {
+	core := newCoreFixture(t)
+	core.write("config.json", storedConfig)
+	h := loopbackWithCore(t, "browser", 0, core)
+	page := h.tab()
+	sequence := 0
+	ask := func(operation string, input any) map[string]any {
+		t.Helper()
+		sequence++
+		answer, _ := h.exchange(h.wire(page.id, sequence, "core.settings."+operation, mustJSON(input)), h.origin, "", 200)
+		return answer
+	}
+	choose := func(client string) {
+		t.Helper()
+		if err := h.sessions.WithStoreOnly(func(store *remotestore.Store) error {
+			_, err := store.Designate(t.Context(), client, h.origin)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agree := func(state string, writable []any, reason any) {
+		t.Helper()
+		var read map[string]any
+		if err := json.Unmarshal([]byte(h.get(page.cookie, testPrefix+"/x/-/config", 200)), &read); err != nil || read["state"] != "ok" {
+			t.Fatal(state, read, err)
+		}
+		shown := ask("show", object_())
+		for name, answer := range map[string]map[string]any{"the door": read, "the operation": shown} {
+			why, named := answer["readOnlyReason"]
+			if !equalJSON(t, answer["writable"], writable) || !named || why != reason {
+				t.Fatalf("%s, %s: writable %v, reason %v", state, name, answer["writable"], why)
+			}
+		}
+		if !equalJSON(t, read["groups"], shown["groups"]) {
+			t.Fatalf("%s: groups differ", state)
+		}
+	}
+	refused := func(state string) {
+		t.Helper()
+		got := ask("set", object_("key", "preambleEvery", "seen", 5, "value", 10))
+		data, err := os.ReadFile(filepath.Join(core.root, "config.json"))
+		if path(got, "error", "code") != "REMOTE_MANAGEMENT_READ_ONLY" || err != nil || string(data) != storedConfig {
+			t.Fatal(state, got, string(data), err)
+		}
+	}
+	all, none := []any{"preambleEvery", "ui.paneBadge"}, []any{}
+	other := (&browser{ownerDoor: h.ownerDoor}).pair()
+
+	agree("a paired browser that was not chosen", none, "local_cli_required")
+	refused("a paired browser that was not chosen")
+	choose(h.grant.ClientID)
+	agree("the chosen browser", all, nil)
+	// The answer that tabs share is fresh for some seconds; the right is not part of it.
+	choose(other.ClientID)
+	agree("the choice was just withdrawn", none, "local_cli_required")
+	refused("the choice was just withdrawn")
+	choose(h.grant.ClientID)
+	agree("chosen again", all, nil)
+	h.oracle("UPDATE members SET role='user'")
+	agree("a guest", none, "local_cli_required")
+	refused("a guest")
+	if h.get("", testPrefix+"/x/-/config", 404) != "{}" {
+		t.Fatal("a request without a session got an answer")
 	}
 }

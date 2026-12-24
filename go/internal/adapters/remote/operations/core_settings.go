@@ -41,11 +41,8 @@ func (o *Operations) coreSettings(ctx context.Context, permit *session.Permit) (
 }
 
 type coreSettingsView struct {
-	Groups   coresettings.Groups `json:"groups"`
-	Writable []string            `json:"writable"`
-	// ReadOnlyReason says why Writable is empty for a browser that is not the
-	// chosen owner browser.
-	ReadOnlyReason *string `json:"readOnlyReason"`
+	Groups coresettings.Groups `json:"groups"`
+	coresettings.Access
 }
 
 func (o *Operations) showCoreSettings(ctx context.Context, permit *session.Permit) ([]byte, error) {
@@ -59,19 +56,11 @@ func (o *Operations) showCoreSettings(ctx context.Context, permit *session.Permi
 	if err != nil {
 		return nil, err
 	}
-	view := coreSettingsView{Groups: groups, Writable: []string{}}
-	if _, err := permit.WithStore(ctx, func(store *remotestore.Store) error {
-		chosen, err := store.Administers(ctx, permit.Grant)
-		if chosen {
-			view.Writable = groups.WritableKeys()
-		} else {
-			view.ReadOnlyReason = new("local_cli_required")
-		}
-		return err
-	}); err != nil {
+	chosen, err := permit.ChosenBrowser(ctx)
+	if err != nil {
 		return nil, err
 	}
-	return permit.Response(ctx, view)
+	return permit.Response(ctx, coreSettingsView{groups, groups.Access(chosen)})
 }
 
 // setCoreSetting reads the setting again, compares it with what the person saw

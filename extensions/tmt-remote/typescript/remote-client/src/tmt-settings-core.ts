@@ -11,7 +11,13 @@ import type { CoreSettingOutcome, CoreSettings } from './core-settings.js';
 import { notAvailable } from './not-available.js';
 import { settingControl, type SettingControl } from './tmt-settings-control.js';
 import { element, settingsCard, settingsNotice } from './tmt-settings-parts.js';
-import type { CoreSetting, CoreSettingGroup, CoreValue, Part } from './settings-source.js';
+import type {
+  CoreAccess,
+  CoreSetting,
+  CoreSettingGroup,
+  CoreValue,
+  TmtSettings,
+} from './settings-source.js';
 
 const SAVED_MS = 4000;
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
@@ -256,9 +262,9 @@ function unavailableCard(reason: string): HTMLElement {
   return card;
 }
 
-/** `remote` asks Remote what this browser may change; without it the settings are only shown. */
+/** `remote` sends a change; without it, or without `part.access`, the settings are only shown. */
 export function coreSettingsView(
-  part: Part<CoreSettingGroup>,
+  part: TmtSettings['general'],
   remote?: CoreSettings,
   signal?: AbortSignal,
 ): HTMLElement[] {
@@ -304,6 +310,19 @@ export function coreSettingsView(
   });
 
   let writable: readonly string[] = [];
+  const allow = (now: CoreAccess) => {
+    ({ writable } = now);
+    if (now.readOnlyReason === null) {
+      access.textContent = 'A change is saved at once.';
+      return;
+    }
+    const how = element('a', 'tmt-settings-link', 'Choose this browser');
+    how.href = '/remote/settings';
+    access.replaceChildren(
+      'Only the browser that you chose as owner browser can change these. ',
+      how,
+    );
+  };
   const show = (rows: readonly CoreSettingGroup[]) => {
     const now = new Map(rows.flatMap(({ settings }) => settings).map((each) => [each.key, each]));
     for (const row of groups.flatMap(({ rows }) => rows)) {
@@ -329,7 +348,7 @@ export function coreSettingsView(
       // The change may have happened. Read what holds; never send it again.
       try {
         const view = await remote!.show();
-        ({ writable } = view);
+        allow(view);
         show(view.groups);
         const held = view.groups
           .flatMap(({ settings }) => settings)
@@ -341,27 +360,10 @@ export function coreSettingsView(
       }
     },
   };
-  void remote
-    ?.show()
-    .then((view) => {
-      if (signal?.aborted) return;
-      ({ writable } = view);
-      show(view.groups);
-      if (view.readOnlyReason === null) {
-        access.textContent = 'A change is saved at once.';
-        return;
-      }
-      const how = element('a', 'tmt-settings-link', 'Choose this browser');
-      how.href = '/remote/settings';
-      access.replaceChildren(
-        'Only the browser that you chose as owner browser can change these. ',
-        how,
-      );
-    })
-    .catch(() => {
-      if (!signal?.aborted)
-        access.textContent = 'These are only shown: this browser could not ask to change them.';
-    });
+  if (remote && part.access) {
+    allow(part.access);
+    show(part.rows);
+  }
 
   let unfolded = false;
   let searching = false;
