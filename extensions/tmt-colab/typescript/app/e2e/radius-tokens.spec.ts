@@ -1,6 +1,7 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { mount, openChat, attach, send } from '../test/attachment-page.js';
 import { pageAction } from '../test/page-actions.js';
+import { sheetMarkers } from './sheet-markers.js';
 
 // Rounded authoring controls distinguish field, card, menu and pill roles.
 const radius = (locator: Locator) =>
@@ -97,10 +98,7 @@ test('the group marker is a pill', async ({ page }) => {
   const fixture = '/test/ask-page-browser.tsx';
   await page.evaluate(async (path) => (await import(path)).mount({ creator: true }), fixture);
   await page.evaluate(async (path) => (await import(path)).annotationLook(), fixture);
-  const group = page
-    .frameLocator('#ask-page-fixture iframe')
-    .locator('.annotation-number[data-colab-group]')
-    .first();
+  const group = sheetMarkers(page, '.annotation-number[data-colab-group]').first();
   // One retried read: the frame redraws its markers on each resolve (#6356).
   await expect(group).toHaveCSS('border-top-left-radius', '999px');
 });

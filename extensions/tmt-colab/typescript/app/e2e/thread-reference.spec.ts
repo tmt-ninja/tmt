@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { commentsClose, commentsRegion } from '../test/comments-region.js';
+import { sheetMarkers } from './sheet-markers.js';
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: import('@playwright/test').Page, method: string, argument?: unknown) {
   return page.evaluate(
@@ -38,7 +39,7 @@ for (const width of [390, 1440])
       await reference.click();
       await expect(page.locator('#ask-page-fixture').getByTestId('comments-panel')).toBeVisible();
       await expect(page.locator('#ask-page-fixture').getByText('Opening note')).toBeVisible();
-      await expect(frame.locator('.annotation-number[data-colab-selected]')).toHaveCount(1);
+      await expect(sheetMarkers(page, '.annotation-number[data-colab-selected]')).toHaveCount(1);
       await page.screenshot({ path: `${folder}/thread-reference-open-${width}-${theme}.png` });
     });
 

@@ -321,6 +321,27 @@ IDs are never reused. A removed case leaves a gap.
   `typescript/app/e2e/live.spec.ts`; the limits themselves in `typescript/app/test/fold.test.ts`.
 - **Origin:** #8944
 
+### QA-057 Read an HTML page with a design of its own
+
+- **Kind:** visual
+- **Severity:** medium
+- **Steps:**
+  1. Publish three HTML pages without a column layout: one with a colored banner from edge to edge, one
+     with a dark background, one plain white. Give each three headings and three comments.
+  2. Open each at 1440, 980 and 390 px, in the light and the dark theme.
+  3. Hover the outline's strip, choose a heading, pin the outline, open Chat and close it.
+  4. Select text and comment on it. Click a comment marker.
+  5. Repeat on a phone with a page whose words reach its very edge.
+- **Expected:** The page is one sheet with the same space at both sides, round corners and a thin line
+  that shows in both themes; its background reaches every edge. Colab's title and the sheet share one left
+  edge. The outline is at the left, the markers are at the right, each level with its passage. The commented
+  passage is marked in both themes. The sheet does not move or change its width while the page loads, or
+  when a comment arrives. On a phone it has the full width and no marker covers a word.
+- **Reproduce:** the browser tests below fail on a version without the change.
+- **Verify:** look at the captures the browser tests write, all three pages, widths and themes.
+- **Automated by:** `typescript/app/e2e/html-sheet.spec.ts`. The look itself is checked by eye.
+- **Origin:** #9003
+
 ### QA-017 Check About and compact a page
 
 - **Kind:** functional

@@ -3,6 +3,7 @@ import { commentsRegion, discussionThread } from '../test/comments-region.js';
 import { text } from '../src/strings.js';
 import { chooseThreadFilter, pageAction, selectDiscussion } from '../test/page-actions.js';
 import { slowFrame } from './slow-frame.js';
+import { sheetMarkers } from './sheet-markers.js';
 
 /**
  * An admitted update on a large page re-renders what changed. A reply to one thread updates that
@@ -63,7 +64,7 @@ test('a large page draws every thread mark when matching takes many slices', asy
   await page.goto('/');
   await run(page, 'mount', { statusAgents: true });
   await run(page, 'largePage', { paragraphs: 400, threads: 120 });
-  await expect(frame(page).locator('[data-colab-thread]')).toHaveCount(120);
+  await expect(sheetMarkers(page)).toHaveCount(120);
 });
 
 // The paired-writers page has 40 sections and a script. Cover the same restore on a
@@ -103,7 +104,7 @@ for (const scripted of [false, true]) {
     else await expect(renderer).toHaveAttribute('data-render-id', before!);
     await expect(thread).toHaveAttribute('data-anchor', 'attached');
     await expect(warning).toHaveCount(0);
-    await expect(frame(page).locator('[data-colab-thread]')).toHaveCount(1);
+    await expect(sheetMarkers(page)).toHaveCount(1);
 
     // Check again after Live republishes the same discussion with a new reply.
     await run(page, 'updateWindowReply');
@@ -186,7 +187,7 @@ test('a reply on a large page updates its thread and leaves the document alone',
   await page.goto('/');
   await run(page, 'mount', { statusAgents: true });
   await run(page, 'largePage', { paragraphs: 400, threads: 120 });
-  await expect(frame(page).locator('[data-colab-thread]')).toHaveCount(120);
+  await expect(sheetMarkers(page)).toHaveCount(120);
   await (await pageAction(page, 'Comments')).click();
   const drawer = commentsRegion(page);
   // Open the target card directly. Walking back from the newest thread renders
@@ -218,7 +219,7 @@ test('an update that changes no thread leaves the document alone on a large page
   await page.goto('/');
   await run(page, 'mount', { statusAgents: true });
   await run(page, 'largePage', { paragraphs: 400, threads: 120 });
-  await expect(frame(page).locator('[data-colab-thread]')).toHaveCount(120);
+  await expect(sheetMarkers(page)).toHaveCount(120);
   const before = await quiet(page);
   // Live publishes a fresh copy of the whole projection; here only the title differs.
   await run(page, 'unrelatedWindowUpdate');
@@ -233,6 +234,6 @@ test('an update that changes no thread leaves the document alone on a large page
   await expect(frame(page).getByText('Content added after the threads.')).toBeVisible();
   await expect(renderer).not.toHaveAttribute('data-source-digest', digest!);
   await expect(renderer).toHaveAttribute('data-render-id', renderId!);
-  await expect(frame(page).locator('[data-colab-thread]')).toHaveCount(120);
+  await expect(sheetMarkers(page)).toHaveCount(120);
   expect((await quiet(page))['colab.render.highlight']).toBe(before['colab.render.highlight']);
 });

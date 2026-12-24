@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { capturePath } from './captures.js';
 import { commentsClose, commentsRegion, discussionThread } from '../test/comments-region.js';
 import { attach } from '../test/attachment-page.js';
+import { sheetMarkers } from './sheet-markers.js';
 
 /**
  * A reply that arrives while the reader is in a thread never moves the composer under them
@@ -83,8 +84,7 @@ test('a reply that arrives grows the thread above a composer that stays where it
   await expect(input).toHaveText('A draft', { useInnerText: true });
 });
 
-const marker = (page: Page, index: number) =>
-  page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]').nth(index);
+const marker = (page: Page, index: number) => sheetMarkers(page).nth(index);
 async function twoThreads(page: Page) {
   await page.goto('/');
   await run(page, 'mount');
@@ -126,7 +126,7 @@ test('a Discussion view switched to another thread starts from that thread’s o
 async function history(page: Page, attachments = false) {
   await page.goto('/');
   await run(page, 'mount', { history: 'thread', attachments });
-  await page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]').click();
+  await sheetMarkers(page).click();
   const thread = page.getByTestId('comment-thread');
   await expect(thread).toBeVisible();
   await settled(thread);

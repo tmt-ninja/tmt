@@ -2,6 +2,7 @@ import { pageAction, commentsAction, showResolvedOn } from '../test/page-actions
 import { commentsRegion, openCard } from '../test/comments-region.js';
 import { capturePath } from './captures.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { sheetMarkers } from './sheet-markers.js';
 
 const fixture = '/test/ask-page-browser.tsx';
 
@@ -23,7 +24,7 @@ async function open(page: Page) {
   await openCard(page);
   return {
     toggle: commentsAction(host),
-    markers: page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]'),
+    markers: sheetMarkers(page),
     // The Discussion view's status line, once a thread is open.
     state: page.getByTestId('discussion-state'),
   };

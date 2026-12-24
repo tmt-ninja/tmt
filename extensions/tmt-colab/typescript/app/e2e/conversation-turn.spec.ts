@@ -10,6 +10,7 @@ import {
   discussionThread,
   openCard,
 } from '../test/comments-region.js';
+import { sheetMarkers } from './sheet-markers.js';
 const captureDir =
   process.env.COLAB_TURN_CAPTURE_DIR ?? (captureForReview ? captureDirectory() : undefined);
 const request = 'Explain <img src=x onerror=alert(1)> in this selection.\nKeep the exact text.';
@@ -52,7 +53,7 @@ async function mount(page: Page, surface: 'thread' | 'chat', state = 'waiting') 
   if (surface === 'thread') {
     // The previous surface may have left Chat open over the phone's marker (#7572).
     await dismissOpen(host);
-    await page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]').click();
+    await sheetMarkers(page).click();
     await expect(page.getByTestId('comment-thread')).toHaveAttribute('data-layout', 'discussion');
   } else {
     const toggle = await pageAction(host, 'Chat');

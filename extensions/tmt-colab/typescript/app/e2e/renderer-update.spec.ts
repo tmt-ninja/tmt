@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import { discussionThread } from '../test/comments-region.js';
 import { servePageRuntime } from './page-runtime.js';
+import { sheetMarkers } from './sheet-markers.js';
 
 /**
  * A source change reaches the open frame in place when the page holds no script (#5022): the same
@@ -41,7 +42,7 @@ async function open(page: Page) {
   await run(page, 'largePage', { paragraphs: 3, threads: 3 });
   await run(page, 'change', long());
   await expect(frame(page).locator('#field')).toBeVisible();
-  await expect(frame(page).locator('[data-colab-thread]')).toHaveCount(3);
+  await expect(sheetMarkers(page)).toHaveCount(3);
   await (await frameDocument(page)).evaluate(() => Object.assign(window, { sameDocument: true }));
   return iframe(page).getAttribute('data-render-id');
 }
@@ -60,12 +61,9 @@ test('a one-line edit of a script-free page keeps the frame, its state and its o
   await doc.locator('#more summary').click();
   await expect(doc.locator('#more')).toHaveAttribute('open', '');
   await expect(doc.locator('#icon svg')).toHaveCount(1);
-  const threadId = await frame(page)
-    .locator('[data-colab-thread]')
-    .nth(1)
-    .getAttribute('data-colab-thread');
+  const threadId = await sheetMarkers(page).nth(1).getAttribute('data-colab-thread');
   expect(threadId).not.toBeNull();
-  const marker = frame(page).locator(`[data-colab-thread=${JSON.stringify(threadId)}]`);
+  const marker = sheetMarkers(page, `[data-colab-thread=${JSON.stringify(threadId)}]`);
   await expect(marker).toHaveCount(1);
   await marker.click();
   const discussion = discussionThread(page);
@@ -81,6 +79,10 @@ test('a one-line edit of a script-free page keeps the frame, its state and its o
     })
     .toEqual(expect.any(Number));
 
+  // The open panel makes the sheet narrower than the frame's step to smaller type (#9003), and the
+  // browser keeps the same row in view. From here only the edit could move it.
+  const scrolled = await doc.locator('#scroller').evaluate((node) => node.scrollTop);
+  expect(scrolled).toBeGreaterThan(100);
   const digest = await iframe(page).getAttribute('data-source-digest');
   await run(
     page,
@@ -91,12 +93,12 @@ test('a one-line edit of a script-free page keeps the frame, its state and its o
   await expect(iframe(page)).not.toHaveAttribute('data-source-digest', digest!);
   await expect(iframe(page)).toHaveAttribute('data-render-id', renderId!);
   expect(await sameDocument(page)).toBe(true);
-  expect(await doc.locator('#scroller').evaluate((node) => node.scrollTop)).toBe(200);
+  expect(await doc.locator('#scroller').evaluate((node) => node.scrollTop)).toBe(scrolled);
   await expect(doc.locator('#field')).toHaveValue('typed by the reader');
   await expect(doc.locator('#more')).toHaveAttribute('open', '');
   // The icon the frame drew stays drawn, and the highlights come back, placed below the new line.
   await expect(doc.locator('#icon svg')).toHaveCount(1);
-  await expect(frame(page).locator('[data-colab-thread]')).toHaveCount(3);
+  await expect(sheetMarkers(page)).toHaveCount(3);
   await expect(marker).toHaveCount(1);
   await expect.poll(async () => (await marker.boundingBox())?.y).toBeGreaterThan(before! + 10);
   await expect(discussion).toHaveAttribute('data-thread-id', openThreadId!);

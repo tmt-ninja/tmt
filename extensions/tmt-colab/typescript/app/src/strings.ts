@@ -79,6 +79,13 @@ export const text = {
     commentSend: 'Send comment',
   },
   updatedJustNow: 'Updated just now',
+  /** The comment markers beside an HTML page's sheet (#9003). */
+  sheetMarker: {
+    thread: (ordinal: number, quote: string) => `Thread ${ordinal}: ${quote}`,
+    threads: (ordinals: readonly number[]) => `${ordinals.length} threads: ${ordinals.join(', ')}`,
+    open: (title: string) => `Open annotation: ${title}`,
+    openList: (title: string) => `Open the thread list: ${title}`,
+  },
   /** An agent's lock on blocks of the page (#8722). */
   blockLock: {
     here: 'is changing this',

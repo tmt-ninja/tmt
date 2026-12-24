@@ -134,7 +134,8 @@ for (const layout of ['freeform', 'canvas', undefined] as const)
     // body { max-width: 900px; margin: auto; padding: 24px } is a 948 px box, and the section keeps
     // its 700 px cap (734 with its padding and border).
     const heading = await edges(frame(page).locator('#b1'));
-    expect(heading.left).toBeCloseTo((size - LANE - 948) / 2 + 24, 0);
+    // The marker lane is beside the sheet (#9003), so the box is centred in the whole frame.
+    expect(heading.left).toBeCloseTo((size - 948) / 2 + 24, 0);
     const section = await edges(frame(page).locator('#b3'));
     expect(section.right - section.left).toBeCloseTo(734, 0);
     const stubborn = await edges(frame(page).locator('#stubborn'));

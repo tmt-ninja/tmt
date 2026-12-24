@@ -3213,3 +3213,120 @@ p.question-history,
     }
   }
 }
+
+/* A page with a design of its own is a sheet on Colab's paper (#9003): the same space at both sides, a
+   card's corners and a thin line, and the page's own background to every edge. The outline stands in the
+   space at the left, the comment markers in the one at the right, so nothing of Colab lies on the page.
+   The space is there from the first paint, with or without an outline and comments: nothing moves. */
+.canvas[data-sheet] {
+  --colab-sheet-side: calc(
+    var(--tmt-ui-shell-bar-padding, 16px) + var(--colab-outline-strip-width) + var(--tmt-ui-space-l)
+  );
+}
+.html-outline-space {
+  display: none;
+}
+@media (max-width: 640px) {
+  /* As tall as the phone's outline bar: its button and two lines. */
+  .html-outline-space {
+    display: block;
+    block-size: 42px;
+  }
+}
+.sheet-markers {
+  position: relative;
+  z-index: 1;
+  block-size: 0;
+}
+.sheet-markers > .annotation-number {
+  position: absolute;
+  inset-inline-end: 2px;
+  cursor: pointer;
+}
+@media (min-width: 641px) {
+  .canvas[data-sheet] {
+    padding-block-end: var(--tmt-ui-space-l);
+  }
+  .canvas[data-sheet] > .frame-host {
+    margin-inline: var(--colab-sheet-start, var(--colab-sheet-side)) var(--colab-sheet-side);
+    /* A short page and the space under it fill the window, and do not scroll it. */
+    min-height: calc(
+      100dvh - var(--page-bar-size) - var(--tmt-ui-shell-lead, 0px) -
+        var(--colab-work-band-size, 0px) - var(--tmt-ui-space-l)
+    );
+    overflow: clip;
+    border-radius: var(--tmt-ui-radius-card);
+    /* A ring, not a border: the frame keeps the size it is measured at. */
+    box-shadow: 0 0 0 var(--tmt-ui-rule-width) var(--tmt-ui-surface-rule);
+  }
+  /* White behind the round corners would show around a dark page. */
+  .canvas[data-sheet] > .frame-host {
+    background: none;
+  }
+  .canvas[data-sheet] > .frame-host > iframe {
+    border-radius: inherit;
+  }
+  /* A dark page paints its own ground. */
+  .canvas[data-sheet] > .frame-host[data-dark-page] > iframe {
+    background: none;
+  }
+  .canvas[data-sheet] > :is(.html-shell-column, .inline-block-layer:not(.question-inline)) {
+    inset-inline: var(--colab-sheet-start, var(--colab-sheet-side)) var(--colab-sheet-side);
+  }
+  .canvas[data-sheet] > .html-shell-column {
+    padding-inline: 0;
+  }
+  .canvas[data-sheet] > .inline-block-layer:not(.question-inline) {
+    padding-inline: 24px;
+  }
+  /* A question's place is given in the frame. */
+  .canvas[data-sheet] .question-inline {
+    margin-inline-start: var(--colab-sheet-start, var(--colab-sheet-side));
+  }
+  .canvas[data-sheet] > .page-cards {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: var(--colab-sheet-start, var(--colab-sheet-side)) var(--colab-sheet-side);
+  }
+  .canvas[data-sheet] > .related-pages {
+    margin-inline: var(--colab-sheet-start, var(--colab-sheet-side)) var(--colab-sheet-side);
+  }
+  .canvas[data-sheet] > .sheet-markers {
+    margin-inline-end: var(--colab-sheet-side);
+  }
+  .canvas[data-sheet] > .sheet-markers > .annotation-number {
+    inset-inline: calc(100% + var(--tmt-ui-space-s)) auto;
+  }
+  .workspace:has(> .canvas[data-sheet]) > .page-mobile-title {
+    padding-inline: calc(
+      var(--tmt-ui-shell-bar-padding, 16px) + var(--colab-outline-strip-width) +
+        var(--tmt-ui-space-l)
+    );
+  }
+  .canvas[data-sheet] > .html-outline {
+    inset-inline: var(--tmt-ui-shell-bar-padding, 16px) auto;
+  }
+  .canvas[data-sheet] > .html-outline[data-compact] .page-outline {
+    align-items: flex-start;
+    padding-inline: 0;
+  }
+  .canvas[data-sheet] > .html-outline[data-compact] .page-outline-list {
+    inset-inline: 0 auto;
+  }
+  .canvas[data-sheet] > .html-outline .page-outline-strip:not([aria-expanded='true'], :hover) {
+    background: none;
+  }
+  .workspace:has(> .canvas[data-sheet] > .html-outline > .page-outline[data-inline-pinned])
+    > .page-mobile-title {
+    padding-inline-start: calc(
+      var(--tmt-ui-shell-bar-padding, 16px) + var(--colab-outline-pinned-width) +
+        var(--tmt-ui-space-l)
+    );
+  }
+  .canvas[data-sheet]:has(> .html-outline > .page-outline[data-inline-pinned]) {
+    --colab-sheet-start: calc(
+      var(--tmt-ui-shell-bar-padding, 16px) + var(--colab-outline-pinned-width) +
+        var(--tmt-ui-space-l)
+    );
+  }
+}

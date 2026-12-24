@@ -233,6 +233,7 @@ import { getTheme, subscribeTheme } from './theme.js';
 import './about-drawer.css';
 import { mountRenderer, MAX_RENDER_SOURCE_BYTES } from './renderer.js';
 import { framedLayout } from './page-layout.js';
+import { SheetMarkers } from './sheet-markers.js';
 import type { RenderState, SelectionRect } from './renderer.js';
 import { localTime } from './expiry.js';
 import { FAILED_MARK, text } from './strings.js';
@@ -1994,7 +1995,13 @@ function OpenPage({
     close();
     if (marker)
       requestAnimationFrame(() => {
-        if (panelsRef.current.panel === null) currentRenderer?.focusThread(marker);
+        if (panelsRef.current.panel !== null) return;
+        // A sheet's markers are beside its frame (#9003).
+        const beside = document.querySelector<HTMLElement>(
+          `[data-sheet-marker="${CSS.escape(marker)}"]`,
+        );
+        if (beside) beside.focus({ preventScroll: true });
+        else currentRenderer?.focusThread(marker);
       });
   };
   const activateChat = useRef<() => boolean>(() => false);
@@ -3024,9 +3031,23 @@ function OpenPage({
     return mentionPages(pageViewSource, (id, signal) => transport.page(id, signal), admitted);
   }, [pageViewSource, transport]);
   const taskCheckbox = useTaskCheckbox(view, snapshot.binding);
+  const openFromMarker = (id: string) => {
+    const thread = latest.current.threads?.find(
+      (value) => `${value.ref.writer}:${value.threadId}` === id && !value.deleted,
+    );
+    if (!thread) return;
+    if (panelsRef.current.panel !== 'comments') discussionMarkerOpener.current = id;
+    openReferenced.current(thread.ref);
+  };
+  const openListFromMarker = (id: string) => {
+    if (panelsRef.current.panel !== 'comments') discussionMarkerOpener.current = id;
+    if (annotationRef.current) closeRef.current(false);
+    panelsRef.current.showList();
+  };
   const {
     resolved: frameResolved,
     anchorsChecked: frameAnchorsChecked,
+    anchorPlaces,
     pageScheme,
     missingAnchor,
     outline: frameOutline,
@@ -3074,20 +3095,8 @@ function OpenPage({
         else if (key === '@') activateChat.current();
         else quickSwitcherOwner.current?.activate();
       },
-      onOpenThread: (id) => {
-        const thread = latest.current.threads?.find(
-          (value) => `${value.ref.writer}:${value.threadId}` === id && !value.deleted,
-        );
-        if (thread) {
-          if (panelsRef.current.panel !== 'comments') discussionMarkerOpener.current = id;
-          openReferenced.current(thread.ref);
-        }
-      },
-      onOpenList: (id) => {
-        if (panelsRef.current.panel !== 'comments') discussionMarkerOpener.current = id;
-        if (annotationRef.current) closeRef.current(false);
-        panelsRef.current.showList();
-      },
+      onOpenThread: openFromMarker,
+      onOpenList: openListFromMarker,
       onAttachmentDownload: (id) => attachmentDownload.request(id),
       onImageDownload: (image) => attachmentDownload.requestImage(image),
     },
@@ -3102,6 +3111,12 @@ function OpenPage({
     [frameOutline],
   );
   const hasHtmlOutline = htmlHeadings.length >= 3;
+  // A phone's outline is a bar above the sheet: its space is there before the frame names the
+  // headings, so the page does not move down when they arrive (#9003).
+  const outlineComing = useMemo(
+    () => view.pageType !== 'blocks' && (view.source.match(/<h[23][\s>]/giu)?.length ?? 0) >= 3,
+    [view.pageType, view.source],
+  );
   const htmlSections = useMemo(
     () => htmlOutlineSections(view.workFacts?.sections ?? [], htmlHeadings),
     [view.workFacts?.sections, htmlHeadings],
@@ -3224,8 +3239,12 @@ function OpenPage({
       readers.delete(measure);
     };
   }, [host]);
-  const htmlOutlineAtEdge =
-    railCollapsed && view.layout === 'column' && wideOutline && htmlStripFits;
+  // A page without Colab's column is a sheet with its outline in the space at its left (#9003).
+  const sheet = view.pageType !== 'blocks' && !framedLayout(view.layout);
+  const sheetStrip = useMedia('(min-width: 901px)');
+  const htmlOutlineAtEdge = sheet
+    ? sheetStrip
+    : railCollapsed && view.layout === 'column' && wideOutline && htmlStripFits;
   // Resolving hides the margin marker; Reopen restores it. Resolved history stays in Comments.
   // A reply or a status change elsewhere leaves this list as it was, so the document is not told
   // to highlight again.
@@ -4557,6 +4576,7 @@ function OpenPage({
           ref={linkCanvas}
           className={view.pageType === 'blocks' ? 'canvas canvas-structured' : 'canvas'}
           data-layout={framedLayout(view.layout) ? view.layout : undefined}
+          data-sheet={sheet || undefined}
           style={{ '--html-outline-height': `${htmlOutlineHeight}px` } as React.CSSProperties}
         >
           {missingAnchor && (
@@ -4612,7 +4632,7 @@ function OpenPage({
             <div
               ref={htmlOutline}
               className="html-outline"
-              data-theme={pageScheme}
+              data-theme={sheet ? undefined : pageScheme}
               data-compact={!htmlOutlineAtEdge || undefined}
             >
               <PageOutline
@@ -4628,11 +4648,28 @@ function OpenPage({
               />
             </div>
           )}
+          {!design && sheet && outlineComing && !frameOutline && (
+            <div className="html-outline-space" aria-hidden />
+          )}
           {!embedded && view.pageType !== 'blocks' && (
             <span className="html-shell-column" data-shell-content-column="padded" aria-hidden />
           )}
           {!blockPage && related}
-          <div className="frame-host" ref={host} hidden={view.pageType === 'blocks'} />
+          {sheet && (
+            <SheetMarkers
+              threads={anchoredThreads}
+              places={anchorPlaces}
+              selected={openThreadId}
+              onOpen={openFromMarker}
+              onOpenList={openListFromMarker}
+            />
+          )}
+          <div
+            className="frame-host"
+            ref={host}
+            hidden={view.pageType === 'blocks'}
+            data-dark-page={pageScheme === 'dark' || undefined}
+          />
           {/* A page of blocks draws its layout, the outline's place and the block column, from its
               first paint, and its blocks when they are read: the title's column comes from this
               layout, so the title never slides into place as the page loads (#7519, #7408). */}

@@ -70,6 +70,7 @@
     "design-system-frame.spec.ts": 77,
     "discussion-panel.spec.ts": 129,
     "document-tabs-steady.spec.ts": 155,
+    "html-sheet.spec.ts": 60,
     "document-images.spec.ts": 16,
     "draft-retention.spec.ts": 54,
     "edit-locks.spec.ts": 28,

@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { openPanel } from '../test/comments-region.js';
 import { commentsAction, pageAction } from '../test/page-actions.js';
 import { capturePath } from './captures.js';
+import { sheetMarkers } from './sheet-markers.js';
 
 /**
  * A page shows its document before its threads and asks are verified. Until then nothing reads
@@ -63,7 +64,7 @@ for (const width of [1440, 390])
     await expect(
       page.locator('[data-inline-reading], [data-inline-review], .inline-block-layer'),
     ).toHaveCount(0);
-    await expect(frame(page).locator('[data-colab-thread]')).toHaveCount(0);
+    await expect(sheetMarkers(page)).toHaveCount(0);
     await capture(page, 'pending', width);
     // The rail accepts a request before verification and holds the control's place.
     const select = page.getByRole('button', { name: 'Selection mode' });
@@ -72,7 +73,7 @@ for (const width of [1440, 390])
     const pending = await placed(page);
     await run(page, 'verifyDiscussion');
     await expect(commentsAction(page)).toHaveAccessibleName('Comments (1)');
-    await expect(frame(page).locator('[data-colab-thread]')).toHaveCount(1);
+    await expect(sheetMarkers(page)).toHaveCount(1);
     await expect(needsYou).toHaveCount(1);
     await expect(select).not.toHaveAttribute('aria-busy', 'true');
     // Nothing the person aims at moves when verification arrives.
@@ -109,7 +110,7 @@ test('the document does not move when verification arrives', async ({ page }) =>
   await open(page);
   const before = await page.locator('#ask-page-fixture iframe').boundingBox();
   await run(page, 'verifyDiscussion');
-  await expect(frame(page).locator('[data-colab-thread]')).toHaveCount(1);
+  await expect(sheetMarkers(page)).toHaveCount(1);
   expect(await page.locator('#ask-page-fixture iframe').boundingBox()).toEqual(before);
 });
 

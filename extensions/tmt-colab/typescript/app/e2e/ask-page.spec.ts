@@ -14,6 +14,7 @@ import { captureForReview, capturePath } from './captures.js';
 import { text } from '../src/strings.js';
 import { destination, id } from '../test/ask-fixtures.js';
 import { topmostAtViewerCorner } from '../test/layer-order.js';
+import { sheetMarkers } from './sheet-markers.js';
 /** Pages of tests whose cases run as steps, each case with one load. */
 const stepped = new WeakSet<Page>();
 async function load(page: Page) {
@@ -404,6 +405,36 @@ test('Chat keeps focused selected text or a mid-text caret across both drawer br
     });
   }
 });
+
+for (const width of [1440, 980])
+  test(`on a sheet beside the outline's space Annotate stands at the selection's end ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(fixturePage);
+    await run(page, 'mount');
+    const sheet = page.locator('#ask-page-fixture .canvas[data-sheet] > .frame-host');
+    const quote = page.frameLocator('#ask-page-fixture iframe').locator('#selected');
+    await expect(quote).toHaveText('Exact selected text');
+    await quote.evaluate((node) => {
+      (node as HTMLElement).style.display = 'inline-block';
+    });
+    // The sheet has space at its left: a place read in the frame is not one in the window (#9003).
+    expect((await sheet.boundingBox())!.x).toBeGreaterThan(40);
+    const box = (await quote.boundingBox())!;
+    const middle = box.y + box.height / 2;
+    await page.mouse.move(box.x + 1, middle);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 1, middle, { steps: 8 });
+    await page.mouse.up();
+    const action = page.getByTestId('selection-ask');
+    await expect(action).toBeVisible();
+    const { x, y } = (await action.boundingBox())!;
+    expect(Math.abs(x - (box.x + box.width - 6))).toBeLessThanOrEqual(3);
+    expect(Math.abs(y - (box.y + box.height + 2))).toBeLessThanOrEqual(3);
+    if (captureForReview)
+      await page.screenshot({ path: capturePath(`selection-sheet-${width}.png`) });
+  });
 
 for (const theme of ['light', 'dark'] as const)
   test(`390px ${theme}: Annotate waits for drag release; C opens without sending and stays out of the composing field`, async ({
@@ -1668,15 +1699,18 @@ for (const width of [1440, 390])
     await expect(outline).toBeVisible();
     const frame = page.locator('#ask-page-fixture iframe');
     const frameWidth = (await frame.boundingBox())!.width;
-    const toggle = outline.locator('.page-outline-toggle');
+    // A phone's bar, or the strip in the space at the left of the sheet (#9003).
+    const toggle = outline.locator(width === 390 ? '.page-outline-toggle' : '.page-outline-strip');
     if (width === 1440) {
       const bar = (await page.locator('.tmt-ui-shell-bar').boundingBox())!;
       const frameBox = (await frame.boundingBox())!;
       const control = (await toggle.boundingBox())!;
       expect(control.y).toBeGreaterThanOrEqual(bar.y + bar.height - 0.5);
-      expect(control.x + control.width).toBeLessThanOrEqual(frameBox.x + frameBox.width + 1);
-    }
-    if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+      expect(control.x).toBeGreaterThanOrEqual(0);
+      expect(control.x + control.width).toBeLessThanOrEqual(frameBox.x);
+      await toggle.hover();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    } else if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
     if (width === 1440) {
       const bar = (await page.locator('.tmt-ui-shell-bar').boundingBox())!;
       const list = outline.locator('.page-outline-list');
@@ -1691,11 +1725,9 @@ for (const width of [1440, 390])
     await outline.getByRole('button', { name: 'Second section' }).click();
     if (width === 390) await expect(toggle).toContainText('Second section');
     else {
-      // Without the gutter the list is a transient menu: a pick closes it and focus returns to its
-      // top-bar button (#6470).
-      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-      await expect(toggle).toBeFocused();
-      await toggle.click();
+      // As on a page of blocks, a pick keeps the list open. Escape closes it and puts the focus on the
+      // strip, and a click on the page closes it too.
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await expect(outline.getByRole('button', { name: 'Second section' })).toHaveAttribute(
         'aria-current',
         'location',
@@ -1703,7 +1735,9 @@ for (const width of [1440, 390])
       await page.keyboard.press('Escape');
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await expect(toggle).toBeFocused();
-      await toggle.click();
+      await page.mouse.move(width / 2, 600);
+      await toggle.hover();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await page.mouse.click(width / 2, 600);
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     }
@@ -1728,7 +1762,7 @@ for (const width of [1440, 390])
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     if (width === 390) await expect(toggle).toContainText('Third section');
     else {
-      await toggle.click();
+      await toggle.hover();
       await expect(outline.getByRole('button', { name: 'Third section' })).toHaveAttribute(
         'aria-current',
         'location',
@@ -1763,11 +1797,12 @@ for (const width of [1440, 390])
       await expect(toggle).toContainText('Added section');
     }
     if (width === 1440) {
-      // An open menu is never restored on load.
+      // An open list is never restored on load.
+      await page.mouse.move(width / 2, 600);
       await run(page, 'mount');
       await run(page, 'authored', '<h2>One</h2><h3>Two</h3><h2>Three</h2>');
       await expect(
-        page.getByRole('navigation', { name: 'Page outline' }).locator('.page-outline-toggle'),
+        page.getByRole('navigation', { name: 'Page outline' }).locator('.page-outline-strip'),
       ).toHaveAttribute('aria-expanded', 'false');
     }
   });
@@ -1786,16 +1821,14 @@ test('HTML outline follows and jumps within the bounded inner-scroll fallback', 
   const frame = page.locator('#ask-page-fixture iframe');
   await expect(frame).toHaveAttribute('data-scroll-mode', 'frame');
   const outline = page.getByRole('navigation', { name: 'Page outline' });
-  const toggle = outline.locator('.page-outline-toggle');
-  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+  await outline.locator('.page-outline-strip').hover();
   await outline.getByRole('button', { name: 'Second', exact: true }).click();
   await expect(
     page
       .frameLocator('#ask-page-fixture iframe')
       .getByRole('heading', { name: 'Second', exact: true }),
   ).toBeInViewport();
-  // The compact menu closed on the pick; opened again, it marks where the page is.
-  await toggle.click();
+  // The list stays open and marks where the page is.
   await expect(outline.getByRole('button', { name: 'Second', exact: true })).toHaveAttribute(
     'aria-current',
     'location',
@@ -3303,7 +3336,7 @@ for (const width of [1440, 390])
         message: 'Existing anchored discussion',
       });
       const frame = page.frameLocator('#ask-page-fixture iframe');
-      await expect(frame.locator('[data-colab-thread]')).toHaveCount(1);
+      await expect(sheetMarkers(page)).toHaveCount(1);
       const before = await run(page, 'discussionProof');
       const proof = await run(page, 'proof');
       // The passage's centre in the window; opening its Discussion may scroll the page to it.
@@ -3480,8 +3513,7 @@ for (const [width, height, theme] of [
     await mode.click();
     await expect(mode).toHaveAccessibleName(text.selectionMode);
     await expect(mode).toHaveAttribute('aria-keyshortcuts', 'c Escape');
-    const frame = page.frameLocator('#ask-page-fixture iframe');
-    await frame.locator('[data-colab-thread]').click();
+    await sheetMarkers(page).click();
     const window = commentsRegion(page);
     await expect(page.getByTestId('comment-thread')).toHaveAttribute('data-layout', 'discussion');
     const input = window.getByRole('combobox', { name: 'Message' });
@@ -3528,7 +3560,7 @@ for (const [width, height, theme] of [
     await page.keyboard.press('Escape');
     await expect(mode).toHaveAttribute('aria-pressed', 'false');
     await expect(mode).toHaveAccessibleName(text.selectionMode);
-    await frame.locator('[data-colab-thread]').click();
+    await sheetMarkers(page).click();
     await expect(input).toHaveText('Draft retained @');
     expect((await run(page, 'proof')).sends).toEqual([]);
     expect((await run(page, 'proof')).actions).toEqual([]);
@@ -3611,7 +3643,7 @@ test('Escape does not close the Discussion view during its explicit send', async
     state: 'replied',
     message: 'Existing discussion',
   });
-  await page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]').click();
+  await sheetMarkers(page).click();
   const window = commentsRegion(page);
   const input = window.getByRole('combobox', { name: 'Message' });
   await input.fill('@');

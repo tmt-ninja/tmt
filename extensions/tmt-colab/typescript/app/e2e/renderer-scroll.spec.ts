@@ -127,8 +127,9 @@ for (const reader of [false, true]) {
     const frame = page.locator('iframe');
     await expect(frame).toHaveAttribute('data-scroll-mode', 'frame');
     await expect(frame).toHaveAttribute('scrolling', 'auto');
+    // The owner's sheet keeps 16 px under it (#9003).
     expect((await frame.boundingBox())!.height).toBe(
-      900 - headerHeight(1440) - (await noteSize(page)),
+      900 - headerHeight(1440) - (await noteSize(page)) - (reader ? 0 : 16),
     );
     await page
       .frameLocator('iframe')
@@ -304,7 +305,10 @@ for (const reader of [false, true]) {
       const frame = page.locator('iframe');
       await expect(frame).toHaveCSS('background-color', 'rgb(255, 255, 255)');
       await expect(frame).toHaveCSS('color-scheme', 'light');
-      await expect(page.locator('.frame-host')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+      const host = page.locator('.frame-host');
+      if (reader) await expect(host).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+      // The owner's page is a sheet with round corners (#9003): its white is the frame, corner to corner.
+      else expect(await frame.boundingBox()).toEqual(await host.boundingBox());
     });
   }
 }

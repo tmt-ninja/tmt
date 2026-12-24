@@ -3,6 +3,7 @@ import { destination } from '../test/ask-fixtures.js';
 import { capturePath } from './captures.js';
 import { commentsRegion, openCard } from '../test/comments-region.js';
 import { pageAction, showResolvedOn } from '../test/page-actions.js';
+import { sheetMarkers } from './sheet-markers.js';
 
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
@@ -46,10 +47,7 @@ for (const width of [1440, 390])
       });
       await run(page, 'annotationLook');
       const app = page.locator('#ask-page-fixture');
-      const pageBadge = page
-        .frameLocator('#ask-page-fixture iframe')
-        .locator('.annotation-number')
-        .first();
+      const pageBadge = sheetMarkers(page, '.annotation-number').first();
       await expect(pageBadge).toBeVisible();
       await (await pageAction(app, 'Comments')).click();
       // Comments opens to its cards (#7089); the first opens its thread's view.

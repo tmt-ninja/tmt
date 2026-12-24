@@ -2,6 +2,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { pageAction } from '../test/page-actions.js';
 import { capturePath } from './captures.js';
 import { expectOutsideLinkPlacement, longOutsidePath } from './outside-link.js';
+import { sheetMarkers } from './sheet-markers.js';
 
 /**
  * Comment and Chat bodies render a safe Markdown subset (#4112): structure for the supported syntax,
@@ -69,7 +70,7 @@ async function open(
   const host = page.locator('#ask-page-fixture');
   await expect(host.locator('.status')).toContainText('Live');
   if (surface === 'thread') {
-    await page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]').click();
+    await sheetMarkers(page).click();
     await expect(page.getByTestId('comment-thread')).toHaveAttribute('data-layout', 'discussion');
     return page.getByTestId('comment-thread');
   }

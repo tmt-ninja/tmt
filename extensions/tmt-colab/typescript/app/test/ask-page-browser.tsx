@@ -3161,7 +3161,7 @@ export function annotationLook() {
   ];
   current = {
     ...current,
-    source: `<style>body{margin:40px;font:18px/1.65 sans-serif;max-width:650px;background:#fff;color:#343434}html[data-theme="dark"] body{background:#080808;color:#ddd}h2{font:13px monospace;letter-spacing:.12em;margin-top:30px}p{margin:14px 0}@media(max-width:640px){body{margin:24px}}</style><h2>01 / RELEASE CHECKLIST</h2><p id="selected"><strong>${quotes[0]}</strong></p><p>Keep the preview focused.</p><p id="wrapped">${quotes[1]}</p><p>Two notes next to each other: <span>${quotes[2]}</span> <span>${quotes[3]}</span>.</p><p>${quotes[4]}</p>`,
+    source: `<style>body{margin:40px;font:18px/1.65 sans-serif;max-width:650px;background:#fff;color:#343434}html[data-theme="dark"] body{background:#080808;color:#ddd}h2{font:13px monospace;letter-spacing:.12em;margin-top:30px}p{margin:14px 0}@media(max-width:640px){body{margin:24px}}</style><h2>01 / RELEASE CHECKLIST</h2><p id="selected"><strong>${quotes[0]}</strong></p><p>Keep the preview focused.</p><p id="wrapped">${quotes[1]}</p><p>Two notes next to each other: <span style="white-space:nowrap"><span>${quotes[2]}</span> <span>${quotes[3]}</span></span>.</p><p>${quotes[4]}</p>`,
     threads: quotes.map((exact, index) => {
       const threadId = index === 0 ? opening.threadId : id(51 + index);
       const ref = { writer: opening.ref.writer, id: threadId };

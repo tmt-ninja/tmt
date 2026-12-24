@@ -3426,10 +3426,16 @@ An author's width, `max-width`, margin and the block gap, also with `!important`
 stylesheet, do not apply to those blocks or to `<body>`'s own inline margin and padding;
 colours, type and the layout inside a block stay free. An inline `style` attribute
 with `!important` still wins: the frame is a cosmetic projection like the theme and author
-code may tamper with it. Every page, whatever its layout, also reserves the marker lane in
+code may tamper with it. A `column` or `full` page, and a page in a reader, also reserves the marker lane in
 that stylesheet: `<html>` gets a 28 px `padding-inline-end` (`--colab-lane`) from the first
 paint, so a comment's marker never stands on text and the first thread moves none; the
-column above is the width left of the lane. A mockup's frame binds with `inlinePreview: true`
+column above is the width left of the lane. A mounted page of any other layout is a sheet (#9003): its frame
+binds with `sheet: true`, sets `data-colab-sheet` on the renderer root, has no lane and draws no markers, so
+the page's own background reaches every edge. The parent draws its markers beside the frame, from the
+passage rectangles in the admitted `colab.render.anchors` message, and keeps the same space at both sides
+from the first paint. On a phone the frame has the full width and the markers lie at its
+edge: a page whose words reach that edge keeps the 28 px lane, with or without comments. A sheet that
+scrolls inside its frame draws its own markers. A mockup's frame binds with `inlinePreview: true`
 and uses the whole width of its stage, with no lane; an Auto stage's also binds with
 `mockupFit: true`, and the frame lays its page out at its natural width, centred, giving a root
 that would collapse there the whole width (#7244). Its `colab.render.height` messages also carry

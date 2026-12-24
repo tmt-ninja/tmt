@@ -480,10 +480,15 @@ a.work-row-title:hover {
 .page-meta-tags {
   align-items: center;
 }
-/* Status unknown and the shorter resolved states share one wrap point. */
 .page-meta-state {
   display: inline-block;
-  min-inline-size: 8.5em;
+}
+/* A phone's line wraps: "Status unknown" and the shorter resolved states share one wrap point, so the
+   page below does not move when the state arrives. A wider line has no gap after a short state. */
+@media (max-width: 640px) {
+  .page-meta-state {
+    min-inline-size: 8.5em;
+  }
 }
 /* The picker already presents two chips and a remainder count. Keep that
    group on the pending trigger's single line, using the chips' ellipsis. */

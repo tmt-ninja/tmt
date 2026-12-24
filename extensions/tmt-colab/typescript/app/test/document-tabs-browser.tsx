@@ -13,6 +13,8 @@ import {
   type PageView,
 } from '../src/transport.js';
 
+import { sheetPages, type SheetPage } from './sheet-pages.js';
+
 const id = (n: number) => `c01${String(n).padStart(5, '0')}-1111-4111-8111-000000000001`;
 const lead = id(1);
 const page = (
@@ -102,6 +104,14 @@ const discussion = (pageId: string): ThreadView[] =>
       })),
     };
   });
+/** One thread on each of these passages of a sheet page; the last two are on one line. */
+const sheetThreads = (pageId: string): ThreadView[] =>
+  ['Passage 1 of the page.', 'Passage 2 of the page.', 'Passage 3 of', 'the page. The team'].map(
+    (exact, index) => ({
+      ...discussion(pageId)[index + 1]!,
+      anchor: { exact, prefix: index === 3 ? 'Passage 3 of ' : '', suffix: '' },
+    }),
+  );
 /** Pages of blocks; every other page is HTML. */
 const blockPages = [id(3), id(11), id(15)];
 
@@ -126,12 +136,17 @@ export function mountTabs(
     many = false,
     blocks,
     large = false,
+    sheet,
+    comments = true,
   }: {
     wait?: number;
     listWait?: number;
     many?: boolean;
     large?: boolean;
     blocks?: PageSnapshot['blocks'];
+    /** The first page is this HTML page with a design of its own. */
+    sheet?: SheetPage;
+    comments?: boolean;
   } = {},
 ) {
   const pages = many ? [...listed, ...crowd] : listed;
@@ -174,8 +189,15 @@ export function mountTabs(
           }
         : {}),
       ...(large && [id(1), id(3)].includes(row.id) ? { threads: discussion(row.id) } : {}),
-      layout: 'column',
-      source: `<h1>${row.title}</h1><p>Body of ${row.title}</p>${row.id === lead ? `<a href="/colab/pages/${id(4)}">Plan</a>` : ''}<div style="height:2400px"></div>`,
+      ...(sheet && row.id === lead
+        ? {
+            source: sheetPages[sheet],
+            ...(comments ? { threads: sheetThreads(row.id) } : {}),
+          }
+        : {
+            layout: 'column' as const,
+            source: `<h1>${row.title}</h1><p>Body of ${row.title}</p>${row.id === lead ? `<a href="/colab/pages/${id(4)}">Plan</a>` : ''}<div style="height:2400px"></div>`,
+          }),
     })),
   );
   const open = transport.page;

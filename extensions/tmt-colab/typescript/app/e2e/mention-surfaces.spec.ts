@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { captureDirectory } from './captures.js';
 import { tokens } from './tokens.js';
+import { sheetMarkers } from './sheet-markers.js';
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
   return page.evaluate(
@@ -18,7 +19,7 @@ async function open(page: Page, surface: string, checking: boolean) {
   if (surface !== 'chat') await dismissOpen(app);
   if (surface === 'thread') {
     await run(page, 'conversation', { surface: 'thread', state: 'replied' });
-    await page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]').click();
+    await sheetMarkers(page).click();
   } else if (surface === 'chat') {
     const toggle = await pageAction(app, 'Chat');
     await toggle.click();
