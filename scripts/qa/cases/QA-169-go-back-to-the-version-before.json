@@ -1,7 +1,7 @@
 {
   "id": "QA-169",
   "title": "Go back to the version before an upgrade",
-  "area": "upgrade",
+  "area": "install",
   "severity": "high",
   "origin": [
     9090
