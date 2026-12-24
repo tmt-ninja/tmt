@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { block, Service, typeAtEnd, visitor } from './service.js';
+import { readFileSync } from 'node:fs';
+import { addFiles, block, draws, Service, typeAtEnd, visitor } from './service.js';
 
 const [INTRO, SECOND, HTML] = [randomUUID(), randomUUID(), randomUUID()];
 /** Code on the page that looks for the address in every place a frame can name. */
@@ -110,6 +111,31 @@ test('two people edit one page, one reads, and a kill loses nothing', async ({ b
     });
     await expect(block(page, SECOND)).toContainText('More. From Kim.');
   }
+});
+
+test('a visitor adds a picture and a file, which others see and download after a kill', async ({
+  browser,
+}) => {
+  const { edit, view } = await service.publish();
+  const [sam, reader] = await Promise.all([visitor(browser, edit.url), visitor(browser, view.url)]);
+  await expect(block(sam, SECOND)).toContainText('More.');
+  await addFiles(sam, 'point.png', { name: 'notes.txt', said: 'From Sam.' });
+  for (const page of [sam, reader]) {
+    await expect.poll(() => draws(page, 'point.png'), { timeout: 10_000 }).toBe(true);
+    await expect(page.getByText('notes.txt')).toBeVisible();
+  }
+  // Who only reads has no way to add one.
+  await expect(reader.locator('input[type="file"]')).toHaveCount(0);
+
+  await service.kill();
+  await service.start();
+  await reader.reload();
+  await expect.poll(() => draws(reader, 'point.png'), { timeout: 10_000 }).toBe(true);
+  await reader.getByRole('button', { name: /notes\.txt/ }).click();
+  const bar = reader.getByRole('dialog', { name: 'Download attachment' });
+  const saved = reader.waitForEvent('download');
+  await bar.getByRole('button', { name: 'Download' }).click();
+  expect(readFileSync(await (await saved).path(), 'utf8')).toBe('From Sam.');
 });
 
 test('what was typed without a line survives a closed tab', async ({ browser }) => {

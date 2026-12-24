@@ -306,7 +306,7 @@ export interface StructuredPageProps {
   ): boolean;
   /** No editing at all: a reader, or a page this device may not change. */
   readonly?: boolean;
-  /** The page is shared with this person, who edits it as a guest (#8764): no files, no other pages,
+  /** The page is shared with this person, who edits it as a guest (#8764): no other pages,
    * and some blocks only move (`guestMay`). */
   guest?: boolean;
   /** The insert menu open under the focused block. */
@@ -723,16 +723,13 @@ export function StructuredPage(props: StructuredPageProps) {
         onPasteCapture={(event) => {
           const files = carried(event.clipboardData);
           if (!files.length) return;
-          if (props.guest) {
-            // The text beside the files still pastes; a paste of files alone does nothing.
-            props.onFilesRefused?.();
-            if (event.clipboardData.getData('text/plain')) return;
-          }
+          const takes = props.onAttach && !props.readonly;
+          if (!takes) props.onFilesRefused?.();
+          // The text beside files that a guest cannot add now still pastes.
+          if (!takes && props.guest && event.clipboardData.getData('text/plain')) return;
           event.preventDefault();
           event.stopPropagation();
-          if (props.guest) return;
-          if (!props.onAttach || props.readonly) props.onFilesRefused?.();
-          else props.onAttach(files, landedOn(event.target));
+          if (takes) props.onAttach!(files, landedOn(event.target));
         }}
       >
         {props.recoveryError && <p role="status">{props.recoveryError}</p>}

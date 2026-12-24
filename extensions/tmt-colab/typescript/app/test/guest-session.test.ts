@@ -221,6 +221,51 @@ describe('a tab’s connection to a shared page (#8980)', () => {
     expect(await made).toEqual({ writer: GUEST, id: first.operation });
   });
 
+  it('adds a file under one ID, however often it is sent, and then its block', async () => {
+    await start();
+    const [socket] = Socket.all;
+    socket!.open();
+    const answers = [
+      undefined,
+      { status: 409, code: 'SHARE_EXISTS' },
+      { status: 200 },
+      { status: 507, code: 'SHARE_DISK' },
+      { status: 409, code: 'FILES_FULL' },
+    ];
+    const sent: { url: string; method?: string; id: string; name: string; bytes: number }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      async (url: URL, { method, body }: { method: string; body: FormData }) => {
+        const [[id, file]] = [...body.entries()] as [[string, File]];
+        sent.push({ url: String(url), method, id, name: file.name, bytes: file.size });
+        const answer = answers.shift();
+        if (!answer) throw new TypeError('offline');
+        return { ok: answer.status === 200, status: answer.status, json: async () => answer };
+      },
+    );
+    const files = ready().session.binding.files!;
+    const input = { filename: 'plan.pdf', mediaType: 'application/pdf', bytes: new Uint8Array(3) };
+    const upload = () => files.attachments.upload(input, files.target(), () => {});
+    await expect(upload()).rejects.toThrow('offline');
+    const { attachmentId } = (await upload()).original.descriptor;
+    // The lost answer kept its ID. One that is used up for something else is given up once.
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[2]).toEqual({
+      url: `https://hub.example/r/x/x/colab/api/guest/${PAGE}/files`,
+      method: 'POST',
+      id: attachmentId,
+      name: 'plan.pdf',
+      bytes: 3,
+    });
+    expect(sent[2]!.id).not.toBe(sent[0]!.id);
+    await expect(upload()).rejects.toThrow('has no room');
+    await expect(upload()).rejects.toThrow('128 files');
+
+    const before = socket!.sent.length;
+    void files.addToBlocks!([], [{ op: 'delete', id: BLOCK! }]);
+    expect(socket!.sent[before]).toMatchObject({ type: 'page-change' });
+  });
+
   it('shows only this browser’s own comments as its own', () => {
     const told = threads();
     const [said] = told.threads[0]!.comments;

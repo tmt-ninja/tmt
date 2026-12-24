@@ -82,7 +82,13 @@ import {
   type StoredAttachment,
 } from './attachment-service.js';
 import { AttachmentReadError } from './attachments.js';
-import { type BlockFiles, fileBlock, fitsAttachments, readBlockFile } from './block-uploads.js';
+import {
+  BlockFileRefused,
+  type BlockFiles,
+  fileBlock,
+  fitsAttachments,
+  readBlockFile,
+} from './block-uploads.js';
 import {
   SaveHeld,
   SaveKept,
@@ -1956,7 +1962,7 @@ export function useBlockEditing(
   }, [out]);
   /** Files dropped or pasted where this page cannot take them now (#6274). */
   const refuseFiles = useCallback(
-    () => notice(guest ? strings.guest.noFiles : strings.blockFiles.unavailable),
+    () => notice(guest ? strings.guest.noFilesNow : strings.blockFiles.unavailable),
     [notice, guest],
   );
   /** Files whose uploads are under way: they count against the page's cap until their batch. */
@@ -1972,7 +1978,11 @@ export function useBlockEditing(
     async (picked: readonly File[], after?: string) => {
       if (!files || !picked.length) return;
       if (!fitsAttachments(files.count() + adding.current, picked.length))
-        return notice(strings.blockFiles.full(attachment.DOCUMENT_ATTACHMENTS));
+        return notice(
+          guest
+            ? strings.guest.filesFull(attachment.DOCUMENT_ATTACHMENTS)
+            : strings.blockFiles.full(attachment.DOCUMENT_ATTACHMENTS),
+        );
       // Each file holds its place under the cap until it is refused, its upload fails or its
       // batch settles (the page's list then counts it, or it was not added).
       adding.current += picked.length;
@@ -2072,6 +2082,7 @@ export function useBlockEditing(
             stored = await files.upload(read.input);
           } catch (error) {
             release();
+            if (error instanceof BlockFileRefused) notice(error.message);
             failed('upload', error, started, () => void upload());
             return;
           }
@@ -2085,7 +2096,7 @@ export function useBlockEditing(
         await upload();
       }
     },
-    [files, flush, notice, out, selection?.focus],
+    [files, flush, guest, notice, out, selection?.focus],
   );
 
   /** The @ menu's rows now, for the block it is open in. */

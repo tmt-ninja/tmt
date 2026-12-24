@@ -125,7 +125,11 @@ export const text = {
     unknown: 'The answer did not arrive. Check who is listed before you try again.',
     unread: 'The people on this page could not be loaded.',
     again: 'Try again',
-    noFiles: 'Files cannot be added on a page shared with you, so none was.',
+    noFilesNow: 'Files cannot be added to this page now, so nothing was added.',
+    filesFull: (limit: number) =>
+      `This page can hold ${limit} files, and it has no place left for that, so nothing was added.`,
+    fileDisk:
+      'The computer that has this page has no room for the file. Try again later, or tell the person who shared it.',
     moveOnly: 'You can move this block, but not copy or delete it.',
     refused: 'Only the page’s owner can change that, so nothing changed.',
     question: 'Only the page’s owner answers this.',

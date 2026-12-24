@@ -78,6 +78,27 @@ export async function visitor(browser: Browser, url: string) {
   await page.goto(url);
   return page;
 }
+/** A picture of one point. */
+const POINT = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+);
+/** Chooses files, as from the insert menu: a picture and, named, a text. */
+export const addFiles = (page: Page, picture: string, notes?: { name: string; said: string }) =>
+  page
+    .locator('input[type="file"]')
+    .setInputFiles([
+      { name: picture, mimeType: 'image/png', buffer: POINT },
+      ...(notes
+        ? [{ name: notes.name, mimeType: 'text/plain', buffer: Buffer.from(notes.said) }]
+        : []),
+    ]);
+/** Whether the picture is drawn, not only named. */
+export const draws = (page: Page, picture: string) =>
+  page
+    .getByRole('img', { name: picture })
+    .evaluate((image) => image instanceof HTMLImageElement && image.naturalWidth === 1)
+    .catch(() => false);
 export async function typeAtEnd(page: Page, id: string, words: string) {
   await block(page, id).getByText(/\S/).first().click();
   await page.keyboard.press('End');

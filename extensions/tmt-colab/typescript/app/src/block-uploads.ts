@@ -22,6 +22,9 @@ export async function uploadBlockFile(files: DocumentFiles, input: AttachmentInp
   return files.attachments.upload(input, files.target(), () => {});
 }
 
+/** The page did not take a file, and the message tells the person why. */
+export class BlockFileRefused extends Error {}
+
 /** Why a file is not added. */
 export type BlockFileRefusal = 'empty' | 'too-large' | 'unreadable';
 

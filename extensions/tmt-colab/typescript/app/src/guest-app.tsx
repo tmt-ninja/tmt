@@ -32,6 +32,7 @@ import { GuestComments, type GuestComment, type GuestDiscussion } from './guest-
 import { threadKey } from './comments-listing.js';
 import { DraftSession, LocalDraftStore } from './draft-store.js';
 import { NoticeCard } from './notice-card.js';
+import { usePageAttachmentDownload } from './page-attachment-download.js';
 import { usePageLinks } from './page-link-bar.js';
 import {
   blockQuoteOf,
@@ -181,10 +182,16 @@ function Page() {
   useEffect(() => (writing ? markQuote(about.current) : undefined), [writing]);
   const commentsButton = () =>
     bar.current?.querySelector<HTMLButtonElement>('.guest-comments-button button') ?? null;
+  const inset = () => bar.current?.getBoundingClientRect().bottom ?? 0;
+  const download = usePageAttachmentDownload(
+    session.images.binding,
+    session.images.descriptors,
+    inset,
+  );
   const links = usePageLinks({
     // Without the part after the #, which holds the secret.
     base: () => new URL('./', location.href).href,
-    inset: () => bar.current?.getBoundingClientRect().bottom ?? 0,
+    inset,
   });
   const mountMockup = useMockupMount(readerDesignSystem, links.request, session.images);
   const numbers = useMemo(
@@ -241,6 +248,7 @@ function Page() {
   return (
     <>
       {links.bar}
+      {download.bar}
       <GuestBar
         barRef={bar}
         title={page.title || text.unknownPageTitle}
@@ -295,6 +303,7 @@ function Page() {
                       : undefined
                   }
                   imageSource={session.images}
+                  onDownloadFile={download.request}
                   mountMockup={mountMockup}
                   onLink={(href, newTab) =>
                     links.request(

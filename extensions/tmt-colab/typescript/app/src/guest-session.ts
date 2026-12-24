@@ -1,6 +1,12 @@
-import { type attachment, exactKeys, generatedId, requireValue } from '@tmt/colab-client';
+import { attachment, exactKeys, generatedId, requireValue } from '@tmt/colab-client';
 import type { PageAsk } from './ask-panel.js';
-import type { AttachmentBinding } from './attachment-service.js';
+import {
+  type AttachmentBinding,
+  type AttachmentInput,
+  AttachmentUploadError,
+  type StoredAttachment,
+} from './attachment-service.js';
+import { BlockFileRefused } from './block-uploads.js';
 import type { BlockOp } from './block-model.js';
 import type { GuestDiscussion } from './guest-comments.js';
 import type { GuestPage, GuestState } from './guest-app.js';
@@ -12,6 +18,7 @@ import {
   type PageLine,
 } from './page-channel.js';
 import type { CommentView, ThreadAnchor, ThreadView } from './thread-records.js';
+import { text } from './strings.js';
 import type { PageBinding } from './transport.js';
 
 /**
@@ -25,6 +32,8 @@ const WAITS_MS = [0, 1000, 2000, 5000, 10_000];
 /** A page that never opened says so after this many tries. */
 const TRIES = 3;
 const ANSWER_MS = 30_000;
+/** The service lets one upload take two minutes, and stores it after that. */
+const UPLOAD_MS = 150_000;
 
 interface WireComment {
   readonly writer: string;
@@ -152,6 +161,10 @@ interface Pending {
   reject(error: Error): void;
 }
 
+const refused = async (): Promise<never> => {
+  throw new Error('Not available to a guest');
+};
+
 export class GuestSession {
   /** Made once the service said whether this address edits, which never changes. */
   #texts!: PageChannel;
@@ -174,14 +187,11 @@ export class GuestSession {
     readonly link: GuestLink,
     readonly show: (state: GuestState) => void,
   ) {
-    const refused = async (): Promise<never> => {
-      throw new Error('Not available to a guest');
-    };
     this.#images = {
       scope: () => 'guest',
       open: (_reference, descriptor) => this.#file(descriptor),
       limits: refused,
-      upload: refused,
+      upload: (input) => this.#upload(input),
       resume: refused,
       discard: refused,
     };
@@ -252,11 +262,12 @@ export class GuestSession {
     }
   }
 
-  #fetch(path: string, patience: number): Promise<Response> {
+  #fetch(path: string, patience: number, form?: FormData): Promise<Response> {
     return fetch(new URL(`api/guest/${this.link.page}${path}`, this.mount), {
       cache: 'no-store',
       headers: { authorization: `Bearer ${this.link.secret}` },
       signal: AbortSignal.timeout(patience),
+      ...(form && { method: 'POST', body: form }),
     });
   }
 
@@ -378,16 +389,51 @@ export class GuestSession {
     edit: ({ id }, revision, body) => this.#comment({ message: id, revision, body }),
   };
   /** The page is there, so its channel is. */
-  readonly #binding = () =>
+  readonly #binding = (): PageBinding =>
     (this.#bound ??= {
       texts: this.#texts,
       blocks: async (ops: readonly BlockOp[]) => {
         await this.#texts.change(ops);
         return { droppedHunks: [], seq: this.#texts.order };
       },
+      // The service lists a file when it takes it, so its block is a change like any other.
+      files: {
+        attachments: this.#images,
+        epoch: '',
+        target: () => ({ kind: 'document', source: '' }),
+        add: refused,
+        remove: refused,
+        addToBlocks: (_stored, ops) => this.#binding().blocks!(ops),
+      },
       subscribe: () => () => {},
     } satisfies Partial<PageBinding> as unknown as PageBinding);
   #bound?: PageBinding;
+
+  /** The ID of a file stays with it, so that a repeated upload adds nothing twice. */
+  readonly #fileIds = new WeakMap<AttachmentInput, string>();
+  async #upload(input: AttachmentInput, again = true): Promise<StoredAttachment> {
+    const id = this.#fileIds.get(input) ?? crypto.randomUUID();
+    this.#fileIds.set(input, id);
+    const form = new FormData();
+    form.append(id, new Blob([new Uint8Array(input.bytes)]), input.filename);
+    const response = await this.#fetch('/files', UPLOAD_MS, form);
+    if (response.ok)
+      return {
+        original: { descriptor: { attachmentId: id } },
+        filename: input.filename,
+        size: input.bytes.length,
+      } as StoredAttachment;
+    const { code } = (await response.json()) as { code: string };
+    if (code === 'SHARE_EXISTS' && again) {
+      // The service stopped in the middle of the upload, which used the ID up.
+      this.#fileIds.delete(input);
+      return this.#upload(input, false);
+    }
+    if (code === 'FILES_FULL')
+      throw new BlockFileRefused(text.guest.filesFull(attachment.DOCUMENT_ATTACHMENTS));
+    if (code === 'SHARE_DISK') throw new BlockFileRefused(text.guest.fileDisk);
+    throw new AttachmentUploadError({ kind: 'refused', reason: 'unavailable' });
+  }
 
   async #file(descriptor: attachment.AttachmentDescriptor): Promise<Uint8Array> {
     const response = await this.#fetch(`/files/${descriptor.attachmentId}`, ANSWER_MS);

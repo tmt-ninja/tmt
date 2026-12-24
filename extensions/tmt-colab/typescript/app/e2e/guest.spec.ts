@@ -270,7 +270,9 @@ test.describe('guest page', () => {
         new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
       );
     });
-    await expect(page.getByText('Files cannot be added on a page shared with you')).toBeVisible();
+    await expect(
+      page.getByText('Files cannot be added to this page now, so nothing was added.'),
+    ).toBeVisible();
     await expect
       .poll(() => page.evaluate((id) => window.guestPage.text(id), LAST))
       .toBe('Numbers follow on Friday. Pasted words.');

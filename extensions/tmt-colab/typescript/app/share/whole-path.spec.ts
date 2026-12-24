@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { freePort, run } from '../acceptance/harness/ask.js';
 import { pairBrowser, startDoor } from '../acceptance/harness/browser.js';
 import { disposeActiveWorlds, withWorld } from '../acceptance/harness/with-world.js';
-import { block, Service, shareBuild, typeAtEnd, visitor } from './service.js';
+import { addFiles, block, draws, Service, shareBuild, typeAtEnd, visitor } from './service.js';
 
 let service: Service;
 test.beforeEach(() => {
@@ -124,6 +124,8 @@ test('a page is shared, edited by two people and an agent through a kill, and co
         await expect(block(page, second)).toContainText('More. From Kim.');
         await expect(page.getByText('From an agent.')).toBeVisible();
       }
+      await addFiles(sam, 'point.png');
+      await expect.poll(() => draws(kim, 'point.png'), { timeout: 10_000 }).toBe(true);
 
       await service.kill();
       await expect(sam.getByText('Reconnecting…')).toBeVisible();
@@ -147,6 +149,7 @@ test('a page is shared, edited by two people and an agent through a kill, and co
       await expect(block(home, intro)).toContainText('Start. From Sam. Offline.');
       await expect(block(home, second)).toContainText('More. From Kim.');
       await expect(home.getByText('From an agent.')).toBeVisible();
+      await expect.poll(() => draws(home, 'point.png'), { timeout: 10_000 }).toBe(true);
       await typeAtEnd(home, intro, ' Mine again.');
       await expect
         .poll(() => json('block', 'get', pageId, intro).block.base)
