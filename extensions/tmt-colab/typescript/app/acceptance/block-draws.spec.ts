@@ -179,7 +179,6 @@ test('a tab switch draws each block once', async () => {
       // What was new, for the failure's reader.
       passes[visit] = drawn[next.blocks[1]!];
     }
-    console.log(`BLOCK DRAWS ${JSON.stringify({ switches, passes }, null, 1)}`);
     const once = plan.blocks.map(() => 1).join(' ');
     expect(switches, JSON.stringify(passes, null, 1)).toEqual({
       'first visit': once,
