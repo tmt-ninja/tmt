@@ -83,7 +83,10 @@ func (s *Server) applySharing(ctx context.Context, operation, id string, payload
 	case "share.end":
 		err = s.endAddress(ctx, id, in.Address)
 	case "share.copy":
-		out["url"], err = s.addressURL(id, in.Address)
+		var bearer string
+		if out["url"], bearer, err = s.addressURL(id, in.Address); bearer != "" {
+			out["bearer"] = bearer
+		}
 		return out, sharingRefusal(err)
 	case "share.stop":
 		var p shares.Page
@@ -160,6 +163,9 @@ func sharingRefusal(err error) error {
 		shares.ErrUnknown:     {404, "COLAB_SHARE_WORKSPACE_UNKNOWN", err},
 		shares.ErrNoWorkspace: {404, "COLAB_SHARE_WORKSPACE_UNKNOWN", err},
 		shares.ErrUnreachable: {503, "COLAB_SHARE_UNREACHABLE", err},
+		shares.ErrClosed:      {409, "COLAB_SHARE_CLOSED", err},
+		shares.ErrDaily:       {409, "COLAB_SHARE_DAILY", err},
+		shares.ErrTooLarge:    {409, "COLAB_SHARE_TOO_LARGE", err},
 	} {
 		if errors.Is(err, cause) {
 			return code
@@ -172,8 +178,13 @@ func sharingRefusal(err error) error {
 		if lost(refused) {
 			return codedError{409, "COLAB_SHARE_LOST", err}
 		}
-		if refused.Code == "SHARE_DISK" {
+		switch refused.Code {
+		case "SHARE_DISK":
 			return codedError{409, "COLAB_SHARE_DISK", err}
+		case "SHARE_CLOSED":
+			return codedError{409, "COLAB_SHARE_CLOSED", err}
+		case "SHARE_DAILY_LIMIT":
+			return codedError{409, "COLAB_SHARE_DAILY", err}
 		}
 		return codedError{409, "COLAB_SHARE_REFUSED", err}
 	}
@@ -247,9 +258,13 @@ func (s *Server) sharingView(ctx context.Context, id string) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	workspaces := []object{}
+	workspaces, hosted := []object{}, false
 	for _, w := range list.List {
-		workspaces = append(workspaces, object{"name": w.Name, "address": w.Address, "default": w.Name == list.Default})
+		row := object{"name": w.Name, "address": w.Address, "default": w.Name == list.Default}
+		if hosted = hosted || w.Hosted; w.Hosted {
+			row["hosted"] = true
+		}
+		workspaces = append(workspaces, row)
 	}
 	view := object{"shared": nil, "workspaces": workspaces}
 	if working := s.sharingAtWork(id); working != "" {
@@ -289,7 +304,14 @@ func (s *Server) sharingView(ctx context.Context, id string) (object, error) {
 	case err != nil:
 		return nil, err
 	default:
-		view["goes"] = o.summary()
+		goes := o.summary()
+		if hosted { // what a hosted service counts, and the most it takes
+			if goes["text"], err = o.text.Size(len(o.files)); err != nil {
+				return nil, err
+			}
+			goes["hostedText"] = shares.HostedText
+		}
+		view["goes"] = goes
 	}
 	return view, nil
 }
@@ -348,7 +370,9 @@ func (s *Server) startSharing(ctx context.Context, id, workspace string) error {
 	if err != nil {
 		return errors.Join(err, s.back(ctx, id))
 	}
-	if err = w.Publish(ctx, p, out.text, out.files); err != nil {
+	if err = w.Publish(ctx, p, out.text, out.files); shares.NothingSent(err) {
+		return errors.Join(err, s.back(ctx, id))
+	} else if err != nil {
 		// Nobody has the address yet, so the page can go out again. If the
 		// service does not answer now, stopping does this later.
 		if undo := s.withdraw(context.WithoutCancel(ctx), w, p); undo != nil {
@@ -449,23 +473,26 @@ func (s *Server) endAddress(ctx context.Context, id, address string) error {
 	if _, err = p.Address(address); err != nil {
 		return err
 	}
-	if err = w.End(ctx, address); err != nil {
+	if err = w.End(ctx, p, address); err != nil {
 		return err
 	}
 	p.Addresses = slices.DeleteFunc(slices.Clone(p.Addresses), func(a shares.Address) bool { return a.ID == address })
 	return s.keep(ctx, p)
 }
 
-func (s *Server) addressURL(id, address string) (string, error) {
+// addressURL returns an address as a person gives it to others, and apart from it
+// the secret that a hosted service takes in a header only.
+func (s *Server) addressURL(id, address string) (url, bearer string, err error) {
 	p, w, err := s.sharedPage(id)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	a, err := p.Address(address)
 	if err != nil || p.State != shares.Shared {
-		return "", shares.ErrNoAddress
+		return "", "", shares.ErrNoAddress
 	}
-	return p.URL(w, a), nil
+	url, bearer = p.URL(w, a)
+	return url, bearer, nil
 }
 
 // stopSharing ends every address, takes the text home and then takes the page

@@ -69,6 +69,8 @@ var refusals = map[string]string{
 	"COLAB_SHARE_FILE_MISSING":           "A file that the page shows is not here, so nothing was shared. Add the file again or delete its block, then share the page.",
 	"COLAB_SHARE_LOST":                   "The service at this address does not have the page, or is another service, so its text cannot come back from there. Nothing was changed. If the right one is gone for good, tmt colab share stop PAGE --keep-local opens the page here without the shared text.",
 	"COLAB_SHARE_STILL_THERE":            "The service has the page and its text, so nothing was given up. Run tmt colab share stop PAGE, which brings the text back.",
+	"COLAB_SHARE_CLOSED":                 "The share service is shut down, so nothing new was shared there and the page here is as it was. Its shared pages can still be brought home with tmt colab share stop PAGE.",
+	"COLAB_SHARE_DAILY":                  "The share service has reached its limit for today, so this was not done. The limit ends at midnight UTC; run the command again then. A shared page can still be brought home with tmt colab share stop PAGE.",
 	"COLAB_SHARE_DISK":                   "The disk of the share service is full or read-only, so this was not finished. Free some space there, look at tmt colab share ls PAGE, then run the command again.",
 	"COLAB_SHARE_NO_ROOM":                "The files of the shared page do not fit into Colab's file store here, so it was not taken home yet. Its text and files are still on the service. Delete files or pages here that you no longer need, then run the command again.",
 	"COLAB_SHARE_UNFINISHED":             "Not everything is home yet, and nothing is lost. Run the command again: it goes on from there.",

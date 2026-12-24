@@ -22,7 +22,7 @@ func served(t *testing.T, answer http.HandlerFunc) Workspace {
 	t.Helper()
 	s := httptest.NewServer(answer)
 	t.Cleanup(s.Close)
-	return Workspace{"home", s.URL, key}
+	return Workspace{Name: "home", Address: s.URL, Key: key}
 }
 
 func TestAPageGoesOutWithItsFilesAndHashesOnly(t *testing.T) {
@@ -74,10 +74,10 @@ func TestAPageGoesOutWithItsFilesAndHashesOnly(t *testing.T) {
 			t.Fatal(sent)
 		}
 	}
-	if u := p.URL(w, p.Addresses[0]); u != w.Address+"/"+remotePage+"#"+p.Addresses[0].Secret {
+	if u, _ := p.URL(w, p.Addresses[0]); u != w.Address+"/"+remotePage+"#"+p.Addresses[0].Secret {
 		t.Fatal(u)
 	}
-	if u := p.URL(w, p.Addresses[1]); u != w.Address+"/mcp/"+remotePage+"/"+p.Addresses[1].Secret {
+	if u, bearer := p.URL(w, p.Addresses[1]); bearer != "" || u != w.Address+"/mcp/"+remotePage+"/"+p.Addresses[1].Secret {
 		t.Fatal(u)
 	}
 }
@@ -103,7 +103,7 @@ func TestARefusalIsNotASilence(t *testing.T) {
 			t.Fatal(status, err)
 		}
 	}
-	if err := (Workspace{"home", "http://127.0.0.1:1", key}).Reach(t.Context()); !errors.Is(err, ErrUnreachable) || strings.Contains(err.Error(), key) {
+	if err := (Workspace{Name: "home", Address: "http://127.0.0.1:1", Key: key}).Reach(t.Context()); !errors.Is(err, ErrUnreachable) || strings.Contains(err.Error(), key) {
 		t.Fatal(err)
 	}
 }
@@ -131,7 +131,7 @@ func TestAPageAndItsFilesComeHomeWhole(t *testing.T) {
 }
 
 func TestAWorkspaceStaysWhileAPageIsThere(t *testing.T) {
-	w := Workspaces{List: []Workspace{{"home", "http://127.0.0.1:1", key}}, Default: "home"}
+	w := Workspaces{List: []Workspace{{Name: "home", Address: "http://127.0.0.1:1", Key: key}}, Default: "home"}
 	w.Put(Page{ID: localPage, Workspace: "home", State: Starting})
 	w.Put(Page{ID: localPage, Workspace: "home", State: Shared})
 	if p, err := w.Page(localPage); err != nil || p.State != Shared || len(w.Pages) != 1 {

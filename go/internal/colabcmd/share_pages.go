@@ -51,11 +51,13 @@ func (c *command) shareService(ctx context.Context, args []string) (known bool, 
 
 // sharing is what the serve answers about a page.
 type sharing struct {
-	Share    sharingView `json:"share"`
-	Address  string      `json:"address"`
-	URL      string      `json:"url"`
-	Saved    string      `json:"saved"`
-	Comments []string    `json:"comments"`
+	Share   sharingView `json:"share"`
+	Address string      `json:"address"`
+	URL     string      `json:"url"`
+	// Bearer goes beside URL, for an MCP client of a hosted service.
+	Bearer   string   `json:"bearer"`
+	Saved    string   `json:"saved"`
+	Comments []string `json:"comments"`
 	// Unconfirmed: the page is open here, and its service did not say that the
 	// sharing has ended. Earlier: such a share has ended now.
 	Unconfirmed bool `json:"unconfirmed"`
@@ -79,12 +81,16 @@ type sharingView struct {
 		Name    string `json:"name"`
 		Address string `json:"address"`
 		Default bool   `json:"default"`
+		Hosted  bool   `json:"hosted"`
 	} `json:"workspaces"`
 	Goes *struct {
 		Pictures int      `json:"pictures"`
 		Files    int      `json:"files"`
 		Bytes    uint64   `json:"bytes"`
 		Missing  []string `json:"missing"`
+		// Only with a hosted workspace: its count of the page, and its limit.
+		Text       uint64 `json:"text"`
+		HostedText uint64 `json:"hostedText"`
 	} `json:"goes"`
 	Unavailable string `json:"unavailable"`
 }
@@ -341,16 +347,22 @@ func (c *command) startSharing(ctx context.Context, id, selector, workspace stri
 	case len(view.Goes.Missing) > 0:
 		return says(errors.New("COLAB_SHARE_FILE_MISSING"), "Nothing was shared: the page shows files that are not here: %s. Add them again or delete their blocks, then share the page.", strings.Join(view.Goes.Missing, ", "))
 	}
-	address := ""
+	address, hosted := "", false
 	for _, w := range view.Workspaces {
 		if w.Name == workspace || workspace == "" && w.Default {
-			workspace, address = w.Name, w.Address
+			workspace, address, hosted = w.Name, w.Address, w.Hosted
 		}
 	}
 	if address == "" {
 		return errors.New("COLAB_SHARE_WORKSPACE_UNKNOWN")
 	}
+	if hosted && view.Goes.Text > view.Goes.HostedText {
+		return says(errors.New("COLAB_SHARE_TOO_LARGE"), "Nothing was shared, and nothing was sent: the page is %s, and the hosted workspace %s takes at most %s. Move a part of it to another page, or share it in a workspace on this computer, which takes larger ones.", size(view.Goes.Text), workspace, size(view.Goes.HostedText))
+	}
 	goes := fmt.Sprintf("1 page, %s, %s, %s", count(view.Goes.Pictures, "picture"), count(view.Goes.Files, "file"), size(view.Goes.Bytes))
+	if hosted {
+		goes += fmt.Sprintf(", %s of at most %s of text", size(view.Goes.Text), size(view.Goes.HostedText))
+	}
 	what := fmt.Sprintf("This goes to the workspace %s (%s): %s. Everyone with the address can change it there, and the page here is read-only until you stop.", workspace, address, goes)
 	if !yes && c.ask != nil {
 		if yes, err = c.ask(what + " Share it? [y/N] "); err != nil {
@@ -403,7 +415,12 @@ func (c *command) printAddress(ctx context.Context, id, address string, view sha
 	}
 	for _, a := range view.Shared.Addresses {
 		if a.ID == address {
-			return c.say(object{"pageId": id, "workspace": view.Shared.Workspace, "address": a, "url": out.URL}, "%s\n%s in a %s; whoever has this address can use it. Its ID is %s.", out.URL, map[string]string{"edit": "View and edit", "view": "View only"}[a.Right], map[string]string{"browser": "browser", "mcp": "MCP client"}[a.Client], a.ID)
+			shown, value := out.URL, object{"pageId": id, "workspace": view.Shared.Workspace, "address": a, "url": out.URL}
+			if out.Bearer != "" {
+				value["bearer"] = out.Bearer
+				shown += "\nAuthorization: Bearer " + out.Bearer + "\nThe client needs both lines, the second one as a header."
+			}
+			return c.say(value, "%s\n%s in a %s; whoever has this address can use it. Its ID is %s.", shown, map[string]string{"edit": "View and edit", "view": "View only"}[a.Right], map[string]string{"browser": "browser", "mcp": "MCP client"}[a.Client], a.ID)
 		}
 	}
 	return errors.New("COLAB_SHARE_ADDRESS_UNKNOWN")

@@ -1,0 +1,192 @@
+package shares
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// hosted is a service as far as a publication goes: it keeps files, and the
+// page once they are all there.
+type hosted struct {
+	Workspace
+	asked      []string
+	publishing string
+	pageBytes  int
+	files      map[string]string // hash by ID
+	page       string
+	silent     string // does what this request asks, and does not answer it
+}
+
+func hostedService(t *testing.T) *hosted {
+	h := &hosted{publishing: `"publishing":"open"`, pageBytes: 4 << 20, files: map[string]string{}}
+	h.Workspace = served(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		asked := r.Method + " " + strings.TrimPrefix(r.URL.Path, "/owner/")
+		h.asked = append(h.asked, asked)
+		if r.Header.Get("Authorization") != "Bearer "+key {
+			t.Error(r.Header)
+		}
+		status, code := 204, ""
+		switch file, isFile := strings.CutPrefix(asked, "PUT pages/"+remotePage+"/files/"); {
+		case asked == "GET pages":
+			limits, _ := json.Marshal(map[string]int{"pageBytes": h.pageBytes, "files": 2, "fileBytes": 8})
+			_, _ = io.WriteString(w, `{"version":1,"pages":[],"limits":`+string(limits)+`,`+h.publishing+`}`)
+			return
+		case isFile && h.page != "":
+			status, code = 409, "SHARE_EXISTS"
+		case isFile:
+			sum := sha256.Sum256(body)
+			if h.files[file] = r.Header.Get("X-Content-SHA256"); h.files[file] != hex.EncodeToString(sum[:]) {
+				t.Error("the hash is of something else")
+			}
+		case asked == "POST pages/"+remotePage && (h.page == "" || h.page == string(body)):
+			h.page = string(body)
+		default:
+			status, code = 409, "SHARE_EXISTS"
+		}
+		if h.silent == asked {
+			h.silent = ""
+			panic(http.ErrAbortHandler)
+		}
+		w.WriteHeader(status)
+		if code != "" {
+			_, _ = io.WriteString(w, `{"code":"`+code+`"}`)
+		}
+	})
+	h.Hosted = true
+	return h
+}
+
+var (
+	plan  = Text{Title: "Plan", Blocks: map[string]any{fileID: map[string]any{"text": "a < b"}}}
+	other = strings.Replace(fileID, "3", "4", 1)
+)
+
+func TestAHostedPageGoesOutInPieces(t *testing.T) {
+	p := Page{Remote: remotePage, Addresses: []Address{NewAddress(Browser, true, ""), NewAddress(MCP, true, "Robin")}}
+	files := []File{{ID: fileID, Name: "a.png", Data: []byte("bytes")}, {ID: other, Name: "b.png", Data: []byte("more")}}
+	whole := []string{"GET pages", "PUT pages/" + remotePage + "/files/" + fileID, "PUT pages/" + remotePage + "/files/" + other, "POST pages/" + remotePage}
+	for _, silent := range append([]string{""}, whole[1:]...) {
+		h := hostedService(t)
+		h.silent = silent
+		err := h.Publish(t.Context(), p, plan, files)
+		if silent != "" {
+			if !errors.Is(err, ErrUnreachable) || h.asked[len(h.asked)-1] != silent {
+				t.Fatal(silent, err, h.asked)
+			}
+			h.asked = nil
+			err = h.Publish(t.Context(), p, plan, files) // nothing is known, so all of it again
+		}
+		if err != nil || !slices.Equal(h.asked, whole) {
+			t.Fatal(silent, err, h.asked)
+		}
+		var sent struct {
+			Files []struct {
+				ID, Name, SHA256 string
+				Bytes            int
+			}
+		}
+		if err = json.Unmarshal([]byte(h.page), &sent); err != nil || len(sent.Files) != 2 || !strings.Contains(h.page, "a < b") {
+			t.Fatal(h.page, err)
+		}
+		for i, f := range sent.Files {
+			if f.ID != files[i].ID || f.Name != files[i].Name || f.Bytes != len(files[i].Data) || f.SHA256 != h.files[f.ID] {
+				t.Fatal(f)
+			}
+		}
+		for _, a := range p.Addresses {
+			if strings.Contains(h.page, a.Secret) {
+				t.Fatal("a secret went out")
+			}
+		}
+		// Something else is under this ID.
+		var refused *Refused
+		if err = h.Publish(t.Context(), p, Text{Title: "Other", Blocks: plan.Blocks}, files); !errors.As(err, &refused) || refused.Code != "SHARE_EXISTS" {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAHostedServiceIsAskedBeforeAnythingIsSent(t *testing.T) {
+	small := []File{{ID: fileID, Data: []byte("bytes")}}
+	until := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct {
+		publishing string
+		pageBytes  int
+		files      []File
+		right      func(error) bool
+	}{
+		"daily":  {`"publishing":"daily","until":"2026-12-26T00:00:00Z"`, 4 << 20, small, func(err error) bool { d := (*Daily)(nil); return errors.As(err, &d) && d.Until.Equal(until) }},
+		"closed": {`"publishing":"closed"`, 4 << 20, small, func(err error) bool { return errors.Is(err, ErrClosed) }},
+		"local":  {`"replies":[]`, 4 << 20, small, func(err error) bool { return errors.Is(err, ErrUnreachable) }},
+		"text": {`"publishing":"open"`, 100, small, func(err error) bool {
+			l := (*TooLarge)(nil)
+			return errors.As(err, &l) && l.What == TextBytes && l.Most == 100 && l.Has > 100
+		}},
+		"files": {`"publishing":"open"`, 4 << 20, slices.Repeat(small, 3), func(err error) bool {
+			l := (*TooLarge)(nil)
+			return errors.As(err, &l) && *l == TooLarge{FileCount, 3, 2}
+		}},
+		"file": {`"publishing":"open"`, 4 << 20, []File{{ID: fileID, Data: []byte("123456789")}}, func(err error) bool {
+			l := (*TooLarge)(nil)
+			return errors.As(err, &l) && *l == TooLarge{FileBytes, 9, 8}
+		}},
+	} {
+		h := hostedService(t)
+		h.publishing, h.pageBytes = c.publishing, c.pageBytes
+		if err := h.Publish(t.Context(), Page{Remote: remotePage}, plan, c.files); !c.right(err) || !slices.Equal(h.asked, []string{"GET pages"}) {
+			t.Error(name, err, h.asked)
+		}
+	}
+}
+
+func TestAHostedFileComesHomeAsItWas(t *testing.T) {
+	w := served(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "bytes") })
+	w.Hosted = true
+	sum := sha256.Sum256([]byte("bytes"))
+	for hash, right := range map[string]bool{hex.EncodeToString(sum[:]): true, strings.Repeat("0", 64): false, "": false} {
+		if _, err := w.Download(t.Context(), Page{Remote: remotePage}, File{ID: fileID, Bytes: 5, SHA256: hash}); (err == nil) != right {
+			t.Error(hash, err)
+		}
+	}
+}
+
+func TestAHostedWorkspaceIsOneHTTPSHost(t *testing.T) {
+	for address, want := range map[string]string{
+		"https://Pages.example.workers.dev/": "https://pages.example.workers.dev", "http://pages.example.dev": "", "https://a:b@pages.example.dev": "",
+		"https://pages.example.dev/x": "", "https://pages.example.dev?x": "", "https://pages.example.dev:8443": "", "https://": "", "http://127.0.0.1:7444": "",
+	} {
+		var w Workspaces
+		err := w.Add(Workspace{Name: "home", Address: address, Key: key, Hosted: true})
+		if want == "" && !errors.Is(err, ErrAddress) || want != "" && (err != nil || w.List[0].Address != want) {
+			t.Error(address, err)
+		}
+	}
+	if err := new(Workspaces).Add(Workspace{Name: "home", Address: "https://pages.example.dev", Key: key}); !errors.Is(err, ErrAddress) {
+		t.Error(err)
+	}
+	a := NewAddress(MCP, true, "")
+	if u, bearer := (Page{Remote: remotePage}).URL(Workspace{Address: "https://pages.example.dev", Hosted: true}, a); u != "https://pages.example.dev/mcp/"+remotePage || bearer != a.Secret {
+		t.Error(u)
+	}
+}
+
+func TestARefusalSaysWhenToAskAgain(t *testing.T) {
+	w := served(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "3600")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"code":"SHARE_DAILY_LIMIT"}`)
+	})
+	var refused *Refused
+	if err := w.EndAll(t.Context(), Page{Remote: remotePage}); !errors.As(err, &refused) || time.Until(refused.Until).Round(time.Minute) != time.Hour {
+		t.Fatal(err)
+	}
+}

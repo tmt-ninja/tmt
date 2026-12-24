@@ -129,7 +129,7 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 | `GET /owner/pages/<page ID>`              | `{meta, blocks, threads, replies, files:[{id, name, bytes}]}`                                                                            |
 | `GET /owner/pages/<page ID>/files/<id>`   | A file's bytes                                                                                                                           |
 | `POST /owner/pages/<page ID>/addresses`   | `{id, hash, edit, kind[, name]}` makes an address                                                                                        |
-| `DELETE /owner/addresses/<id>`            | Ends one. Again it changes nothing                                                                                                       |
+| `DELETE /owner/pages/<page ID>/addresses/<id>` | Ends one. Again it changes nothing                                                                                                       |
 | `DELETE /owner/pages/<page ID>/addresses` | Ends every address of the page in one step                                                                                               |
 | `DELETE /owner/pages/<page ID>`           | Removes the page with its files. 409 `SHARE_OPEN` while an address is open. Again it changes nothing                                     |
 

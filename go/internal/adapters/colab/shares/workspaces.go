@@ -26,7 +26,7 @@ const (
 
 var (
 	ErrName        = errors.New("a workspace name is 1 to 40 lowercase letters, digits and hyphens")
-	ErrAddress     = errors.New("a workspace address is on this computer")
+	ErrAddress     = errors.New("a workspace address is on this computer, or https for a hosted one")
 	ErrKey         = errors.New("a workspace key is 32 bytes in base64url")
 	ErrTaken       = errors.New("there is a workspace with this name")
 	ErrUnknown     = errors.New("there is no workspace with this name")
@@ -39,6 +39,8 @@ type Workspace struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`
 	Key     string `json:"key"`
+	// Hosted is a service on the internet, which takes a page in pieces.
+	Hosted bool `json:"hosted,omitempty"`
 }
 
 // Workspaces is the list, with the one that a share goes to when none is named.
@@ -76,7 +78,11 @@ func (w *Workspaces) Add(x Workspace) error {
 	if !validName.MatchString(x.Name) {
 		return ErrName
 	}
-	address, err := loopback(x.Address)
+	check := loopback
+	if x.Hosted {
+		check = hostAddress
+	}
+	address, err := check(x.Address)
 	if err != nil {
 		return err
 	}

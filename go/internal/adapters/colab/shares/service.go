@@ -3,6 +3,8 @@ package shares
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -24,6 +27,7 @@ var ErrUnreachable = errors.New("the share service does not answer")
 type Refused struct {
 	Status int
 	Code   string
+	Until  time.Time // when it makes sense to ask again, if the service said so
 }
 
 func (e *Refused) Error() string { return "the share service refused: " + e.Code }
@@ -47,7 +51,9 @@ type File struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Bytes uint64 `json:"bytes"`
-	Data  []byte `json:"-"`
+	// SHA256 comes from a hosted service, in hex.
+	SHA256 string `json:"sha256,omitempty"`
+	Data   []byte `json:"-"`
 }
 
 // Home is a shared page as the service gives it back.
@@ -61,14 +67,14 @@ type Home struct {
 	Files   []File          `json:"files"`
 }
 
-// client speaks to this computer only: no proxy, and it follows nobody elsewhere
+// client speaks to the service itself: no proxy, and it follows nobody elsewhere
 // with the key.
 var client = &http.Client{
 	Transport:     &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 2, IdleConnTimeout: 30 * time.Second},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-func (w Workspace) ask(ctx context.Context, method, path, kind string, body io.Reader, within time.Duration, limit int64) ([]byte, error) {
+func (w Workspace) ask(ctx context.Context, method, path, kind string, body io.Reader, within time.Duration, limit int64, header ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
 	r, err := http.NewRequestWithContext(ctx, method, w.Address+"/owner/"+path, body)
@@ -78,6 +84,9 @@ func (w Workspace) ask(ctx context.Context, method, path, kind string, body io.R
 	r.Header.Set("Authorization", "Bearer "+w.Key)
 	if kind != "" {
 		r.Header.Set("Content-Type", kind)
+	}
+	for i := 0; i+1 < len(header); i += 2 {
+		r.Header.Set(header[i], header[i+1])
 	}
 	reply, err := client.Do(r)
 	if err != nil {
@@ -94,7 +103,11 @@ func (w Workspace) ask(ctx context.Context, method, path, kind string, body io.R
 			// Something else has the port.
 			return nil, fmt.Errorf("%w: status %d", ErrUnreachable, reply.StatusCode)
 		}
-		return nil, &Refused{reply.StatusCode, refusal.Code}
+		refused := &Refused{Status: reply.StatusCode, Code: refusal.Code}
+		if n, err := strconv.ParseUint(reply.Header.Get("Retry-After"), 10, 32); err == nil {
+			refused.Until = time.Now().Add(time.Duration(n) * time.Second)
+		}
+		return nil, refused
 	}
 	return data, nil
 }
@@ -126,35 +139,38 @@ type listed struct {
 	} `json:"addresses"`
 }
 
-func (w Workspace) list(ctx context.Context) ([]listed, error) {
+// there is what a service answers first: its pages, and what else it takes.
+type there struct {
+	Version int      `json:"version"`
+	Pages   []listed `json:"pages"`
+	offer
+}
+
+func (w Workspace) list(ctx context.Context) (answer there, err error) {
 	raw, err := w.ask(ctx, http.MethodGet, "pages", "", nil, 5*time.Second, pageBytes)
 	if err != nil {
-		return nil, err
-	}
-	var answer struct {
-		Version int      `json:"version"`
-		Pages   []listed `json:"pages"`
+		return there{}, err
 	}
 	if json.Unmarshal(raw, &answer) != nil || answer.Version != 1 {
-		return nil, ErrUnreachable
+		return there{}, ErrUnreachable
 	}
-	return answer.Pages, nil
+	return answer, nil
 }
 
 // Has reports whether the service has a page.
 func (w Workspace) Has(ctx context.Context, p Page) (bool, error) {
-	pages, err := w.list(ctx)
-	return slices.ContainsFunc(pages, func(x listed) bool { return x.Page == p.Remote }), err
+	answer, err := w.list(ctx)
+	return slices.ContainsFunc(answer.Pages, func(x listed) bool { return x.Page == p.Remote }), err
 }
 
 // Addresses lists the addresses of a page that are open now.
 func (w Workspace) Addresses(ctx context.Context, p Page) ([]string, error) {
-	pages, err := w.list(ctx)
+	answer, err := w.list(ctx)
 	if err != nil {
 		return nil, err
 	}
 	open := []string{}
-	for _, x := range pages {
+	for _, x := range answer.Pages {
 		if x.Page == p.Remote {
 			for _, a := range x.Addresses {
 				open = append(open, a.ID)
@@ -183,17 +199,18 @@ func (w Workspace) Publish(ctx context.Context, p Page, text Text, files []File)
 	if text.Icon != nil {
 		page["icon"] = text.Icon
 	}
-	var raw bytes.Buffer
-	encoder := json.NewEncoder(&raw)
-	encoder.SetEscapeHTML(false) // <, > and & would be six times as long
-	if err := encoder.Encode(page); err != nil {
+	if w.Hosted {
+		return w.publishHosted(ctx, p, page, text, files)
+	}
+	raw, err := encode(page)
+	if err != nil {
 		return err
 	}
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	part, err := form.CreateFormField("page")
 	if err == nil {
-		_, err = part.Write(raw.Bytes())
+		_, err = part.Write(raw)
 	}
 	for _, f := range files {
 		if err == nil {
@@ -219,8 +236,8 @@ func (w Workspace) Open(ctx context.Context, p Page, a Address) error {
 }
 
 // End ends one address. Asked again, it changes nothing.
-func (w Workspace) End(ctx context.Context, address string) error {
-	return w.tell(ctx, http.MethodDelete, "addresses/"+address, nil)
+func (w Workspace) End(ctx context.Context, p Page, address string) error {
+	return w.tell(ctx, http.MethodDelete, "pages/"+p.Remote+"/addresses/"+address, nil)
 }
 
 // EndAll ends every address of a page, so that nobody writes there any more.
@@ -251,8 +268,9 @@ func (w Workspace) Fetch(ctx context.Context, p Page) (*Home, error) {
 // Download reads one file of a page.
 func (w Workspace) Download(ctx context.Context, p Page, f File) ([]byte, error) {
 	data, err := w.ask(ctx, http.MethodGet, "pages/"+p.Remote+"/files/"+f.ID, "", nil, publish, colabmodel.AttachmentPlaintextBytes)
-	if err == nil && uint64(len(data)) != f.Bytes {
-		err = fmt.Errorf("%w: a file came in part", ErrUnreachable)
+	sum := sha256.Sum256(data)
+	if err == nil && (uint64(len(data)) != f.Bytes || (w.Hosted || f.SHA256 != "") && f.SHA256 != hex.EncodeToString(sum[:])) {
+		err = fmt.Errorf("%w: a file came in part or changed", ErrUnreachable)
 	}
 	return data, err
 }

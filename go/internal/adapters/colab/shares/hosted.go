@@ -1,0 +1,162 @@
+package shares
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
+)
+
+// A hosted service is on the internet. It takes a page in pieces: each file
+// alone, then the page with its addresses, which makes all of it visible. It
+// says before the first piece whether it takes one, and how large.
+
+var (
+	// ErrClosed reports a service that was shut down in an emergency. It still
+	// gives pages back.
+	ErrClosed = errors.New("the share service is shut down")
+	// ErrDaily is any Daily, and ErrTooLarge any TooLarge.
+	ErrDaily    = errors.New("the share service has reached its limit for today")
+	ErrTooLarge = errors.New("the page is too large for the share service")
+)
+
+// NothingSent reports whether a page was refused before any of it left.
+func NothingSent(err error) bool {
+	return errors.Is(err, ErrClosed) || errors.Is(err, ErrDaily) || errors.Is(err, ErrTooLarge)
+}
+
+// HostedText is the most that Size may be for a hosted service.
+const HostedText = sharepage.HostedLimit
+
+// Size counts a page with this many files as a hosted service does.
+func (t Text) Size(files int) (int, error) {
+	meta := map[string]any{"title": t.Title, "pageType": "blocks"}
+	if t.Icon != nil {
+		meta["icon"] = t.Icon
+	}
+	return sharepage.HostedBytes(meta, t.Blocks, files)
+}
+
+// Daily reports that the service has used up its day.
+type Daily struct{ Until time.Time }
+
+func (e *Daily) Error() string { return ErrDaily.Error() }
+func (e *Daily) Unwrap() error { return ErrDaily }
+
+// What of a page can be too large.
+const (
+	TextBytes = "text"
+	FileCount = "files"
+	FileBytes = "file"
+)
+
+// TooLarge reports a page that the service does not take. Nothing of it was sent.
+type TooLarge struct {
+	What      string
+	Has, Most uint64
+}
+
+func (e *TooLarge) Error() string {
+	return fmt.Sprintf("%v: %s %d, at most %d", ErrTooLarge, e.What, e.Has, e.Most)
+}
+
+func (e *TooLarge) Unwrap() error { return ErrTooLarge }
+
+// offer is what a hosted service says of itself with its list of pages.
+type offer struct {
+	Limits struct {
+		PageBytes uint64 `json:"pageBytes"`
+		Files     uint64 `json:"files"`
+		FileBytes uint64 `json:"fileBytes"`
+	} `json:"limits"`
+	Publishing string    `json:"publishing"`
+	Until      time.Time `json:"until"`
+}
+
+// takes reports why the service does not take this page now.
+func (o offer) takes(text uint64, files []File) error {
+	switch o.Publishing {
+	case "open":
+	case "daily":
+		return &Daily{o.Until}
+	case "closed":
+		return ErrClosed
+	default:
+		return ErrUnreachable // it is no hosted service
+	}
+	if text > o.Limits.PageBytes {
+		return &TooLarge{TextBytes, text, o.Limits.PageBytes}
+	}
+	if n := uint64(len(files)); n > o.Limits.Files {
+		return &TooLarge{FileCount, n, o.Limits.Files}
+	}
+	for _, f := range files {
+		if n := uint64(len(f.Data)); n > o.Limits.FileBytes {
+			return &TooLarge{FileBytes, n, o.Limits.FileBytes}
+		}
+	}
+	return nil
+}
+
+// publishHosted sends nothing before the service has said that it takes the page.
+func (w Workspace) publishHosted(ctx context.Context, p Page, page map[string]any, text Text, files []File) error {
+	size, err := text.Size(len(files))
+	if err != nil {
+		return err
+	}
+	there, err := w.list(ctx)
+	if err != nil {
+		return err
+	}
+	if err = there.takes(uint64(size), files); err != nil {
+		return err
+	}
+	list := []any{}
+	for _, f := range files {
+		sum := sha256.Sum256(f.Data)
+		hash := hex.EncodeToString(sum[:])
+		list = append(list, map[string]any{"id": f.ID, "name": f.Name, "bytes": len(f.Data), "sha256": hash})
+		_, err = w.ask(ctx, http.MethodPut, "pages/"+p.Remote+"/files/"+f.ID, "application/octet-stream", bytes.NewReader(f.Data), publish, 1<<20, "X-Content-SHA256", hash)
+		var refused *Refused
+		if errors.As(err, &refused) && refused.Code == "SHARE_EXISTS" {
+			err = nil // perhaps the page is there and its answer was lost, which the next request tells
+		}
+		if err != nil {
+			return err
+		}
+	}
+	page["files"] = list
+	raw, err := encode(page)
+	if err != nil {
+		return err
+	}
+	_, err = w.ask(ctx, http.MethodPost, "pages/"+p.Remote, "application/json", bytes.NewReader(raw), publish, 1<<20)
+	return err
+}
+
+// encode leaves <, > and & as they are: each would be six times as long.
+func encode(value any) ([]byte, error) {
+	var raw bytes.Buffer
+	encoder := json.NewEncoder(&raw)
+	encoder.SetEscapeHTML(false)
+	err := encoder.Encode(value)
+	return raw.Bytes(), err
+}
+
+// hostAddress accepts https://HOST and nothing after it.
+func hostAddress(address string) (string, error) {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" || u.Port() != "" || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", ErrAddress
+	}
+	return "https://" + strings.ToLower(u.Hostname()), nil
+}
