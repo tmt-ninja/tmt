@@ -881,12 +881,16 @@ or X acknowledgment. There is no Digest timer, polling worker or settings instal
   incarnation and launch owner. Storage diagnostics never replace the child's exit code, and
   admission failure never kills a launched child. `HookObserver` runs only for committed
   observations, outside transactions.
-- The foreground launcher masks only SIGTSTP during the post-spawn storage close and restores
-  its exact prior mask on return or unwind. A pending terminal stop takes effect after close;
-  dispositions, SIGSTOP and other signals stay unchanged. The already-spawned provider retains
-  normal signal state. The close-gate regression sends real Ctrl-Z while the lock is held,
-  proves the child stops first, then the launcher stops with database descriptors closed.
-  Ordinary suspension scenarios wait for descriptor closure before Ctrl-Z: committed Running
+- A Ctrl-Z never stops `tmt` while it holds the store lock. The process catches SIGTSTP from
+  its start (`process.SuspendBetweenWrites`), and stops with the default action once no store
+  step holds it (`sys.HoldSuspend`: a write, the close checkpoint, opening and compaction).
+  A step that locks the store without `transactOn` needs its own hold. Never catch SIGTSTP
+  for one step only: Go drops the signal after `signal.Stop`. SIGSTOP and other signals stay
+  unchanged, and a spawned provider has normal signal state.
+- On macOS, SIGCONT also continues the direct children that have left the process group
+  (`process.ContinueSuspendedChildren`): a Ctrl-Z that meets their start holds them before
+  their program runs, and fg does not reach them.
+- Ordinary suspension scenarios wait for descriptor closure before Ctrl-Z: committed Running
   can precede SQLite's exclusive WAL-close lock release. All suspension scenarios require shell
   continuation before submitting the conflict command.
 - `Storage::identity_candidates` (completion, pickers) opens read-only without migration or
