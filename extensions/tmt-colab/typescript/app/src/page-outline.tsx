@@ -1,4 +1,5 @@
 import './page-outline.css';
+import { readLayout } from './layout-pass.js';
 import { ChevronDown, List, Pin } from 'lucide-react';
 import { BrowserIconAction, BrowserProgressBar } from '@tmt/browser-ui/react';
 import {
@@ -257,13 +258,16 @@ export function PageOutline({
     if (!container) return;
     const active = container.querySelector<HTMLElement>('.page-outline-bar[data-current]');
     if (!active) return;
-    container.scrollTop = centeredScrollTop({
-      itemOffsetTop: active.offsetTop,
-      itemHeight: active.offsetHeight,
-      clientHeight: container.clientHeight,
-      scrollHeight: container.scrollHeight,
+    return readLayout(() => {
+      const top = centeredScrollTop({
+        itemOffsetTop: active.offsetTop,
+        itemHeight: active.offsetHeight,
+        clientHeight: container.clientHeight,
+        scrollHeight: container.scrollHeight,
+      });
+      setStripFade(fadeOf(container, top));
+      return () => void (container.scrollTop = top);
     });
-    setStripFade(fadeOf(container));
   }, [current, strip, inlinePinned, headings]);
   // Keep the current section row centered when the popover opens or inside the pinned column (#7108).
   useLayoutEffect(() => {
@@ -272,13 +276,16 @@ export function PageOutline({
     const active = container.querySelector<HTMLElement>('button[aria-current]');
     if (!active) return;
     const item = active.closest('li') ?? active;
-    container.scrollTop = centeredScrollTop({
-      itemOffsetTop: item.offsetTop,
-      itemHeight: item.offsetHeight,
-      clientHeight: container.clientHeight,
-      scrollHeight: container.scrollHeight,
+    return readLayout(() => {
+      const top = centeredScrollTop({
+        itemOffsetTop: item.offsetTop,
+        itemHeight: item.offsetHeight,
+        clientHeight: container.clientHeight,
+        scrollHeight: container.scrollHeight,
+      });
+      setListFade(fadeOf(container, top));
+      return () => void (container.scrollTop = top);
     });
-    setListFade(fadeOf(container));
   }, [current, floating, inlinePinned, headings]);
   useEffect(() => {
     if (!headings.length) return;
@@ -383,7 +390,7 @@ export function PageOutline({
       }
       update();
     };
-    update();
+    const stop = readLayout(update);
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', update);
     document.addEventListener('scrollend', settle);
@@ -391,6 +398,7 @@ export function PageOutline({
     window.addEventListener('touchstart', release, { passive: true });
     window.addEventListener('keydown', release);
     return () => {
+      stop();
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', update);
       document.removeEventListener('scrollend', settle);
@@ -874,9 +882,9 @@ function OutlineBar({
 }
 
 /** Whether more of a scroller is above or below its visible part (#7108). */
-function fadeOf(node: HTMLElement) {
+function fadeOf(node: HTMLElement, scrollTop = node.scrollTop) {
   return scrollEdgeFade({
-    scrollTop: node.scrollTop,
+    scrollTop,
     clientHeight: node.clientHeight,
     scrollHeight: node.scrollHeight,
   });
@@ -891,8 +899,9 @@ function watchFade(
   const observer = new ResizeObserver(measure);
   observer.observe(node);
   node.addEventListener('scroll', measure, { passive: true });
-  measure();
+  const stop = readLayout(measure);
   return () => {
+    stop();
     observer.disconnect();
     node.removeEventListener('scroll', measure);
   };

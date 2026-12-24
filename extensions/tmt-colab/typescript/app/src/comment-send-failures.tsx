@@ -1,4 +1,4 @@
-import { useContext, useRef, useState, type ReactNode } from 'react';
+import { useContext, useState, type ReactNode } from 'react';
 import { AgentChip } from './components/agent-chip.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
 import { AskAgainAction, type AskAgainRetry } from './ask-again.js';
@@ -18,42 +18,52 @@ function requestKey(failure: MessageSendFailure) {
 }
 
 /** The open page owns failed thread deliveries while its composers come and go. */
-export function ThreadSendFailureProvider({ page, children }: { page?: string; children: ReactNode }) {
-  const owner = useRef(page);
-  const [failures, setFailures] = useState<ReadonlyMap<string, MessageSendFailure>>(new Map());
-  const pending = useRef(new Set<string>());
-  const [, updatePending] = useState(0);
-  if (owner.current !== page) {
-    owner.current = page;
-    pending.current = new Set();
-    setFailures(new Map());
-  }
+export function ThreadSendFailureProvider({
+  page,
+  children,
+}: {
+  page?: string;
+  children: ReactNode;
+}) {
+  // An async delivery from an earlier visit belongs only to that visit.
+  const fresh = () => ({
+    page,
+    pending: new Set<string>(),
+    failures: new Map<string, MessageSendFailure>(),
+  });
+  const [state, setState] = useState(fresh);
+  const { pending, failures } = state;
+  if (state.page !== page) setState(fresh());
+  const update = (change: (previous: typeof failures) => typeof failures) =>
+    setState((current) =>
+      current.pending === pending ? { ...current, failures: change(current.failures) } : current,
+    );
   return (
     <ThreadSendFailureContext
       value={{
         entries: [...failures.values()],
         record(failure) {
-          setFailures((previous) => new Map(previous).set(requestKey(failure), failure));
+          update((previous) => new Map(previous).set(requestKey(failure), failure));
         },
         retry(failure) {
           const key = requestKey(failure);
           return {
-            pending: pending.current.has(key),
+            pending: pending.has(key),
             begin() {
-              if (pending.current.has(key)) return false;
-              pending.current.add(key);
-              updatePending((version) => version + 1);
+              if (pending.has(key)) return false;
+              pending.add(key);
+              update((previous) => previous);
               return true;
             },
             end() {
-              if (pending.current.delete(key)) updatePending((version) => version + 1);
+              if (pending.delete(key)) update((previous) => previous);
             },
           };
         },
         settle(failure, { adopted }) {
           if (adopted === false) return;
           const key = requestKey(failure);
-          setFailures((previous) => {
+          update((previous) => {
             if (previous.get(key) !== failure) return previous;
             const next = new Map(previous);
             if (adopted === true) next.delete(key);

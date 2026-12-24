@@ -1,4 +1,5 @@
 import { useNeedsYouVersions } from './use-needs-you-versions.js';
+import { readLayout } from './layout-pass.js';
 import { createPortal } from 'react-dom';
 import { previewTransport } from './local-pages.js';
 import { PageMenu as BrowserMenu } from './page-menu.js';
@@ -3212,7 +3213,7 @@ function OpenPage({
     const readers = widthReaders.current;
     observer.observe(workspace);
     readers.add(measure);
-    measure();
+    const stop = readLayout(measure);
     // Reading the width styles the title in the strip's lane before the measured lane lands. The
     // title's transition starts a frame after that first lane has been drawn, so the correction is
     // instant and only later outline changes animate.
@@ -3220,6 +3221,7 @@ function OpenPage({
       frame = requestAnimationFrame(() => setPinSettled(snapshot.id));
     });
     return () => {
+      stop();
       cancelAnimationFrame(frame);
       observer.disconnect();
       readers.delete(measure);
@@ -3240,8 +3242,9 @@ function OpenPage({
     const readers = widthReaders.current;
     observer.observe(canvas);
     readers.add(measure);
-    measure();
+    const stop = readLayout(measure);
     return () => {
+      stop();
       observer.disconnect();
       readers.delete(measure);
     };
@@ -3286,7 +3289,19 @@ function OpenPage({
   // answered question shows at once, here and in another browser; an HTML page's come from the
   // serve, which reads its source.
   // The editor's drawn page includes this tab's changes still on their way to the serve.
-  const [drawnBlocks, setDrawnBlocks] = useState<readonly BlockRecord[]>();
+  const [drawn, setDrawn] = useState<{ page: string; blocks: readonly BlockRecord[] }>();
+  const drawnBlocks = drawn?.page === snapshot.id ? drawn.blocks : undefined;
+  const setDrawnBlocks = useCallback(
+    (blocks: readonly BlockRecord[] | undefined) =>
+      setDrawn((previous) =>
+        blocks
+          ? { page: snapshot.id, blocks }
+          : previous?.page === snapshot.id
+            ? undefined
+            : previous,
+      ),
+    [snapshot.id],
+  );
   const [removedOpen, setRemovedOpen] = useState(false);
   // The page's own status (its bar chip, details and band): on a page of blocks, the outline marks
   // the waiting questions, so the status names the rest of the work (#6997).
@@ -3314,9 +3329,12 @@ function OpenPage({
   // Any page that scrolls the window passes its content under the bare bar (Ben, 12-02).
   useLayoutEffect(() => {
     const update = () => setScrolled(window.scrollY > 0);
-    update();
+    const stop = readLayout(update);
     window.addEventListener('scroll', update, { passive: true });
-    return () => window.removeEventListener('scroll', update);
+    return () => {
+      stop();
+      window.removeEventListener('scroll', update);
+    };
   }, []);
   useEffect(() => {
     const heading = workspace?.querySelector<HTMLElement>('.page-mobile-title h1');
@@ -4168,7 +4186,9 @@ function OpenPage({
               : undefined
           }
           pillSummary={
-            barStatus ? { status: pageStatusIdentity(ownFacts), progress: pageTodos } : undefined
+            barStatus && ownFacts
+              ? { status: pageStatusIdentity(ownFacts), progress: pageTodos }
+              : undefined
           }
           titleIcon={view.icon}
           onTitleIcon={canSetIcon ? setPageIcon : undefined}

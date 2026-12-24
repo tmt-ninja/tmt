@@ -88,12 +88,12 @@ export function structuredQuoteLine(
   return [...range.getClientRects()].find((rect) => rect.width > 0 && rect.height > 0)?.top;
 }
 
-/** Position cosmetic controls in the reserved lane. Measure first, then write offsets. */
+/** Position cosmetic controls in the reserved lane. Measures now; what it returns writes the offsets. */
 export function placeStructuredComments(
   documentBox: HTMLElement,
   annotations: ReadonlyMap<string, readonly StructuredAnnotation[]> | undefined,
   textOf: (id: string) => string | undefined,
-) {
+): () => void {
   const viewport = documentBox.getBoundingClientRect();
   const rtl = getComputedStyle(documentBox).direction === 'rtl';
   const markers: { node: HTMLElement; rowTop: number; top: number }[] = [];
@@ -130,27 +130,29 @@ export function placeStructuredComments(
       },
     ];
   });
-  let next = -Infinity;
-  for (const marker of markers.sort((a, b) => a.top - b.top)) {
-    marker.top = Math.max(marker.top, next);
-    next = marker.top + FRAME_MARKER_TARGET;
-    marker.node.style.setProperty('--colab-comment-top', `${marker.top - marker.rowTop}px`);
-  }
-  let firstMarker = 0;
-  for (const { row, action, top, inline, bridge } of rows.sort((a, b) => a.top - b.top)) {
-    row.style.setProperty('--colab-comment-inline', `${inline}px`);
-    if (!action) continue;
-    while (firstMarker < markers.length && markers[firstMarker]!.top + FRAME_MARKER_TARGET <= top)
-      firstMarker++;
-    let place = top;
-    for (let i = firstMarker; i < markers.length; i++) {
-      const marker = markers[i]!;
-      if (marker.top >= place + FRAME_MARKER_TARGET) break;
-      place = Math.max(place, marker.top + FRAME_MARKER_TARGET);
+  return () => {
+    let next = -Infinity;
+    for (const marker of markers.sort((a, b) => a.top - b.top)) {
+      marker.top = Math.max(marker.top, next);
+      next = marker.top + FRAME_MARKER_TARGET;
+      marker.node.style.setProperty('--colab-comment-top', `${marker.top - marker.rowTop}px`);
     }
-    action.style.setProperty('--colab-comment-top', `${place - top}px`);
-    action.style.setProperty('--colab-comment-bridge', `${bridge}px`);
-  }
+    let firstMarker = 0;
+    for (const { row, action, top, inline, bridge } of rows.sort((a, b) => a.top - b.top)) {
+      row.style.setProperty('--colab-comment-inline', `${inline}px`);
+      if (!action) continue;
+      while (firstMarker < markers.length && markers[firstMarker]!.top + FRAME_MARKER_TARGET <= top)
+        firstMarker++;
+      let place = top;
+      for (let i = firstMarker; i < markers.length; i++) {
+        const marker = markers[i]!;
+        if (marker.top >= place + FRAME_MARKER_TARGET) break;
+        place = Math.max(place, marker.top + FRAME_MARKER_TARGET);
+      }
+      action.style.setProperty('--colab-comment-top', `${place - top}px`);
+      action.style.setProperty('--colab-comment-bridge', `${bridge}px`);
+    }
+  };
 }
 
 export const OUTLINE_STRIP_WIDTH = 40;

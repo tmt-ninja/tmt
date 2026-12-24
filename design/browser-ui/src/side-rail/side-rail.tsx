@@ -106,8 +106,8 @@ export function BrowserSideRail({ label, items, callout, end, scope }: BrowserSi
   const [bar, setBar] = useState(false);
   useLayoutEffect(() => {
     if (!node) return;
+    // The observer's first answer comes with the first layout, before the paint.
     const read = () => setBar(getComputedStyle(node).flexDirection === 'row');
-    read();
     const observer = new ResizeObserver(read);
     observer.observe(node);
     return () => observer.disconnect();

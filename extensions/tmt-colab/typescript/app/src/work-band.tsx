@@ -1,4 +1,5 @@
 import { WorkChipOwner } from '@tmt/browser-ui/work-display';
+import { readLayout } from './layout-pass.js';
 import { ChevronDown, ChevronRight, FileText, Plus } from 'lucide-react';
 import { browserUiClasses as ui } from '@tmt/browser-ui/static';
 import { BrowserAvatar } from '@tmt/browser-ui/react';
@@ -309,8 +310,9 @@ export function MobileWorkTitle({
     };
     const observer = new ResizeObserver(measure);
     observer.observe(node);
-    measure();
+    const stop = readLayout(measure);
     return () => {
+      stop();
       observer.disconnect();
       onSize(0);
     };

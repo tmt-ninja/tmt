@@ -1,4 +1,5 @@
 import './edit-lock-layer.css';
+import { readLayout } from './layout-pass.js';
 import { shareView } from './share-view.js';
 import { AgentChip } from './components/agent-chip.js';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
@@ -110,12 +111,13 @@ export function useEditLockLayer({
           : next,
       );
     };
-    measure();
+    const stop = readLayout(measure);
     window.addEventListener('scroll', measure, { passive: true });
     window.addEventListener('resize', measure);
     const observer = new ResizeObserver(measure);
     if (host.current) observer.observe(host.current);
     return () => {
+      stop();
       window.removeEventListener('scroll', measure);
       window.removeEventListener('resize', measure);
       observer.disconnect();

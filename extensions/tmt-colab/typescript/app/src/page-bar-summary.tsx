@@ -210,6 +210,8 @@ export function PageBarSummary({
       progress={progress}
     />
   );
+  // Not read yet is not "unknown": its place is kept, and nothing is said (#9038).
+  const unread = !facts && manualState === undefined;
   const stateClass = inMeta ? 'page-meta-state' : `page-bar-status ${ui.countChip}`;
   const trigger = (
     <button
@@ -217,6 +219,8 @@ export function PageBarSummary({
       className={stateClass}
       title={label}
       data-state={state}
+      data-unread={unread || undefined}
+      aria-hidden={unread || undefined}
       aria-label={named}
       aria-description={described}
     >

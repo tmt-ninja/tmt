@@ -1,4 +1,5 @@
 import { markBlockArrival } from './reply-block-references.js';
+import { readLayout } from './layout-pass.js';
 import {
   FRAME_MARKER_GAP,
   FRAME_MARKER_LANE,
@@ -595,10 +596,11 @@ export function StructuredPage(props: StructuredPageProps) {
   useLayoutEffect(() => {
     const documentBox = root.current;
     if (!documentBox) return;
-    const layout = () => {
+    const place = () => {
       const { annotations, tree } = commentInput.current;
-      placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
+      return placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
     };
+    const layout = () => place()();
     let frame = 0;
     const schedule = () => {
       if (frame) return;
@@ -610,11 +612,11 @@ export function StructuredPage(props: StructuredPageProps) {
     const resize = new ResizeObserver(schedule);
     // A block's text or a new row places its markers before the frame paints, not a frame later.
     // Placing writes only styles, which this observer does not watch.
-    const mutations = new MutationObserver(layout);
+    const mutations = new MutationObserver(() => void readLayout(place));
     resize.observe(documentBox);
     mutations.observe(documentBox, { childList: true, subtree: true, characterData: true });
     documentBox.ownerDocument.fonts.addEventListener('loadingdone', schedule);
-    layout();
+    // The effect below places the first markers.
     return () => {
       cancelAnimationFrame(frame);
       resize.disconnect();
@@ -628,10 +630,22 @@ export function StructuredPage(props: StructuredPageProps) {
   const anchors = annotationKey(props.annotations);
   useLayoutEffect(() => {
     const documentBox = root.current;
-    const { annotations, tree } = commentInput.current;
-    if (documentBox) placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
+    if (!documentBox) return;
+    return readLayout(() => {
+      const { annotations, tree } = commentInput.current;
+      return placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
+    });
   }, [anchors, props.tree]);
-  const [commentTooltipHost, setCommentTooltipHost] = useState<HTMLDivElement | null>(null);
+  // There from the first draw: a host that arrives later draws every block a second time (#9038).
+  const [commentTooltipHost] = useState(() =>
+    typeof document === 'undefined' ? null : document.createElement('div'),
+  );
+  const holdTooltips = useCallback(
+    (slot: HTMLDivElement | null) => {
+      if (slot && commentTooltipHost) slot.appendChild(commentTooltipHost);
+    },
+    [commentTooltipHost],
+  );
   const pointer = useMemo<Pointer>(
     () => ({ hovered, drag, startDrag: start, wasDrag, focus, commentTooltipHost }),
     [hovered, drag, start, wasDrag, focus, commentTooltipHost],
@@ -789,7 +803,7 @@ export function StructuredPage(props: StructuredPageProps) {
           onAnswer={(mark) => props.onAnswerTopic?.(mark)}
         />
       )}
-      {props.onAnnotateBlock && <div ref={setCommentTooltipHost} />}
+      {props.onAnnotateBlock && <div ref={holdTooltips} />}
       {props.onAttach && (
         <input
           ref={picker}

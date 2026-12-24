@@ -195,3 +195,7 @@ button.page-bar-status {
     display: none;
   }
 }
+
+:is(.page-meta-state, .page-bar-status)[data-unread] {
+  visibility: hidden;
+}
