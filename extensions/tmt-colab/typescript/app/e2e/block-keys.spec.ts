@@ -548,3 +548,134 @@ test('the text of a numbered to-do does not move when the caret enters it', asyn
   expect(Math.abs(typing.left - rest.left)).toBeLessThan(1.5);
   expect(Math.abs(typing.top - rest.top)).toBeLessThan(1);
 });
+
+test.use({permissions:['clipboard-read','clipboard-write'],video:'on'})
+const q9057='7a1c2e3f-4b5d-4e6f-8a9b-0c1d2e3f4a5b'
+for(const width of [390,1440])test('9057 clipboard '+width,async({page:p},info)=>{
+ test.setTimeout(120000)
+ await p.setViewportSize({width,height:844})
+ p.setDefaultTimeout(4000)
+ const fs=await import('node:fs'),errors:string[]=[]
+ const log=(value:any)=>fs.appendFileSync(info.outputPath('events.jsonl'),JSON.stringify(value)+'\n')
+ const key=(k:string)=>p.keyboard.press(k),b=(id:string)=>block(p,id).first()
+ const click=(id:string,shift=false)=>b(id).click({position:{x:35,y:13},modifiers:shift?['Shift']:[]})
+ const load=async()=>{await mount(p,'spec');await b('first').waitFor({state:'attached'})}
+ const state=async(label:string)=>{
+   const data=await p.evaluate(async()=>{
+     const clip=await navigator.clipboard.read(),html=clip[0]?.types.includes('text/html')?await (await clip[0].getType('text/html')).text():''
+     return {ids:[...document.querySelectorAll('[data-block-id]')].map(e=>e.getAttribute('data-block-id')),chosen:[...document.querySelectorAll('[data-block-id][data-chosen]')].map(e=>e.getAttribute('data-block-id')),notice:[...document.querySelectorAll('[role=status],[role=alert]')].map(e=>e.textContent),ops:window.sent.map((o:any)=>[o.op,o.id]),clip:await navigator.clipboard.readText(),html}
+   })
+   log({label,...data})
+   await p.screenshot({path:info.outputPath(label+'.png')})
+   return data
+ }
+ const check=async(name:string,fn:()=>Promise<void>)=>{
+   try{await load();await fn();log({pass:name})}catch(e){errors.push(name);log({fail:name,error:String(e).slice(0,900)});await p.screenshot({path:info.outputPath(name+'-error.png')}).catch(()=>{})}
+ }
+ const media=[q9057,'mock','pics']
+ for(const shape of ['outside','inside','closed','only','reverse'])await check(shape,async()=>{
+   const nested=shape==='inside'||shape==='closed'
+   await p.evaluate(({nested,shape,media})=>{
+     const ops:any[]=[]
+     if(nested){
+       ops.push({op:'insert',id:'edge',type:'paragraph',text:'Start here',parent:'root',after:null})
+       ops.push({op:'props',id:'card',set:{title:'Keep this container',meta:'Side note',...(shape==='closed'?{collapsible:true,collapsed:true}:{})},unset:[]})
+       for(const [i,id] of media.entries())ops.push({op:'move',id,parent:'card',after:i?media[i-1]:'card-p'})
+       ops.push({op:'insert',id:'tail',type:'paragraph',text:'Inside after',parent:'card',after:'pics'})
+     }else ops.push({op:'insert',id:'edge',type:'paragraph',text:'Start here',parent:'root',after:'live'})
+     window.agentBatch(ops)
+   },{nested,shape,media})
+   await b('edge').waitFor({state:'visible'})
+   const ids=await drawn(p)
+   const from=shape==='reverse'?'order':'edge',to=nested?'kinds':shape==='reverse'?'edge':'order'
+   await click(from)
+   if(shape==='only'){
+     await key('Escape');await key('ArrowDown');await key('Shift+ArrowDown');await key('Shift+ArrowDown')
+   }else await click(to,true)
+   await p.evaluate(()=>navigator.clipboard.writeText('sentinel'))
+   const before=await state(shape+'-before')
+   await key('Control+x')
+   const cut=await state(shape+'-cut')
+   if(shape==='only'){
+     expect(before.chosen).toEqual(media);expect(cut.ids).toEqual(ids);expect(cut.clip).toBe('sentinel');expect(cut.ops).toHaveLength(0);return
+   }
+   const removed=nested?['edge','card-p','tail','kinds']:['edge','order']
+   await key('Control+z')
+   await expect.poll(()=>drawn(p)).toEqual(ids)
+   await expect.poll(()=>p.evaluate(()=>window.sent.filter(o=>o.op==='restore').length)).toBe(removed.length)
+   const undo=await state(shape+'-undo')
+   expect(cut.ids).toEqual(ids.filter(id=>!removed.includes(id!)))
+   expect(cut.clip).toContain('Start here')
+   if(nested)expect(cut.clip).toContain('Inside after')
+   expect(cut.clip).not.toContain('先做哪個')
+   expect(undo.ids).toEqual(ids)
+   for(const id of media)expect(await b(id).evaluate(e=>e.parentElement?.closest('[data-block-id]')?.getAttribute('data-block-id')??null)).toBe(nested?'card':null)
+   if(shape==='closed')await expect(b('tail')).not.toBeVisible()
+ })
+ for(const scenario of ['roundtrip','changed','invalid','limits'])await check(scenario,async()=>{
+   const ids=await drawn(p)
+   await click('order');await key('Escape');await key('Control+c')
+   const src=await state(scenario+'-source')
+   const expected=await p.evaluate(async scenario=>{
+     const item=(await navigator.clipboard.read())[0]!
+     const doc=new DOMParser().parseFromString(await(await item.getType('text/html')).text(),'text/html')
+     const box=doc.querySelector('[data-tmt-block="callout"]') as HTMLElement
+     if(!box)throw Error('no callout on clipboard')
+     const attrs=scenario==='changed'?{tone:'blocked',heading:'Review & "revise" <draft>',label:'Stop here'}:scenario==='limits'?{tone:'review',heading:'h'.repeat(256),label:'l'.repeat(64)}:scenario==='invalid'?{tone:'loud',heading:'h'.repeat(257),label:'valid'}:null
+     if(!attrs)return window.serveProps('order')
+     Object.assign(box.dataset,attrs,{extra:'ignore'})
+     await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([box.outerHTML],{type:'text/html'}),'text/plain':new Blob([box.textContent??''],{type:'text/plain'})})])
+     return scenario==='invalid'?{label:'valid'}:attrs
+   },scenario)
+   await key('Control+v')
+   await expect.poll(async()=>(await drawn(p)).length).toBe(ids.length+1)
+   const made=(await drawn(p)).find(id=>!ids.includes(id))!
+   await expect.poll(()=>p.evaluate(id=>window.serveType(id),made)).toBeTruthy()
+   const result=await p.evaluate(id=>({props:window.serveProps(id),type:window.serveType(id),text:window.serveText(id)}),made)
+   log({scenario,expected,result})
+   await state(scenario+'-pasted')
+   await key('Control+z');await expect.poll(()=>drawn(p)).toEqual(ids)
+   expect(result).toEqual({type:'callout',props:expected,text:src.clip})
+ })
+ expect(errors).toEqual([])
+})
+for(const width of [390,1440])for(const colorScheme of ['light','dark'] as const)test('9057 clipboard tint '+width+' '+colorScheme,async({page:p},info)=>{
+ test.setTimeout(105000)
+ const fs=await import('node:fs'),log=(x:any)=>fs.appendFileSync(info.outputPath('tints.jsonl'),JSON.stringify(x)+'\n')
+ await p.setViewportSize({width,height:844});await p.emulateMedia({colorScheme})
+ await servePageRuntime(p)
+ const seen=new Set<string>()
+ const errors:string[]=[]
+ for(const content of ['spec','keys','charts','diagrams']){
+  try{
+   await mount(p,content)
+   await p.locator('[data-block-id]').first().waitFor({state:'attached'})
+   const start=content==='spec'?'kinds':content==='keys'?'title':'intro'
+   if(content==='keys'||content==='diagrams')await p.evaluate(({content})=>window.agentBatch([{op:'insert',type:content==='keys'?'quote':'paragraph',id:content==='keys'?'quote':'intro',text:'Another line',parent:'root',after:null}]),{content})
+   if(content==='charts')await block(p,'stacked').locator('rect.tmt-ui-chart-bar').first().waitFor({state:'visible'})
+   if(content==='diagrams')await block(p,'flow').locator('.structured-diagram-drawing svg').first().waitFor({state:'visible',timeout:20000})
+   if(content==='spec'){
+     await block(p,'mock').scrollIntoViewIfNeeded()
+     await block(p,'pics').scrollIntoViewIfNeeded()
+     await p.evaluate(()=>Promise.all([...document.images].map(i=>i.decode().catch(()=>{}))))
+   }
+   await p.mouse.move(1,1)
+   const capture=async(label:string)=>{
+     await p.evaluate(()=>document.fonts.ready.then(()=>true))
+     const blocks=await p.evaluate(()=>[...document.querySelectorAll<HTMLElement>('[data-block-id]')].map(e=>{
+       const id=e.dataset.blockId!,box=e.getBoundingClientRect(),layer=e.querySelector('.tmt-block-card,.tmt-block-images figure')??e
+       return {id,type:window.serveType(id),chosen:e.hasAttribute('data-chosen'),x:box.x,y:box.y+scrollY,w:box.width,h:box.height,fill:getComputedStyle(e).backgroundColor,tint:getComputedStyle(layer,'::after').backgroundColor,overlay:getComputedStyle(layer,'::after').content}
+     }))
+     log({content,label,blocks})
+     await p.screenshot({path:info.outputPath(content+'-'+label+'.png'),fullPage:true,animations:'disabled'})
+     return blocks
+   }
+   await capture('before')
+   await block(p,start).first().click({position:{x:48,y:12}})
+   await p.keyboard.press('Escape');await p.keyboard.press('Control+a');await p.mouse.move(1,1)
+   const chosen=await capture('after')
+   for(const row of chosen)if(row.chosen&&row.h&&row.type)seen.add(row.type)
+  }catch(e){errors.push(content);log({content,error:String(e).slice(0,600)})}
+ }
+ log({seen:[...seen]});expect(errors).toEqual([]);expect(seen.size).toBe(17)
+})
