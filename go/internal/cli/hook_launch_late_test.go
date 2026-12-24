@@ -3,7 +3,9 @@ package cli
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -155,8 +157,60 @@ func TestTakingAMemberOutCallsOffItsWaitingStart(t *testing.T) {
 	if failure := calledOff(byName, bindingUnverified()); failure.Code != "START_CALLED_OFF" {
 		t.Errorf("the start says %+v", failure)
 	}
+	// Without its mark the start goes on: the agent runs, nobody took it out.
+	agentStarted(other)
+	if !storage.StillWanted(other) {
+		t.Error("a start whose agent runs counts as called off")
+	}
 	otherDone()
 	if left, err := filepath.Glob(filepath.Join(root.Dir, "starting", "*")); err != nil || len(left) != 0 {
 		t.Errorf("marks left: %v, %v", left, err)
+	}
+}
+
+// What cannot be written of the one is no reason to leave out the other.
+func TestTakingAMemberOutForgetsItAlsoWhenAMarkStays(t *testing.T) {
+	t.Parallel()
+	root := home.Root{Dir: t.TempDir()}
+	for _, name := range []string{"starting", "workspace"} {
+		if err := os.WriteFile(filepath.Join(root.Dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left := takeOut(t.Context(), root, "04de7153-8b12-4665-8fba-718e358fa68c", "Fixture")
+	if want := []string{filepath.Join(root.Dir, "starting"), filepath.Join(root.Dir, "workspace")}; !slices.Equal(left, want) {
+		t.Errorf("not written: %v, want %v", left, want)
+	}
+}
+
+// A killed start leaves its mark, and the next start of any member clears it.
+func TestAStartClearsOldMarks(t *testing.T) {
+	t.Parallel()
+	root := home.Root{Dir: t.TempDir()}
+	_, _ = waitForStore(t.Context(), root, "Killed")
+	marks := func() []string {
+		found, err := filepath.Glob(filepath.Join(root.Dir, "starting", "*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	old := marks()
+	if len(old) != 1 {
+		t.Fatalf("marks: %v", old)
+	}
+	_, done := waitForStore(t.Context(), root, "Second")
+	if len(marks()) != 2 {
+		t.Errorf("a young mark was cleared: %v", marks())
+	}
+	done()
+	before := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(old[0], before, before); err != nil {
+		t.Fatal(err)
+	}
+	_, done = waitForStore(t.Context(), root, "Third")
+	done()
+	if len(marks()) != 0 {
+		t.Errorf("marks left: %v", marks())
 	}
 }

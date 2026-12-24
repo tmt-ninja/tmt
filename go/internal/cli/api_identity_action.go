@@ -144,18 +144,19 @@ func (app application) verifiedStop(ctx context.Context, root home.Root, binder 
 // takeOut calls off a start that still waits, and keeps every later restore from starting a member that a person took
 // out. It answers the lists that could not be written.
 func takeOut(ctx context.Context, root home.Root, id core.IdentityID, name core.Name) []string {
+	var left []string
 	if err := workspace.CallOffStarts(root, id, name); err != nil {
-		return []string{filepath.Join(root.Dir, "starting")}
+		left = append(left, filepath.Join(root.Dir, "starting"))
 	}
 	err := workspace.ForgetMember(context.WithoutCancel(ctx), root, id, uint64(wallClock{}.NowMs()))
 	var kept *workspace.TakenOutError
 	if errors.As(err, &kept) {
-		return kept.Files
+		return append(left, kept.Files...)
 	}
 	if err != nil {
-		return []string{filepath.Join(root.Dir, "workspace")}
+		return append(left, filepath.Join(root.Dir, "workspace"))
 	}
-	return nil
+	return left
 }
 
 func warnStillListed(w io.Writer, name core.Name, files []string) error {

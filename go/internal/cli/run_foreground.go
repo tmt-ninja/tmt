@@ -238,7 +238,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	defer releaseTerminal()
 	held.Forward(child.Process)
 	processSpawned = true
-	ctx = storage.WithoutPatience(ctx)
+	ctx = agentStarted(ctx)
 	app.recordLaunchPreset(ctx, store, *entry.binding, intent.Owner, plan, stderr)
 	startup, cancel := context.WithTimeout(ctx, foregroundStartupBudget)
 	defer cancel()
@@ -1008,7 +1008,7 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 		return refuse(bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1))
 	}
 	defer releaseTerminal()
-	ctx = storage.WithoutPatience(ctx)
+	ctx = agentStarted(ctx)
 	held.Forward(child.Process)
 	app.recordLaunchPreset(ctx, store, *entry.binding, owner, plan, stderr)
 	// Native run.rs startup_live: a built-in launch first gives the owned

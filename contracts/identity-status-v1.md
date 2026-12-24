@@ -342,7 +342,8 @@ ended. Otherwise the field is absent.
 
 Before its agent runs, a start waits up to 20 seconds in all for a store that another command holds. A stop, unbind or removal
 of the member meanwhile calls the start off (`START_CALLED_OFF`): the start keeps a mark in `starting/` of the state directory,
-and gives up when the mark is gone. Right before the agent runs, the start checks that the binding is still its own and that no
+and gives up when the mark is gone. The mark goes when the agent has started; one that a killed start left is cleared by a
+later start after an hour. Right before the agent runs, the start checks that the binding is still its own and that no
 newer launch has begun.
 
 A refused SessionStart in an existing bound pane records only the driver, provider

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
@@ -18,16 +19,30 @@ import (
 const startPatience = 20 * time.Second
 
 // waitForStore gives a start its patience. A stop, unbind or removal of the
-// member meanwhile calls the start off. done removes the start's mark.
+// member meanwhile calls the start off, until done or agentStarted removes the
+// start's mark.
 func waitForStore(ctx context.Context, root home.Root, selector string) (_ context.Context, done func()) {
 	var wanted func() bool
 	done = func() {}
 	if selector != "" {
 		if mark, err := workspace.MarkWaitingStart(root, selector); err == nil {
-			wanted, done = mark.Wanted, mark.Done
+			var over atomic.Bool
+			wanted = func() bool { return over.Load() || mark.Wanted() }
+			done = func() { over.Store(true); mark.Done() }
 		}
 	}
+	ctx = context.WithValue(ctx, startMarkKey{}, done)
 	return storage.WithPatience(ctx, time.Now().Add(startPatience), wanted), done
+}
+
+type startMarkKey struct{}
+
+// agentStarted ends the wait: the start's mark goes, and no write waits longer.
+func agentStarted(ctx context.Context) context.Context {
+	if done, ok := ctx.Value(startMarkKey{}).(func()); ok {
+		done()
+	}
+	return storage.WithoutPatience(ctx)
 }
 
 // calledOff replaces the refusal of a start that a person has called off.

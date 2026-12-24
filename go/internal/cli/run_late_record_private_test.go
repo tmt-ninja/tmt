@@ -266,6 +266,9 @@ func TestALateRecordDoesNotHoldUpTheExit(t *testing.T) {
 	w.launch()
 	w.waitFor("the agent has ended", 60*time.Second, func() bool { return w.exists("end") == 1 })
 	ended := time.Now()
+	if marks, err := filepath.Glob(filepath.Join(w.root.Dir, "starting", "*")); err != nil || len(marks) != 0 {
+		t.Errorf("the start's mark outlived the start of its agent: %v, %v", marks, err)
+	}
 	if row := exitedLaunchRowOf(t, ctx, w.root, "ends", ""); strings.HasPrefix(row, "running/") {
 		t.Fatalf("the agent was recorded, so this proves nothing: %s", row)
 	}
