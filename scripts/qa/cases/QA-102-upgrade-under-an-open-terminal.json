@@ -74,26 +74,17 @@
     {
       "name": "older-idle",
       "runs": 3,
-      "what": "the board is replaced by an older one while nothing is open",
-      "open": [
-        9004
-      ]
+      "what": "the board is replaced by an older one while nothing is open"
     },
     {
       "name": "older-draft",
       "runs": 3,
-      "what": "the same with an unsent message",
-      "open": [
-        9004
-      ]
+      "what": "the same with an unsent message"
     },
     {
       "name": "older-terminal",
       "runs": 3,
-      "what": "the same while the terminal is open",
-      "open": [
-        9004
-      ]
+      "what": "the same while the terminal is open"
     },
     {
       "name": "draft",

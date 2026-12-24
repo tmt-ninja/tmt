@@ -2,9 +2,11 @@
   "id": "QA-136",
   "title": "A stopped member comes back as it was started",
   "area": "restore",
-  "severity": "medium",
+  "severity": "high",
   "origin": [
-    8858
+    8858,
+    9054,
+    9055
   ],
   "start": [
     "A saved Claude member that was started in its own project folder, with `--permission-mode acceptEdits`, and has a conversation.",
@@ -60,7 +62,7 @@
       "runs": 3,
       "what": "resume in a new terminal, in the home folder",
       "open": [
-        8858
+        9055
       ]
     },
     {
@@ -68,7 +70,7 @@
       "runs": 3,
       "what": "a member with an option for permissions",
       "open": [
-        8858
+        9054
       ]
     }
   ],

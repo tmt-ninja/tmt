@@ -2,7 +2,7 @@
 import argparse, os, signal, subprocess, sys, tempfile
 
 VARIANTS = ('kill', 'ending', 'reboot', 'twice', 'upgrade', 'upgradesoon', 'coldupgrade', 'reuse', 'detached', 'rebootls', 'coldls', 'coldboard', 'lostbefore', 'busy', 'busier', 'stores', 'nested', 'nestedrun', 'nestedname',
-            'partial', 'newteam', 'unboundtmux', 'unboundpty', 'moved', 'badlatest', 'badoldest', 'badnewest', 'badindex', 'together', 'interrupted',
+            'partial', 'newteam', 'unboundtmux', 'unboundpty', 'moved', 'badlatest', 'badoldest', 'badnewest', 'badindex', 'together', 'interrupted', 'locked',
             'pruned', 'unknown', 'midreboot')
 
 parser = argparse.ArgumentParser(description=__doc__)

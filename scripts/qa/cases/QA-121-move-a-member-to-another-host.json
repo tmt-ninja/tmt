@@ -60,18 +60,12 @@
     {
       "name": "broken-built-in",
       "runs": 3,
-      "what": "the provider fails to start in the built-in host",
-      "open": [
-        8902
-      ]
+      "what": "the provider fails to start in the built-in host"
     },
     {
       "name": "broken-tmux",
       "runs": 3,
-      "what": "the provider fails to start in tmux",
-      "open": [
-        8902
-      ]
+      "what": "the provider fails to start in tmux"
     }
   ],
   "automated_by": "None. Herdr and Rex are not part of it"
