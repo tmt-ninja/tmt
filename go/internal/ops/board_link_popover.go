@@ -141,10 +141,6 @@ func (a *boardApp) linkEntries(url string, canOpen bool) []boardMenuEntry {
 func (a *boardApp) linkPopover(url string, anchor tui.Rect) {
 	canOpen := a.linkOpener() != nil
 	entries := a.linkEntries(url, canOpen)
-	if menuArea(a.screen, anchor, uint16(len(entries)+4)) == nil {
-		a.say("Not enough room beside this link; resize to open its actions.")
-		return
-	}
 	selected := 2
 	if canOpen {
 		selected = 1
@@ -158,10 +154,6 @@ func (a *boardApp) filePopover(path string, anchor tui.Rect) {
 	entries := []boardMenuEntry{{label: fit(path, popoverLine), kind: choiceHeading},
 		{key: "y", label: "Copy full path", kind: choiceFileCopy, id: "file-copy:" + path},
 		{key: "f", label: "Show full", kind: choiceFileShow, id: "file-show:" + path}}
-	if menuArea(a.screen, anchor, uint16(len(entries)+4)) == nil {
-		a.say("Not enough room beside this file; resize to open its actions.")
-		return
-	}
 	a.links.popoverAnchor = anchor
 	a.menu = &boardMenu{title: "File", entries: entries, selected: 1, anchor: &anchor}
 }
@@ -188,10 +180,6 @@ func (a *boardApp) showDestination(target linkTarget, anchor tui.Rect) {
 	var entries []boardMenuEntry
 	for _, line := range textChunks(text, popoverLine) {
 		entries = append(entries, boardMenuEntry{label: line, kind: kind, id: id})
-	}
-	if menuArea(a.screen, anchor, uint16(min(len(entries), 8)+4)) == nil {
-		a.say("Not enough room beside this link; copy it instead.")
-		return
 	}
 	a.links.popoverAnchor = anchor
 	a.menu = &boardMenu{title: title, entries: entries, anchor: &anchor}
@@ -342,10 +330,6 @@ func (a *boardApp) showCommandMenu(command shownCommand, anchor tui.Rect, transc
 	entries = append(entries, run,
 		boardMenuEntry{key: "y", label: "Copy command", kind: choiceCommandCopy, id: "command-copy:" + command.text},
 		boardMenuEntry{label: "Show full", kind: choiceCommandShow, id: "command-show"})
-	if menuArea(a.screen, anchor, uint16(min(len(entries)+4, 0xffff))) == nil {
-		a.say("Not enough room beside this command; resize to open its actions.")
-		return
-	}
 	a.links.popoverAnchor, a.links.popoverCommand = anchor, &command
 	a.links.popoverTranscript = transcript
 	a.menu = &boardMenu{title: "Command", entries: entries, selected: header, anchor: &anchor}

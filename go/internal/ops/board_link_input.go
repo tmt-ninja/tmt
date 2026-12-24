@@ -327,10 +327,6 @@ func (a *boardApp) openMemberMenu(identity string, anchor tui.Rect) {
 		}
 	}
 	entries = append(entries, boardMenuEntry{label: "Show in Agents", id: "member-link:show"})
-	if menuArea(a.screen, anchor, uint16(len(entries)+4)) == nil {
-		a.say("Not enough room beside this mention; resize to open its actions.")
-		return
-	}
 	a.links.menuTarget = target
 	a.menu = &boardMenu{title: a.references.agents[identity].name, entries: entries, anchor: &anchor}
 }
