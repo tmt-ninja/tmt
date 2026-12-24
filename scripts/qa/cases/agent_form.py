@@ -1,4 +1,4 @@
-"""QA-132: answer the question of an agent on the board; it comes back, or closes while the person types."""
+"""QA-133: answer the question of an agent on the board; it comes back, or closes while the person types."""
 import os, re, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import Board, Failed, NotTested, main, until
