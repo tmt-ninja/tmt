@@ -2159,8 +2159,8 @@ that the tab shows come from the page store.
 | -------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `page-ready`   | Serve | `on`. The tab is subscribed and may join if it is true, also again after a page was converted to blocks. A serve without the page store sends it with false |
 | `page-join`    | Tab   | `writer`, `fresh` if the writer was never here, and `from`, the revision the tab has, or 0. A link reader has an empty `writer`                             |
-| `page-joined`  | Serve | `stored`. If true also `revision`, `last` (the writer's last stored number), `known`, and `missed` changes or the whole `page`                              |
-| `page-change`  | Tab   | One `change`. The next goes out after the answer                                                                                                            |
+| `page-joined`  | Serve | `stored`. If true also `revision`, `last` (the writer's last stored number), `known`, `missed` changes or the whole `page`, and `changeBytes`               |
+| `page-change`  | Tab   | One `change`, or a part of it as `index`, `count` and `bytes`. The next goes out after the answer                                                           |
 | `page-changed` | Serve | One stored change. Every tab gets each of them in order, and for the sender it is the answer                                                                |
 | `page-earlier` | Tab   | A `number` and a `block`, or an empty one. It asks what [left the page](#the-trash): the block's earlier texts, or the deleted blocks                       |
 | `page-earlier` | Serve | The same `number`, with `texts` or `removed`                                                                                                                |
@@ -2172,12 +2172,23 @@ each. A tab ends the connection on a change that does not follow the last one, a
 - **Typing** shows at once. After 300 ms without a key, or one second of typing, it goes out as exactly
   what changed. What others change meanwhile moves it, and the caret, by the rules below; nothing is
   merged from whole texts. Letters that are still being composed are not redrawn. Any other edit of blocks goes out as the same batch as before.
+- **A large change** is still one change: one number, one revision, all or nothing, one Undo. If it does
+  not fit in one frame, its JSON goes out in parts of exactly 32 KiB and a smaller last one, in order.
+  `changeBytes` is the most that the serve takes that way. A serve that does not say it takes a change
+  only whole, and the tab then refuses a larger one with the reason. A connection has one change under
+  way. The serve checks the sender's right for each part, and the size that `count` declares before it
+  keeps the first. A wrong part, 30 seconds without the next one or the end of the connection drops all
+  of it, and the tab sends the whole change again.
+- **A change that cannot go out** is refused with a named reason and does not hold up the ones after it.
 - **The connection ends:** the tab keeps the page and the change on its way. Back again, `last` says
   whether that was stored, and if not it goes out again from the revision the tab has by then.
   Until it has joined again the tab goes on showing what it had, so signed and typed content change
   together. A change without an answer for 30 seconds ends the connection.
 - **The serve forgot the tab,** or no longer has the changes between: the tab gets the whole page. What
   was typed and is not in it is merged once, as a [block's text](#structured-pages-6004) is.
+  A change of blocks that was not stored, such as a paste, goes out again then, and a text typed with it
+  goes out whole. A tab that the serve forgot cannot
+  know what was stored, and sends nothing again.
 - **Who may join:** a device that may write the page, checked again whenever a change is stored. Removing
   a device ends its connections and refuses a change on its way. A link reader gets the page and sends
   nothing.
@@ -2290,7 +2301,7 @@ revision. The grant is checked at the start, with each message, and in the trans
 | -------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `page-join`    | Guest | `writer` and `fresh`, as [a tab](#a-tab-on-its-page) sends them                                                                                                                                                |
 | `page-joined`  | Serve | The whole page as it is now, always: changes that were missed could hold what was deleted since                                                                                                                |
-| `page-change`  | Guest | One `change`                                                                                                                                                                                                   |
+| `page-change`  | Guest | One `change`, or a part of it, as from a tab                                                                                                                                                                   |
 | `page-changed` | Serve | One stored change                                                                                                                                                                                              |
 | `page-refused` | Serve | As for a tab                                                                                                                                                                                                   |
 | `threads`      | Serve | `{page, writer, threads, replies}`: the page's ID, all comments on the page's blocks, in the form of `conversations.json`, and what agents answered in them, each time they change. `writer` signs the guest's |
@@ -3927,12 +3938,24 @@ attach text to the divider.
 | Text of a block / of a table cell                   | 64 KiB / 4 KiB                                  |
 | Cells of a row, rows of a table, columns of a table | 64, 512, 32                                     |
 | The whole `blocks` value, canonical                 | 4 MiB                                           |
-| A batch                                             | 256 ops and 1 MiB                               |
+| A batch                                             | 8,192 ops and 4 MiB, as much as a page holds    |
 
-An op that would pass a bound is refused as `COLAB_CAPACITY`.
-The browser accepts a text edit only when its UTF-8 JSON sync frame fits in 64 KiB, including the
-base text, replacement, identifiers and any mark operations. A valid block created by the CLI can
-therefore be readable in the browser even when a keystroke would exceed the frame limit.
+An op that would pass a bound is refused as `COLAB_CAPACITY`. A large batch of edits is
+applied once per text. One change takes 8,000 replacements over a full page, and about 500 whole texts of
+1,000 characters, each rewritten to one that has little in common with it; send more in several batches.
+A tab of a page in the page store sends a batch of any size within these bounds, see [a large
+change](#a-tab-on-its-page). It sends 256 ops in a batch, and more as several batches in one change,
+which have the bounds of one batch together. The page store is off by default. On a page without it, and
+with files, a tab's batch has to fit in one UTF-8 JSON sync frame of 64 KiB and 256 ops, including the
+base text, replacement, identifiers and any mark operations. Before it shows a paste, a split or an Undo
+that cannot go out, or a paste that the page has no room for, the tab refuses it with its size or number
+of ops, what fits and what works.
+
+A batch of `tmt colab block` is one signed update while that may hold it (256 KiB). A larger one is
+written in several, all in one transaction, and so is what the page store writes back. The page is valid
+after each of them: a new block is never cut, and a card or table comes before what is in it. A page in
+the page store shows them as the one change they are. A tab without it may show the first of them for a
+moment.
 
 #### One batch entry
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,32 +56,34 @@ func between(a, b string) string {
 	return midpoint(a, b)
 }
 func place(blocks fieldsMap, id, parent string, op fieldsMap) string {
-	var ids []string
+	type sibling struct{ pos, id string }
+	order := func(a, b sibling) int { return cmp.Or(cmp.Compare(a.pos, b.pos), cmp.Compare(a.id, b.id)) }
+	at := func(k string) sibling { return sibling{stringOf(obj(blocks[k])["pos"]), k} }
+	after, found := op["after"]
+	var from sibling // the zero value is before every block
+	if found && after != nil {
+		from = at(stringOf(after))
+		if from.id == id || blocks[from.id] == nil || obj(blocks[from.id])["parent"] != parent {
+			return ""
+		}
+	}
+	var next, last sibling
 	for k, v := range blocks {
-		if k != id && obj(v)["parent"] == parent {
-			ids = append(ids, k)
+		if k == id || obj(v)["parent"] != parent {
+			continue
+		}
+		b := at(k)
+		if order(b, last) > 0 {
+			last = b
+		}
+		if order(b, from) > 0 && (next.id == "" || order(b, next) < 0) {
+			next = b
 		}
 	}
-	pos := func(k string) string { return stringOf(obj(blocks[k])["pos"]) }
-	slices.SortFunc(ids, func(a, b string) int { return cmp.Or(cmp.Compare(pos(a), pos(b)), cmp.Compare(a, b)) })
-	index := len(ids)
-	if after, found := op["after"]; found {
-		index = 0
-		if after != nil {
-			index = slices.Index(ids, stringOf(after)) + 1
-			if index == 0 {
-				return ""
-			}
-		}
+	if !found {
+		from, next = last, sibling{}
 	}
-	var a, b string
-	if index > 0 {
-		a = pos(ids[index-1])
-	}
-	if index < len(ids) {
-		b = pos(ids[index])
-	}
-	return between(a, b)
+	return between(from.pos, next.pos)
 }
 func plain(s string) fieldsMap { return fieldsMap{"s": s, "marks": []any{}} }
 
@@ -109,81 +112,290 @@ func (r *BlockReceipt) note(id string, op fieldsMap) {
 
 // editText applies one text edit and returns the spans it wrote, where they
 // landed, so a writer's Markdown and bare URLs convert only there.
-func editText(value, op fieldsMap, id string, receipt *BlockReceipt) (fieldsMap, [][2]int, error) {
+func editText(value, op fieldsMap, id string, work *batchWork, receipt *BlockReceipt) (fieldsMap, [][2]int, error) {
 	current := stringOf(value["s"])
 	if has(op, "format") {
-		text := []rune(current)
-		attrs := markAttrs(value, len(text))
-		format := obj(op["format"])
-		if len(format) != 4 || !hasAll(format, "from", "to", "mark", "value") || hasAny(op, "replace", "set", "base", "overlap") {
+		length := utf8.RuneCountInString(current)
+		attrs := markAttrs(value, length)
+		if hasAny(op, "replace", "set", "base", "overlap") || !setMark(attrs, length, obj(op["format"])) {
 			return nil, nil, ErrInvalid
-		}
-		name := stringOf(format["mark"])
-		kind := slices.Index(marks, name)
-		start, ok := jsonUint(format["from"])
-		end, valid := jsonUint(format["to"])
-		if !ok || !valid || start >= end || end > uint64(len(text)) || kind < 0 {
-			return nil, nil, ErrInvalid
-		}
-		val := ""
-		if IsFlagMark(name) {
-			enabled, ok := format["value"].(bool)
-			if !ok {
-				return nil, nil, ErrInvalid
-			}
-			if enabled {
-				val = "true"
-			}
-		} else if format["value"] != nil {
-			val = stringOf(format["value"])
-			if !ValidMarkValue(name, val) {
-				return nil, nil, ErrInvalid
-			}
-		}
-		if attrs[kind] == nil {
-			attrs[kind] = make([]string, len(text))
-		}
-		for j := start; j < end; j++ {
-			attrs[kind][j] = val
 		}
 		return markedText(current, attrs), nil, nil
 	}
-	var hunks []Hunk
+	hunks, _, err := textHunks(current, op, id, work, receipt)
+	if err != nil {
+		return nil, nil, err
+	}
+	return spliceText(value, hunks), spans(hunks), nil
+}
+
+// textHunks is what an edit changes in a text, and where the first change
+// begins in bytes if it is the only one.
+func textHunks(current string, op fieldsMap, id string, work *batchWork, receipt *BlockReceipt) ([]Hunk, int, error) {
 	if has(op, "replace") {
 		replace := obj(op["replace"])
 		find, with := stringOf(replace["find"]), stringOf(replace["with"])
 		if hasAny(op, "base", "set", "overlap") || !shape(replace, "find with", "") || find == "" || replace["with"] != with {
-			return nil, nil, ErrInvalid
+			return nil, 0, ErrInvalid
 		}
 		if n := strings.Count(current, find); n == 0 {
-			return nil, nil, &BlockRefused{Code: "COLAB_BLOCK_TEXT_NOT_FOUND", Reason: "the text to replace is not in the block"}
+			return nil, 0, &BlockRefused{Code: "COLAB_BLOCK_TEXT_NOT_FOUND", Reason: "the text to replace is not in the block"}
 		} else if n > 1 {
-			return nil, nil, &BlockRefused{Code: "COLAB_BLOCK_TEXT_AMBIGUOUS", Reason: fmt.Sprintf("the text to replace occurs %d times in the block; add context so it occurs once", n)}
+			return nil, 0, &BlockRefused{Code: "COLAB_BLOCK_TEXT_AMBIGUOUS", Reason: fmt.Sprintf("the text to replace occurs %d times in the block; add context so it occurs once", n)}
 		}
-		from := utf8.RuneCountInString(current[:strings.Index(current, find)])
-		hunks = []Hunk{{from, from + utf8.RuneCountInString(find), with}}
-	} else {
-		base, ok := op["base"].(string)
-		set, valid := op["set"].(string)
-		if !ok || !valid || len(base) > blockTextBytes || len(set) > blockTextBytes || has(op, "overlap") && op["overlap"] != "both" && op["overlap"] != "remote" {
-			return nil, nil, ErrInvalid
-		}
-		merged, dropped := MergeText(base, current, set, op["overlap"] == "both")
-		if receipt != nil {
-			for _, h := range dropped {
-				receipt.Dropped = append(receipt.Dropped, fieldsMap{"id": id, "from": h.From, "to": h.To, "text": h.Text})
-			}
-		}
-		hunks = TextHunks(current, merged)
+		at := strings.Index(current, find)
+		from := utf8.RuneCountInString(current[:at])
+		return []Hunk{{from, from + utf8.RuneCountInString(find), with}}, at, nil
 	}
-	var written [][2]int
+	base, ok := op["base"].(string)
+	set, valid := op["set"].(string)
+	if !ok || !valid || len(base) > blockTextBytes || len(set) > blockTextBytes || has(op, "overlap") && op["overlap"] != "both" && op["overlap"] != "remote" {
+		return nil, 0, ErrInvalid
+	}
+	merged, dropped := mergeText(base, current, set, op["overlap"] == "both", (*int)(work))
+	if receipt != nil {
+		for _, h := range dropped {
+			receipt.Dropped = append(receipt.Dropped, fieldsMap{"id": id, "from": h.From, "to": h.To, "text": h.Text})
+		}
+	}
+	return diffHunks(current, merged, (*int)(work)), -1, work.add(0)
+}
+
+// spans is where the texts of hunks land.
+func spans(hunks []Hunk) (written [][2]int) {
 	shift := 0
 	for _, h := range hunks {
 		n := utf8.RuneCountInString(h.Text)
 		written = append(written, [2]int{h.From + shift, h.From + shift + n})
 		shift += n - (h.To - h.From)
 	}
-	return spliceText(value, hunks), written, nil
+	return written
+}
+
+// setMark sets one mark on the characters of a text, or takes it away.
+func setMark(attrs [][]string, length int, format fieldsMap) bool {
+	name := stringOf(format["mark"])
+	kind := slices.Index(marks, name)
+	start, ok := jsonUint(format["from"])
+	end, valid := jsonUint(format["to"])
+	if len(format) != 4 || !hasAll(format, "from", "to", "mark", "value") || !ok || !valid || start >= end || end > uint64(length) || kind < 0 {
+		return false
+	}
+	val := ""
+	if IsFlagMark(name) {
+		enabled, ok := format["value"].(bool)
+		if !ok {
+			return false
+		}
+		if enabled {
+			val = "true"
+		}
+	} else if format["value"] != nil {
+		if val = stringOf(format["value"]); !ValidMarkValue(name, val) {
+			return false
+		}
+	}
+	if attrs[kind] == nil {
+		attrs[kind] = make([]string, length)
+	}
+	for j := start; j < end; j++ {
+		attrs[kind][j] = val
+	}
+	return true
+}
+
+// openTexts are the texts that a batch is editing. Each is read once and written
+// once, however many operations edit it. blocks has the text from before until
+// it is written.
+type openTexts map[string]*openText
+
+type openText struct {
+	richText
+	s    string // the same as chars
+	last int    // the last operation on it
+}
+
+// edit makes operation n if it edits a block's text. It leaves to applyBlockOp
+// what needs more: a cell, a question's title, and what will be refused.
+func (o openTexts) edit(blocks, op fieldsMap, n int, work *batchWork, receipt *BlockReceipt) (bool, error) {
+	id := stringOf(op["id"])
+	if op["op"] != "text" || has(op, "cell") || onlyKeys(op, "op id replace set base overlap format markdown autolink") != nil {
+		return false, nil
+	}
+	t := o[id]
+	block := obj(blocks[id])
+	kind := stringOf(block["type"])
+	if !blockTypes[kind].hasText || kind == "question" || has(op, "format") && !RichBlock(kind) {
+		return false, nil
+	}
+	if t == nil {
+		if err := work.text(block); err != nil {
+			return true, err
+		}
+		t = &openText{richText: richOf(obj(block["text"])), s: stringOf(obj(block["text"])["s"])}
+		o[id] = t
+	}
+	if err := work.add(len(t.chars)); err != nil {
+		return true, err
+	}
+	t.last = n
+	markdown, autolink, err := inlineFlags(op)
+	if err != nil {
+		return true, err
+	}
+	if has(op, "format") {
+		if hasAny(op, "replace", "set", "base", "overlap") || !setMark(t.attrs, len(t.chars), obj(op["format"])) {
+			return true, ErrInvalid
+		}
+		receipt.note(id, op)
+		return true, nil
+	}
+	hunks, at, err := textHunks(t.s, op, id, work, receipt)
+	if err != nil {
+		return true, err
+	}
+	for _, h := range hunks {
+		if !validBlockText(h.Text, len(h.Text)) {
+			return false, nil
+		}
+	}
+	written := spans(hunks)
+	for _, h := range slices.Backward(hunks) {
+		t.replace(h)
+	}
+	if at >= 0 {
+		replace := obj(op["replace"])
+		t.s = t.s[:at] + stringOf(replace["with"]) + t.s[at+len(stringOf(replace["find"])):]
+	} else {
+		t.s = string(t.chars)
+	}
+	if markdown && kind == "paragraph" && !has(block, "deleted") {
+		switch blockMarker(t.chars, func(at int) bool { return t.has("code", at) }, written) {
+		case markerQuote:
+			t.remove([][2]int{{0, 2}})
+			for i := range written {
+				written[i] = [2]int{max(written[i][0]-2, 0), max(written[i][1]-2, 0)}
+			}
+			t.s = t.s[2:]
+			block = maps.Clone(block)
+			kind, block["type"], block["props"] = "quote", "quote", fieldsMap{}
+			blocks[id] = block
+		case markerDivider:
+			// The whole record is replaced, so no text stays on a divider.
+			delete(o, id)
+			receipt.note(id, op)
+			return true, putBlock(blocks, id, fieldsMap{"type": "divider", "parent": block["parent"], "pos": block["pos"], "props": fieldsMap{}}, 0)
+		}
+	}
+	if RichBlock(kind) {
+		if markdown {
+			if written = t.markdown(written); len(t.chars) != utf8.RuneCountInString(t.s) {
+				t.s = string(t.chars)
+			}
+		}
+		if autolink {
+			t.autolink(written)
+		}
+	}
+	if len(t.s) > blockTextBytes {
+		return true, tooLong(kind, len(t.s))
+	}
+	receipt.note(id, op)
+	steps := t.steps
+	t.steps = 0
+	return true, work.add(steps)
+}
+
+// readsText tells that an operation other than an edit of an open text needs the
+// text of its block. None needs that of another block.
+func readsText(op fieldsMap) bool {
+	switch to := stringOf(op["type"]); op["op"] {
+	case "move", "delete", "restore", "props":
+		return false
+	case "retype":
+		return to == "question" || !RichBlock(to)
+	}
+	return true
+}
+
+// replace puts a hunk's text in, without marks.
+func (r *richText) replace(h Hunk) {
+	piece := []rune(h.Text)
+	r.chars = slices.Replace(r.chars, h.From, h.To, piece...)
+	for i, a := range r.attrs {
+		if a != nil {
+			r.attrs[i] = slices.Replace(a, h.From, h.To, make([]string, len(piece))...)
+		}
+	}
+}
+
+// write puts texts back: the one named, or all in the order of their last
+// operations. It returns the operation of the text that is refused.
+func (o openTexts) write(blocks fieldsMap, only string) (int, error) {
+	ids := []string{only}
+	if only == "" {
+		ids = slices.SortedFunc(maps.Keys(o), func(a, b string) int { return cmp.Compare(o[a].last, o[b].last) })
+	}
+	for _, id := range ids {
+		t := o[id]
+		if t == nil {
+			continue
+		}
+		delete(o, id)
+		block := maps.Clone(obj(blocks[id]))
+		block["text"] = t.value()
+		if err := putBlock(blocks, id, block, 0); err != nil {
+			return t.last, err
+		}
+	}
+	return 0, nil
+}
+
+// batchWork is what the operations of one change cost, in units of about a
+// nanosecond.
+type batchWork int
+
+const (
+	mostWork  = 1_200_000_000
+	charWork  = 6   // to read, check and write a byte of text
+	markWork  = 700 // a mark on it
+	blockWork = 90  // to look at a block for its place among the others
+)
+
+func (w *batchWork) add(n int) error {
+	if *w += batchWork(n); *w > mostWork {
+		return &BlockRefused{Code: "COLAB_CAPACITY", Reason: "it rewrites too much text for one change; send it in several batches"}
+	}
+	return nil
+}
+
+func textWork(value any) int {
+	list, _ := obj(value)["marks"].([]any)
+	return charWork*len(stringOf(obj(value)["s"])) + markWork*len(list)
+}
+
+func (w *batchWork) text(block fieldsMap) error {
+	n := textWork(block["text"])
+	for _, cell := range obj(block["cells"]) {
+		n += textWork(cell)
+	}
+	return w.add(n)
+}
+
+// op counts one operation that is made by itself.
+func (w *batchWork) op(blocks, op fieldsMap) error {
+	if op["op"] == "insert" || op["op"] == "move" || op["action"] == "add-row" {
+		if err := w.add(blockWork * len(blocks)); err != nil {
+			return err
+		}
+	}
+	if op["op"] == "table" {
+		return w.add(textWork(obj(obj(blocks[stringOf(op["row"])])["cells"])[stringOf(op["column"])]))
+	}
+	if !readsText(op) {
+		return nil
+	}
+	return w.text(obj(blocks[stringOf(op["id"])]))
 }
 
 // markAttrs is each mark's value at every character, nil for a mark the text
@@ -222,7 +434,7 @@ func spliceText(value fieldsMap, hunks []Hunk) fieldsMap {
 	return markedText(string(text), attrs)
 }
 func applyBlocks(base, body, meta, attr fieldsMap, receipt *BlockReceipt) (fieldsMap, error) {
-	blocks, err := changeBlocks(base, body, attr, receipt)
+	blocks, err := changeBlocks(base, body, attr, new(batchWork), receipt)
 	if err != nil {
 		return nil, err
 	}
@@ -242,32 +454,59 @@ func tooManyBlocks(n int) error {
 	return &BlockRefused{Code: "COLAB_CAPACITY", Reason: fmt.Sprintf("the page would hold %d blocks, deleted ones included; the limit is %d", n, maxBlocks)}
 }
 
-var errBlockLimit = &BlockRefused{Code: "COLAB_INPUT_INVALID", Reason: "the page's blocks would be over a limit: 4 MiB in all, where each mark on a text counts for more than its text, or 512 rows in a table; remove formatting or split the page"}
+func tooManyOps(n int) error {
+	return &BlockRefused{Code: "COLAB_CAPACITY", Reason: fmt.Sprintf("it has %d operations and the limit is %d; send them in several batches", n, BlockBatchOps)}
+}
+
+var errBlockLimit = &BlockRefused{Code: "COLAB_CAPACITY", Reason: "the page's blocks would be over a limit: 4 MiB in all, with what was deleted in the last seven days, where each mark on a text counts for more than its text, or 512 rows in a table; remove formatting or split the page"}
 
 // changeBlocks applies a batch of block operations. Each changed block is
-// checked in its place; the limits of the whole page are the caller's.
-func changeBlocks(base, body, attr fieldsMap, receipt *BlockReceipt) (fieldsMap, error) {
+// checked in its place; the limits of the whole page are the caller's. work is
+// counted over all the batches of one change.
+func changeBlocks(base, body, attr fieldsMap, work *batchWork, receipt *BlockReceipt) (fieldsMap, error) {
 	ops, ok := body["ops"].([]any)
-	if !ok || !shape(body, "ops", "attachments") || len(ops) == 0 && len(obj(body["attachments"])) == 0 || len(ops) > 256 || !projectionWithinBytes(body, 1<<20) || !validProjectionMillis(attr["timeMs"]) {
+	if !ok || !shape(body, "ops", "attachments") || len(ops) == 0 && len(obj(body["attachments"])) == 0 || !validProjectionMillis(attr["timeMs"]) {
 		return nil, ErrInvalid
+	}
+	if len(ops) > BlockBatchOps {
+		return nil, tooManyOps(len(ops))
+	}
+	if !projectionWithinBytes(body, BlockBatchBytes) {
+		return nil, &BlockRefused{Code: "COLAB_CAPACITY", Reason: "it is larger than 4 MiB, which is all that a page holds; send less text, or put a part of it on another page"}
 	}
 	if receipt != nil {
 		*receipt = BlockReceipt{Ops: []map[string]string{}, Dropped: []map[string]any{}}
 	}
 	blocks := maps.Clone(base)
 	persistTopicCodes(blocks)
+	open := openTexts{}
 	for i, raw := range ops {
 		op := obj(raw)
-		if err := applyBlockOp(blocks, op, attr, receipt); err != nil {
+		taken, err := open.edit(blocks, op, i, work, receipt)
+		if !taken {
+			if readsText(op) {
+				var at int
+				if at, err = open.write(blocks, cmp.Or(stringOf(op["id"]), "none")); err != nil {
+					return nil, refuseOp(at+1, obj(ops[at]), err)
+				}
+			}
+			if err = work.op(blocks, op); err == nil {
+				err = applyBlockOp(blocks, op, attr, work, receipt)
+			}
+		}
+		if err != nil {
 			return nil, refuseOp(i+1, op, err)
 		}
+	}
+	if at, err := open.write(blocks, ""); err != nil {
+		return nil, refuseOp(at+1, obj(ops[at]), err)
 	}
 	persistTopicCodes(blocks)
 	return blocks, nil
 }
 
 // applyBlockOp applies one operation of a batch to blocks in place.
-func applyBlockOp(blocks, op, attr fieldsMap, receipt *BlockReceipt) error {
+func applyBlockOp(blocks, op, attr fieldsMap, work *batchWork, receipt *BlockReceipt) error {
 	id, ok := generatedProjectionID(op["id"])
 	if !ok {
 		return refuse("its id is missing or not a block ID")
@@ -398,7 +637,7 @@ func applyBlockOp(blocks, op, attr fieldsMap, receipt *BlockReceipt) error {
 		} else if !blockTypes[kind].hasText {
 			return refuse("a " + kind + " block has no text")
 		}
-		updated, written, err := editText(obj(target[field]), op, id, receipt)
+		updated, written, err := editText(obj(target[field]), op, id, work, receipt)
 		if err != nil {
 			return err
 		}
@@ -410,7 +649,7 @@ func applyBlockOp(blocks, op, attr fieldsMap, receipt *BlockReceipt) error {
 			r := richOf(updated)
 			switch blockMarker(r.chars, func(at int) bool { return r.has("code", at) }, written) {
 			case markerQuote:
-				r.splice(0, 2)
+				r.remove([][2]int{{0, 2}})
 				for i := range written {
 					written[i] = [2]int{max(written[i][0]-2, 0), max(written[i][1]-2, 0)}
 				}
@@ -492,8 +731,8 @@ func applyBlockOp(blocks, op, attr fieldsMap, receipt *BlockReceipt) error {
 			block["text"] = plain(title)
 		}
 	case "table":
-		if kind != "table" || !tableEdit(blocks, id, props, op, attr["timeMs"], receipt) {
-			return ErrInvalid
+		if kind != "table" || !tableEdit(blocks, id, props, op, attr["timeMs"], work, receipt) {
+			return cmp.Or(work.add(0), ErrInvalid)
 		}
 	default:
 		return refuse(fmt.Sprintf("%q is not a block operation", stringOf(op["op"])))
@@ -505,10 +744,15 @@ func applyBlockOp(blocks, op, attr fieldsMap, receipt *BlockReceipt) error {
 // putBlock stores a changed block if it is valid in its place. title is the
 // length of the question title it had.
 func putBlock(blocks fieldsMap, id string, block fieldsMap, title int) error {
+	checked := block
+	if sameText(obj(blocks[id]), block) {
+		checked = maps.Clone(block)
+		checked["text"] = plain("")
+	}
 	blocks[id] = block
-	if !validBlock(id, block, blocks) {
+	if !validBlock(id, checked, blocks) {
 		if n := len(stringOf(obj(block["text"])["s"])); n > blockTextBytes {
-			return refuse(fmt.Sprintf("the text of the %s block has %d bytes, and a block takes at most 64 KiB (%d bytes)", stringOf(block["type"]), n, blockTextBytes))
+			return tooLong(stringOf(block["type"]), n)
 		}
 		return refuse(fmt.Sprintf("the %s block would not be valid: check its parent, props and text against tmt colab block types", stringOf(block["type"])))
 	}
@@ -517,6 +761,18 @@ func putBlock(blocks fieldsMap, id string, block fieldsMap, title int) error {
 		return refuse(fmt.Sprintf("a question's title is at most %d characters; put the background in props.description", questionTitlePoints))
 	}
 	return nil
+}
+
+// sameText tells that a block still has the text that was checked before, and
+// may have it.
+func sameText(was, is fieldsMap) bool {
+	a, b := obj(was["text"]), obj(is["text"])
+	return a != nil && b != nil && reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer() &&
+		blockTypes[stringOf(was["type"])].hasText && RichBlock(stringOf(was["type"])) == RichBlock(stringOf(is["type"]))
+}
+
+func tooLong(kind string, n int) error {
+	return refuse(fmt.Sprintf("the text of the %s block has %d bytes, and a block takes at most 64 KiB (%d bytes)", kind, n, blockTextBytes))
 }
 
 func keysOf(m fieldsMap, allowed string) bool {
@@ -578,7 +834,7 @@ func registerQuestions(base, blocks, meta, attr fieldsMap) error {
 	return nil
 }
 
-func tableEdit(blocks fieldsMap, id string, props, op fieldsMap, at any, receipt *BlockReceipt) bool {
+func tableEdit(blocks fieldsMap, id string, props, op fieldsMap, at any, work *batchWork, receipt *BlockReceipt) bool {
 	columns, _ := props["columns"].([]any)
 	columns = slices.Clone(columns)
 	index := func(name any) int { return slices.IndexFunc(columns, func(v any) bool { return obj(v)["id"] == name }) }
@@ -625,7 +881,7 @@ func tableEdit(blocks fieldsMap, id string, props, op fieldsMap, at any, receipt
 				edit["base"] = op["base"]
 			}
 			put(edit, "overlap", op["overlap"])
-			text, written, err := editText(old, edit, row, receipt)
+			text, written, err := editText(old, edit, row, work, receipt)
 			if err == nil {
 				text, err = inlineWritten(op, text, written)
 			}

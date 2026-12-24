@@ -385,6 +385,189 @@ func TestATableHasALimitOfRowsWithItsDeletedOnes(t *testing.T) {
 	}
 }
 
+// A tab sends the marks of the blocks that a paste makes with them, 256
+// operations at a time, in one change.
+func TestAPasteBringsItsMarksInSeveralBatches(t *testing.T) {
+	const blocks = 200
+	var ops []any
+	for n := range blocks {
+		id := testID(100 + n)
+		ops = append(ops, fieldsMap{"op": "insert", "id": id, "type": "paragraph", "text": "a bold word"})
+		for at := range 3 {
+			ops = append(ops, fieldsMap{"op": "text", "id": id, "format": fieldsMap{"from": number(uint64(at * 3)), "to": number(uint64(at*3 + 2)), "mark": "bold", "value": true}})
+		}
+	}
+	var change []PageOp
+	for batch := range slices.Chunk(ops, BlockBatchOps) {
+		change = append(change, PageOp{Edit: fieldsMap{"kind": "blocks", "action": "block.batch", "body": fieldsMap{"ops": batch}}})
+	}
+	p := newSmallOwner(PageState{Meta: fieldsMap{"title": "Page", "pageType": "blocks"}, Blocks: fieldsMap{}})
+	if _, err := p.change("w", PageChange{Number: 1, Base: p.revision, Ops: change}, fieldsMap{"writerId": testID(1), "timeMs": number(1)}); err != nil {
+		t.Fatal(err)
+	}
+	for n := range blocks {
+		if marks := obj(obj(p.page.Blocks[testID(100+n)])["text"])["marks"].([]any); len(marks) != 3 {
+			t.Fatal(n, marks)
+		}
+	}
+}
+
+// The marks that a batch sets on a text are set at once. The page is the same as
+// with a batch for each, and a wrong one is named by its number.
+func TestMarksOfABatchAreTheSameAsOneByOne(t *testing.T) {
+	r := rand.New(rand.NewSource(9118))
+	who := fieldsMap{"writerId": testID(1), "timeMs": number(1)}
+	edit := func(ops ...any) PageOp {
+		return PageOp{Edit: fieldsMap{"kind": "blocks", "action": "block.batch", "body": fieldsMap{"ops": ops}}}
+	}
+	mark := func(id string, from, to int, name string, value any) any {
+		return fieldsMap{"op": "text", "id": id, "format": fieldsMap{"from": number(uint64(from)), "to": number(uint64(to)), "mark": name, "value": value}}
+	}
+	start := func() *smallOwner {
+		p := newSmallOwner(PageState{Meta: fieldsMap{"title": "Page", "pageType": "blocks"}, Blocks: fieldsMap{}})
+		insert := func(n int) any {
+			return fieldsMap{"op": "insert", "id": testID(n), "type": "paragraph", "text": "Ein Wört und 日本 mehr"}
+		}
+		if _, err := p.change("w", PageChange{Number: 1, Base: p.revision, Ops: []PageOp{edit(insert(2), insert(3))}}, who); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for run := range 200 {
+		var ops []any
+		var single []PageOp
+		for range 2 + r.Intn(30) {
+			from := r.Intn(20)
+			name, value := "bold", any(r.Intn(3) > 0)
+			if r.Intn(3) == 0 {
+				name, value = "link", []any{nil, "https://a.example", "https://b.example"}[r.Intn(3)]
+			}
+			op := mark(testID(2+r.Intn(5)/4), from, from+1+r.Intn(20-from), name, value)
+			ops, single = append(ops, op), append(single, edit(op))
+		}
+		a, b := start(), start()
+		one, err := a.change("w", PageChange{Number: 2, Base: a.revision, Ops: []PageOp{edit(ops...)}}, who)
+		if err != nil {
+			t.Fatal(run, err)
+		}
+		if _, err = b.change("w", PageChange{Number: 2, Base: b.revision, Ops: single}, who); err != nil {
+			t.Fatal(run, err)
+		}
+		if asJSON(t, a.page) != asJSON(t, b.page) || len(one.Ops) > 2 {
+			t.Fatalf("run %d:\n%s\n%s", run, asJSON(t, a.page), asJSON(t, b.page))
+		}
+	}
+	p := start()
+	good := mark(testID(2), 0, 3, "bold", true)
+	_, err := p.change("w", PageChange{Number: 2, Base: p.revision, Ops: []PageOp{edit(good, good, mark(testID(2), 0, 99, "bold", true), good)}}, who)
+	if refused := (*BlockRefused)(nil); !errors.As(err, &refused) || refused.Operation != 3 {
+		t.Fatal(err)
+	}
+	// Several batches of one change have the limit of one together.
+	many := make([]any, BlockBatchOps/2+1)
+	for n := range many {
+		many[n] = good
+	}
+	_, err = p.change("w", PageChange{Number: 2, Base: p.revision, Ops: []PageOp{edit(many...), edit(many...)}}, who)
+	if refused := (*BlockRefused)(nil); !errors.As(err, &refused) || refused.Code != "COLAB_CAPACITY" {
+		t.Fatal(err)
+	}
+}
+
+// A large batch of edits is applied once per text (#9118): one change edits a
+// full page. What rewrites far more is refused before anything of it is kept,
+// and the batches of one change count together.
+func TestALargeBatchOfEditsIsAppliedOncePerText(t *testing.T) {
+	who := fieldsMap{"writerId": testID(1), "timeMs": number(1)}
+	edit := func(ops []any) PageOp {
+		return PageOp{Edit: fieldsMap{"kind": "blocks", "action": "block.batch", "body": fieldsMap{"ops": ops}}}
+	}
+	page := func(count int, text string) *smallOwner {
+		p := newSmallOwner(PageState{Meta: fieldsMap{"title": "Page", "pageType": "blocks"}, Blocks: fieldsMap{}})
+		var ops []any
+		for n := range count {
+			ops = append(ops, fieldsMap{"op": "insert", "id": testID(n), "type": "paragraph", "text": text})
+		}
+		if _, err := p.change("w", PageChange{Number: 1, Base: p.revision, Ops: []PageOp{edit(ops)}}, who); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	// A full page: 130 words in each of its 62 texts of 63 KB.
+	var text strings.Builder
+	for n := range 130 {
+		fmt.Fprintf(&text, "some_words of %d %s", 1000+n, strings.Repeat("and more ", 52))
+	}
+	p := page(62, text.String())
+	var ops []any
+	for n := range 130 * 62 {
+		find := fmt.Sprintf("of %d ", 1000+n/62)
+		ops = append(ops, fieldsMap{"op": "text", "id": testID(n % 62), "markdown": true, "autolink": true, "replace": fieldsMap{"find": find, "with": "**for** all "}})
+	}
+	if _, err := p.change("w", PageChange{Number: 2, Base: p.revision, Ops: []PageOp{edit(ops)}}, who); err != nil {
+		t.Fatal("find and replace on a full page", err)
+	}
+	for id, block := range p.page.Blocks {
+		got := obj(obj(block)["text"])
+		if s := stringOf(got["s"]); strings.Count(s, "some_words for all and") != 130 || strings.Contains(s, "*") || len(got["marks"].([]any)) != 130 {
+			t.Fatal(id, len(got["marks"].([]any)))
+		}
+	}
+	// As many marks as a change takes, in turn on two of them.
+	ops = nil
+	for n := range BlockBatchOps {
+		from := uint64(n * 7)
+		ops = append(ops, fieldsMap{"op": "text", "id": testID(n % 2), "format": fieldsMap{"from": number(from), "to": number(from + 3), "mark": "italic", "value": true}})
+	}
+	if _, err := p.change("w", PageChange{Number: 3, Base: p.revision, Ops: []PageOp{edit(ops)}}, who); err != nil {
+		t.Fatal("marks", err)
+	}
+
+	// Whole texts that have little in common with those before them.
+	r := rand.New(rand.NewSource(1))
+	letters := func() string {
+		b := make([]byte, 1000)
+		for n := range b {
+			b[n] = "abcdefgh "[r.Intn(9)]
+		}
+		return string(b)
+	}
+	texts := []string{letters(), letters()}
+	p = page(1, texts[0])
+	rewrites := func(count int) (ops []any) {
+		for n := range count {
+			ops = append(ops, fieldsMap{"op": "text", "id": testID(0), "base": texts[n%2], "set": texts[1-n%2]})
+		}
+		return ops
+	}
+	if _, err := p.change("w", PageChange{Number: 2, Base: p.revision, Ops: []PageOp{edit(rewrites(256))}}, who); err != nil {
+		t.Fatal("256 new texts", err)
+	}
+	before := asJSON(t, p.page)
+	_, err := p.change("w", PageChange{Number: 3, Base: p.revision, Ops: []PageOp{edit(rewrites(500)), edit(rewrites(500))}}, who)
+	if refused := (*BlockRefused)(nil); !errors.As(err, &refused) || refused.Code != "COLAB_CAPACITY" || asJSON(t, p.page) != before {
+		t.Fatal(err)
+	}
+}
+
+// The longest link converts and one byte more stays text; so does a style name
+// that no style has.
+func TestTheLongestLinkOfMarkdown(t *testing.T) {
+	longest := "https://a.b/" + strings.Repeat("c", linkBytes-len("https://a.b/"))
+	for text, want := range map[string]string{
+		"[a](" + longest + ")":                   "a",
+		"[a](" + longest + "c)":                  "[a](" + longest + "c)",
+		"[a]{.highlight-orange .color-purple}":   "a",
+		"[a]{." + strings.Repeat("x", 100) + "}": "[a]{." + strings.Repeat("x", 100) + "}",
+	} {
+		got, err := inlineWritten(fieldsMap{"markdown": true}, plain(text), [][2]int{{0, len(text)}})
+		if err != nil || got["s"] != want {
+			t.Errorf("%.40q: %.40q %v", text, got["s"], err)
+		}
+	}
+}
+
 func withoutPos(blocks fieldsMap) fieldsMap {
 	out := fieldsMap{}
 	for id, b := range blocks {

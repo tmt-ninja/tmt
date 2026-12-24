@@ -148,18 +148,28 @@ func ApplyChange(p PageState, trash map[string]any, ops []PageOp, attribution ma
 	if len(ops) == 0 || len(ops) > 256 || !validProjectionAttribution(attribution) {
 		return PageResult{}, ErrInvalid
 	}
+	// A change may bring several batches, and together they are one.
+	count := 0
+	for _, op := range ops {
+		batch, _ := obj(op.Edit["body"])["ops"].([]any)
+		count += len(batch)
+	}
+	if count > BlockBatchOps {
+		return PageResult{}, tooManyOps(count)
+	}
 	before := p
 	before.Blocks = maps.Clone(p.Blocks)
 	maps.Copy(before.Blocks, trash)
 	now, edited := before, map[string]bool{}
 	var done []AppliedOp
 	receipt := BlockReceipt{Ops: []map[string]string{}, Dropped: []map[string]any{}}
+	var work batchWork
 	for _, op := range ops {
 		was := now
 		var err error
 		switch {
 		case op.Edit != nil:
-			now, err = editPage(now, op.Edit, attribution, &receipt)
+			now, err = editPage(now, op.Edit, attribution, &work, &receipt)
 		case op.Text != nil || op.Format != nil:
 			now.Blocks, err = withBlock(now.Blocks, op.ID, func(b fieldsMap) error { return changeText(now.Blocks, b, op) })
 			if err != nil {
@@ -295,7 +305,7 @@ func changeText(blocks, block fieldsMap, op PageOp) error {
 			return ErrInvalid
 		}
 		format := fieldsMap{"from": json.Number(strconv.Itoa(f.From)), "to": json.Number(strconv.Itoa(f.To)), "mark": f.Mark, "value": f.Value}
-		next, _, err := editText(value, fieldsMap{"format": format}, "", nil)
+		next, _, err := editText(value, fieldsMap{"format": format}, "", new(batchWork), nil)
 		target[field] = next
 		return err
 	}
@@ -308,14 +318,14 @@ func changeText(blocks, block fieldsMap, op PageOp) error {
 
 // editPage makes a structured edit, and adds what it did with blocks to receipt.
 // Only changed blocks are checked again.
-func editPage(p PageState, structured, attribution fieldsMap, receipt *BlockReceipt) (PageState, error) {
+func editPage(p PageState, structured, attribution fieldsMap, work *batchWork, receipt *BlockReceipt) (PageState, error) {
 	body := obj(structured["body"])
 	switch structured["kind"] {
 	case "conversion", "purge", nil:
 		return p, ErrInvalid
 	case "blocks":
 		var did BlockReceipt
-		blocks, err := changeBlocks(p.Blocks, body, attribution, &did)
+		blocks, err := changeBlocks(p.Blocks, body, attribution, work, &did)
 		if err != nil {
 			return p, err
 		}

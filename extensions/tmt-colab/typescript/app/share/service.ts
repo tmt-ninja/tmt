@@ -153,3 +153,32 @@ export async function typeAtEnd(page: Page, id: string, words: string) {
   await page.keyboard.press('End');
   await page.keyboard.type(words);
 }
+/** Paragraphs of so many KB together, each with words of its own. */
+export const paragraphs = (kb: number, count: number) =>
+  Array.from({ length: count }, (_, n) =>
+    `Part ${n} `.padEnd((kb * 1000) / count - 1, `some words of ${n}, `).replace(/ $/, '.'),
+  );
+/** How many of the paragraphs are there, each whole and only once. */
+export const whole = (texts: readonly string[], wanted: readonly string[]) =>
+  wanted.filter((text) => texts.filter((one) => one === text).length === 1).length;
+/** The text of each block that a page shows. */
+export const shown = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('[data-block-id]')].map((block) => block.textContent ?? ''),
+  );
+/** Pastes paragraphs at once, on a new line after a block. */
+export async function pasteAfter(page: Page, id: string, wanted: readonly string[]) {
+  await typeAtEnd(page, id, '');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => {
+    const active = document.activeElement as HTMLElement | null;
+    return active?.isContentEditable && active.innerText.trim() === '';
+  });
+  await page.evaluate((text) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    document.activeElement!.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+  }, wanted.join('\n\n'));
+}

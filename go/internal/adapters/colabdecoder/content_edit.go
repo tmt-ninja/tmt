@@ -1,7 +1,10 @@
 package colabdecoder
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"github.com/reearth/ygo/crdt"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"maps"
@@ -22,16 +25,98 @@ type mutation struct {
 	// size estimates the bytes this change adds to an update.
 	size  int
 	apply func(*crdt.Transaction)
+	// apart says that a block is valid without this change to it, so another
+	// update may bring it.
+	apart bool
+}
+
+func joined(ops []mutation) mutation {
+	all := mutation{apply: func(tx *crdt.Transaction) {
+		for _, op := range ops {
+			op.apply(tx)
+		}
+	}}
+	for _, op := range ops {
+		all.size += op.size
+	}
+	return all
 }
 
 // itemBytes is a generous allowance for one struct's IDs and parent.
 const itemBytes = 64
 
+// patchBlocks changes the blocks so that between any two changes the page is
+// valid: a browser takes each update by itself and stops at a page with half a
+// block, or with a block in one that is not there (#9118).
+func patchBlocks(m *crdt.YMap, before, after object) ([]mutation, error) {
+	depth := func(all object, id string) (n int) {
+		for n < 3 && all[id] != nil {
+			id, _ = asObject(all[id])["parent"].(string)
+			n++
+		}
+		return n
+	}
+	// What holds others comes before them, and goes or changes its type after
+	// they left.
+	rank := func(id string) int {
+		was, is := asObject(before[id]), asObject(after[id])
+		if was != nil && was["type"] != is["type"] && (was["type"] == "card" || was["type"] == "table") {
+			return 10 - depth(before, id)
+		}
+		return depth(after, id)
+	}
+	ids := slices.AppendSeq(slices.Collect(maps.Keys(before)), maps.Keys(after))
+	slices.SortFunc(ids, func(a, b string) int {
+		return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(a, b))
+	})
+	var ops []mutation
+	for _, id := range slices.Compact(ids) {
+		was, is := asObject(before[id]), asObject(after[id])
+		if is == nil {
+			ops = append(ops, mutation{size: itemBytes, apply: func(tx *crdt.Transaction) { m.Delete(tx, id) }})
+			continue
+		}
+		if reflect.DeepEqual(was, is) {
+			continue
+		}
+		var child *crdt.YMap
+		if was != nil {
+			current, _ := m.Get(id)
+			child, _ = current.(*crdt.YMap)
+		}
+		var block, apart []mutation
+		if child == nil {
+			child = crdt.NewMapPrelim()
+			block = append(block, mutation{size: itemBytes + len(id), apply: func(tx *crdt.Transaction) { m.Set(tx, id, child) }})
+		}
+		changes, err := patchMap(child, "block", was, is)
+		if err != nil {
+			return nil, err
+		}
+		for _, op := range changes {
+			// Another type may not take the marks that the text had.
+			if op.apart && (was == nil || was["type"] == is["type"]) {
+				apart = append(apart, op)
+			} else {
+				block = append(block, op)
+			}
+		}
+		if whole := joined(block); whole.size <= updateBytes/2 {
+			block = []mutation{whole}
+		}
+		ops = append(append(ops, block...), apart...)
+	}
+	return ops, nil
+}
+
 func patchMap(m *crdt.YMap, kind string, before, after object) ([]mutation, error) {
+	if kind == "blocks" {
+		return patchBlocks(m, before, after)
+	}
 	var ops []mutation
 	for _, k := range slices.Sorted(maps.Keys(before)) {
 		if _, ok := after[k]; !ok {
-			ops = append(ops, mutation{itemBytes, func(tx *crdt.Transaction) { m.Delete(tx, k) }})
+			ops = append(ops, mutation{size: itemBytes, apart: kind == "cells", apply: func(tx *crdt.Transaction) { m.Delete(tx, k) }})
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(after)) {
@@ -45,17 +130,13 @@ func patchMap(m *crdt.YMap, kind string, before, after object) ([]mutation, erro
 			current, _ = m.Get(k)
 		}
 		switch {
-		case kind == "blocks" || kind == "block" && (k == "props" || k == "cells"):
+		case kind == "block" && (k == "props" || k == "cells"):
 			child, _ := current.(*crdt.YMap)
 			if child == nil {
 				child = crdt.NewMapPrelim()
-				ops = append(ops, mutation{itemBytes + len(k), func(tx *crdt.Transaction) { m.Set(tx, k, child) }})
+				ops = append(ops, mutation{size: itemBytes + len(k), apply: func(tx *crdt.Transaction) { m.Set(tx, k, child) }})
 			}
-			sub := k
-			if kind == "blocks" {
-				sub = "block"
-			}
-			changes, err := patchMap(child, sub, asObject(old), asObject(v))
+			changes, err := patchMap(child, k, asObject(old), asObject(v))
 			if err != nil {
 				return nil, err
 			}
@@ -64,15 +145,18 @@ func patchMap(m *crdt.YMap, kind string, before, after object) ([]mutation, erro
 			text, _ := current.(*crdt.YText)
 			if text == nil {
 				text = crdt.NewTextPrelim()
-				ops = append(ops, mutation{itemBytes + len(k), func(tx *crdt.Transaction) { m.Set(tx, k, text) }})
+				ops = append(ops, mutation{size: itemBytes + len(k), apart: kind == "cells", apply: func(tx *crdt.Transaction) { m.Set(tx, k, text) }})
 			}
-			ops = append(ops, patchText(text, asObject(old), asObject(v))...)
+			for _, op := range patchText(text, asObject(old), asObject(v)) {
+				op.apart = op.apart || kind == "cells" // an empty cell is one too
+				ops = append(ops, op)
+			}
 		default:
 			value, ok := anyFromJSON(v)
 			if !ok {
 				return nil, ErrInvalidInput
 			}
-			ops = append(ops, mutation{itemBytes + len(k) + len(appendJSON(nil, v)), func(tx *crdt.Transaction) { m.Set(tx, k, value) }})
+			ops = append(ops, mutation{size: itemBytes + len(k) + len(appendJSON(nil, v)), apply: func(tx *crdt.Transaction) { m.Set(tx, k, value) }})
 		}
 	}
 	return ops, nil
@@ -86,7 +170,7 @@ func patchText(text *crdt.YText, old, next object) []mutation {
 	if old == nil && len(marks) == 0 {
 		// Fresh plain text needs neither a diff nor a UTF-16 mark index.
 		s := next["s"].(string)
-		return []mutation{{itemBytes + len(s), func(tx *crdt.Transaction) {
+		return []mutation{{size: itemBytes + len(s), apply: func(tx *crdt.Transaction) {
 			if s != "" {
 				text.Insert(tx, 0, s, crdt.Attributes{})
 			}
@@ -109,7 +193,7 @@ func patchText(text *crdt.YText, old, next object) []mutation {
 	if string(a) != string(b) {
 		removed := len(utf16.Encode(a[left : len(a)-right]))
 		inserted := string(b[left : len(b)-right])
-		ops = append(ops, mutation{itemBytes + len(inserted), func(tx *crdt.Transaction) {
+		ops = append(ops, mutation{size: itemBytes + len(inserted), apply: func(tx *crdt.Transaction) {
 			if removed > 0 {
 				text.Delete(tx, offsets[left], removed)
 			}
@@ -143,7 +227,7 @@ func patchText(text *crdt.YText, old, next object) []mutation {
 				// A mark is two structs, one at each end, that both name its value.
 				size += 2 * (itemBytes + len(name) + len(appendJSON(nil, c.value)))
 			}
-			ops = append(ops, mutation{size, func(tx *crdt.Transaction) { text.ApplyDelta(tx, delta) }})
+			ops = append(ops, mutation{size: size, apart: true, apply: func(tx *crdt.Transaction) { text.ApplyDelta(tx, delta) }})
 		}
 	}
 	return ops
@@ -278,7 +362,7 @@ func changeHTML(html *crdt.YText, old, source string, chunk int) []mutation {
 	inserted := 0
 	flush := func() {
 		apply := group
-		ops = append(ops, mutation{inserted, func(tx *crdt.Transaction) {
+		ops = append(ops, mutation{size: inserted, apply: func(tx *crdt.Transaction) {
 			for _, step := range apply {
 				if step.remove > 0 {
 					html.Delete(tx, step.at, step.remove)
@@ -321,16 +405,14 @@ func pack(ops []mutation, limit int) []mutation {
 			size += ops[end].size
 			end++
 		}
-		group := ops[start:end]
-		groups = append(groups, mutation{size, func(tx *crdt.Transaction) {
-			for _, op := range group {
-				op.apply(tx)
-			}
-		}})
+		groups = append(groups, joined(ops[start:end]))
 		start = end
 	}
 	return groups
 }
+
+// errOverUpdate is ErrRejected for a change that one update may not hold.
+var errOverUpdate = fmt.Errorf("%w: over one update", ErrRejected)
 
 // changeContent replays every emitted delta in a second fresh document before
 // release.
@@ -349,6 +431,12 @@ func replayedChange(d *crdt.Doc, inputs [][]byte, steps bool, before, next objec
 		return nil, ErrInvalidInput
 	}
 	updates, err := contentUpdates(d, len(inputs) == 0, steps, before, next, chunk)
+	if errors.Is(err, errOverUpdate) && !steps && next["blocks"] != nil {
+		// d has a part of the change by now.
+		if d, _, err = contentDoc(inputs); err == nil {
+			updates, err = contentUpdates(d, len(inputs) == 0, true, before, next, chunk)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -363,8 +451,8 @@ func replayedChange(d *crdt.Doc, inputs [][]byte, steps bool, before, next objec
 // which shows before, and returns it as updates. An edit of blocks is one
 // update, so a reader never shows half of it. With steps, a change of blocks
 // over one update is written in several: nobody reads the steps of a fresh
-// document, and those of a write-back were edits of their own, which one update
-// may not hold together.
+// document, those of a write-back were edits of their own, and an edit that one
+// update may not hold (errOverUpdate) has no other way.
 func contentUpdates(d *crdt.Doc, fresh, steps bool, before, next object, chunk int) ([][]byte, error) {
 	if chunk < 1024 || chunk > updateBytes-1024 {
 		return nil, ErrInvalidInput
@@ -398,7 +486,10 @@ func contentUpdates(d *crdt.Doc, fresh, steps bool, before, next object, chunk i
 	for _, op := range ops {
 		raw, err := changeUpdate(d, op.apply)
 		total += len(raw)
-		if err != nil || len(raw) > updateBytes || total > limit || len(updates) >= 200 {
+		if err == nil && len(raw) > updateBytes {
+			return nil, errOverUpdate
+		}
+		if err != nil || total > limit || len(updates) >= 200 {
 			return nil, ErrRejected
 		}
 		updates = append(updates, raw)

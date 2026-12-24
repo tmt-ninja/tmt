@@ -243,7 +243,7 @@ for diagram bounds, chart fields and every block's props.
 
 ## Ops file
 
-`block batch` takes a JSON array of ops, at most 256 and 1 MiB:
+`block batch` takes a JSON array of ops, at most 8,192 and 4 MiB:
 `{"op":"insert","id","type","parent?","after?","props?","text?"}` (`id` a fresh UUID), `move`, `props` (`set`, `unset`),
 `text` (`replace`, `set` with `base`, or `format`), `delete`, `restore` and `table`. One bad op refuses
 the whole batch. `after` absent places the block last, `null` first; it must be a child of `parent`

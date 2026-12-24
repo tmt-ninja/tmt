@@ -466,9 +466,11 @@ func (s *Set) WriteBack(id string, revision uint64, write Written) error {
 // typed for idle, or the first unwritten change is older than most.
 func (s *Set) Due(now time.Time, idle, most time.Duration) (ids []string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	ids = slices.Collect(maps.Keys(s.recovered))
-	for id, p := range s.pages {
+	pages := maps.Clone(s.pages)
+	s.mu.Unlock()
+	// Without the lock of the set, so that the other pages open meanwhile.
+	for id, p := range pages {
 		p.mu.Lock()
 		if p.unwritten && (now.Sub(p.last) >= idle || now.Sub(p.first) >= most) {
 			ids = append(ids, id)

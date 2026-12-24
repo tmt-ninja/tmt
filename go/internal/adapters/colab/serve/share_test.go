@@ -781,6 +781,52 @@ func TestOneLargeEditIsKeptAndTheServiceGoesOn(t *testing.T) {
 	}
 }
 
+// A paste that one frame does not hold (#9118) is stored whole or not at all,
+// also on the page that it comes home to.
+func TestALargePasteIsWholeOnBothPages(t *testing.T) {
+	const blocks = 70 // each brings its ID and place too
+	for _, kb := range []int{50, 55, 60, 70, 120, 400, 600} {
+		t.Run(fmt.Sprint(kb, " KB"), func(t *testing.T) {
+			s := startShare(t, newShareFolder(t))
+			s.sharePlan()
+			before := len(s.read(200).Blocks)
+			kim := s.tabJoined(editLink, kim, 82)
+			g := s.tab(editLink, sam)
+			at := g.joinAs(id(83))
+			parts := partsOf(t, colabschema.PageChange{Number: at.Last + 1, Base: at.Revision, Ops: []colabschema.PageOp{blockEdit(pastedBlocks(kb, blocks))}})
+			send := func(g *guestTab, parts []object) {
+				for _, part := range parts {
+					part["type"] = "page-change"
+					g.put(part)
+				}
+			}
+			send(g, parts[:len(parts)-1])
+			g.c.CloseNow()
+			if n := len(s.read(200).Blocks); n != before {
+				t.Fatal("a part of it was stored", n)
+			}
+			again := s.tab(editLink, sam)
+			again.put(object{"type": "page-join", "writer": id(83)})
+			var back pageJoined
+			again.next("page-joined", &back)
+			if !back.Known || back.Last != at.Last || back.Revision != at.Revision {
+				t.Fatalf("%+v", back)
+			}
+			send(again, parts)
+			if c := kim.changed(); len(c.Ops) != blocks {
+				t.Fatal(len(c.Ops))
+			}
+			s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses", nil, 204)
+			home := s.read(200).Blocks
+			for n := range blocks {
+				if got := blockText(home, 6000+n); !strings.Contains(got, strings.Repeat(pastedLine, kb*1000/blocks/len(pastedLine))) {
+					t.Fatal(n, len(got))
+				}
+			}
+		})
+	}
+}
+
 func TestEveryPageThatColabHoldsCanBeShared(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
 	must(t, s.Server.owner.Decoder.SetDeadline(heldDeadline)) // this is about the size, also on a busy host
