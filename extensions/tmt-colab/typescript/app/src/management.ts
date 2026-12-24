@@ -807,7 +807,8 @@ export class ManagementClient implements ManagementPort {
     keys: string[] = ['share'],
   ): Promise<Record<string, any>> {
     try {
-      const answer = await this.signed(page, operation, payload, crypto.randomUUID(), 30_000);
+      // The serve works on it for up to 60 s, and says when that was not enough.
+      const answer = await this.signed(page, operation, payload, crypto.randomUUID(), 70_000);
       exactKeys(answer, [
         'operationId',
         ...keys,
