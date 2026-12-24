@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
+import { PAGE_STORE_PROTOCOL } from '../src/page-channel.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { freePort } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
@@ -28,15 +29,26 @@ test('a return to a tab goes on from what the window had, and shows what changed
     await add(notes.pageId, 'The first note');
 
     const page = await owner.context.newPage();
-    /** How many stream positions each new connection to the plan said it already had. */
+    /** How many stream positions each new connection of the open plan said it already had. The page
+     * list's title reads connect too, with no positions; only an open page offers the page store. */
     const known: number[] = [];
-    page.on('websocket', (socket) =>
-      socket.on('framesent', ({ payload }) => {
-        const frame = typeof payload === 'string' && payload.startsWith('{') && JSON.parse(payload);
-        if (frame && frame.type === 'hello' && frame.page === plan.pageId)
-          known.push(frame.cursors.length);
-      }),
-    );
+    await page.exposeFunction('openedWith', (id: string, positions: number) => {
+      if (id === plan.pageId) known.push(positions);
+    });
+    await page.addInitScript((pageStore) => {
+      const test = window as unknown as { openedWith(id: string, positions: number): void };
+      window.WebSocket = class extends WebSocket {
+        constructor(url: string | URL, protocols: string | string[] = []) {
+          super(url, protocols);
+          if (!protocols.includes(pageStore)) return;
+          this.send = (data) => {
+            const frame = typeof data === 'string' && data.startsWith('{') && JSON.parse(data);
+            if (frame && frame.type === 'hello') test.openedWith(frame.page, frame.cursors.length);
+            super.send(data);
+          };
+        }
+      };
+    }, PAGE_STORE_PROTOCOL);
     const url = new URL(plan.path, door.origin);
     url.searchParams.set('tabs', `-,${notes.pageId}`);
     await page.goto(url.href);
