@@ -85,5 +85,6 @@ def command(w):
 
 if __name__ == '__main__':
     main({'switch': switch, 'sentence': sentence('ok yes do it'), 'sentence-x': sentence('x-ray the build'),
+          'sentence-j': sentence('just do it'), 'sentence-k': sentence('keep going'),
           'sentence-t': sentence('try it; echo it >$HOME/ran'),
           'sentence-bang': sentence('!touch $HOME/ran', .06), 'command': command}, __doc__)
