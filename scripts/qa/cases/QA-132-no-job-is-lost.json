@@ -30,7 +30,7 @@
       "fe22bca6d0 for together (5 of 16 never ran), slept (the job never ran) and stop-start (2 of 45 left no clock), one run each"
     ],
     "passes_on": [
-      "380ba07fd9 (#8963) for all three, one run each"
+      "380ba07fd9 (#8963) for together and slept, one run each, and for stop-start, three runs in one batch"
     ],
     "by": "core-remote"
   },
