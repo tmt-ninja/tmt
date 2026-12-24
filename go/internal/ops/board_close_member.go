@@ -130,6 +130,8 @@ func closeActions(draft *workspaceDraft, held bool) []closeAct {
 			return []closeAct{actCloseTerminal, actAnyway, actCancel}
 		}
 		return []closeAct{actAnyway, actCancel}
+	case result != nil && result.kind == "refused" && result.err.Code != "HUMAN_REQUIRED":
+		return []closeAct{actRetry, actCancel}
 	case result != nil:
 		return []closeAct{actClose}
 	case held:

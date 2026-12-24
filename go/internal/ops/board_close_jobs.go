@@ -190,9 +190,12 @@ const closeStopWithin = 60 * time.Second
 func applyClose(core *Core, request closeRequest) closeOutcome {
 	target := func() *Object { return Obj("identityId", request.identity, "expectedName", request.expectedName) }
 	refused := func(err *SquadError, agent *closeAgent) closeOutcome {
+		if err.Code == "IDENTITY_CONFLICT" { // Another agent is another question.
+			return closeOutcome{kind: "changed"}
+		}
 		outcome := closeOutcome{kind: "refused", err: err, agent: readCloseAgent(err.Agent), proven: err.Code == "PROCESS_ERROR"}
 		switch err.Code {
-		case "PROCESS_ERROR", "RUNTIME_CONFLICT", "IDENTITY_CONFLICT", "RESUME_UNAVAILABLE", "RESUME_UNSUPPORTED", "AGENT_RUNNING", "MEMBER_STARTING", "HUMAN_REQUIRED":
+		case "PROCESS_ERROR", "RUNTIME_CONFLICT", "RESUME_UNAVAILABLE", "RESUME_UNSUPPORTED", "AGENT_RUNNING", "MEMBER_STARTING", "HUMAN_REQUIRED":
 		default:
 			outcome.unknown = true
 		}

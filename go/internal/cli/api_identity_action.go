@@ -75,7 +75,7 @@ func (app application) apiIdentityAction(root home.Root) api.IdentityActionExecu
 			if !action.Remove {
 				return stopped, fault
 			}
-			return removeStoppedAPI(ctx, root, binder, *identity, result, fault)
+			return removeStoppedAPI(ctx, root, binder, *identity, binding, result, fault)
 		}
 		if action.Anyway != nil {
 			return removeAnywayAPI(ctx, binder, *identity, *action.Anyway, result)
@@ -87,9 +87,10 @@ func (app application) apiIdentityAction(root home.Root) api.IdentityActionExecu
 // removeStoppedAPI removes the member right after its stop, in the same call, so
 // that nobody who goes away in between leaves a member that is only stopped. The
 // remove decides by its own proof: it also takes out one whose agent ended
-// although the stop could not say so. A refusal keeps the stop's reason.
+// although the stop could not say so. A refusal keeps the stop's reason. A member
+// that got another terminal or agent meanwhile stays.
 func removeStoppedAPI(ctx context.Context, root home.Root, binder bindingCLI, identity core.Identity,
-	result *identityActionResult, stopFault *api.Fault,
+	asked *core.Binding, result *identityActionResult, stopFault *api.Fault,
 ) (any, *api.Fault) {
 	var binding *core.Binding
 	if err := binder.store.Read(ctx, func(tx ports.StoreTx) error {
@@ -98,6 +99,9 @@ func removeStoppedAPI(ctx context.Context, root home.Root, binder bindingCLI, id
 		return err
 	}); err != nil {
 		return nil, identityActionUnavailable(nil)
+	}
+	if binding != nil && (asked == nil || binding.ID != asked.ID || agentOf(*binding).Process != agentOf(*asked).Process) {
+		return nil, &api.Fault{Code: "IDENTITY_CONFLICT", Message: fmt.Sprintf("%s got another agent or terminal meanwhile. Nothing was removed.", identity.Name)}
 	}
 	left := result.TerminalsLeft
 	removed, fault := removeIdentityAPI(ctx, root, binder, identity, binding, result)

@@ -5,6 +5,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
 
 const (
@@ -88,7 +89,12 @@ func (s *requestSession) respondIdentityAction(ctx context.Context, request Requ
 		return nil, unavailable()
 	}
 	if (action.Now || len(action.End) != 0 || input.Anyway != nil) && (s.isPerson == nil || !s.isPerson(ctx)) {
-		return nil, &Fault{Code: core.HumanRequired, Message: "Only you can decide this, on your own terminal: tmt rm --force -- " + core.CommandWord(*input.ExpectedName)}
+		command := " rm --force -- "
+		if action.Stop {
+			command = " stop -- "
+		}
+		return nil, &Fault{Code: core.HumanRequired,
+			Message: "Only the user can decide this, on their own terminal: " + flavor.Binary + command + core.CommandWord(*input.ExpectedName)}
 	}
 	action.ID, action.ExpectedName, action.Anyway = input.IdentityID, *input.ExpectedName, input.Anyway
 	return s.identityAction(ctx, s.store, action)

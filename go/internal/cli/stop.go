@@ -126,7 +126,9 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 		fmt.Sprintf("%s runs in %s's shell and will end. End it?", strings.Join(fence.programs, ", "), identity.Name)) == saidYes {
 		report, _ = app.verifiedStop(ctx, root, binder, inv.has("close"), *identity, binding, resume, waiting, nil, stopChoice{end: fence.programs})
 	}
-	if failure, ok := report.(*output.Failure); ok && failure.Suggestion == "" && failure.Code != "IDENTITY_CONFLICT" && failure.Code != "IDENTITY_ERROR" {
+	if failure, ok := report.(*output.Failure); ok && fence != nil && len(fence.programs) != 0 {
+		failure.Suggestion = fmt.Sprintf("The user can decide on their own terminal with: %s stop -- %s", flavor.Binary, core.CommandWord(string(identity.Name)))
+	} else if ok && failure.Suggestion == "" && failure.Code != "IDENTITY_CONFLICT" && failure.Code != "IDENTITY_ERROR" {
 		failure.Suggestion = fmt.Sprintf("Quit it in its pane. To delete the member: %s rm --force -- %s", flavor.Binary, core.CommandWord(string(identity.Name)))
 	}
 	if ended, ok := report.(stopReport); ok && ended.Pane == "kept" {
@@ -176,8 +178,7 @@ type stopAPIFence struct {
 }
 
 // stopOnce is a restart's stop: TERM, once more for an agent that was suspended,
-// and never KILL, sent only while may
-// still allows it under the binding writer.
+// and never KILL, sent only while may still allows it under the binding writer.
 type stopOnce struct {
 	may func(tx ports.StoreTx) (bool, error)
 }

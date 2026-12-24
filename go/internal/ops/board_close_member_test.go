@@ -144,6 +144,23 @@ func TestDeletingAMember(t *testing.T) {
 			t.Fatalf("notice %+v", app.notice)
 		}
 	})
+	t.Run("a member that starts can be tried again", func(t *testing.T) {
+		app, core, answer, _, text := begin(t, `{"error":{"code":"MEMBER_STARTING","message":"worker is being started."}}`)
+		runJobs(t, app, core)
+		answer(removed)
+		choose(t, app, text, "Try again")
+		runJobs(t, app, core)
+		if app.notice == nil || app.notice.text != "Deleted worker" {
+			t.Fatalf("notice %+v", app.notice)
+		}
+	})
+	t.Run("another agent is another question", func(t *testing.T) {
+		app, core, _, _, text := begin(t, `{"error":{"code":"IDENTITY_CONFLICT","message":"worker got another agent."}}`)
+		runJobs(t, app, core)
+		if screen := text(); strings.Contains(screen, "Delete anyway") {
+			t.Fatalf("the old agent is still asked about:\n%s", screen)
+		}
+	})
 	t.Run("the dialog comes back from the row", func(t *testing.T) {
 		app, core, _, _, text := begin(t, unproven)
 		waiting := app.TakeJobs()
