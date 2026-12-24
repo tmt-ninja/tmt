@@ -9,7 +9,7 @@ Start both through browser-slot.sh.
   browser-slot.sh --status | --pause <reason> | --resume
 
 Heavy jobs (Go or vitest suites, builds, installs, tree copies) share places 1 and 2,
-first come, first served, waiting up to 30 minutes by default. Places 3 and up are
+first come, first served, waiting up to 3 hours by default. Places 3 and up are
 given only while load1 is below the number of cores, memory pressure is normal and
 more than 100 GiB are free on /, at most one per 60 s, because a new job takes that
 long to show in the load.
@@ -107,7 +107,7 @@ EXTRA_FREE_GIB = 100
 QUICK_SECONDS = 60
 QUICK_STOP_GRACE_SECONDS = 5
 TOO_LONG = 76
-HEAVY_WAIT_MINUTES = 30
+HEAVY_WAIT_MINUTES = 180  # Giving up loses the place in line, and the caller starts again behind the others.
 HEAVY_POLL_SECONDS = 2
 NO_PLACE = 75
 
