@@ -1742,7 +1742,7 @@ test.describe('Settings General website presentation', () => {
           const cards = general.locator('.tmt-settings-card');
           await expect(cards).toHaveCount(3);
           await expect(cards.first()).toHaveCSS('border-radius', '14px');
-          await expect(general.locator('.tmt-ui-command code')).toHaveText(['tmt config ls']);
+          await expect(general.locator('.tmt-ui-command code')).toHaveText(['tmt remote pair']);
           const gridBox = await general.locator('.tmt-settings-grid').boundingBox();
           const moduleBox = await cards.last().boundingBox();
           expect(moduleBox!.x + moduleBox!.width).toBeCloseTo(gridBox!.x + gridBox!.width, 0);
@@ -1847,13 +1847,13 @@ test.describe('Settings General website presentation', () => {
         }, denied);
       });
       try {
-        await page.getByRole('button', { name: 'Copy tmt config ls' }).click();
+        await page.getByRole('button', { name: 'Copy tmt remote pair' }).click();
         await expect(page.locator('.tmt-settings .tmt-ui-command-feedback')).toHaveText(
           denied ? 'Copy failed. Select the command and copy it manually.' : 'Copied.',
         );
         expect(
           await page.evaluate(() => (window as unknown as { copiedCommand: string }).copiedCommand),
-        ).toBe('tmt config ls');
+        ).toBe('tmt remote pair');
       } finally {
         await page.close();
       }
