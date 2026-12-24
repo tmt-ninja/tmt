@@ -220,6 +220,13 @@ func (a *agent) turns(lines <-chan string, leave func(int)) {
 	for text := range lines {
 		text = strings.Trim(text, "\x1b \t")
 		if a.provider && (text == "/exit" || text == "/quit") { // TMT ends Codex with /quit.
+			if _, err := os.Stat(filepath.Join(a.home, "stays")); err == nil { // An agent that asks or works first, and goes on.
+				say("STAYS")
+				time.Sleep(3 * time.Second)
+				a.hook("UserPromptSubmit", map[string]any{"turn_id": "stays", "prompt": text})
+				a.hook("Stop", map[string]any{"turn_id": "stays", "stop_hook_active": false, "last_assistant_message": "ok"})
+				continue
+			}
 			leave(0)
 		}
 		if text == "/half-clear" { // The first half of /clear: the old conversation ended, the new one did not start yet.
