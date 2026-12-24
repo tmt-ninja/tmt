@@ -1211,46 +1211,55 @@ test('the pill opens the design-system group from the keyboard and closes on Esc
   await expect(trigger).toBeFocused();
 });
 
-test('a click on a design-system example in selection mode quotes the whole example', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await open(page);
-  await pickSystem(page, 'Acme');
-  await openFromOverview(page, 'Components', 'Button');
-  const example = designFrame(page).locator('[data-ds-example="button:secondary"]');
-  await expect(example.getByRole('button', { name: 'Draft', exact: true })).toBeVisible();
-  // C in the page toggles selection mode, as on any Colab page.
-  await designFrame(page).locator('h1').click();
-  await page.keyboard.press('c');
-  // The rail and its panel stand beside the Design header, which ends where they start (#7026).
-  const designHeader = page.locator('.tmt-ui-shell-bar');
-  const beside = (other: Locator) => async () => {
-    const [bar, box] = await Promise.all([designHeader.boundingBox(), other.boundingBox()]);
-    return !!bar && !!box && box.x >= bar.x + bar.width - 0.5;
-  };
-  await expect.poll(beside(page.locator('.tmt-side-rail'))).toBe(true);
-  await example.getByRole('button', { name: 'Draft', exact: true }).click();
-  const popover = page.getByRole('dialog', { name: 'Annotate selection' });
-  await expect(popover).toBeVisible();
-  await expect.poll(beside(popover)).toBe(true);
-  // The anchor is the example's text: its live label and the markup that draws it.
-  await expect(popover).toContainText('<acme-button variant="secondary">Draft</acme-button>');
-  await page.keyboard.type('Make this the outline variant');
-  await page.keyboard.press('Enter');
-  const anchors = () =>
-    page.evaluate(
-      () =>
-        (window as unknown as { designFixture: { anchors: { anchor: { exact: string } }[] } })
-          .designFixture.anchors,
+for (const slow of [false, true])
+  test(`a click on a design-system example in selection mode quotes the whole example${slow ? ' on a slow computer (#9049)' : ''}`, async ({
+    page,
+  }) => {
+    // Every look of a frame at its clock costs a millisecond, so no reading fits in one go.
+    if (slow)
+      await page.addInitScript(() => {
+        if (window === top) return;
+        const now = performance.now.bind(performance);
+        let spent = 0;
+        performance.now = () => now() + ++spent;
+      });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await open(page);
+    await pickSystem(page, 'Acme');
+    await openFromOverview(page, 'Components', 'Button');
+    const example = designFrame(page).locator('[data-ds-example="button:secondary"]');
+    await expect(example.getByRole('button', { name: 'Draft', exact: true })).toBeVisible();
+    // C in the page toggles selection mode, as on any Colab page.
+    await designFrame(page).locator('h1').click();
+    await page.keyboard.press('c');
+    // The rail and its panel stand beside the Design header, which ends where they start (#7026).
+    const designHeader = page.locator('.tmt-ui-shell-bar');
+    const beside = (other: Locator) => async () => {
+      const [bar, box] = await Promise.all([designHeader.boundingBox(), other.boundingBox()]);
+      return !!bar && !!box && box.x >= bar.x + bar.width - 0.5;
+    };
+    await expect.poll(beside(page.locator('.tmt-side-rail'))).toBe(true);
+    await example.getByRole('button', { name: 'Draft', exact: true }).click();
+    const popover = page.getByRole('dialog', { name: 'Annotate selection' });
+    await expect(popover).toBeVisible();
+    await expect.poll(beside(popover)).toBe(true);
+    // The anchor is the example's text: its live label and the markup that draws it.
+    await expect(popover).toContainText('<acme-button variant="secondary">Draft</acme-button>');
+    await page.keyboard.type('Make this the outline variant');
+    await page.keyboard.press('Enter');
+    const anchors = () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { designFixture: { anchors: { anchor: { exact: string } }[] } })
+            .designFixture.anchors,
+      );
+    await expect.poll(async () => (await anchors()).length).toBe(1);
+    const [{ anchor }] = await anchors();
+    // The label line keeps the quote unique; then the live label and the markup.
+    expect(anchor.exact).toBe(
+      'button:secondaryDraft<acme-button variant="secondary">Draft</acme-button>',
     );
-  await expect.poll(async () => (await anchors()).length).toBe(1);
-  const [{ anchor }] = await anchors();
-  // The label line keeps the quote unique; then the live label and the markup.
-  expect(anchor.exact).toBe(
-    'button:secondaryDraft<acme-button variant="secondary">Draft</acme-button>',
-  );
-});
+  });
 
 test('Design attachment confirmation is placed below the Design header', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
