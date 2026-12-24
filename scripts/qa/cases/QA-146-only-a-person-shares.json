@@ -1,0 +1,43 @@
+{
+  "id": "QA-146",
+  "title": "Only a person shares, and everything local works as before",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link.",
+    "An agent and a person on the first computer."
+  ],
+  "steps": [
+    "The agent tries to share a page, to make and to end an address, to stop sharing and to add a workspace. Then the person does the same.",
+    "Give an agent of the first computer an MCP address that the person made. It edits the shared page.",
+    "Use the present commands on the local page and on another page: `tmt colab page`, `block`, `threads`, and `share mode`, `history` and `link`."
+  ],
+  "expect": [
+    "Each try of the agent is refused, with the command to show the person. The person can do each of them.",
+    "The agent edits the shared page over MCP like any other client.",
+    "The present commands work as before, on both pages. An edit of the local page does not change the shared one, and the line above it says where the shared one is.",
+    "No secret is in the output of a command except the address that the person just made, and never in a command line (`ps`).",
+    "Text in a page or a comment of a visitor never wakes an agent."
+  ],
+  "symptom": [
+    "An agent publishes a private page."
+  ],
+  "control": "The person shares a page and gets its addresses.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}

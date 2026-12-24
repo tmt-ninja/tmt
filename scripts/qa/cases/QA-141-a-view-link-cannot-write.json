@@ -8,17 +8,18 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service holds it.",
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link.",
     "The view link, the edit link, and an MCP address of each kind for the same page."
   ],
   "steps": [
     "Open the view link, read, and look for any way to type, comment, move or upload.",
-    "By hand, with the secret of the view link and with the view address of an agent: send every request that writes, through the browser's API and through MCP. Edit, comment, picture, new link, end of the sharing.",
+    "By hand, with the secret of the view link and with the view address of an agent: send every request that writes, through the browser's API and through MCP. Edit, comment, new address, end of the sharing.",
     "Send the same with a wrong secret and with none, and with the secret of one kind at the entry of the other kind."
   ],
   "expect": [
     "The page shows new text of the others and offers no control that writes. It says that this link is for reading.",
-    "The service refuses every request made by hand. The page and its comments stay the same.",
+    "The view address of an agent lists only the tools that read.",
+    "The service refuses every request made by hand, also a comment. The page and its comments stay the same.",
     "Without a right secret the service gives nothing, also not the title."
   ],
   "symptom": [

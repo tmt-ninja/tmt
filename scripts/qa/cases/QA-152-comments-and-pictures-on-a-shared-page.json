@@ -1,6 +1,6 @@
 {
   "id": "QA-152",
-  "title": "Comments and pictures on a shared page",
+  "title": "Comments, pictures and foreign blocks on a shared page",
   "area": "colab",
   "severity": "medium",
   "origin": [
@@ -8,18 +8,19 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service holds it.",
-    "The page shows a picture and a question block."
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link.",
+    "Before the sharing, the page has a small picture, one at the present size limit of Colab, an HTML block, a mockup, a question and a work item."
   ],
   "steps": [
-    "Each person comments on a passage, answers the other one, and resolves a thread.",
-    "The first person adds a small picture, and one at the present size limit of Colab. The second person tries to add one, and to answer the question block; the first person answers it.",
+    "Each person comments on a passage, answers the other one, changes an own comment and resolves a thread. An MCP client comments, too.",
+    "Try to change or to delete the comment of somebody else.",
+    "Try to add a picture, and to change the HTML block, the mockup, the question and the work item.",
     "The second person mentions an agent in a comment."
   ],
   "expect": [
-    "Comments, answers and their state are equal on both sides and in `tmt colab threads`, with the name of the writer.",
-    "Both pictures are drawn at the second person.",
-    "The second person sees the question and its answer. Where they cannot add a picture or answer, the page says so before they try, or refuses with the reason.",
+    "Comments, answers and their state are equal at both people and for the MCP client, with the name that the person chose or that the MCP address has.",
+    "Both pictures are drawn at both people. The HTML block, the mockup, the question and the work item are shown.",
+    "What cannot be changed here offers no control for it, or says so with the reason. A request made by hand is refused.",
     "The mention wakes no agent, and the page does not promise that it does."
   ],
   "symptom": [

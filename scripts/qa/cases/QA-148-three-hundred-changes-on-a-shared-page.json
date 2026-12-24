@@ -9,11 +9,11 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service holds it."
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link."
   ],
   "steps": [
-    "300 separate changes from the browser of the second person, then 300 from both people and an agent together, on a page of 80 blocks.",
-    "Afterwards: type, comment, edit a block with an agent, add a picture on the first computer. Open the page in a new browser."
+    "300 separate changes from the browser of the second person, then 300 from both people and an MCP client together, on a page of 80 blocks.",
+    "Afterwards: type, comment, and edit a block with an MCP client. Open the page in a new browser."
   ],
   "expect": [
     "No change is refused, on no side.",

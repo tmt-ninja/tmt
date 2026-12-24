@@ -8,18 +8,19 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service holds it."
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link."
   ],
   "steps": [
     "The first person shares the page and sends the edit link. The second person opens it in a browser and chooses a name.",
-    "Both type at the same moment, the first one in the local Colab: in different blocks, in the same paragraph, and with a Chinese input method. They add, move and delete blocks, and undo.",
+    "Both type at the same moment: in different blocks, in the same paragraph, and with a Chinese input method. They add, move and delete blocks, and undo.",
     "Both close everything and open the page again."
   ],
   "expect": [
     "Text of one person appears at the other within 2 seconds, without a reload. The cursor and the selection of the person who types stay where they are.",
-    "Every typed character is there once: at both people, in `tmt colab page read` on the first computer, and in the store of the service.",
+    "Every typed character is there once: at both people, after a reload, and in what an MCP client reads.",
     "Undo takes back only one's own change.",
-    "The second person has no way to add an HTML or a mockup block, and one that is sent by hand is refused."
+    "The second person has no way to add an HTML or a mockup block, and one that is sent by hand is refused.",
+    "The page on the first computer stays as it was, and a line above it leads to the shared one."
   ],
   "symptom": [
     "A word is lost, doubled or jumps to another place while the other person types.",

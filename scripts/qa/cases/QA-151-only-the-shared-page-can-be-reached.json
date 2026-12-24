@@ -8,13 +8,13 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service holds it.",
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link.",
     "The page has a subpage, a link to another page, a block that shows another page, a Chat, older versions and an agent's lock.",
     "The same service holds a second shared page with links of its own."
   ],
   "steps": [
     "Look at everything that the second person can open, request or receive. Follow the link to the subpage and to the other page.",
-    "By hand, with the edit link and with the MCP address of the first page: list, read, edit and comment on the second page, on its pictures and on pages of the first computer, by every ID and number that can be known.",
+    "By hand, with the edit link and with the MCP address of the first page: read, edit and comment on the second page and its pictures, by every ID and number that can be known. Ask for Work, agents, templates, storage and management.",
     "Try to share an HTML page."
   ],
   "expect": [

@@ -8,21 +8,21 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service holds it.",
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link.",
     "The page has comments, two pictures, both links and an MCP address of each kind. One more link and one more MCP address were ended.",
     "Two people and an agent over MCP write without a pause. A record notes each change at the moment that the page or the MCP answer calls it saved."
   ],
   "steps": [
     "Restart the service in order, with the same folder.",
     "End it with `kill -9` in the middle of the writing, ten times at different moments, and start it after 10 seconds.",
-    "Copy the data folder in the way that the guide describes, end the service, and start it from the copy at the same address."
+    "End the service, copy the data folder, and start the service from the copy at the same address."
   ],
   "expect": [
-    "Every change in the record is there after the start, once: text, blocks, comments, pictures. With the copied folder, that is every change confirmed before the copy.",
+    "Every change in the record is there after the start, once: text, blocks, comments, pictures.",
     "What people typed while the service was away is there, too.",
     "Both people are connected again by themselves within 15 seconds after the start, without a reload. The MCP client goes on with the same address.",
     "Every link and address has the same right as before. The ended ones stay ended.",
-    "One folder holds everything, and the guide names one way to back it up. The copy starts without a repair by hand."
+    "The one folder holds everything. The copy starts without a repair by hand, and `tmt colab share` works with it as before."
   ],
   "symptom": [
     "The page says Live and saved, but after the restart the last words are missing.",
