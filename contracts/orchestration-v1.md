@@ -122,7 +122,8 @@ all competing plans, and `plans` retains their source definitions.
 and starts at revision 1, and the preview and the write it approves share that ID.
 A separate later run generates another one. The API `plan.add` candidate stays
 complete. `plan set` replaces the selected plan, requires its current revision
-and keeps its UUID; `rm` selects that exact plan. Name/priority collisions refuse,
+and keeps its UUID, so its file needs both; a refusal names the command that prints
+them. `rm` selects that exact plan. Name/priority collisions refuse,
 never reorder. Focus takes one canonical active identity (offline allowed), a
 positive `ms`/`s`/`m`/`h`/`d` duration of at most 30 days in whole milliseconds, or
 `off`. A duration needs its unit here, in `route allow --until` and in
@@ -519,7 +520,8 @@ may act when it is the recorded user, the lead of the job's squad, or the job's
 owner acting on its own job; an owner of a squad job must still be a member. A
 job without a squad admits the recorded user or its owner, and without either the
 recorded user. The rule applies to the job as it is and to the job the write
-would leave, so an owner cannot reassign its job to another member.
+would leave, so an owner cannot reassign its job to another member: only the recorded
+user or the lead of the job's squad can, and the refusal names them.
 A new owner of a squad's job must be in that squad; otherwise the write is refused
 with `ORCH_JOB_OWNER_OUTSIDE` and the command that adds it.
 
