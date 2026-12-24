@@ -23,6 +23,7 @@ import {
   BusyMark,
 } from '@tmt/browser-ui/react';
 import { MessagesSquare } from 'lucide-react';
+import { PageFactsProvider, type PageFacts } from './page-facts.js';
 import type { PageAsk } from './ask-panel.js';
 import type { BlockImageSource } from './block-images.js';
 import { sharedBlockDraftStore } from './block-drafts.js';
@@ -42,7 +43,6 @@ import {
 } from './selection-annotation.js';
 import { guestText } from './share-strings.js';
 import { text } from './strings.js';
-import type { StructuredPageProps } from './structured-page.js';
 import { LiveStructuredPage } from './structured-page-live.js';
 import { anchorQuote, isChatThread, threadNumbers, type ThreadView } from './thread-records.js';
 import type { PageBinding } from './transport.js';
@@ -202,7 +202,7 @@ function Page() {
   const annotations = useMemo(() => {
     const found = new Map<
       string,
-      NonNullable<ReturnType<NonNullable<StructuredPageProps['annotations']>['get']>>[number][]
+      NonNullable<ReturnType<NonNullable<PageFacts['annotations']>['get']>>[number][]
     >();
     for (const thread of page.threads) {
       const { anchor } = thread;
@@ -288,36 +288,36 @@ function Page() {
                   button.focus();
                 }}
               >
-                <LiveStructuredPage
-                  guest
-                  pageId={page.id}
-                  blocks={page.blocks}
-                  seq={page.seq}
-                  binding={held || !edits ? undefined : session.binding}
-                  held={held && edits}
-                  blockDrafts={unsent.blocks.store}
-                  annotations={annotations}
-                  onOpenAnnotation={(id) => show({ thread: id })}
-                  onAnnotateBlock={
-                    edits
-                      ? (_text, block) => show({ anchor: { block: block.dataset.blockId! } })
-                      : undefined
-                  }
-                  imageSource={session.images}
-                  onDownloadFile={download.request}
-                  mountMockup={mountMockup}
-                  onLink={(href, newTab) =>
-                    links.request(
-                      {
-                        type: 'colab.render.link',
-                        renderId: crypto.randomUUID(),
-                        href,
-                        newTab,
-                      },
-                      true,
-                    )
-                  }
-                />
+                <PageFactsProvider
+                  facts={{ annotatable: edits, annotations, imageSource: session.images }}
+                >
+                  <LiveStructuredPage
+                    guest
+                    pageId={page.id}
+                    blocks={page.blocks}
+                    seq={page.seq}
+                    binding={held || !edits ? undefined : session.binding}
+                    held={held && edits}
+                    blockDrafts={unsent.blocks.store}
+                    onOpenAnnotation={(id) => show({ thread: id })}
+                    onAnnotateBlock={(_text, block) =>
+                      show({ anchor: { block: block.dataset.blockId! } })
+                    }
+                    onDownloadFile={download.request}
+                    mountMockup={mountMockup}
+                    onLink={(href, newTab) =>
+                      links.request(
+                        {
+                          type: 'colab.render.link',
+                          renderId: crypto.randomUUID(),
+                          href,
+                          newTab,
+                        },
+                        true,
+                      )
+                    }
+                  />
+                </PageFactsProvider>
               </div>
             </div>
           </div>

@@ -17,7 +17,8 @@ import type { PageBinding, PageView } from './transport.js';
  * neither, so `enabled` is false and nothing is offered. One choice at a time: the next waits for
  * the first to settle, and a refusal keeps the question's current recipient and says why. */
 export function useQuestionRecipient(
-  view?: PageView,
+  /** The registry the person chooses from; the write goes out only while the page still says it. */
+  view?: Pick<PageView, 'creator' | 'questions'> & Partial<Pick<PageView, 'archived' | 'pageType'>>,
   binding?: PageBinding,
   reader?: ReaderMetadata,
 ) {

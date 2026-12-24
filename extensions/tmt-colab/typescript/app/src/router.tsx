@@ -1739,12 +1739,16 @@ function locateBlockAnchor(
 const pageBlockHref = (routing: PageRouting) => (page: string, block: string) =>
   `${new URL(routing.pageHref(page), window.location.href).href}#block-${block}`;
 
-/** What an opened page shows before its connection publishes. */
+/** What an opened page shows before its connection publishes. What its blocks are drawn from is all
+ * here, so a first publication that says the same draws none of them again (#9109). */
 const snapshotView = (snapshot: PageSnapshot): PageView => ({
   discussionPending: snapshot.discussionPending,
   attachmentsReady: snapshot.attachmentsReady,
   pageType: snapshot.pageType,
   blocks: snapshot.blocks,
+  seq: snapshot.seq,
+  ownerOnlyContent: snapshot.ownerOnlyContent,
+  ownerOnlyWorkBundle: snapshot.ownerOnlyWorkBundle,
   todoNumbers: snapshot.todoNumbers,
   convertedAt: snapshot.convertedAt,
   shell: snapshot.shell,
@@ -2589,6 +2593,14 @@ function OpenPage({
   // The recorded creator's name, else the name its agent row gives it.
   const ownerName = diagramCreator?.label ?? ownerActivity?.name;
   const ownerBusy = ownerActivity?.state === 'working' ? text.ownerBusy(ownerName) : undefined;
+  const diagramTellLabel = text.diagram.tell(diagramCreator?.label);
+  const diagramTell = useMemo(
+    () =>
+      pageAgentSendAvailable
+        ? { label: diagramTellLabel, ...(ownerBusy && { blocked: ownerBusy }) }
+        : undefined,
+    [pageAgentSendAvailable, diagramTellLabel, ownerBusy],
+  );
   const pageAgentSendBlocked = !pageAgentSendAvailable
     ? text.tidy.unavailable
     : ownerBusy
@@ -4612,18 +4624,41 @@ function OpenPage({
                     <StillBlocks
                       key={snapshot.id}
                       pageId={snapshot.id}
+                      facts={{
+                        annotatable: canSelect,
+                        annotations: blockAnchors,
+                        diagramTell,
+                        imageSource,
+                        pageViewSource,
+                        questionPage: {
+                          title: view.title || snapshot.title,
+                          questions: view.questions,
+                          threads: view.threads,
+                          discussionPending: view.discussionPending,
+                          creator: view.creator,
+                          creationRecipient: view.creationRecipient,
+                          originalAuthor: view.originalAuthor,
+                          asks: view.asks,
+                          discussion: snapshot.binding?.discussion,
+                          ask: snapshot.binding?.ask,
+                          blocked: !!(liveError || archived),
+                          metadata: liveError || archived ? undefined : snapshot.binding,
+                        },
+                        sections: sectionsById,
+                        todoNumbers: view.todoNumbers,
+                        workSource,
+                      }}
+                      creator={view.creator?.agent.name}
+                      ask={snapshot.binding?.ask}
                       blockDrafts={snapshot.binding?.blockDrafts ?? transport.blockDrafts}
                       onDrawn={setDrawnBlocks}
                       removedOpen={removedOpen}
                       onCloseRemoved={() => setRemovedOpen(false)}
                       onSettle={setBlockSettler}
                       blocks={view.blocks}
-                      todoNumbers={view.todoNumbers}
                       lockedBlocks={lockedBlocks}
                       onLockedChange={(block, locked) => changedLocked.current.set(block, locked)}
                       seq={view.seq}
-                      sections={sectionsById}
-                      annotations={blockAnchors}
                       onOpenAnnotation={(id) => {
                         const thread = latest.current.threads?.find(
                           (value) =>
@@ -4631,61 +4666,32 @@ function OpenPage({
                         );
                         if (thread) openReferenced.current(thread.ref, { revealInPage: false });
                       }}
-                      diagramTellLabel={text.diagram.tell(diagramCreator?.label)}
-                      diagramTellBlocked={ownerBusy}
-                      onTellDiagram={
-                        pageAgentSendAvailable
-                          ? (id, report, trigger) => {
-                              const block = trigger.closest<HTMLElement>('[data-block-id]');
-                              if (block?.dataset.blockId !== id) return;
-                              blockQuote.current = null;
-                              if (!selectBlock(undefined, block, block.getBoundingClientRect()))
-                                return;
-                              if (currentSelector.current)
-                                wholeBlocks.current.add(JSON.stringify(currentSelector.current));
-                              annotate(report);
-                            }
-                          : undefined
-                      }
-                      onAnnotateBlock={
-                        canSelect
-                          ? (value, block, whole) => {
-                              blockQuote.current = null;
-                              if (!selectBlock(value, block, block.getBoundingClientRect())) return;
-                              if (whole && currentSelector.current)
-                                wholeBlocks.current.add(JSON.stringify(currentSelector.current));
-                              annotate();
-                            }
-                          : undefined
-                      }
+                      onTellDiagram={(id, report, trigger) => {
+                        if (!pageAgentSendAvailable) return;
+                        const block = trigger.closest<HTMLElement>('[data-block-id]');
+                        if (block?.dataset.blockId !== id) return;
+                        blockQuote.current = null;
+                        if (!selectBlock(undefined, block, block.getBoundingClientRect())) return;
+                        if (currentSelector.current)
+                          wholeBlocks.current.add(JSON.stringify(currentSelector.current));
+                        annotate(report);
+                      }}
+                      onAnnotateBlock={(value, block, whole) => {
+                        if (!canSelect) return;
+                        blockQuote.current = null;
+                        if (!selectBlock(value, block, block.getBoundingClientRect())) return;
+                        if (whole && currentSelector.current)
+                          wholeBlocks.current.add(JSON.stringify(currentSelector.current));
+                        annotate();
+                      }}
                       binding={liveError || archived || shared ? undefined : snapshot.binding}
                       held={recoveryRequired && !archived && !shared}
-                      workSource={workSource}
                       mentionPages={atPages}
                       blockPageHref={blockPageHref}
                       onCopyBlockLink={embedded ? undefined : copyBlockLink}
                       onCopyTopicReference={embedded ? undefined : copyTopicReference}
-                      pageViewSource={pageViewSource}
                       mountMockup={mountMockup}
-                      imageSource={imageSource}
                       onDownloadFile={(id) => attachmentDownload.request(id)}
-                      questionPage={{
-                        title: view.title || snapshot.title,
-                        questions: view.questions,
-                        threads: view.threads,
-                        discussionPending: view.discussionPending,
-                        creator: view.creator,
-                        creationRecipient: view.creationRecipient,
-                        originalAuthor: view.originalAuthor,
-                        asks: view.asks,
-                        discussion: snapshot.binding?.discussion,
-                        ask: snapshot.binding?.ask,
-                        blocked: !!(liveError || archived),
-                        metadata:
-                          snapshot.binding && !liveError && !archived
-                            ? { view, binding: snapshot.binding }
-                            : undefined,
-                      }}
                       references={referenceLinks.references}
                       onLink={(href, newTab) => {
                         if (referenceLinks.authored(href, newTab)) return;
