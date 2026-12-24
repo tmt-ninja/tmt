@@ -197,16 +197,14 @@ func (h *ShareService) publishPage(w http.ResponseWriter, r *http.Request, id st
 // sameAgain reports whether this very request made the page before, perhaps
 // without its addresses. An ID that anything else has or had is taken.
 func (h *ShareService) sameAgain(ctx context.Context, id string, content object, given []pagestore.Address) (bool, error) {
-	catalog, err := h.Catalog(ctx)
-	if err != nil {
+	if known, err := h.hasPage(ctx, id); err != nil {
 		return false, err
-	}
-	i := slices.IndexFunc(catalog.All, func(p colabstore.PageID) bool { return p.ID == id })
-	if i < 0 {
-		return false, nil
-	}
-	if catalog.All[i].Deleted {
-		return false, errShareExists
+	} else if !known {
+		had, err := h.owner.Store.PageDeleted(ctx, h.owner.Key, id)
+		if had {
+			err = errShareExists
+		}
+		return false, err
 	}
 	all, err := h.addresses().Addresses(ctx)
 	if err != nil {

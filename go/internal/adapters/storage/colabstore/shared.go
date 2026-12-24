@@ -65,3 +65,18 @@ func admitShared(ctx context.Context, db *sql.DB, shared bool) error {
 	}
 	return tx.Commit()
 }
+
+// PageDeleted reports whether the space had this page and deleted it.
+func (s *Store) PageDeleted(ctx context.Context, key *Keyring, page string) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	log, err := readMembership(ctx, tx, key)
+	if err != nil {
+		return false, err
+	}
+	a, err := log.Fold(page)
+	return err == nil && a.Policy.Deleted, err
+}
