@@ -193,8 +193,8 @@ func TestALaunchRecordsItsAgentAfterABusyStart(t *testing.T) {
 	}
 }
 
-// Another command writes to the store for longer than the launch's first time
-// while a whole team starts.
+// Another command writes to the store for longer than one wait for it while a
+// whole team starts.
 func TestAWholeTeamIsRecordedAfterABusyStore(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
 	defer cancel()
@@ -214,8 +214,7 @@ func TestAWholeTeamIsRecordedAfterABusyStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	w.launch()
-	w.waitFor("the first agents run", 40*time.Second, func() bool { return w.exists("up.*") >= 1 })
+	// The lock comes first, so on the fastest computer too every start meets it.
 	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
 		if _, err = conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err == nil {
 			break
@@ -223,22 +222,22 @@ func TestAWholeTeamIsRecordedAfterABusyStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	w.launch()
 	recorded := func() (count int) {
 		if err := conn.QueryRowContext(ctx, "SELECT count(*) FROM bindings WHERE runtime_state='running'").Scan(&count); err != nil {
 			t.Fatal(err)
 		}
 		return count
 	}
-	// Longer than one wait for the store too, so that starts which have no agent
-	// yet have to try again.
+	// Longer than one wait for the store, so that the starts have to try again.
 	time.Sleep(6500 * time.Millisecond)
 	before, ran := recorded(), w.exists("up.*")
 	if _, err := conn.ExecContext(ctx, "ROLLBACK"); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("while the store was held %d agents ran, and %d were recorded", ran, before)
-	if ran == before && ran == members {
-		t.Errorf("nothing had to wait, so this proves nothing")
+	if before != 0 {
+		t.Errorf("%d members were recorded in a held store", before)
 	}
 	var last int
 	for end := time.Now().Add(40 * time.Second); last != members; time.Sleep(200 * time.Millisecond) {

@@ -464,7 +464,7 @@ named and left out, and the restore goes on with the next one: only a lost serve
 A member whose recorded binding holds a live agent, on any host, is `skipped` and gets no
 new agent pane. In a session that is already open, a member that does not run is started
 in the pane an earlier restore started it in, only while that pane's shell waits at its
-prompt with no child process; otherwise it is `needs_you` with the exact command. After
+prompt with no child process; otherwise it is `needs_you` with the exact command. An open pane with its mark is not enough to run: `tmt ls` must see an agent, a launch or a program there. After
 the starts, restore reads each member's own binding until every start is settled or [nothing changes any more](#time-and-interruption), on every
 host: `started` means that the binding is for the new pane on the running server and that the
 recorded agent process lived there for 3 seconds, `failed` that its command or agent ended, and

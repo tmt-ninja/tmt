@@ -1203,14 +1203,16 @@ func (b bindingCLI) publishReservedBinding(ctx context.Context, identity core.Id
 }
 
 // movedBinding reports the old binding a move replaces: its recorded agent
-// is exactly the incarnation the verified stop ended.
+// is exactly the incarnation the verified stop ended, or it still has none.
 func movedBinding(binding *core.Binding, stopped *replacedAgent) bool {
-	return stopped != nil && binding != nil && binding.Session.Runtime != nil && *binding.Session.Runtime == stopped.agent
+	return stopped != nil && binding != nil && binding.ID == stopped.binding && reflect.DeepEqual(binding.Session.Runtime, stopped.agent)
 }
 
 // replacedAgent is the ended agent whose binding a start takes over.
 type replacedAgent struct {
-	agent core.ProcessIncarnation
+	binding core.BindingID
+	// agent is nil when none was recorded and the pane holds only a shell.
+	agent *core.ProcessIncarnation
 	// starting is the launcher that the check found in that binding, or nil: one
 	// that is gone, or the ended agent's own. Any other one came first.
 	starting *core.ProcessIncarnation

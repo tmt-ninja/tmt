@@ -131,6 +131,45 @@ func (o Observer) ChildCommands(ctx context.Context, pid int) ([]string, error) 
 	return commands, nil
 }
 
+// OtherInTerminal names a process, with its command, that runs in the terminal
+// of pid or below pid and is not harmless; pid itself counts too. It answers ""
+// when there is none. An agent whose launcher was killed keeps the terminal, but
+// no longer the parent. A pid that is gone or has no terminal is an error.
+func (o Observer) OtherInTerminal(ctx context.Context, pid int, harmless func(command string) bool) (string, error) {
+	if !validPID(pid) {
+		return "", errCallerAncestry
+	}
+	got, err := o.queryPS(ctx, ancestryLimit, "-A", "-o", "pid=,ppid=,tty=,stat=,comm=")
+	if err != nil {
+		return "", err
+	}
+	if got.ExitCode != 0 {
+		return "", errCallerAncestry
+	}
+	root, terminal := strconv.Itoa(pid), ""
+	var rows [][]string
+	for line := range strings.Lines(string(got.Stdout)) {
+		fields := strings.Fields(line)
+		if len(fields) < 5 || strings.HasPrefix(fields[3], "Z") {
+			continue
+		}
+		rows = append(rows, fields)
+		if fields[0] == root && !strings.HasPrefix(fields[2], "?") && fields[2] != "-" {
+			terminal = fields[2]
+		}
+	}
+	if terminal == "" {
+		return "", errCallerAncestry
+	}
+	for _, fields := range rows {
+		command := filepath.Base(strings.Join(fields[4:], " "))
+		if (fields[1] == root || fields[2] == terminal) && !harmless(command) {
+			return fmt.Sprintf("%s (process %s)", command, fields[0]), nil
+		}
+	}
+	return "", nil
+}
+
 func (table CallerProcessTable) Ancestry(processID int) ([]int, error) {
 	return table.chain(processID, false, 0)
 }

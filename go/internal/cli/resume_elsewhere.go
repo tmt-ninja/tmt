@@ -44,7 +44,7 @@ func (b bindingCLI) endedAgent(ctx context.Context, snapshot core.ResumeSnapshot
 			}
 		}
 	}
-	return &replacedAgent{agent: *prior.Session.Runtime, starting: starting}, nil
+	return &replacedAgent{binding: prior.ID, agent: prior.Session.Runtime, starting: starting}, nil
 }
 
 // reachCommand goes to the pane where the member is now, from where this

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,10 +11,13 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/verifiedstop"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -252,12 +256,9 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 	if captured.PriorBinding == nil || !sameMovedAttachment(old, *captured.PriorBinding) {
 		return nil, moveRefusal("IDENTITY_CONFLICT", "The old binding changed before moving, so nothing was stopped.")
 	}
-	var starting *core.ProcessIncarnation
-	if old.Session.Runtime != nil {
-		var other *output.Failure
-		if starting, other = bindings.startedElsewhere(ctx, identitySelection{explicit: new(string(captured.Identity.ID))}); other != nil {
-			return nil, other
-		}
+	starting, other := bindings.startedElsewhere(ctx, identitySelection{explicit: new(string(captured.Identity.ID))})
+	if other != nil {
+		return nil, other
 	}
 	server, pane, err := target.probe(ctx)
 	if err != nil || pane == nil {
@@ -308,7 +309,7 @@ func (app application) moveBinding(ctx context.Context, bindings bindingCLI, sto
 	if !sameMovedAttachment(after.PriorBinding, *old) || !sameMovedSession(after, *refreshed) {
 		return nil, moveRefusal("IDENTITY_CONFLICT", "The old binding or remembered session changed after the stop.")
 	}
-	return &replacedAgent{agent: *old.Session.Runtime, starting: starting}, nil
+	return &replacedAgent{binding: old.ID, agent: old.Session.Runtime, starting: starting}, nil
 }
 
 // moveByHand refuses a stop that TMT cannot prove, and names the steps that a
@@ -393,6 +394,23 @@ func proveMoveSource(ctx context.Context, bindings bindingCLI, snapshot core.Res
 			old.Server.Host, snapshot.Identity.Name, old.Server.Host))
 	}
 	session := snapshot.Selected
+	if old.Session.Runtime == nil && evidence == core.BindingActive {
+		// Its start failed before an agent was recorded (#9137). A start that
+		// comes later shows its launch when the binding is taken over.
+		other, err := beyondShells(ctx, old)
+		if err != nil {
+			failure := moveRefusal("PROCESS_ERROR", fmt.Sprintf(
+				"The computer did not tell what runs in %s's old pane %s, so nothing was stopped.", snapshot.Identity.Name, old.PaneID))
+			failure.Suggestion = "Run the same command again: " + resumeCommand(snapshot.Identity.Name)
+			return moveSource{}, failure
+		}
+		if other == "" {
+			return moveSource{old: old, evidence: evidence}, nil
+		}
+		return moveSource{}, moveByHand("RESUME_UNAVAILABLE", snapshot, old,
+			"TMT did not record which process runs %s's remembered session in pane %s, and "+
+				strings.ReplaceAll(clistyle.Escape(other), "%", "%%")+" runs there, so nothing was stopped.")
+	}
 	if old.Session.Runtime == nil || old.Session.Runtime.PID == 0 || old.Session.Runtime.PID > math.MaxInt32 {
 		return moveSource{}, moveByHand("RESUME_UNAVAILABLE", snapshot, old,
 			"TMT did not record which process runs %s's remembered session in pane %s, so nothing was stopped.")
@@ -435,6 +453,45 @@ func proveMoveSource(ctx context.Context, bindings bindingCLI, snapshot core.Res
 			"%s's agent in pane %s is suspended, so it was not stopped. Continue it there with fg.", snapshot.Identity.Name, old.PaneID))
 	}
 	return source, nil
+}
+
+// beyondShells names what runs beside shells in the pane of a member without a
+// recorded agent, or answers "": then no agent runs there. What an agent that
+// ended leaves behind, such as its last hook, has a moment to end too.
+func beyondShells(ctx context.Context, old core.Binding) (other string, err error) {
+	if old.PanePID == 0 || old.PanePID > math.MaxInt32 {
+		return "", errors.New("the pane has no process")
+	}
+	observer := runtime.Observer{Process: process.Runner{}}
+	ctx, cancel := context.WithTimeout(ctx, tmux.RequiredCallerTimeout)
+	defer cancel()
+	return untilNothing(ctx, settleLaunchLimit, func() (string, error) {
+		return observer.OtherInTerminal(ctx, int(old.PanePID), bindingShell)
+	})
+}
+
+// untilNothing looks again until look finds nothing, for at most limit, and
+// answers what it found last. A look that fails, as on a busy computer, takes
+// nothing back: it is an error only when every look failed until ctx ended.
+func untilNothing(ctx context.Context, limit time.Duration, look func() (string, error)) (string, error) {
+	found := ""
+	for end := time.Now().Add(limit); ; {
+		now, err := look()
+		if err == nil {
+			found = now
+		}
+		if err == nil && now == "" || found != "" && time.Now().After(end) {
+			return found, nil
+		}
+		select {
+		case <-ctx.Done():
+			if found == "" {
+				return "", cmp.Or(err, ctx.Err())
+			}
+			return found, nil
+		case <-time.After(endingAgentPoll):
+		}
+	}
 }
 
 // movableProcess is the driver's RuntimeLifecycle::movable_process: only a

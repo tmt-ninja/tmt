@@ -124,3 +124,55 @@ func TestARestoreThatEndsEarlyNamesTheWorkspaceOfItsPlainWindows(t *testing.T) {
 		t.Fatalf("windows that opened are named: %v\n%s", err, text.String())
 	}
 }
+
+// Nobody is dropped from the text, whatever the reason, also one that the text
+// does not know, and only a restore that leaves nobody says that everybody runs.
+func TestEveryReasonIsInTheText(t *testing.T) {
+	host := "tmux"
+	reasons := []string{"not_running", "conflict", "no_pane", "no_session", "pane_without_agent", "server_not_opened",
+		"not_in_snapshot", "host_not_saved", "maybe_taken_out", "a_new_reason"}
+	for _, reason := range reasons {
+		for _, where := range []*string{nil, &host} {
+			for _, anew := range []bool{false, true} {
+				row := bindingPresence{identity: &core.Identity{ID: "id", Name: "Someone"}, resume: &bindingResumeDocument{}}
+				command := " resume "
+				if anew {
+					row.resume, command = nil, " resume --new "
+				}
+				member := newMissingMember(row)
+				member.Host, member.Reason = where, reason
+				report := everybodyReport{others: []missingMember{member}}
+				var text strings.Builder
+				if err := report.Human(&text); err != nil {
+					t.Fatal(err)
+				}
+				if got := text.String(); strings.Count(got, "Someone") == 0 || !strings.Contains(got, flavor.Binary+command) ||
+					strings.Contains(got, "--new") != anew || strings.Contains(got, "Every saved member runs") {
+					t.Errorf("%s, in a pane %t, anew %t:\n%s", reason, where != nil, anew, got)
+				}
+			}
+		}
+	}
+	var text strings.Builder
+	if err := (everybodyReport{}).Human(&text); err != nil || !strings.Contains(text.String(), "Every saved member runs") {
+		t.Errorf("nobody is missing: %v\n%s", err, text.String())
+	}
+}
+
+// A member that only an older workspace holds is named with the command that
+// works for it, with a recorded conversation or without.
+func TestAMemberOfAnOlderWorkspaceIsNamed(t *testing.T) {
+	rows := []bindingPresence{
+		{presence: "offline", identity: &core.Identity{ID: "a", Name: "Known", Lifetime: core.LifetimeSaved}, resume: &bindingResumeDocument{}},
+		{presence: "offline", identity: &core.Identity{ID: "b", Name: "Unlearned", Lifetime: core.LifetimeSaved}, driverSupport: "full"},
+	}
+	found := everybody{parts: []restorePart{{source: workspace.Source{Host: "tmux"}}}}
+	found.parts[0].note.Doubted = []workspace.SourceMember{{ID: "a", Name: "Known"}, {ID: "b", Name: "Unlearned"}}
+	_, others := found.missingMembers(rows, nil)
+	text := othersText(others)
+	for _, want := range []string{"Known (no pane)", "run " + flavor.Binary + " resume -- Known", "Unlearned (no pane)", "run " + flavor.Binary + " resume --new -- Unlearned"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+}
