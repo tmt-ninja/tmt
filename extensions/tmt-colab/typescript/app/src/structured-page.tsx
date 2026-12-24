@@ -1,4 +1,4 @@
-import { AnnotateRight } from './annotate-right.js';
+import { usePageFact } from './page-facts.js';
 import { markBlockArrival } from './reply-block-references.js';
 import {
   FRAME_MARKER_GAP,
@@ -10,7 +10,6 @@ import {
 import { ticketLinks, type TicketLinks } from './ticket-links.js';
 // The parts draw on the design system's UI layer (buttons, selects, chips), as the router's do.
 import '@tmt/browser-ui/ui.css';
-import type { SectionSummary } from './bootstrap.js';
 import { sectionProgress } from './section-view.js';
 import {
   Component,
@@ -23,6 +22,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentProps,
   type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
@@ -64,7 +64,6 @@ import {
   PageView,
   QuestionBlock,
   WorkBundle,
-  type WorkBundleSource,
   Callout,
   calloutLabels,
   CardBlock,
@@ -97,13 +96,12 @@ import {
   blockQuestion,
   renderedDescription,
   QuestionEditor,
-  type QuestionPage,
   StructuredQuestion,
   TurnIntoQuestion,
 } from './structured-question.js';
 import { blockAnswerChoices } from './question-form.js';
-import { ParentPageView, type ParentPageViewSource } from './parent-page-view.js';
-import { BlockImages, StructuredImages, type BlockImageSource } from './block-images.js';
+import { ParentPageView } from './parent-page-view.js';
+import { BlockImages, StructuredImages } from './block-images.js';
 import type { Theme } from './theme.js';
 import { Button, Input } from '@tmt/browser-ui/ui';
 import { BLOCK_CELL_BYTES, richType } from './blocks.js';
@@ -211,17 +209,13 @@ export interface StructuredPageProps {
   onDraftChange?(id: string, text: string, caret: number): void;
   onKeepDraft?(id: string): void;
   onDiscardDraft?(id: string): void;
-  todoNumbers?: Readonly<Record<string, string>>;
   /** Blocks an agent has locked: the lock layer marks their updates (#8722). */
   lockedBlocks?: ReadonlySet<string>;
   /** Someone else changed a locked block, or a block inside it. */
   onLockedChange?(block: string, locked: string): void;
-  /** Counted sections by heading block ID (#6619): a mark before each heading and its count. */
-  sections?: ReadonlyMap<string, SectionSummary>;
   /** `whole` when no text in the block was selected: the block itself is annotated. Offered while
-   * the page has the `AnnotateRight`. */
+   * the page's facts say `annotatable`. */
   onAnnotateBlock?(text: string | undefined, block: HTMLElement, whole: boolean): void;
-  annotations?: ReadonlyMap<string, readonly StructuredAnnotation[]>;
   onOpenAnnotation?(id: string): void;
   /** The focused text block's (or table cell's, by row and `column`) text while it is edited, and
    * where its caret goes on a page change. */
@@ -255,10 +249,6 @@ export interface StructuredPageProps {
   onRowAction?(table: string, row: string, action: TableRowAction): void;
   /** A column menu's choice: a column added, renamed, moved or removed. */
   onColumnAction?(table: string, edit: TableColumnEdit): void;
-  /** A work bundle's page metadata, gated on owner-only content; absent draws it unavailable. */
-  workSource?: WorkBundleSource;
-  /** A live page view's owner list, gated the same way; absent draws its unavailable state. */
-  pageViewSource?: ParentPageViewSource;
   /** Renders a mockup's page source in the sandboxed render frame inside `host` (the router's
    * renderer, with HTML pages' admission); absent draws the mockup unavailable. */
   mountMockup?: MountMockup;
@@ -266,11 +256,6 @@ export interface StructuredPageProps {
   /** Why Tell waits, while the page's agent is busy (#7157). */
   diagramTellBlocked?: string;
   onTellDiagram?(id: string, message: string, trigger: HTMLElement): void;
-  /** The page's question registry and discussion, for question blocks to answer through. */
-  questionPage?: QuestionPage;
-  /** The page's attachment list and authorized read, for image blocks; absent draws each image in
-   * its error state. */
-  imageSource?: BlockImageSource;
   /** A to-do's checkbox was ticked or cleared. */
   onChecked?(id: string, checked: boolean): void;
   /** The question block whose editor is open (#6194). */
@@ -583,47 +568,6 @@ export function StructuredPage(props: StructuredPageProps) {
     };
   }, [focus]);
   if (!props.selectionFocus) focus.applied = undefined;
-  const commentInput = useRef({ tree: props.tree, annotations: props.annotations });
-  commentInput.current = { tree: props.tree, annotations: props.annotations };
-  useLayoutEffect(() => {
-    const documentBox = root.current;
-    if (!documentBox) return;
-    const layout = () => {
-      const { annotations, tree } = commentInput.current;
-      placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
-    };
-    let frame = 0;
-    const schedule = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        layout();
-      });
-    };
-    const resize = new ResizeObserver(schedule);
-    // A block's text or a new row places its markers before the frame paints, not a frame later.
-    // Placing writes only styles, which this observer does not watch.
-    const mutations = new MutationObserver(layout);
-    resize.observe(documentBox);
-    mutations.observe(documentBox, { childList: true, subtree: true, characterData: true });
-    documentBox.ownerDocument.fonts.addEventListener('loadingdone', schedule);
-    layout();
-    return () => {
-      cancelAnimationFrame(frame);
-      resize.disconnect();
-      mutations.disconnect();
-      documentBox.ownerDocument.fonts.removeEventListener('loadingdone', schedule);
-    };
-  }, []);
-  // A new or resolved comment, or text an agent changed, moves the markers before the frame paints.
-  // The host builds its anchors anew on every render, so the markers follow what the anchors say:
-  // placing them reads layout, which a render that changed nothing must not pay for.
-  const anchors = annotationKey(props.annotations);
-  useLayoutEffect(() => {
-    const documentBox = root.current;
-    const { annotations, tree } = commentInput.current;
-    if (documentBox) placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
-  }, [anchors, props.tree]);
   const pointer: Pointer = {
     hovered,
     drag,
@@ -756,7 +700,7 @@ export function StructuredPage(props: StructuredPageProps) {
           />
         )}
         {topics.length > 0 && <TopicSurfaces topics={topics} />}
-        <BlockImages source={props.imageSource}>
+        <BlockImages>
           <Blocks {...props} parent={PAGE_PARENT} pointer={pointer} onAction={act} />
         </BlockImages>
         {drag?.target && drag.target.parent === PAGE_PARENT && !drag.target.lineBefore && (
@@ -764,6 +708,7 @@ export function StructuredPage(props: StructuredPageProps) {
         )}
         {drag && <DragGhost drag={drag} tree={props.tree} root={root.current} />}
       </BlockDocument>
+      <CommentPlaces root={root} tree={props.tree} />
       {props.topicAsk && (
         <TopicConfirm
           heading={props.tree.get(props.topicAsk)}
@@ -801,12 +746,65 @@ export function StructuredPage(props: StructuredPageProps) {
   );
 }
 
+/** Keeps the comments' markers beside the text they are about. */
+function CommentPlaces({
+  root,
+  tree,
+}: {
+  root: RefObject<HTMLDivElement | null>;
+  tree: BlockTree;
+}) {
+  const annotations = usePageFact('annotations');
+  const commentInput = useRef({ tree, annotations });
+  commentInput.current = { tree, annotations };
+  useLayoutEffect(() => {
+    const documentBox = root.current;
+    if (!documentBox) return;
+    const layout = () => {
+      const { annotations, tree } = commentInput.current;
+      placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
+    };
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        layout();
+      });
+    };
+    const resize = new ResizeObserver(schedule);
+    // A block's text or a new row places its markers before the frame paints, not a frame later.
+    // Placing writes only styles, which this observer does not watch.
+    const mutations = new MutationObserver(layout);
+    resize.observe(documentBox);
+    mutations.observe(documentBox, { childList: true, subtree: true, characterData: true });
+    documentBox.ownerDocument.fonts.addEventListener('loadingdone', schedule);
+    layout();
+    return () => {
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      mutations.disconnect();
+      documentBox.ownerDocument.fonts.removeEventListener('loadingdone', schedule);
+    };
+  }, [root]);
+  // A new or resolved comment, or text an agent changed, moves the markers before the frame paints.
+  // The host builds its anchors anew on every render, so the markers follow what the anchors say:
+  // placing them reads layout, which a render that changed nothing must not pay for.
+  const anchors = annotationKey(annotations);
+  useLayoutEffect(() => {
+    const documentBox = root.current;
+    const { annotations, tree } = commentInput.current;
+    if (documentBox) placeStructuredComments(documentBox, annotations, (id) => tree.get(id)?.text);
+  }, [anchors, tree, root]);
+  return null;
+}
+
 const CommentTooltipHost = createContext<HTMLElement | null>(null);
 
 /** Where the comment buttons draw their tooltips: one element after the blocks, outside their text.
  * Its arrival draws the buttons that wait for it, and no block. */
 function CommentTooltips({ children }: { children: ReactNode }) {
-  const offered = useContext(AnnotateRight);
+  const offered = usePageFact('annotatable');
   const [host, setHost] = useState<HTMLElement | null>(null);
   return (
     <CommentTooltipHost.Provider value={host}>
@@ -1045,28 +1043,7 @@ function Blocks({
           rest.onFocus?.(block.id, clickedAt(event, block.text));
       }}
     >
-      {rest.annotations?.get(block.id)?.some((item) => item.open) && (
-        <div className="structured-annotation-markers">
-          {rest.annotations
-            ?.get(block.id)
-            ?.filter((item) => item.open)
-            .map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className="annotation-number"
-                data-colab-thread=""
-                data-structured-marker={item.id}
-                aria-label={`Open comment ${item.ordinal}`}
-                onClick={(event) => {
-                  if (event.isTrusted) rest.onOpenAnnotation?.(item.id);
-                }}
-              >
-                {item.ordinal}
-              </button>
-            ))}
-        </div>
-      )}
+      <CommentMarkers block={block.id} onOpen={rest.onOpenAnnotation} />
       {!rest.drafts?.has(block.id) && (
         <BlockCommentAction
           shown={!drag && pointer.hovered === block.id}
@@ -1172,8 +1149,35 @@ function Blocks({
   ]);
 }
 
+/** The numbers of a block's open comments. */
+function CommentMarkers({ block, onOpen }: { block: string; onOpen?(id: string): void }) {
+  const open = usePageFact('annotations')
+    ?.get(block)
+    ?.filter((item) => item.open);
+  if (!open?.length) return null;
+  return (
+    <div className="structured-annotation-markers">
+      {open.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          className="annotation-number"
+          data-colab-thread=""
+          data-structured-marker={item.id}
+          aria-label={`Open comment ${item.ordinal}`}
+          onClick={(event) => {
+            if (event.isTrusted) onOpen?.(item.id);
+          }}
+        >
+          {item.ordinal}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function BlockCommentAction({ shown, activate }: { shown: boolean; activate(): void }) {
-  const offered = useContext(AnnotateRight);
+  const offered = usePageFact('annotatable');
   const tooltipHost = useContext(CommentTooltipHost);
   if (!offered || !tooltipHost) return null;
   return (
@@ -1343,7 +1347,7 @@ function ActionsPopover({
   onHoverAction?(action: string): void;
   onClose?(): void;
 }) {
-  const canComment = useContext(AnnotateRight);
+  const canComment = !!usePageFact('annotatable');
   const sheet = typeof matchMedia === 'function' && matchMedia(NARROW).matches;
   const popup = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => revealMenuRow(popup.current), [active, list]);
@@ -2305,6 +2309,74 @@ const calloutTone = (tone: unknown): CalloutTone =>
 
 const headingLevel = (block: BlockRecord): 2 | 3 => (block.props.level === 3 ? 3 : 2);
 
+/** A heading with its topic chip before it and its section's count after it, both outside its
+ * editor; a heading with neither stands alone. */
+function SectionHeading({
+  block,
+  chip,
+  children,
+}: {
+  block: string;
+  chip: ReactNode;
+  children: ReactNode;
+}) {
+  const section = usePageFact('sections')?.get(block);
+  if (!section && !chip) return children;
+  const view = section && sectionProgress(section);
+  return (
+    <div className="structured-section-heading">
+      {chip}
+      {children}
+      {view && (
+        <span className="structured-section-count" contentEditable={false} data-tone={view.tone}>
+          {view.count}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** A question answered through the page; on a page without its discussion it only shows. */
+function PageQuestion(props: Omit<ComponentProps<typeof StructuredQuestion>, 'page'>) {
+  const page = usePageFact('questionPage');
+  return page ? (
+    <StructuredQuestion {...props} page={page} />
+  ) : (
+    <ReadOnlyQuestion block={props.block} />
+  );
+}
+
+function TodoNumber({ block }: { block: string }) {
+  const number = usePageFact('todoNumbers')?.[block];
+  return (
+    number && (
+      <>
+        <span className="tmt-block-todo-number">{number}</span>{' '}
+      </>
+    )
+  );
+}
+
+function PageWorkBundle({
+  bundle,
+  onOpenTicket,
+}: {
+  bundle: ReturnType<typeof workBundleProps>;
+  onOpenTicket(ticket: { href: string }): void;
+}) {
+  // Page metadata is the owner's: only the gated source (owner-only content) gives it.
+  const source = usePageFact('workSource');
+  return source && bundle.page ? (
+    <ConnectedWorkBundle {...bundle} source={source} onOpenTicket={onOpenTicket} />
+  ) : (
+    <WorkBundle {...bundle} state="unavailable" onOpenTicket={onOpenTicket} />
+  );
+}
+
+const OwnerPageView = (props: Omit<ComponentProps<typeof ParentPageView>, 'source'>) => (
+  <ParentPageView {...props} source={usePageFact('pageViewSource')} />
+);
+
 function Content({
   block,
   tree,
@@ -2369,7 +2441,6 @@ function Content({
     return (
       <TurnIntoQuestion
         title={block.text ?? ''}
-        page={rest.questionPage}
         onDone={(draft) => rest.onTurnIntoQuestion?.(block.id, draft)}
       />
     );
@@ -2380,39 +2451,30 @@ function Content({
           {text}
         </HeadingBlock>
       );
-      const section = rest.sections?.get(block.id);
       const topic = isTopic(block);
       const code = topic ? rest.topicCodes?.get(block.id) : undefined;
-      if (!section && !topic) return heading;
-      const view = section && sectionProgress(section);
-      // The topic chip goes before the heading, the visible count after it; both outside its editor.
       return (
-        <div className="structured-section-heading">
-          {topic && (
-            <span className="structured-topic-chip tmt-ui-chip" contentEditable={false}>
-              <span className="tmt-ui-chip-label">{code ?? strings.topic.chip}</span>
-              {code && rest.onCopyTopicReference && (
-                <BrowserIconAction
-                  type="button"
-                  variant="text"
-                  label={strings.topic.copyReference(code)}
-                  icon={<Copy />}
-                  onActivate={() => rest.onCopyTopicReference?.(block.id)}
-                />
-              )}
-            </span>
-          )}
+        <SectionHeading
+          block={block.id}
+          chip={
+            topic && (
+              <span className="structured-topic-chip tmt-ui-chip" contentEditable={false}>
+                <span className="tmt-ui-chip-label">{code ?? strings.topic.chip}</span>
+                {code && rest.onCopyTopicReference && (
+                  <BrowserIconAction
+                    type="button"
+                    variant="text"
+                    label={strings.topic.copyReference(code)}
+                    icon={<Copy />}
+                    onActivate={() => rest.onCopyTopicReference?.(block.id)}
+                  />
+                )}
+              </span>
+            )
+          }
+        >
           {heading}
-          {view && (
-            <span
-              className="structured-section-count"
-              contentEditable={false}
-              data-tone={view.tone}
-            >
-              {view.count}
-            </span>
-          )}
-        </div>
+        </SectionHeading>
       );
     }
     case 'list': {
@@ -2440,11 +2502,7 @@ function Content({
           }
           editing={typing}
         >
-          {rest.todoNumbers?.[block.id] && (
-            <>
-              <span className="tmt-block-todo-number">{rest.todoNumbers[block.id]}</span>{' '}
-            </>
-          )}
+          <TodoNumber block={block.id} />
           {text}
         </TodoBlock>
       );
@@ -2495,14 +2553,9 @@ function Content({
       // The design system's code box and body (#6749); a page's code block has no head yet.
       return <CodeTextBlock editing={typing}>{text}</CodeTextBlock>;
     case 'work-bundle': {
-      // Page metadata is the owner's: only the gated source (owner-only content) gives it.
       const bundle = workBundleProps(block);
       const openTicket = (ticket: { href: string }) => rest.onLink?.(ticket.href, true);
-      return rest.workSource && bundle.page ? (
-        <ConnectedWorkBundle {...bundle} source={rest.workSource} onOpenTicket={openTicket} />
-      ) : (
-        <WorkBundle {...bundle} state="unavailable" onOpenTicket={openTicket} />
-      );
+      return <PageWorkBundle bundle={bundle} onOpenTicket={openTicket} />;
     }
     case 'chart':
       // Data only, checked by the page's schema before it reaches here (#6746).
@@ -2550,7 +2603,7 @@ function Content({
           />
         );
       if (rest.guest) return <p className="guest-list-closed">{strings.guest.listClosed}</p>;
-      return <ParentPageView spec={spec} source={rest.pageViewSource} />;
+      return <OwnerPageView spec={spec} />;
     }
     case 'question':
       if (rest.guest) return <GuestQuestion block={block} />;
@@ -2560,23 +2613,19 @@ function Content({
         return (
           <QuestionEditor
             block={block}
-            page={rest.questionPage}
             onEdit={(edit) => rest.onQuestionEdit?.(block.id, edit)}
             onDone={() => rest.onAuthor?.(undefined)}
           />
         );
-      return rest.questionPage ? (
-        <StructuredQuestion
+      return (
+        <PageQuestion
           block={block}
-          page={rest.questionPage}
           onDescribe={
             !rest.readonly && rest.onQuestionEdit && rest.onAuthor
               ? () => rest.onAuthor?.(block.id)
               : undefined
           }
         />
-      ) : (
-        <ReadOnlyQuestion block={block} />
       );
     case 'mockup':
       return <MockupFrame block={block} mount={rest.mountMockup} />;
@@ -2584,7 +2633,6 @@ function Content({
       return (
         <StructuredImages
           block={block}
-          source={rest.imageSource}
           upload={rest.uploads?.get(block.id)}
           onDownload={rest.onDownloadFile}
         />

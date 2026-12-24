@@ -14,6 +14,7 @@ import {
 import { BlockImageSession } from './block-image-session.js';
 import { type BlockImageSpec, blockImages } from './block-image-list.js';
 import type { BlockRecord } from './block-model.js';
+import { usePageFact } from './page-facts.js';
 import type { BlockUpload } from './use-block-editing.js';
 import {
   type DocumentImage,
@@ -74,15 +75,9 @@ function useBlockImageSession(source: BlockImageSource | undefined) {
 }
 
 /** The images of the blocks inside: a new session draws the image blocks and no other. */
-export function BlockImages({
-  source,
-  children,
-}: {
-  source: BlockImageSource | undefined;
-  children: ReactNode;
-}) {
+export function BlockImages({ children }: { children: ReactNode }) {
   return (
-    <BlockImagesContext.Provider value={useBlockImageSession(source)}>
+    <BlockImagesContext.Provider value={useBlockImageSession(usePageFact('imageSource'))}>
       {children}
     </BlockImagesContext.Provider>
   );
@@ -186,17 +181,16 @@ export function drawnImage(
  * `ImageBlock`, each unreadable one in its error state. */
 export function StructuredImages({
   block,
-  source,
   upload,
   onDownload,
 }: {
   block: BlockRecord;
-  source?: DocumentImageInput;
   /** This tab is adding the block's file (#6202): its tile while it uploads, or failed. */
   upload?: BlockUpload;
   /** Download a file card's file, by its full attachment ID, through the page's confirmed path. */
   onDownload?(attachmentId: string): void;
 }) {
+  const source = usePageFact('imageSource');
   const { images, files, variant, layout, size } = useMemo(() => blockImages(block), [block]);
   const { anchor, found, retry } = useBlockImages(source, images, !!upload || variant === 'file');
   if (upload) {

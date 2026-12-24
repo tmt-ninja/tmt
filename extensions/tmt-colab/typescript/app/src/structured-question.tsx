@@ -23,6 +23,7 @@ import { CommentSendFailures } from './comment-send-failures.js';
 import { blockAnswerChoices, blockQuestion } from './question-form.js';
 export { blockQuestion } from './question-form.js';
 import { text } from './strings.js';
+import { usePageFact } from './page-facts.js';
 import type { ThreadBinding } from './thread-store.js';
 import type { ThreadView } from './thread-records.js';
 import { emptyDraft, useQuestionAnswers } from './use-question-answers.js';
@@ -274,13 +275,12 @@ export function StructuredQuestion({
  */
 export function TurnIntoQuestion({
   title,
-  page,
   onDone,
 }: {
   title: string;
-  page?: QuestionPage;
   onDone(draft?: QuestionDraft): void;
 }) {
+  const page = usePageFact('questionPage');
   const [draft, setDraft] = useState<QuestionDraft>(() => ({
     title: Array.from(title.replace(/\s*\n\s*/g, ' ').trim())
       .slice(0, QUESTION_TITLE_POINTS)
@@ -324,15 +324,14 @@ export function TurnIntoQuestion({
  */
 export function QuestionEditor({
   block,
-  page,
   onEdit,
   onDone,
 }: {
   block: BlockRecord;
-  page?: QuestionPage;
   onEdit(edit: QuestionEdit): void | Promise<boolean>;
   onDone(): void;
 }) {
+  const page = usePageFact('questionPage');
   const question = blockQuestion(block);
   const entry = page?.questions?.find((value) => value.id === question.id);
   const creator = page && questionCreator(page, text.unknownAuthor);
