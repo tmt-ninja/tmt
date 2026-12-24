@@ -34,7 +34,8 @@ type Pages struct {
 	moves map[string][]string
 }
 
-// moved notes that only a write-back lies between two revisions of a page.
+// moved notes that only a write-back or combining lies between two revisions
+// of a page.
 func (p *Pages) moved(page, from, to string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -49,7 +50,7 @@ func (p *Pages) moved(page, from, to string) {
 }
 
 // OnlyTyped reports whether nothing but text from open tabs came to a page
-// between two revisions.
+// between two revisions. Combining brings nothing.
 func (p *Pages) OnlyTyped(page, from, to string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()

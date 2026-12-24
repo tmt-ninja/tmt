@@ -322,6 +322,9 @@ func (o *Owner) CombineTails(ctx context.Context, v *View, w Writer, streams []s
 		if err != nil {
 			return v, err
 		}
+		if o.Pages != nil {
+			o.Pages.moved(v.snapshot.Authority.Page, v.Revision, after.Revision)
+		}
 		v = after
 		each(id, merged, v)
 	}
@@ -391,10 +394,27 @@ func (o *Owner) makeRoom(ctx context.Context, v *View, w Writer) (*View, error) 
 	if next.Revision == v.Revision {
 		return nil, nil
 	}
-	if !reflect.DeepEqual(next.Own, v.Own) || !sameButPurged(v.Content, next.Content) {
+	if !sameOwn(v.Own, next.Own) || !sameButPurged(v.Content, next.Content) {
 		return nil, colabstore.ErrConflict
 	}
 	return next, nil
+}
+
+// sameOwn compares what each device wrote. Combining gives a device that wrote
+// nothing of its own an empty record.
+func sameOwn(before, after map[string]Object) bool {
+	for id := range after {
+		if before[id] == nil {
+			for _, root := range after[id] {
+				if len(object(root)) > 0 {
+					return false
+				}
+			}
+		} else if !reflect.DeepEqual(before[id], after[id]) {
+			return false
+		}
+	}
+	return len(before) <= len(after)
 }
 
 // sameButPurged compares a page before and after it was combined, which may

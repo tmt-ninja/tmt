@@ -192,7 +192,7 @@ func (p *peer) publishPage(ctx context.Context, f frame, edit colabdecoder.Conte
 	resume := s.pause(f.Page)
 	defer resume()
 	s.hub.Lock()
-	if revision, err := s.owner.Store.PageRevision(ctx, s.owner.Key, f.Page); err != nil || revision != e.view.Revision || s.unwritten(f.Page) {
+	if revision, err := s.owner.Store.PageRevision(ctx, s.owner.Key, f.Page); err != nil || revision != e.pub.Manifest().BaseRevision || s.unwritten(f.Page) {
 		s.hub.Unlock()
 		return p.publishLocked(ctx, f, edit, reply)
 	}

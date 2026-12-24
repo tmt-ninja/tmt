@@ -2,6 +2,7 @@ package page
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -210,5 +211,21 @@ func TestAPageIsTheSameWithoutTheBlocksDeletedLongAgo(t *testing.T) {
 	}
 	if len(before["blocks"].(Object)) != 2 {
 		t.Error("changed the page it compared")
+	}
+}
+
+// When the changes cannot be combined, a write is refused with what to do.
+func TestAFullPageThatCannotBeCombinedNamesTheCommand(t *testing.T) {
+	f := setup(t)
+	f.Room = func(context.Context, string) error { return colabstore.ErrCapacity }
+	half := strings.Repeat("a", 2<<20)
+	f.write(t, f.local, 60, half, nil)
+	before := f.read(t)
+	_, err := f.PrepareContent(t.Context(), before, f.local, id(61), colabdecoder.ContentEdit{Source: strings.Repeat("z", len(half))})
+	if !errors.Is(err, colabstore.ErrCapacity) || !strings.Contains(err.Error(), "4 MiB") || !strings.Contains(err.Error(), "tmt colab page compact "+id(1)) || !strings.Contains(err.Error(), "tmt colab export "+id(1)) {
+		t.Fatal(err)
+	}
+	if f.read(t).Revision != before.Revision {
+		t.Fatal("a refused write changed the page")
 	}
 }

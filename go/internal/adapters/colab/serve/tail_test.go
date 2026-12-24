@@ -11,6 +11,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
@@ -29,6 +30,25 @@ func (f *fixture) prepareComment(t *testing.T, w page.Writer, n int) *page.Publi
 	p, err := f.owner.PrepareOwn(t.Context(), f.read(t, id(1)), w, colabmodel.NewGeneratedID(), []page.Record{f.commentRecord(t, w, n)})
 	must(t, err)
 	return p
+}
+
+// smallUpdate signs a change that adds nothing, which counts like any other
+// and needs no decoder.
+func (f *fixture) smallUpdate(t *testing.T, w page.Writer) colabstore.Envelope {
+	t.Helper()
+	snap := f.snapshot(t)
+	c := colabmodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: w.ID, MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: "1"}
+	e := colabstore.Envelope{Stream: colabstore.Stream{Page: id(1), ID: w.ID, Epoch: 1}, Namespace: colabstore.Own, Sequence: 1}
+	if st := snap.Streams[w.ID]; st != nil {
+		e.Sequence, e.Previous = st.Last+1, st.Hash
+		c.StreamSeq, c.PrevHash = number(e.Sequence), st.Hash
+	}
+	obj, err := colabmodel.SealObject(c, snap.Secret, w.Seed, []byte{0, 0})
+	must(t, err)
+	e.Hash, err = obj.Hash()
+	must(t, err)
+	e.Bytes = obj.Bytes()
+	return e
 }
 
 func (f *fixture) usage(t *testing.T) page.Usage {
@@ -70,16 +90,19 @@ func TestAPageThatAnotherDeviceWritesStaysBelowItsLimit(t *testing.T) {
 	c := f.dial(t, 4)
 	c.SetReadLimit(-1)
 	f.hello(t, c, 4)
-	const comments = 300
-	for i := range comments {
-		updates, _, err := f.prepareComment(t, otherDevice, 1000+i).Updates()
-		if err != nil {
-			t.Fatal("comment", i, err)
+	// Every fifth change is a comment.
+	const changes, comments = 300, 60
+	for i := range changes {
+		updates := []colabstore.Envelope{f.smallUpdate(t, otherDevice)}
+		if i%5 == 0 {
+			var err error
+			updates, _, err = f.prepareComment(t, otherDevice, 1000+i).Updates()
+			must(t, err)
 		}
 		for _, u := range updates {
 			hash := encode(u.Hash[:])
 			f.send(t, c, "append", object{"streamId": id(4), "seq": number(u.Sequence), "envelopeHash": hash, "envelope": encode(u.Bytes)})
-			if got := await(t, c, "receipt"); got["envelopeHash"] != hash {
+			if got := f.await(t, c, "receipt"); got["envelopeHash"] != hash {
 				t.Fatal("receipt for another update", got)
 			}
 		}
@@ -97,7 +120,7 @@ func TestAPageThatAnotherDeviceWritesStaysBelowItsLimit(t *testing.T) {
 }
 
 // await reads past what the serve tells every tab until its answer comes.
-func await(t *testing.T, c *websocket.Conn, kind string) object {
+func (f *fixture) await(t *testing.T, c *websocket.Conn, kind string) object {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), receiveWait)
 	defer cancel()
@@ -106,6 +129,7 @@ func await(t *testing.T, c *websocket.Conn, kind string) object {
 		must(t, err)
 		var got object
 		must(t, json.Unmarshal(raw, &got))
+		f.send(t, c, "ack", object{"cursors": []any{}})
 		switch got["type"] {
 		case kind:
 			return got
@@ -116,12 +140,18 @@ func await(t *testing.T, c *websocket.Conn, kind string) object {
 	}
 }
 
+const filledComments = 5
+
 // fill writes updates of the other device past the serve, until the page
 // holds as many as it can: a page from before it combined them.
 func (f *fixture) fill(t *testing.T) {
 	t.Helper()
-	for i := f.usage(t).Updates; i < 200; i++ {
+	for i := range filledComments {
 		_, _, err := f.owner.Commit(t.Context(), f.prepareComment(t, otherDevice, 2000+i))
+		must(t, err)
+	}
+	for range 200 - f.usage(t).Updates {
+		_, _, err := f.owner.Store.AppendDevice(t.Context(), f.owner.Key, f.context(t, 4), f.smallUpdate(t, otherDevice), false)
 		must(t, err)
 	}
 	if u := f.usage(t); u.Updates != u.UpdateLimit || u.OtherDeviceUpdates < 190 {
@@ -176,7 +206,7 @@ func TestAWriteToAFullPageMakesRoomAndGoesOn(t *testing.T) {
 			c := f.dial(t, 4)
 			c.SetReadLimit(-1)
 			f.send(t, c, "metadata", object{"operationId": id(91), "action": "page.title", "body": object{"title": "Renamed"}, "expectedRevision": f.read(t, id(1)).Revision})
-			if got := await(t, c, "metadataresult"); got["state"] != "committed" {
+			if got := f.await(t, c, "metadataresult"); got["state"] != "committed" {
 				t.Fatal(got)
 			}
 			if got := f.read(t, id(1)).Content["meta"].(object)["title"]; got != "Renamed" {
@@ -187,7 +217,7 @@ func TestAWriteToAFullPageMakesRoomAndGoesOn(t *testing.T) {
 			c := f.dial(t, 4)
 			c.SetReadLimit(-1)
 			f.saveText(t, c, 90, "first", "saved")
-			if got := await(t, c, "saveresult"); got["state"] != "committed" {
+			if got := f.await(t, c, "saveresult"); got["state"] != "committed" {
 				t.Fatal(got)
 			}
 			if got := f.read(t, id(1)).Content["html"]; got != "saved" {
@@ -202,7 +232,7 @@ func TestAWriteToAFullPageMakesRoomAndGoesOn(t *testing.T) {
 			if u := f.usage(t); u.Updates > 100 {
 				t.Fatal("no room was made", u)
 			}
-			if got := len(f.read(t, id(1)).Own[id(4)]["messages"].(object)); got < 190 {
+			if got := len(f.read(t, id(1)).Own[id(4)]["messages"].(object)); got != filledComments {
 				t.Fatal("comments lost", got)
 			}
 		})
@@ -220,8 +250,8 @@ func TestAnIdlePageIsCombinedForEveryOwnerDevice(t *testing.T) {
 	f := start(t)
 	f.create(t)
 	f.register(t, 4)
-	for i := range 60 {
-		_, _, err := f.owner.Commit(t.Context(), f.prepareComment(t, otherDevice, 3000+i))
+	for range 60 {
+		_, _, err := f.owner.Store.AppendDevice(t.Context(), f.owner.Key, f.context(t, 4), f.smallUpdate(t, otherDevice), false)
 		must(t, err)
 	}
 	f.cleanIdle(t.Context(), id(1), time.Now(), idleLocked)
