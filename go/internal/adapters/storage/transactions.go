@@ -13,6 +13,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 const usageCursorSQL = "SELECT value FROM usage_cursor WHERE id=1"
@@ -208,6 +209,8 @@ func transactOn(ctx context.Context, begin func(context.Context, *sql.TxOptions)
 	if !readOnly {
 		storagePhase("write")
 		defer storagePhase("write-end")
+		// Stopped in here, this process would keep the store locked.
+		defer sys.HoldSuspend()()
 	}
 	// modernc uses plain BEGIN for ReadOnly even with _txlock=immediate.
 	failed := func(phase string, err error) error {

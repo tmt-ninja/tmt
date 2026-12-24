@@ -16,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/rex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
@@ -53,6 +54,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 }
 
 func runMain(args []string, stdout, stderr io.Writer, processEntry bool) int {
+	if processEntry {
+		process.ContinueSuspendedChildren()
+		process.SuspendBetweenWrites()
+	}
 	// The Rex driver is this executable. It answers before anything of TMT's
 	// is set up, so a driver call opens no store, configuration or notes.
 	if len(args) > 0 && args[0] == driverprotocol.Subcommand {

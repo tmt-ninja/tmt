@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 const hookRetentionMs = 30 * core.RetentionDayMs
@@ -58,6 +59,7 @@ func (s *Storage) pruneHookReceipts(ctx context.Context, now uint64) (err error)
 			_ = queue.Close()
 		}
 	}()
+	defer sys.HoldSuspend()()
 	err = transactOn(ctx, s.beginOn(conn), false, func(main records) error {
 		queue, err = OpenHookQueue(ctx, root, 0)
 		if err != nil {
