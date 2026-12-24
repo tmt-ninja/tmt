@@ -47,7 +47,7 @@ var commandHelp = map[string]clistyle.HelpSpec{
 		clistyle.HelpOption{Long: "foreground", Description: "Keep the door owned by this command"},
 		clistyle.HelpOption{Long: "background", Description: "Detach after the private readiness handoff"},
 		clistyle.HelpOption{Long: "listen", Value: "<ip:port>", Description: "Also open a network entry; the loopback entry stays"},
-		clistyle.HelpOption{Long: "public-origin", Value: "<https-origin>", Description: "Exact public origin"},
+		clistyle.HelpOption{Long: "public-origin", Value: "<https-origin>", Description: "Exact public origin; on Tailscale https:// and the DNSName that tailscale status --json shows, without its last dot"},
 		clistyle.HelpOption{Long: "tls", Value: "<direct|proxy>", Description: "Select one TLS boundary"},
 		clistyle.HelpOption{Long: "tls-cert", Value: "<file>", Description: "Direct TLS certificate"},
 		clistyle.HelpOption{Long: "tls-key", Value: "<file>", Description: "Direct TLS private key"},

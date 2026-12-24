@@ -205,7 +205,7 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 					}
 					return nil
 				}
-				return publish(out, ready, opts.json, false)
+				return publish(out, ready, opts, false)
 			})
 		})
 	})

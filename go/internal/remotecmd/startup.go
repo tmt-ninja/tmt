@@ -209,14 +209,14 @@ func serve(opts serveOptions, out, stderr *os.File) error {
 	if err != nil {
 		return err
 	}
-	if err := publish(out, d, opts.json, true); err != nil {
+	if err := publish(out, d, opts, true); err != nil {
 		return extserve.NewStartupError("REMOTE_READY_OUTPUT", "Remote readiness output was not completed; startup may have succeeded.").WithHint(startupHint)
 	}
 	return nil
 }
 
-func publish(out *os.File, d descriptor, asJSON, detached bool) error {
-	if asJSON {
+func publish(out *os.File, d descriptor, opts serveOptions, detached bool) error {
+	if opts.json {
 		return writeJSON(out, d)
 	}
 	if err := clistyle.WriteWarning(out, clistyle.OutputTerminal(out, false, nil), "Door ready; pair a device with tmt remote pair", ""); err != nil {
@@ -228,6 +228,9 @@ func publish(out *os.File, d descriptor, asJSON, detached bool) error {
 	}
 	if d.NetworkAddress != "" {
 		if _, err := fmt.Fprintln(out, "Network entry ready at", d.NetworkAddress); err != nil {
+			return err
+		}
+		if err := tailscaleSteps(out, opts.network); err != nil {
 			return err
 		}
 	}

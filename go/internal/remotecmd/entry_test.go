@@ -2,6 +2,7 @@ package remotecmd
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
 	"net"
@@ -164,16 +165,44 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 		}
 	}
 	device.transport = front
-	session, err := device.open(ctx)
-	if err != nil {
-		t.Fatal("open:", err)
-	}
-	for _, operation := range []string{"requests.dispatch", "agents.list", "remote.management.read", "network.revoke",
-		// No request from the network adds, changes or runs a job (#8762).
-		"orchestration.write", "orchestration.job.run", "orchestration.read"} {
-		if reply, err := device.signed(ctx, session, operation, map[string]any{}); err == nil && !strings.Contains(string(reply.Payload), "REMOTE_SCOPE_DENIED") {
-			t.Errorf("%s = %s", operation, reply.Payload)
+	// Each request has a session of its own, so that a refusal is about the
+	// operation and not about a sequence that was used before.
+	ask := func(operation, input string) string {
+		t.Helper()
+		session, err := device.open(ctx)
+		if err != nil {
+			t.Fatal("open:", err)
 		}
+		reply, err := device.signed(ctx, session, operation, jsontext.Value(input))
+		if err != nil {
+			t.Fatalf("%s got no signed answer: %v", operation, err)
+		}
+		return string(reply.Payload)
+	}
+	if got := ask("network.status", `{}`); !strings.Contains(got, `"memberId"`) {
+		t.Fatalf("network.status = %s", got)
+	}
+	calls, err := os.ReadFile(filepath.Join(root, "calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const job = `"jobId":"11111111-1111-4111-8111-111111111111","revision":1`
+	const add = `"mutation":{"kind":"job.add","candidate":{"message":"run it","schedule":{"kind":"every","zone":"UTC","seconds":60,"anchorMs":0}}}`
+	for _, refused := range []struct{ operation, input string }{
+		// No request from the network adds, changes or runs a job (#8762).
+		{"orchestration.write", `{"phase":"preview",` + add + `}`},
+		{"orchestration.write", `{"phase":"apply",` + add + `,"expectedConfigurationRevision":0,"previewAtMs":1,"previewDigest":"` + strings.Repeat("1", 64) + `","consent":true}`},
+		{"orchestration.job.run", `{` + job + `,"slotMs":1}`},
+		{"orchestration.job.hold", `{` + job + `,"pausedBy":"owner"}`},
+		{"orchestration.read", `{"view":"jobs"}`},
+		{"requests.dispatch", `{}`}, {"agents.list", `{}`}, {"remote.management.read", `{}`}, {"network.revoke", `{}`},
+	} {
+		if got := ask(refused.operation, refused.input); !strings.Contains(got, `"code":"REMOTE_SCOPE_DENIED"`) {
+			t.Errorf("%s %s = %s", refused.operation, refused.input, got)
+		}
+	}
+	if after, err := os.ReadFile(filepath.Join(root, "calls")); err != nil || string(after) != string(calls) {
+		t.Errorf("a refused request reached Core: %s, %v", after[min(len(after), len(calls)):], err)
 	}
 	w.run(true, "members", "remove-machine", device.Client, "--json")
 	if _, err := device.open(ctx); err == nil {
