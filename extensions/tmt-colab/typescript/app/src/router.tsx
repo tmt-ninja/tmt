@@ -4070,8 +4070,8 @@ function OpenPage({
           phoneTitle={
             recoveryRequired && !archived ? (
               <>
-                <span data-mark>◐</span>
                 {/* Beside the machine's name there is room for the short words only (#8762). */}
+                {!transport.elsewhere && <span data-mark>◐</span>}
                 {blockPage && !transport.elsewhere ? text.reconnectingKept : text.reconnecting}
               </>
             ) : undefined
@@ -4737,7 +4737,9 @@ function OpenPage({
               state={endedPresentation?.state ?? 'blocked'}
               stateLabel={endedPresentation?.state === 'inactive' ? text.notConnected : undefined}
               eyebrow={text.product}
-              title={text.blocked}
+              title={
+                transport.elsewhere && endedAction === 'pair' ? text.deviceUnpaired : text.blocked
+              }
               actions={
                 <EndedLink action={endedAction} primary={endedPresentation?.state === 'inactive'} />
               }
