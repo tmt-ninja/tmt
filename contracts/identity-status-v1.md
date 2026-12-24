@@ -223,8 +223,8 @@ option that the start cannot give: that one is asked about every time. `run` wit
 than the kept ones replaces them when a person types it, and is refused with `START_OPTIONS_CHANGED`
 for an agent. Options over 16 KiB refuse the start with `START_OPTIONS_INVALID`.
 
-For a running member without a record Core reads the options from the process of its agent: after an
-upgrade, when the clock starts, and before a restart. A record that cannot be read counts as not
+For a running member without a record Core reads the options from the process of its agent: when its
+session starts, after an upgrade, when the clock starts, and before a restart. A record that cannot be read counts as not
 known. The kept words are shown by `resume --show` only: no list, event or log has them.
 
 ## Kept terminal
