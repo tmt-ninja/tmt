@@ -341,6 +341,45 @@ test('a page whose title is not read yet is named by its number (#8723)', async 
   await expect(tabs(page)).toHaveText([/GUI squad board/, /W-3/]);
 });
 
+test('a tab goes back to where its page was left; Back keeps its own places (#9038)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(gui, `-,${chat}`));
+  await page.addStyleTag({ content: '#tabs-fixture { min-height: 4000px }' });
+  await expect(body(page, 'GUI squad board')).toBeVisible();
+  const depth = () => page.evaluate(() => window.scrollY);
+  const scroll = async (to: number) => {
+    await page.evaluate((to) => window.scrollTo(0, to), to);
+    await expect.poll(depth).toBe(to);
+    // The router notes a scrolled target from its event, one frame later.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))));
+  };
+  const show = async (title: string) => {
+    await tab(page, title).click();
+    await expect(body(page, title)).toBeVisible();
+  };
+  await scroll(600);
+  await show('Chat panel follow-ups');
+  await expect.poll(depth).toBe(0);
+  await scroll(300);
+  await show('GUI squad board');
+  await expect.poll(depth).toBe(600);
+  // Reading on here changes no earlier place in the history.
+  await scroll(900);
+  await show('Chat panel follow-ups');
+  await expect.poll(depth).toBe(300);
+  await page.goBack();
+  await expect(body(page, 'GUI squad board')).toBeVisible();
+  await expect.poll(depth).toBe(900);
+  await page.goBack();
+  await expect(body(page, 'Chat panel follow-ups')).toBeVisible();
+  await expect.poll(depth).toBe(300);
+  await page.goBack();
+  await expect(body(page, 'GUI squad board')).toBeVisible();
+  await expect.poll(depth).toBe(600);
+});
+
 test('pages left behind leave memory', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mount(page, at(gui, `-,${chat},${core}`));
