@@ -19,7 +19,7 @@
   "expect": [
     "An ended address gets nothing new and cannot write, from the moment that the command or the button says it is done, also in an open tab. The page tells the person that the link ended.",
     "The others go on without a break. A new link works and shows the whole page.",
-    "Stopping first saves the shared page as a new page on the first computer, with the last text that was confirmed. Then no address opens the page any more.",
+    "Stopping first saves the shared page as a new page on the first computer, with the last text that was confirmed, the pictures, and the comments as a plain list at its end. Then no address opens the page any more.",
     "Without an answer of the service, nothing ends and nothing is saved, and the message says so with the next step."
   ],
   "symptom": [
