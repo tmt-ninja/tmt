@@ -539,9 +539,10 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   z-index: 1;
   inset: 0;
   border-radius: var(--tmt-ui-radius-card);
-  background: light-dark(
-    color-mix(in srgb, var(--tmt-ui-color-mark-blue) 14%, transparent),
-    oklch(from var(--tmt-ui-color-mark-blue) 0.5 c h / 0.34)
+  background: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--tmt-ui-color-mark-blue) 45%, var(--tmt-ui-surface-highlight-blue)) 28%,
+    transparent
   );
   pointer-events: none;
 }
