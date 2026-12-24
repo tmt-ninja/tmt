@@ -17,6 +17,8 @@ export const QUEUE_LIMIT = 60;
 const STALE_MS = 24 * 60 * 60 * 1000;
 const RUNS_READ = 80;
 const RUN_TIMEOUT_MS = 10 * 60 * 1000;
+/** The build with Colab page sharing, which no release has yet (#8980). */
+const SHARING = 'nativecompat,colabshare';
 
 /** Queued jobs of queued and running workflow runs, counted only up to the limit. */
 export function waitingJobs(api, now) {
@@ -62,7 +64,8 @@ function listed(command, execute) {
 /**
  * What one run of every selected test is: the commands, and the check that each test ran. Go says
  * which build has a test. One with both is run ten times in nativecompat and once standalone; one
- * with a single build ten times there; one in neither stays with nativecompat, where it is red.
+ * with a single build ten times there. One in neither is run ten times in the sharing build if that
+ * has it, and else stays with nativecompat, where it is red.
  */
 export function commands(selection, root, env, temp, execute) {
   const version = () => readFileSync(join(root, 'go/VERSION'), 'utf8').trim();
@@ -75,7 +78,7 @@ export function commands(selection, root, env, temp, execute) {
       args: [
         'test',
         '-json',
-        ...(build === 'nativecompat' ? ['-tags', 'nativecompat'] : []),
+        ...(build === 'standalone' ? [] : ['-tags', build]),
         '-count=1',
         '-timeout',
         '9m',
@@ -110,13 +113,17 @@ export function commands(selection, root, env, temp, execute) {
     };
     const native = has('nativecompat');
     const standalone = has('standalone');
-    const inNative = tests.filter((name) => native.has(name) || !standalone.has(name));
+    const neither = tests.filter((name) => !native.has(name) && !standalone.has(name));
+    const sharing = neither.length ? has(SHARING) : new Set();
+    const shared = neither.filter((name) => sharing.has(name));
+    const alone = tests.filter((name) => standalone.has(name) && !native.has(name));
+    const inNative = tests.filter((name) => !alone.includes(name) && !shared.includes(name));
     const both = inNative.filter((name) => standalone.has(name));
-    const alone = tests.filter((name) => !inNative.includes(name));
     return [
       inNative.length && command('nativecompat', inNative),
       both.length && command('standalone', both, true),
       alone.length && command('standalone', alone),
+      shared.length && command(SHARING, shared),
     ].filter(Boolean);
   });
   const typescript = selection.ts.map(({ file, tests }, index) => {
