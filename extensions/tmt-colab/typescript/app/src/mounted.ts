@@ -393,6 +393,15 @@ export async function mountedTransport(
   clearRecovery(mount);
   const owner = {
     elsewhere: !local,
+    reachable: local
+      ? undefined
+      : (signal) =>
+          fetch(new URL('../-/shell', mount), {
+            credentials: 'same-origin',
+            cache: 'no-store',
+            redirect: 'error',
+            signal,
+          }),
     async rememberTitle(page, title, registration) {
       if (registration !== current.registration || lifetime.signal.aborted) return;
       try {
