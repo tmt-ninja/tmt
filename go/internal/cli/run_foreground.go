@@ -39,6 +39,9 @@ const foregroundStartupBudget = 3 * time.Second
 // time. Without the record the member counts as not running, while its agent
 // works in the pane (#9066).
 const (
+	// startPatience is how long a start waits for a busy store before its agent
+	// runs. It ends before a restore gives a start up (30 s without a change).
+	startPatience          = 25 * time.Second
 	foregroundRecordWithin = 5 * time.Minute
 	foregroundRecordBudget = 10 * time.Second
 	foregroundRecordFirst  = time.Second
@@ -234,6 +237,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	defer releaseTerminal()
 	held.Forward(child.Process)
 	processSpawned = true
+	ctx = storage.WithPatience(ctx, time.Time{})
 	app.recordLaunchPreset(ctx, store, *entry.binding, intent.Owner, plan, stderr)
 	startup, cancel := context.WithTimeout(ctx, foregroundStartupBudget)
 	defer cancel()
@@ -1000,6 +1004,7 @@ func (app application) launchPlainForeground(ctx context.Context, root home.Root
 		return refuse(bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1))
 	}
 	defer releaseTerminal()
+	ctx = storage.WithPatience(ctx, time.Time{})
 	held.Forward(child.Process)
 	app.recordLaunchPreset(ctx, store, *entry.binding, owner, plan, stderr)
 	// Native run.rs startup_live: a built-in launch first gives the owned

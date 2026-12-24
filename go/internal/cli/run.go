@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
@@ -534,6 +535,8 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 			return publish(stdout, stderr, bindings.slowStart(launchCallerUnverified()), false)
 		}
 	}
+	after := ctx
+	ctx = storage.WithPatience(ctx, time.Now().Add(startPatience))
 	store := app.store
 	if store == nil {
 		opened, err := storage.Open(ctx, root)
@@ -543,7 +546,7 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		plan.closeStore = sync.OnceValue(opened.Close)
 		store = opened
 	}
-	defer app.finishObservedRun(ctx, root, member == nil && external == nil, plan.closeStore, stderr,
+	defer app.finishObservedRun(after, root, member == nil && external == nil, plan.closeStore, stderr,
 		"could not close launch state cleanly; inspect identity status before retrying")
 	bindings.store, bindings.root = store, root
 	// Native create_or_resolve and create_auto_named both validate the

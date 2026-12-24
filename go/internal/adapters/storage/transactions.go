@@ -219,8 +219,12 @@ func transactOn(ctx context.Context, begin func(context.Context, *sql.TxOptions)
 		}
 		return err
 	}
-	tx, err := begin(ctx, &sql.TxOptions{ReadOnly: readOnly})
-	if err != nil {
+	var tx *sql.Tx
+	// A transaction that never began has read and written nothing.
+	if err := patiently(ctx, func() (err error) {
+		tx, err = begin(ctx, &sql.TxOptions{ReadOnly: readOnly})
+		return err
+	}); err != nil {
 		return failed("begin", err)
 	}
 	defer tx.Rollback()

@@ -229,14 +229,16 @@ func TestAWholeTeamIsRecordedAfterABusyStore(t *testing.T) {
 		}
 		return count
 	}
-	time.Sleep(foregroundStartupBudget + 1500*time.Millisecond)
+	// Longer than one wait for the store too, so that starts which have no agent
+	// yet have to try again.
+	time.Sleep(6500 * time.Millisecond)
 	before, ran := recorded(), w.exists("up.*")
 	if _, err := conn.ExecContext(ctx, "ROLLBACK"); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("while the store was held %d agents ran, and %d were recorded", ran, before)
-	if ran-before < 3 {
-		t.Errorf("too few records were late, so this proves little")
+	if ran == before && ran == members {
+		t.Errorf("nothing had to wait, so this proves nothing")
 	}
 	var last int
 	for end := time.Now().Add(40 * time.Second); last != members; time.Sleep(200 * time.Millisecond) {

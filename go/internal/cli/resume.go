@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
@@ -125,6 +126,8 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		return fail(resumeConflict())
 	}
 
+	after := ctx
+	ctx = storage.WithPatience(ctx, time.Now().Add(startPatience))
 	store := app.store
 	var closeStore func() error
 	if store == nil {
@@ -135,7 +138,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 		closeStore = sync.OnceValue(opened.Close)
 		store = opened
 	}
-	defer app.finishObservedRun(ctx, root, member == nil && external == nil, closeStore, stderr, "could not close remembered session state")
+	defer app.finishObservedRun(after, root, member == nil && external == nil, closeStore, stderr, "could not close remembered session state")
 	bindings.store = store
 	// The caller's pane a resume binds: its tmux pane, read through the
 	// bindings as they are when the bind runs, or its external pane.
