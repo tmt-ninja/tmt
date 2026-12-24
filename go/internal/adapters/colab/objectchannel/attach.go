@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strconv"
 	"time"
 
 	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -233,6 +234,28 @@ func (x *slot) publish(ctx context.Context, page Page, c *Client, u Upload) erro
 		return err
 	}
 	return page.PublishList(ctx, x.Page, u.base, cut.Writer.SourceDigest, change)
+}
+
+// PageBytes is what the store of Remote keeps for one page. It counts the
+// sealed form of each file in blocks, and a record.
+const PageBytes = 64 << 20
+
+// Room reports whether a page that lists these files takes more, of these sizes,
+// within a limit of bytes as that store counts them.
+func Room(listed []model.AttachmentDescriptor, limit uint64, more ...uint64) (bool, error) {
+	const block, record, sealing = 4 << 10, 8 << 10, 1 << 10
+	for _, d := range listed {
+		size, err := strconv.ParseUint(d.PlaintextBytes, 10, 64)
+		if err != nil {
+			return false, err
+		}
+		more = append(more, size)
+	}
+	used := uint64(0)
+	for _, size := range more {
+		used += (size+sealing+block-1)/block*block + record
+	}
+	return len(more) <= model.DocumentAttachments && used <= limit, nil
 }
 
 // File is a file for List, with the ID that it gets.

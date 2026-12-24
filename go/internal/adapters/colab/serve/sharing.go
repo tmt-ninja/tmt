@@ -91,6 +91,9 @@ func (s *Server) applySharing(ctx context.Context, operation, id string, payload
 			out["comments"] = p.Comments
 		}
 	}
+	if err != nil && ctx.Err() != nil {
+		err = errUnfinished
+	}
 	if err != nil {
 		return nil, sharingRefusal(err)
 	}
@@ -142,6 +145,9 @@ func sharingRefusal(err error) error {
 			return code
 		}
 	}
+	if _, full := objectchannel.Full(err); full {
+		return codedError{409, "COLAB_SHARE_NO_ROOM", err}
+	}
 	if errors.As(err, &refused) {
 		if lost(refused) {
 			return codedError{409, "COLAB_SHARE_LOST", err}
@@ -158,6 +164,7 @@ var (
 	errFileMissing = codedError{409, "COLAB_SHARE_FILE_MISSING", colabstore.ErrInvalid}
 	errBlocksOnly  = codedError{409, "COLAB_SHARE_BLOCKS_ONLY", colabstore.ErrInvalid}
 	errTooLarge    = codedError{409, "COLAB_SHARE_TOO_LARGE", colabstore.ErrCapacity}
+	errUnfinished  = codedError{503, "COLAB_SHARE_UNFINISHED", context.DeadlineExceeded}
 	errStillThere  = codedError{409, "COLAB_SHARE_STILL_THERE", colabstore.ErrInvalid}
 	errUnconfirmed = codedError{409, "COLAB_CONFIRMATION_REQUIRED", colabstore.ErrInvalid}
 )
@@ -568,6 +575,7 @@ func (s *Server) filesHome(ctx context.Context, w shares.Workspace, p *shares.Pa
 	}
 	names = map[string]string{}
 	var missing []shares.File
+	var sizes []uint64
 	for _, file := range files {
 		name := file.ID
 		for n := 0; cut.Used(name); n++ {
@@ -577,13 +585,15 @@ func (s *Server) filesHome(ctx context.Context, w shares.Workspace, p *shares.Pa
 			names[file.ID] = name
 		}
 		if !listed[name] {
-			missing = append(missing, file)
+			missing, sizes = append(missing, file), append(sizes, file.Bytes)
 		}
 	}
 	if len(missing) == 0 {
 		return names, nil
 	}
-	if len(listed)+len(missing) > colabmodel.DocumentAttachments {
+	if room, err := objectchannel.Room(cut.Listed, objectchannel.PageBytes, sizes...); err != nil {
+		return nil, err
+	} else if !room {
 		return nil, colabstore.ErrCapacity // before any of them is on the page
 	}
 	client := s.objectClient(ctx)
@@ -592,26 +602,27 @@ func (s *Server) filesHome(ctx context.Context, w shares.Workspace, p *shares.Pa
 	}
 	// Nobody writes to the page, and List compares it again.
 	target := objectchannel.Target{Current: func(context.Context, colabmodel.AttachmentDescriptor, string) error { return nil }}
+	list := func(some []objectchannel.File) error {
+		return objectchannel.List(ctx, nativePage{s}, id, some, func(u objectchannel.Upload, sealed []byte) error {
+			return client.Resume(ctx, target, u, sealed)
+		})
+	}
 	var some []objectchannel.File
-	size := 0
-	for n, f := range missing {
+	size := uint64(0)
+	for _, f := range missing {
+		if len(some) == 16 || len(some) > 0 && size+f.Bytes > colabmodel.AttachmentPlaintextBytes {
+			if err = list(some); err != nil {
+				return nil, err
+			}
+			some, size = nil, 0
+		}
 		data, err := w.Download(ctx, *p, f)
 		if err != nil {
 			return nil, err
 		}
-		some, size = append(some, objectchannel.File{ID: cmp.Or(names[f.ID], f.ID), Name: f.Name, Data: data}), size+len(data)
-		if n < len(missing)-1 && len(some) < 16 && size < 32<<20 {
-			continue
-		}
-		err = objectchannel.List(ctx, nativePage{s}, id, some, func(u objectchannel.Upload, sealed []byte) error {
-			return client.Resume(ctx, target, u, sealed)
-		})
-		if err != nil {
-			return nil, err
-		}
-		some, size = nil, 0
+		some, size = append(some, objectchannel.File{ID: cmp.Or(names[f.ID], f.ID), Name: f.Name, Data: data}), size+f.Bytes
 	}
-	return names, nil
+	return names, list(some)
 }
 
 func (s *Server) wholeText(ctx context.Context, v *page.View, content object) (*page.Publication, error) {
@@ -623,7 +634,8 @@ func (s *Server) wholeText(ctx context.Context, v *page.View, content object) (*
 func doesNotFit(err error) bool {
 	var refused *colabschema.BlockRefused
 	code := contentCode(err)
-	return errors.As(err, &refused) || errors.Is(err, colabdecoder.ErrRejected) || code == "COLAB_INVALID" || code == "COLAB_CAPACITY"
+	pageFull, _ := objectchannel.Full(err)
+	return pageFull || errors.As(err, &refused) || errors.Is(err, colabdecoder.ErrRejected) || code == "COLAB_INVALID" || code == "COLAB_CAPACITY"
 }
 
 // newHome makes a page for what came home, or finishes the one that an earlier

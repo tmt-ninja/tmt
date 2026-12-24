@@ -82,9 +82,9 @@ block with code runs in a frame of another origin, which cannot read the address
 | WebSocket `/api/guest/<page ID>`           | The protocol `colab-guest-v1`                                                              |
 
 A file comes as `multipart/form-data` with one part, whose field `name` is a new UUID that the browser made and whose `filename` is the file's name.
-It has 1 byte to 8 MiB, and a page has at most 128 files, also counting those that no block shows. After the answer the file is on the disk,
+It has 1 byte to 8 MiB, and a page has at most 128 files and 55 MiB of them, also counting those that no block shows. This is less than a page can hold at home, so they all find room there. After the answer the file is on the disk,
 and the tab writes the block that shows it as any other change; a block that names an unknown file is refused. Nobody can read the file
-before a block shows it. The same request again is no error and adds nothing. After `SHARE_EXISTS` the browser takes a new ID. At most 4 files come in at once, from all visitors together. One more gets 503, so a tab sends its files one after the other and tries again a little later. A file that no block shows when the sharing stops does not go home.
+before a block shows it. The same request again is no error and adds nothing. After `SHARE_EXISTS` the browser takes a new ID. At most 16 files come in at once, from all visitors together. One more gets 503, so a tab sends its files one after the other and tries again a little later. A file that no block shows when the sharing stops does not go home.
 
 The requests of `/api/guest/` carry `Authorization: Bearer <secret>`. 401 means that the address was ended or never was one.
 Any other failure means: try again.
@@ -170,7 +170,7 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 | 404              | `NOT_FOUND`       | Not in the lists above, or no such page for whoever shares                 |
 | 409              | `SHARE_OPEN`      | An address of the page is still open                                       |
 | 409              | `SHARE_EXISTS`    | The ID or hash is taken by something else                                  |
-| 409              | `FILES_FULL`      | The page has 128 files                                                     |
+| 409              | `FILES_FULL`      | The page has 128 files, or 55 MiB                                          |
 | 413              | `CAPACITY`        | Larger than a limit                                                        |
 | 507              | `SHARE_DISK`      | The disk is full or read-only. Nothing was stored                          |
 | 503              | `UNAVAILABLE`     | Stopping, too many connections, or the store failed. Nothing was confirmed |
