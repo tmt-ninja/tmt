@@ -178,7 +178,7 @@ func (s *Server) startShare(ctx context.Context, root string) error {
 	if err != nil {
 		return err
 	}
-	store, err := pagestore.Open(ctx, root, s.Space(), pagestore.KeyFile{Path: filepath.Join(folder, pagesKeyName)})
+	store, _, err := openPages(ctx, root, s.Space(), opening{key: &pagestore.KeyFile{Path: filepath.Join(folder, pagesKeyName)}})
 	if err != nil {
 		return err
 	}

@@ -166,3 +166,8 @@ func NativeFileErrorText(err error) string {
 	}
 	return fmt.Sprintf("%s (os error %d)", text, int(errno))
 }
+
+// DiskRefuses reports a write to a disk that is full, read-only or over quota.
+func DiskRefuses(err error) bool {
+	return errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EROFS) || errors.Is(err, unix.EDQUOT)
+}

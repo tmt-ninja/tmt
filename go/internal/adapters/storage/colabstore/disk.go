@@ -2,8 +2,8 @@ package colabstore
 
 import (
 	"errors"
-	"syscall"
 
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -16,5 +16,5 @@ func DiskRefuses(err error) bool {
 		code := failure.Code() & 0xff
 		return code == sqlite3.SQLITE_FULL || code == sqlite3.SQLITE_READONLY
 	}
-	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EROFS) || errors.Is(err, syscall.EDQUOT)
+	return sys.DiskRefuses(err)
 }
