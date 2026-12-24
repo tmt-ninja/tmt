@@ -99,6 +99,15 @@ func checkComments(t *testing.T, f Fixture) {
 	all := []string{"block-0/One 01:1.1:Why?:false@11 02:2.2:So.:false@16 01:3.2::true@18", "block-0 02:1.1:Another:false@13"}
 	expect(all...)
 
+	// An ID names one comment of the page, whoever writes it and also once deleted.
+	for _, n := range []int{12, 14} {
+		for _, writer := range []string{alice, bob} {
+			want(t, c.say(writer, n, colabpage.GuestComment{Thread: thread, Body: "again"}), colabpage.ErrStale)
+			want(t, c.say(writer, n, colabpage.GuestComment{Block: "block-0", Body: "again"}), colabpage.ErrStale)
+		}
+	}
+	expect(all...)
+
 	missing := c.place(alice, 19, colabpage.GuestComment{Thread: thread, Body: "z"})
 	missing.Thread.Id = uuid(99)
 	want(t, s.Say(ctx, p, missing), colabpage.ErrNoThread)

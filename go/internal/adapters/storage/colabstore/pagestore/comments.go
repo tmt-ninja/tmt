@@ -70,6 +70,13 @@ func (s *Store) Say(ctx context.Context, p *colabpage.Page, c colabpage.Said) er
 			}
 			return s.commentsFit(ctx, tx, p.ID)
 		}
+		var taken bool
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM comments WHERE page=? AND id=?)", p.ID, c.ID).Scan(&taken); err != nil {
+			return err
+		}
+		if taken {
+			return colabpage.ErrStale
+		}
 		if c.Opens != nil {
 			place, err := h.sealJSON(threadValue{c.Name, *c.Opens}, "thread", p.ID, c.Thread.Id, c.Thread.Writer, c.At)
 			if err != nil {
