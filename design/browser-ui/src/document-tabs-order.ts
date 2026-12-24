@@ -71,7 +71,10 @@ export function useTabDrag(
       if (next.pointerId === pointerId) end(now?.to);
     };
     const cancel = (next: PointerEvent) => {
-      if (next.pointerId === pointerId) end();
+      if (next.pointerId !== pointerId) return;
+      end();
+      // No click follows a cancelled press.
+      dragged.current = false;
     };
     const key = (next: KeyboardEvent) => {
       if (next.key !== 'Escape' || !now) return;

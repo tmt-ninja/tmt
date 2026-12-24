@@ -126,6 +126,7 @@
     "perf-baseline.spec.ts": 1,
     "primary-groups.spec.ts": 12,
     "product-brand.spec.ts": 30,
+    "picked-words.spec.ts": 20,
     "progressive-open.spec.ts": 16,
     "project-surfaces-v2.spec.ts": 25,
     "question-card-v2.spec.ts": 9,

@@ -324,7 +324,7 @@ function Principles() {
   const rules: [string, string][] = [
     [
       'Red is rare',
-      'The ninja retains its canonical pale ink on a dark tile. Ink marks the selected tab and the primary action. Red signals errors.',
+      'The mark’s scarf is the only red in the brand. Ink marks the selected tab and the primary action. Red signals errors.',
     ],
     [
       'Status is never the accent',

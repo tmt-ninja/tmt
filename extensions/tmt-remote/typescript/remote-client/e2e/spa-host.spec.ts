@@ -410,15 +410,12 @@ test.describe('route identities in the shared top bar', () => {
           await page.evaluate(() => {
             (window as unknown as { titleDocument: number }).titleDocument = 1;
           });
-          // The pill's tmt logo is a circle (#7113).
-          await expect(page.locator('.tmt-ui-shell-open-mark').first()).toHaveCSS(
-            'border-radius',
-            '50%',
-          );
-          await expect(page.locator('.tmt-ui-shell-open-mark > .tmt-brand-mark').first()).toHaveCSS(
-            'border-radius',
-            '50%',
-          );
+          // Nothing clips the pill's mark: its ears reach the edge (#9072).
+          for (const box of [
+            '.tmt-ui-shell-open-mark',
+            '.tmt-ui-shell-open-mark > .tmt-brand-mark',
+          ])
+            await expect(page.locator(box).first()).toHaveCSS('border-radius', '0px');
           // The top bar stays flat (no hairline) at rest on every route (#7113).
           const barAfter = await page
             .locator('.tmt-ui-shell-bar')
