@@ -82,7 +82,17 @@ func runCLIWorlds(t *testing.T, includeNative bool, test func(t *testing.T, w *c
 		{"go", binary, flavor.EnvHome, home.DatabaseName, flavor.Binary},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sandbox := t.TempDir()
+			// Not t.TempDir, whose long name leaves a built-in terminal's
+			// socket too little of its 100 bytes.
+			sandbox, err := os.MkdirTemp("", "w-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.RemoveAll(sandbox); err != nil {
+					t.Error(err)
+				}
+			})
 			// clitest refuses the default XDG_CONFIG_HOME/tmt root that
 			// cli-process.ts uses as globalDir, so the root is explicit.
 			root := filepath.Join(sandbox, "state")

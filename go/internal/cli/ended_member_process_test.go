@@ -42,7 +42,7 @@ func newBuiltInWorld(t *testing.T, name string) *restartWorld {
 		// The test's own context has ended by now.
 		w.ctx = context.WithoutCancel(w.ctx)
 		// Only this test's own programs may get a signal.
-		if !filepath.IsAbs(dir) || filepath.Dir(dir) != "/tmp" || !strings.HasPrefix(filepath.Base(dir), "tmt-end-") || bin != filepath.Join(dir, "bin") {
+		if !filepath.IsAbs(dir) || filepath.Dir(dir) != filepath.Clean(os.TempDir()) || !strings.HasPrefix(filepath.Base(dir), "tmt-end-") || bin != filepath.Join(dir, "bin") {
 			t.Fatalf("no signal sent: %q is not this test's own directory (%q)", bin, dir)
 		}
 		// The member's terminal outlives every client. Whatever state the test
