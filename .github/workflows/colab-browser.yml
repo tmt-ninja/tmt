@@ -13,6 +13,9 @@ on:
     - cron: '37 2 * * 0,2-6'
   workflow_dispatch:
     inputs:
+      locked_typing:
+        type: boolean
+        default: false
       release_cut:
         description: Exact main commit requested by the release cut
         required: false
@@ -29,7 +32,7 @@ jobs:
   changes:
     name: Select affected Colab browser checks
     # Adding the acceptance label reads the selection too, so a selected head never runs twice.
-    if: github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')
+    if: (inputs.locked_typing != true || inputs.release_cut != '') && github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')
     concurrency:
       group: colab-browser-changes-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && '-label' || '' }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -222,7 +225,7 @@ jobs:
 
   colab-webkit-macos:
     name: Colab WebKit conformance (macOS)
-    if: github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
+    if: github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut && inputs.locked_typing != true)
     concurrency:
       group: colab-browser-webkit-macos-${{ github.ref }}
       cancel-in-progress: false
@@ -359,7 +362,7 @@ jobs:
     name: Colab real executables (built once)
     needs: changes
     if: >-
-      !cancelled() && (!inputs.release_cut || needs.changes.result == 'success') && (
+      !cancelled() && (inputs.locked_typing != true || inputs.release_cut != '') && (!inputs.release_cut || needs.changes.result == 'success') && (
       (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' &&
@@ -670,3 +673,70 @@ jobs:
     permissions:
       issues: write
     uses: ./.github/workflows/report-scheduled-failure.yml
+
+  locked-typing:
+    if: github.event_name == 'workflow_dispatch' && inputs.locked_typing && !inputs.release_cut
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/checkout@v4
+        with:
+          ref: ad55847e8616e8bdf0f6d11d376f82e50a146edf
+          persist-credentials: false
+          path: before
+      - uses: ./.github/actions/setup-tooling
+      - name: Put the same browser cases on the unmodified editor
+        run: |
+          app=extensions/tmt-colab/typescript/app
+          for file in e2e/block-locks.spec.ts test/ask-page-browser.tsx; do
+            cp "$app/$file" "before/$app/$file"
+          done
+          for root in before .; do
+            (cd "$root/typescript" && pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts)
+          done
+          cd "$app"
+          pnpm exec playwright install --with-deps chromium
+      - name: Before on ad55847e86
+        working-directory: before/extensions/tmt-colab/typescript/app
+        run: |
+          export PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/before.json"
+          result=0
+          pnpm exec playwright test --workers=1 e2e/block-locks.spec.ts -g QA-071 --reporter=list,json,../../../../design/browser-ui/e2e/web-server-reporter.ts --output="$RUNNER_TEMP/before" || result=$?
+          test "$result" = 1
+          node <<'JS'
+          const report=require(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE);
+          const specs=report.suites.flatMap(s=>s.specs);
+          if (specs.length!==8 || report.errors.length) throw Error('Missing cases or runner errors');
+          for(const s of specs){
+            const result=s.tests[0].results[0];
+            const locked=/with (click|Enter)$/.test(s.title);
+            console.log(s.title, result.status);
+            if(locked ? result.status!=='failed' || !result.error.message.includes('NEW') : result.status!=='passed') throw Error(s.title);
+          }
+          JS
+      - name: After and adjacent lock behavior
+        if: always()
+        working-directory: extensions/tmt-colab/typescript/app
+        run: |
+          export PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/after.json"
+          pnpm exec playwright test --workers=1 e2e/block-locks.spec.ts e2e/block-lock-region.spec.ts --reporter=list,json,../../../../design/browser-ui/e2e/web-server-reporter.ts --output="$RUNNER_TEMP/after"
+      - name: Typecheck and lint
+        if: always()
+        working-directory: extensions/tmt-colab/typescript/app
+        run: |
+          pnpm exec tsc --noEmit
+          pnpm exec vp lint --config vite.config.ts --deny-warnings --react-plugin src/block-lock-layer.tsx e2e/block-locks.spec.ts test/ask-page-browser.tsx
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: locked-typing
+          retention-days: 3
+          path: |
+            ${{ runner.temp }}/before.json
+            ${{ runner.temp }}/after.json
+            ${{ runner.temp }}/before
+            ${{ runner.temp }}/after
