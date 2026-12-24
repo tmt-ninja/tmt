@@ -60,6 +60,16 @@ const diagramChunk = {
         test: /[\\/]mermaid[\\/]dist[\\/]chunks[\\/]mermaid\.core[\\/]/,
         priority: 1,
       },
+      // Keep the initial modules shared with late views together. Otherwise each combination
+      // of views creates a separate file in both the app and the mounted build (#9124).
+      // Restrict the group to initial dependencies so it cannot pull a late view into first paint.
+      {
+        name: 'shared-initial',
+        tags: ['$initial' as const],
+        minShareCount: 2,
+        includeDependenciesRecursively: false,
+        priority: -1,
+      },
       // An icon that two chunks draw is otherwise a file of its own, and the native app takes 160.
       { name: 'icons', test: /lucide-react[\\/]dist[\\/]esm[\\/]icons[\\/]/, minShareCount: 2 },
     ],

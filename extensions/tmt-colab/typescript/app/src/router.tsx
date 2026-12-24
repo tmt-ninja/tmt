@@ -1101,6 +1101,15 @@ function homeViews() {
   });
 }
 
+const WorkHome = lazyRouteComponent(homeViews, 'WorkHome');
+const Home = lazyRouteComponent(homeViews, 'Home');
+
+async function warmHomeViews() {
+  // A failed idle read stays silent. Only a route the person actually opens offers Reload.
+  await loadHomeViews();
+  await Promise.all([Home.preload?.(), WorkHome.preload?.()]);
+}
+
 const work = createRoute({
   getParentRoute: () => root,
   id: '_work',
@@ -1116,7 +1125,7 @@ const workOverview = createRoute({
   getParentRoute: () => work,
   path: WORK_HOME_PATH,
   validateSearch: validateWorkSearch,
-  component: lazyRouteComponent(homeViews, 'WorkHome'),
+  component: WorkHome,
 });
 const oldWork = createRoute({
   getParentRoute: () => root,
@@ -1129,7 +1138,7 @@ const workList = createRoute({
   getParentRoute: () => work,
   path: WORK_LIST_PATH,
   validateSearch: validateHomeSearch,
-  component: lazyRouteComponent(homeViews, 'Home'),
+  component: Home,
 });
 const allPages = createRoute({
   getParentRoute: () => root,
@@ -2512,7 +2521,7 @@ function OpenPage({
     archived || liveError?.message === managementChanged ? undefined : snapshot.binding?.status;
   const [state, setState] = useState<RenderState | 'loading'>('loading');
   useEffect(() => {
-    if (state === 'ready') return whenIdle(loadHomeViews);
+    if (state === 'ready' && (Home.preload || WorkHome.preload)) return whenIdle(warmHomeViews);
   }, [state]);
   // The Colab tells after the page opened that it can share.
   useSharing();

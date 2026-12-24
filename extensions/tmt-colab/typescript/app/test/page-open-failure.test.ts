@@ -15,6 +15,7 @@ async function failOpen(message: string) {
       delete window.failPages;
     });
   });
+  await act(() => vi.dynamicImportSettled());
   const app = document.querySelector('#reentry-fixture')!;
   const alpha = Array.from(app.querySelectorAll('a')).find((a) => a.textContent === 'Alpha plan')!;
   window.failPages = message;
