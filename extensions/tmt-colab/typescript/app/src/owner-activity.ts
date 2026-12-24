@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import type { ActivityObservation } from './agent-activity.js';
 import { ACTIVITY_READ_INTERVAL_MS } from './ask-attempt.js';
 import type { CreatorTarget } from './creator-default.js';
-import type { AgentDestination, AgentDirectoryObservation } from './live-ask.js';
+import type { AskBinding } from './ask-panel.js';
+import type { AgentDestination } from './live-ask.js';
 
 /** The owner's state and the name its agent row gives it. */
 export interface OwnerActivity {
@@ -35,7 +36,7 @@ function ownerState(row: OwnerRow | undefined): OwnerActivity | undefined {
  * unknown, ended, missing or unread telemetry reads as not busy. It never admits or sends anything.
  */
 export function useOwnerActivity(
-  binding: { observeDestinations?(): Promise<AgentDirectoryObservation> } | undefined,
+  binding: Pick<AskBinding, 'observeDestinations'> | undefined,
   owner: CreatorTarget | undefined,
   observation: ActivityObservation | undefined,
 ): OwnerActivity | undefined {
@@ -58,7 +59,7 @@ export function useOwnerActivity(
     const readNow = () => {
       if (stopped || document.hidden) return;
       readAt = performance.now();
-      void binding.observeDestinations!().then(
+      void binding.observeDestinations!('presentation').then(
         (result) => {
           if (stopped) return;
           setRead({

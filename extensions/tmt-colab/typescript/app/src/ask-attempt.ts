@@ -156,7 +156,10 @@ export class AskController {
       phase(pending.phase.value);
     }
   }
-  async #acquireDirectory(phase: (value: DirectoryReadPhase) => void): Promise<AskDestinations> {
+  async #acquireDirectory(
+    phase: (value: DirectoryReadPhase) => void,
+    use?: 'presentation',
+  ): Promise<AskDestinations> {
     const { remote, store } = this.options;
     phase('session');
     requireValue(!this.#ended);
@@ -169,22 +172,28 @@ export class AskController {
       );
     validate();
     phase('directory');
-    const agents = await remote.listAgents();
+    const agents = await remote.listAgents(use);
     phase('session');
     validate();
     const snapshot: AskDestinations = {
       context,
       machines: [{ id: context.machineId, name: 'This machine', online: 'online', agents }],
     };
-    this.#directory = { snapshot, receivedAt: performance.now() };
+    // A reused display row cannot establish the pre-Send activity anchor.
+    if (!use) this.#directory = { snapshot, receivedAt: performance.now() };
     return snapshot;
   }
-  async observeDestinations(): Promise<AskDirectoryObservation> {
+  async observeDestinations(use?: 'presentation'): Promise<AskDirectoryObservation> {
     let phase: DirectoryReadPhase = 'session';
     try {
-      const snapshot = await this.#readDestinations((value) => {
+      const at = (value: DirectoryReadPhase) => {
         phase = value;
-      });
+      };
+      // Fresh admission may join another fresh read, never a cached presentation.
+      const snapshot =
+        use && !this.#directoryRead
+          ? await this.#acquireDirectory(at, use)
+          : await this.#readDestinations(at);
       return { kind: 'ready', checkedAt: Date.now(), snapshot: structuredClone(snapshot) };
     } catch (error) {
       if (error instanceof SessionEvictedError)

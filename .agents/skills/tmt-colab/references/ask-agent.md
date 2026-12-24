@@ -135,6 +135,10 @@ modules in `extensions/tmt-colab/typescript/app/src` and `go/internal/colabschem
   closed/replaced facade refuses late results. Existing Ask destinations retain their
   separate fail-closed session lifecycle response. No writer admission is required for
   this read, and observing status never grants a send capability.
+  A mounted Session shares one in-flight `agents.list` across pages. Page presentation and owner
+  activity can reuse its rows for three seconds after checking admission. Recheck, Ask admission,
+  changed operations and disconnect diagnosis request fresh rows. A replacement Session starts
+  empty. The closed block mention menu does not request Ask admission.
 - **Reading asks.** `pageAsks`/`readAskViews` run per admitted writer; other writers' asks
   verify with `Objects.ownSigningKey`, a display-only key captured from an authenticated,
   cut-admitted own envelope (revoked history stays inert and grants no authority). Slow

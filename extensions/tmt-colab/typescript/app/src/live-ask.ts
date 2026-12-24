@@ -147,7 +147,7 @@ export class LiveAsk implements AskBinding {
     return agentDestinations(snapshot);
   }
   /** Read-only status: no Ask preparation, cache admission or session recovery. */
-  async #observeDirectory() {
+  async #observeDirectory(use?: 'presentation') {
     requireValue(!this.#closed);
     const connection = await this.options.connection();
     const validate = () => {
@@ -156,7 +156,7 @@ export class LiveAsk implements AskBinding {
       connection.admission.validatePage(this.options.sharing);
     };
     await connection.run(async () => validate());
-    const observation = await this.#controller.observeDestinations();
+    const observation = await this.#controller.observeDestinations(use);
     requireValue((await this.options.connection()) === connection);
     await connection.run(async () => validate());
     return observation;
@@ -167,8 +167,8 @@ export class LiveAsk implements AskBinding {
   onDestinationsChanged(listener: () => void): () => void {
     return this.#controller.onDestinationsChanged(listener);
   }
-  async observeDestinations(): Promise<AgentDirectoryObservation> {
-    const observation = await this.#observeDirectory();
+  async observeDestinations(use?: 'presentation'): Promise<AgentDirectoryObservation> {
+    const observation = await this.#observeDirectory(use);
     return observation.kind === 'ready'
       ? {
           kind: 'ready',
