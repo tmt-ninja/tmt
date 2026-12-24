@@ -20,11 +20,55 @@ func (a *boardApp) viewer() *string {
 
 func sameViewer(a, b *string) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }
 
-// closeRequest is close_member::Request.
+// closeRequest is one try at a delete: an ordinary one, or act, the way out
+// that the person chose for exactly this agent.
 type closeRequest struct {
 	identity, expectedName string
-	deleteOnly             bool
-	paneReason             *string
+	act                    closeAct
+	agent                  *closeAgent
+}
+
+// memberDeletion is a delete that this board carries out, or that was refused.
+// Its member's row shows it; the dialog may be closed meanwhile.
+type memberDeletion struct {
+	request closeRequest
+	member  OpsMember
+	// tries counts the requests that still run: Stop it now joins a stop that
+	// waits, and both end with the same agent.
+	tries  int
+	dialog closeDialog
+}
+
+// deletionShown is the deletion as the operation that the row shows.
+func (a *boardApp) deletionShown(identity string) *memberOperation {
+	deletion := a.deletions[identity]
+	switch {
+	case deletion == nil:
+		return nil
+	case deletion.dialog.result == nil || deletion.dialog.result.kind == "removed":
+		return &memberOperation{kind: "delete", state: "stopping"}
+	case deletion.dialog.result.err != nil:
+		return &memberOperation{kind: "delete", state: "failed", reason: deletion.dialog.result.err.Message}
+	}
+	return nil
+}
+
+// reopenDeletion shows a member's running or refused delete instead of a new
+// question.
+func (a *boardApp) reopenDeletion(identity string) bool {
+	deletion := a.deletions[identity]
+	if deletion == nil {
+		return false
+	}
+	dialog, member := deletion.dialog, deletion.member
+	dialog.painted, dialog.hits = nil, tui.DialogHits{}
+	draft := &workspaceDraft{kind: kindRemoveMember, member: &member, shown: true, stage: stageResult, close: &dialog}
+	if dialog.result == nil || dialog.result.kind == "removed" {
+		draft.stage = stagePending
+	}
+	draft.review = tui.DialogState{Focus: tui.Focus{Kind: tui.FocusButtons, Index: len(closeActions(draft, false)) - 1}}
+	a.form = draft
+	return true
 }
 
 // closeMemberEvent is one key or press for the Close and delete dialog.
@@ -36,17 +80,9 @@ func (a *boardApp) closeMemberEvent(key *tui.KeyEvent, mouse *tui.MouseEvent) {
 	for index := range acts {
 		buttons[index] = tui.SecondaryButton("").WithEnabled(index < len(hits.Buttons) && hits.Buttons[index] != nil)
 	}
-	jumpSlot := -1
-	for index, act := range acts {
-		if act == actJump {
-			jumpSlot = index
-		}
-	}
 	draft.review = drawnFocus(draft.review, acts, buttons)
 	var input tui.DialogInput
 	switch {
-	case key != nil && key.Code == tui.CharKey('z') && key.Modifiers == tui.KeyModNone && jumpSlot >= 0 && buttons[jumpSlot].IsEnabled():
-		input = tui.DialogInput{Kind: tui.DialogInputChoose, Index: jumpSlot}
 	case key != nil:
 		input = agentDialogKey(&draft.review, tui.DialogConfirm, *key, nil, buttons, -1)
 	default:
@@ -60,57 +96,56 @@ func (a *boardApp) closeMemberEvent(key *tui.KeyEvent, mouse *tui.MouseEvent) {
 	switch {
 	case input.Kind == tui.DialogInputCancel, chosen == actCancel, chosen == actClose:
 		a.workspaceClose()
-	case chosen == actJump:
-		// Jumping to a pane joins with Talk's agent references.
-	case chosen == actDeleteIdentity:
-		a.closeMemberSubmit(true)
 	case chosen == actDelete && squad:
 		a.deleteSquadSubmit()
-	case chosen == actDelete:
-		a.closeMemberSubmit(false)
+	case chosen >= actDelete && chosen.deletes():
+		a.closeMemberSubmit(chosen)
 	case input.Kind == tui.DialogInputMoved:
 	case key != nil:
 		draft.scroll.Input(tui.Event{Kind: tui.EventKey, Key: *key})
 	}
 }
 
-// closeMemberSubmit stops and deletes the reviewed member, or after a
-// refusal deletes the identity only; only a painted action applies.
-func (a *boardApp) closeMemberSubmit(deleteOnly bool) {
+// closeMemberSubmit begins the painted action act for the reviewed member. The
+// dialog closes: the row shows the rest, and the board stays usable.
+func (a *boardApp) closeMemberSubmit(act closeAct) {
 	draft := a.form
-	if draft == nil || draft.kind != kindRemoveMember || draft.close == nil {
+	if draft == nil || draft.kind != kindRemoveMember || draft.close == nil || draft.member == nil {
 		return
 	}
-	close := draft.close
-	wanted := actDelete
-	if deleteOnly {
-		wanted = actDeleteIdentity
-	}
+	dialog := draft.close
 	painted := false
-	for index, act := range close.painted {
-		painted = painted || act == wanted && index < len(close.hits.Buttons) && close.hits.Buttons[index] != nil
+	for index, shown := range dialog.painted {
+		painted = painted || shown == act && index < len(dialog.hits.Buttons) && dialog.hits.Buttons[index] != nil
 	}
-	if !painted {
+	if !painted || (act == actDelete) != (draft.stage == stageReview) {
 		return
 	}
-	if !sameViewer(close.viewer, a.viewer()) {
+	if !sameViewer(dialog.viewer, a.viewer()) {
 		a.say("The viewer changed; close and reopen this review.")
 		return
 	}
-	refused := close.result != nil && close.result.kind == "refused"
-	if deleteOnly && !refused || !deleteOnly && draft.stage != stageReview || draft.member == nil {
-		return
+	request := closeRequest{identity: draft.member.ID, expectedName: draft.member.Name, act: act}
+	if dialog.result != nil {
+		request.agent = dialog.result.agent
 	}
-	request := closeRequest{identity: draft.member.ID, expectedName: draft.member.Name, deleteOnly: deleteOnly}
-	if refused {
-		request.paneReason = close.result.paneReason
+	if a.deletions == nil {
+		a.deletions = map[string]*memberDeletion{}
 	}
-	draft.stage = stagePending
-	draft.invalidate()
-	a.submit("Applying workspace operation…", func(core *Core) func(a *boardApp) {
+	deletion := a.deletions[request.identity]
+	if deletion == nil {
+		deletion = &memberDeletion{member: *draft.member, dialog: closeDialog{viewer: dialog.viewer}}
+		a.deletions[request.identity] = deletion
+	}
+	deletion.request, deletion.dialog.result = request, nil
+	deletion.dialog.now = deletion.dialog.now || act == actStopNow
+	deletion.dialog.closed = deletion.dialog.closed || act == actCloseTerminal
+	deletion.tries++
+	a.form = nil
+	a.jobs = append(a.jobs, AsideJob(func(core *Core) BoardEvent {
 		outcome := applyClose(core, request)
-		return func(a *boardApp) { a.finishedCloseMember(request, outcome) }
-	})
+		return BoardEvent{apply: func(a *boardApp) { a.finishedCloseMember(request, outcome) }}
+	}))
 }
 
 // closeStopWithin outlasts Core's whole stop: the quit, TERM and KILL with
@@ -118,103 +153,100 @@ func (a *boardApp) closeMemberSubmit(deleteOnly bool) {
 // an agent that nobody stops.
 const closeStopWithin = 60 * time.Second
 
-// applyClose is close_member::Request::run: Core's verified stop, then its
-// guarded remove; a conflict or a missing member is "changed".
+// applyClose is Core's verified stop, then its guarded remove, which decides:
+// it also takes out a member whose agent ended although the stop could not say
+// so, and otherwise names the agent that may still run.
 func applyClose(core *Core, request closeRequest) closeOutcome {
-	invalid := newError("SQUAD_CLOSE_INVALID", "Core did not return a matching lifecycle result; the outcome is unknown. Nothing is retried.")
-	paneReason := request.paneReason
-	if !request.deleteOnly {
-		value, err := core.APIWithin("identity.stop", Obj("identityId", request.identity, "expectedName", request.expectedName, "close", true), closeStopWithin)
-		changed := false
-		if err == nil {
-			err = func() *SquadError {
-				if Path(value, "identityId") != request.identity {
-					return invalid
-				}
-				outcome, _ := Str(Path(value, "outcome"))
-				switch outcome {
-				case "conflict", "not-found":
-					changed = true
-					return nil
-				case "stopped", "already-ended", "not-running":
-				default:
-					return invalid
-				}
-				if Path(value, "name") != request.expectedName {
-					return invalid
-				}
-				pane, hasPane := Str(Path(value, "pane"))
-				object, _ := value.(*Object)
-				present := object != nil && object.Has("pane")
-				switch {
-				case hasPane && pane == "kept":
-					reason, _ := Str(Path(value, "paneReason"))
-					if reason == "" {
-						return invalid
-					}
-					paneReason = &reason
-				case hasPane && (pane == "closed" || pane == "gone"):
-				case !present && outcome != "stopped":
-				default:
-					return invalid
-				}
-				return nil
-			}()
-		}
-		switch {
-		case err != nil:
-			return closeOutcome{kind: "refused", step: closeStepStop, err: err, paneReason: paneReason}
-		case changed:
-			return closeOutcome{kind: "changed", paneReason: paneReason}
-		}
+	invalid := newError("SQUAD_CLOSE_INVALID", "Core did not return a matching result, so the outcome is unknown.")
+	target := func(extra ...any) *Object {
+		return Obj(append([]any{"identityId", request.identity, "expectedName", request.expectedName}, extra...)...)
 	}
-	value, err := core.API("identity.remove", Obj("identityId", request.identity, "expectedName", request.expectedName))
-	removed := false
-	if err == nil {
-		switch outcome, _ := Str(Path(value, "outcome")); {
-		case Path(value, "identityId") != request.identity:
-			err = invalid
-		case outcome == "removed" && Path(value, "name") == request.expectedName:
-			removed = true
-		case outcome == "conflict", outcome == "not-found":
-		default:
-			err = invalid
+	outcome := closeOutcome{kind: "refused"}
+	var stopErr *SquadError
+	remove := target()
+	switch request.act {
+	case actDelete, actStopNow:
+		stop := target("close", true)
+		if request.act == actStopNow {
+			stop.Set("now", true)
 		}
+		var value any
+		if value, stopErr = core.APIWithin("identity.stop", stop, closeStopWithin); stopErr == nil {
+			if Path(value, "identityId") != request.identity {
+				return closeOutcome{kind: "refused", err: invalid}
+			}
+			if pane, _ := Str(Path(value, "pane")); pane == "kept" {
+				reason, _ := Str(Path(value, "paneReason"))
+				outcome.paneReason = &reason
+			}
+		}
+	default:
+		anyway := Obj("bindingId", request.agent.binding, "process", request.agent.process)
+		if request.act == actCloseTerminal {
+			anyway.Set("close", true)
+		}
+		remove.Set("anyway", anyway)
 	}
-	switch {
-	case err != nil:
-		return closeOutcome{kind: "refused", step: closeStepDelete, err: err, paneReason: paneReason}
-	case removed:
-		return closeOutcome{kind: "removed", paneReason: paneReason}
+	value, err := core.APIWithin("identity.remove", remove, closeStopWithin)
+	if err != nil {
+		outcome.err, outcome.agent = err, readCloseAgent(err.Agent)
+		if stopErr != nil {
+			// The stop knows why the agent did not end.
+			outcome.err, outcome.proven = stopErr, stopErr.Code == "PROCESS_ERROR"
+		}
+		return outcome
 	}
-	return closeOutcome{kind: "changed", paneReason: paneReason}
+	switch kind, _ := Str(Path(value, "outcome")); {
+	case Path(value, "identityId") != request.identity:
+		outcome.err = invalid
+	case kind == "removed" && Path(value, "name") == request.expectedName:
+		outcome.kind, outcome.agent = "removed", readCloseAgent(Path(value, "agent"))
+	case kind == "conflict", kind == "not-found":
+		outcome.kind = "changed"
+	default:
+		outcome.err = invalid
+	}
+	return outcome
 }
 
-// finishedCloseMember takes the outcome for the request still pending.
+// finishedCloseMember takes the outcome of one try. A refusal opens its dialog
+// only where it takes no key from something else.
 func (a *boardApp) finishedCloseMember(request closeRequest, outcome closeOutcome) {
-	draft := a.form
-	if draft == nil || draft.kind != kindRemoveMember || draft.stage != stagePending || draft.close == nil || draft.member == nil || draft.member.ID != request.identity {
+	deletion := a.deletions[request.identity]
+	if deletion == nil {
 		return
 	}
-	if outcome.kind == "removed" {
-		message := "Closed and deleted " + request.expectedName
-		if request.deleteOnly {
-			message = "Deleted identity " + request.expectedName
-		}
-		if outcome.paneReason != nil {
-			message += " · Pane left open: " + *outcome.paneReason
-		}
-		a.form = nil
-		a.notice = &boardNotice{text: safe(message)}
+	deletion.tries--
+	shown := a.form != nil && a.form.shown && a.form.kind == kindRemoveMember && a.form.member != nil && a.form.member.ID == request.identity
+	if done := deletion.dialog.result; done != nil && done.kind == "removed" {
 		return
 	}
-	draft.stage, draft.result = stageResult, ""
-	draft.close.result = &outcome
-	draft.review = reviewStart(kindRemoveMember, false)
-	// After a refusal Enter stays harmless: the cursor starts on Cancel.
-	draft.review.Focus = tui.Focus{Kind: tui.FocusButtons, Index: max(len(closeActions(draft, true, false))-1, 0)}
-	draft.invalidate()
-	draft.scroll = tui.ScrollState{}
+	switch {
+	case outcome.kind == "removed":
+		deletion.dialog.result = &outcome
+		if shown {
+			a.form = nil
+		}
+		notice := &boardNotice{text: "Deleted " + request.expectedName}
+		switch {
+		case outcome.agent != nil:
+			notice = &boardNotice{wide: true, text: request.expectedName + " was removed. Its agent may still run in " + outcome.agent.place() + "; TMT no longer controls it."}
+		case outcome.paneReason != nil:
+			notice.text += " · its pane is still open"
+		}
+		notice.text = safe(notice.text)
+		a.notice = notice
+		return
+	case deletion.tries > 0:
+		return // The other try decides.
+	}
+	deletion.dialog.result = &outcome
+	switch {
+	case shown, (a.form == nil || !a.form.shown && a.form.stage != stagePending) && a.input == nil && a.focus == 0:
+		a.reopenDeletion(request.identity)
+	default:
+		a.notice = &boardNotice{failed: true, text: safe(request.expectedName + " is not deleted")}
+	}
 }
 
 // deleteSquadSubmit deletes the reviewed squad and ends its lead's rights.

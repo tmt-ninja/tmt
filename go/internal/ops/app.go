@@ -26,6 +26,8 @@ type SquadError struct {
 	Signalled *bool
 	// Current is a transaction conflict snapshot from the metadata API.
 	Current any
+	// Agent is what a refused identity.remove names.
+	Agent any
 	// Request is a request Core accepted before failing; never resent.
 	Request string
 	hintAt  [2]int

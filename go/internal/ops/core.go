@@ -202,6 +202,7 @@ func resourceError(document any) *SquadError {
 		failure.Signalled = &signalled
 	}
 	failure.Current = Path(document, "error", "current")
+	failure.Agent = Path(document, "error", "agent")
 	failure.Request, _ = Str(Path(document, "requestId"))
 	return failure
 }

@@ -1635,12 +1635,7 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		probe := b.probePriorBinding(ctx, b.root, *binding)
 		state, _ := core.EvaluateBinding(identity, binding, probe)
 		active = state == core.BindingActive
-		// Native verified_stop.rs agent_ended: only unknown evidence refuses
-		// here; a marker mismatch falls through to the recorded process.
-		if state == core.BindingUnknown {
-			return bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s's host could not be observed, so TMT cannot tell whether its agent ended. Nothing was removed; retry once the host is reachable.", identity.Name), 5)
-		}
-		if failure := b.checkRemovable(ctx, identity, *binding); failure != nil {
+		if failure := b.checkRemovable(ctx, identity, *binding, state); failure != nil {
 			return failure
 		}
 	}
@@ -1753,9 +1748,14 @@ func markerClearCleanupFailed(err error) bool {
 
 // Native verified_stop::agent_ended guards only a recorded process key.
 // A hand-bound pane's foreground command is not a recorded agent runtime.
-func (b bindingCLI) checkRemovable(ctx context.Context, identity core.Identity, binding core.Binding) *output.Failure {
+// A recorded process that provably ended is enough, also when the host does
+// not answer.
+func (b bindingCLI) checkRemovable(ctx context.Context, identity core.Identity, binding core.Binding, host core.BindingEvidence) *output.Failure {
 	recorded := binding.Session.Runtime
 	if recorded == nil {
+		if host == core.BindingUnknown {
+			return hostSilent(identity.Name)
+		}
 		return nil
 	}
 	if b.process != nil && recorded.PID > 0 && recorded.PID <= math.MaxInt32 {
@@ -1769,5 +1769,12 @@ func (b bindingCLI) checkRemovable(ctx context.Context, identity core.Identity, 
 			}
 		}
 	}
+	if host == core.BindingUnknown {
+		return hostSilent(identity.Name)
+	}
 	return bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s's agent is suspended or could not be observed, so it cannot be proven ended; exit it in its pane, then remove. Nothing was removed.", identity.Name), 5)
+}
+
+func hostSilent(name core.Name) *output.Failure {
+	return bindingFailure("AGENT_RUNNING", fmt.Sprintf("%s's host does not answer, so TMT cannot tell whether its agent ended. Nothing was removed.", name), 5)
 }

@@ -47,6 +47,8 @@ type Fault struct {
 	Current    map[string]*string `json:"current,omitempty"`
 	Signalled  *bool              `json:"signalled,omitempty"`
 	TerminalID string             `json:"terminalId,omitempty"`
+	// Agent is what a refused identity.remove may leave behind.
+	Agent *IdentityAgent `json:"agent,omitempty"`
 }
 
 func (f *Fault) Error() string { return f.Message }

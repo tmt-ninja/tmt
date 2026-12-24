@@ -318,12 +318,21 @@ func TestRemoveRecordedRuntimeRequiresNativeEndedProof(t *testing.T) {
 		{runtime.Alive, "ps-v1:Sat Jan 1 00:00:01 2000", false},
 		{runtime.Gone, "", false},
 	} {
-		cli := bindingCLI{process: func(_ context.Context, pid int) (runtime.Observation, error) {
-			return runtime.Observation{State: tc.state, Incarnation: runtime.Incarnation{PID: pid, Start: tc.start}}, nil
-		}}
-		failure := cli.checkRemovable(t.Context(), core.Identity{Name: "Worker"}, binding)
-		if (failure != nil) != tc.refusal || failure != nil && failure.Code != "AGENT_RUNNING" {
-			t.Fatalf("runtime %v start %q: removal failure %+v", tc.state, tc.start, failure)
+		// The process is the proof: a host that does not answer changes nothing.
+		for _, host := range []core.BindingEvidence{core.BindingActive, core.BindingUnknown} {
+			cli := bindingCLI{process: func(_ context.Context, pid int) (runtime.Observation, error) {
+				return runtime.Observation{State: tc.state, Incarnation: runtime.Incarnation{PID: pid, Start: tc.start}}, nil
+			}}
+			failure := cli.checkRemovable(t.Context(), core.Identity{Name: "Worker"}, binding, host)
+			if (failure != nil) != tc.refusal || failure != nil && failure.Code != "AGENT_RUNNING" {
+				t.Fatalf("runtime %v start %q host %v: removal failure %+v", tc.state, tc.start, host, failure)
+			}
+		}
+	}
+	// A pane bound by hand has no recorded process, so there its host decides.
+	for host, refusal := range map[core.BindingEvidence]bool{core.BindingActive: false, core.BindingUnknown: true} {
+		if failure := (bindingCLI{}).checkRemovable(t.Context(), core.Identity{Name: "Worker"}, core.Binding{}, host); (failure != nil) != refusal {
+			t.Fatalf("hand-bound pane, host %v: %+v", host, failure)
 		}
 	}
 }

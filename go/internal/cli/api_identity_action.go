@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"path/filepath"
 	"strings"
 	"time"
@@ -16,7 +15,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -64,6 +62,9 @@ func (app application) apiIdentityAction(root home.Root) api.IdentityActionExecu
 			app.store = store
 			return app.stopIdentityAPI(ctx, root, binder, action, *identity, binding, resume, result)
 		}
+		if action.Anyway != nil {
+			return removeAnywayAPI(ctx, root, binder, *identity, *action.Anyway, result)
+		}
 		return removeIdentityAPI(ctx, root, binder, *identity, binding, result)
 	}
 }
@@ -80,7 +81,7 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 		result.Outcome = "not-running"
 		return result, nil
 	}
-	report, fence := app.verifiedStop(ctx, root, binder, action.Close, identity, binding, resume, nil, nil)
+	report, fence := app.verifiedStop(ctx, root, binder, action.Close, identity, binding, resume, nil, nil, action.Now)
 	signalled := fence != nil && fence.signalled
 	switch report := report.(type) {
 	case stopReport:
@@ -101,7 +102,7 @@ func (app application) stopIdentityAPI(ctx context.Context, root home.Root, bind
 // driver, the binding's proven ownership and exact recorded session, then the
 // verified stop. The fence it returns records whether a signal was sent.
 func (app application) verifiedStop(ctx context.Context, root home.Root, binder bindingCLI, closePane bool,
-	identity core.Identity, binding *core.Binding, resume *core.ResumeSnapshot, waiting func(), once *stopOnce,
+	identity core.Identity, binding *core.Binding, resume *core.ResumeSnapshot, waiting func(), once *stopOnce, now bool,
 ) (output.Report, *stopAPIFence) {
 	if binding == nil {
 		stopped := stopReport{Identity: stopIdentity{ID: identity.ID, Name: identity.Name}, Outcome: "not_running"}
@@ -136,7 +137,7 @@ func (app application) verifiedStop(ctx context.Context, root home.Root, binder 
 	if !launched && (binding.Session.Runtime == nil || binding.Session.ProviderSessionID == nil || *binding.Session.ProviderSessionID != saved.ProviderSession) {
 		return stopVerification("RESUME_UNAVAILABLE", "The old binding has no exact recorded agent session."), nil
 	}
-	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root, waiting: waiting, once: once, launched: launched}
+	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root, waiting: waiting, once: once, launched: launched, now: now}
 	report := app.stopWithAuxiliaryCleanup(ctx, root, closePane, identity, binding, fence)
 	if stopped, ok := report.(stopReport); ok && once == nil {
 		stopped.StillListed = takeOut(ctx, root, identity.ID, identity.Name)
@@ -208,8 +209,9 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 	binding *core.Binding, result *identityActionResult,
 ) (any, *api.Fault) {
 	cleanupCtx := ctx
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
+	// A host that does not answer uses up its own time, not that of the rest.
+	probeCtx, stopProbe := context.WithTimeout(ctx, 3*time.Second)
+	defer stopProbe()
 	active := false
 	if binding != nil {
 		var evidence core.BindingEvidence
@@ -218,38 +220,25 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 			// verified supervisor reports no marker. A supervisor proven gone
 			// (a stop closed the terminal) is a lost endpoint, not an
 			// unobservable one.
-			probe, _, _ := pty.ProbeMember(ctx, root, *binding)
+			probe, _, _ := pty.ProbeMember(probeCtx, root, *binding)
 			evidence, _ = core.EvaluateBinding(identity, binding, probe)
 		} else {
-			evidence = lifecycleBindingEvidence(ctx, root, binder, identity, *binding)
+			evidence = lifecycleBindingEvidence(probeCtx, root, binder, identity, *binding)
 		}
 		active = evidence == core.BindingActive
-		switch {
-		case evidence == core.BindingUnknown: // native agent_ended
-			return nil, &api.Fault{Code: "AGENT_RUNNING", Message: fmt.Sprintf(
-				"%s's host could not be observed, so TMT cannot tell whether its agent ended. Nothing was removed; retry once the host is reachable.", identity.Name)}
-		case binding.Session.Runtime != nil:
-			recorded := *binding.Session.Runtime
-			match := runtime.Unknown
-			if recorded.PID <= math.MaxInt32 {
-				pid := int(recorded.PID)
-				if observed, err := binder.process(ctx, pid); err == nil {
-					match = observed.Match(runtime.Incarnation{PID: pid, Start: recorded.StartIdentity})
-				}
-			}
-			if match == runtime.Alive {
-				return nil, &api.Fault{Code: "AGENT_RUNNING", Message: fmt.Sprintf(
-					"%s's agent is still running; stop it first with tmt stop %s or quit it in its pane, then remove. Nothing was removed.", identity.Name, identity.Name)}
-			}
-			if match != runtime.Gone {
-				return nil, &api.Fault{Code: "AGENT_RUNNING", Message: fmt.Sprintf(
-					"%s's agent is suspended or could not be observed, so it cannot be proven ended; exit it in its pane, then remove. Nothing was removed.", identity.Name)}
-			}
+		stopProbe()
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		failure := binder.checkRemovable(ctx, identity, *binding, evidence)
+		cancel()
+		if failure != nil {
+			return nil, &api.Fault{Code: failure.Code, Message: failure.Message, Agent: agentOf(*binding)}
 		}
 	}
 	// Native remove_by_id clears an active marker through the binding's own
 	// host: the shared writer does tmux and a built-in member's supervisor;
 	// an external host's driver clears right after, as before.
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
 	onHost := binding != nil && (binding.Server.Host == "tmux" || binding.Server.Host == "pty")
 	if err := binder.retireIdentity(ctx, identity, binding, active && onHost); err != nil {
 		var failure *output.Failure
@@ -270,6 +259,7 @@ func removeIdentityAPI(ctx context.Context, root home.Root, binder bindingCLI, i
 	if active && binding.Server.Host == "pty" {
 		_ = pty.CloseRemovedMember(cleanupCtx, root, *binding)
 	}
+	result.StillListed = takeOut(cleanupCtx, root, identity.ID)
 	result.Outcome = "removed"
 	return result, nil
 }
@@ -285,4 +275,6 @@ type identityActionResult struct {
 	Pane          string          `json:"pane,omitempty"`
 	PaneReason    string          `json:"paneReason,omitempty"`
 	StillListed   []string        `json:"stillListed,omitempty"`
+	// Agent may still run after a remove that did not prove its end.
+	Agent *api.IdentityAgent `json:"agent,omitempty"`
 }

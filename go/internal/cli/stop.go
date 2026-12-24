@@ -120,7 +120,7 @@ func (app application) runStop(ctx context.Context, root home.Root, inv invocati
 			_, _ = io.WriteString(stderr, "Waiting for the agent to stop…\n")
 		}
 	}
-	report, _ := app.verifiedStop(ctx, root, binder, inv.has("close"), *identity, binding, resume, waiting, nil)
+	report, _ := app.verifiedStop(ctx, root, binder, inv.has("close"), *identity, binding, resume, waiting, nil, false)
 	if ended, ok := report.(stopReport); ok && ended.Pane == "kept" {
 		return stopRefusal("PANE_NOT_CLOSED", ended.PaneReason)
 	}
@@ -154,6 +154,8 @@ type stopAPIFence struct {
 	launched bool
 	// suspended is set when the agent did not run as the stop began.
 	suspended bool
+	// now: a person did not want to wait until the agent quits by itself.
+	now bool
 }
 
 // stopOnce is a restart's stop: TERM, once more for an agent that was suspended,
@@ -537,7 +539,7 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 	// supervisor proves it for each key (#7252). Other hosts, and an older
 	// supervisor, start at TERM.
 	var keys []ports.KeyStep
-	if fence.once == nil && !fence.launched && !fence.suspended {
+	if fence.once == nil && !fence.launched && !fence.suspended && !fence.now {
 		keys = stopGracefulQuit(fence.resume.Selected.Driver)
 	}
 	tmuxQuit := keys != nil && binding.Server.Host == "tmux" && app.tmux != nil
@@ -613,6 +615,9 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 		allowance time.Duration
 	}
 	phases := []phase{{verifiedstop.Term, "TERM", stopGrace}, {verifiedstop.Kill, "KILL", stopAllowance}}
+	if fence.now {
+		phases[0].allowance = stopAllowance
+	}
 	if binding.Session.PlainProgram != nil {
 		// What closing its terminal sends: a shell ignores TERM.
 		phases = append([]phase{{verifiedstop.Hangup, "HUP", stopAllowance}}, phases...)
