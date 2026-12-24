@@ -449,8 +449,8 @@ func TestLiveRunInRexSession(t *testing.T) {
 	if err := clitest.LinkBuild(t.Context(), exe, "../../../cmd/tmt", "-tags=nativecompat"); err != nil {
 		t.Fatal(err)
 	}
+	root := storagetest.Seed(t, filepath.Join(t.TempDir(), "tmt-state"))
 	r := startRex(t)
-	root := storagetest.Seed(t, filepath.Join(r.home, "tmt-state"))
 	// Both the template and the driver use the private server. Its panes
 	// have a clean PATH, so give the driver the same private client there.
 	driver := filepath.Join(bin, "tmt-driver-rex")
