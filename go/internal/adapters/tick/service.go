@@ -16,6 +16,9 @@ const (
 	serviceStartWait = 15_000
 	// serviceStartEvery is the shortest time between two automatic starts.
 	serviceStartEvery = 60_000
+	// serviceCleanupWait is the shortest time after a clock ended because it
+	// could not confirm the end of a child: the computer is overloaded then.
+	serviceCleanupWait = 600_000
 )
 
 const (
@@ -73,6 +76,9 @@ func ObserveService(root home.Root, need ServiceNeed, now uint64) (ServiceStatus
 		record = ServiceRecord{LastError: &ServiceFault{Code: "SERVICE_RECORD_DAMAGED", Message: err.Error(), AtMs: now}}
 	} else if err != nil {
 		return ServiceStatus{}, err
+	}
+	if clock.Damaged && record.LastError == nil {
+		record.LastError = &ServiceFault{Code: "SERVICE_LEASE_DAMAGED", Message: "The file that names the running clock cannot be read. The clock that runs replaces it; without one, the next clock does.", AtMs: now}
 	}
 	status := ServiceStatus{
 		SchemaVersion: 1, ObservedAtMs: now, Mode: need.Mode, Scheduled: need.Scheduled,
@@ -153,6 +159,12 @@ func (r ServiceRecord) attempted(now, within uint64) bool {
 	return r.AttemptAtMs != nil && max(now, *r.AttemptAtMs)-min(now, *r.AttemptAtMs) < within
 }
 
+// tooSoon keeps automatic starts apart.
+func (r ServiceRecord) tooSoon(now uint64) bool {
+	fault := r.LastError
+	return r.attempted(now, serviceStartEvery) || fault != nil && fault.Code == componentUnconfirmed && fault.AtMs <= now && now-fault.AtMs < serviceCleanupWait
+}
+
 // starting is an attempt whose clock has reported neither success nor failure.
 func (r ServiceRecord) starting(now uint64) bool {
 	return r.attempted(now, serviceStartWait) && r.Background == "" && r.LastError == nil
@@ -183,7 +195,7 @@ func BeginAutomaticStart(root home.Root, need ServiceNeed, at Moment) (bool, err
 		}
 	}
 	return beginStart(root, now, ChangeService, func(r *ServiceRecord, hung *Holder) (start, changed bool) {
-		if r.StoppedAtMs != nil || need.Mode != ServiceAuto && !r.Kept || r.attempted(now, serviceStartEvery) {
+		if r.StoppedAtMs != nil || need.Mode != ServiceAuto && !r.Kept || r.tooSoon(now) {
 			return false, false
 		}
 		if hung == nil {
@@ -228,6 +240,36 @@ func BeginRequestedStart(root home.Root, mode string, now uint64) (bool, error) 
 		start := !r.starting(now)
 		return start, start
 	})
+}
+
+// ending reports a clock that has to be gone, or to report, before a requested
+// start is complete: one that was asked to end, one between its record and the
+// lock, or one that is starting.
+func ending(root home.Root, now uint64) (bool, error) {
+	record, err := ReadService(root)
+	if err != nil || record.StoppedAtMs != nil {
+		return false, err
+	}
+	clock, err := Status(root, now)
+	if err != nil {
+		return false, err
+	}
+	held := clock.State == "running" || clock.State == "unconfirmed"
+	// A clock takes its record away just before it gives up the lock.
+	return record.starting(now) || held && (clock.Holder == nil || clock.Holder.Token == record.EndToken), nil
+}
+
+// declineStart takes back the attempt of a clock that a stop overtook, so a
+// start right after the stop need not wait for it.
+func declineStart(root home.Root) error {
+	_, err := ChangeService(root, func(r *ServiceRecord) bool {
+		if r.Background != "" || r.AttemptAtMs == nil {
+			return false
+		}
+		r.AttemptAtMs = nil
+		return true
+	})
+	return err
 }
 
 // WantClock follows a change that may need a clock. A clock that is about to

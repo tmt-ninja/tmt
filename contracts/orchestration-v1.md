@@ -688,7 +688,7 @@ The host never runs more than two checks at once. A slot runs once: a
 run that TMT did not finish is recorded as `interrupted` and is not repeated. When
 TMT cannot confirm that a process stopped (`cleanup_unconfirmed`), it pauses the job
 and tells the owner, so that no second process starts. After
-a gap without a clock, a check runs once, for its newest passed slot. Other slots
+a gap without a clock, or a sleep of the computer, a check runs once, for its newest passed slot. Other slots
 that never ran become one `missed` record; those that a hold on the owner kept back get it when the hold ends. `tmt orch job send` runs a check now
 without using a slot.
 
@@ -712,14 +712,18 @@ minute ends. `tmt tick run [--json]` keeps that clock in the foreground until
 interrupted. `tmt tick status --json`, also exposed as the read-only `tick.status`
 API operation, reads bounded holder evidence without opening the Core store.
 A stable kernel lock under the selected data root owns the clock lifetime;
-expired advisory JSON cannot preempt it. The status distinguishes a proven live
+expired advisory JSON cannot preempt it. When that JSON cannot be read, the status says
+`damaged:true`, the clock that holds the lock replaces it, and without one the next clock
+does; a record of a newer schema stays. The status distinguishes a proven live
 holder, stopped, stale metadata and unconfirmed ownership. Bounded component
 children are cancelled and joined before the clock releases its lock.
 
 A foreground clock starts its slot baseline at now. A finite tick starts with a
-60-second window; subsequent observations are capped at five minutes. A clock that
-follows a gap runs each missed job once, never once per missed time
-([Return](#background-clock)). One admission gate covers jobs, checks, Digest
+60-second window. When a minute ends before every due job had its turn, the next pass
+goes on with the jobs that it did not reach. A job whose times could not be looked at for
+more than a minute, because its turn did not come, the computer slept or no clock ran,
+runs once, never once per missed time ([Return](#background-clock)). A time whose call
+began does not run again. One admission gate covers jobs, checks, Digest
 and capture in each increasing wall minute; same-minute retry and a backwards clock
 do not admit another component pass. Automatic failures remain inspectable by
 operation ID; they never authorize a second uncertain send. Ops forwards its
@@ -760,7 +764,8 @@ Until it passes, the state is `starting`.
 
 **Stop.** `tmt service stop` records the stop first, then asks the background clock to
 end after its current call, at most 20 seconds. The stop stays in force across
-upgrades, until `tmt service start`. It leaves a foreground clock alone. Any program
+upgrades, until `tmt service start`. A start takes the stop back while the clock has not decided to end; after that it
+waits until the clock is gone, and starts a new one. It leaves a foreground clock alone. Any program
 of the same user can run `tmt service start` or `tmt tick run`, so a stop is a
 convention that agents follow, not a protection against them.
 
@@ -785,9 +790,12 @@ the clock back**: it returns with the next session hook, job write, board or
   `lastError` has the code `SERVICE_CLOCK_HUNG` and the next step.
 - A clock that ended without scheduled work stays away until a session hook, a job write or
   a duty needs one. From then on, a start that fails is tried again as after a crash.
+- A child that was killed has 20 seconds to end, and the clock keeps its lease meanwhile.
+  If the end is still not confirmed, the clock ends with `TICK_COMPONENT_UNCONFIRMED`, and
+  the next automatic start waits ten minutes.
 - After the gap each job and check runs **once**, for its newest missed time, not once per
   missed time. Times before a job was created or last changed, times during a stop by a
-  person, and times of a paused job are not missed. This holds for every kind of clock.
+  person, and times of a paused job are not missed. This holds for every kind of clock, and after a sleep of the computer.
   A job whose last change was not recorded, because an earlier build wrote it, counts as
   unchanged.
 

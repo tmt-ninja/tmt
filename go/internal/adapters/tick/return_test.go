@@ -440,7 +440,9 @@ func TestMissedJobsRunOnceForTheirNewestTime(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			start := 20*hour + 500
 			w := tickScheduleWindow(t, start, true)
-			w.missedFrom = tc.missed
+			if tc.missed != 0 {
+				w.previous = tc.missed
+			}
 			tickSchedulePass(t, w, tc.port, start)
 			tickSchedulePass(t, w, tc.port, start+1000)
 			if !slices.Equal(tc.port.calls, tc.want) {
@@ -461,7 +463,7 @@ func TestAMinuteThatEndsKeepsTheMissedJob(t *testing.T) {
 	p.row.job.Schedule.Seconds = 3600
 	const start = 20*3_600_000 + 30*60_000
 	w := tickScheduleWindow(t, start, true)
-	w.missedFrom = 10 * 3_600_000
+	w.previous = 10 * 3_600_000
 	stopped := &stoppedPort{schedulePort: p}
 	if report, err := w.runJobs(start, stopped); err != nil || report.Complete || len(p.calls) != 0 {
 		t.Fatalf("a pass without time = %+v, %v, %v", report, p.calls, err)

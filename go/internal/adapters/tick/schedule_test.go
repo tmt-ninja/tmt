@@ -92,12 +92,8 @@ func TestTickScheduleSubminuteRollbackAndFiniteWindow(t *testing.T) {
 func TestTickScheduleGapCapAndFreshLifetimes(t *testing.T) {
 	p := newSchedulePort()
 	tickSchedulePass(t, tickScheduleWindow(t, 1, true), p, 1_000_000)
-	var expected []int64
-	for n := int64(71); n <= 100; n++ {
-		expected = append(expected, n*10_000)
-	}
-	if !slices.Equal(p.calls, expected) {
-		t.Fatalf("gap slots %v", p.calls)
+	if !slices.Equal(p.calls, []int64{1_000_000}) {
+		t.Fatalf("a gap ran %v, want its newest time once", p.calls)
 	}
 	for _, start := range []uint64{10_000, 60_000, 300_000, 10_000_000} {
 		p = newSchedulePort()

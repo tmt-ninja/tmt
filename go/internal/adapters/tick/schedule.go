@@ -54,9 +54,8 @@ func (r *JobPassReport) merge(part JobPassReport) {
 }
 
 func (w *Window) runJobs(now uint64, port jobPassPort) (JobPassReport, error) {
-	after, err := w.Observe(now)
 	report := JobPassReport{Complete: true, Failures: []jobFailure{}}
-	if err != nil {
+	if err := w.Observe(now); err != nil {
 		return report, err
 	}
 	var cursor uint64
@@ -66,15 +65,21 @@ func (w *Window) runJobs(now uint64, port jobPassPort) (JobPassReport, error) {
 			return report, err
 		}
 		for _, entry := range jobs {
-			if err := w.runJobSlots(after, now, entry, port, &report); err != nil {
+			after, waits := w.from(entry.job.ID)
+			if !waits {
+				continue
+			}
+			through, err := w.runJobSlots(after, now, entry, port, &report)
+			if err != nil {
 				return report, err
 			}
+			w.looked[entry.job.ID] = through
 		}
 		if !port.ready() {
 			break
 		}
 		if next == nil {
-			w.missedFrom, w.recovered = 0, nil
+			w.endRound()
 			return report, nil
 		}
 		if *next <= cursor {
@@ -86,69 +91,84 @@ func (w *Window) runJobs(now uint64, port jobPassPort) (JobPassReport, error) {
 	return report, nil
 }
 
-func (w *Window) runJobSlots(after int64, now uint64, entry tickJob, port jobPassPort, report *JobPassReport) error {
-	job := entry.job
+// runJobSlots runs the times of a job that passed since after, and returns until
+// when they are handled: a time that this pass did not reach stays due.
+func (w *Window) runJobSlots(after int64, now uint64, entry tickJob, port jobPassPort, report *JobPassReport) (int64, error) {
+	job, through := entry.job, int64(now)
 	if job.Check != nil {
-		return nil // the check lane runs it
+		return through, nil // the check lane runs it
 	}
 	_, failedThisMinute := w.failed[job.ID]
-	if job.Pause != nil || !job.OwnerAvailable || failedThisMinute || !port.ready() {
-		return nil
+	if job.Pause != nil || !job.OwnerAvailable || failedThisMinute {
+		return through, nil
+	}
+	if !port.ready() {
+		return after, nil
 	}
 	if job.Pending != nil {
 		if entry.routineHold {
-			return nil
+			return through, nil
 		}
 		admission, err := port.wakeAdmissionMs()
 		if err != nil {
-			return err
+			return after, err
 		}
 		if now >= admission {
 			w.runSlot(job, job.Pending.SlotMs, port, report)
 		}
-		return nil
+		return through, nil
 	}
 	calendar, failure := orchestration.JobCalendar(job.Schedule)
 	if failure != nil {
-		return ErrInvalid
+		return after, ErrInvalid
 	}
-	if _, done := w.recovered[job.ID]; w.missedFrom != 0 && !done {
-		// The last time that passed since the last clock covers all of them.
-		slot, exists, err := newestMissed(calendar, job, w.missedFrom, int64(now))
+	if through-after > minuteMillis {
+		// The computer slept, no clock ran, or many jobs were due together. The
+		// last time that passed covers all of them.
+		slot, exists, err := newestMissed(calendar, job, after, through)
 		if err != nil {
-			return ErrInvalid
+			return after, ErrInvalid
 		}
-		if exists {
-			w.runSlot(job, slot, port, report)
+		if exists && w.runSlot(job, slot, port, report) == slotNotStarted {
+			return after, nil
 		}
-		if port.ready() {
-			if w.recovered == nil {
-				w.recovered = make(map[string]struct{})
-			}
-			w.recovered[job.ID] = struct{}{}
+		if exists || after >= w.first || through-w.first > minuteMillis {
+			return through, nil
 		}
-		if exists {
-			return nil
-		}
+		// A new clock scans its first minute also for a job that just changed.
+		after = w.first
 	}
-	for port.ready() {
+	for {
 		slot, exists, err := calendar.NextAfter(after)
 		if err != nil {
-			return ErrInvalid
+			return after, ErrInvalid
 		}
-		if !exists || slot > int64(now) {
-			break
+		if !exists || slot > through {
+			return through, nil
 		}
 		if slot <= after {
-			return ErrInvalid
+			return after, ErrInvalid
 		}
-		after = slot
-		if !w.runSlot(job, slot, port, report) || entry.routineHold {
-			break
+		switch w.runSlot(job, slot, port, report) {
+		case slotNotStarted:
+			return after, nil
+		case slotEndsJob:
+			return through, nil
+		}
+		if after = slot; entry.routineHold {
+			return through, nil
 		}
 	}
-	return nil
 }
+
+// slotResult is what one time of a job means for its later ones.
+type slotResult uint8
+
+const (
+	slotAccepted   slotResult = iota
+	slotEndsJob               // held, waiting, paused, or failed: the later times do not run
+	slotNotStarted            // nothing was sent, so the time stays due
+)
 
 // newestMissed is the newest time of a job after from. The job must have been as
 // it is now at that time.
@@ -162,10 +182,10 @@ func newestMissed(calendar *jobcalendar.Schedule, job core.OrchJob, from, throug
 	return calendar.NewestBetween(from, through)
 }
 
-func (w *Window) runSlot(job core.OrchJob, slot int64, port jobPassPort, report *JobPassReport) bool {
+func (w *Window) runSlot(job core.OrchJob, slot int64, port jobPassPort, report *JobPassReport) slotResult {
 	if !port.ready() {
 		report.Complete = false
-		return false
+		return slotNotStarted
 	}
 	result, err := port.run(job, slot)
 	code := "TICK_PROTOCOL_INVALID"
@@ -180,16 +200,16 @@ func (w *Window) runSlot(job core.OrchJob, slot int64, port jobPassPort, report 
 				} else {
 					report.Recovered++
 				}
-				return true
+				return slotAccepted
 			}
 		case core.OrchJobRunHeld:
 			report.Held++
-			return false
+			return slotEndsJob
 		case core.OrchJobRunWaiting:
 			report.Waiting++
-			return false
+			return slotEndsJob
 		case core.OrchJobRunPaused:
-			return false
+			return slotEndsJob
 		}
 	}
 	report.Complete = false
@@ -199,18 +219,21 @@ func (w *Window) runSlot(job core.OrchJob, slot int64, port jobPassPort, report 
 	w.failed[job.ID] = struct{}{}
 	// Without the lease or the schema this clock may not write, and a stopped
 	// clock did not start the slot.
-	stored := !errors.Is(err, ErrLeaseLost) && !errors.Is(err, errSchemaChanged) && !errors.Is(err, errStopped) &&
-		port.recordFailure(job, slot, code, jobFailureMessage(code, err))
+	outcome := slotEndsJob
+	if errors.Is(err, ErrLeaseLost) || errors.Is(err, errSchemaChanged) || errors.Is(err, errStopped) {
+		outcome = slotNotStarted
+	}
+	stored := outcome == slotEndsJob && port.recordFailure(job, slot, code, jobFailureMessage(code, err))
 	if len(report.Failures) == 32 {
 		report.OmittedFailures++
-		return false
+		return outcome
 	}
 	recorded := slot
 	if job.Pending != nil {
 		recorded = job.Pending.SlotMs
 	}
 	report.Failures = append(report.Failures, jobFailure{job.ID, slot, core.OrchJobOperationID(job, recorded), code, stored})
-	return false
+	return outcome
 }
 
 func jobFailureCode(err error) string {

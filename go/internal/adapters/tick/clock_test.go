@@ -239,7 +239,7 @@ func TestForegroundClockSkipsRollbackAndNeverReconstructsAbsence(t *testing.T) {
 			if now == 180_000 {
 				cancel()
 			}
-			_, err := w.Observe(now)
+			err := w.Observe(now)
 			return JobPassReport{Complete: true}, err
 		},
 	}
