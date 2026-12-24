@@ -9,7 +9,7 @@ on:
       panel: { type: string, default: '["closed"]' }
       scroll: { type: boolean, default: false }
       few_comments: { type: boolean, default: false }
-      what: { type: string, default: '["tabs"]', description: 'tabs, large (two pages of 600 blocks), agent (a page written meanwhile), kept (memory of a kept page)' }
+      what: { type: string, default: '["tabs"]', description: 'tabs, large (two pages of 600 blocks), large-no-diagrams, agent (a page written meanwhile), kept (memory of a kept page)' }
       why: { type: boolean, default: false, description: 'Traces name what made each style pass needed' }
       base: { type: string, default: '', description: 'A commit to measure in the same job, in turns' }
 permissions: {}
@@ -95,7 +95,8 @@ jobs:
           PANEL: ${{ matrix.panel }}
           SCROLL: ${{ inputs.scroll }}
           FEW_COMMENTS: ${{ inputs.few_comments }}
-          LARGE: ${{ matrix.what == 'large' }}
+          LARGE: ${{ startsWith(matrix.what, 'large') }}
+          NO_DIAGRAMS: ${{ matrix.what == 'large-no-diagrams' }}
           AGENT: ${{ matrix.what == 'agent' }}
           KEPT: ${{ matrix.what == 'kept' }}
           BASE: ${{ inputs.base }}

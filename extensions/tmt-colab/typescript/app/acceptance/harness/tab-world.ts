@@ -113,7 +113,8 @@ export function large(n, BLOCKS = 600) {
         categories: ['Mon', 'Tue', 'Wed'],
         series: [{ name: 'Runs', values: [i, 40, 90] }],
       });
-    else if (i % 120 === 31)
+    // NO_DIAGRAMS: a line of text stands in each diagram's place, so the count of blocks is the same.
+    else if (i % 120 === 31 && process.env.NO_DIAGRAMS !== 'true')
       add('diagram', `flowchart LR\n  A${i}[Plan] --> B${i}[Build] --> C${i}[Ship]`);
     else if (i % 120 === 61)
       add('mockup', undefined, {
@@ -179,7 +180,7 @@ export async function buildTabWorld(world, { fewComments = false, large: onlyLar
         writeFileSync(file, JSON.stringify(ops.slice(from, from + 250)));
         await colab('block', 'batch', id, '--file', file);
       }
-      pages[`Large${n}`].what = '600 blocks of all kinds, the page of QA';
+      pages[`Large${n}`].what = process.env.NO_DIAGRAMS === 'true' ? '600 blocks, the page of QA without its diagrams' : '600 blocks of all kinds, the page of QA';
     }
     return { door, owner, pages };
   }
