@@ -2,8 +2,8 @@
 
 **Not in a released build.** It needs the build tag `colabshare` and listens on loopback only (#8980).
 
-The share service is Colab's server code as a process of its own, with a space of its own: `space.db`, the
-[page store](colab-v1.md#the-page-store-8101), comments, trash and limits as in [colab-v1](colab-v1.md). It has no
+The share service is Colab's server code as a process of its own. It keeps its pages, with their comments, in a
+[page store](colab-v1.md#the-page-store-8101) of its own and has no `space.db`. Trash and limits are as in [colab-v1](colab-v1.md). It has no
 Remote, no devices, no agents and no pairing. Other people reach a page in it by an **address**.
 
 A shared page has one home, the service. The page it was copied from stays where it was and is not kept in step.
@@ -16,8 +16,7 @@ same folder does not start, nor does one that cannot write there, and each says 
 
 | In `DIR/colab`         | What it is                                                                                               |
 | ---------------------- | -------------------------------------------------------------------------------------------------------- |
-| `space.db`, `pages.db` | Both databases. The addresses are a table in `pages.db`                                                  |
-| `owner.key`            | The space's key, as in any space                                                                         |
+| `pages.db`             | The page store: the pages, their addresses and their comments                                            |
 | `pages.key`            | The key of the page store, which lies in the folder here and nowhere else                                |
 | `share.key`            | The key of whoever shares, made at the first start. The start prints this path, not the key              |
 | `files/<object ID>`    | A picture or file: one sealed object each, in the [binary form](colab-v1.md#immutable-encrypted-objects) |
@@ -30,17 +29,18 @@ same folder does not start, nor does one that cannot write there, and each says 
   many addresses are open.
 - **Backup:** `tmt colab backup TO --service DIR`, also while the service runs, or a copy of the whole `DIR` while it is stopped.
   Both hold keys, addresses and files. The first is checked as [a backup](colab-v1.md#backups-8101) is.
-- The space is marked, so that an older release and `tmt colab serve` refuse it.
+- `tmt colab serve` refuses the folder. The service refuses the folder of a Colab, and one with a `space.db` from an unreleased build. It
+  changes nothing in it, and names the commands that end those shares with the build that made them, or begin with a new folder.
 
 ## Addresses
 
-The table exists only in the space of a service. It does not change the version of the page store.
+The tables for addresses and comments exist only in a service's page store. They do not change its version.
 
 An address opens **one page**, to view or to edit, for a browser or for MCP. Its secret is 32 random bytes, as base64url.
 
 | Column          | Holds                                                                   |
 | --------------- | ----------------------------------------------------------------------- |
-| `id`            | A random UUID. It also signs for the comments made through this address |
+| `id`            | A random UUID                                                           |
 | `hash`          | SHA-256 of the secret, unique. The service stores nothing else of it    |
 | `page`          | The page                                                                |
 | `edit`          | 1 or 0                                                                  |
@@ -53,14 +53,23 @@ http://127.0.0.1:7444/<page ID>#<secret>        browser
 http://127.0.0.1:7444/mcp/<page ID>/<secret>    MCP
 ```
 
-- **Checked** when a request or connection starts, with every message, and again in the transaction that stores a change. A comment
-  is stored under the same lock that an end takes.
+- **Checked** when a request or connection starts, with every message, and again in the transaction that stores a change, a comment
+  or a file's place in the page's list.
 - **Ending** one closes its open connections. Once it is answered, nothing more is stored or sent through it.
 - An unknown page, an unknown secret, an ended one, one of the other kind and one of another page get the same answer.
 - One write touches one page: the check of the address and the change are in one transaction. No request needs two pages.
 - **What it may do** follows [a guest](colab-v1.md#a-guest-8764): `GuestMay` checks the result of each change, for everybody. An
   address to view changes nothing and writes no comment.
 - A comment is changed or deleted only through the address that made it.
+
+## Comments
+
+A comment is one row, and the thread that it opens is one more. A change replaces the comment's row. Names, texts and places are sealed with the page's key, and the
+writer's ID comes from that key, the address and the `person`. `operation` is the comment's ID, so the same request again adds nothing.
+
+A page holds at most **2,000 comments** and **2 MiB** of their text, and one comment at most 16 KiB. Deleted ones count, as their rows
+stay until the page goes. One more is refused with `COLAB_CAPACITY`, and nothing is stored. With these limits every comment of a full page
+[comes home](#for-whoever-shares) with its text and files.
 
 ## Requests
 
@@ -84,7 +93,7 @@ block with code runs in a frame of another origin, which cannot read the address
 A file comes as `multipart/form-data` with one part, whose field `name` is a new UUID that the browser made and whose `filename` is the file's name.
 It has 1 byte to 8 MiB, and a page has at most 128 files and 55 MiB of them, also counting those that no block shows. This is less than a page can hold at home, so they all find room there. After the answer the file is on the disk,
 and the tab writes the block that shows it as any other change; a block that names an unknown file is refused. Nobody can read the file
-before a block shows it. The same request again is no error and adds nothing. After `SHARE_EXISTS` the browser takes a new ID. At most 16 files come in at once, from all visitors together. One more gets 503, so a tab sends its files one after the other and tries again a little later. A file that no block shows when the sharing stops does not go home.
+before a block shows it. The same request again is no error and adds nothing. After `SHARE_EXISTS`, which means another file with this ID, the browser takes a new ID. At most 16 files come in at once, from all visitors together. One more gets 503, so a tab sends its files one after the other and tries again a little later. A file that no block shows when the sharing stops does not go home.
 
 The requests of `/api/guest/` carry `Authorization: Bearer <secret>`. 401 means that the address was ended or never was one.
 Any other failure means: try again.
@@ -124,9 +133,8 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 
 - **Whoever shares makes the secret** and sends its hash. They store the address first, so a lost answer loses none.
 - **Publishing** is one `multipart/form-data` request. The first part, `page`, is JSON `{title[, icon], blocks, addresses}` with at least one
-  address. Each further part, `file`, has the ID that the blocks use as its field `name` and the file's name as `filename`. A page is there with all its files or
-  not at all. Nobody reaches it before its addresses are stored, all in one step. After a kill between the two, the same request completes
-  it; files of no page are removed at the next start. The page ID is new and chosen by
+  address. Each further part, `file`, has the ID that the blocks use as its field `name` and the file's name as `filename`. A page is there with all its files and
+  addresses or not at all: the files are stored first, then the page with its addresses in one transaction. Files of no page, which a kill can leave, are removed at the next start. The page ID is new and chosen by
   whoever shares. The same request again is no error. An ID that another page has, or a removed one had, is `SHARE_EXISTS`.
 - **To stop sharing** they end every address, read the page and its files, store them at home, and then remove the page here. Nobody writes
   once the addresses are ended. If reading or storing fails, the page is still here, closed, and they can do it again.

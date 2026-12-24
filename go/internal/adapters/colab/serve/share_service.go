@@ -14,15 +14,18 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 )
 
-// ShareService lets people and agents use single pages by an address. It is a
-// serve with a space of its own that has no Remote, devices or agents, and it
+// ShareService lets people and agents use single pages by an address. It has
+// no space, Remote, devices or agents, only the page store and the files, and it
 // answers only what share_door.go lists. See share-service-v1.md.
 type ShareService struct {
 	*Server
+	pages    *sharepage.Service
+	store    *pagestore.Store
 	listener net.Listener
 	hosts    []string
 	key      [32]byte // the hash of the key of whoever shares
@@ -32,7 +35,6 @@ type ShareService struct {
 	mcp      map[string]int
 	mcpGate  sync.Mutex
 	publish  sync.Mutex
-	turns    sync.Map // one MCP writer's edits at a time, by address
 	ctx      context.Context
 	end      context.CancelFunc
 	// Version is what an MCP client hears of the service.
@@ -47,8 +49,6 @@ const (
 	shareRequestsOfOne = 16
 )
 
-var sourceOfBlocks = sha256.Sum256(nil)
-
 // OpenShare opens the folder of a share service, or makes it, and listens on
 // this machine. Port 0 takes a free one.
 func OpenShare(ctx context.Context, dir, exe string, port int, app *App) (_ *ShareService, err error) {
@@ -56,14 +56,14 @@ func OpenShare(ctx context.Context, dir, exe string, port int, app *App) (_ *Sha
 	if err != nil {
 		return nil, err
 	}
-	s, err := openOwner(ctx, root, exe, false, opening{share: true})
-	if errors.Is(err, colabstore.ErrAlreadyServing) {
+	h := &ShareService{requests: make(chan struct{}, shareRequests), opening: make(chan struct{}, shareOpening), uploads: make(chan struct{}, uploads), mcp: map[string]int{}}
+	if err = h.open(ctx, root); errors.Is(err, colabstore.ErrAlreadyServing) {
 		return nil, errors.New("a share service is running already on " + root)
 	}
 	if err != nil {
 		return nil, err
 	}
-	h := &ShareService{Server: s, requests: make(chan struct{}, shareRequests), opening: make(chan struct{}, shareOpening), uploads: make(chan struct{}, uploads), mcp: map[string]int{}}
+	s := h.Server
 	h.ctx, h.end = context.WithCancel(context.Background())
 	defer func() {
 		if err != nil {
@@ -71,15 +71,13 @@ func OpenShare(ctx context.Context, dir, exe string, port int, app *App) (_ *Sha
 			err = errors.Join(err, s.release())
 		}
 	}()
-	_ = s.owner.Store.UseLog(ctx) // as in a serve
 	s.equip(root, exe, app)
-	s.guests = map[*guestPeer]bool{}
 	key, err := shareKey(filepath.Join(root, "colab"))
 	if err != nil {
 		return nil, err
 	}
 	h.key = sha256.Sum256([]byte(key))
-	if err := s.tidyFiles(ctx); err != nil {
+	if err := h.tidyFiles(ctx); err != nil {
 		log.Printf("colab share: files that no page has stay for now: %v", err)
 	}
 	h.listener, err = (&net.ListenConfig{}).Listen(ctx, "tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
@@ -111,13 +109,13 @@ func (h *ShareService) OpenAddresses(ctx context.Context) (n int, err error) {
 	return n, err
 }
 
-func (h *ShareService) addresses() *pagestore.Store { return h.owner.Pages.Local }
+func (h *ShareService) addresses() *pagestore.Store { return h.store }
 
 // Run answers until ctx ends, and then finishes what was admitted.
 func (h *ShareService) Run(ctx context.Context) error {
 	s := h.Server
 	server := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0)}
-	cleaned, written := s.idleLoop(ctx), s.writeBackLoop(ctx)
+	tended := h.tendLoop(ctx)
 	stopped := context.AfterFunc(ctx, func() {
 		h.end()
 		s.Stop()
@@ -141,8 +139,7 @@ func (h *ShareService) Run(ctx context.Context) error {
 		g.end()
 	}
 	s.hub.Unlock()
-	cleaned()
-	written()
+	tended()
 	s.tunnels.Wait()
 	return errors.Join(err, s.release())
 }
@@ -158,19 +155,47 @@ func (h *ShareService) Close() error {
 // comes through them, and none of their connections is open.
 func (h *ShareService) endAddresses(ctx context.Context, id, page string) error {
 	s := h.Server
-	s.writer.Lock()
-	defer s.writer.Unlock()
-	s.hub.Lock()
-	defer s.hub.Unlock()
-	ended, err := h.addresses().EndAddresses(ctx, id, page, uint64(time.Now().UnixMilli()))
-	if err != nil {
-		return err
-	}
-	for g := range s.guests {
-		if slices.Contains(ended, g.who.member) {
-			g.end()
-			s.owner.Pages.EndGuest(g.who.page, g.who.member)
+	return h.pages.End(ctx, id, page, time.Now(), func(ended []string) {
+		s.hub.Lock()
+		defer s.hub.Unlock()
+		for g := range s.guests {
+			if slices.Contains(ended, g.who.member) {
+				g.end()
+				h.pages.Pages.EndGuest(g.who.page, g.who.member)
+			}
 		}
-	}
-	return nil
+	})
 }
+
+// tendLoop removes what is past its time, until ctx ends.
+func (h *ShareService) tendLoop(ctx context.Context) func() {
+	done := make(chan struct{})
+	// The same timer-started worker as watchRelease.
+	time.AfterFunc(0, func() {
+		defer close(done)
+		ticker := time.NewTicker(idlePoll)
+		defer ticker.Stop()
+		for {
+			h.pages.Pages.Tend(ctx, time.Now(), func() ([]string, error) { return h.store.Pages(ctx) })
+			select {
+			case <-ctx.Done():
+				return
+			case <-h.closed:
+				return
+			case <-ticker.C:
+			}
+		}
+	})
+	return func() { <-done }
+}
+
+// Commented has the tabs on a page read its comments again.
+func (h *ShareService) Commented(page string) {
+	h.hub.Lock()
+	defer h.hub.Unlock()
+	h.guestThreadsDue(page)
+}
+
+func (h *ShareService) DiskRefuses(err error) bool { return colabstore.DiskRefuses(err) }
+
+func (h *ShareService) Report(err error) { log.Printf("colab share: %v", err) }

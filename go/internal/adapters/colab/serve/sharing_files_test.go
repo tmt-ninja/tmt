@@ -16,10 +16,20 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagefile"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/extobjects"
 )
+
+type withoutList struct {
+	nativePage
+	err error
+}
+
+func (w withoutList) PublishList(context.Context, string, string, [32]byte, colabmodel.DocumentAttachmentChange) error {
+	return w.err
+}
 
 // addThere puts a picture on the only page of the service, as a visitor does.
 func (h *fakeShare) addThere(t *testing.T, block, file string, data []byte) {
@@ -149,7 +159,7 @@ func TestAPageHasRoomForFilesUpToBothLimits(t *testing.T) {
 		{page(4, fmt.Sprint(large)), []uint64{large, large, large, large}, false},
 		{nil, slices.Repeat([]uint64{large}, 8), false},
 	} {
-		if room, err := objectchannel.Room(c.listed, objectchannel.PageBytes, c.more...); err != nil || room != c.room {
+		if room, err := pagefile.Room(c.listed, pagefile.PageBytes, c.more...); err != nil || room != c.room {
 			t.Error(len(c.listed), len(c.more), room, err)
 		}
 	}

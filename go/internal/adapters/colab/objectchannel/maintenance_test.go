@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagefile"
 	model "github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	wire "github.com/tmt-ninja/tmt/go/internal/extobjects"
 	"github.com/tmt-ninja/tmt/go/internal/extobjects/carrier"
@@ -30,7 +31,7 @@ func TestMedia(t *testing.T) {
 	for _, tc := range v.Cases {
 		input, err := hex.DecodeString(tc.Hex)
 		check(t, err)
-		if actual := mediaType(input); actual != tc.MediaType {
+		if actual := pagefile.MediaType(input); actual != tc.MediaType {
 			t.Fatalf("%s: got %s, want %s", tc.Name, actual, tc.MediaType)
 		}
 	}

@@ -2,14 +2,28 @@ package pageowner
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
+	"maps"
+	"slices"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 // Beside keeps what a shared page has besides its text, where no space.db does.
 // A handle is good for as long as it is for Store. Each implementation runs
 // storetest.RunBeside.
 type Beside interface {
+	// Fresh makes the key of a new page and stores nothing, so that the page's
+	// files can be sealed first.
+	Fresh(page string) (*colabpage.Page, error)
+	// Publish stores a fresh page with its first addresses, all of it or nothing.
+	// hashes are of their secrets. An address or a page whose ID another one has
+	// is ErrAddressTaken or ErrPageTaken, also when that page was deleted.
+	Publish(ctx context.Context, p *colabpage.Page, at uint64, parts map[string][]byte, hashes [][32]byte, list []colabpage.Address) error
 	// Threads are the page's comments, the oldest thread first and each in the
 	// order of its numbers. A deleted comment has no body.
 	Threads(ctx context.Context, p *colabpage.Page) ([]colabpage.Thread, error)
@@ -18,4 +32,143 @@ type Beside interface {
 	// ErrStale if the comment or its number is not the next one, ErrNoThread if
 	// the thread is missing and ErrFull at a limit.
 	Say(ctx context.Context, p *colabpage.Page, said colabpage.Said) error
+}
+
+// SharedStore keeps pages that live nowhere else. A step of its Save that names
+// a guest and no writer is refused with ErrDenied as well, once the guest may
+// not write.
+type SharedStore interface {
+	Store
+	Beside
+}
+
+// NewSharedSet has the owners of pages that people reach by an address. The
+// store is all there is of them.
+func NewSharedSet(store SharedStore, report func(error)) *Set {
+	s := NewSet(store, nil, nil, report)
+	s.beside, s.guestFiles = store, true
+	return s
+}
+
+// Publish stores a fresh page.
+func (s *Set) Publish(ctx context.Context, p *colabpage.Page, content colabschema.PageState, hashes [][32]byte, list []colabpage.Address, now time.Time) error {
+	if s.beside == nil {
+		return ErrDenied
+	}
+	step, err := firstStep(content, uint64(now.UnixMilli()))
+	if err != nil {
+		return err
+	}
+	if len(step.Trash) > 0 {
+		return ErrInvalid
+	}
+	return s.beside.Publish(ctx, p, uint64(now.UnixMilli()), step.Parts, hashes, list)
+}
+
+// Commenter is who writes a comment: the address they came through, which gives
+// them the right, and the person, whom their browser names.
+type Commenter struct{ Address, Person, Name string }
+
+// Handle is what the page's own keys are made from. See colabpage.Handle.
+func (p *Page) Handle() colabpage.Handle {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.page.Handle
+}
+
+// WriterOf names a person's comments for everybody. It takes the page's key, so
+// nobody can tell the person from it.
+func WriterOf(page colabpage.Handle, address, person string) string {
+	return NamedID(page.Hash([]byte("tmt-colab-share-person-v2:" + address + ":" + person)))
+}
+
+// NamedID makes an ID that is always the same for these bytes.
+func NamedID(sum []byte) string {
+	sum = slices.Clone(sum[:16])
+	sum[6], sum[8] = sum[6]&15|64, sum[8]&63|128
+	raw := hex.EncodeToString(sum)
+	return raw[:8] + "-" + raw[8:12] + "-" + raw[12:16] + "-" + raw[16:20] + "-" + raw[20:]
+}
+
+// Threads are the page's comments.
+func (p *Page) Threads(ctx context.Context) ([]colabpage.Thread, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.beside == nil {
+		return nil, ErrDenied
+	}
+	return p.beside.Threads(ctx, p.page)
+}
+
+// Comment stores a comment. operation becomes the ID of a new one, so that the
+// same request again adds nothing.
+func (p *Page) Comment(ctx context.Context, by Commenter, operation string, c colabpage.GuestComment, now time.Time) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.beside == nil {
+		return ErrDenied
+	}
+	threads, err := p.beside.Threads(ctx, p.page)
+	if err != nil {
+		return err
+	}
+	writer := WriterOf(p.page, by.Address, by.Person)
+	if c.Message == "" {
+		if _, own := colabpage.GuestOwn(threads, writer, operation); own != nil && own.Body == c.Body {
+			return nil
+		}
+	}
+	live := func(id string) bool { return p.now.Blocks[id] != nil }
+	placed, err := c.Place(threads, live, writer, [2]string{operation, operation})
+	if err != nil {
+		return err
+	}
+	return p.beside.Say(ctx, p.page, colabpage.Said{Guest: by.Address, Writer: writer, Name: by.Name, At: uint64(now.UnixMilli()), Placed: placed})
+}
+
+// FileEntry is a file as a page's list has it.
+func FileEntry(file colabmodel.AttachmentDescriptor) (map[string]any, error) {
+	raw, err := json.Marshal(file)
+	if err != nil {
+		return nil, err
+	}
+	var entry object
+	err = decode(raw, &entry)
+	return entry, err
+}
+
+// Take removes a page for good.
+func (s *Set) Take(ctx context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.delete(ctx, id)
+}
+
+// ListFile adds a file to the page's list, for an address. Its bytes are stored
+// already. The tabs that are open can show it from now on.
+func (p *Page) ListFile(ctx context.Context, address string, file colabmodel.AttachmentDescriptor, now time.Time) error {
+	entry, err := FileEntry(file)
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.beside == nil {
+		return ErrDenied
+	}
+	want := p.now.PageState
+	want.Meta = maps.Clone(want.Meta)
+	listed, _ := want.Meta["attachments"].([]any)
+	want.Meta["attachments"] = append(slices.Clone(listed), entry)
+	result := colabschema.ReplaceContent(p.now.PageState, nil, want)
+	applied := colabschema.AppliedChange{Revision: p.now.revision + 1, Ops: result.Ops}
+	next, step, err := p.now.step(applied, result, nil, nil, maker{}, uint64(now.UnixMilli()))
+	if err != nil {
+		return err
+	}
+	step.Guest = address
+	if err = p.save(ctx, []*colabpage.Step{step}, next); err == nil {
+		p.tell(applied)
+	}
+	return err
 }

@@ -20,6 +20,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagefile"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -662,7 +663,7 @@ func (s *Server) filesHome(ctx context.Context, w shares.Workspace, p shares.Pag
 	if len(missing) == 0 {
 		return names, nil
 	}
-	if room, err := objectchannel.Room(cut.Listed, objectchannel.PageBytes, sizes...); err != nil {
+	if room, err := pagefile.Room(cut.Listed, pagefile.PageBytes, sizes...); err != nil {
 		return nil, err
 	} else if !room {
 		return nil, colabstore.ErrCapacity // before any of them is on the page

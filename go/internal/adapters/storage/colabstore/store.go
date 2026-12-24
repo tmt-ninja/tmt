@@ -25,10 +25,6 @@ var stateFiles = []string{
 // owns the native serve lifecycle lock before invoking this path. warn, if
 // supplied, reports best-effort incremental vacuum preparation failures.
 func Open(ctx context.Context, root string, warn func(error)) (*Store, error) {
-	return open(ctx, root, warn, false)
-}
-
-func open(ctx context.Context, root string, warn func(error), shared bool) (*Store, error) {
 	layout, err := extstate.OpenLayout(root, "colab", stateFiles)
 	if err != nil {
 		return nil, err
@@ -41,7 +37,7 @@ func open(ctx context.Context, root string, warn func(error), shared bool) (*Sto
 	if err := prepareDatabase(layout.Directory, !exists); err != nil {
 		return nil, err
 	}
-	return openStore(ctx, path, true, true, shared, warn)
+	return openStore(ctx, path, true, true, warn)
 }
 
 // Read opens an existing store without creating files or upgrading its schema.
@@ -65,10 +61,10 @@ func openExisting(ctx context.Context, root string, writable bool) (*Store, erro
 	if !exists {
 		return nil, os.ErrNotExist
 	}
-	return openStore(ctx, path, writable, false, false, nil)
+	return openStore(ctx, path, writable, false, nil)
 }
 
-func openStore(ctx context.Context, path string, write, upgrade, shared bool, warn func(error)) (*Store, error) {
+func openStore(ctx context.Context, path string, write, upgrade bool, warn func(error)) (*Store, error) {
 	db, err := openColabSQLite(path, write)
 	if err != nil {
 		return nil, err
@@ -80,9 +76,6 @@ func openStore(ctx context.Context, path string, write, upgrade, shared bool, wa
 		}
 	}()
 	version, err := checkVersion(ctx, db, path)
-	if err == nil {
-		err = admitShared(ctx, db, shared)
-	}
 	if err != nil {
 		return nil, err
 	}

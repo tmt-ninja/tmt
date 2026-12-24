@@ -43,6 +43,8 @@ persistence remain proposals in the [storage design](../../../../extensions/tmt-
 | `go/internal/adapters/colab/pageops`                                              | The operations on blocks that every way in uses. Stores nothing.             |
 | `go/internal/adapters/colab/pagemcp`                                              | The MCP tools of a shared page over `pageops.Visit`. Stores nothing.         |
 | `go/internal/adapters/colab/shares`                                               | What this Colab shares, with keys and addresses; client of the service.      |
+| `go/internal/adapters/colab/sharepage`                                            | What a share service does with its pages, wherever it runs. Knows no store.  |
+| `go/internal/adapters/colab/pagefile`                                             | Seals and measures the files of a page.                                      |
 | `go/internal/adapters/colab/pageowner` and `colabstore/pagestore`                 | The owner of each page and its local sealed store.                           |
 | `extensions/tmt-colab/typescript/colab-client`                                    | WebCrypto primitives tested against the shared vectors.                      |
 | `extensions/tmt-colab/typescript/app`                                             | Trusted parent chrome, renderer, fold Worker, writer, Ask and browser tests. |
@@ -600,7 +602,8 @@ group and socket after stop.
   database would take `colabstore`'s place and file storage the place of Remote's attachment files. Several
   serves on one database would need a lease with a number that grows with each owner, checked by the store
   inside every write transaction, so that a serve that lost the lease cannot write (#8232).
-- A share service is a `serve.Server` with a space of its own and no Remote, devices or agents. `serve/share_service.go`
+- A share service has a page store and no `space.db`, Remote, devices or agents. `sharepage` has its rules and compiles for WebAssembly; its store
+  also runs `storetest.RunBeside`, for addresses and comments. `serve/share_service.go`
   opens and runs it, `share_door.go` and `share_owner.go` are all it answers, `share_store.go` has its folder and files, and
   `pagestore/addresses.go` its addresses. Its browsers use the connection of Remote's guests (`serve/guest.go`). The command
   exists only in a build with the tag `colabshare`. The [contract](../../../../extensions/tmt-colab/contracts/share-service-v1.md) has the behavior.

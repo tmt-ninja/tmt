@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -13,6 +14,7 @@ import (
 // RunBeside checks what a store keeps besides the text of shared pages.
 func RunBeside(t *testing.T, fresh func(*testing.T) Fixture) {
 	t.Run("Comments", func(t *testing.T) { checkComments(t, fresh(t)) })
+	t.Run("Publish", func(t *testing.T) { checkPublish(t, fresh(t)) })
 	t.Run("CommentLimits", func(t *testing.T) { checkCommentLimits(t, fresh(t)) })
 }
 
@@ -166,4 +168,53 @@ func checkCommentLimits(t *testing.T, f Fixture) {
 	fill(page, "x", colabpage.PageComments)
 	must(t, f.Delete(ctx, page))
 	fill(page, strings.Repeat("x", colabpage.CommentBytes), colabpage.CommentsText/colabpage.CommentBytes)
+}
+
+func checkPublish(t *testing.T, f Fixture) {
+	ctx, s := t.Context(), f.Store.(pageowner.Beside)
+	guest, _ := f.Invite("")
+	list := []colabpage.Address{{ID: uuid(1), Page: page, Edit: true, Kind: colabpage.BrowserAddress, Made: now}, {ID: uuid(2), Page: page, Kind: colabpage.MCPAddress, Name: "Robin", Made: now}}
+	hashes := [][32]byte{{1}, {2}}
+	fresh := func() *colabpage.Page {
+		t.Helper()
+		p, err := s.Fresh(page)
+		must(t, err)
+		return p
+	}
+	publish := func() error { return s.Publish(ctx, fresh(), now, parts("One"), hashes, list) }
+	want(t, s.Publish(ctx, fresh(), now, parts("One"), nil, nil), colabpage.ErrDenied)
+	absent(t, f)
+	restore := f.Full()
+	big := s.Publish(ctx, fresh(), now, parts(strings.Repeat("a", 128<<10)), hashes, list)
+	restore()
+	if !f.IsFull(big) {
+		t.Fatal("no capacity error", big)
+	}
+	absent(t, f)
+	list[1].ID = list[0].ID // the second address is refused, so there is no page either
+	want(t, publish(), colabpage.ErrAddressTaken)
+	absent(t, f)
+	list[1].ID = uuid(2)
+	made := fresh()
+	must(t, s.Publish(ctx, made, now, parts("One"), hashes, list))
+	want(t, publish(), colabpage.ErrPageTaken)
+	p := load(t, f, page)
+	if !bytes.Equal(made.Hash([]byte("a")), p.Hash([]byte("a"))) {
+		t.Fatal("the page has another key than its files")
+	}
+	file := func(guest string) error {
+		return f.Save(ctx, p, []*colabpage.Step{{Change: colabpage.Change{Revision: p.Revision + 1, At: now}, Guest: guest, Parts: map[string][]byte{"meta": []byte(`{"title":"Two"}`)}}})
+	}
+	want(t, file(guest), colabpage.ErrDenied)
+	want(t, file(uuid(2)), colabpage.ErrDenied) // it may only view
+	must(t, file(uuid(1)))
+	for _, err := range f.End(uuid(1), func() error { return file(uuid(1)) }) {
+		want(t, err, colabpage.ErrDenied)
+	}
+	if again := load(t, f, page); again.Revision != 2 {
+		t.Fatal("a refused step was stored", again.Revision)
+	}
+	must(t, f.Delete(ctx, page))
+	want(t, publish(), colabpage.ErrPageTaken)
+	absent(t, f)
 }

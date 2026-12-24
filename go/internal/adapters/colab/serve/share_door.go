@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"errors"
 	"net/http"
 	"slices"
@@ -16,8 +15,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagemcp"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
@@ -108,37 +108,23 @@ func (h *ShareService) failed(w http.ResponseWriter, err error) {
 		h.refuse(w, http.StatusUnauthorized, shareEnded)
 	case errors.Is(err, pageops.ErrViewOnly):
 		h.refuse(w, http.StatusForbidden, "SHARE_VIEW_ONLY")
-	case errors.Is(err, errFilesFull):
+	case errors.Is(err, sharepage.ErrFiles):
 		h.refuse(w, http.StatusConflict, "FILES_FULL")
 	case colabstore.DiskRefuses(err):
 		h.refuse(w, http.StatusInsufficientStorage, shareDisk)
-	case errors.Is(err, errShareUnknown), errors.Is(err, ErrAttachmentNotFound):
+	case errors.Is(err, sharepage.ErrUnknown), errors.Is(err, sharepage.ErrNoFile):
 		h.refuse(w, http.StatusNotFound, "NOT_FOUND")
-	case errors.Is(err, errShareOpen):
+	case errors.Is(err, sharepage.ErrOpen):
 		h.refuse(w, http.StatusConflict, "SHARE_OPEN")
-	case errors.Is(err, errShareExists), errors.Is(err, pagestore.ErrAddressTaken):
+	case errors.Is(err, sharepage.ErrTaken), errors.Is(err, colabpage.ErrPageTaken), errors.Is(err, colabpage.ErrAddressTaken):
 		h.refuse(w, http.StatusConflict, "SHARE_EXISTS")
 	case errors.Is(err, colabstore.ErrCapacity):
 		h.refuse(w, http.StatusRequestEntityTooLarge, "CAPACITY")
-	case errors.Is(err, errShareInvalid):
+	case errors.Is(err, sharepage.ErrInvalid):
 		h.refuse(w, http.StatusBadRequest, "INVALID")
 	default:
 		h.refuse(w, http.StatusServiceUnavailable, "UNAVAILABLE")
 	}
-}
-
-// address finds the open address of a page that has this secret. Whatever is
-// wrong with them, the answer is pageops.ErrEnded.
-func (h *ShareService) address(ctx context.Context, page, secret, kind string) (pagestore.Address, error) {
-	raw, ok := colabmodel.Binary(secret, 32)
-	if !ok || len(raw) != 32 || !colabmodel.ValidGeneratedID(page) {
-		return pagestore.Address{}, pageops.ErrEnded
-	}
-	a, err := h.addresses().FindAddress(ctx, page, sha256.Sum256(raw), kind)
-	if errors.Is(err, colabpage.ErrDenied) {
-		err = pageops.ErrEnded
-	}
-	return a, err
 }
 
 func bearer(r *http.Request) string {
@@ -167,7 +153,7 @@ func (h *ShareService) guest(w http.ResponseWriter, r *http.Request, rest string
 		return
 	}
 	defer release()
-	a, err := h.address(r.Context(), page, bearer(r), pagestore.BrowserAddress)
+	a, err := h.pages.Address(r.Context(), page, bearer(r), colabpage.BrowserAddress)
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -180,23 +166,15 @@ func (h *ShareService) guest(w http.ResponseWriter, r *http.Request, rest string
 		respond(w, http.StatusOK, object{"right": right})
 		return
 	}
-	data, err := h.guestFile(r.Context(), page, file)
+	data, err := h.pages.File(r.Context(), page, file, true)
 	if err == nil {
-		_, err = h.stillOpen(r.Context(), a.ID) // it may have ended meanwhile
+		_, err = h.pages.StillOpen(r.Context(), a.ID) // it may have ended meanwhile
 	}
 	if err != nil {
 		h.failed(w, err)
 		return
 	}
 	sendFile(w, data)
-}
-
-func (h *ShareService) stillOpen(ctx context.Context, id string) (pagestore.Address, error) {
-	a, err := h.addresses().OpenAddress(ctx, id)
-	if errors.Is(err, colabpage.ErrDenied) {
-		err = pageops.ErrEnded
-	}
-	return a, err
 }
 
 // guestTab is a tab's connection. The first message says its address.
@@ -245,7 +223,7 @@ func (h *ShareService) guestTab(w http.ResponseWriter, r *http.Request, page str
 	if err != nil || kind != websocket.MessageText || strict(raw, &open) != nil || open.Type != "open" || !colabmodel.ValidGeneratedID(open.Person) {
 		return
 	}
-	a, err := h.address(ctx, page, open.Secret, pagestore.BrowserAddress)
+	a, err := h.pages.Address(ctx, page, open.Secret, colabpage.BrowserAddress)
 	if err != nil {
 		return // the tab asks by GET, and hears why
 	}
@@ -258,7 +236,7 @@ func (h *ShareService) guestTab(w http.ResponseWriter, r *http.Request, page str
 	p.run()
 }
 
-func (h *ShareService) admitTab(ctx context.Context, conn *websocket.Conn, a pagestore.Address, person string) *guestPeer {
+func (h *ShareService) admitTab(ctx context.Context, conn *websocket.Conn, a colabpage.Address, person string) *guestPeer {
 	s := h.Server
 	s.hub.Lock()
 	defer s.hub.Unlock()
@@ -272,16 +250,16 @@ func (h *ShareService) admitTab(ctx context.Context, conn *websocket.Conn, a pag
 		return nil
 	}
 	// An end takes the hub's lock, and either finds this tab or is found here.
-	if _, err := h.stillOpen(ctx, a.ID); err != nil {
+	if _, err := h.pages.StillOpen(ctx, a.ID); err != nil {
 		return nil
 	}
 	return s.letIn(conn, h.visitorOf(a, person))
 }
 
 // visitorOf is one person at one address. The person is what their browser says.
-func (h *ShareService) visitorOf(a pagestore.Address, person string) visitor {
-	return visitor{page: a.Page, member: a.ID, device: a.ID, signer: signerOf(a.ID, person), view: !a.Edit, check: func(ctx context.Context, op colabstore.MemberOperation) error {
-		now, err := h.addresses().OpenAddress(ctx, a.ID)
+func (h *ShareService) visitorOf(a colabpage.Address, person string) visitor {
+	return visitor{page: a.Page, member: a.ID, device: a.ID, person: person, view: !a.Edit, shared: true, host: h, check: func(ctx context.Context, op colabstore.MemberOperation) error {
+		now, err := h.pages.StillOpen(ctx, a.ID)
 		if err != nil {
 			return err
 		}
@@ -292,13 +270,29 @@ func (h *ShareService) visitorOf(a pagestore.Address, person string) visitor {
 	}}
 }
 
-// signerOf names the writer of a person's comments. Without the owner's key
-// nobody can tell the person from it.
-func signerOf(address, person string) string {
-	sum := sha256.Sum256([]byte("tmt-colab-share-person-v1:" + address + ":" + person))
-	sum[6], sum[8] = sum[6]&15|64, sum[8]&63|128
-	raw := hex.EncodeToString(sum[:16])
-	return raw[:8] + "-" + raw[8:12] + "-" + raw[12:16] + "-" + raw[16:20] + "-" + raw[20:]
+func (h *ShareService) guestPage(ctx context.Context, id string) (*pageowner.Page, error) {
+	return h.pages.Page(ctx, id)
+}
+
+func (h *ShareService) guestComment(ctx context.Context, who visitor, name, operation string, c page.GuestComment) error {
+	return h.pages.Comment(ctx, who.page, pageowner.Commenter{Address: who.member, Person: who.person, Name: name}, operation, c, time.Now())
+}
+
+func (h *ShareService) guestThreads(ctx context.Context, who visitor) (string, []page.Thread, []page.GuestReply, error) {
+	p, err := h.pages.Page(ctx, who.page)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	all, err := p.Threads(ctx)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	threads, writer := page.Conversations{Threads: all}.GuestThreads(), ""
+	if !who.view {
+		writer = who.writer(p)
+	}
+	markOwn(threads, writer)
+	return writer, threads, []page.GuestReply{}, nil
 }
 
 // markOwn marks what this writer said.
@@ -320,7 +314,7 @@ func (h *ShareService) mcpRequest(w http.ResponseWriter, r *http.Request, rest s
 		h.refuse(w, http.StatusNotFound, "NOT_FOUND")
 		return
 	}
-	a, err := h.address(r.Context(), page, secret, pagestore.MCPAddress)
+	a, err := h.pages.Address(r.Context(), page, secret, colabpage.MCPAddress)
 	if errors.Is(err, pageops.ErrEnded) {
 		h.refuse(w, http.StatusNotFound, shareEnded) // 401 starts a sign-in in a client
 		return
@@ -346,7 +340,7 @@ func (h *ShareService) mcpRequest(w http.ResponseWriter, r *http.Request, rest s
 			delete(h.mcp, a.ID)
 		}
 	}()
-	pagemcp.Serve(w, r, h.visit(a), h.Version)
+	pagemcp.Serve(w, r, h.pages.Visit(a), h.Version)
 }
 
 // isOwner checks the key of whoever shares.

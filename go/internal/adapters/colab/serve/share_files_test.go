@@ -2,19 +2,20 @@ package serve
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagefile"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/sharepage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objects"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
@@ -107,12 +108,12 @@ func TestAnUploadThatDoesNotFitIsRefused(t *testing.T) {
 			t.Errorf("%+v: %d %s", c, status, raw)
 		}
 	}
-	folder := s.files
-	s.files = fullDisk{folder}
+	folder := s.pages.Files
+	s.pages.Files = fullDisk{folder}
 	if status, raw := s.upload(editLink, 41, "a.txt", []byte("a")); status != 507 || raw != `{"code":"SHARE_DISK"}` {
 		t.Fatal(status, raw)
 	}
-	s.files = folder
+	s.pages.Files = folder
 
 	// A tab cannot put a file into the list by itself.
 	tab := s.tabJoined(editLink, sam, 81)
@@ -128,28 +129,25 @@ func TestAnUploadThatDoesNotFitIsRefused(t *testing.T) {
 	}
 }
 
-type withoutList struct {
-	nativePage
-	err error
-}
-
-func (w withoutList) PublishList(context.Context, string, string, [32]byte, colabmodel.DocumentAttachmentChange) error {
-	return w.err
-}
-
-func TestAFileWhoseUploadWasKilledTakesANewID(t *testing.T) {
+// A kill between a file's bytes and the page's list leaves only the bytes.
+func TestAFileWhoseUploadWasKilledCanBeSentAgain(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
 	s.sharePlan()
-	killed := errors.New("killed")
-	err := objectchannel.List(t.Context(), withoutList{nativePage{s.Server}, killed}, id(sharedPageID), []objectchannel.File{{ID: id(41), Name: "a.txt", Data: []byte("a")}}, func(objectchannel.Upload, []byte) error { return nil })
-	if !errors.Is(err, killed) {
-		t.Fatal(err)
+	must(t, s.pages.Files.Put(strings.Repeat("a", 64), []byte("left")))
+	for range 2 {
+		if code, raw := s.upload(editLink, 41, "a.txt", []byte("a")); code != 200 {
+			t.Fatal(code, raw)
+		}
 	}
-	if code, raw := s.upload(editLink, 41, "a.txt", []byte("a")); code != 409 || raw != `{"code":"SHARE_EXISTS"}` {
+	if code, raw := s.upload(editLink, 41, "a.txt", []byte("b")); code != 409 || raw != `{"code":"SHARE_EXISTS"}` {
 		t.Fatal(code, raw)
 	}
-	if code, raw := s.upload(editLink, 42, "a.txt", []byte("a")); code != 200 {
-		t.Fatal(code, raw)
+	s.stop()
+	startShare(t, s.dir)
+	left, err := os.ReadDir(filepath.Join(s.dir, "colab", filesFolder))
+	must(t, err)
+	if len(left) != 2 {
+		t.Fatal(left)
 	}
 }
 
@@ -182,15 +180,15 @@ func TestAnAddressThatEndsDuringAnUploadAddsNothing(t *testing.T) {
 		t.Fatal(code, string(raw))
 	}
 	must(t, <-sent)
-	v, err := s.Server.owner.Read(t.Context(), id(sharedPageID))
+	p, err := s.pages.Page(t.Context(), id(sharedPageID))
 	must(t, err)
-	if n := len(v.AttachmentCandidates()); n != 1 {
-		t.Fatal(n)
+	if list, err := sharepage.FilesOf(p); err != nil || len(list) != 1 {
+		t.Fatal(list, err)
 	}
 }
 
 func TestAPageTakesNoMoreFilesThanFitAtHome(t *testing.T) {
-	if home := objects.ContractQuotas().NamespaceBytes; home != objectchannel.PageBytes {
+	if home := objects.ContractQuotas().NamespaceBytes; home != pagefile.PageBytes {
 		t.Fatal("the store at home has another limit:", home)
 	}
 	s := startShare(t, newShareFolder(t))
