@@ -11,7 +11,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from 'react';
-import { useRouter, useRouterState, type ParsedLocation } from '@tanstack/react-router';
+import { useRouter, useRouterState } from '@tanstack/react-router';
 import { BrowserDocumentTabs, type BrowserDocumentTab } from '@tmt/browser-ui/document-tabs';
 import '@tmt/browser-ui/document-tabs.css';
 import { BrowserTopBarLead } from '@tmt/browser-ui/react';
@@ -30,15 +30,7 @@ import { SharedTopBar } from './shared-top-bar.js';
 import { text } from './strings.js';
 import type { PageSummary } from './transport.js';
 
-declare module '@tanstack/react-router' {
-  interface HistoryState {
-    /** The earlier history entry whose scroll position this one goes on from. */
-    scrollPlace?: string;
-  }
-}
-/** Under what the router records an entry's scroll position: its own key, or the earlier one's. */
-export const scrollPlace = ({ state, href }: Pick<ParsedLocation, 'state' | 'href'>): string =>
-  state.scrollPlace ?? state.__TSR_key ?? href;
+const openPageId = (pathname = '') => /^\/pages\/([^/]+)$/.exec(pathname)?.[1];
 
 /** Where in a page a link points. */
 type PageHint = ReturnType<typeof pageSearch>;
@@ -77,16 +69,25 @@ export function useDocumentTabs(
   // A link to a passage opens its tab there, the first time the reader looks at it. The address
   // holds pages only, so a reload before that opens the page at its top.
   const places = useRef(new Map<string, PageHint>());
-  // The history place under which each page's scroll position was last recorded. Its tab goes back
-  // to it; a link to the page starts at the top (#9038).
-  const visits = useRef(new Map<string, string>());
-  const visit = useRouterState({
-    select: ({ resolvedLocation }) =>
-      resolvedLocation?.pathname === pathname ? scrollPlace(resolvedLocation) : undefined,
-  });
+  // How far down the reader left each page of this window. Its tab goes back there; a link to the
+  // page starts at the top, and Back and Forward keep their own places (#9038).
+  const depths = useRef(new Map<string, number>());
+  const returning = useRef<{ id: string; depth: number }>(undefined);
   useEffect(() => {
-    if (current && visit) visits.current.set(current, visit);
-  }, [current, visit]);
+    const ends = [
+      router.subscribe('onBeforeLoad', ({ fromLocation, pathChanged }) => {
+        const id = pathChanged && openPageId(fromLocation?.pathname);
+        if (id) depths.current.set(id, window.scrollY);
+      }),
+      // The router has placed the new page by now, in this same task.
+      router.subscribe('onRendered', ({ toLocation }) => {
+        const to = returning.current;
+        returning.current = undefined;
+        if (to && to.id === openPageId(toLocation.pathname)) window.scrollTo(0, to.depth);
+      }),
+    ];
+    return () => ends.forEach((end) => end());
+  }, [router]);
   const [names, setNames] = useState<ReadonlyMap<string, { title: string; icon?: string }>>(
     new Map(),
   );
@@ -147,14 +148,15 @@ export function useDocumentTabs(
         resetScroll: false,
       });
     const show = (id: string, next: readonly string[]) => {
+      const depth = ids.includes(id) ? depths.current.get(id) : undefined;
       const hint = places.current.get(id);
       places.current.delete(id);
+      // A passage the tab was opened for wins over where the page stood.
+      returning.current = hint || depth === undefined ? undefined : { id, depth };
       return router.navigate({
         to: '/pages/$pageId',
         params: { pageId: id },
         search: { ...hint, tabs: tabValue(next, id) },
-        // A passage the tab was opened for wins over where the page stood.
-        state: { scrollPlace: !hint && ids.includes(id) ? visits.current.get(id) : undefined },
       });
     };
     return {
