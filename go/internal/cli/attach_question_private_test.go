@@ -17,7 +17,7 @@ import (
 // A person types "y" and Enter before `tmt attach` asks whether the member's
 // pane may become the active one for everybody, and then answers no.
 func TestTypingBeforeAttachAsksChangesNoPane(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	w := newFocusWorld(t)
 	bin := t.TempDir()
@@ -29,7 +29,11 @@ func TestTypingBeforeAttachAsksChangesNoPane(t *testing.T) {
 	member := w.newSession("crew")
 	other := w.tmuxText("split-window", "-t", member, "-P", "-F", "#{pane_id}", "cat")
 	gate := filepath.Join(w.world, "gate")
-	env := "env -i HOME='" + w.world + "' XDG_CONFIG_HOME='" + w.world + "/config' TMT_HOME='" + w.state + "' TMT_GO_HOME='" + w.state +
+	nativeRoot, goRoot := filepath.Join(w.world, "unused-native"), w.state
+	if flavor.NativeCompatible {
+		nativeRoot, goRoot = w.state, filepath.Join(w.world, "unused-go")
+	}
+	env := "env -i HOME='" + w.world + "' XDG_CONFIG_HOME='" + w.world + "/config' TMT_HOME='" + nativeRoot + "' TMT_GO_HOME='" + goRoot +
 		"' TERM=xterm-256color PATH='" + bin + ":" + clitest.ToolPath + "' "
 	identity := "TMUX='" + w.server.Socket + "," + w.tmuxText("display-message", "-p", "-t", member, "#{pid}") + ",0' TMUX_PANE='" + member + "' "
 	person := w.tmuxText("new-session", "-d", "-s", "person", "-x", "200", "-y", "50", "-P", "-F", "#{pane_id}",
