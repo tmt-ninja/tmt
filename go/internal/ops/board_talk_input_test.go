@@ -129,6 +129,110 @@ func TestTalkRunNewlineKeysNeverSubmit(t *testing.T) {
 	}
 }
 
+func TestTalkQueuesEachDraftForItsOriginalAgent(t *testing.T) {
+	f := newCronFixture(t)
+	f.change(func(m *Object) {
+		m.Set("canPassthrough", Obj("available", true))
+		Path(m, "members").([]any)[0].(*Object).Get("metadata").(*Object).Set("user", "true")
+		m.Set("dispatchWake", "sent")
+	})
+	a := sceneBoard(t, boardLooks()[0].look)
+	a.view.meID = ptr(cronUser)
+	a.kept.supported = ptr(true)
+	a.skills.hold(sceneMember, nil, time.Now())
+	a.composeMessage()
+	for i, body := range []string{"one", "two"} {
+		a.input.text, a.input.keepReply = tui.NewEditor(body), i == 0
+		pressKey(a, tui.KeyEnter, 0)
+		if len(a.composer.pending) != i+1 || !a.input.text.IsEmpty() {
+			t.Fatalf("send %d: %+v", i, a.notice)
+		}
+	}
+	a.input.text = tui.NewEditor("third draft")
+	a.workspace.Selected = ptr(poolTarget())
+	runJobs(t, a, f.core)
+	requests := f.creates()
+	if len(requests) != 2 || len(a.composer.pending) != 0 || a.input.text.String() != "third draft" {
+		t.Fatal(len(requests), a.notice, a.input.text.String())
+	}
+	for i, body := range []string{"one", "two"} {
+		r := requests[i]
+		ids, _ := Arr(Path(r, "input", "recipientIds"))
+		if Path(r, "identity") != cronUser || len(ids) != 1 || ids[0] != sceneMember || Path(r, "input", "message") != body || (Path(r, "input", "keepReply") == true) != (i == 0) {
+			t.Fatal(Encode(r))
+		}
+	}
+}
+
+func TestTalkSettlesARefusedDraftAfterItsRowLeaves(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	a.focusComposer()
+	a.input.text = tui.NewEditor("not delivered")
+	a.submitTalk()
+	key := *a.input.draftKey
+	session := a.conversation.sessions[keyOf(&key.sender, key.recipient)]
+	if session == nil || len(session.outgoing) != 1 {
+		t.Fatal("missing send")
+	}
+	ticket := session.outgoing[0].ticket
+	session.outgoing = nil
+	a.finishedSend(sendCompleted{ticket: &ticket, outcome: sendOutcome{err: refusedAction("refused")}})
+	if len(a.composer.pending) != 0 || a.input.text.String() != "not delivered" {
+		t.Fatal("refused draft lost")
+	}
+}
+
+func TestTalkQueueKeepsTheNextDraftAtCapacity(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	a.focusComposer()
+	for i := 0; i < outgoingMaxBytes/messageLimit; i++ {
+		a.input.text = tui.NewEditor(strings.Repeat("x", messageLimit))
+		a.submitTalk()
+		if !a.input.text.IsEmpty() {
+			t.Fatalf("send %d refused early: %+v", i, a.notice)
+		}
+	}
+	a.input.text = tui.NewEditor("wait")
+	before := len(a.jobs)
+	a.submitTalk()
+	if len(a.jobs) != before || a.input.text.String() != "wait" || a.notice == nil || !strings.Contains(a.notice.text, "queue full") {
+		t.Fatal(a.notice)
+	}
+}
+
+func TestTalkRechecksTheDraftPairAfterRosterChanges(t *testing.T) {
+	for _, which := range []string{"moved", "sender", "replacement", "partial"} {
+		t.Run(which, func(t *testing.T) {
+			a := sceneBoard(t, boardLooks()[0].look)
+			a.skills.hold(sceneMember, nil, time.Now())
+			a.composeMessage()
+			a.input.text = tui.NewEditor("for worker")
+			s := a.snapshot()
+			switch which {
+			case "sender":
+				a.view.meID = ptr(cronUser)
+			case "replacement":
+				s.Rows[*a.input.target].Set("id", cronWorker)
+			default:
+				a.references = inventoryFromListed(Obj("identities", []any{Obj("id", sceneMember, "name", "worker", "canonicalName", "worker")}))
+				s.Roster.Squads[0].Members = nil
+				s.Roster.MembershipComplete = which != "partial"
+				s.Rows[memberTarget(nil, sceneMember)] = s.Rows[*a.input.target]
+				delete(s.Rows, *a.input.target)
+			}
+			before := len(a.jobs)
+			a.submitTalk()
+			if which == "moved" {
+				if len(a.jobs) != before+1 || *a.input.target != memberTarget(nil, sceneMember) || a.input.squad != "" {
+					t.Fatal(a.notice, a.input.target)
+				}
+			} else if len(a.jobs) != before || a.input.text.String() != "for worker" {
+				t.Fatal("unverified sender or recipient passed", a.notice)
+			}
+		})
+	}
+}
+
 func TestTalkKeepsTheDraftPerRecipientAcrossEscAndReopen(t *testing.T) {
 	app := sceneBoard(t, boardLooks()[0].look)
 	app.tab = TabAgents

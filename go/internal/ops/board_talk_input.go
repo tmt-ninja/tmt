@@ -30,6 +30,7 @@ type composerState struct {
 type pendingDraft struct {
 	key   draftKey
 	draft composerDraft
+	size  int // charge the larger of the draft and the expanded message
 }
 
 // targetSquad is the member's squad name, "" in Common pool (app/workspace.rs).
