@@ -775,6 +775,24 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** One press asks at most once. Cancel keeps the page and the text; OK opens the other page.
   A new order of the tabs asks nothing. Text that is stored in time asks nothing either.
 
+### QA-072 Go back to a tab in the middle of something
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Open three tabs: a long page of blocks, a long HTML page and a small page.
+  2. On the HTML page, scroll down and open a comment thread. On the page of blocks, scroll down and
+     put the caret inside a word.
+  3. Go to the small page and back to each of the two, once slowly and once at once.
+  4. On the page of blocks, type a letter without clicking first.
+  5. Select two blocks (Esc, then Shift+↓), go to the small page and come back.
+  6. Do steps 2 to 5 on a phone.
+  7. Close the tab of a page that was scrolled down, and open that page from the list.
+- **Expected:** Each page is at the exact place it was left and does not move afterwards. The same
+  thread is open, the same blocks are selected, and the letter lands inside the word. On a phone the
+  keyboard does not come up by itself. The page opened from the list starts at its top, with nothing
+  selected.
+
 ## Page store and backup
 
 ### QA-034 Two people type in one paragraph with the page store on
