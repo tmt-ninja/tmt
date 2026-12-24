@@ -133,7 +133,9 @@ export function useDocumentTabs(
     const value = (next: readonly string[]) =>
       current ? tabValue(next, current) : listTabValue(next, place);
     // Changing the set is not a visit: Back leaves the page rather than undoing it.
-    const keep = (next: readonly string[]) =>
+    const keep = (next: readonly string[]) => {
+      // A closed tab that is opened again starts at the top.
+      for (const id of next) if (!ids.includes(id)) depths.current.delete(id);
       void router.navigate({
         ...(current
           ? {
@@ -147,6 +149,7 @@ export function useDocumentTabs(
         replace: true,
         resetScroll: false,
       });
+    };
     const show = (id: string, next: readonly string[]) => {
       const depth = ids.includes(id) ? depths.current.get(id) : undefined;
       const hint = places.current.get(id);
