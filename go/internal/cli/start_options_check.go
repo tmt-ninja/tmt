@@ -433,11 +433,34 @@ func (app application) askMissingOptions(name string, missing missingOptions, st
 	if app.stdin == nil || !ok || clistyle.DetectInteraction(false, app.stdin, nil, diagnostic).Prompt() != clistyle.Interactive {
 		return false
 	}
-	if _, err := fmt.Fprintf(stderr, "%s: %s\nStart it like this? [y/N] ", name, missing.shown()); err != nil {
+	if _, err := fmt.Fprintf(stderr, "%s: %s\n", name, missing.shown()); err != nil {
 		return false
 	}
-	agreed, err := readConsentAnswer(app.stdin, false)
-	return err == nil && agreed
+	return askYesOrNo(app.stdin, stderr, "Start it like this?")
+}
+
+// askYesOrNo asks until a person types one of both, as an Enter pressed in a
+// hurry is no answer. An input that ends is a no.
+func askYesOrNo(input io.Reader, out io.Writer, question string) bool {
+	for {
+		if _, err := fmt.Fprint(out, question+" [y/n] "); err != nil {
+			return false
+		}
+		answer, enter, err := readAnswerLine(input)
+		if err != nil {
+			return false
+		}
+		switch strings.ToLower(strings.TrimSpace(answer)) {
+		case "y", "yes":
+			return true
+		case "n", "no":
+			return false
+		}
+		if !enter {
+			return false
+		}
+		question = "Type y or n, then Enter."
+	}
 }
 
 func missingOptionsRefused(name string, missing missingOptions, again string, person bool) *output.Failure {

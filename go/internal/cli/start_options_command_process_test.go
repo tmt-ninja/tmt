@@ -216,17 +216,19 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 				t.Fatalf("%s holds the value", path)
 			}
 		}
-		// Enter means no; a yes also counts for the next start.
+		// Enter is no answer; a yes also counts for the next start.
 		person := w.terminal()
 		w.say(person, w.tmt+" restart worker")
-		w.shows(person, "Start it like this? [y/N]")
+		w.shows(person, "Start it like this? [y/n]")
 		w.say(person, "")
+		w.shows(person, "Type y or n, then Enter. [y/n]")
+		w.say(person, "n")
 		w.shows(person, "was not started, and nothing was stopped")
 		if len(w.given()) != 1 {
 			t.Fatalf("started without an answer: %+v", w.given())
 		}
 		w.say(person, "clear; "+w.tmt+" restart worker")
-		w.shows(person, "Start it like this? [y/N]")
+		w.shows(person, "Start it like this? [y/n]")
 		w.say(person, "y")
 		w.until("the restart", func() bool { return len(w.given()) == 2 })
 		w.done(w.settled("worker", "done", "failed"))
@@ -250,7 +252,7 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		w.quit("worker", pane)
 		w.backAtShell(pane)
 		w.say(pane, "clear; "+w.tmt+" run worker")
-		w.shows(pane, "Start it like this? [y/N]")
+		w.shows(pane, "Start it like this? [y/n]")
 		// What a stop, unbind or removal does to a start that has no agent yet.
 		marks, err := filepath.Glob(filepath.Join(w.root.Dir, "starting", "*"))
 		if err != nil || len(marks) != 1 {
@@ -367,7 +369,7 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 			t.Fatalf("exit %d: %s\n%+v", status, refused, w.given())
 		}
 		w.say(pane, "clear; "+w.tmt+" resume worker")
-		w.shows(pane, "Start it like this? [y/N]")
+		w.shows(pane, "Start it like this? [y/n]")
 		w.say(pane, "y")
 		w.idle("worker", "claude", pane)
 		w.gaveNone(3, "--permission-mode", "--add-dir")
@@ -393,18 +395,29 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		w.server.Run("kill-session", "-t", "=team")
 		person := w.terminal()
 		w.say(person, "clear; "+w.tmt+" workspace restore team --socket "+w.server.Socket)
-		w.shows(person, "The others start anyway. [y/N]")
+		w.shows(person, "The others start anyway. [y/n]")
 		if screen := w.screen(person); !strings.Contains(screen, "second, third: It would start without these options: --append-system-prompt") ||
 			strings.Contains(screen, "  first: It would") || len(w.given()) != 3 {
 			t.Fatalf("asked\n%s\n%+v", screen, w.given())
 		}
 		w.say(person, "")
+		w.shows(person, "Type y or n, then Enter. [y/n]")
+		w.say(person, "n")
 		w.until("first runs", func() bool { return w.member("first").RunningDriver == "claude" })
 		w.gave(4, "claude", "--permission-mode", "plan")
 		w.shows(person, "resume --accept-missing-options -- second")
 		w.backAtShell(person)
+		w.shows(person, "Not started, as you answered no: second, third.")
 		if len(w.given()) != 4 {
-			t.Fatalf("started without an answer: %+v", w.given())
+			t.Fatalf("started after a no: %+v", w.given())
+		}
+		w.say(person, "clear; "+w.tmt+" workspace restore")
+		w.shows(person, "Which one?")
+		w.say(person, "")
+		w.shows(person, "The others start anyway. [y/n]")
+		w.say(person, "y")
+		for _, name := range []string{"second", "third"} {
+			w.until(name+" runs", func() bool { return w.member(name).RunningDriver == "claude" })
 		}
 	})
 }

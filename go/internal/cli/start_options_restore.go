@@ -15,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -112,8 +113,32 @@ func (app application) askMissingForAll(starts []openStart, stderr io.Writer) bo
 	if _, err := io.WriteString(stderr, missingForAllText(starts)); err != nil {
 		return false
 	}
-	agreed, err := readConsentAnswer(app.stdin, false)
-	return err == nil && agreed
+	if askYesOrNo(app.stdin, stderr, fmt.Sprintf("Start %s like this? The others start anyway.", counted(len(starts), "member", "members"))) {
+		return true
+	}
+	if app.declined != nil {
+		for _, start := range starts {
+			*app.declined = append(*app.declined, clistyle.Escape(start.name))
+		}
+		slices.Sort(*app.declined)
+	}
+	return false
+}
+
+// declinedRestore ends a restore with the members that a person did not want
+// to start, and the one command that brings back all of them.
+type declinedRestore struct {
+	output.Report
+	names []string
+}
+
+func (r declinedRestore) Human(w io.Writer) error {
+	if err := r.Report.Human(w); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintf(w, "Not started, as you answered no: %s. To start %s after all, run %s workspace restore and answer y.\n",
+		strings.Join(r.names, ", "), map[bool]string{true: "it", false: "all of them"}[len(r.names) == 1], flavor.Binary)
+	return err
 }
 
 func missingForAllText(starts []openStart) string {
@@ -132,7 +157,6 @@ func missingForAllText(starts []openStart) string {
 		slices.Sort(names[text])
 		fmt.Fprintf(&question, "  %s: %s\n", strings.Join(names[text], ", "), text)
 	}
-	fmt.Fprintf(&question, "Start %s like this? The others start anyway. [y/N] ", counted(len(starts), "member", "members"))
 	return question.String()
 }
 

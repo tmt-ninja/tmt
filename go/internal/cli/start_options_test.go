@@ -178,3 +178,18 @@ func TestSameKept(t *testing.T) {
 		}
 	}
 }
+
+func TestAnEnterIsNoAnswer(t *testing.T) {
+	for typed, want := range map[string]struct {
+		yes   bool
+		asked int
+	}{
+		"y\n": {true, 1}, "No\n": {false, 1}, "\n\nyes\n": {true, 3}, "\nn\ny\n": {false, 2},
+		strings.Repeat("y", 300) + "\nn\n": {false, 2}, "": {false, 1}, "\n": {false, 2},
+	} {
+		var out strings.Builder
+		if yes := askYesOrNo(strings.NewReader(typed), &out, "Start it?"); yes != want.yes || strings.Count(out.String(), "[y/n] ") != want.asked {
+			t.Errorf("%.20q: %v after %q", typed, yes, out.String())
+		}
+	}
+}

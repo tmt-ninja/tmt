@@ -512,6 +512,10 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	var options *startOptionsPlan
 	after := ctx
 	builtin := hosts.outside != nil && inv.options["host"] == "" && hosts.outside()
+	if hosts.outside != nil {
+		// Asked once: a start that goes to the built-in host keeps no mark here.
+		hosts.outside = func() bool { return builtin }
+	}
 	if !builtin {
 		// The first look at the store is already part of the start.
 		var started func()
