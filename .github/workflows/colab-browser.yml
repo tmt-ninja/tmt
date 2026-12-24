@@ -114,6 +114,11 @@ jobs:
             (cd "$root/typescript" && COLAB_CAPTURE_DIR="$SPEED_DIR/$build/captures" env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:browser --trace off structured-page.spec.ts -g 'comment lane stays') || failed=1
           done
           exit "$failed"
+      - name: Check title height, reader layout, phone controls and lock frames
+        if: "!cancelled() && steps.browser.outcome == 'success'"
+        working-directory: typescript
+        run: |
+          env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:browser --trace off page-projects.spec.ts reader-layout.spec.ts page-end-clearance.spec.ts page-header.spec.ts block-lock-region.spec.ts -g 'a direct page keeps|reader applies|reader shows the page outline|the floating actions stay|the page title and work controls|a region stays around|a lock let go'
       - name: Test real page interactions
         if: "!cancelled() && steps.browser.outcome == 'success'"
         working-directory: typescript
@@ -138,6 +143,15 @@ jobs:
             done
             if [ "$failed" != 0 ]; then exit 1; fi
           done
+      - name: Map identical modules for attribution
+        if: "!cancelled() && steps.browser.outcome == 'success'"
+        working-directory: extensions/tmt-colab/typescript/app
+        run: |
+          set -euo pipefail
+          node --input-type=module -e "import {build} from 'vite-plus';await build({mode:'module',build:{outDir:process.env.RUNNER_TEMP+'/mapped',sourcemap:'hidden'}})"
+          cp "$RUNNER_TEMP"/mapped/assets/*.js* "$SPEED_DIR/map/"
+          mkdir -p "$SPEED_DIR/built"
+          cp dist/assets/*.js "$SPEED_DIR/built/"
       - if: always()
         uses: actions/upload-artifact@v4
         with:

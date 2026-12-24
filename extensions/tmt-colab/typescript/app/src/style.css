@@ -462,6 +462,8 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
    every page, beside an open or closed outline or after the strip's lane, and do not move when a
    heading is added or removed. */
 .structured-page-stage {
+  /* The canvas and outline use the band height. Its changes stop before the block tree. */
+  --colab-work-band-size: 0px;
   position: relative;
   box-sizing: border-box;
   max-width: 1280px;

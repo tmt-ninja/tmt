@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, FileText, Plus } from 'lucide-react';
 import { browserUiClasses as ui } from '@tmt/browser-ui/static';
 import { BrowserAvatar } from '@tmt/browser-ui/react';
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -265,6 +266,23 @@ function PageMetaLine({ author, owner, updatedAtMs, nowMs, summary, archive }: P
   );
 }
 
+/** Only the frame and the surrounding layout use the title height. Publishing a measurement
+ * must not render every block again. */
+export function useWorkBandSize(renderer: { readonly current: { resize(): void } | null }) {
+  const root = useRef<HTMLElement>(null);
+  const height = useRef(0);
+  const onSize = useCallback(
+    (size: number) => {
+      if (size === height.current) return;
+      height.current = size;
+      root.current?.style.setProperty('--colab-work-band-size', `${size}px`);
+      renderer.current?.resize();
+    },
+    [renderer],
+  );
+  return { root, height, onSize };
+}
+
 /** The page title and work controls scroll together as one content block. */
 export function MobileWorkTitle({
   title,
@@ -298,18 +316,16 @@ export function MobileWorkTitle({
   // Remember only the editable row's size, never its controls or their authority.
   const [editableHeight, setEditableHeight] = useState(0);
   const reserved = !onIcon && editableHeight > 0;
-  // Before the first paint: the page below opens at its place, not after the band measures.
+  // The observer delivers the border box before paint, after the browser has laid out the page.
   useLayoutEffect(() => {
     const node = element.current;
     if (!node) return;
-    const measure = () => {
-      const height = node.getBoundingClientRect().height;
+    const observer = new ResizeObserver(([entry]) => {
+      const height = entry.borderBoxSize[0].blockSize;
       if (node.hasAttribute('data-editable') && height > 0) setEditableHeight(height);
       onSize(height);
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    measure();
+    });
+    observer.observe(node, { box: 'border-box' });
     return () => {
       observer.disconnect();
       onSize(0);

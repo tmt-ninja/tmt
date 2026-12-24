@@ -75,7 +75,7 @@ export function usePageRenderer({
   renderer,
   setState,
   toolbar,
-  workBandSize = 0,
+  bandSize,
   viewportBottom,
   anchor,
   layers,
@@ -95,7 +95,7 @@ export function usePageRenderer({
   renderer: RefObject<Awaited<ReturnType<typeof mountRenderer>> | null>;
   setState(state: RenderState | 'loading'): void;
   toolbar: RefObject<HTMLElement | null>;
-  workBandSize?: number;
+  bandSize: RefObject<number>;
   /** Window space at the bottom the page's tools cover, read when the page places a modal: a page's
    * modal stays above it (#6090; a phone's bottom bar since #7026). */
   viewportBottom?: () => number;
@@ -131,13 +131,8 @@ export function usePageRenderer({
   const [missingAnchor, setMissingAnchor] = useState<string>();
   const revealed = useRef('');
   const [rendererMounts, setRendererMounts] = useState(0);
-  const bandSize = useRef(workBandSize);
-  bandSize.current = workBandSize;
   const bottom = useRef(viewportBottom);
   bottom.current = viewportBottom;
-  useEffect(() => {
-    renderer.current?.resize();
-  }, [workBandSize, renderer]);
   const current = useRef(handlers);
   current.current = handlers;
   const designSystems = useRef(designSystem);
@@ -305,6 +300,7 @@ export function usePageRenderer({
   }, [
     snapshot.id,
     frameKey,
+    bandSize,
     remounts,
     view.layout,
     view.pageType,
