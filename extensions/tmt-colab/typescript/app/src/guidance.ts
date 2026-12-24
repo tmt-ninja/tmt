@@ -153,7 +153,11 @@ async function start() {
               style.onerror = () => failed(new Error('App unavailable'));
             }),
         );
-        document.head.append(...styles);
+        // The app's code is fetched beside them, so the wait costs no download.
+        const early = document.createElement('link');
+        early.rel = 'modulepreload';
+        early.href = script.src;
+        document.head.append(...styles, early);
         Promise.all(styled).then(
           () => document.head.append(script),
           (error) => {
