@@ -5,7 +5,7 @@ import "testing"
 // The dialog shows how creating the member ended, on every host, so the
 // progress line below it must not stay.
 func TestCreatingAMemberTakesItsProgressLineAway(t *testing.T) {
-	const progress = "Preparing or creating member…"
+	const progress = "Starting fresh…"
 	for _, host := range []string{"tmux", "herdr", "rex", builtInHost} {
 		for _, test := range []struct {
 			name, message string

@@ -86,7 +86,7 @@ func (a *boardApp) saveLaunchTemplate(argv []string) {
 // createMember runs the reviewed launch and reports the member it observed.
 func (a *boardApp) createMember(review *memberReview) {
 	owner := a.newMember
-	a.submit("Preparing or creating member…", func(core *Core) func(a *boardApp) {
+	a.submit("Starting "+review.name+"…", func(core *Core) func(a *boardApp) {
 		result, err := launchMember(core, review)
 		return func(a *boardApp) {
 			if result.changed != nil {
@@ -116,7 +116,7 @@ func (a *boardApp) finishLaunch(owner *newMemberForm, review *memberReview, resu
 func (a *boardApp) settleCreateMember(owner *newMemberForm, review *memberReview, id string, room *string, message string, err *SquadError, front bool) {
 	owner.focus, owner.readable, owner.hits, owner.scroll, owner.notice = 0, false, memberHits{}, tui.ScrollState{}, nil
 	if err != nil {
-		owner.notice, owner.stage = &err.Message, memberStageForm
+		owner.notice, owner.stage, owner.at = &err.Message, memberStageForm, focusCancel
 		if owner.destination == destinationSettings {
 			owner.stage = memberStageHosts
 		}
@@ -230,10 +230,21 @@ func launchMember(core *Core, review *memberReview) (launchResult, *SquadError) 
 		window = 2 * time.Second
 	}
 	until := time.Now().Add(window)
+	// A slow start can outlast the observation window or the last ls can
+	// time out. Give one read its own budget. Never run the host again.
+	finalRead := false
 	for {
-		listed, err := core.JSONWithin([]string{"ls"}, max(time.Until(until), time.Millisecond))
+		within := time.Until(until)
+		if finalRead || within <= 0 {
+			finalRead, within = true, 5*time.Second
+		}
+		listed, err := core.JSONWithin([]string{"ls"}, within)
 		if err != nil {
-			return launchResult{}, launchProblem(loaded, review.host, launched, "Launch outcome unknown: "+err.Message+" Draft kept; check public state before trying again.")
+			if !finalRead {
+				finalRead = true
+				continue
+			}
+			return launchResult{}, launchProblem(loaded, review.host, launched, "Could not read Agents. Check there before retrying. Draft kept.")
 		}
 		rows, _ := Arr(Path(listed, "identities"))
 		var found []string
@@ -250,19 +261,15 @@ func launchMember(core *Core, review *memberReview) (launchResult, *SquadError) 
 		if len(found) > 1 {
 			return launchResult{}, launchUnavailable("Several agents match. Check Agents before retrying.")
 		}
-		if !time.Now().Before(until) {
+		if !time.Now().Before(until) && finalRead {
 			break
 		}
-		time.Sleep(100 * time.Millisecond)
+		// An early failed read followed by a successful empty one is still
+		// within the original startup window.
+		finalRead = false
+		time.Sleep(min(100*time.Millisecond, time.Until(until)))
 	}
-	detail := "Host command timed out or failed; a partial launch may exist."
-	switch {
-	case failure == nil && launched.success:
-		detail = "Host command exited successfully, but no new bound UUID was observed."
-	case failed:
-		detail = "Host command failed; a partial launch may exist."
-	}
-	return launchResult{}, launchProblem(loaded, review.host, launched, detail+" Draft kept. Check public state before retrying; nothing was relaunched or closed.")
+	return launchResult{}, launchProblem(loaded, review.host, launched, "Start still unconfirmed. Check Agents before retrying. Draft kept.")
 }
 
 // Only advise after observation failed. Core's PTY startup report includes

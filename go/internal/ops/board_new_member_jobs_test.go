@@ -198,7 +198,7 @@ func TestNewMemberRefreshesChangedLaunchWithoutRunningIt(t *testing.T) {
 }
 
 func TestNewMemberMissingProgramAfterFailedObservation(t *testing.T) {
-	for _, which := range []string{"missing", "bound", "ambiguous", "override", "other"} {
+	for _, which := range []string{"missing", "bound", "late", "ambiguous", "override", "other"} {
 		t.Run(which, func(t *testing.T) {
 			root := t.TempDir()
 			host := filepath.Join(root, "launch")
@@ -209,8 +209,11 @@ func TestNewMemberMissingProgramAfterFailedObservation(t *testing.T) {
 			writeRawExecutable(t, host, "echo '"+report+"\nprivate output' >&2\necho started >> '"+root+"/starts'\nexit 1\n")
 			observed := "exit 1"
 			switch which {
-			case "bound":
+			case "bound", "late":
 				observed = `echo '{"identities":[{"id":"new-id","name":"night-2","location":{"host":"pty"}}]}'`
+				if which == "late" {
+					observed = "if mkdir '" + root + "/first-read' 2>/dev/null; then exit 1; fi; " + observed
+				}
 			case "ambiguous":
 				observed = `echo '{"identities":[{"id":"one","name":"night-2","location":{"host":"pty"}},{"id":"two","name":"night-2","location":{"host":"pty"}}]}'`
 			}
@@ -246,7 +249,7 @@ esac`)
 			if starts, readErr := os.ReadFile(filepath.Join(root, "starts")); readErr != nil || string(starts) != "started\n" {
 				t.Fatalf("launch attempts %q, %v", starts, readErr)
 			}
-			if which == "bound" {
+			if which == "bound" || which == "late" {
 				if err != nil || result.id != "new-id" {
 					t.Fatal(result, err)
 				}
@@ -262,13 +265,14 @@ esac`)
 				return
 			}
 			if which != "missing" {
-				if !strings.HasPrefix(err.Message, "Launch outcome unknown") {
+				if !strings.Contains(err.Message, "Could not read Agents") {
 					t.Fatal(err)
 				}
 				return
 			}
+			c.at = focusCreate
 			app.finishLaunch(c, review, launchResult{}, err)
-			if c.draft.text(slotTool) != "missing-tool" || !strings.Contains(screenOf(app, 80, 43), "Missing program reported. Check Agents before retrying.") {
+			if c.at != focusCancel || c.draft.text(slotTool) != "missing-tool" || !strings.Contains(screenOf(app, 80, 43), "Missing program reported. Check Agents before retrying.") {
 				t.Fatal(err)
 			}
 		})
