@@ -16,7 +16,7 @@ Two heavy jobs run at once per host, and more only while the host has room, whic
 includes more than 100 GiB free on `/`; `--status` says why it does not.
 `--quick` has one place of its own for a job that ends within 60 seconds, such as
 a focused test or an incremental build; a longer one is stopped with exit 76, so
-run it with `--heavy`. Waiters are served in order, for up to 30 minutes by
+run it with `--heavy`. Waiters are served in order, for up to 3 hours by
 default. Exit 75 means no place came in time and the command did not run; it is
 not a test result. A call below a command that holds a place passes through. No
 new place is given while a browser run waits for the host to calm down; after 10
