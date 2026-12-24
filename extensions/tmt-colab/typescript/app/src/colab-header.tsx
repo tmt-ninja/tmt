@@ -406,7 +406,7 @@ function CrumbGroup({ children }: { children: ReactNode }) {
 }
 
 /** Reader links have no shell, so they expose the same stored theme menu locally. */
-function ReaderTheme() {
+export function ReaderTheme() {
   const choice = useSyncExternalStore(subscribeTheme, getThemeChoice, () => 'system' as const);
   return (
     <BrowserMenu

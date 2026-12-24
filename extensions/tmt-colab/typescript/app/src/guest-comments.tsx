@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { BrowserAction, BrowserIconAction, BusyMark } from '@tmt/browser-ui/react';
+import { useEffect, useId, useMemo, useState } from 'react';
+import { BrowserAction, BrowserField, BrowserIconAction, BusyMark } from '@tmt/browser-ui/react';
 import { BrowserThreadList } from '@tmt/browser-ui/thread-list';
 import { ArrowLeft } from 'lucide-react';
 import type { PageAsk } from './ask-panel.js';
@@ -18,9 +18,12 @@ import {
 } from './thread-records.js';
 import type { ThreadBinding } from './thread-store.js';
 
-/** What a guest may do in the page's comments. The serve writes each one under their name. */
+/** The longest name that a comment can carry. */
+const NAME_LENGTH = 64;
+
+/** What an address that edits may do in the page's comments. */
 export interface GuestDiscussion {
-  /** The writer the serve gives their comments. */
+  /** The writer of this browser's own comments. */
   readonly writer: string;
   create(body: string, anchor: ThreadAnchor): Promise<DiscussionRef>;
   reply(thread: DiscussionRef, body: string): Promise<void>;
@@ -51,21 +54,38 @@ function Composer({
   draft,
   onDraft,
   blocked,
+  name,
+  onName,
   send,
 }: {
   draft: string;
   onDraft(value: string): void;
   blocked: boolean;
+  name: string;
+  onName(name: string): void;
   send(body: string): Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [sent, setSent] = useState(0);
-  const ready = !busy && !blocked && !!draft.trim() && byteLength(draft) <= COMMENT_BYTES;
+  // Asked with the first comment, and never before: reading and editing need no name.
+  const [naming, setNaming] = useState(!name);
+  const [called, setCalled] = useState(name);
+  const field = useId();
+  const ready =
+    !busy &&
+    !blocked &&
+    !!draft.trim() &&
+    (!naming || !!called.trim()) &&
+    byteLength(draft) <= COMMENT_BYTES;
   const submit = () => {
     if (!ready) return;
     setBusy(true);
     setFailed(false);
+    if (naming) {
+      onName(called.trim());
+      setNaming(false);
+    }
     void send(draft)
       .then(
         () => {
@@ -79,6 +99,32 @@ function Composer({
   return (
     <div className="guest-composer">
       {failed && <p role="alert">{text.commentFailed}</p>}
+      {naming ? (
+        <BrowserField
+          controlId={field}
+          label={text.guest.yourName}
+          renderControl={(control) => (
+            <input
+              {...control}
+              value={called}
+              maxLength={NAME_LENGTH}
+              autoComplete="nickname"
+              disabled={busy}
+              onChange={(event) => setCalled(event.target.value)}
+            />
+          )}
+        />
+      ) : (
+        <div className="guest-name">
+          <span>{text.guest.commentAs(name)}</span>
+          <BrowserAction
+            type="button"
+            variant="text"
+            label={text.guest.changeName}
+            onActivate={() => setNaming(true)}
+          />
+        </div>
+      )}
       <MessageComposer
         label={text.messageLabel}
         placeholder={text.messagePlaceholder}
@@ -86,7 +132,7 @@ function Composer({
         resetKey={sent}
         disabled={busy}
         busy={busy}
-        autoFocus
+        autoFocus={!naming}
         onChange={(next) => onDraft(next.value)}
         onSubmit={submit}
       />
@@ -114,6 +160,9 @@ export function GuestComments({
   drafts,
   onDraft,
   blocked,
+  name,
+  onName,
+  viewing,
   title,
   blockText,
 }: {
@@ -126,6 +175,10 @@ export function GuestComments({
   drafts: ReadonlyMap<string, string>;
   onDraft(key: string, value: string): void;
   blocked: boolean;
+  name: string;
+  onName(name: string): void;
+  /** This address only reads. */
+  viewing: boolean;
   title: string;
   /** A block's text, or nothing once the block left the page. */
   blockText(id: string): string | undefined;
@@ -147,7 +200,8 @@ export function GuestComments({
     const anchor = open && 'anchor' in open ? open.anchor : undefined;
     const key = thread ? threadKey(thread) : JSON.stringify(anchor);
     const about = thread ? thread.anchor : anchor;
-    const gone = !!about && 'block' in about && blockText(about.block) === undefined;
+    const subject = about && 'block' in about ? blockText(about.block) : undefined;
+    const gone = !!about && 'block' in about && subject === undefined;
     return (
       <div className="guest-thread">
         <BrowserIconAction
@@ -162,6 +216,7 @@ export function GuestComments({
           thread={thread}
           anchor={anchor}
           wholeBlock={!!anchor && 'block' in anchor && !anchor.quote}
+          subject={subject || undefined}
           number={thread && numbers.get(key)}
           attached={!gone}
           anchorsChecked
@@ -171,17 +226,22 @@ export function GuestComments({
           asks={asks}
           close={() => onOpen()}
           blocked={blocked}
+          archived={viewing}
           composer={
-            <Composer
-              draft={drafts.get(key) ?? ''}
-              onDraft={(value) => onDraft(key, value)}
-              blocked={blocked}
-              send={async (body) => {
-                if (thread) return discussion.reply(thread.ref, body);
-                const made = await discussion.create(body, anchor!);
-                setArriving(`${made.writer}:${made.id}`);
-              }}
-            />
+            viewing ? null : (
+              <Composer
+                name={name}
+                onName={onName}
+                draft={drafts.get(key) ?? ''}
+                onDraft={(value) => onDraft(key, value)}
+                blocked={blocked}
+                send={async (body) => {
+                  if (thread) return discussion.reply(thread.ref, body);
+                  const made = await discussion.create(body, anchor!);
+                  setArriving(`${made.writer}:${made.id}`);
+                }}
+              />
+            )
           }
         />
       </div>
@@ -198,7 +258,7 @@ export function GuestComments({
       empty={
         <div className="comments-empty">
           <h3>{text.commentsEmptyNone}</h3>
-          <p>{text.commentsEmptyBlocksHint}</p>
+          {!viewing && <p>{text.commentsEmptyBlocksHint}</p>}
         </div>
       }
     />

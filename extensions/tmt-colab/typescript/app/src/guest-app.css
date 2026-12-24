@@ -1,3 +1,78 @@
+/* The bar is the shared shell's pill over the page, with no band of its own. */
+.guest-bar {
+  position: fixed;
+  inset: env(safe-area-inset-top, 0px) 0 auto;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tmt-ui-space-m);
+  box-sizing: border-box;
+  height: var(--tmt-ui-header-height);
+  padding-inline: var(--tmt-ui-space-l);
+  pointer-events: none;
+}
+.guest-bar > * {
+  pointer-events: auto;
+}
+.guest-pill {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 620px;
+  cursor: default;
+}
+.guest-pill:hover {
+  background: var(--tmt-ui-surface-sheet);
+}
+.guest-pill-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.4;
+  font-weight: 600;
+}
+.guest-pill-note {
+  flex: none;
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+.guest-pill-held {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+  padding-inline-start: var(--tmt-ui-space-s);
+  border-inline-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+/* A phone has no room beside the title: the note hangs below the pill, over the page. */
+@media (max-width: 640px) {
+  .guest-pill-held {
+    position: absolute;
+    inset: calc(100% - var(--tmt-ui-space-xs)) auto auto var(--tmt-ui-space-l);
+    padding: 2px var(--tmt-ui-space-s);
+    border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+    border-radius: var(--tmt-ui-radius-pill);
+    background: var(--tmt-ui-surface-sheet);
+  }
+}
+.guest-bar-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+  box-sizing: border-box;
+  height: var(--tmt-ui-control-size);
+  padding-inline: var(--tmt-ui-space-xs);
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-surface-sheet);
+}
+/* In the pill the button ends with its label: no room for a second mark. */
+.guest-bar-actions .guest-comments-button > .tmt-ui-action:has(> .tmt-ui-action-mark) {
+  display: inline-flex;
+}
 .guest-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -52,6 +127,13 @@
 .guest-composer > :not(button) {
   width: 100%;
 }
+.guest-name {
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
 .guest-unsent pre {
   max-height: 40dvh;
   margin: 8px 0 0;
@@ -62,4 +144,24 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
+}
+/* A comment that is not sent yet starts where its thread will, and is as wide. */
+.guest-thread .comment-thread {
+  margin: 0;
+  padding-top: 0;
+}
+.guest-thread .comment-thread .annotation-quote {
+  margin-inline: 0;
+}
+.guest-thread .comment-thread .conversation-composer {
+  padding-inline: 0;
+}
+/* Only one's own message has a menu; its place is kept in the others, so the times line up. */
+.guest-thread .conversation-main > header:not(:has(> .comment-header-end))::after {
+  content: '';
+  flex: 0 0 var(--tmt-ui-host-icon-action-size);
+}
+.guest-page .guest-list-closed {
+  margin: 0;
+  color: var(--tmt-ui-color-secondary);
 }

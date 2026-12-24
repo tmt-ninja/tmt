@@ -136,27 +136,37 @@ export function blockDraftStore(space: string, device: string) {
   }
   return { load, ...draftOperations(change) };
 }
-/** Drafts kept only while the page is open: a guest's device keeps nothing of a page that is
- * someone else's (#8764). `unsent` is every text that did not reach the page. */
-export function memoryBlockDraftStore() {
-  let drafts: BlockDraft[] = [];
+/** The drafts of a page that this browser has an address of (#8980), kept on this device until they
+ * reach the page. `unsent` is every text that did not: it can be copied after the address ended,
+ * also if this tab was loaded again and never saw the page, whose ID is then `last`. */
+export function sharedBlockDraftStore(last?: string) {
+  const kept = blockDraftStore('shared', 'guest');
   let unsent: readonly string[] = [];
   const changed = new Set<() => void>();
-  const store = {
-    load: async () => [...drafts],
-    ...draftOperations(async (_page, edit) => {
-      const next = edit([...drafts]);
-      if (next === false) return false;
-      if (next) {
-        drafts = next;
-        unsent = drafts.map(({ value }) => value).filter((value) => value.trim());
-        for (const notify of changed) notify();
-      }
-      return true;
-    }),
+  const read = async (page: string) => {
+    const drafts = await kept.load(page);
+    unsent = restorable(page, drafts)
+      .map(({ value }) => value)
+      .filter((value) => value.trim());
+    for (const notify of changed) notify();
+    return drafts;
+  };
+  const then =
+    <Args extends unknown[]>(change: (page: string, ...args: Args) => Promise<boolean>) =>
+    async (page: string, ...args: Args) => {
+      const done = await change(page, ...args);
+      await read(page).catch(() => []);
+      return done;
+    };
+  if (last) void read(last).catch(() => {});
+  const store: BlockDraftStore = {
+    load: read,
+    save: then(kept.save),
+    clear: then(kept.clear),
+    settle: then(kept.settle),
   };
   return {
-    store: store as BlockDraftStore,
+    store,
     unsent: () => unsent,
     subscribe(notify: () => void) {
       changed.add(notify);

@@ -108,6 +108,11 @@ export interface PageLine {
 /** How long the answer to a change may take, as for a save. */
 const ANSWER_MS = 30_000;
 
+/** The share service could store nothing: its disk is full or read-only (#8980). What was refused
+ * is right, so it stays here and goes out again. */
+export const DISK_FULL = 'SHARE_DISK';
+export const DISK_RETRY_MS = 5_000;
+
 /** A tab offers this to the serve if it can join a page of the page store. */
 export const PAGE_STORE_PROTOCOL = 'colab-page-store-v1';
 
@@ -155,6 +160,9 @@ export class PageChannel implements OrderedTexts {
   #answer?: ReturnType<typeof setTimeout>;
   /** The serve no longer knew this tab, so it cannot tell which of the changes were its own. */
   #forgotten = false;
+
+  /** The change on its way was refused for a full disk, and waits to go out again. */
+  full = false;
 
   /** A link reader gets the page and sends nothing. */
   constructor(readonly reader = false) {}
@@ -388,6 +396,7 @@ export class PageChannel implements OrderedTexts {
   #settle() {
     clearTimeout(this.#answer);
     const sent = this.#sent!;
+    this.full = false;
     this.#sent = undefined;
     this.#number = Math.max(this.#number, sent.number ?? 0);
     for (const typed of sent.typed) if (this.watches(typed.watcher)) typed.watcher.stored(typed);
@@ -398,6 +407,16 @@ export class PageChannel implements OrderedTexts {
     const sent = this.#sent;
     requireValue(sent?.number !== undefined && frame.number === String(sent.number));
     clearTimeout(this.#answer);
+    if (frame.code === DISK_FULL) {
+      this.full = true;
+      this.#answer = setTimeout(() => {
+        sent.number = undefined;
+        this.#next();
+      }, DISK_RETRY_MS);
+      this.#line?.shown();
+      return;
+    }
+    this.full = false;
     this.#sent = undefined;
     this.#drop(sent, new SaveRefused(String(frame.code), String(frame.message ?? '')));
     this.#next();
@@ -411,6 +430,7 @@ export class PageChannel implements OrderedTexts {
 
   #fail(error: Error) {
     const waiting = [...(this.#sent ? [this.#sent] : []), ...this.#queue];
+    this.full = false;
     this.#sent = undefined;
     this.#queue = [];
     for (const one of waiting) this.#drop(one, error);

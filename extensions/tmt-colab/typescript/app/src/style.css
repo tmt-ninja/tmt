@@ -1964,7 +1964,7 @@ button.discussion-quote:focus-visible {
 
 /* A new thread's card at the top of Comments (#7026): the quoted selection under an accent rule,
    and the field on the field surface with the radius. */
-.discussion-annotation .annotation-quote {
+:is(.discussion-annotation, .guest-thread) .annotation-quote {
   display: -webkit-box;
   overflow: hidden;
   margin: var(--conversation-gap) var(--conversation-inset);
@@ -1978,7 +1978,7 @@ button.discussion-quote:focus-visible {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
-.discussion-annotation .annotation-quote q {
+:is(.discussion-annotation, .guest-thread) .annotation-quote q {
   quotes: none;
 }
 .comment-thread[data-layout='discussion'] .conversation-composer {
@@ -2705,6 +2705,41 @@ p.question-history,
   border: var(--tmt-ui-notice-border-width) solid var(--tmt-ui-surface-rule);
 }
 /* The person a page is shared with (#8764). */
+.share-addresses {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.share-addresses > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+}
+.share-addresses > li > span {
+  display: grid;
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.share-addresses > li > :is(.share-shown, .guest-confirm) {
+  flex: 1 0 100%;
+}
+.share-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--tmt-ui-space-s);
+}
+.page-shared {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+  margin: 0;
+}
 .guest-invite {
   display: flex;
   flex-wrap: wrap;

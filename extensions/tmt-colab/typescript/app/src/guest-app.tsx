@@ -1,21 +1,44 @@
-import { createContext, useContext, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import {
   createMemoryHistory,
   createRootRoute,
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router';
-import { BrowserAction, BrowserDrawer, BrowserPanel } from '@tmt/browser-ui/react';
+import {
+  BrandMark,
+  BrowserAction,
+  BrowserDrawer,
+  BrowserPanel,
+  BusyMark,
+} from '@tmt/browser-ui/react';
 import { MessagesSquare } from 'lucide-react';
 import type { PageAsk } from './ask-panel.js';
 import type { BlockImageSource } from './block-images.js';
-import { memoryBlockDraftStore } from './block-drafts.js';
+import { sharedBlockDraftStore } from './block-drafts.js';
 import type { BlockEntry } from './blocks.js';
-import { ColabHeader } from './colab-header.js';
+import { ReaderTheme } from './colab-header.js';
 import { GuestComments, type GuestComment, type GuestDiscussion } from './guest-comments.js';
 import { threadKey } from './comments-listing.js';
+import { DraftSession, LocalDraftStore } from './draft-store.js';
 import { NoticeCard } from './notice-card.js';
 import { usePageLinks } from './page-link-bar.js';
+import {
+  blockQuoteOf,
+  markQuote,
+  selectedWords,
+  SelectionAnnotation,
+} from './selection-annotation.js';
 import { text } from './strings.js';
 import type { StructuredPageProps } from './structured-page.js';
 import { LiveStructuredPage } from './structured-page-live.js';
@@ -27,8 +50,8 @@ import { useMockupMount } from './use-page-renderer.js';
 import './panel-layout.css';
 import './guest-app.css';
 
-/** The one page a guest has, as the serve sends it. It holds what the blocks store themselves:
- * nothing here can name another page of the space (#8764). */
+/** The one page an address opens, as the service sends it. It holds what the blocks store
+ * themselves: nothing here can name another page (#8980). */
 export interface GuestPage {
   readonly id: string;
   readonly title: string;
@@ -44,14 +67,27 @@ export interface GuestSession {
 }
 export type GuestState =
   | { kind: 'opening' }
-  /** `held`: the connection dropped and is coming back. */
-  | { kind: 'ready'; page: GuestPage; session: GuestSession; held: boolean }
+  | {
+      kind: 'ready';
+      page: GuestPage;
+      session: GuestSession;
+      /** The connection dropped and is coming back. */
+      held: boolean;
+      /** The service cannot store: its disk is full. What was typed waits and goes out again. */
+      full: boolean;
+      right: 'edit' | 'view';
+      /** What this person's comments are signed with, empty until they say. */
+      name: string;
+      rename(name: string): void;
+    }
   | { kind: 'ended' }
+  /** This tab was opened without the secret part of an address. */
+  | { kind: 'no-address' }
   | { kind: 'failed'; retry(): void };
 
 type Ready = Extract<GuestState, { kind: 'ready' }>;
 type Unsent = {
-  blocks: ReturnType<typeof memoryBlockDraftStore>;
+  blocks: ReturnType<typeof sharedBlockDraftStore>;
   comments: ReadonlyMap<string, string>;
   comment(key: string, value: string): void;
 };
@@ -66,16 +102,88 @@ function guestRouter() {
   });
 }
 
+/** The shell's pill without a menu: a guest has one page, and nothing to go to. */
+function GuestBar({
+  title,
+  held,
+  full,
+  viewing,
+  actions,
+  barRef,
+}: {
+  title: string;
+  held?: boolean;
+  full?: boolean;
+  viewing?: boolean;
+  actions?: ReactNode;
+  barRef?: Ref<HTMLElement>;
+}) {
+  return (
+    <header className="guest-bar" ref={barRef}>
+      <div className="tmt-ui-shell-open guest-pill">
+        <span className="tmt-ui-shell-open-mark">
+          <BrandMark />
+        </span>
+        <span className="guest-pill-title" title={title}>
+          {title}
+        </span>
+        {viewing && <span className="guest-pill-note">{text.guest.viewing}</span>}
+        {full && !held && (
+          <span className="guest-pill-held" role="alert" title={text.guest.disk}>
+            {text.guest.notSaved}
+          </span>
+        )}
+        {held && (
+          <span className="guest-pill-held" role="status" title={text.guest.reconnecting}>
+            <BusyMark />
+            <span>{text.guest.reconnecting}</span>
+          </span>
+        )}
+      </div>
+      {actions && <div className="guest-bar-actions">{actions}</div>}
+    </header>
+  );
+}
+
 function Page() {
-  const { page, session, held, unsent } = useContext(Shown)!;
+  const { page, session, held, full, right, name, rename, unsent } = useContext(Shown)!;
+  const edits = right === 'edit';
   const phone = useMedia('(max-width: 900px)');
+  const narrow = useMedia('(max-width: 640px)');
   const [panel, setPanel] = useState(false);
   const [open, setOpen] = useState<GuestComment>();
   const bar = useRef<HTMLElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const control = useRef<HTMLDivElement>(null);
+  const [words, setWords] = useState<ReturnType<typeof selectedWords>>();
+  useEffect(() => {
+    if (!edits) return;
+    const change = () => {
+      if (!control.current?.contains(document.activeElement))
+        setWords(selectedWords(stage.current));
+    };
+    document.addEventListener('selectionchange', change);
+    return () => document.removeEventListener('selectionchange', change);
+  }, [edits]);
+  const place = useMemo(() => {
+    if (!words || !stage.current) return null;
+    const [at, around] = [words.range, stage.current].map((one) => one.getBoundingClientRect());
+    return {
+      x: at!.left - around!.left,
+      y: at!.top - around!.top,
+      width: at!.width,
+      height: at!.height,
+    };
+  }, [words]);
+  /** The words that the comment being written is about. */
+  const about = useRef<Range | null>(null);
+  const writing = panel && !!open && 'anchor' in open && 'quote' in open.anchor ? open : undefined;
+  useEffect(() => (writing ? markQuote(about.current) : undefined), [writing]);
   const commentsButton = () =>
     bar.current?.querySelector<HTMLButtonElement>('.guest-comments-button button') ?? null;
   const links = usePageLinks({
-    base: () => location.href,
+    // Without the part after the #, which holds the secret.
+    base: () => new URL('./', location.href).href,
     inset: () => bar.current?.getBoundingClientRect().bottom ?? 0,
   });
   const mountMockup = useMockupMount(readerDesignSystem, links.request, session.images);
@@ -115,6 +223,9 @@ function Page() {
       threads={page.threads}
       asks={page.asks}
       discussion={session.discussion}
+      name={name}
+      onName={rename}
+      viewing={!edits}
       open={open}
       onOpen={setOpen}
       drafts={unsent.comments}
@@ -130,22 +241,26 @@ function Page() {
   return (
     <>
       {links.bar}
-      <ColabHeader
-        reader
-        headerRef={bar}
+      <GuestBar
+        barRef={bar}
         title={page.title || text.unknownPageTitle}
-        caption={text.guest.caption}
-        status={held ? <span role="status">{text.guest.reconnecting}</span> : undefined}
+        held={held}
+        full={full}
+        viewing={!edits}
         actions={
-          <span className="guest-comments-button">
-            <BrowserAction
-              type="button"
-              variant="text"
-              label={text.guest.comments(count)}
-              leadingIcon={<MessagesSquare />}
-              onActivate={() => setPanel(!panel)}
-            />
-          </span>
+          <>
+            <ReaderTheme />
+            <span className="guest-comments-button">
+              <BrowserAction
+                type="button"
+                variant="ghost"
+                label={text.guest.comments(count)}
+                visibleLabel={narrow ? (count ? String(count) : '') : undefined}
+                leadingIcon={<MessagesSquare />}
+                onActivate={() => setPanel(!panel)}
+              />
+            </span>
+          </>
         }
       />
       <main className="guest-page" data-panel={(panel && !phone) || undefined}>
@@ -153,19 +268,31 @@ function Page() {
           <div className="canvas canvas-structured">
             <h1 className="guest-title">{page.title || text.unknownPageTitle}</h1>
             <div className="structured-layout">
-              <div className="structured-page-stage">
+              <div
+                className="structured-page-stage"
+                ref={stage}
+                onKeyDownCapture={(event) => {
+                  const button = control.current?.querySelector('button');
+                  if (event.key !== 'Tab' || event.shiftKey || !button) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  button.focus();
+                }}
+              >
                 <LiveStructuredPage
                   guest
                   pageId={page.id}
                   blocks={page.blocks}
                   seq={page.seq}
-                  binding={held ? undefined : session.binding}
-                  held={held}
+                  binding={held || !edits ? undefined : session.binding}
+                  held={held && edits}
                   blockDrafts={unsent.blocks.store}
                   annotations={annotations}
                   onOpenAnnotation={(id) => show({ thread: id })}
-                  onAnnotateBlock={(_text, block) =>
-                    show({ anchor: { block: block.dataset.blockId! } })
+                  onAnnotateBlock={
+                    edits
+                      ? (_text, block) => show({ anchor: { block: block.dataset.blockId! } })
+                      : undefined
                   }
                   imageSource={session.images}
                   mountMockup={mountMockup}
@@ -185,6 +312,22 @@ function Page() {
             </div>
           </div>
         </div>
+        {words && (
+          <SelectionAnnotation
+            element={control}
+            host={stage.current}
+            structured
+            rectangle={place}
+            inset={bar.current?.offsetHeight ?? 0}
+            control
+            open={() => {
+              const quote = blockQuoteOf(words.range.toString());
+              about.current = words.range;
+              setWords(undefined);
+              show({ anchor: { block: words.block.dataset.blockId!, ...(quote && { quote }) } });
+            }}
+          />
+        )}
         {!phone && (
           <BrowserPanel
             open={panel}
@@ -216,7 +359,7 @@ function Ended({ unsent }: { unsent: Unsent }) {
   const blocks = useSyncExternalStore(unsent.blocks.subscribe, unsent.blocks.unsent);
   const left = [...blocks, ...[...unsent.comments.values()].filter((value) => value.trim())];
   return (
-    <NoticeCard state="ended" eyebrow={text.product} title={text.guest.ended}>
+    <NoticeCard state="ended" eyebrow={text.guest.product} title={text.guest.ended}>
       <p>{text.guest.endedBody}</p>
       {left.length > 0 && (
         <div className="guest-unsent">
@@ -233,20 +376,52 @@ function Ended({ unsent }: { unsent: Unsent }) {
 }
 
 /** A guest's whole view: one page, its comments, and what happened to their access. */
-export function GuestApp({ state }: { state: GuestState }) {
+export function GuestApp({
+  state,
+  last,
+}: {
+  state: GuestState;
+  /** The page that the address names. */
+  last?: string;
+}) {
   const [router] = useState(guestRouter);
-  const [blocks] = useState(memoryBlockDraftStore);
+  const [blocks] = useState(() => sharedBlockDraftStore(last));
   const [comments, setComments] = useState<ReadonlyMap<string, string>>(new Map());
+  // Comments not sent yet are kept on this device, like the blocks' text.
+  const id = state.kind === 'ready' ? state.page.id : last;
+  const kept = useMemo(
+    () => (id ? new DraftSession(new LocalDraftStore('shared', 'guest'), id, () => {}) : undefined),
+    [id],
+  );
+  useEffect(() => {
+    if (!kept) return;
+    let current = true;
+    void kept.load().then((saved) => {
+      if (current && saved?.size)
+        setComments(
+          (now) => new Map([...[...saved].map(([k, v]) => [k, v.value] as const), ...now]),
+        );
+    });
+    const flush = () => void kept.flush();
+    addEventListener('pagehide', flush);
+    return () => {
+      current = false;
+      removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, [kept]);
   const unsent: Unsent = {
     blocks,
     comments,
-    comment: (key, value) =>
+    comment: (key, value) => {
+      kept?.set(key, value ? { value } : null);
       setComments((previous) => {
         const next = new Map(previous);
         if (value) next.set(key, value);
         else next.delete(key);
         return next;
-      }),
+      });
+    },
   };
   if (state.kind === 'ready')
     return (
@@ -256,28 +431,32 @@ export function GuestApp({ state }: { state: GuestState }) {
     );
   return (
     <>
-      <ColabHeader
-        reader
-        brandOnly
+      <GuestBar
         title={
           state.kind === 'opening'
             ? text.guest.opening
             : state.kind === 'ended'
               ? text.guest.ended
-              : text.guest.openFailed
+              : state.kind === 'no-address'
+                ? text.guest.noAddress
+                : text.guest.openFailed
         }
       />
       <main>
         {state.kind === 'ended' ? (
           <Ended unsent={unsent} />
+        ) : state.kind === 'no-address' ? (
+          <NoticeCard state="inactive" eyebrow={text.guest.product} title={text.guest.noAddress}>
+            <p>{text.guest.noAddressBody}</p>
+          </NoticeCard>
         ) : state.kind === 'opening' ? (
-          <NoticeCard state="opening" eyebrow={text.product} title={text.guest.opening}>
+          <NoticeCard state="opening" eyebrow={text.guest.product} title={text.guest.opening}>
             <p>{text.guest.openingBody}</p>
           </NoticeCard>
         ) : (
           <NoticeCard
             state="blocked"
-            eyebrow={text.product}
+            eyebrow={text.guest.product}
             title={text.guest.openFailed}
             actions={
               <BrowserAction

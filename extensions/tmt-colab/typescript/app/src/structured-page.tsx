@@ -2542,13 +2542,8 @@ function Content({
             selected={spec.selected}
           />
         );
-      return (
-        <ParentPageView
-          spec={spec}
-          source={rest.pageViewSource}
-          closed={rest.guest ? strings.guest.listClosed : undefined}
-        />
-      );
+      if (rest.guest) return <p className="guest-list-closed">{strings.guest.listClosed}</p>;
+      return <ParentPageView spec={spec} source={rest.pageViewSource} />;
     }
     case 'question':
       if (rest.guest) return <GuestQuestion block={block} />;

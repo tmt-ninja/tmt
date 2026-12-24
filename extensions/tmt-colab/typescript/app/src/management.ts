@@ -38,6 +38,7 @@ import {
   type Registration,
 } from './registration.js';
 import { GuestRefused, guestView, type GuestPort } from './guest-port.js';
+import { ShareRefused, shareView, type SharePort } from './share-port.js';
 import { storagePort, type StoragePort } from './storage-usage.js';
 import { readTemplates, type TemplateListing } from './templates.js';
 
@@ -113,6 +114,8 @@ export interface ManagementPort {
   readonly storage?: StoragePort;
   /** One person on one page (#8764); absent on a space that takes no guests. */
   readonly guests?: GuestPort;
+  /** Absent where this Colab cannot share a page by address. */
+  readonly shares?: SharePort;
   read(page: string, signal?: AbortSignal): Promise<ManagementView>;
   prepare(view: ManagementView, selection: Selection): Promise<Pending>;
   send(pending: Pending): Promise<Acknowledgment>;
@@ -537,6 +540,7 @@ function projectPages(changes: readonly ProjectChange[]) {
   requireValue(pages.every((page, index) => !index || pages[index - 1].pageId < page.pageId));
   return pages;
 }
+type ShareOperation = `share.${'read' | 'start' | 'address' | 'copy' | 'end' | 'stop'}`;
 export class ManagementClient implements ManagementPort {
   readonly storage: StoragePort;
   readonly guests: GuestPort = {
@@ -549,6 +553,28 @@ export class ManagementClient implements ManagementPort {
     remove: async (page, memberId) =>
       guestView((await this.guest(page, 'guest.remove', { memberId })).guest),
   };
+  /** Only where this Colab was built to share (#8980): it says so in its page. */
+  readonly shares?: SharePort = globalThis.document?.querySelector('meta[name="tmt-colab-share"]')
+    ? {
+        read: async (page) => shareView((await this.share(page, 'share.read', {})).share),
+        start: async (page, workspace) =>
+          shareView((await this.share(page, 'share.start', { workspace })).share),
+        add: async (page, address) =>
+          shareView((await this.share(page, 'share.address', address)).share),
+        copy: async (page, address) => {
+          const { url } = await this.share(page, 'share.copy', { address }, ['url']);
+          requireValue(typeof url === 'string' && /^http:\/\/(127\.0\.0\.1|localhost):/.test(url));
+          return url;
+        },
+        end: async (page, address) =>
+          shareView((await this.share(page, 'share.end', { address })).share),
+        stop: async (page) => {
+          const { share, saved } = await this.share(page, 'share.stop', {});
+          if (saved !== undefined) generatedId(saved);
+          return { view: shareView(share), saved };
+        },
+      }
+    : undefined;
   constructor(
     readonly mount: URL,
     readonly registration: Registration,
@@ -772,6 +798,23 @@ export class ManagementClient implements ManagementPort {
       throw error;
     }
   }
+  /** The serve answers with the page's sharing as it is after the request. */
+  private async share(
+    page: string,
+    operation: ShareOperation,
+    payload: object,
+    keys: string[] = ['share'],
+  ): Promise<Record<string, any>> {
+    try {
+      const answer = await this.signed(page, operation, payload, crypto.randomUUID(), 30_000);
+      exactKeys(answer, ['operationId', ...keys, ...('saved' in answer ? ['saved'] : [])]);
+      return answer;
+    } catch (error) {
+      if (error instanceof ManagementError && !['UNKNOWN', 'UNAVAILABLE'].includes(error.code))
+        throw new ShareRefused(error.code);
+      throw error;
+    }
+  }
   /** One signed request that names no revision; the caller checks the shape of the reply. */
   private async signed(
     page: string,
@@ -783,7 +826,8 @@ export class ManagementClient implements ManagementPort {
       | 'template.default'
       | 'guest.read'
       | 'guest.invite'
-      | 'guest.remove',
+      | 'guest.remove'
+      | ShareOperation,
     payload: object,
     id: string,
     /** Longer where the serve asks Remote first. */

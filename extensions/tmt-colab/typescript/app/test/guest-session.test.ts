@@ -1,6 +1,6 @@
 import { encodeBinary, text as bytes } from '@tmt/colab-client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { GuestSession } from '../src/guest-session.js';
+import { guestDiscussion, GuestSession } from '../src/guest-session.js';
 import type { GuestState } from '../src/guest-app.js';
 
 const id = (n: number) => `20000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -88,11 +88,19 @@ class Socket {
     this.hear('threads', threads());
   }
 }
+const SECRET = 's'.repeat(43);
+const PERSON = id(20);
+let right: 'edit' | 'view';
+let asked: { url: string; authorization?: string }[];
 let status: number | undefined;
 let state: GuestState;
 let session: GuestSession;
 const start = async () => {
-  session = new GuestSession(new URL('https://hub.example/r/x/x/colab/'), (next) => (state = next));
+  session = new GuestSession(
+    new URL('https://hub.example/r/x/x/colab/'),
+    { page: PAGE, secret: SECRET, name: 'Sam', person: PERSON },
+    (next: GuestState) => (state = next),
+  );
   session.start();
   await vi.advanceTimersByTimeAsync(0);
 };
@@ -101,17 +109,20 @@ const ready = () => {
   return state;
 };
 
-describe('a guest’s connection (#8764)', () => {
+describe('a tab’s connection to a shared page (#8980)', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    status = 204;
+    status = 200;
+    right = 'edit';
+    asked = [];
     Socket.all = [];
     vi.stubGlobal('WebSocket', Socket);
     vi.stubGlobal('addEventListener', () => {});
     vi.stubGlobal('removeEventListener', () => {});
-    vi.stubGlobal('fetch', async () => {
+    vi.stubGlobal('fetch', async (url: URL, { headers }: { headers: Record<string, string> }) => {
+      asked.push({ url: String(url), ...headers });
       if (status === undefined) throw new TypeError('offline');
-      return { status };
+      return { status, json: async () => ({ right }) };
     });
   });
   afterEach(() => {
@@ -120,16 +131,26 @@ describe('a guest’s connection (#8764)', () => {
     vi.useRealTimers();
   });
 
-  it('names no page, and shows the one that the serve sends with its comments', async () => {
+  it('asks for the page of its address, and shows the one that the serve sends with its comments', async () => {
     await start();
     expect(state).toEqual({ kind: 'opening' });
     const [socket] = Socket.all;
     expect([String(socket!.url), socket!.protocol]).toEqual([
-      'wss://hub.example/r/x/x/colab/api/guest',
+      `wss://hub.example/r/x/x/colab/api/guest/${PAGE}`,
       'colab-guest-v1',
     ]);
     socket!.open();
-    expect(socket!.sent).toEqual([{ type: 'page-join', writer: expect.any(String), fresh: true }]);
+    // The secret is in no address: the header and the first message have it.
+    expect(asked).toEqual([
+      {
+        url: `https://hub.example/r/x/x/colab/api/guest/${PAGE}`,
+        authorization: `Bearer ${SECRET}`,
+      },
+    ]);
+    expect(socket!.sent).toEqual([
+      { type: 'open', secret: SECRET, person: PERSON },
+      { type: 'page-join', writer: expect.any(String), fresh: true },
+    ]);
     const { page: shown, held } = ready();
     expect([held, shown.id, shown.title]).toEqual([false, PAGE, 'Weekly']);
     expect(shown.threads[0]).toMatchObject({ threadId: THREAD, comments: [{ body: 'Look' }] });
@@ -144,11 +165,11 @@ describe('a guest’s connection (#8764)', () => {
     const done = ready().session.binding.blocks!([
       { op: 'text', id: BLOCK!, format: { from: 0, to: 5, mark: 'bold', value: true } },
     ]);
-    const { change } = socket!.sent[1]!;
+    const { change } = socket!.sent[2]!;
     expect(change).toMatchObject({ number: 1, base: 1 });
     socket!.hear('page-changed', {
       revision: 2,
-      writer: socket!.sent[0]!.writer,
+      writer: socket!.sent[1]!.writer,
       ops: [{ id: BLOCK, format: { from: 0, to: 5, mark: 'bold', value: true } }],
     });
     expect((await done).seq).toBeGreaterThan(before);
@@ -162,7 +183,7 @@ describe('a guest’s connection (#8764)', () => {
     Socket.all[0]!.close();
     await vi.advanceTimersByTimeAsync(0);
     expect(ready().held).toBe(true);
-    status = 204;
+    status = 200;
     await vi.advanceTimersByTimeAsync(2000);
     Socket.all[1]!.open('Changed meanwhile');
     expect(ready().held).toBe(false);
@@ -174,7 +195,7 @@ describe('a guest’s connection (#8764)', () => {
     Socket.all[0]!.open();
     const comment = ready().session.discussion.reply({ writer: OWNER!, id: THREAD! }, 'Late');
     const refused = expect(comment).rejects.toThrow('Access ended');
-    status = 403;
+    status = 401;
     Socket.all[0]!.close();
     await vi.advanceTimersByTimeAsync(0);
     expect(state).toEqual({ kind: 'ended' });
@@ -187,14 +208,73 @@ describe('a guest’s connection (#8764)', () => {
     await start();
     Socket.all[0]!.open();
     const made = ready().session.discussion.create('Is this right?', { block: BLOCK! });
-    const first = Socket.all[0]!.sent[1]!;
+    const first = Socket.all[0]!.sent[2]!;
+    expect(first).toMatchObject({ type: 'comment', name: 'Sam' });
     expect(first.comment).toEqual({ block: BLOCK, body: 'Is this right?' });
     Socket.all[0]!.close();
     await vi.advanceTimersByTimeAsync(0);
     Socket.all[1]!.open();
-    expect(Socket.all[1]!.sent[1]).toEqual(first);
+    expect(Socket.all[1]!.sent[2]).toEqual(first);
     Socket.all[1]!.hear('commented', { operation: first.operation });
     expect(await made).toEqual({ writer: GUEST, id: first.operation });
+  });
+
+  it('shows only this browser’s own comments as its own', () => {
+    const told = threads();
+    const [said] = told.threads[0]!.comments;
+    const shared = [
+      { ...said, writer: GUEST, id: id(30), own: true },
+      { ...said, writer: GUEST, id: id(31) },
+    ];
+    told.threads[0]!.comments.push(...shared);
+    const [thread] = guestDiscussion(told).threads;
+    expect(thread!.comments.map(({ ref }) => ref.writer === GUEST)).toEqual([false, true, false]);
+  });
+
+  it('reads without a way to write when the address only views', async () => {
+    right = 'view';
+    await start();
+    const [socket] = Socket.all;
+    socket!.open();
+    expect(ready().right).toBe('view');
+    expect(socket!.sent[1]).toMatchObject({ type: 'page-join', writer: '' });
+    await expect(
+      ready().session.binding.blocks!([
+        { op: 'text', id: BLOCK!, format: { from: 0, to: 5, mark: 'bold', value: true } },
+      ]),
+    ).rejects.toThrow();
+    expect(socket!.sent).toHaveLength(2);
+  });
+
+  it('keeps what a full disk refused, and sends it again until it is stored', async () => {
+    await start();
+    const [socket] = Socket.all;
+    socket!.open();
+    let stored = false;
+    const typed = { op: 'text', id: BLOCK!, format: { from: 0, to: 5, mark: 'bold', value: true } };
+    void ready().session.binding.blocks!([typed as never]).then(() => (stored = true));
+    const said = ready().session.discussion.create('Fine', { block: BLOCK! });
+    const [, , change, comment] = socket!.sent;
+    const refuse = () => {
+      socket!.hear('page-refused', { number: String(change!.change.number), code: 'SHARE_DISK' });
+      socket!.hear('commented', { operation: comment!.operation, code: 'SHARE_DISK' });
+    };
+    refuse();
+    expect(ready().full).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_000);
+    refuse();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(socket!.sent.slice(2)).toEqual([change, comment, change, comment, change, comment]);
+    expect([Socket.all.length, stored]).toEqual([1, false]);
+    socket!.hear('page-changed', {
+      revision: 2,
+      writer: socket!.sent[1]!.writer,
+      number: change!.change.number,
+      ops: [{ id: BLOCK, format: typed.format }],
+    });
+    socket!.hear('commented', { operation: comment!.operation });
+    await said;
+    expect([ready().full, stored]).toEqual([false, true]);
   });
 
   it('refuses a comment that the serve refuses', async () => {
@@ -202,7 +282,7 @@ describe('a guest’s connection (#8764)', () => {
     Socket.all[0]!.open();
     const made = ready().session.discussion.edit({ writer: GUEST!, id: SAID! }, '1', 'Better');
     const refused = expect(made).rejects.toThrow('COLAB_INVALID');
-    const { operation, comment } = Socket.all[0]!.sent[1]!;
+    const { operation, comment } = Socket.all[0]!.sent[2]!;
     expect(comment).toEqual({ message: SAID, revision: '1', body: 'Better' });
     Socket.all[0]!.hear('commented', { operation, code: 'COLAB_INVALID' });
     await refused;
@@ -213,7 +293,7 @@ describe('a guest’s connection (#8764)', () => {
     await start();
     await vi.advanceTimersByTimeAsync(30_000);
     if (state.kind !== 'failed') throw new Error(state.kind);
-    status = 204;
+    status = 200;
     state.retry();
     await vi.advanceTimersByTimeAsync(0);
     expect(state).toEqual({ kind: 'opening' });

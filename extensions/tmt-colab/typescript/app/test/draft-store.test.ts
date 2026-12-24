@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
-import { blockDraftStore, ownerBlockDraftStore, type BlockDraft } from '../src/block-drafts.js';
+import {
+  blockDraftStore,
+  ownerBlockDraftStore,
+  sharedBlockDraftStore,
+  type BlockDraft,
+} from '../src/block-drafts.js';
 import type { ComposerEdit } from '../src/components/message-composer-edit.js';
 import {
   DRAFTS_PER_PAGE,
@@ -1009,4 +1014,17 @@ it('lists a recovery copy as unconfirmed only after its send ends unrecorded', a
   await pending.clear(second);
   stored.set(second, copy);
   expect(listed()).toEqual([first, 'unconfirmed:chat:earlier']);
+});
+
+it('keeps what a visitor typed for the next tab until it reaches the page', async () => {
+  const draft = { target: 't', generation: 'g', id: 'a', base: '', value: 'words' };
+  expect(await sharedBlockDraftStore().store.save('page', draft)).toBe(true);
+  // Loaded again after the address ended: this tab never gets the page.
+  const again = sharedBlockDraftStore('page');
+  await vi.waitFor(() => expect(again.unsent()).toEqual(['words']));
+  await again.store.settle('page', 't');
+  expect(again.unsent()).toEqual([]);
+  const none = sharedBlockDraftStore();
+  await none.store.load('page');
+  expect(none.unsent()).toEqual([]);
 });

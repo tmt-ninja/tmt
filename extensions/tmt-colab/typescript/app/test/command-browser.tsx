@@ -5,6 +5,12 @@ import '../src/style.css';
 import { createRoot } from 'react-dom/client';
 import { ShareDialog } from '../src/share-dialog.js';
 import { GuestRefused, type GuestPort, type GuestView } from '../src/guest-port.js';
+import {
+  ShareRefused,
+  type ShareAddress,
+  type SharePort,
+  type ShareView,
+} from '../src/share-port.js';
 import type { ManagementPort, ManagementView } from '../src/management.js';
 
 const params = new URLSearchParams(location.search);
@@ -168,10 +174,93 @@ const guestPort: GuestPort = {
     return guests;
   },
 };
+/** The page's links (#8980), by the state the serve would answer. */
+const shares = params.get('shares');
+const OPEN = { edit: 1, view: 2 } as const;
+const address = (n: number, right: 'edit' | 'view', name?: string): ShareAddress => ({
+  id: `44444444-4444-4444-8444-${String(n).padStart(12, '0')}`,
+  right,
+  client: name ? 'mcp' : 'browser',
+  ...(name && { name }),
+});
+let shareState: ShareView = {
+  shared:
+    shares === 'shared' || shares === 'away' || shares === 'closed'
+      ? {
+          workspace: 'Home',
+          reachable: shares !== 'away',
+          addresses:
+            shares === 'closed'
+              ? []
+              : [
+                  address(OPEN.edit, 'edit'),
+                  address(OPEN.view, 'view'),
+                  address(3, 'edit', 'Scout'),
+                ],
+        }
+      : null,
+  workspaces:
+    shares === 'no-workspace'
+      ? []
+      : [
+          { name: 'Home', address: '127.0.0.1:7444', default: true },
+          { name: 'Work', address: '127.0.0.1:7555', default: false },
+        ],
+  ...((shares === 'none' || shares === 'missing') && {
+    goes: {
+      pictures: 3,
+      files: 2,
+      bytes: 14_000_000,
+      missing: shares === 'missing' ? ['plan.pdf'] : [],
+    },
+  }),
+  ...(shares === 'html' && { unavailable: 'blocks-only' as const }),
+};
+const shareCalls: string[] = [];
+Object.assign(window, { shareCalls });
+const shareAddresses = (addresses: readonly ShareAddress[]) =>
+  (shareState = { ...shareState, shared: { ...shareState.shared!, addresses } });
+const sharePort: SharePort = {
+  read: async () => shareState,
+  start: async (_page, workspace) => {
+    shareCalls.push(`start ${workspace}`);
+    if (shares === 'refused') throw new ShareRefused();
+    shareState = { ...shareState, shared: { workspace, reachable: true, addresses: [] } };
+    shareAddresses([address(OPEN.edit, 'edit'), address(OPEN.view, 'view')]);
+    // It was shared, and the answer was lost on the way.
+    if (shares === 'lost') throw new Error('fixture answer lost');
+    return shareState;
+  },
+  add: async (_page, { right, client, name }) => {
+    shareCalls.push(`add ${client} ${right} ${name ?? ''}`.trim());
+    const { addresses } = shareState.shared!;
+    return shareAddresses([...addresses, address(10 + addresses.length, right, name)]);
+  },
+  copy: async (_page, id) => {
+    shareCalls.push('copy');
+    return `http://127.0.0.1:7444/#${id.slice(-1).repeat(43)}`;
+  },
+  end: async (_page, id) => {
+    shareCalls.push('end');
+    return shareAddresses(shareState.shared!.addresses.filter((one) => one.id !== id));
+  },
+  stop: async () => {
+    shareCalls.push('stop');
+    shareState = { ...shareState, shared: null };
+    return {
+      view: shareState,
+      ...(shares === 'none' && { saved: '55555555-5555-4555-8555-555555555555' }),
+    };
+  },
+};
 const root = createRoot(document.getElementById('root')!);
 root.render(
   <ShareDialog
-    port={guest === null ? port : { ...port, guests: guestPort }}
+    port={{
+      ...port,
+      ...(guest !== null && { guests: guestPort }),
+      ...(shares !== null && { shares: sharePort }),
+    }}
     pageId={pageId}
     title="Review notes"
     close={() => {}}
