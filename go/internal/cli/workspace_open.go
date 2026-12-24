@@ -364,7 +364,7 @@ func (app application) runWorkspaceOpen(ctx context.Context, root home.Root, inv
 	if !picked && source.Host == name && inv.selector() == "" && !inv.has("expect") && !inv.has("fresh") {
 		found := everybody{parts: []restorePart{{source: source}}}
 		if found.withRest(root); len(found.parts) > 1 || len(found.notOpened) != 0 {
-			return app.restoreEverybody(ctx, root, inv, found, nil, nil)
+			return app.restoreEverybody(ctx, root, inv, found, nil, nil, stderr)
 		}
 	}
 	if source.Host == name && !picked {
