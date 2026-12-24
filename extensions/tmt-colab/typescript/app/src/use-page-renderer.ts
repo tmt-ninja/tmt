@@ -75,7 +75,7 @@ export function usePageRenderer({
   renderer,
   setState,
   toolbar,
-  bandSize,
+  frameLead,
   viewportBottom,
   anchor,
   layers,
@@ -95,7 +95,7 @@ export function usePageRenderer({
   renderer: RefObject<Awaited<ReturnType<typeof mountRenderer>> | null>;
   setState(state: RenderState | 'loading'): void;
   toolbar: RefObject<HTMLElement | null>;
-  bandSize: RefObject<number>;
+  frameLead(): number;
   /** Window space at the bottom the page's tools cover, read when the page places a modal: a page's
    * modal stays above it (#6090; a phone's bottom bar since #7026). */
   viewportBottom?: () => number;
@@ -241,7 +241,7 @@ export function usePageRenderer({
       onOutline: setOutline,
       // The phone title block scrolls away; it takes viewport room but is not a fixed inset.
       viewportInset: () => toolbarInset(toolbar.current),
-      frameLead: () => bandSize.current,
+      frameLead,
       frameTail: () => {
         const canvas = host.current?.closest<HTMLElement>('.canvas[data-sheet]');
         return canvas ? Number.parseFloat(getComputedStyle(canvas).paddingBlockEnd) || 0 : 0;
@@ -300,7 +300,7 @@ export function usePageRenderer({
   }, [
     snapshot.id,
     frameKey,
-    bandSize,
+    frameLead,
     remounts,
     view.layout,
     view.pageType,

@@ -2948,7 +2948,7 @@ function OpenPage({
     renderer,
     setState,
     toolbar,
-    bandSize: band.height,
+    frameLead: band.frameLead,
     // A phone's bar of page tools runs along the window's bottom (#7026).
     viewportBottom: () => {
       const bar = document.querySelector('.tmt-side-rail')?.getBoundingClientRect();

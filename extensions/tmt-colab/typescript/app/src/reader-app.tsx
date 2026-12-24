@@ -135,7 +135,7 @@ export function ReaderApp({
     resetAttachmentDownload();
   }, [source, resetAttachmentDownload]);
   const renderer = useRef<Awaited<ReturnType<typeof mountRenderer>> | null>(null);
-  const { root: bandRoot, height: bandHeight, onSize: onBandSize } = useWorkBandSize(renderer);
+  const { root: bandRoot, frameLead, onSize: onBandSize } = useWorkBandSize(renderer);
   const editLockLayer = useEditLockLayer({
     page: state.kind === 'ready' ? (state.pageId ?? 'reader') : 'reader',
     view: state.kind === 'ready' ? state.view : undefined,
@@ -179,7 +179,7 @@ export function ReaderApp({
       onEditLocks: editLockLayer.onEditLocks,
       // The phone title and reader note scroll away; only the bar is fixed.
       viewportInset: () => toolbarInset(bar.current),
-      frameLead: () => noteHeight() + bandHeight.current,
+      frameLead: () => noteHeight() + frameLead(),
     })
       .then((handle) => {
         if (controller.signal.aborted) handle.destroy();
@@ -203,7 +203,7 @@ export function ReaderApp({
     resetPageLinks,
     requestPageLink,
     editLockLayer.onEditLocks,
-    bandHeight,
+    frameLead,
   ]);
   // The rendered page's outline (#6470): on a phone a bar above the page; otherwise a compact menu
   // button beside the title in the top bar, never over the page's own text.

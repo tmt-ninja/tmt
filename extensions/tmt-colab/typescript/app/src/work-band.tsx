@@ -270,17 +270,28 @@ function PageMetaLine({ author, owner, updatedAtMs, nowMs, summary, archive }: P
  * must not render every block again. */
 export function useWorkBandSize(renderer: { readonly current: { resize(): void } | null }) {
   const root = useRef<HTMLElement>(null);
-  const height = useRef(0);
+  const height = useRef<number | undefined>(undefined);
+  // An HTML frame can ask for its initial floor before the first observer delivery.
+  const frameLead = useCallback(
+    () =>
+      height.current ??
+      root.current?.querySelector('.page-mobile-title')?.getBoundingClientRect().height ??
+      0,
+    [],
+  );
   const onSize = useCallback(
-    (size: number) => {
+    (size: number | undefined) => {
       if (size === height.current) return;
       height.current = size;
-      root.current?.style.setProperty('--colab-work-band-size', `${size}px`);
+      // The page ref detaches before its children clean up. Leave the departing frame at
+      // its last displayed height. A title removed from a live reader still changes its floor.
+      if (!root.current || size === undefined) return;
+      root.current.style.setProperty('--colab-work-band-size', `${size}px`);
       renderer.current?.resize();
     },
     [renderer],
   );
-  return { root, height, onSize };
+  return { root, frameLead, onSize };
 }
 
 /** The page title and work controls scroll together as one content block. */
@@ -298,7 +309,7 @@ export function MobileWorkTitle({
 }: {
   title: string;
   workNumber?: string;
-  onSize(height: number): void;
+  onSize(height: number | undefined): void;
   /** The title row is the route's head row: in the shell, the pill's row at rest (#7305). */
   headRow?: boolean;
   /** The owner renames the page here (#6709). */
@@ -320,6 +331,7 @@ export function MobileWorkTitle({
   useLayoutEffect(() => {
     const node = element.current;
     if (!node) return;
+    onSize(undefined);
     const observer = new ResizeObserver(([entry]) => {
       const height = entry.borderBoxSize[0].blockSize;
       if (node.hasAttribute('data-editable') && height > 0) setEditableHeight(height);
