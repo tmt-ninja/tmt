@@ -22,6 +22,7 @@ const (
 	memberStageLaunching
 	memberStageSaving
 	memberStageResult
+	memberStageJoining
 )
 
 type memberDestination int
@@ -74,6 +75,7 @@ type newMemberForm struct {
 	loaded      *launchLoaded
 	stage       memberStage
 	result      string
+	join        *memberJoin // only the unconfirmed squad step
 	shown       bool
 	reopened    bool
 	review      *memberReview
@@ -371,6 +373,8 @@ func (a *boardApp) newMemberClose() {
 	switch {
 	case c.stage == memberStageLaunching:
 		running = "Launching"
+	case c.stage == memberStageJoining:
+		running = "Checking squad membership"
 	case c.stage == memberStageSaving:
 		running = "Saving the launch template"
 	case (c.stage == memberStageForm || c.stage == memberStageTemplate) && c.loaded != nil:
@@ -403,6 +407,8 @@ const memberLabel = 10
 
 func (c *newMemberForm) bodyLines() []string {
 	switch c.stage {
+	case memberStageJoining:
+		return []string{"Checking squad membership…"}
 	case memberStageSaving:
 		if c.destination == destinationSettings {
 			return []string{"Updating launch template…"}
@@ -552,6 +558,8 @@ func (c *newMemberForm) hint(unavailable bool) string {
 		return "↑↓ host · Enter edit · Esc close"
 	case c.stage == memberStageTemplate:
 		return "Tab buttons · Ctrl-R reset · Esc close · draft kept"
+	case c.stage == memberStageResult && c.join != nil:
+		return "←→ choose · Enter select · Esc cancel"
 	}
 	return "Esc close"
 }
@@ -640,6 +648,16 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 		}
 	case c.stage == memberStageResult:
 		cancel, focus = "Close", control(controlFirst)
+		if c.join != nil {
+			cancel, apply = "Cancel", "Add to squad"
+			if c.join.room == nil {
+				apply = "Create squad and add"
+			}
+			if c.focus == 1 {
+				focus = control(controlApply)
+			}
+			complete = complete && int(content.Height) >= demand
+		}
 	}
 	var controls []memberControl
 	var buttons []tui.Button

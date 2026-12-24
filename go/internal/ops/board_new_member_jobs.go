@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 // Creating a member and saving a launch template on the lane
@@ -96,19 +98,23 @@ func (a *boardApp) createMember(review *memberReview) {
 				})
 				return
 			}
-			a.finishedCreateMember(owner, review, result.id, result.room, result.message, err)
+			a.finishLaunch(owner, review, result, err)
 		}
 	})
 }
 
-func (a *boardApp) finishedCreateMember(owner *newMemberForm, review *memberReview, id string, room *string, message string, err *SquadError) {
+func (a *boardApp) finishLaunch(owner *newMemberForm, review *memberReview, result launchResult, err *SquadError) {
 	front := a.newMember == owner
-	a.finishMemberForm(owner, func() { a.settleCreateMember(owner, review, id, room, message, err, front) })
+	a.finishMemberForm(owner, func() {
+		owner.join, owner.review = result.join, review
+		a.settleCreateMember(owner, review, result.id, result.room, result.message, err, front)
+	})
 }
 
 // settleCreateMember selects the new member only from the front form: another
 // form's row must not move under it.
 func (a *boardApp) settleCreateMember(owner *newMemberForm, review *memberReview, id string, room *string, message string, err *SquadError, front bool) {
+	owner.focus, owner.readable, owner.hits, owner.scroll, owner.notice = 0, false, memberHits{}, tui.ScrollState{}, nil
 	if err != nil {
 		owner.notice, owner.stage = &err.Message, memberStageForm
 		if owner.destination == destinationSettings {
@@ -117,7 +123,7 @@ func (a *boardApp) settleCreateMember(owner *newMemberForm, review *memberReview
 		a.hiddenMemberNotice()
 		return
 	}
-	if !front {
+	if !front || owner.join != nil || id == "" {
 		owner.stage, owner.result = memberStageResult, message
 		a.refreshWanted = true
 		a.hiddenMemberNotice()
@@ -167,6 +173,12 @@ type launchResult struct {
 	id, message string
 	room        *string
 	changed     *launchLoaded
+	join        *memberJoin
+}
+
+type memberJoin struct {
+	id   string
+	room *roomTarget
 }
 
 // launchMember is load.rs launch: refuse an existing name, recheck the
@@ -233,8 +245,7 @@ func launchMember(core *Core, review *memberReview) (launchResult, *SquadError) 
 			}
 		}
 		if len(found) == 1 {
-			room, message := keepAndJoin(core, review, found[0])
-			return launchResult{id: found[0], room: room, message: message}, nil
+			return keepAndJoin(core, review, found[0]), nil
 		}
 		if len(found) > 1 {
 			return launchResult{}, launchUnavailable("Several agents match. Check Agents before retrying.")
@@ -272,8 +283,8 @@ func launchProblem(loaded *launchLoaded, host string, run *effectRun, fallback s
 }
 
 // keepAndJoin keeps the started member when asked, then adds it to its
-// squad (creating a typed one), reporting a repair line for a failed step.
-func keepAndJoin(core *Core, review *memberReview, id string) (*string, string) {
+// squad. A further attempt must never repeat either the launch or the save.
+func keepAndJoin(core *Core, review *memberReview, id string) launchResult {
 	message := "Created " + review.name + " in Common pool."
 	keepFailure := ""
 	if line, ok := review.saveLine(); ok {
@@ -285,45 +296,73 @@ func keepAndJoin(core *Core, review *memberReview, id string) (*string, string) 
 			keepFailure = "It started as temporary; keeping it failed: " + err.Message + "\nKeep it with: " + line + then
 		}
 	}
-	var room *string
-	if keepFailure == "" && (review.room != nil || review.newSquad != nil) {
-		squad := ""
-		op := &workspaceOperation{}
-		if review.room != nil {
-			squad = review.room.name
-			op.kind, op.room, op.member = "add", review.room, &id
-		} else {
-			squad = *review.newSquad
-			op.kind, op.name, op.members = "create", squad, []string{id}
-		}
-		config, err := LoadConfig(core)
-		var outcome Outcome
-		if err == nil {
-			outcome, err = applyWorkspace(core, config, op, nil)
-		}
-		if err == nil && outcome.Complete {
-			if review.room != nil {
-				room = &review.room.id
-			} else if created, ok := Str(Path(outcome.Document, "created", "squad", "roomId")); ok {
-				room = &created
-			}
-			message = "Created " + review.name + " in " + squad + "."
-		} else {
-			reason := "Squad add was not confirmed."
-			if err != nil {
-				reason = err.Message
-			}
-			tmt := review.displayCommand[0]
-			var repair []string
-			if review.newSquad != nil {
-				repair = append(repair, ShellLine([]string{tmt, "ops", "sq", "init", squad}))
-			}
-			repair = append(repair, ShellLine([]string{tmt, "ops", "sq", "add", "--squad", squad, "--", id}))
-			message = "Created " + review.name + " in Common pool; squad add failed: " + reason + "\nRepair after checking: " + strings.Join(repair, "\n")
-		}
-	}
 	if keepFailure != "" {
 		message += "\n" + keepFailure
+	} else if review.room != nil || review.newSquad != nil {
+		return (memberJoin{id: id, room: review.room}).apply(core, review)
 	}
-	return room, message
+	return launchResult{id: id, message: message}
+}
+
+func (join memberJoin) apply(core *Core, review *memberReview) launchResult {
+	name, id := review.name, join.id
+	op := &workspaceOperation{kind: "add", room: join.room, member: &id}
+	if join.room == nil {
+		op = &workspaceOperation{kind: "create", name: *review.newSquad, members: []string{id}}
+	}
+	out, err := applyBoardMembership(core, op, nil)
+	squad := op.name
+	if op.room != nil {
+		squad = op.room.name
+	} else if created, ok := Str(Path(out.Document, "created", "squad", "roomId")); ok && uuidLike(created) {
+		// The room was created even if adding its member failed.
+		join.room = &roomTarget{id: created, name: squad}
+	}
+	if err == nil && out.Complete && join.room != nil {
+		if current, ok := Str(Path(out.Document, "squad")); ok && validSquadName(current) {
+			squad = current
+		}
+		return launchResult{id: id, room: &join.room.id, message: "Created " + name + " in " + squad + "."}
+	}
+	message := "Created " + name + ".\nThe add to " + squad + " was not confirmed."
+	if err != nil {
+		switch err.Code {
+		case "SQUAD_ALREADY_EXISTS":
+			return launchResult{message: "Created " + name + ".\nA squad named " + squad + " already exists. Check its members in Agents."}
+		case "ROOM_REVISION_CONFLICT":
+			return launchResult{message: "Created " + name + ".\n" + err.Message + " Check Agents for another squad."}
+		}
+	}
+	if checked := observedMembershipText(out.Document, err); checked != "" {
+		message += "\n" + checked
+	} else if err != nil {
+		message += "\n" + err.Message
+	}
+	return launchResult{id: id, message: message, join: &join}
+}
+
+func (a *boardApp) retryMemberJoin(owner *newMemberForm) {
+	join, review := *owner.join, owner.review
+	owner.stage, owner.readable, owner.hits = memberStageJoining, false, memberHits{}
+	a.submit("Checking squad membership…", func(core *Core) func(*boardApp) {
+		member, _, err := coreIdentity(core, join.id)
+		var result launchResult
+		switch {
+		case err != nil:
+			target := ""
+			if join.room != nil {
+				target = join.room.name
+			} else {
+				target = *review.newSquad
+			}
+			result = launchResult{join: &join, message: "Could not check " + review.name + ".\nNothing added to " + target + "."}
+		case member.id != join.id || member.name != review.name:
+			result = launchResult{message: "The agent changed.\nNothing was added. Check Agents."}
+		default:
+			result = join.apply(core, review)
+		}
+		return func(a *boardApp) {
+			a.finishLaunch(owner, review, result, nil)
+		}
+	})
 }

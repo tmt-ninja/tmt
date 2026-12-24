@@ -1015,7 +1015,10 @@ func newMemberCase(t *testing.T, scene string, look Look) *boardApp {
 	case "new-member-success":
 		c.stage, c.result = memberStageResult, "Created new-worker in product."
 	case "new-member-partial":
-		c.stage, c.result = memberStageResult, "Created new-worker in Common pool; squad add failed: The displayed squad changed.\nRepair after checking: tmt ops sq add --squad product -- 33333333-3333-4333-8333-333333333333"
+		room := &roomTarget{id: sceneRoom, name: "product", revision: 1}
+		c.review = &memberReview{name: "new-worker", host: "tmux", room: room}
+		c.join = &memberJoin{id: "33333333-3333-4333-8333-333333333333", room: room}
+		c.stage, c.result = memberStageResult, "Created new-worker.\nThe add to product was not confirmed.\nCould not check squad membership."
 	case "new-member-refused":
 		notice("That identity already exists; choose a new name.")
 	case "new-member-tool-list":

@@ -20,7 +20,7 @@ func TestCreatingAMemberTakesItsProgressLineAway(t *testing.T) {
 			app.newMember = form
 			app.submit(progress, func(*Core) func(*boardApp) {
 				return func(a *boardApp) {
-					a.finishedCreateMember(form, &memberReview{host: host}, sceneMember, ptr(sceneRoom), test.message, test.err)
+					a.finishLaunch(form, &memberReview{host: host}, launchResult{id: sceneMember, room: ptr(sceneRoom), message: test.message}, test.err)
 				}
 			})
 			jobs := app.TakeJobs()

@@ -112,7 +112,7 @@ func TestSavedMemberResultRevealsTheFrozenRoomOnReload(t *testing.T) {
 	app := board.app
 	form := &newMemberForm{shown: true, stage: memberStageLaunching}
 	app.newMember = form
-	app.finishedCreateMember(form, &memberReview{host: "tmux", save: true}, sceneMember, ptr(sceneRoom), "Created worker in product.", nil)
+	app.finishLaunch(form, &memberReview{host: "tmux", save: true}, launchResult{id: sceneMember, room: ptr(sceneRoom), message: "Created worker in product."}, nil)
 	if !board.WantsReload() {
 		t.Fatal("creation did not request a fresh roster")
 	}
@@ -267,9 +267,96 @@ esac`)
 				}
 				return
 			}
-			app.finishedCreateMember(c, review, "", nil, "", err)
+			app.finishLaunch(c, review, launchResult{}, err)
 			if c.draft.text(slotTool) != "missing-tool" || !strings.Contains(screenOf(app, 80, 43), "Missing program reported. Check Agents before retrying.") {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestPartialMemberOffersOnlyMembership(t *testing.T) {
+	a := newMemberCase(t, "new-member-partial", boardLooks()[0].look)
+	screen := screenOf(a, 120, 40)
+	if !strings.Contains(screen, "Add to squad") || !strings.Contains(screen, "Cancel") || strings.Contains(screen, "tmt ops sq") {
+		t.Fatal(screen)
+	}
+}
+
+func TestNewMemberDoesNotAdoptAnExistingSquadByName(t *testing.T) {
+	f := newMemberFixture(t)
+	f.put(t, "room", `{"room":{"id":"other","name":"squad-p","revision":9,"retired":false}}`)
+	result := keepAndJoin(f.core, &memberReview{name: departWorker, newSquad: ptr("p")}, departWorker)
+	if result.join != nil || !strings.Contains(result.message, "already exists") || strings.Contains(f.calls(), "room join") || strings.Contains(f.calls(), "room create") {
+		t.Fatal(result.message, f.calls())
+	}
+}
+
+func TestNewMemberRetriesOnlyTheSquadStep(t *testing.T) {
+	for _, which := range []string{"cancel", "present", "absent", "replacement", "small"} {
+		t.Run(which, func(t *testing.T) {
+			f := newMemberFixture(t)
+			f.put(t, "room", `{"room":{"id":"room","name":"squad-p","revision":9,"retired":false}}`)
+			f.put(t, departWorker+"-metadata", `{"metadata":{}}`)
+			f.put(t, "lost-reply", "")
+			review := &memberReview{name: departWorker, host: "tmux", room: &roomTarget{"room", "p", 3}}
+			result := keepAndJoin(f.core, review, departWorker)
+			a := sceneBoard(t, boardLooks()[0].look)
+			c := &newMemberForm{shown: true, stage: memberStageLaunching}
+			a.newMember = c
+			a.finishLaunch(c, review, result, nil)
+			screen := screenOf(a, 120, 40)
+			if !strings.Contains(screen, "Add to squad") || !strings.Contains(screen, "The add to p") || strings.Contains(screen, "Repair after") || c.focus != 0 || strings.Count(f.calls(), "room join") != 1 {
+				t.Fatal(screen, f.calls())
+			}
+			if which == "cancel" {
+				pressKey(a, tui.KeyEnter, 0)
+				if a.newMember != nil || len(a.jobs) != 0 {
+					t.Fatal("Enter did not cancel")
+				}
+				return
+			}
+			if which == "small" {
+				drawSized(a, 40, 8)
+				pressKey(a, tui.KeyLeft, 0)
+				pressKey(a, tui.KeyEnter, 0)
+				if len(a.jobs) != 0 || c.hits.apply != nil {
+					t.Fatal("clipped review applied")
+				}
+				return
+			}
+			next := newMemberFixture(t)
+			if which == "present" {
+				next = newMemberFixture(t, rosterMember(departWorker, Obj()))
+			}
+			next.put(t, "room", `{"room":{"id":"room","name":"squad-p","revision":10,"retired":false}}`)
+			next.put(t, departWorker+"-metadata", `{"metadata":{}}`)
+			if which == "replacement" {
+				next.put(t, "room", `{"room":{"id":"other","name":"squad-p","revision":10,"retired":false}}`)
+				clickAt(a, *c.hits.apply)
+			} else {
+				pressKey(a, tui.KeyLeft, 0)
+				drawSized(a, 120, 40)
+				pressKey(a, tui.KeyEnter, 0)
+			}
+			pressKey(a, tui.KeyEnter, 0)
+			if jobs := runJobs(t, a, next.core); len(jobs) != 1 || c.stage != memberStageResult {
+				t.Fatal(jobs, c.result)
+			}
+			calls := next.calls()
+			joins := 0
+			if which == "absent" {
+				joins = 1
+			}
+			if strings.Count(calls, "room join") != joins || strings.Contains(calls, "identity create") || strings.Contains(calls, "room create") || strings.Contains(calls, "host templates") {
+				t.Fatal(calls)
+			}
+			if which == "replacement" {
+				if c.join != nil || !strings.Contains(c.result, "deleted") {
+					t.Fatal(c.result)
+				}
+			} else if c.join != nil || !strings.Contains(c.result, " in p.") || a.workspace.Selected == nil || *a.workspace.Selected != memberTarget(ptr("room"), departWorker) {
+				t.Fatal(c.result, calls)
 			}
 		})
 	}
