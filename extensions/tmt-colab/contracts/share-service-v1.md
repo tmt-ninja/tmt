@@ -128,21 +128,22 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   panel asks with signed [management requests](colab-v1.md) that name the local page and no revision; `tmt colab share` asks the same operations
   over the local socket. An agent gets `share ls` only. Each answers `{operationId, share}`:
 
-  | Operation       | Payload                   | More in the answer                                                     |
-  | --------------- | ------------------------- | ---------------------------------------------------------------------- |
-  | `share.read`    | `{}`                      |                                                                        |
-  | `share.start`   | `{workspace}`             |                                                                        |
-  | `share.address` | `{right, client[, name]}` |                                                                        |
-  | `share.end`     | `{address}`               |                                                                        |
-  | `share.copy`    | `{address}`               | `url` instead of `share`; no other answer has it                       |
-  | `share.stop`    | `{}`                      | `saved`, a new page, if the text did not fit into the one it came from |
+  | Operation       | Payload                   | More in the answer                                                                                                                                   |
+  | --------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `share.read`    | `{}`                      |                                                                                                                                                      |
+  | `share.start`   | `{workspace}`             |                                                                                                                                                      |
+  | `share.address` | `{right, client[, name]}` |                                                                                                                                                      |
+  | `share.end`     | `{address}`               |                                                                                                                                                      |
+  | `share.copy`    | `{address}`               | `url` instead of `share`; no other answer has it                                                                                                     |
+  | `share.stop`    | `{}`                      | `saved`, a new page, if the text did not fit into the one it came from. `comments`, a list of new pages, if the comments did not fit beside the text |
 
   `share` is `{shared, workspaces[, goes][, unavailable]}`. `shared` is null or `{workspace, reachable, addresses:[{id, right, client[, name]}]}`;
   `goes` is what sharing would copy, `{pictures, files, bytes, missing}`. With a name in `missing` nothing is shared.
 
 - `GET /api/serve-release` of a build that can share has `sharing:true`, and the app shows the Share dialog only then.
 - **The local page takes no change while it is shared.** An edit, archiving and deleting are refused with `COLAB_SHARED`. The text comes back as one
-  change of the same page, followed by a list of the comments made meanwhile.
+  change of the same page, followed by a list of the comments made meanwhile. Blocks that were deleted meanwhile do not come back. Every page comes
+  home, also one that is at the limits of a page. A page that is too large for the service to make is refused with `COLAB_SHARE_TOO_LARGE`.
 - **A service that is gone** must not keep the local page closed. `share.stop` with `{keepLocal:true, confirmed:true}`, in the command
   `share stop PAGE --keep-local --yes`, opens it with the text from before the sharing. It is refused with `COLAB_SHARE_STILL_THERE` when the service
   answers and has the page. Without `confirmed` it is refused with `COLAB_CONFIRMATION_REQUIRED`.

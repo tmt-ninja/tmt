@@ -3,6 +3,7 @@
 package serve
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -76,14 +77,17 @@ func (s *Server) applySharing(ctx context.Context, operation, id string, payload
 		out["url"], err = s.addressURL(id, in.Address)
 		return out, sharingRefusal(err)
 	case "share.stop":
-		var saved string
+		var p shares.Page
 		if in.KeepLocal {
-			saved, err = s.giveUpShared(ctx, id, in.Confirmed)
+			p, err = s.giveUpShared(ctx, id, in.Confirmed)
 		} else {
-			saved, err = s.stopSharing(ctx, id)
+			p, err = s.stopSharing(ctx, id)
 		}
-		if saved != "" {
-			out["saved"] = saved
+		if p.Saved != "" {
+			out["saved"] = p.Saved
+		}
+		if len(p.Comments) > 0 {
+			out["comments"] = p.Comments
 		}
 	}
 	if err != nil {
@@ -108,6 +112,17 @@ func (in sharingAsk) fits(operation string) bool {
 		return in.Workspace == "" && in.Address == "" && (in.Right == "edit" || in.Right == "view") && (in.Client == shares.Browser || in.Client == shares.MCP) && name
 	}
 	return false
+}
+
+// tooLargeToShare reports whether a service refused a page because of its size.
+// A page that grew in many changes can hold more than a new one takes at once.
+func tooLargeToShare(ctx context.Context, s *Server, err error, text shares.Text) bool {
+	var refused *shares.Refused
+	if !errors.As(err, &refused) || refused.Code == shareDisk {
+		return false
+	}
+	_, failed := s.owner.NewContent(ctx, object{"html": "", "meta": object{"title": text.Title, "pageType": "blocks"}, "blocks": text.Blocks})
+	return failed != nil || refused.Status == http.StatusRequestEntityTooLarge
 }
 
 // sharingRefusal gives each refusal its code. After a 503 it is not known what
@@ -141,6 +156,7 @@ func sharingRefusal(err error) error {
 var (
 	errFileMissing = codedError{409, "COLAB_SHARE_FILE_MISSING", colabstore.ErrInvalid}
 	errBlocksOnly  = codedError{409, "COLAB_SHARE_BLOCKS_ONLY", colabstore.ErrInvalid}
+	errTooLarge    = codedError{409, "COLAB_SHARE_TOO_LARGE", colabstore.ErrCapacity}
 	errStillThere  = codedError{409, "COLAB_SHARE_STILL_THERE", colabstore.ErrInvalid}
 	errUnconfirmed = codedError{409, "COLAB_CONFIRMATION_REQUIRED", colabstore.ErrInvalid}
 )
@@ -299,6 +315,9 @@ func (s *Server) startSharing(ctx context.Context, id, workspace string) error {
 		if undo := s.withdraw(context.WithoutCancel(ctx), w, p); undo != nil {
 			return errors.Join(err, undo)
 		}
+		if tooLargeToShare(ctx, s, err, out.text) {
+			err = errTooLarge
+		}
 		return errors.Join(err, s.back(ctx, id))
 	}
 	p.State = shares.Shared
@@ -411,44 +430,44 @@ func (s *Server) addressURL(id, address string) (string, error) {
 }
 
 // stopSharing ends every address, takes the text home and then takes the page
-// out of the service. Cut off anywhere, it can be done again. saved names a new
+// out of the service. Cut off anywhere, it can be done again. The result names the new
 // page if the text could not go into this one.
-func (s *Server) stopSharing(ctx context.Context, id string) (saved string, err error) {
+func (s *Server) stopSharing(ctx context.Context, id string) (p shares.Page, err error) {
 	p, w, err := s.sharedPage(id)
 	if err != nil {
-		return "", err
+		return p, err
 	}
 	if p.State == shares.Starting {
 		// Nobody had an address, and the page here is as it was.
 		if err = s.withdraw(ctx, w, p); err != nil {
-			return "", err
+			return p, err
 		}
-		return "", s.back(ctx, id)
+		return p, s.back(ctx, id)
 	}
 	if p.State != shares.AtHome {
 		if err = w.EndAll(ctx, p); err != nil {
-			return "", err
+			return p, err
 		}
 		p.State, p.Addresses = shares.Stopping, nil
 		if err = s.keep(ctx, p); err != nil {
-			return "", err
+			return p, err
 		}
 		home, err := w.Fetch(ctx, p)
 		if err != nil {
-			return "", err
+			return p, err
 		}
-		if p.Saved, err = s.takeHome(ctx, p, home); err != nil {
-			return "", err
+		if err = s.takeHome(ctx, &p, home); err != nil {
+			return p, err
 		}
 		p.State = shares.AtHome
 		if err = s.keep(ctx, p); err != nil {
-			return "", err
+			return p, err
 		}
 	}
 	if err = w.Drop(ctx, p); err != nil {
-		return "", err
+		return p, err
 	}
-	return p.Saved, s.back(ctx, id)
+	return p, s.back(ctx, id)
 }
 
 // lost reports that a service does not have the page: it says so, or it is
@@ -460,57 +479,194 @@ func lost(r *shares.Refused) bool {
 // giveUpShared ends the sharing without the shared text, so that a page whose
 // service is gone does not stay closed. A service that has the page gives it
 // back instead. Text that is home already is not given up.
-func (s *Server) giveUpShared(ctx context.Context, id string, confirmed bool) (saved string, err error) {
+func (s *Server) giveUpShared(ctx context.Context, id string, confirmed bool) (p shares.Page, err error) {
 	p, w, err := s.sharedPage(id)
 	if err != nil {
-		return "", err
+		return p, err
 	}
 	there, err := w.Has(ctx, p)
 	var refused *shares.Refused
 	switch {
 	case there:
-		return "", errStillThere
+		return p, errStillThere
 	case err != nil && !errors.Is(err, shares.ErrUnreachable) && !(errors.As(err, &refused) && lost(refused)):
-		return "", err
+		return p, err
 	case !confirmed && p.State != shares.AtHome:
-		return "", errUnconfirmed
+		return p, errUnconfirmed
 	}
-	return p.Saved, s.back(ctx, id)
+	return p, s.back(ctx, id)
 }
 
 // takeHome stores the shared text in the page it came from, as one more change,
-// or in a new page when that one does not take it.
-func (s *Server) takeHome(ctx context.Context, p shares.Page, home *shares.Home) (saved string, err error) {
+// or in a new page when that one does not take it. Comments that find no room
+// beside the text get pages of their own. A second try finds what the first made.
+func (s *Server) takeHome(ctx context.Context, p *shares.Page, home *shares.Home) error {
 	comments, err := commentsAsBlocks(p.Remote, home.Threads)
 	if err != nil {
-		return "", err
+		return err
 	}
-	err = nativePage{s}.commit(ctx, p.ID, func(v *page.View) (*page.Publication, error) {
+	if err = s.writeHome(ctx, p, home, comments); err == nil || !doesNotFit(err) {
+		return err
+	}
+	if err = s.writeHome(ctx, p, home, nil); doesNotFit(err) {
+		if p.Saved, err = s.newHome(ctx, "share-home", p.Remote, home, nil); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	p.Comments = nil
+	for n, part := range commentPages(comments) {
+		var list shares.Home
+		list.Meta.Title = "Comments: " + string([]rune(home.Meta.Title)[:min(len([]rune(home.Meta.Title)), 80)])
+		if n > 0 {
+			list.Meta.Title += fmt.Sprintf(" (%d)", n+1)
+		}
+		id, err := s.newHome(ctx, "share-comments", p.Remote+strconv.Itoa(n), &list, part)
+		if err != nil {
+			return err
+		}
+		p.Comments = append(p.Comments, id)
+	}
+	return nil
+}
+
+// writeHome gives the page here the shared text and the comments.
+func (s *Server) writeHome(ctx context.Context, p *shares.Page, home *shares.Home, comments []any) error {
+	return nativePage{s}.commit(ctx, p.ID, func(v *page.View) (*page.Publication, error) {
 		content, err := s.homeContent(v.Content, home, comments)
 		if err != nil {
 			return nil, err
 		}
-		return s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: object{"kind": "content", "action": "page.write-back", "body": content}})
+		return s.wholeText(ctx, v, content)
 	})
-	if err == nil {
-		return "", nil
-	}
+}
+
+func (s *Server) wholeText(ctx context.Context, v *page.View, content object) (*page.Publication, error) {
+	return s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: object{"kind": "content", "action": "page.write-back", "body": content}})
+}
+
+// doesNotFit reports a text that a page here does not take, also because it
+// differs in more than one change can hold.
+func doesNotFit(err error) bool {
 	var refused *colabschema.BlockRefused
-	// ErrRejected: it differs in more than one change can hold.
-	if code := contentCode(err); !errors.As(err, &refused) && !errors.Is(err, colabdecoder.ErrRejected) && code != "COLAB_INVALID" && code != "COLAB_CAPACITY" {
-		return "", err
-	}
-	id := workID("share-home", s.Space(), p.Remote)
+	code := contentCode(err)
+	return errors.As(err, &refused) || errors.Is(err, colabdecoder.ErrRejected) || code == "COLAB_INVALID" || code == "COLAB_CAPACITY"
+}
+
+// newHome makes a page for what came home, or finishes the one that an earlier
+// try made. A page near its limits can be too large to be made in one step.
+func (s *Server) newHome(ctx context.Context, domain, key string, home *shares.Home, comments []any) (string, error) {
+	id := workID(domain, s.Space(), key)
 	content, err := s.homeContent(object{"html": "", "meta": object{"pageType": "blocks"}, "blocks": object{}}, home, comments)
 	if err != nil {
 		return "", err
 	}
+	create := func(blocks object) error {
+		s.writer.Lock()
+		defer s.writer.Unlock()
+		if _, err := s.owner.Store.Snapshot(ctx, s.owner.Key, id); err == nil {
+			return nil
+		}
+		return s.owner.CreateIn(ctx, id, s.local, object{"html": "", "meta": content["meta"], "blocks": blocks}, "")
+	}
+	blocks := content["blocks"].(object)
+	if err = create(blocks); doesNotFit(err) || errors.Is(err, colabdecoder.ErrInvalidOutput) {
+		var some object
+		if some, _, err = addBlocks(object{}, blocks, 2<<20); err == nil {
+			err = create(some)
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	return id, s.fill(ctx, id, blocks)
+}
+
+// fill adds the blocks that a new page does not have yet. A change holds 256 KiB.
+func (s *Server) fill(ctx context.Context, id string, blocks object) error {
+	roomy := false
+	for more := true; more; {
+		err := nativePage{s}.commit(ctx, id, func(v *page.View) (*page.Publication, error) {
+			old, _ := v.Content["blocks"].(object)
+			now, left, err := addBlocks(old, blocks, 100<<10)
+			if more = left; err != nil || len(now) == len(old) {
+				return nil, err
+			}
+			return s.wholeText(ctx, v, object{"html": v.Content["html"], "meta": v.Content["meta"], "blocks": now})
+		})
+		if errors.Is(err, colabstore.ErrCapacity) && !roomy {
+			// The changes since the page was made are too many. Combine them.
+			roomy, more = true, true
+			err = s.combine(ctx, id)
+		} else {
+			roomy = false
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) combine(ctx context.Context, id string) error {
 	s.writer.Lock()
 	defer s.writer.Unlock()
-	if _, err = s.owner.Store.Snapshot(ctx, s.owner.Key, id); err == nil {
-		return id, nil // an earlier try made it
+	defer s.pause(id)()
+	v, err := s.owner.ReadToWrite(ctx, id)
+	if err == nil {
+		_, err = s.owner.Compact(ctx, v, s.local, s.local.ID)
 	}
-	return id, s.owner.CreateIn(ctx, id, s.local, content, "")
+	return err
+}
+
+// addBlocks adds blocks that a page does not have, parents first, until step
+// bytes are passed. more reports that some are left.
+func addBlocks(old, blocks object, step int) (now object, more bool, err error) {
+	now = object{}
+	maps.Copy(now, old)
+	size := 0
+	for added := true; added; {
+		added = false
+		for _, id := range slices.Sorted(maps.Keys(blocks)) {
+			parent := str(blocks[id].(object)["parent"])
+			if now[id] != nil || parent != "root" && now[parent] == nil {
+				continue
+			}
+			if size > step {
+				return now, true, nil
+			}
+			raw, err := json.Marshal(blocks[id])
+			if err != nil {
+				return nil, false, err
+			}
+			now[id], added = blocks[id], true
+			size += len(raw)
+		}
+	}
+	return now, false, nil
+}
+
+// A page of comments stays well within the limits of a page.
+const (
+	pageComments     = 1500
+	pageCommentBytes = 2 << 20
+)
+
+// commentPages divides the list of comments. Each part has the heading.
+func commentPages(comments []any) (parts [][]any) {
+	if len(comments) == 0 {
+		return nil
+	}
+	size := 0
+	for _, c := range comments[1:] {
+		size += len(str(c.(object)["text"]))
+		if n := len(parts) - 1; n < 0 || size > pageCommentBytes || len(parts[n]) > pageComments {
+			parts, size = append(parts, []any{comments[0]}), len(str(c.(object)["text"]))
+		}
+		parts[len(parts)-1] = append(parts[len(parts)-1], c)
+	}
+	return parts
 }
 
 // homeContent is base with the shared text. What was deleted before the page was
@@ -522,7 +678,8 @@ func (s *Server) homeContent(base object, home *shares.Home, comments []any) (ob
 	if delete(meta, "icon"); home.Meta.Icon != nil {
 		meta["icon"] = home.Meta.Icon
 	}
-	blocks := maps.Clone(home.Blocks)
+	blocks := object{}
+	maps.Copy(blocks, home.Blocks)
 	old, _ := base["blocks"].(object)
 	for more := true; more; {
 		more = false
@@ -554,6 +711,22 @@ func commentsAsBlocks(remote string, threads json.RawMessage) ([]any, error) {
 	if err := json.Unmarshal(threads, &all); err != nil {
 		return nil, fmt.Errorf("%w: %w", shares.ErrUnreachable, err)
 	}
+	// In the order of time. Answers stay with their comment.
+	began := func(t page.Thread) int64 {
+		if len(t.Comments) == 0 {
+			return 0
+		}
+		at, _ := strconv.ParseInt(t.Comments[0].At, 10, 64)
+		return at
+	}
+	slices.SortStableFunc(all, func(a, b page.Thread) int { return cmp.Compare(began(a), began(b)) })
+	// A comment may have characters that a block does not take.
+	plain := func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}
 	var ops []any
 	for _, t := range all {
 		for _, m := range t.Comments {
@@ -568,7 +741,7 @@ func commentsAsBlocks(remote string, threads json.RawMessage) ([]any, error) {
 			if at, err := strconv.ParseInt(m.At, 10, 64); err == nil {
 				text += ", " + time.UnixMilli(at).UTC().Format("2006-01-02 15:04") + " UTC"
 			}
-			ops = append(ops, object{"op": "insert", "id": workID("share-comment", remote, t.Id+m.Id), "type": "list", "text": text + ": " + m.Body})
+			ops = append(ops, object{"op": "insert", "id": workID("share-comment", remote, t.Id+m.Id), "type": "list", "text": strings.Map(plain, text+": "+m.Body)})
 		}
 	}
 	if len(ops) == 0 {

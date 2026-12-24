@@ -31,7 +31,8 @@ func (e *Refused) Error() string { return "the share service refused: " + e.Code
 const (
 	quick     = 20 * time.Second
 	publish   = 5 * time.Minute
-	pageBytes = 64 << 20 // a page with its comments, as JSON
+	pageBytes = 64 << 20  // the list of pages
+	homeBytes = 256 << 20 // a page with its comments, as JSON
 )
 
 // Text is a page of blocks.
@@ -182,15 +183,17 @@ func (w Workspace) Publish(ctx context.Context, p Page, text Text, files []File)
 	if text.Icon != nil {
 		page["icon"] = text.Icon
 	}
-	raw, err := json.Marshal(page)
-	if err != nil {
+	var raw bytes.Buffer
+	encoder := json.NewEncoder(&raw)
+	encoder.SetEscapeHTML(false) // <, > and & would be six times as long
+	if err := encoder.Encode(page); err != nil {
 		return err
 	}
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	part, err := form.CreateFormField("page")
 	if err == nil {
-		_, err = part.Write(raw)
+		_, err = part.Write(raw.Bytes())
 	}
 	for _, f := range files {
 		if err == nil {
@@ -227,7 +230,7 @@ func (w Workspace) EndAll(ctx context.Context, p Page) error {
 
 // Fetch reads a page with all its files.
 func (w Workspace) Fetch(ctx context.Context, p Page) (*Home, error) {
-	raw, err := w.ask(ctx, http.MethodGet, "pages/"+p.Remote, "", nil, publish, pageBytes)
+	raw, err := w.ask(ctx, http.MethodGet, "pages/"+p.Remote, "", nil, publish, homeBytes)
 	if err != nil {
 		return nil, err
 	}

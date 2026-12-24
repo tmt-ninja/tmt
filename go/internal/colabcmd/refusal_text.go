@@ -71,6 +71,7 @@ var refusals = map[string]string{
 	"COLAB_SHARE_STILL_THERE":            "The service has the page and its text, so nothing was given up. Run tmt colab share stop PAGE, which brings the text back.",
 	"COLAB_SHARE_DISK":                   "The disk of the share service is full or read-only, so this was not finished. Free some space there, look at tmt colab share ls PAGE, then run the command again.",
 	"COLAB_SHARE_NONE":                   "The page is not shared, so nothing was changed. tmt colab share start PAGE shares it.",
+	"COLAB_SHARE_TOO_LARGE":              "The page is too large to be shared, so nothing was shared. Move a part of it to another page, then share it.",
 	"COLAB_SHARE_REFUSED":                "The share service did not take this. tmt colab share ls PAGE shows how the page stands now.",
 	"COLAB_SHARE_UNREACHABLE":            "The share service does not answer. " + unreachable,
 	"COLAB_SHARE_WORKSPACE_UNKNOWN":      "There is no such share workspace, so nothing was shared. tmt colab share workspace ls lists them.",

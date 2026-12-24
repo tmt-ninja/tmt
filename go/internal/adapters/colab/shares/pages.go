@@ -40,6 +40,8 @@ type Page struct {
 	State     string    `json:"state"`
 	Addresses []Address `json:"addresses"`
 	Saved     string    `json:"saved,omitempty"` // the new page that has the text, if not this one
+	// Comments are the new pages with the comments that found no room beside the text.
+	Comments []string `json:"comments,omitempty"`
 }
 
 // Address opens a shared page. The service has only the hash of Secret.
