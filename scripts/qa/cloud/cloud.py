@@ -280,6 +280,7 @@ def task(args):
     os.makedirs(args.output, exist_ok=True)
     with zipfile.ZipFile(args.output + '/run.pyz', 'w', zipfile.ZIP_DEFLATED) as pack:
         pack.write(HERE + '/machine.py', '__main__.py')
+        pack.write(HERE + '/../../private-tmux.sh', 'private-tmux.sh')
         pack.writestr('needs.json', json.dumps(runs, ensure_ascii=False))
     with open(args.output + '/task.txt', 'w') as file:
         file.write(OUTER)

@@ -30,6 +30,8 @@ const GO_API_FIXTURE =
   'Go API parity fixture: mux() asserts its -S socket is not the host default and lies in its temp root before every command';
 
 const QA_WORLD = 'QA worlds: every tmux command goes through scripts/private-tmux.sh';
+const QA_CLOUD =
+  'QA on a cloud machine: each need has its own server, and every tmux command goes through scripts/private-tmux.sh';
 const QA_RESTORE =
   'QA restore proof: asserts that its -S socket directory is new and not a host one before any command';
 
@@ -44,6 +46,7 @@ const ALLOWED: Record<string, string> = {
   'typescript/test/tooling/host-tmux-guard.test.ts': HOOK,
   'typescript/test/e2e/harness/fixture.ts': FIXTURE,
   'scripts/qa/support/world.py': QA_WORLD,
+  'scripts/qa/cloud/machine.py': QA_CLOUD,
   'scripts/qa/support/restore_proof.py': QA_RESTORE,
   'go/internal/adapters/api/testdata/native_dispatch_wire.py': GO_API_FIXTURE,
   'go/internal/adapters/api/testdata/native_forms_wire.py': GO_API_FIXTURE,

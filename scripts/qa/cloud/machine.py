@@ -157,8 +157,6 @@ def one(run, options):
     # The installer writes to ~/.local/bin; a shell that started earlier may not look there.
     again = 'PATH="$HOME/.local/bin:$PATH" ' + f'{shlex.quote(sys.executable)} {shlex.quote(os.path.abspath(sys.argv[0]))}'
     lines = ['cd ' + shlex.quote(folder + '/work')]
-    # A tmux server that is older than this run does not pass these on.
-    lines += [f'export {name}={shlex.quote(os.environ[name])}' for name in ('CLAUDE_CODE_REMOTE', 'QA_CLOUD_WORLD', 'PATH') if name in os.environ]
     if not run['shared']:
         lines += ['export TMT_HOME=' + shlex.quote(folder + '/tmt'), 'export PATH="$HOME/.local/bin:$PATH"']
     lines.append(HELPERS.replace('AGAIN', again))
@@ -168,14 +166,14 @@ def one(run, options):
               f'{again} snapshot ../after.json 2>>../claude.err', 'find . -type f -size -200k | head -40 >../files.txt', 'tmt colab stop >/dev/null 2>&1', 'for name in Tobi Ada; do tmt stop $name --close; done >/dev/null 2>&1']
     with open(folder + '/run.sh', 'w') as file:
         file.write('\n'.join(lines) + '\ntouch ../done\n')
-    tmux, session = ['tmux', *(['-S', options.socket] if options.socket else [])], 'qa-' + run['key']
+    tmux = ['sh', OUT + '/private-tmux.sh', folder + '/t']  # A server of its own for each need.
     began = time.time()
-    code, _, said = ask(*tmux, 'new-session', '-d', '-s', session, '-x', '180', '-y', '50', 'sh ' + shlex.quote(folder + '/run.sh'))
-    ended = lambda: os.path.exists(folder + '/done') or ask(*tmux, 'has-session', '-t', '=' + session)[0]
+    code, _, said = ask(*tmux, 'new-session', '-d', '-x', '180', '-y', '50', 'sh ' + shlex.quote(folder + '/run.sh'))
+    ended = lambda: os.path.exists(folder + '/done') or ask(*tmux, 'has-session')[0]
     while code == 0 and time.time() - began < options.limit and not ended():
         time.sleep(2)
     late = not os.path.exists(folder + '/done')
-    ask(*tmux, 'kill-session', '-t', '=' + session)
+    ask(*tmux, 'kill-server')
     result = {'key': run['key'], 'seconds': round(time.time() - began), 'late': late, 'prepared': os.path.exists(folder + '/prepared'), 'start': said[:200]}
     for name in ('before', 'after'):
         try:
@@ -223,7 +221,6 @@ def main():
     runs.add_argument('--jobs', type=int, default=3)
     runs.add_argument('--limit', type=int, default=900, help='seconds for one need')
     runs.add_argument('--model', default='sonnet')
-    runs.add_argument('--socket', help='for a test in a private world')
     args = options.parse_args()
     if args.command == 'snapshot':
         return snapshot(args.path)
@@ -232,6 +229,9 @@ def main():
     if args.command == 'collect':
         return collect(args.number)
     needs = [run for run in json.loads(pkgutil.get_data(__name__, 'needs.json')) if not os.path.exists(f'{OUT}/{run["key"]}')]
+    os.makedirs(OUT, 0o700, exist_ok=True)
+    with open(OUT + '/private-tmux.sh', 'wb') as file:
+        file.write(pkgutil.get_data(__name__, 'private-tmux.sh'))
     for run in [run for run in needs if run['shared']]:
         one(run, args)
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
