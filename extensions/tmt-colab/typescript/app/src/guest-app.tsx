@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-router';
 import { BrowserAction, BrowserDrawer, BrowserPanel } from '@tmt/browser-ui/react';
 import { MessagesSquare } from 'lucide-react';
+import { AnnotateRight } from './annotate-right.js';
 import type { PageAsk } from './ask-panel.js';
 import type { BlockImageSource } from './block-images.js';
 import { memoryBlockDraftStore } from './block-drafts.js';
@@ -154,33 +155,35 @@ function Page() {
             <h1 className="guest-title">{page.title || text.unknownPageTitle}</h1>
             <div className="structured-layout">
               <div className="structured-page-stage">
-                <LiveStructuredPage
-                  guest
-                  pageId={page.id}
-                  blocks={page.blocks}
-                  seq={page.seq}
-                  binding={held ? undefined : session.binding}
-                  held={held}
-                  blockDrafts={unsent.blocks.store}
-                  annotations={annotations}
-                  onOpenAnnotation={(id) => show({ thread: id })}
-                  onAnnotateBlock={(_text, block) =>
-                    show({ anchor: { block: block.dataset.blockId! } })
-                  }
-                  imageSource={session.images}
-                  mountMockup={mountMockup}
-                  onLink={(href, newTab) =>
-                    links.request(
-                      {
-                        type: 'colab.render.link',
-                        renderId: crypto.randomUUID(),
-                        href,
-                        newTab,
-                      },
-                      true,
-                    )
-                  }
-                />
+                <AnnotateRight.Provider value>
+                  <LiveStructuredPage
+                    guest
+                    pageId={page.id}
+                    blocks={page.blocks}
+                    seq={page.seq}
+                    binding={held ? undefined : session.binding}
+                    held={held}
+                    blockDrafts={unsent.blocks.store}
+                    annotations={annotations}
+                    onOpenAnnotation={(id) => show({ thread: id })}
+                    onAnnotateBlock={(_text, block) =>
+                      show({ anchor: { block: block.dataset.blockId! } })
+                    }
+                    imageSource={session.images}
+                    mountMockup={mountMockup}
+                    onLink={(href, newTab) =>
+                      links.request(
+                        {
+                          type: 'colab.render.link',
+                          renderId: crypto.randomUUID(),
+                          href,
+                          newTab,
+                        },
+                        true,
+                      )
+                    }
+                  />
+                </AnnotateRight.Provider>
               </div>
             </div>
           </div>
