@@ -68,8 +68,8 @@ func (a ExternalApprovals) SelectFocus(ctx context.Context, runner ports.Process
 	if a.patient {
 		budget = RequiredCallerBudget
 	}
-	outer := ctx
-	ctx, cancel := context.WithTimeout(ctx, budget)
+	outer, until := ctx, time.Now().Add(budget)
+	ctx, cancel := context.WithDeadline(ctx, until)
 	defer cancel()
 	nonempty := func(key string) (string, bool) {
 		value, ok := lookup(key)
@@ -109,7 +109,8 @@ func (a ExternalApprovals) SelectFocus(ctx context.Context, runner ports.Process
 		return selected, nil
 	}
 	defer func() {
-		if a.patient && err == nil && selected.Caller == nil && ctx.Err() != nil && outer.Err() == nil {
+		// The clock, not ctx: a context below can end first at the same moment.
+		if a.patient && err == nil && selected.Caller == nil && !time.Now().Before(until) && outer.Err() == nil {
 			err = &CallerSlow{candidates[0]}
 		}
 	}()
