@@ -65,7 +65,14 @@
   border-radius: var(--tmt-ui-radius-menu);
   background: var(--tmt-ui-surface-sheet);
   color: var(--tmt-ui-color-text);
+  line-height: 1.4;
   white-space: normal;
+}
+/* A phone has no margin beside the title for it, so the page makes room. */
+@media (max-width: 640px) {
+  .guest-bar:has(.guest-pill-full) ~ .guest-page {
+    padding-block-start: 48px;
+  }
 }
 .guest-bar-actions {
   display: flex;
