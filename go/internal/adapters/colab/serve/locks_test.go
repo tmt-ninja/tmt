@@ -63,7 +63,7 @@ func goroutine() string {
 }
 
 func TestLocksAreTakenInOneOrder(t *testing.T) {
-	var s Server
+	s := Server{edits: pageLocks{rank: pageRank}, sharing: pageLocks{rank: sharingRank}}
 	inOrder := func(take ...func() func()) (ok bool) {
 		defer func() { ok = recover() == nil }()
 		for _, one := range take {
@@ -71,13 +71,14 @@ func TestLocksAreTakenInOneOrder(t *testing.T) {
 		}
 		return
 	}
+	sharing := func() func() { return s.sharing.lock(id(1)) }
 	page := func() func() { return s.edits.lock(id(1)) }
 	write := func() func() { s.writer.Lock(); return s.writer.Unlock }
 	broadcast := func() func() { s.hub.Lock(); return s.hub.Unlock }
-	if !inOrder(page, write, broadcast) || !inOrder(page, broadcast) || !inOrder(write, broadcast) {
+	if !inOrder(sharing, page, write, broadcast) || !inOrder(page, broadcast) || !inOrder(write, broadcast) {
 		t.Error("the order the serve uses is refused")
 	}
-	if inOrder(write, page) || inOrder(broadcast, write) || inOrder(broadcast, page) || inOrder(page, page) {
+	if inOrder(page, sharing) || inOrder(write, page) || inOrder(broadcast, write) || inOrder(broadcast, page) || inOrder(page, page) {
 		t.Error("a lock taken out of order is not noticed")
 	}
 	if len(s.edits.pages) != 0 {
