@@ -43,7 +43,7 @@ export function SharedNotice({
       <BrowserNotice
         tone="muted"
         announcement="status"
-        stateLabel={text.share.shared}
+        stateLabel=""
         mark={<Link aria-hidden="true" />}
         body={failed ? text.share.unknownOpen : text.share.local}
         actions={
