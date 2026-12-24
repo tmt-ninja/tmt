@@ -474,10 +474,11 @@ this first discovery slice. CLI fixtures suppress automatic browser opens.
   `tmt storage` names:
   1. Stop every TMT program: end the agents, then `tmt service stop`, boards, `tmt remote` and Colab.
      A program of the newer version that opens the store updates it again.
-  2. Install the older version with `tmt upgrade --to VERSION`.
-  3. Move `tmt.db`, `tmt.db-wal` and `tmt.db-shm` away together; do not delete them. A `-wal` that stays
+  2. Move `tmt.db`, `tmt.db-wal` and `tmt.db-shm` away together; do not delete them. A `-wal` that stays
      would be applied to the older file and damage it.
-  4. Copy `tmt.db.pre-v<N>.bak` to `tmt.db`, with mode 0600, and use the older version.
+  3. Copy `tmt.db.pre-v<N>.bak` to `tmt.db`, with mode 0600.
+  4. Run only the older program, by its path. Nothing installs an older version over a newer one
+     (`errNativeDowngrade`); the release before the current one stays in `<prefix>/lib/tmt/releases`.
      Everything written since the copy is lost: messages, members, sessions and settings kept in the store.
 - **Free pages and compaction (#5036).** A store created with `auto_vacuum=NONE` keeps every page
   it ever used; deletes only grow the free list. `storage::compaction` owns the fix. The one-time
