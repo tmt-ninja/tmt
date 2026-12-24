@@ -89,13 +89,8 @@ func (c *command) structuredReceipt(id, operation string, out *colabstore.Outcom
 	publicationReceipt(receipt, out)
 	if blocksReceipt != nil {
 		receipt["ops"] = blocksReceipt.Ops
-		if ids, ok := receipt["blockIds"].([]string); ok {
-			for _, op := range blocksReceipt.Ops {
-				if op["op"] == "insert" || op["op"] == "table.add-row" {
-					ids = append(ids, op["id"])
-				}
-			}
-			receipt["blockIds"], receipt["droppedHunks"] = ids, blocksReceipt.Dropped
+		if _, ok := receipt["blockIds"]; ok {
+			receipt["blockIds"], receipt["droppedHunks"] = pageops.NewBlocks(*blocksReceipt), blocksReceipt.Dropped
 		}
 	}
 	return c.print(receipt)

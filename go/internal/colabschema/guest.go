@@ -20,6 +20,10 @@ var guestEdits = map[string]bool{
 	"page-view": true, "chart": true, "diagram": true,
 }
 
+// GuestMakes reports a type of block that a guest may add. A row comes with a
+// table's own operation.
+func GuestMakes(kind string) bool { return guestEdits[kind] && kind != blockRow }
+
 func guestOnlyMoves(block fieldsMap) bool {
 	return block != nil && !guestEdits[stringOf(block["type"])]
 }
