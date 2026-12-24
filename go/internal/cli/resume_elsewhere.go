@@ -22,7 +22,7 @@ const settleLaunchLimit = 3 * time.Second
 // pane is still open. It refuses while the agent runs, while that is not known,
 // and while another command starts the member. A binding without a recorded
 // agent answers nil.
-func (b bindingCLI) endedAgent(ctx context.Context, snapshot core.ResumeSnapshot) (*core.ProcessIncarnation, *output.Failure) {
+func (b bindingCLI) endedAgent(ctx context.Context, snapshot core.ResumeSnapshot) (*replacedAgent, *output.Failure) {
 	prior := snapshot.PriorBinding
 	if prior == nil || prior.Session.Runtime == nil {
 		return nil, nil
@@ -30,7 +30,8 @@ func (b bindingCLI) endedAgent(ctx context.Context, snapshot core.ResumeSnapshot
 	if failure := preflightResume(ctx, b.process, snapshot); failure != nil {
 		return nil, b.alreadyRunning(failure, snapshot)
 	}
-	if other := b.startedElsewhere(ctx, identitySelection{explicit: new(string(snapshot.Identity.ID))}); other != nil {
+	starting, other := b.startedElsewhere(ctx, identitySelection{explicit: new(string(snapshot.Identity.ID))})
+	if other != nil {
 		return nil, other
 	}
 	if owner := prior.Session.LaunchOwner; owner != nil && owner.PID != uint64(os.Getpid()) {
@@ -43,8 +44,7 @@ func (b bindingCLI) endedAgent(ctx context.Context, snapshot core.ResumeSnapshot
 			}
 		}
 	}
-	ended := *prior.Session.Runtime
-	return &ended, nil
+	return &replacedAgent{agent: *prior.Session.Runtime, starting: starting}, nil
 }
 
 // reachCommand goes to the pane where the member is now, from where this

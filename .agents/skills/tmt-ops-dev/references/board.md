@@ -521,6 +521,11 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   usage, with percentage only for an observed window.
 - `board_glance.go` owns what the member's screen shows now: a lane job reads
   `pane.glance`, and the form card, compaction and quiet time derive from that reading.
+  A form that this board answered, or that left the screen, is a new question when it shows
+  again: the choice, the half-typed answer and the 500 ms guard start again (`follow`). A mark
+  leaves the form open and the choice where it is. A form closed and opened again elsewhere
+  between two readings looks like one that stayed open. When a form closes with a typed answer
+  in it, `glanceClosed` adds the text to the message to that agent, after a draft that is there.
 - Message fields use the same editor for grapheme-safe multiline
   editing, source-preserving bracketed paste and cached cell geometry. Enter
   submits; distinct Shift+Enter, Alt+Enter, Ctrl+J or retained Ctrl+N inserts a newline, and Escape
@@ -611,6 +616,24 @@ The Agents tree displays an activity strip over the [global range](refresh-and-m
 rate alongside the selected TOK range. Its rate stays in tokens when the range is
 shown as cost. The selected squad's detail owns the Idle alert control; narrow
 list layouts drop HOST, activity and rate columns in that order.
+
+### Text typed on the agent list
+
+`typedKey` in `board_typed_run.go` sees the person's keys before `key` does. Keys on the agent list
+with less than `typingGap` (700 ms) between them are one run of typing. Only its first letter is a
+shortcut. The same key again repeats it (`??` opens and closes Help), and a key that only moves or
+changes the view, `j` and `k` included, starts no run; nor does a key that answers a text selection
+in the chat. Enter that applied the search ends the run. Every other letter, and Enter, runs
+nothing, and the footer says `Press Enter to write to <name>`. What the run opened follows one rule.
+An empty text field (the search, a new agent's or squad's name, a command to run) keeps the letters,
+because people type into it at once. Enter waits for the pause only where it creates or runs
+something, which is the command; in the others it applies the search or goes to the next field. A
+field that already holds a value, as in Edit agent, and every question take neither letters, Enter
+nor a paste. An Enter that waits says so in the footer. A terminal that takes the person's typing is
+not affected, so text right after `t` goes to its shell.
+
+A form that closes under a person's typing starts the same kind of run (`keepTypedAnswer`): the rest
+of the sentence and its Enter run nothing, and the footer goes on to say where the text is.
 
 ## Overlays and offline validation
 

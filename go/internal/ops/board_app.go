@@ -88,6 +88,8 @@ type boardApp struct {
 	// working is the agents' working state from working.read (#8040).
 	working workingReads
 	look    Look
+	// typed is the run of typing that the list's shortcuts leave alone.
+	typed typedRun
 	// terminal is the member frame's stream state.
 	terminal terminalTab
 	// tabHits are the tab strip\'s painted tabs.
@@ -228,6 +230,11 @@ type boardApp struct {
 	// help is the open `?` panel.
 	help        *boardHelp
 	lastSetting string
+	// coreSettings is the open TMT settings panel; lastCoreSetting and
+	// coreDrafts outlive it.
+	coreSettings    *coreSettings
+	lastCoreSetting string
+	coreDrafts      map[string]string
 	// settings is the open Settings overlay.
 	settings *settingsOverlay
 	// work is the Colab owner-list read behind ticket chips and # references.

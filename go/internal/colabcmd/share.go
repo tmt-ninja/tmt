@@ -88,7 +88,7 @@ func (c *command) share(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		id, err := resolvePage(catalog, selector)
+		id, err := resolvePage(ctx, o, selector)
 		if err != nil {
 			return err
 		}
@@ -200,10 +200,10 @@ func (c *command) pagePolicy(ctx context.Context, verb string, args []string) er
 		if err != nil {
 			return err
 		}
-		id, err := resolvePage(catalog, selector)
+		id, err := resolvePage(ctx, o, selector)
 		// A delete retried under its operation names the page it deleted.
 		if err != nil && err.Error() == "COLAB_PAGE_DELETED" && verb == "delete" && operation != "" {
-			id, err = deletedPage(catalog, selector), nil
+			err = nil
 		}
 		if err != nil {
 			return err
@@ -284,11 +284,7 @@ func (c *command) shareLink(ctx context.Context, args []string, flags map[string
 			return colabstore.ErrInvalid
 		}
 		return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-			catalog, err := o.Store.Catalog(ctx, o.Key)
-			if err != nil {
-				return err
-			}
-			id, err := resolvePage(catalog, selector)
+			id, err := resolvePage(ctx, o, selector)
 			if err != nil {
 				return err
 			}
@@ -331,7 +327,7 @@ func (c *command) shareLink(ctx context.Context, args []string, flags map[string
 		if err != nil {
 			return err
 		}
-		id, err := resolvePage(catalog, selector)
+		id, err := resolvePage(ctx, o, selector)
 		if err != nil {
 			return err
 		}
@@ -346,7 +342,7 @@ func (c *command) shareLink(ctx context.Context, args []string, flags map[string
 			grants := snap.Authority.PagePrincipals("link")
 			index := slices.IndexFunc(grants, func(g colabmodel.PagePrincipal) bool { return g.ID == link })
 			if index < 0 || grants[index].Revoked && (!frozen || expected >= snap.Authority.Head.Revision) {
-				return fmt.Errorf("%w: link %s is not a live link of page %s", colabstore.ErrInvalid, link, id)
+				return says(colabstore.ErrInvalid, "The page has no link %q that still works, so nothing was changed. tmt colab share link ls PAGE lists its links.", link)
 			}
 			pages, role = grants[index].Pages, grants[index].Role
 		}

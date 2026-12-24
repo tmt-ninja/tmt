@@ -19,6 +19,7 @@ import {
   strictVerify,
 } from '@tmt/colab-client';
 import { Admission } from './admission.js';
+import { ResumeRejected } from './connection-state.js';
 import {
   READ_TAIL_UPDATES,
   STATE_BYTES,
@@ -99,6 +100,8 @@ export class Objects {
   #anchors = new Map<string, { seq: bigint; envelope: Envelope }>();
   #priorAnchors = new Map<string, ReceivedEntry>();
   #priorProven = new Set<string>();
+  /** This view goes on from a retired connection's, so its streams were applied before. */
+  #continued = false;
   ownData = false;
   constructor(
     readonly admission: Admission,
@@ -108,6 +111,7 @@ export class Objects {
    * connection's authority. The new transport owns future writes. */
   continueWith(admission: Admission): Objects {
     const next = new Objects(admission);
+    next.#continued = true;
     next.#heads = new Map(this.#heads);
     next.#ownSigningKeys = new Map(this.#ownSigningKeys);
     next.#ownerWriters = new Map(this.#ownerWriters);
@@ -368,6 +372,14 @@ export class Objects {
     let replay = false;
     if (kind === 'checkpoint') {
       const prefix = this.#prefixes.get(stream);
+      // The serve combined updates that this view had applied one by one. The retained state
+      // cannot take their checkpoint; the full catch-up that follows reads it from the start.
+      if (
+        this.#continued &&
+        this.#heads.has(stream) &&
+        (prefix?.head.seq !== seq || head.seq !== seq)
+      )
+        throw new ResumeRejected('Retained history was combined');
       if (prefix) {
         requireValue(
           seq === prefix.head.seq && equal(c.prevHash, prefix.head.hash) && head.seq === seq,

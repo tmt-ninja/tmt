@@ -1936,14 +1936,6 @@ const trustedMain = ({ repository, eventName, ref, sha }) =>
   ref === 'refs/heads/main' &&
   commitSha(sha);
 
-/** Queued superseded events do no work; an admitted run keeps its own captured SHA. */
-export function admitMainFull(context, readMain) {
-  if (!trustedMain(context)) throw new Error('Complete verification requires a trusted main push.');
-  const main = readMain();
-  if (!commitSha(main)) throw new Error('Main admission returned no exact commit SHA.');
-  return main === context.sha;
-}
-
 /** The `Go tests` matrix shards of race-shards.py ORDINARY_SHARDS, in workflow order. */
 export const GO_TEST_SHARDS = [
   ...[0, 1, 2, 3].map((n) => `ordinary-cli-${n}`),
@@ -2469,23 +2461,20 @@ export function runCiScope(
         return JSON.parse(output);
       });
     if (args[0] === 'main-admit') {
-      const admitted = admitMainFull(context, () => api('git/ref/heads/main')?.object?.sha);
-      stdout.write(`admitted=${admitted}\nverify=${admitted}\nmacos=${admitted}\n`);
-      if (admitted) {
-        let reused = '';
-        try {
-          reused = mergeGroupReuse(context, api);
-        } catch {
-          stderr.write('Merge-group evidence unavailable. Running complete main verification.\n');
-        }
-        stdout.write(`reused=${reused}\n`);
-        stderr.write(`Exact merge-group results reused for ${context.sha}: ${reused || 'none'}\n`);
+      // Every main push that starts verifies its own commit, also behind the head: GitHub starts
+      // only the newest waiting run, and skipping it then would leave a busy main unverified (#9007).
+      if (!trustedMain(context))
+        throw new Error('Complete verification requires a trusted main push.');
+      stdout.write('admitted=true\nverify=true\nmacos=true\n');
+      let reused = '';
+      try {
+        reused = mergeGroupReuse(context, api);
+      } catch {
+        stderr.write('Merge-group evidence unavailable. Running complete main verification.\n');
       }
-      stderr.write(
-        admitted
-          ? `Complete main verification admitted at ${context.sha}.\n`
-          : `Superseded main event ${context.sha}: verification and seed work skipped.\n`
-      );
+      stdout.write(`reused=${reused}\n`);
+      stderr.write(`Exact merge-group results reused for ${context.sha}: ${reused || 'none'}\n`);
+      stderr.write(`Complete main verification admitted at ${context.sha}.\n`);
     } else if (args[0] === 'gate-main') {
       if (!mainFullGatePasses(context, JSON.parse(env.MAIN_FULL_NEEDS ?? 'null'))) {
         throw new Error(

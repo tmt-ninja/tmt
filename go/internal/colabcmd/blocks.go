@@ -420,7 +420,7 @@ func (c *command) block(ctx context.Context, args []string) error {
 			base, _ := text["s"].(string)
 			if path, ok := opts["--write-text"]; ok {
 				if err := os.WriteFile(path, []byte(base), 0600); err != nil {
-					return err
+					return says(err, "The text was not saved to %q: %s. Give --write-text a file in a folder that is there.", path, errors.Unwrap(err))
 				}
 			}
 			shown["id"], shown["base"], shown["depth"] = key, base, 0

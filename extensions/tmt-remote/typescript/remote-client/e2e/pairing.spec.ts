@@ -5203,7 +5203,7 @@ test('Home and TMT settings render in the shell and fit both sizes and themes', 
     await captureState(
       page,
       'tmt-settings-shell',
-      'Sectioned TMT settings: theme choice; empty until the settings read exists',
+      'Sectioned TMT settings: theme choice; Core settings need an owner session',
       [1440, 390],
       ['light', 'dark'],
     );
@@ -5214,23 +5214,20 @@ test('Home and TMT settings render in the shell and fit both sizes and themes', 
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await themes.getByRole('tab', { name: 'System', exact: true }).click();
     await expect(page.locator('html')).not.toHaveAttribute('data-theme');
-    // Without a browser read each section names the terminal command and shows no values.
+    // Without an owner session the page says what to do and shows no values.
     await expect(page.locator('#tmt-settings-section')).toContainText(
-      'This browser cannot read Core settings yet.',
+      'The settings of this machine are not shown.',
     );
-    await expect(page.locator('#tmt-settings-section')).toContainText(
-      'View machine configuration in your terminal.',
-    );
-    await expect(page.locator('.tmt-settings-warning code')).toHaveText('tmt config show');
-    await expect(page.getByRole('button', { name: 'Copy tmt config show' })).toBeVisible();
+    await expect(page.locator('.tmt-settings-value')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Copy tmt remote pair' })).toBeVisible();
     await expect(page.locator('#tmt-settings-note')).toBeHidden();
     await expect(page.locator('#tmt-settings-section .tmt-ui-list-row')).toHaveCount(0);
-    // The only route-prefixed read is the owner's composed shell (display data).
+    // The only route-prefixed reads are the owner's composed shell and settings.
     expect(
       calls
         .map((url) => new URL(url).pathname)
         .filter((path) => path.startsWith('/r/'))
-        .every((path) => path.endsWith('/x/-/shell')),
+        .every((path) => /\/x\/-\/(shell|config)$/.test(path)),
     ).toBe(true);
     await openMenu();
     await rail.getByRole('link', { name: 'Home', exact: true, includeHidden: true }).click();

@@ -37,7 +37,6 @@ import {
   PROCESS_JOBS,
   MAIN_FULL_JOBS,
   GO_TEST_SHARDS,
-  admitMainFull,
   mainFullGatePasses,
   notifyMainFullFailure,
   ciGatePasses,
@@ -254,28 +253,37 @@ describe('complete trusted-main verification', () => {
     });
   });
 
-  it('admits current main once and skips a superseded event without retargeting it', () => {
-    const reads: string[] = [];
-    expect(
-      admitMainFull(context, () => {
-        reads.push('current');
-        return context.sha;
-      })
-    ).toBe(true);
-    expect(
-      admitMainFull(context, () => {
-        reads.push('newer');
-        return 'b'.repeat(40);
-      })
-    ).toBe(false);
-    expect(reads).toEqual(['current', 'newer']);
-    const failure = new Error('API unavailable');
-    expect(() =>
-      admitMainFull(context, () => {
-        throw failure;
-      })
-    ).toThrow(failure);
-    expect(() => admitMainFull(context, () => null)).toThrow('no exact commit SHA');
+  // Run `count` main pushes' admissions; the ref is never read, so how far main moved cannot matter.
+  const admit = (changed: Partial<typeof context> = {}) => {
+    const used = { ...context, ...changed };
+    const output = capture();
+    const routes: string[] = [];
+    runCiScope(['main-admit'], {
+      cwd: '/unused',
+      env: {
+        GITHUB_REPOSITORY: used.repository,
+        GITHUB_EVENT_NAME: used.eventName,
+        GITHUB_REF: used.ref,
+        GITHUB_SHA: used.sha,
+      },
+      stdout: output,
+      stderr: capture(),
+      request: (route) => {
+        routes.push(route);
+        return { total_count: 0, workflow_runs: [] };
+      },
+    });
+    return { output: output.text(), routes };
+  };
+
+  it('admits every main push that starts, behind the head too, under its own SHA (#9007)', () => {
+    for (const sha of ['1', '2', '3'].map((digit) => digit.repeat(40))) {
+      const { output, routes } = admit({ sha });
+      expect(output).toBe('admitted=true\nverify=true\nmacos=true\nreused=\n');
+      expect(routes).toEqual([
+        `actions/workflows/ci.yml/runs?event=merge_group&head_sha=${sha}&per_page=2`,
+      ]);
+    }
   });
 
   it.each([
@@ -289,12 +297,7 @@ describe('complete trusted-main verification', () => {
   ])('rejects non-authoritative context before any API access: %j', (changed) => {
     let reads = 0;
     const bad = { ...context, ...changed };
-    expect(() =>
-      admitMainFull(bad, () => {
-        reads += 1;
-        return context.sha;
-      })
-    ).toThrow('trusted main push');
+    expect(() => admit(changed)).toThrow('trusted main push');
     expect(mainFullGatePasses(bad, completeNeeds())).toBe(false);
     expect(() =>
       notifyMainFullFailure(bad, () => {
@@ -646,20 +649,6 @@ describe('complete trusted-main verification', () => {
       GITHUB_REF: context.ref,
       GITHUB_SHA: context.sha,
     };
-    const stdout = capture();
-    const routes: string[] = [];
-    runCiScope(['main-admit'], {
-      cwd: '/unused',
-      env,
-      stdout,
-      stderr: capture(),
-      request: (route) => {
-        routes.push(route);
-        return { object: { sha: 'b'.repeat(40) } };
-      },
-    });
-    expect(stdout.text()).toBe('admitted=false\nverify=false\nmacos=false\n');
-    expect(routes).toEqual(['git/ref/heads/main']);
     const passed = capture();
     runCiScope(['gate-main'], {
       cwd: '/unused',
@@ -968,9 +957,7 @@ describe('complete trusted-main verification', () => {
     expect(workflow).toContain(
       "'ci-main-verification' || format('ci-{0}', github.event.pull_request.number || github.ref)"
     );
-    expect(workflow).toContain(
-      "cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}"
-    );
+    expect(workflow).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n");
     expect(workflow).toContain(
       "if: steps.event.outputs.verify != 'true' && github.event_name != 'push'"
     );

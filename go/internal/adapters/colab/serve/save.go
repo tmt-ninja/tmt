@@ -192,6 +192,7 @@ func (p *peer) publishPage(ctx context.Context, f frame, edit colabdecoder.Conte
 	defer s.writer.Unlock()
 	resume := s.pause(f.Page)
 	defer resume()
+	defer s.combineAfter(ctx, f, e)
 	s.hub.Lock()
 	if revision, err := s.owner.Store.PageRevision(ctx, s.owner.Key, f.Page); err != nil || revision != e.pub.Manifest().BaseRevision || s.unwritten(f.Page) {
 		s.hub.Unlock()
@@ -216,8 +217,6 @@ func contentCode(err error) string {
 	switch {
 	case errors.Is(err, colabstore.ErrSpaceFull):
 		return spaceFull
-	case errors.Is(err, colabstore.ErrSpaceUsedUp):
-		return spaceUsedUp
 	case errors.Is(err, colabstore.ErrCapacity):
 		return "COLAB_CAPACITY"
 	case errors.Is(err, page.ErrTeamTaken):
@@ -247,6 +246,7 @@ func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.Con
 			}
 		}()
 	}
+	defer s.combineAfter(ctx, f, e)
 	s.hub.Lock()
 	defer s.hub.Unlock()
 	return p.commitEdit(ctx, f, e, reply)
@@ -413,16 +413,20 @@ func (p *peer) commitEdit(ctx context.Context, f frame, e *preparedEdit, reply f
 	// The next CLI edit can start as soon as the browser sees a save's receipt.
 	combined := func() {}
 	if f.Type == "save" {
-		combined = s.combineLocal(ctx, f.Page)
+		combined = s.combineHeld(ctx, f.Page)
 	}
 	err = reply(result)
 	s.announce(ctx, e.pub)
-	if f.Type != "save" {
-		// While someone types, the receipt does not wait for this.
-		combined = s.combineLocal(ctx, f.Page)
-	}
 	combined()
 	return err
+}
+
+// combineAfter runs once the edit's caller has released the hub. While someone
+// types, neither their receipt nor an open tab waits for it.
+func (s *Server) combineAfter(ctx context.Context, f frame, e *preparedEdit) {
+	if e.committed && f.Type != "save" {
+		s.combineTails(ctx, f.Page)
+	}
 }
 
 // announce sends a committed publication to the page's open tabs. Its updates

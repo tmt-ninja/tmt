@@ -82,21 +82,33 @@ export class ReaderSession {
     readonly device: linkKeys.DerivedDevice,
     readonly chain: Uint8Array,
     readonly publish: (view: PageView) => void,
-    readonly ended: (error: Error) => void,
+    readonly ended: () => void,
+    readonly away: (retry: () => void) => void,
   ) {}
-  /** Consumes the parsed link: the seed is wiped before any request is made. Rejects when the
-   * first connection cannot be established; later drops reconnect until access ends. */
+  /** Consumes the parsed link: the seed is wiped before any request is made. Rejects when the link
+   * gives no access. While the page cannot be reached, `away` gets the one way to try again: the
+   * address no longer holds the link, so a reload could not. */
   static async open(
     target: ReaderLink,
     mount: URL,
     publish: (view: PageView) => void,
-    ended: (error: Error) => void,
+    ended: () => void,
+    away: (retry: () => void) => void,
   ): Promise<ReaderSession> {
     const { link, device, chain } = await deriveReaderKeys(target);
-    const session = new ReaderSession(target, mount, link, device, chain, publish, ended);
-    const { dropped } = await session.#establish();
-    void session.#supervise(dropped);
-    return session;
+    const session = new ReaderSession(target, mount, link, device, chain, publish, ended, away);
+    for (;;)
+      try {
+        const { dropped } = await session.#establish();
+        void session.#supervise(dropped);
+        return session;
+      } catch (error) {
+        if (error instanceof Error && accessEnded(error)) throw error;
+        await session.#again();
+      }
+  }
+  #again(): Promise<void> {
+    return new Promise((resolve) => this.away(resolve));
   }
   /** Challenge, signature, ticket, then one sync tunnel carrying the ticket as a subprotocol.
    * Resolves once page catchup completes; `dropped` settles when that tunnel drops. */
@@ -251,14 +263,18 @@ export class ReaderSession {
     for (;;) {
       this.#connection = null;
       if (this.#closed) return;
-      if (accessEnded(error) || ++this.#failures > RETRIES) {
+      if (accessEnded(error)) {
         this.#metadata?.end();
         this.#page.end();
-        return this.ended(accessEnded(error) ? new AccessEndedError() : error);
+        return this.ended();
       }
-      await new Promise((resolve) =>
-        setTimeout(resolve, Math.min(500 * 2 ** this.#failures, 15_000)),
-      );
+      if (++this.#failures > RETRIES) {
+        await this.#again();
+        this.#failures = 0;
+      } else
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.min(500 * 2 ** this.#failures, 15_000)),
+        );
       try {
         if (this.#closed) return;
         error = await (await this.#establish()).dropped;

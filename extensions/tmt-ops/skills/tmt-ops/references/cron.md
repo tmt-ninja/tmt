@@ -26,10 +26,14 @@ again, and an agent does not start a clock that a person stopped. The header nam
 clock only when it needs attention; a click on it opens the same details:
 
 - `○ clock stopped`: a person stopped it.
-- `✕ clock failed`: the last start or run ended with an error; the details have it.
-- `◆ clock unconfirmed`: it holds its lock but did not report lately.
-- `⠹ clock starting`: a start began and has not reported.
-- `◆ no clock`: work is scheduled and nothing runs it.
+- `✕ clock failed, none for 5m`: the last start or run ended with an error; the details have it.
+- `◆ clock silent for 5m`: a process holds the clock but shows no sign of life. TMT replaces it by
+  itself; Start does it now. When TMT cannot, the details have Core's answer and its command.
+- `◆ no clock for 5m`: work is scheduled and nothing runs it.
+
+For these three a wide header adds how many jobs wait and, when it can help, `Start`. While no clock
+runs, the Timers list and the Activity Jobs page call a job `waiting`, never `ready`. A job that missed
+its time runs once when the clock is back.
 
 The focused list owns Enter (open the job's squad), `n` new, `e` expand/collapse, `E` edit, `p`
 pause/resume, `x` send now, `o` reassign and `d` delete after confirmation. The delete
@@ -102,7 +106,8 @@ Outside a board, `tmt ops sq cron run` forwards to `tmt tick run` in the current
 owner until shutdown. Stop a `run` with Ctrl-C to release it.
 A competing board in manual mode keeps its idle-alert worker and reoffers clock ownership on the
 next minute after a refusal or joined child exit. Repeated failures back off to at
-most one attempt per five minutes; unconfirmed cleanup stops the worker.
+most one attempt per five minutes; unconfirmed cleanup stops the worker. When an
+upgrade changed the store, the board starts the new clock at once.
 Startup and restart begin at now; a running clock admits slots since its previous
 observation, capped at five minutes. `tick` forwards to one finite `tmt tick` minute,
 observing sub-minute slots until the minute ends, with a 60-second initial window.

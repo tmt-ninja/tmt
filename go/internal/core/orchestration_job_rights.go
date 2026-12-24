@@ -63,6 +63,17 @@ func (s JobStanding) Admit(actor *JobActor) *RequestFailure {
 	return &RequestFailure{Code: "ORCH_JOB_NOT_PERMITTED", Status: 1, Message: message}
 }
 
+// AdmitNewOwner is the one rule for giving a job another owner: the recorded
+// user or the lead of the job's squad. The owner may not hand its job on.
+func (s JobStanding) AdmitNewOwner(actor *JobActor) *RequestFailure {
+	s.Owner = nil
+	failure := s.Admit(actor)
+	if failure != nil && actor != nil && s.Squad == nil {
+		failure.Message = "Not done: only the user can give this job another owner, in their own terminal."
+	}
+	return failure
+}
+
 // AdmitSend is the one rule for sending a job now: in a squad the recorded user
 // or its lead, otherwise the recorded user or the job's owner.
 func (s JobStanding) AdmitSend(actor *JobActor) *RequestFailure {

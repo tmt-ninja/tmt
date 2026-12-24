@@ -236,8 +236,8 @@ func (s *Server) writeBack(ctx context.Context, id string) {
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	s.hub.Lock()
-	defer s.hub.Unlock()
 	s.announceWritten(ctx)
+	s.hub.Unlock()
 	s.combineTails(ctx, id)
 }
 

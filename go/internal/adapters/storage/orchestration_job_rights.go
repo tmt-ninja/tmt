@@ -22,7 +22,16 @@ func (s *Storage) CheckJobWrite(ctx context.Context, input core.OrchJobWrite) er
 // write would leave, so nobody can move a job beyond their own reach.
 func admitJobWrite(r records, actor *core.JobActor, current core.OrchJobWriteFence, definition *core.OrchJobDefinition) error {
 	if before := current.Job; before != nil {
-		if err := admitJobState(r, actor, before.OwnerID, (*core.RoomID)(before.RoomID)); err != nil {
+		if definition != nil && !sameOptionalIdentity(before.OwnerID, definition.OwnerID) && sameOptionalString(before.RoomID, (*string)(definition.RoomID)) {
+			// Asked as one question, so that a refusal never names the new owner.
+			standing, err := jobStanding(r, before.OwnerID, definition.RoomID)
+			if err != nil {
+				return err
+			}
+			if failure := standing.AdmitNewOwner(actor); failure != nil {
+				return failure
+			}
+		} else if err := admitJobState(r, actor, before.OwnerID, (*core.RoomID)(before.RoomID)); err != nil {
 			return err
 		}
 	}

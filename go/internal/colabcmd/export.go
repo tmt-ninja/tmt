@@ -41,11 +41,8 @@ func (c *command) export(ctx context.Context, selector string, args []string) er
 	var id string
 	var view *page.View
 	err = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-		catalog, err := o.Store.Catalog(ctx, o.Key)
-		if err != nil {
-			return err
-		}
-		if id, err = resolvePage(catalog, selector); err != nil {
+		var err error
+		if id, err = resolvePage(ctx, o, selector); err != nil {
 			return err
 		}
 		view, err = o.Read(ctx, id)

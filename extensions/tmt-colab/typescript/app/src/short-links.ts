@@ -8,7 +8,7 @@ export function askMountUrl({
   return origin + pathname;
 }
 
-/** Page prefixes are display-only aliases over the complete admitted catalog. */
+/** Page prefixes are display-only aliases over every page the space has had. */
 export function validPagePrefix(prefix: string): boolean {
   return (
     prefix.length >= 8 &&
@@ -27,9 +27,42 @@ export function workNumber(value: string): string | undefined {
 export function pageSelector(value: string): string | undefined {
   return validPagePrefix(value) ? value : workNumber(value);
 }
+/** What a listed page is called in an address. */
+export interface ListedPage {
+  readonly pageId: string;
+  /** The characters of the ID that name this page and no other one the space has had, deleted ones
+   * included; absent when the usual 8 do. The owner works it out (contract: Page limit). */
+  readonly shortLength?: number;
+  readonly workNumber?: string;
+}
+/** A home list's pages as addresses name them. */
+export function listedPages(home: {
+  readonly pages: readonly (Omit<ListedPage, 'pageId'> & { readonly id: string })[];
+}): readonly ListedPage[] {
+  return home.pages.map(({ id, shortLength, workNumber }) => ({
+    pageId: id,
+    shortLength,
+    workNumber,
+  }));
+}
+/** The shortest prefix of a page's ID that names no other page. */
+export function shortPageId({ pageId, shortLength = 8 }: ListedPage): string {
+  generatedId(pageId);
+  return pageId.slice(0, shortLength);
+}
 /** A page's link handle: its work number when it has one, else its shortest unique ID prefix. */
-export function pageHandle(page: string, pages: readonly string[], number?: string): string {
-  return (number && workNumber(number)) || shortPageId(page, pages);
+export function pageHandle(page: ListedPage): string {
+  return (page.workNumber && workNumber(page.workNumber)) || shortPageId(page);
+}
+/** The one listed page a selector names. A prefix shorter than a page's own may also name a deleted
+ * page, which the list does not have: only the owner's lookup can tell. */
+export function listedPage(pages: readonly ListedPage[], selector: string): string | undefined {
+  const number = workNumber(selector);
+  return pages.find((page) =>
+    number
+      ? page.workNumber === number
+      : page.pageId.startsWith(selector) && selector.length >= (page.shortLength ?? 8),
+  )?.pageId;
 }
 /** The short location of a page: `/p/<selector>` on its own origin, `/colab/p/<selector>` as a route
  * of the one TMT web app, where a click stays in the open document. */
@@ -54,15 +87,6 @@ export function carriesThreadFragment(pathname: string, shell: boolean): boolean
         (pathname.startsWith('/colab/p/') &&
           workNumber(shortLocationPrefix(pathname, true) ?? '') !== undefined)
     : shortLocationPrefix(pathname, false) !== undefined;
-}
-export function shortPageId(page: string, pages: readonly string[]): string {
-  generatedId(page);
-  if (!pages.includes(page)) return page;
-  for (let length = 8; length < page.length; length++) {
-    const prefix = page.slice(0, length);
-    if (pages.filter((id) => id.startsWith(prefix)).length === 1) return prefix;
-  }
-  return page;
 }
 export function shortPageUrl(origin: string, page: string, prefix: string): string {
   generatedId(page);

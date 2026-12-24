@@ -56,7 +56,7 @@ type bindingSelection struct {
 	// moving is native move_identity (binding/operations.rs:262): the old
 	// agent incarnation a verified stop ended, whose binding may still be
 	// active on another pane and is replaced by this one.
-	moving *core.ProcessIncarnation
+	moving *replacedAgent
 	// Named bind callers opt in to pre-bind temporary lifetime transitions.
 	reconcileTemporaryName bool
 	// destination is the pane being bound: a member's contested binding gives
@@ -1197,13 +1197,40 @@ func (b bindingCLI) publishReservedBinding(ctx context.Context, identity core.Id
 
 // movedBinding reports the old binding a move replaces: its recorded agent
 // is exactly the incarnation the verified stop ended.
-func movedBinding(binding *core.Binding, stopped *core.ProcessIncarnation) bool {
-	return stopped != nil && binding != nil && binding.Session.Runtime != nil && *binding.Session.Runtime == *stopped
+func movedBinding(binding *core.Binding, stopped *replacedAgent) bool {
+	return stopped != nil && binding != nil && binding.Session.Runtime != nil && *binding.Session.Runtime == stopped.agent
+}
+
+// replacedAgent is the ended agent whose binding a start takes over.
+type replacedAgent struct {
+	agent core.ProcessIncarnation
+	// starting is the launcher that the check found in that binding, or nil: one
+	// that is gone, or the ended agent's own. Any other one came first.
+	starting *core.ProcessIncarnation
+}
+
+// stillReplaceable compares the member's binding with the rows that were
+// checked, in the write that takes the binding over. A start in the member's own
+// pane keeps that binding and shows only its launch until its agent is recorded.
+// A launch that commits first is found here, and one that comes later no longer
+// finds its binding: of two starts exactly one wins.
+func (b bindingCLI) stillReplaceable(tx ports.StoreTx, current *core.Binding, moving *replacedAgent) error {
+	if moving == nil || current == nil {
+		return nil
+	}
+	starting, err := tx.Bindings().FindStartingLaunch(current.ID, b.now())
+	if err != nil {
+		return err
+	}
+	if !movedBinding(current, moving) || starting != nil && (moving.starting == nil || *starting != *moving.starting) {
+		return resumeConflict()
+	}
+	return nil
 }
 
 // sameMovedEntry is native move_entry_matches: the moved entry unchanged, or
 // its old launcher has since recorded that agent's exit.
-func sameMovedEntry(expected, current bindingEntry, stopped *core.ProcessIncarnation) bool {
+func sameMovedEntry(expected, current bindingEntry, stopped *replacedAgent) bool {
 	if !movedBinding(expected.binding, stopped) || current.binding == nil || !reflect.DeepEqual(expected.identity, current.identity) {
 		return false
 	}
@@ -1225,6 +1252,15 @@ func (b bindingCLI) activatePublishedBinding(ctx context.Context, identity core.
 		}
 		if fresh == nil {
 			return bindingUnverified()
+		}
+		if selected.moving != nil {
+			current, err := tx.Bindings().FindByIdentity(identity.ID)
+			if err != nil {
+				return err
+			}
+			if err := b.stillReplaceable(tx, current, selected.moving); err != nil {
+				return err
+			}
 		}
 		binding, err := tx.Bindings().Activate(reservation, old, b.now())
 		if err != nil {

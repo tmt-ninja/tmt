@@ -34,7 +34,10 @@ type slot struct {
 	backoff         time.Duration
 }
 
-type bounds struct{ request, callback time.Duration }
+// settle is how long after its arrival a read grant may still wait for a
+// session that could not be checked. It is far below request: an extension that gets no result in that
+// time ends the channel for everybody.
+type bounds struct{ request, callback, settle time.Duration }
 type connector func(context.Context, string) (net.Conn, error)
 
 type Service struct {
@@ -83,7 +86,7 @@ func open(ctx context.Context, store *remotestore.Store, host, prefix string, de
 	}
 	s := &Service{
 		host: host, prefix: prefix, nowMS: clock, quotas: q,
-		budget: carrier.ContractBudget(), bounds: bounds{30 * time.Second, 5 * time.Second},
+		budget: carrier.ContractBudget(), bounds: bounds{30 * time.Second, 5 * time.Second, 5 * time.Second},
 		wake:    make(chan struct{}, 1),
 		origins: make(map[wire.Uuid4]*Ticket), permits: make(map[wire.Uuid4]*permit),
 	}

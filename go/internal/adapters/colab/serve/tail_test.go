@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -258,4 +259,64 @@ func TestAnIdlePageIsCombinedForEveryOwnerDevice(t *testing.T) {
 	if u := f.usage(t); u.Updates != 0 {
 		t.Fatal("not combined", u)
 	}
+}
+
+// Every open tab waits for the hub, so combining takes it only to store what
+// it has prepared: here nothing can be decoded or merged while it is held
+// (#8993).
+func TestCombiningPreparesWithoutTheHub(t *testing.T) {
+	for name, write := range map[string]func(*testing.T, *fixture, *websocket.Conn){
+		"a change of another device": func(t *testing.T, f *fixture, c *websocket.Conn) {
+			u := f.smallUpdate(t, otherDevice)
+			f.send(t, c, "append", object{"streamId": id(4), "seq": number(u.Sequence), "envelopeHash": encode(u.Hash[:]), "envelope": encode(u.Bytes)})
+			f.await(t, c, "receipt")
+		},
+		"an edit in the browser": func(t *testing.T, f *fixture, c *websocket.Conn) {
+			f.send(t, c, "metadata", object{"operationId": id(91), "action": "page.title", "body": object{"title": "Renamed"}, "expectedRevision": f.read(t, id(1)).Revision})
+			if got := f.await(t, c, "metadataresult"); got["state"] != "committed" {
+				t.Fatal(got)
+			}
+		},
+		"an agent's write": func(t *testing.T, f *fixture, _ *websocket.Conn) { f.agentWrites(t) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := start(t)
+			f.create(t)
+			f.register(t, 4)
+			c := f.dial(t, 4)
+			c.SetReadLimit(-1)
+			f.hello(t, c, 4)
+			for range 60 {
+				_, _, err := f.owner.Store.AppendDevice(t.Context(), f.owner.Key, f.context(t, 4), f.smallUpdate(t, otherDevice), false)
+				must(t, err)
+			}
+			f.read(t, id(1))
+			f.decodesOnlyWithoutTheHub(t)
+			write(t, f, c)
+			f.writer.Lock() // the combine runs after the answer
+			f.writer.Unlock()
+			if u := f.usage(t); u.Updates > 10 {
+				t.Fatal("not combined", u)
+			}
+		})
+	}
+}
+
+// decodesOnlyWithoutTheHub fails every decode of a goroutine that holds both the
+// write lock and the hub.
+func (f *fixture) decodesOnlyWithoutTheHub(t *testing.T) {
+	t.Helper()
+	taken := func(r lockRank, held []lockRank) {
+		if r == broadcastRank && slices.Contains(held, writeRank) {
+			_ = f.owner.Decoder.SetDeadline(time.Nanosecond)
+		}
+	}
+	released := func(r lockRank, _ string) {
+		if r == broadcastRank {
+			_ = f.owner.Decoder.SetDeadline(colabdecoder.Deadline)
+		}
+	}
+	lockTaken.Store(&taken)
+	lockReleased.Store(&released)
+	t.Cleanup(func() { lockTaken.Store(nil); lockReleased.Store(nil) })
 }

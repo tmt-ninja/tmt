@@ -1,9 +1,7 @@
 package serve
 
 import (
-	"cmp"
 	"context"
-	"errors"
 	"log"
 	"slices"
 	"time"
@@ -11,7 +9,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
 // Writes through the CLI and HTML saves compact a page as they land. Block
@@ -171,57 +168,25 @@ func (s *Server) compactIdle(ctx context.Context, o *page.Owner, v *page.View, i
 			return err
 		}
 	}
-	purge, err := o.PreparePurge(ctx, v, s.local, colabmodel.NewGeneratedID(), uint64(now.UnixMilli()))
-	if err != nil && !errors.Is(err, colabstore.ErrCapacity) {
-		return err
-	}
-	if purge != nil {
-		if err := s.commitIdle(func() error {
-			if err := o.CommitPurge(ctx, purge); err != nil {
-				return err
-			}
-			s.announce(ctx, purge)
-			return nil
-		}); err != nil {
-			return err
+	return s.combine(ctx, o, v, id, now, func(v *page.View) []string {
+		streams := v.DueTails(s.local)
+		if !slices.Contains(streams, s.local.ID) {
+			streams = slices.Insert(streams, 0, s.local.ID)
 		}
-		if v, err = o.Read(ctx, id); err != nil {
-			return err
-		}
-	}
-	streams := v.DueTails(s.local)
-	if !slices.Contains(streams, s.local.ID) {
-		streams = slices.Insert(streams, 0, s.local.ID)
-	}
-	// One device's changes that cannot be combined do not keep the others.
-	var failed error
-	for i, stream := range streams {
-		if i > 0 {
-			if v, err = o.Read(ctx, id); err != nil {
-				return err
-			}
-		}
-		compaction, err := o.PrepareCompact(ctx, v, s.local, stream)
-		if err == nil && compaction.Merged > 0 {
-			err = s.commitIdle(func() error {
-				if err := o.CommitCompact(ctx, compaction); err != nil {
-					return err
-				}
-				s.announceCheckpoints(ctx, id, stream)
-				return nil
-			})
-		}
-		failed = cmp.Or(failed, err)
-	}
-	return failed
+		return streams
+	}, s.commitIdle)
 }
 
 // commitIdle holds the locks a write holds, so open tabs hear each change in
 // order with every other.
-func (s *Server) commitIdle(commit func() error) error {
+func (s *Server) commitIdle(store func() error, tell func()) error {
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	s.hub.Lock()
 	defer s.hub.Unlock()
-	return commit()
+	if err := store(); err != nil {
+		return err
+	}
+	tell()
+	return nil
 }

@@ -56,7 +56,7 @@ tmtSettingsPage(
     async read() {
       window.moduleSourceReads++;
       if (mode === 'failed') throw new Error('Injected read failure');
-      const base = await settingsSource.read();
+      const base = await settingsSource.read(controller.signal);
       return mode === 'unavailable' ? base : moduleFixture(mode, base);
     },
   },

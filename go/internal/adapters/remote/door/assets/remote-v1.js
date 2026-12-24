@@ -2664,7 +2664,7 @@ function hostRemote(slot, signal, observedSession, holdNavigation, connection) {
 	};
 }
 /** A shared list row (`tmt-ui-list*`): mark, linked title, then its detail as metadata. */
-function row$1(href, mark, title, detail) {
+function row(href, mark, title, detail) {
 	const item = document.createElement("li");
 	item.className = "tmt-ui-list-row";
 	item.dataset.leading = "";
@@ -2702,8 +2702,8 @@ function homePage(shell, open) {
 		const claimed = claimedHome(answer);
 		if (claimed) return shell.navigate(open(claimed), { replace: true });
 		const rows = [];
-		for (const module of answer?.modules ?? []) if (module.needsYou) rows.push(row$1(open(module.rail.path), "◆", `${module.needsYou} in ${module.rail.label}`, "Needs you"));
-		if (await offer) rows.push(row$1(new URL("/remote/pair", location.href).href, "◆", "A device is waiting to pair", "Remote · confirm the four words in the terminal"));
+		for (const module of answer?.modules ?? []) if (module.needsYou) rows.push(row(open(module.rail.path), "◆", `${module.needsYou} in ${module.rail.label}`, "Needs you"));
+		if (await offer) rows.push(row(new URL("/remote/pair", location.href).href, "◆", "A device is waiting to pair", "Remote · confirm the four words in the terminal"));
 		needs.replaceChildren(...rows);
 		if (answer) note.textContent = rows.length ? "" : "Nothing needs you.";
 		else {
@@ -2714,7 +2714,7 @@ function homePage(shell, open) {
 			note.replaceChildren(pair, " in Remote to see what needs you.");
 		}
 		note.hidden = !note.textContent;
-		const cards = (answer?.modules ?? []).flatMap((module) => (module.home ?? []).map((card) => row$1(open(card.path), "▤", card.title, module.rail.label)));
+		const cards = (answer?.modules ?? []).flatMap((module) => (module.home ?? []).map((card) => row(open(card.path), "▤", card.title, module.rail.label)));
 		recent.replaceChildren(...cards);
 		recentBlock.hidden = cards.length === 0;
 	});
@@ -9679,35 +9679,6 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 	await show();
 }
 //#endregion
-//#region src/tmt-settings-copy.ts
-var MODULE_COPY = {
-	colab: {
-		icon: "file-text",
-		description: "Shared pages and agent collaboration."
-	},
-	remote: {
-		icon: "monitor-smartphone",
-		description: "Browser access to your machine."
-	},
-	ops: {
-		icon: "users",
-		description: "Squads, agent state and timers."
-	},
-	digest: {
-		icon: "chart-column",
-		description: "Usage and message batching."
-	}
-};
-/** Host drivers by name: only herdr, the one driver the product ships. */
-var DRIVER_COPY = { herdr: "Host driver for agent windows." };
-var USAGE_HOOK = "Usage collection records agent usage for Digest.";
-/** Agent hooks by provider name. */
-var HOOK_COPY = {
-	claude: USAGE_HOOK,
-	codex: USAGE_HOOK
-};
-var displayName = (name) => name.charAt(0).toUpperCase() + name.slice(1);
-//#endregion
 //#region src/tmt-settings-parts.ts
 /** Stateless DOM pieces shared by TMT Settings sections. */
 function element$1(tag, className, text) {
@@ -9740,7 +9711,9 @@ function settingsNotice(title, description, tone = "waiting") {
 	warning.dataset.tone = tone;
 	const lead = element$1("strong");
 	lead.append(createIcon(tone === "waiting" ? "triangle-alert" : "terminal"), element$1("span", void 0, title));
-	warning.append(lead, element$1("p", void 0, description));
+	const line = element$1("p");
+	notAvailable(line, description);
+	warning.append(lead, line);
 	return warning;
 }
 /** One state chip: a mark and a word, never colour alone. */
@@ -9782,6 +9755,179 @@ function settingsAction(label, href) {
 	link.href = href;
 	return link;
 }
+//#endregion
+//#region src/tmt-settings-core.ts
+/**
+* Core's settings in General: a search, then one card per group of Core's settings catalog, in the
+* catalog's order and words, as on the Ops board. Each setting is one row that opens on its detail.
+* Nothing here knows a setting by name.
+*/
+var lowerFirst = (text) => text.charAt(0).toLowerCase() + text.slice(1);
+/** The present value: a mark and a word for a switch, words for everything else. */
+function valueText(setting) {
+	const value = element$1("span", "tmt-settings-value-now");
+	if (setting.invalid) {
+		value.dataset.state = "invalid";
+		value.append(createIcon("triangle-alert"), element$1("span", void 0, "Invalid value"));
+		return value;
+	}
+	if (setting.kind === "switch") {
+		const on = setting.value === setting.choices?.[0]?.value;
+		value.dataset.state = on ? "on" : "off";
+		const mark = element$1("span", browserUiClasses.stateMark);
+		mark.dataset.shape = on ? "dot" : "ring";
+		mark.setAttribute("aria-hidden", "true");
+		value.append(mark);
+	}
+	value.append(element$1("span", void 0, setting.valueLabel));
+	return value;
+}
+function chevron() {
+	const mark = element$1("span", "tmt-settings-value-chevron");
+	mark.setAttribute("aria-hidden", "true");
+	mark.append(createIcon("chevron-down"));
+	return mark;
+}
+function settingRow(setting) {
+	const row = element$1("details", "tmt-settings-value");
+	row.dataset.key = setting.key;
+	const head = element$1("summary", "tmt-settings-value-head");
+	const name = element$1("span", "tmt-settings-value-name");
+	name.append(element$1("strong", void 0, setting.title), element$1("span", "tmt-settings-help", setting.summary));
+	const now = element$1("span", "tmt-settings-value-side");
+	now.append(valueText(setting));
+	if (setting.changed && !setting.invalid) now.append(element$1("span", "tmt-settings-fact", `Default: ${setting.defaultLabel}`));
+	head.append(name, now, chevron());
+	const body = element$1("div", "tmt-settings-value-body");
+	const line = (text, tone) => {
+		const node = element$1("p", "tmt-settings-help", text);
+		if (tone) node.dataset.tone = tone;
+		body.append(node);
+	};
+	if (setting.invalid) line("The settings file holds a value that TMT does not accept, so the default is used.", "blocked");
+	if (setting.inactive) line(setting.inactive, "waiting");
+	line(`Default: ${setting.defaultLabel} · Takes effect: ${lowerFirst(setting.applies)}`);
+	if (setting.caution) line(setting.caution);
+	if (setting.reason) line(setting.reason);
+	if (setting.command) body.append(commandCopy(setting.command));
+	else if (setting.filePath) {
+		const place = element$1("p", "tmt-settings-help");
+		notAvailable(place, `Change \`${setting.filePath}\` in the file that \`tmt config show\` names.`);
+		body.append(place);
+	}
+	row.append(head, body);
+	return row;
+}
+var words = (group, setting) => [
+	group.title,
+	setting.title,
+	setting.summary,
+	setting.key,
+	setting.valueLabel
+].join(" ").toLowerCase();
+function unavailableCard(reason) {
+	const card = settingsCard("TMT settings", "tmt-settings-core-title");
+	const warning = settingsNotice("The settings of this machine are not shown.", reason);
+	const command = reason.split("`")[1];
+	if (command) warning.append(commandCopy(command));
+	card.append(warning);
+	return card;
+}
+function coreSettingsView(part) {
+	if (part.unavailable || !part.rows.length) return [unavailableCard(part.unavailable ?? "There are no settings to show.")];
+	const search = element$1("div", `${browserUiClasses.searchField} tmt-settings-search`);
+	const input = element$1("input", browserUiClasses.fieldControl);
+	input.type = "search";
+	input.placeholder = "Find a setting";
+	input.setAttribute("aria-label", "Find a setting");
+	search.append(createIcon("search"), input);
+	const none = element$1("p", "tmt-settings-help tmt-settings-none", "No setting matches.");
+	none.setAttribute("role", "status");
+	none.hidden = true;
+	const groups = part.rows.map((group) => {
+		const id = `tmt-settings-group-${group.id}`;
+		const rows = group.settings.map((setting) => ({
+			node: settingRow(setting),
+			text: words(group, setting)
+		}));
+		if (!group.advanced) {
+			const card = settingsCard(group.title, id);
+			card.append(...rows.map(({ node }) => node));
+			return {
+				card,
+				rows,
+				fold: void 0
+			};
+		}
+		const fold = element$1("details", `${browserUiClasses.card} tmt-settings-card tmt-settings-advanced`);
+		const title = element$1("summary", browserUiClasses.cardTitle);
+		title.append(element$1("span", void 0, group.title), element$1("span", "tmt-settings-fact", `${rows.length} settings that few people change`), chevron());
+		fold.append(title, ...rows.map(({ node }) => node));
+		return {
+			card: fold,
+			rows,
+			fold
+		};
+	});
+	let unfolded = false;
+	let searching = false;
+	input.addEventListener("input", () => {
+		const query = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+		let found = 0;
+		for (const { card, rows, fold } of groups) {
+			let shown = 0;
+			for (const { node, text } of rows) {
+				node.hidden = !query.every((word) => text.includes(word));
+				if (!node.hidden) shown += 1;
+			}
+			card.hidden = shown === 0;
+			found += shown;
+			if (fold && query.length > 0 !== searching) {
+				if (searching) fold.open = unfolded;
+				else {
+					unfolded = fold.open;
+					fold.open = true;
+				}
+			}
+		}
+		searching = query.length > 0;
+		none.hidden = found > 0;
+	});
+	return [
+		search,
+		none,
+		...groups.map(({ card }) => card)
+	];
+}
+//#endregion
+//#region src/tmt-settings-copy.ts
+var MODULE_COPY = {
+	colab: {
+		icon: "file-text",
+		description: "Shared pages and agent collaboration."
+	},
+	remote: {
+		icon: "monitor-smartphone",
+		description: "Browser access to your machine."
+	},
+	ops: {
+		icon: "users",
+		description: "Squads, agent state and timers."
+	},
+	digest: {
+		icon: "chart-column",
+		description: "Usage and message batching."
+	}
+};
+/** Host drivers by name: only herdr, the one driver the product ships. */
+var DRIVER_COPY = { herdr: "Host driver for agent windows." };
+var USAGE_HOOK = "Usage collection records agent usage for Digest.";
+/** Agent hooks by provider name. */
+var HOOK_COPY = {
+	claude: USAGE_HOOK,
+	codex: USAGE_HOOK
+};
+var displayName = (name) => name.charAt(0).toUpperCase() + name.slice(1);
 //#endregion
 //#region src/tmt-settings-drivers.ts
 /** Host drivers and agent hooks: read-only records and the terminal commands that read them. */
@@ -10064,11 +10210,12 @@ function modulesView(settings) {
 //#endregion
 //#region src/settings-source.ts
 /**
-* What the TMT settings page (`/settings`) reads: this machine's identities, installed modules,
-* host drivers, agent hooks and a few general settings. The page depends only on `SettingsSource`.
-* Production reports an unavailable inventory. Fixtures can supply samples and the dev preview uses the
-* read-only CLI JSON (`tmt ls`, `tmt extension ls`, `tmt driver ls`, `tmt setup --status`,
-* `tmt config show`), which hold the same facts on the terminal side.
+* What the TMT settings page (`/settings`) reads: Core's settings, this machine's identities,
+* installed modules, host drivers and agent hooks. The page depends only on `SettingsSource`.
+* Production reads Core's settings catalog through the owner browser read `config`
+* (contracts/remote-channel-v1.md); the other parts have no browser read yet and say so. The
+* terminal shows the same facts (`tmt config ls`, `tmt ls`, `tmt extension ls`, `tmt driver ls`,
+* `tmt setup --status`).
 */
 /** An absent inventory cannot supply machine values. Browser preferences remain usable. */
 function unavailableSettings(reason) {
@@ -10085,13 +10232,31 @@ function unavailableSettings(reason) {
 		sample: false
 	};
 }
-var settingsSource = { async read() {
-	return unavailableSettings(notInBrowser("TMT settings", "tmt config show"));
+/** Why Core's settings are not shown, in the words of the page. */
+var CONFIG_REASONS = {
+	not_installed: "This TMT cannot list its settings yet. Run `tmt upgrade` in a terminal.",
+	core_unavailable: "The browser service could not start TMT. Reload the page to try again.",
+	timeout: "TMT took too long to answer. Reload the page to try again.",
+	read_failed: "TMT could not list its settings. `tmt config ls` shows the reason.",
+	too_large: "The settings are too large to show here. Use `tmt config ls`.",
+	not_sampled: "There are no settings to show.",
+	unknown: "The settings could not be read. Reload the page to try again.",
+	"no-session": "This browser is not paired with your machine. Run `tmt remote pair` to pair it.",
+	unreachable: "Your machine did not answer. Reload the page to try again."
+};
+var settingsSource = { async read(signal) {
+	const answer = await ownerRead("config", signal);
+	const settings = unavailableSettings(notInBrowser("TMT settings", "tmt config show"));
+	settings.general = answer.state === "ok" ? { rows: answer.payload.groups } : {
+		rows: [],
+		unavailable: CONFIG_REASONS[answer.state === "unavailable" ? answer.reason : answer.state]
+	};
+	return settings;
 } };
 //#endregion
 //#region src/tmt-settings-page.ts
-/** TMT Settings follows the shell's section menu. General owns browser appearance and Core
-* guidance; Identities has a read-only table and local detail; Modules and Drivers & hooks list
+/** TMT Settings follows the shell's section menu. General owns browser appearance and Core's
+* settings; Identities has a read-only table and local detail; Modules and Drivers & hooks list
 * read-only records. SettingsSource owns the records; only the shared browser theme choice is
 * persisted. */
 var SECTIONS = [
@@ -10125,40 +10290,6 @@ function moduleLinks(answer) {
 		href: module.settings[0]?.path
 	});
 	return links;
-}
-/** General's rows: each setting's name, description and value. */
-var generalRows = (settings) => settings.general.rows.map((row) => ({
-	title: row.name,
-	detail: row.description,
-	state: row.value
-}));
-function row(item) {
-	const node = document.createElement("li");
-	node.className = "tmt-ui-list-row";
-	node.dataset.leading = "";
-	const sign = document.createElement("div");
-	sign.className = "tmt-ui-list-leading";
-	sign.setAttribute("aria-hidden", "true");
-	const name = document.createElement("div");
-	name.className = "tmt-ui-list-title";
-	const label = document.createElement("span");
-	label.className = "tmt-ui-list-label";
-	label.textContent = item.title;
-	name.append(label);
-	if (item.detail) {
-		const detail = document.createElement("span");
-		detail.className = "tmt-ui-list-description";
-		detail.textContent = item.detail;
-		name.append(detail);
-	}
-	const info = document.createElement("div");
-	info.className = "tmt-ui-list-meta";
-	const state = document.createElement("div");
-	state.className = "tmt-ui-list-state";
-	state.textContent = item.state;
-	info.append(state);
-	node.append(sign, name, info);
-	return node;
 }
 /** The theme choice: one tab per theme; picking one stores it for this browser and applies it. */
 function appearanceCard(signal) {
@@ -10240,28 +10371,9 @@ function themePreview(theme) {
 	}
 	return preview;
 }
-function generalView(settings, appearance) {
-	const core = settingsCard("Core configuration", "tmt-settings-core-title");
-	core.append(settingsReadOnly());
-	const rows = generalRows(settings);
-	if (rows.length) {
-		const list = element$1("ul", "tmt-ui-list");
-		list.append(...rows.map(row));
-		core.append(list);
-	}
-	if (!rows.length || settings.general.unavailable) {
-		const warning = settingsNotice(settings.general.unavailable ? "This browser cannot read Core settings yet." : "No settings to show.", "View machine configuration in your terminal.");
-		const reason = settings.general.unavailable;
-		if (reason && reason !== notInBrowser("TMT settings", "tmt config show")) {
-			const detail = element$1("p");
-			notAvailable(detail, reason);
-			warning.append(detail);
-		}
-		warning.append(commandCopy("tmt config show"));
-		core.append(warning);
-	} else core.append(commandCopy("tmt config show"));
+function generalView(appearance, core) {
 	const primary = element$1("div", "tmt-settings-stack");
-	primary.append(appearance, core);
+	primary.append(appearance, ...core);
 	const modules = settingsCard("Module settings", "tmt-settings-modules-title");
 	const tile = element$1("span", browserUiClasses.glyphTile);
 	tile.append(createIcon("box"));
@@ -10299,12 +10411,14 @@ function tmtSettingsPage(shell, source = settingsSource) {
 	head.append(sections);
 	main.replaceChildren(head);
 	let appearance;
+	let core;
 	let modules;
 	function sectionContent(section) {
 		if (!settings) return [pageLoading()];
 		if (section === "general") {
 			appearance ??= appearanceCard(shell.signal);
-			return generalView(settings, appearance);
+			core ??= coreSettingsView(settings.general);
+			return generalView(appearance, core);
 		}
 		if (section === "identities") return identitiesView(settings);
 		if (section === "modules") {
@@ -10323,7 +10437,7 @@ function tmtSettingsPage(shell, source = settingsSource) {
 		if (settings) {
 			note.replaceChildren();
 			note.hidden = !settings.sample || section !== "general";
-			if (!note.hidden) notAvailable(note, "Sample data: Core has no web read of this machine yet. `tmt ls`, `tmt extension ls` and `tmt driver ls` show the real values.");
+			if (!note.hidden) notAvailable(note, "Sample data: `tmt config ls`, `tmt ls`, `tmt extension ls` and `tmt driver ls` show the real values.");
 		}
 		const page = document.getElementById("tmt-settings-page");
 		if (page) {
@@ -10363,7 +10477,7 @@ function tmtSettingsPage(shell, source = settingsSource) {
 		else paint();
 	});
 	paint();
-	source.read().catch(() => unavailableSettings("Settings could not be read.")).then((next) => {
+	source.read(shell.signal).catch(() => unavailableSettings("Settings could not be read.")).then((next) => {
 		if (!live()) return;
 		settings = next;
 		paint();

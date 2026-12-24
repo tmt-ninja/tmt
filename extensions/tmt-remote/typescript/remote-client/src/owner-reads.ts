@@ -12,6 +12,7 @@ export type OwnerReadRange = '24h' | '7d' | '30d';
 export type OwnerReadInterval = '2m' | '5m' | '10m' | '15m';
 export type OwnerReadName =
   | 'limits'
+  | 'config'
   | `digest/${OwnerReadRange}`
   | `digest/savings/${OwnerReadRange}/${OwnerReadInterval}`;
 

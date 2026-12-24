@@ -306,7 +306,6 @@ export type MainVerificationRequest = (
 export const MAIN_FULL_JOBS: readonly string[];
 /** The `Go tests` matrix shards, in workflow order. */
 export const GO_TEST_SHARDS: readonly string[];
-export function admitMainFull(context: MainVerificationContext, readMain: () => unknown): boolean;
 export function mainFullGatePasses(context: MainVerificationContext, needs: unknown): boolean;
 export function notifyMainFullFailure(
   context: MainVerificationContext,

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -31,6 +32,10 @@ const (
 var (
 	ErrInvalid   = errors.New("Invalid clock input or retained lease; inspect its status before starting another clock.")
 	ErrLeaseLost = errors.New("The clock no longer owns its recorded lease.")
+
+	// errLeaseDamaged is a lease record whose content cannot be read. Only the
+	// process that holds the kernel lock may replace it.
+	errLeaseDamaged = fmt.Errorf("%w", ErrInvalid)
 )
 
 type Holder struct {
@@ -49,6 +54,9 @@ type ClockStatus struct {
 	SchemaVersion uint8   `json:"schemaVersion"`
 	State         string  `json:"state"`
 	Holder        *Holder `json:"holder"`
+	// Damaged means that the holder's record cannot be read. The clock that
+	// holds the lock replaces it, or else the next one.
+	Damaged bool `json:"damaged,omitzero"`
 }
 
 type BusyError struct{ Status ClockStatus }
@@ -108,12 +116,18 @@ func (d *directory) readHolder() (*Holder, error) {
 		Holder
 		Build *string `json:"build"`
 	}
+	var version struct {
+		SchemaVersion uint64 `json:"schemaVersion"`
+	}
+	if len(body) <= holderLimit && json.Unmarshal(body, &version) == nil && version.SchemaVersion > 1 {
+		return nil, ErrInvalid // a newer build wrote it
+	}
 	if len(body) > holderLimit || json.Unmarshal(body, &record, json.RejectUnknownMembers(true)) != nil || record.Build == nil {
-		return nil, ErrInvalid
+		return nil, errLeaseDamaged
 	}
 	record.Holder.Build = *record.Build
 	if !record.Holder.valid() {
-		return nil, ErrInvalid
+		return nil, errLeaseDamaged
 	}
 	return &record.Holder, nil
 }
@@ -145,12 +159,13 @@ func Status(root home.Root, now uint64) (ClockStatus, error) {
 
 func (d *directory) status(now uint64) (ClockStatus, error) {
 	holder, err := d.readHolder()
-	if err != nil {
+	damaged := errors.Is(err, errLeaseDamaged)
+	if err != nil && !damaged {
 		return ClockStatus{}, err
 	}
-	status := ClockStatus{SchemaVersion: 1, State: "stopped", Holder: holder}
+	status := ClockStatus{SchemaVersion: 1, State: "stopped", Holder: holder, Damaged: damaged}
 	lock, err := d.open(lockName, os.O_RDONLY)
-	if errors.Is(err, fs.ErrNotExist) && holder == nil {
+	if errors.Is(err, fs.ErrNotExist) && holder == nil && !damaged {
 		return status, nil
 	}
 	if err != nil {
@@ -166,14 +181,16 @@ func (d *directory) status(now uint64) (ClockStatus, error) {
 		status.State = "running"
 	case !free:
 		status.State = "unconfirmed"
-	case holder != nil:
+	case holder != nil || damaged:
 		status.State = "stale"
 	}
 	return status, nil
 }
 
-// Lease owns the exclusive kernel lock. Advisory expiry never preempts it.
+// Lease owns the exclusive kernel lock. Advisory expiry never preempts it. The
+// lanes of a clock verify it while the clock renews it.
 type Lease struct {
+	mu     sync.Mutex
 	dir    *directory
 	lock   *os.File
 	holder Holder
@@ -242,7 +259,7 @@ func (d *directory) acquire(holder Holder, now uint64) (*Lease, error) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	left, err := d.readHolder()
-	if err != nil {
+	if err != nil && !errors.Is(err, errLeaseDamaged) {
 		return nil, err
 	}
 	if left != nil {
@@ -262,10 +279,19 @@ func (d *directory) acquire(holder Holder, now uint64) (*Lease, error) {
 }
 
 func (l *Lease) Verify() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.verify()
+}
+
+func (l *Lease) verify() error {
 	if l.lock == nil {
 		return ErrLeaseLost
 	}
 	current, err := l.dir.readHolder()
+	if errors.Is(err, errLeaseDamaged) {
+		return l.dir.writeHolder(l.holder) // the kernel lock is still ours
+	}
 	if err != nil {
 		return err
 	}
@@ -276,7 +302,9 @@ func (l *Lease) Verify() error {
 }
 
 func (l *Lease) Renew(now uint64) error {
-	if err := l.Verify(); err != nil {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := l.verify(); err != nil {
 		return err
 	}
 	holder := l.holder
@@ -292,10 +320,12 @@ func (l *Lease) Renew(now uint64) error {
 }
 
 func (l *Lease) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.lock == nil {
 		return nil
 	}
-	err := l.Verify()
+	err := l.verify()
 	if err == nil {
 		err = l.dir.Remove(recordName)
 	}

@@ -337,6 +337,35 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			fakeAgentRecord{Name: "claude", Session: w.starts()[0].Session, Resumed: true, Model: "claude-opus-5-6", Effort: "low"})
 		w.run(1, "restart", "--cancel", "--", "worker")
 	})
+	run("a turn end that comes just before the restart is not missed", func(t *testing.T, w *restartWorld) {
+		// A turn end looks for waiting restarts before its report is stored.
+		// Here it has looked already: only its report comes after the command.
+		pane := w.start("worker", "claude")
+		report := func(from, to string) {
+			t.Helper()
+			db, err := sql.Open("sqlite", "file:"+w.root.Database+"?_pragma=busy_timeout(5000)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			result, err := db.ExecContext(t.Context(), `UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state',?2)
+				WHERE json_extract(driver_state,'$.activity.state')=?1`, from, to)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if changed, _ := result.RowsAffected(); changed != 1 {
+				t.Fatalf("%s to %s changed %d rows", from, to, changed)
+			}
+		}
+		report("idle", "working")
+		w.run(0, "restart", "--when-idle", "--effort", "low", "--", "worker")
+		if member := w.member("worker"); member.Operation == nil || member.Operation.State != "waiting" {
+			t.Fatalf("operation %+v", member.Operation)
+		}
+		report("working", "idle")
+		check(t, w, w.settled("worker", "done", "failed"), pane,
+			fakeAgentRecord{Name: "claude", Session: w.starts()[0].Session, Resumed: true, Model: "claude-opus-5-6", Effort: "low"})
+	})
 	run("a turn that starts in the queue ends first", func(t *testing.T, w *restartWorld) {
 		w.start("one", "claude")
 		pane := w.start("two", "claude")

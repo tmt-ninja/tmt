@@ -25,8 +25,9 @@ permissions:
 
 concurrency:
   group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'ci-main-verification' || format('ci-{0}', github.event.pull_request.number || github.ref) }}
-  # The newest push replaces only the previous main verification.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  # Only a newer head of the same PR cancels a run. A running main verification finishes;
+  # GitHub keeps one more waiting in the group and replaces it with the newest push (#9007).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -74,7 +75,7 @@ jobs:
       - uses: ./.github/actions/setup-node-toolchain
         with:
           node-version: 26.15.1
-      - name: Admit only the pending current main commit
+      - name: Admit this main push and read its merge-group evidence
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         id: main
         env:

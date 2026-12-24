@@ -124,7 +124,7 @@ func (a *boardApp) jobCard(s *orchSnapshot) (string, []cardRow) {
 		return "Jobs", rows
 	}
 	title := j.displayID + "  /  " + singleLine(j.name())
-	state, ink := jobStateWords(s, *j)
+	state, ink := a.jobWords(s, *j)
 	owner := "Unassigned"
 	if j.ownerName != nil {
 		owner = singleLine(*j.ownerName)
@@ -146,7 +146,9 @@ func (a *boardApp) jobCard(s *orchSnapshot) (string, []cardRow) {
 			lines = append(lines, plainRow(singleLine(j.failure.message), clistyle.RoleText))
 		}
 	}
-	if j.failure != nil && j.failure.retried {
+	if a.cron.idle() && j.state == cronJobReady {
+		lines = append(lines, labelledRow("Next", cardSpan{"when a clock runs  ·  " + a.cron.idleText(a.nowMS, &a.clock), clistyle.RoleWaiting, true}))
+	} else if j.failure != nil && j.failure.retried {
 		lines = append(lines, labelledRow("Next", cardSpan{"tries again every minute", clistyle.RoleAccent, true}))
 	} else if at := j.nextMS(); at != nil {
 		label := "Next"

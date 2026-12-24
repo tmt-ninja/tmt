@@ -173,8 +173,6 @@ func (s *Server) manageFailed(w http.ResponseWriter, err error) {
 		status, code = 409, "STALE_HEAD"
 	case errors.Is(err, colabstore.ErrSpaceFull):
 		status, code = 409, spaceFull
-	case errors.Is(err, colabstore.ErrSpaceUsedUp):
-		status, code = 409, spaceUsedUp
 	case errors.Is(err, colabstore.ErrCapacity):
 		status, code = 503, "CAPACITY"
 	case errors.Is(err, colabstore.ErrInvalid), errors.Is(err, colabmodel.ErrInvalid):

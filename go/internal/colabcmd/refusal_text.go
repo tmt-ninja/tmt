@@ -76,7 +76,6 @@ var refusals = map[string]string{
 	"COLAB_SHARE_UNREACHABLE":            "The share service does not answer. " + unreachable,
 	"COLAB_SHARE_WORKSPACE_UNKNOWN":      "There is no such share workspace, so nothing was shared. tmt colab share workspace ls lists them.",
 	"COLAB_SPACE_FULL":                   "The space holds as many pages as it can, archived ones included, so nothing was created. Delete a page you no longer need with tmt colab delete PAGE --yes.",
-	"COLAB_SPACE_USED_UP":                "The space has no room for another change, so this one was not made. See what takes the room with tmt colab storage.",
 	"COLAB_STALE_BASE":                   moved,
 	"COLAB_STATE_MISSING":                "The page has no such conversation or file now. tmt colab threads PAGE lists the conversations, and tmt colab show PAGE --json the files.",
 	"COLAB_STREAM_GAP":                   moved,
@@ -135,6 +134,9 @@ func (c *command) refusalText(args []string, code string, err error, text string
 		return strings.ReplaceAll(text, " PAGE", " "+pageOperand(args))
 	}
 	var block *colabschema.BlockRefused
+	if errors.As(err, &block) && code == "COLAB_BLOCK_NOT_FOUND" {
+		return text + " tmt colab block ls " + pageOperand(args) + " --json lists the blocks with their IDs."
+	}
 	if errors.As(err, &block) && code == "COLAB_INPUT_INVALID" && len(args) > 1 && args[1] != "batch" {
 		return text + " " + usageText(args)
 	}

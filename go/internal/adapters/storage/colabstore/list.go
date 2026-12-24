@@ -60,11 +60,15 @@ func (s *Store) AnswerForms(ctx context.Context, key *Keyring, page, revision st
 	return out, tx.Commit()
 }
 
+// notRecordedDeleted leaves out the pages p that the store recorded as deleted.
+// It only saves reading them: the signed log decides what a list names.
+const notRecordedDeleted = "NOT EXISTS(SELECT 1 FROM page_deletions d WHERE d.page=p.page)"
+
 func pageProgress(ctx context.Context, tx *sql.Tx, head string) (map[string]progress, string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,
 (SELECT count(*) FROM receipts r WHERE r.page=p.page AND r.epoch=p.epoch),
 (SELECT count(*) FROM checkpoints c WHERE c.page=p.page AND c.epoch=p.epoch)
-FROM pages p ORDER BY p.page LIMIT ?`, maxKnownPages+1)
+FROM pages p WHERE `+notRecordedDeleted+` ORDER BY p.page`)
 	if err != nil {
 		return nil, "", err
 	}
@@ -76,9 +80,6 @@ FROM pages p ORDER BY p.page LIMIT ?`, maxKnownPages+1)
 		var receipts, cuts int64
 		if err = rows.Scan(&page, &epoch, &receipts, &cuts); err != nil {
 			return nil, "", err
-		}
-		if len(parts) >= maxKnownPages {
-			return nil, "", ErrCapacity
 		}
 		fingerprint := fmt.Sprintf("%s:%s:%d:%d", epoch, head, receipts, cuts)
 		values[page] = progress{fingerprint, contentProgress(epoch, receipts, cuts)}

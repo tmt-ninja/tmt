@@ -12,7 +12,7 @@ import { usePageAttachmentDownload } from './page-attachment-download.js';
 import { Circle, Info, X, Code2, Paperclip } from 'lucide-react';
 import type { AttachmentBinding } from './attachment-service.js';
 import { FilesSurface } from './files-panel.js';
-import { BrowserDialog, BrowserMenu, BusyMark } from '@tmt/browser-ui/react';
+import { BrowserAction, BrowserDialog, BrowserMenu, BusyMark } from '@tmt/browser-ui/react';
 import { ColabHeader } from './colab-header.js';
 import { ReaderMetadataInfo } from './reader-metadata.js';
 import type { ReaderMetadata } from './link-metadata.js';
@@ -33,7 +33,7 @@ export type ReaderState =
   | { kind: 'missing' }
   | { kind: 'invalid' }
   | { kind: 'older' }
-  | { kind: 'failed' };
+  | { kind: 'failed'; retry(): void };
 
 /** The shared page has no Ask, export or share controls. Editor links can request source and
  * metadata changes through the owner; they never receive the owner metadata publisher. */
@@ -423,7 +423,19 @@ export function ReaderApp({
                   ? text.readerEnded
                   : state.kind === 'older'
                     ? text.readerOlderTitle
-                    : text.error
+                    : state.kind === 'failed'
+                      ? text.readerFailedTitle
+                      : text.error
+            }
+            actions={
+              state.kind === 'failed' ? (
+                <BrowserAction
+                  type="button"
+                  variant="primary"
+                  label={text.guest.again}
+                  onActivate={state.retry}
+                />
+              ) : undefined
             }
           >
             {state.kind === 'ended' && <p>{text.readerEndedNote}</p>}

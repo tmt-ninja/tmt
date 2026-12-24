@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"reflect"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -21,8 +22,9 @@ const resumeAttempts = 3
 // startedElsewhere is the refusal of a resume whose member another command
 // starts right now: it holds a pane for it, or its launcher runs in one. A
 // launcher in the member's own pane shows only in its launch, because the
-// binding still names the agent that ended there.
-func (b bindingCLI) startedElsewhere(ctx context.Context, selection identitySelection) *output.Failure {
+// binding still names the agent that ended there. seen is the launcher that is
+// recorded as starting there although it is gone.
+func (b bindingCLI) startedElsewhere(ctx context.Context, selection identitySelection) (seen *core.ProcessIncarnation, failure *output.Failure) {
 	var identity *core.Identity
 	var held *core.BindingReservation
 	var bound *core.Binding
@@ -41,7 +43,7 @@ func (b bindingCLI) startedElsewhere(ctx context.Context, selection identitySele
 		starting, err = tx.Bindings().FindStartingLaunch(bound.ID, b.now())
 		return err
 	}); err != nil {
-		return nil
+		return nil, nil
 	}
 	var target core.Binding
 	switch {
@@ -54,12 +56,43 @@ func (b bindingCLI) startedElsewhere(ctx context.Context, selection identitySele
 		!b.processGone(ctx, *starting) && b.processGone(ctx, *bound.Session.Runtime):
 		target = *bound
 	default:
+		return starting, nil
+	}
+	return nil, b.startingElsewhere(identity.Name, target)
+}
+
+func (b bindingCLI) startingElsewhere(name core.Name, target core.Binding) *output.Failure {
+	failure := bindingFailure("ALREADY_RUNNING", fmt.Sprintf(
+		"Another command is starting %s in %s pane %s."+noAgentLaunched, name, target.Server.Host, target.PaneID), 5)
+	failure.Suggestion = "Go to it with: " + b.reachCommand(name, target)
+	return failure
+}
+
+// startedInstead is the answer of a start that lost: another command has
+// started the member, or is starting it, since this one checked. checked is the
+// binding that this command saw or made, or nil. It answers nil when nobody
+// started the member.
+func (b bindingCLI) startedInstead(ctx context.Context, id core.IdentityID, checked *core.Binding) *output.Failure {
+	selection := identitySelection{explicit: new(string(id))}
+	if _, other := b.startedElsewhere(ctx, selection); other != nil {
+		return other
+	}
+	now, failure := readResumeSnapshot(ctx, b.store, selection, false)
+	if failure != nil || now.PriorBinding == nil {
 		return nil
 	}
-	failure := bindingFailure("RUNTIME_CONFLICT", fmt.Sprintf(
-		"Another command is starting %s in %s pane %s."+noAgentLaunched, identity.Name, target.Server.Host, target.PaneID), 5)
-	failure.Suggestion = "Go to it with: " + b.reachCommand(identity.Name, target)
-	return failure
+	current := now.PriorBinding
+	if checked != nil && current.ID == checked.ID && reflect.DeepEqual(current.Session.Runtime, checked.Session.Runtime) {
+		return nil
+	}
+	if current.Session.Runtime == nil {
+		// Its launcher has the pane and begins the launch next.
+		return b.startingElsewhere(now.Identity.Name, *current)
+	}
+	if failure := preflightResume(ctx, b.process, *now); failure != nil && failure.Reason != "" {
+		return b.alreadyRunning(failure, *now)
+	}
+	return nil
 }
 
 // slowStart names the tmux command that did not answer when a start is refused

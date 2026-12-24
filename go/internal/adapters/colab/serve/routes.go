@@ -36,12 +36,11 @@ const mintBatchProtocol = "colab-sync-v2-mint-batch"
 // mintBatch is how many reads one batch may mint.
 const mintBatch = 16
 
-// Both refuse a page that the space has no room for. Nothing was written.
-// Deleting pages makes room for the first only.
-const (
-	spaceFull   = "COLAB_SPACE_FULL"
-	spaceUsedUp = "COLAB_SPACE_USED_UP"
-)
+// spaceFull refuses a page that the space has no room for. Nothing was written.
+const spaceFull = "COLAB_SPACE_FULL"
+
+// namedPagesPath reads the pages that an ID's start or a work number names.
+const namedPagesPath = "/api/pages/named/"
 
 func strict(raw []byte, target any) error {
 	return jsonv2.Unmarshal(raw, target, jsonv2.RejectUnknownMembers(true))
@@ -98,8 +97,6 @@ func result(w http.ResponseWriter, data any, err error) {
 		deny(w, 400)
 	case errors.Is(err, colabstore.ErrSpaceFull):
 		respond(w, 409, object{"code": spaceFull})
-	case errors.Is(err, colabstore.ErrSpaceUsedUp):
-		respond(w, 409, object{"code": spaceUsedUp})
 	case errors.Is(err, colabstore.ErrCapacity):
 		deny(w, 413)
 	default:
@@ -371,6 +368,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if after, ok := strings.CutPrefix(name, "/api/pages/after/"); ok && r.Method == "GET" {
 		s.hold(ctx, w, device.ID, after)
+		return
+	}
+	if selector, ok := strings.CutPrefix(name, namedPagesPath); ok && r.Method == "GET" {
+		data, err := s.owner.Store.NamedPages(ctx, s.owner.Key, selector)
+		result(w, data, err)
 		return
 	}
 	if id, bindings, ok := summaryDetailsPage(name); ok && r.Method == "GET" {

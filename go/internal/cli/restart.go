@@ -237,13 +237,8 @@ func (app application) runRestart(ctx context.Context, root home.Root, inv invoc
 	} else if !ok {
 		return restartRefusal("OPERATION_CONFLICT", "Another restart of this agent has just started; nothing changed.")
 	}
-	// A turn that ended while this was recorded has no later turn end.
-	if operation.State == core.OperationWaiting {
-		if again, err := readRestartView(ctx, app.store, identity.ID); err != nil || again == nil || again.working() {
-			report.Operation = projectOperation(*operation)
-			return report
-		}
-	}
+	// Also for one that waits: a turn end may have looked for it just before it
+	// was recorded. The worker looks for that end, and leaves when a turn goes on.
 	if err := startMemberOperation(ctx, root, identity.ID, operation.ID); err != nil {
 		_ = app.failOperation(ctx, identity.ID, operation.ID, "The restart could not be started; nothing was stopped.")
 		return bindingFailure("OPERATION_NOT_STARTED", "The restart could not be started; nothing was stopped.", 1)
