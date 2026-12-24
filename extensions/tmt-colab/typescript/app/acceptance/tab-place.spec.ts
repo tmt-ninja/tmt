@@ -251,6 +251,19 @@ for (const action of ['drag', 'double click', 'B then C'] as const)
       const block = page.locator(`[data-block-id="${paragraph}"]`);
       await block.click();
       await block.locator('[contenteditable="true"]').press(textEnd);
+      // The browser can combine two router pushes in the same microtask into one entry.
+      const visits = await page.evaluateHandle(() => {
+        const paths: string[] = [];
+        const router = (
+          window as unknown as {
+            __TSR_ROUTER__: ReturnType<typeof import('../src/router.js').createAppRouter>;
+          }
+        ).__TSR_ROUTER__;
+        const unsubscribe = router.history.subscribe(({ action, location }) => {
+          if (action.type === 'PUSH') paths.push(location.pathname);
+        });
+        return { paths, unsubscribe };
+      });
       const before = await page.evaluate(() => {
         const visit = window as unknown as HeldVisit;
         visit.pushes = [];
@@ -292,13 +305,13 @@ for (const action of ['drag', 'double click', 'B then C'] as const)
       }
       await expect(tab(a.pageId)).toHaveAttribute('aria-selected', 'true');
       const frames = await page.evaluateHandle(() => {
-        const frames: number[][] = [];
+        const frames: (string | number)[][] = [];
         let frame: number;
         const read = () => {
           frames.push(
             Array.from(document.querySelectorAll('[data-document-tab]')).flatMap((el) => {
               const { x, y, width, height } = el.getBoundingClientRect();
-              return [x, y, width, height];
+              return [el.getAttribute('data-document-tab')!, x, y, width, height];
             }),
           );
           frame = requestAnimationFrame(read);
@@ -310,19 +323,22 @@ for (const action of ['drag', 'double click', 'B then C'] as const)
       const chosen = action === 'B then C' ? c : b;
       await expect(tab(chosen.pageId)).toHaveAttribute('aria-selected', 'true');
       await expect(live).toHaveText('Live');
-      const result = await frames.evaluate(async (recording) => {
+      const result = await frames.evaluate(async (recording, historyEvents) => {
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         );
         recording.stop();
+        historyEvents.unsubscribe();
         return {
+          visits: historyEvents.paths,
           frames: recording.frames,
           pushes: (window as unknown as HeldVisit).pushes,
           length: history.length,
           tabs: new URL(location.href).searchParams.get('tabs'),
         };
-      });
+      }, visits);
       writeFileSync(capturePath(`tabs-${action}.json`), JSON.stringify(result));
+      expect.soft(result.visits).toHaveLength(1);
       expect.soft(result.pushes).toHaveLength(1);
       expect.soft(result.length).toBe(before + 1);
       expect
@@ -334,8 +350,8 @@ for (const action of ['drag', 'double click', 'B then C'] as const)
               ? `${a.pageId},-,${c.pageId}`
               : `${a.pageId},${b.pageId},-`,
         );
-      expect(result.frames[0]).toHaveLength(12);
-      expect(new Set(result.frames.map((frame) => JSON.stringify(frame))).size).toBe(1);
+      expect(result.frames[0]).toHaveLength(15);
+      expect.soft(new Set(result.frames.map((frame) => JSON.stringify(frame))).size).toBe(1);
       await page.goBack();
       await expect(tab(a.pageId)).toHaveAttribute('aria-selected', 'true');
       await expect(block).toContainText('Plan tomorrow');
