@@ -308,15 +308,15 @@ reruns E2E that its merge group skipped.
 
 ## Trusted main verification
 
-Main verification runs share one concurrency group and are never cancelled by a push. A running
-one finishes; GitHub keeps one more waiting and replaces it with the newest push, so a busy main
-still gets a full result once per run time. Every run that starts verifies its own commit, also when
-main has moved on: a waiting run that skipped a newer head could starve the group (#9007). Its result
-is evidence for that SHA only, never for the head, and releases do not read it. A replaced or manually
-cancelled run provides no verification evidence for its SHA. Collectors stop on workflow cancellation.
-The failure watch names the commit of a failed run and ignores cancelled main CI runs even if a
-collector failed during teardown. An individual job cancellation in an active run still fails
-verification.
+Main verification runs share one concurrency group and are never cancelled by a push. A running one
+finishes; GitHub keeps one more waiting and replaces it with the newest push, so a busy main still
+gets a full result once per run time. Every run that starts verifies its own commit, also when main
+has moved on: skipping a run because main has moved on could leave a busy main unverified (#9007).
+Its result is evidence for that SHA only, never for the head, and releases do not read it. A
+replaced or manually cancelled run provides no verification evidence for its SHA. Collectors stop on
+workflow cancellation. The failure watch names the commit of a failed run and ignores cancelled main
+CI runs even if a collector failed during teardown. An individual job cancellation in an active run
+still fails verification.
 The selector checks for one successful
 `ci.yml` merge group on the identical SHA and reads its completed attempt. Missing,
 ambiguous or incomplete evidence runs the work again. Only successful matching
