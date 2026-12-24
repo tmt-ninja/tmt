@@ -650,7 +650,8 @@ export async function mountRenderer(
   const viewportHeight = () => Math.max(1, window.innerHeight - inset() - lead() - tail());
   /** The least height the frame takes while it follows its page (window scrolling). */
   const floorHeight = () => (options.fitContent ? 1 : viewportHeight());
-  let reportedHeight = 0,
+  // A resize can arrive before the first height report. Keep the saved scroll range until then.
+  let reportedHeight = Math.min(MAX_RENDER_HEIGHT, options.startHeight ?? 0),
     pendingHeight: number | undefined,
     heightTimer: ReturnType<typeof setTimeout> | undefined,
     updatedAt = -Infinity,

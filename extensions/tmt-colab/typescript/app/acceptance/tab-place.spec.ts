@@ -94,7 +94,42 @@ for (const viewport of [
 
       await show(notes, 'Notes');
       await expect.poll(place).toBe(0);
-      await back();
+      // Resize a returning page after its saved height is in place and before the frame can
+      // report its content height. A shorter viewport must not collapse the saved scroll range.
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(
+        '**/renderer.html',
+        async (route) => {
+          await held;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      const request = page.waitForRequest('**/renderer.html');
+      let resized: number;
+      try {
+        await show(article, 'Article');
+        await request;
+        await expect.poll(place).toBe(2600);
+        await page.setViewportSize({ ...viewport, height: viewport.height - 40 });
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+            ),
+        );
+        resized = await place();
+      } finally {
+        release();
+      }
+      await drawn('Article');
+      await expect.poll(height).toBe(whole);
+      expect(resized).toBe(2600);
+      expect(await place()).toBe(2600);
+      await page.setViewportSize(viewport);
 
       await show(report, 'Report');
       await drawn('Report');
