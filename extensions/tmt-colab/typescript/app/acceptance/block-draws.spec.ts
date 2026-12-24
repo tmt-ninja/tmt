@@ -8,7 +8,7 @@ import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
 
-/** Per block, the inputs that were new at each of its drawings after the first. */
+/** Per block, the page's inputs and hooks (`#n`) that were new at each drawing after the first. */
 type Draws = Record<string, string[][]>;
 
 /**
@@ -21,31 +21,47 @@ async function countDraws(page: Page) {
     interface Fiber {
       tag: number;
       memoizedProps?: Record<string, unknown> | null;
+      memoizedState?: unknown;
       child?: Fiber | null;
       sibling?: Fiber | null;
     }
-    const seen = new Map<string, { props: Record<string, unknown> }>();
+    interface Hook {
+      memoizedState: unknown;
+      queue?: unknown;
+      next?: Hook | null;
+    }
+    const seen = new Map<string, Record<string, unknown>>();
+    let page: Record<string, unknown> = {};
+    /** The page's props, and the state its hooks hold. */
+    const inputs = ({ memoizedProps, memoizedState }: Fiber) => {
+      const found: Record<string, unknown> = { ...memoizedProps };
+      let hook = memoizedState as Hook | null | undefined;
+      for (let n = 0; hook; n++, hook = hook.next)
+        if (hook.queue) found[`#${n}`] = hook.memoizedState;
+      return found;
+    };
     const log = { draws: {} as Record<string, string[][]> };
     Object.assign(window, { blockDraws: log });
     const visit = (root: { current: Fiber }) => {
       const stack = [root.current];
       const there = new Set<string>();
+      let changed: string[] = [];
       while (stack.length) {
         const fiber = stack.pop()!;
         const props = fiber.memoizedProps;
         const block = props?.block as { id?: string } | undefined;
+        if (fiber.tag === 0 && props && 'pageId' in props && !('facts' in props) && props.blocks) {
+          const now = inputs(fiber);
+          changed = Object.keys({ ...page, ...now }).filter(
+            (key) => !Object.is(page[key], now[key]),
+          );
+          page = now;
+        }
         if (fiber.tag === 0 && props && block?.id && 'pointer' in props && 'tree' in props) {
           there.add(block.id);
-          const last = seen.get(block.id);
-          if (last?.props !== props) {
-            const changed = last
-              ? Object.keys({ ...last.props, ...props }).filter(
-                  (key) =>
-                    typeof props[key] !== 'function' && !Object.is(last.props[key], props[key]),
-                )
-              : ['first'];
-            (log.draws[block.id] ??= []).push(changed);
-            seen.set(block.id, { props });
+          if (seen.get(block.id) !== props) {
+            (log.draws[block.id] ??= []).push(seen.has(block.id) ? changed : ['first']);
+            seen.set(block.id, props);
           }
         }
         if (fiber.sibling) stack.push(fiber.sibling);
