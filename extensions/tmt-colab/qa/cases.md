@@ -673,9 +673,12 @@ IDs are never reused. A removed case leaves a gap.
      two windows on the same device. Count signed calls to `/append` across both windows.
   3. Open another page by its address. Start an agent, open Agents, stop the agent and choose
      Recheck status.
-- **Expected:** Every page opens. The device stays below 120 calls per minute. Agents shows the
-  running agent and Recheck shows it offline. No reload or new pairing is needed.
+  4. In an isolated test device, exhaust the call budget and open another page. Leave it open.
+- **Expected:** Switching stays below 120 calls per minute. Agents shows the running agent and
+  Recheck shows it offline. At exhaustion the page explains the possible limit and opens by
+  itself after one minute. A second refusal offers Reload without further automatic attempts.
 - **Automated by:** `acceptance/agent-status.spec.ts` covers switching and agent changes.
+  `e2e/mounted.spec.ts` covers delayed recovery and repeated refusal.
 - **Origin:** #9123
 
 ### QA-050 Switch between tabs while pages load slowly

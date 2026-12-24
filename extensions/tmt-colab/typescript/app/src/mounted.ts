@@ -138,7 +138,8 @@ export async function mountedTransport(
   };
   const sdk = {
       reopenSession: (previous?: unknown, options?: { retry?: 'bounded'; signal?: AbortSignal }) =>
-        owned(() => reopen(previous, options)),
+        // A signal selects one typed attempt, just like the shell's initial admission.
+        owned(() => reopen(previous, options ?? { signal: lifetime.signal })),
       certifyKey: (purpose: 'sign' | 'enc', key: Uint8Array) =>
         owned(() => pairedSdk.certifyKey(purpose, key)),
       transportUrl: (session: unknown, url: string | URL) => pairedSdk.transportUrl(session, url),
