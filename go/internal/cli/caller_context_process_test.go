@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
@@ -87,6 +88,24 @@ func panePID(t *testing.T, server interface{ Run(...string) string }, pane strin
 }
 
 const paneNotFoundMessage = "Not running inside a resolvable tmux pane."
+
+// requireNoPane: a caller that names no host at all is told how to start a
+// member (#9080). One with stale or foreign evidence is not.
+func (w *cliProcessWorld) requireNoPane(caller *cliProcessWorld, args ...string) {
+	w.t.Helper()
+	_, socket := caller.env["TMUX"]
+	_, pane := caller.env["TMUX_PANE"]
+	if socket || pane || args[0] != "name" && args[0] != "this" {
+		w.requireExactError(caller, 3, "PANE_NOT_FOUND", paneNotFoundMessage, args...)
+		return
+	}
+	result := caller.run(append(args, "--json")...)
+	requireJSONEqual(w.t, strings.Join(args, " "), map[string]any{"exit": result.ExitCode, "doc": w.documentOf(result, nil)},
+		map[string]any{"exit": 3, "doc": map[string]any{"error": map[string]any{"code": "PANE_NOT_FOUND",
+			"message":    "This terminal belongs to no member, so there is nothing to name here.",
+			"suggestion": "Start an agent in a terminal of its own with: " + flavor.Binary + " run -- " + args[1] + " claude"}}})
+}
+
 const identityRequiredMessage = "An identity is required; use --identity or run from a verified bound pane."
 
 // requireExactError checks an error document (whoami's through humanWhoami).
@@ -255,7 +274,7 @@ func TestCallerContextProcess(t *testing.T) {
 					if args[0] == "role" {
 						w.requireExactError(&caller, 1, "IDENTITY_REQUIRED", identityRequiredMessage, args...)
 					} else {
-						w.requireExactError(&caller, 3, "PANE_NOT_FOUND", paneNotFoundMessage, args...)
+						w.requireNoPane(&caller, args...)
 					}
 					requireJSONEqual(t, label+": "+strings.Join(args, " "), w.durableIdentityState(), before)
 					if w.paneMarker(server, pane) != marker || paneTitle(server, pane) != title {
@@ -280,7 +299,7 @@ func TestCallerContextProcess(t *testing.T) {
 					if args[0] == "role" {
 						w.requireExactError(invalid, 1, "IDENTITY_REQUIRED", identityRequiredMessage, args...)
 					} else {
-						w.requireExactError(invalid, 3, "PANE_NOT_FOUND", paneNotFoundMessage, args...)
+						w.requireNoPane(invalid, args...)
 					}
 					w.requireNoDatabase()
 					if w.paneMarker(server, pane) != "" || paneTitle(server, pane) != title {
