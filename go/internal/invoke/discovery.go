@@ -70,6 +70,15 @@ func LookupEnv(key string) (string, bool) { return os.LookupEnv(key) }
 
 func Getenv(key string) string { return os.Getenv(key) }
 
+// OverSSH reports a login from another computer: a browser opened here would
+// open where nobody sits.
+func OverSSH() bool {
+	return Getenv("SSH_CONNECTION") != "" || Getenv("SSH_CLIENT") != "" || Getenv("SSH_TTY") != ""
+}
+
+// HasDisplay reports a forwarded or local graphical display.
+func HasDisplay() bool { return Getenv("DISPLAY") != "" || Getenv("WAYLAND_DISPLAY") != "" }
+
 // UserHomeDir resolves the process home for callers outside a prepared launch.
 func UserHomeDir() (string, error) { return os.UserHomeDir() }
 

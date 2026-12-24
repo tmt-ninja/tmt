@@ -36,6 +36,11 @@ type Owner struct {
 	Pages   *Pages // nil while the page store is off
 	// Rekeyed hears of a page that got a new key because access to it ended.
 	Rekeyed func(page string)
+	// Room has the page's streams combined elsewhere, for an owner that only
+	// reads the space. Without it, this owner combines them.
+	Room func(ctx context.Context, page string) error
+	// Folded hears of each checkpoint that made room for a write.
+	Folded func(colabstore.Envelope)
 }
 type Writer struct {
 	ID   string

@@ -57,13 +57,12 @@ func TestPageSourceAndRetainedTailLimits(t *testing.T) {
 	source := strings.Repeat("a", 2<<20)
 	id := run(source, create...)["pageId"].(string)
 	before := run("", "page", "read", id)
-	err = call(strings.Repeat("z", len(source)), "page", "patch", id, "--lines", "1:1", "--range-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(source))), "--file", "-")
-	if !errors.Is(err, colabstore.ErrCapacity) || !strings.Contains(err.Error(), id) || !strings.Contains(err.Error(), "4 MiB") || !strings.Contains(err.Error(), "tmt colab export") {
-		t.Fatalf("tail refusal: %v", err)
-	}
+	// The page's recent changes would pass 4 MiB, so they are combined first.
+	next := strings.Repeat("z", len(source))
+	run(next, "page", "patch", id, "--lines", "1:1", "--range-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(source))), "--file", "-")
 	after := run("", "page", "read", id)
-	if after["source"] != source || before["revision"] != after["revision"] {
-		t.Fatal("refused edit changed the page")
+	if after["source"] != next || before["revision"] == after["revision"] {
+		t.Fatal("the edit is not on the page")
 	}
 	err = call(source+"x", create...)
 	if !errors.Is(err, colabstore.ErrCapacity) || !strings.Contains(err.Error(), "2097153 bytes (2 MiB)") || !strings.Contains(err.Error(), "at most 2097152 bytes (2 MiB)") {
@@ -73,7 +72,7 @@ func TestPageSourceAndRetainedTailLimits(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatal("oversized create added a page")
 	}
-	if row := rows[0].(object); row["title"] != "Limit" || row["pageId"] != id || row["revision"] != before["revision"] {
+	if row := rows[0].(object); row["title"] != "Limit" || row["pageId"] != id || row["revision"] != after["revision"] {
 		t.Fatal("list lost the unchanged page title or revision", row)
 	}
 }
@@ -906,6 +905,30 @@ func TestSourceOperationsOnBlocksPageNameBlockCommands(t *testing.T) {
 	}
 	if after := run("page", "read", id); after["revision"] != before || !strings.Contains(fmt.Sprint(after["blocks"]), "W-116 tracked") {
 		t.Fatal(after)
+	}
+}
+
+// #8988: a plain read of a page without HTML source printed nothing and
+// succeeded, so the page looked empty.
+func TestAPlainReadOfAPageWithoutSourceNamesTheCommand(t *testing.T) {
+	c, run := testLocalCommand(t)
+	blocks := run("page", "create", "--title", "Tracker", "--no-open")["pageId"].(string)
+	run("block", "insert", blocks, "--type", "paragraph", "--text", "hello")
+	dashboard := run("dashboard", "create", "--title", "Reading list")["pageId"].(string)
+	c.stdin = strings.NewReader("<p>Source</p>")
+	html := run("page", "create", "--html", "--layout", "column", "--reason", "Review", "--title", "Source", "--file", "-", "--no-open")["pageId"].(string)
+	var out strings.Builder
+	c.out, c.json = &out, false
+	for id, next := range map[string]string{
+		blocks:    "`tmt colab page read " + blocks + " --json`",
+		dashboard: "`tmt colab dashboard read " + dashboard + " --json`",
+	} {
+		if err := c.local(t.Context(), []string{"page", "read", id}); !errors.Is(err, errInputInvalid) || !strings.Contains(err.Error(), next) || out.Len() != 0 {
+			t.Fatalf("%v, printed %q", err, out.String())
+		}
+	}
+	if err := c.local(t.Context(), []string{"page", "read", html}); err != nil || out.String() != "<p>Source</p>" {
+		t.Fatalf("%v, printed %q", err, out.String())
 	}
 }
 

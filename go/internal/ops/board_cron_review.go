@@ -64,7 +64,7 @@ func (req *cronRequest) project(old JobView, now int64) (string, string) {
 		c.Schedule, message = schedule, c.Message
 		description = "New timer · " + c.Squad + " · Owner: " + req.owner
 	} else {
-		description = fmt.Sprintf("%s · %s · Viewed revision: %d · %s", old.Squad, c.Key.ID, c.ExpectedRevision, old.StateLabel())
+		description = old.Squad + " · " + c.Key.ID + " · " + old.StateLabel()
 		if c.Mutation.Kind == CronReassign {
 			description += "\nReassign owner: " + req.owner + " · pause state unchanged"
 		}

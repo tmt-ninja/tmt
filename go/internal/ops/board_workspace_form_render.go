@@ -158,10 +158,6 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 		return modal.Areas(bounds, [2]uint16{width, height}, true, false)
 	}
 	probe := areasFor(26)
-	renameID := ""
-	if draft.operation != nil && draft.operation.rename != nil {
-		renameID = "ID " + draft.operation.rename.identityID
-	}
 	type painted struct {
 		text string
 		role clistyle.Role
@@ -174,9 +170,6 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 		}
 		if draft.offerDelete && strings.HasPrefix(line, "Close and delete") {
 			role = clistyle.RoleWaiting
-		}
-		if renameID != "" && line == renameID {
-			role = clistyle.RoleMuted
 		}
 		for _, wrapped := range noteWrap(safe(line), int(probe.Content.Width)) {
 			lines = append(lines, painted{wrapped, role})

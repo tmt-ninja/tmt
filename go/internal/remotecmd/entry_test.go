@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
@@ -167,7 +168,9 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal("open:", err)
 	}
-	for _, operation := range []string{"requests.dispatch", "agents.list", "remote.management.read", "network.revoke"} {
+	for _, operation := range []string{"requests.dispatch", "agents.list", "remote.management.read", "network.revoke",
+		// No request from the network adds, changes or runs a job (#8762).
+		"orchestration.write", "orchestration.job.run", "orchestration.read"} {
 		if reply, err := device.signed(ctx, session, operation, map[string]any{}); err == nil && !strings.Contains(string(reply.Payload), "REMOTE_SCOPE_DENIED") {
 			t.Errorf("%s = %s", operation, reply.Payload)
 		}
@@ -192,5 +195,17 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 	}
 	if err := remotestore.ConfirmStop(ctx, state); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOnlyAnEntryBehindAProxyCarriesColab(t *testing.T) {
+	for _, tc := range []struct {
+		built bool
+		tls   string
+		want  bool
+	}{{true, "proxy", true}, {true, "direct", false}, {false, "proxy", false}, {false, "direct", false}} {
+		if got := carriesColab(tc.built, door.NetworkBinding{TLS: tc.tls}); got != tc.want {
+			t.Errorf("built %t, --tls %s: carries Colab = %t", tc.built, tc.tls, got)
+		}
 	}
 }

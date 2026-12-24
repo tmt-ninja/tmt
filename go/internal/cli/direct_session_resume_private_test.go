@@ -61,7 +61,7 @@ func TestResumeAfterIndependentlyRecordedSessionMatchesNative(t *testing.T) {
 		"resume gone":         "status=0 ",
 		"resume live":         "status=5 argv= stderr=error: Direct is already running in tmux pane ",
 		"resume stopped":      "status=5 argv= stderr=error: Direct's agent is suspended in pane ",
-		"resume unknown":      "status=5 argv= stderr=error: TMT cannot confirm that the recorded agent in pane ",
+		"resume unknown":      "status=5 argv= stderr=error: TMT could not read process 2147483648 of Direct, which may still run in pane ",
 		"resume unbound":      "status=5 argv= stderr=warning: Direct's agent still runs in process ",
 		"resume unbound gone": "status=0 ",
 		"resume unbound ends": "status=0 ",

@@ -28,30 +28,20 @@ import (
 
 const tailnetName = "desk.tail-example.ts.net"
 
-// tailnetSite opens Colab's mount on the network door for this test only. A
-// shipped door refuses it twice: serve does not start beside a mounted Colab,
-// and Site.Admit has no mount route in network mode. The mount also takes an
-// https origin for its host, so the test hands it that value.
-type tailnetSite struct {
-	*door.Site
-	origin string
-}
+// tailnetSite opens Colab's mount on the network door to every device, for this
+// test only. A shipped door has no such route, and the owner's own mount admits
+// only a confirmed browser.
+type tailnetSite struct{ *door.Site }
 
-func (s tailnetSite) mounted(r *http.Request) (*http.Request, bool) {
-	if !strings.HasPrefix(r.RequestURI, s.Mounts.Base()+"colab/") {
-		return r, false
-	}
-	inner := r.WithContext(r.Context())
-	inner.Host = s.origin
-	return inner, true
+func (s tailnetSite) mounted(r *http.Request) bool {
+	return strings.HasPrefix(r.RequestURI, s.Mounts.Base()+"colab/")
 }
 
 func (s tailnetSite) Admit(r *http.Request) (int, *door.Reply) {
-	inner, ok := s.mounted(r)
-	if !ok {
+	if !s.mounted(r) {
 		return s.Site.Admit(r)
 	}
-	limit, status := s.Mounts.Admit(inner)
+	limit, status := s.Mounts.Admit(r)
 	if status != 0 {
 		return 0, door.Empty(status)
 	}
@@ -59,8 +49,8 @@ func (s tailnetSite) Admit(r *http.Request) (int, *door.Reply) {
 }
 
 func (s tailnetSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if inner, ok := s.mounted(r); ok {
-		s.Mounts.ServeHTTP(w, inner)
+	if s.mounted(r) {
+		s.Mounts.ServeHTTP(w, r)
 		return
 	}
 	s.Site.ServeHTTP(w, r)
@@ -195,7 +185,7 @@ func (w *tailnetWorld) door(run func(tailnetDoor)) {
 		site := door.NewSite(routes, mount.Config{Root: w.root, Origin: origin, Prefix: m.RoutePrefix, Sessions: sessions}, door.NewPages(origin, m.ID, window, m.RoutePrefix))
 		serving, stop := context.WithCancel(ctx)
 		ended := make(chan error, 1)
-		go func() { ended <- listener.Run(serving, tailnetSite{site, origin}) }()
+		go func() { ended <- listener.Run(serving, tailnetSite{site}) }()
 		// A failed assertion leaves run through Goexit; the door still ends first.
 		defer func() {
 			stop()

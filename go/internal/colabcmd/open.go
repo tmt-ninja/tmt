@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
 // Keep tombstones in the match set so an old short link cannot silently
@@ -88,13 +89,16 @@ func linkableBlock(blocks object, block string) error {
 
 func (c *command) open(ctx context.Context, args []string) error {
 	var operand, block string
-	launch := os.Getenv("TMT_AGENT") == ""
+	person := os.Getenv("TMT_AGENT") == ""
+	// Over SSH the person sits at another computer, so its link is printed.
+	away := person && invoke.OverSSH() && !invoke.HasDisplay()
+	launch := person && !away
 	for len(args) > 0 {
 		word := args[0]
 		args = args[1:]
 		switch word {
 		case "--no-open", "--open":
-			launch = word == "--open"
+			launch, away = word == "--open", false
 		case "--block":
 			if len(args) == 0 || args[0] == "" || block != "" {
 				return colabstore.ErrInvalid
@@ -183,7 +187,21 @@ func (c *command) open(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	if away && door.Origin != "" {
+		fmt.Fprintln(os.Stderr, overSSH(door.Origin))
+	}
 	return nil
+}
+
+// overSSH says how the computer in front of the person reaches this link. The
+// port is the same on both sides, because the link and the door name it.
+func overSSH(origin string) string {
+	port := origin[strings.LastIndex(origin, ":")+1:]
+	return "You are logged in over SSH, so no browser was opened on this computer.\n" +
+		"On the computer in front of you, run this and leave it running, with the name you log in with here as HOST:\n" +
+		"  ssh -N -L " + port + ":127.0.0.1:" + port + " HOST\n" +
+		"Then open the link there. A browser that is new here also needs a link from: tmt remote pair\n" +
+		"To open the browser of this computer, add --open."
 }
 
 // described is the open row for a link and the warning a failed launch

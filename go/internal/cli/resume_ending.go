@@ -51,14 +51,14 @@ func (b bindingCLI) readEndedResumeSnapshot(ctx context.Context, selection ident
 			return snapshot, nil
 		}
 		if failure.Reason != agentAlive {
-			return nil, failure
+			return nil, b.alreadyRunning(failure, *snapshot)
 		}
 		ended, waited := b.awaitEndingAgent(ctx, *snapshot, endingAgentLimit, stderr)
 		if waited != nil {
 			return nil, waited
 		}
 		if !ended {
-			return nil, alreadyRunning(failure, *snapshot)
+			return nil, b.alreadyRunning(failure, *snapshot)
 		}
 	}
 }

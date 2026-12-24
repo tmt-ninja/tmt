@@ -18,6 +18,8 @@ var _ ports.OrchJobRunner = (*RequestService)(nil)
 type scheduledJobSlot struct {
 	definition *core.OrchJobSchedule
 	due        bool
+	// next is the time after this one, or nil when it is the last.
+	next *int64
 }
 
 func (s *RequestService) RunJob(ctx context.Context, input core.OrchJobRunInput) (core.OrchJobRunResult, error) {
@@ -92,6 +94,11 @@ func (s *Storage) loadScheduledJobSlot(ctx context.Context, id string, slot int6
 	}
 	next, exists, err := calendar.NextAfter(slot - 1)
 	observed.due = err == nil && exists && next == slot
+	if following, more, err := calendar.NextAfter(slot); err != nil {
+		observed.due = false
+	} else if more {
+		observed.next = &following
+	}
 	return observed, nil
 }
 
@@ -135,7 +142,10 @@ func (s *RequestService) runJob(r records, in core.OrchJobRunInput, observed sch
 		if !reflect.DeepEqual(observed.definition, &job.Schedule) {
 			return core.OrchJobRunResult{}, jobWriteConflict()
 		}
-		if int64(now)-in.SlotMs >= core.OrchJobObservationMs || !observed.due {
+		// An older time may run only as the job's newest one, which the clock
+		// missed, and only when the job was the same then.
+		missed := (observed.next == nil || *observed.next > int64(now)) && (job.ChangedMs == nil || in.SlotMs > *job.ChangedMs)
+		if !observed.due || int64(now)-in.SlotMs >= core.OrchJobObservationMs && !missed {
 			return core.OrchJobRunResult{}, invalidJobWrite()
 		}
 	}

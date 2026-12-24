@@ -72,7 +72,9 @@ type boardLoop struct {
 	requestMouse  func() error
 	keyboard      func() error
 	suspend       func() error
-	invalidate    func()
+	// readOn reads the terminal again after a reload held it and did not run.
+	readOn     func() error
+	invalidate func()
 
 	// afterIdle runs when no event is queued, before the loop waits; it
 	// returns whether to run again. Tests use it to queue the next event.
@@ -280,6 +282,9 @@ func (l *boardLoop) run() int {
 		// and runs the board again in this process.
 		if board.ReloadDue(time.Now(), lastInput) {
 			return 0
+		}
+		if call(l.readOn) != nil {
+			return 1
 		}
 		// Multiplexers can drop the request without notifying the board.
 		if renewMouse || overlay && !board.OverlayOpen() {

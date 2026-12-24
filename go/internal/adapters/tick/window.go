@@ -12,6 +12,10 @@ type Window struct {
 	minute   uint64
 	begun    bool
 	failed   map[string]struct{}
+	// missedFrom is where the last clock left off, until each job was looked at
+	// once; 0 for none.
+	missedFrom int64
+	recovered  map[string]struct{}
 }
 
 func NewWindow(now uint64, foreground bool) (*Window, error) {

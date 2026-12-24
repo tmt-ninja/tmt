@@ -9,12 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 
 	"golang.org/x/term"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -35,11 +37,32 @@ type memberOperationDocument struct {
 	Reason        string                    `json:"reason,omitempty"`
 	RequestedAtMs uint64                    `json:"requestedAtMs"`
 	SinceMs       uint64                    `json:"sinceMs"`
+	whenIdle      bool
+}
+
+// command asks for the same operation again, with every change it asked for.
+func (o memberOperationDocument) command(name core.Name) string {
+	words := []string{flavor.Binary, string(o.Kind)}
+	if o.Driver != o.From {
+		words = append(words, "--driver", core.CommandWord(string(o.Driver)))
+	}
+	for _, option := range [][2]string{{"--model", o.Model}, {"--effort", o.Effort}} {
+		if option[1] != "" {
+			words = append(words, option[0], core.CommandWord(option[1]))
+		}
+	}
+	if o.Fresh {
+		words = append(words, "--new")
+	}
+	if o.whenIdle {
+		words = append(words, "--when-idle")
+	}
+	return strings.Join(append(words, "--", core.CommandWord(string(name))), " ")
 }
 
 func projectOperation(o core.MemberOperation) *memberOperationDocument {
 	return &memberOperationDocument{ID: o.ID, Kind: o.Kind, State: o.State, Driver: o.Driver, From: o.From, Model: o.Model,
-		Effort: o.Effort, Fresh: o.Fresh, Reason: o.Reason, RequestedAtMs: o.RequestedAtMs, SinceMs: o.SinceMs}
+		Effort: o.Effort, Fresh: o.Fresh, Reason: o.Reason, RequestedAtMs: o.RequestedAtMs, SinceMs: o.SinceMs, whenIdle: o.WhenIdle}
 }
 
 func readOperation(tx ports.StoreTx, id core.IdentityID) (*core.MemberOperation, error) {

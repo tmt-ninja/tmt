@@ -1302,15 +1302,25 @@ func TestColabV1ObjectParserGuardProbe(t *testing.T) {
 	}
 }
 
-// The executable with the page store on is for Colab's browser tests alone: no
-// other workflow and no other script may name it, so it is in no package.
-func TestThePageStoreExecutableIsNeverPackaged(t *testing.T) {
-	const name = "unpackaged-page-store-on"
-	root := filepath.Join(moduleRoot(t), "..")
-	may := map[string]int{
-		".github/workflows/colab-browser.yml": 4, // build, its name, copy, chmod
-		"go/scripts/build-colab.sh":           -1,
+// The executables with the page store on, and with Colab on the network entry
+// (#8762), are for Colab's browser tests alone: no other workflow and no other
+// script may name them, so they are in no package.
+func TestTestOnlyExecutablesAreNeverPackaged(t *testing.T) {
+	const workflow = ".github/workflows/colab-browser.yml"
+	for name, may := range map[string]map[string]int{
+		"unpackaged-page-store-on": {
+			workflow:                    4, // build, its name, copy, chmod
+			"go/scripts/build-colab.sh": -1,
+		},
+		"unpackaged-network-colab": {workflow: 3}, // build, copy, chmod
+		"networkcolab":             {workflow: 1}, // the build tag
+	} {
+		t.Run(name, func(t *testing.T) { namedOnlyIn(t, name, may) })
 	}
+}
+
+func namedOnlyIn(t *testing.T, name string, may map[string]int) {
+	root := filepath.Join(moduleRoot(t), "..")
 	for _, dir := range []string{".github", "go/scripts", "scripts", "typescript/scripts", "extensions/tmt-colab/scripts"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
@@ -1327,7 +1337,7 @@ func TestThePageStoreExecutableIsNeverPackaged(t *testing.T) {
 			rel = filepath.ToSlash(rel)
 			got, want := strings.Count(string(data), name), may[rel]
 			if want >= 0 && got != want || want < 0 && got == 0 {
-				t.Errorf("%s names the executable with the page store on %d times, want %d", rel, got, want)
+				t.Errorf("%s names %s %d times, want %d", rel, name, got, want)
 			}
 			return nil
 		})

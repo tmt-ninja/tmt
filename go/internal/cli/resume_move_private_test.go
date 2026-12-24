@@ -105,8 +105,8 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 		"marker": {"move=5 ", "This pane already belongs to another member. Nothing was changed. Run the command in another pane. No new agent was launched", "pane=A"},
 		// Another command starts Worker again in pane A and its agent is not
 		// recorded yet: a second start would open the session twice.
-		"starting":       {"move=5 ", "Another command is starting Worker in tmux pane ", "<paneA>. No new agent was launched hint: Go to it with: <tmt> focus Worker pane=A", "markerA=owned"},
-		"starting-plain": {"move=5 ", "Another command is starting Worker in tmux pane ", "<paneA>. No new agent was launched hint: Go to it with: <tmt> focus Worker pane=A", "markerA=owned"},
+		"starting":       {"move=5 ", "Another command is starting Worker in tmux pane ", "<paneA>. No new agent was launched hint: Go to it with: <tmt> focus -- Worker pane=A", "markerA=owned"},
+		"starting-plain": {"move=5 ", "Another command is starting Worker in tmux pane ", "<paneA>. No new agent was launched hint: Go to it with: <tmt> focus -- Worker pane=A", "markerA=owned"},
 		"pane-process": {"move=5 ", "Worker's agent is the only process of pane ", "It was not stopped. Exit it there. No new agent was launched",
 			"pane=A", "paneA=alive"},
 		"stale": {"move=1 ", "TMT did not record which process runs Worker's remembered session in pane ", "so nothing was stopped. No new agent was launched", "unbind; then run here: ", "pane=A", "markerA=owned"},
@@ -171,7 +171,7 @@ func TestResumeMoveIntoMemberMatchesNative(t *testing.T) {
 		// A refused member startup reports the move's effect and remedy
 		// (run_command.rs launch_failure); the old agent keeps running.
 		"pty-refused-move": {"move=1 ", "No member was launched: built-in host startup failed. No new agent was launched",
-			"retry: <tmt> resume --move -- Worker", "pane=A", "markerA=owned"},
+			"After resolving this refusal, run the same command again", "pane=A", "markerA=owned"},
 		"pty-refused-switch": {"move=1 ", "No member was launched: built-in host startup failed. No new agent was launched",
 			"Inspect the old and caller panes before retrying: <tmt> resume --driver codex -- Worker", "pane=A", "markerA=owned"},
 	}

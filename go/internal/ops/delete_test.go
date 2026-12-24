@@ -16,7 +16,7 @@ func newDeleteFixture(t *testing.T) (string, *Core) {
 printf '%s\n' "$*" >> "$root/calls"
 roster=full; [ -e "$root/left" ] && roster=empty
 case "$1:$2" in
-  room:show) printf '{"room":{"id":"%s","name":"squad-product"}}\n' "`+departRoom+`" ;;
+  room:show) printf '{"room":{"id":"%s","name":"squad-product","retired":false}}\n' "`+departRoom+`" ;;
   room:list) printf '{"rooms":[{"id":"%s","name":"squad-product"}]}\n' "`+departRoom+`" ;;
   identity:show) printf '{"identity":{"id":"%s","name":"worker","lifetime":"saved"}}\n' "$3" ;;
   identity:meta) case "$3" in list) printf '{"metadata":{"squad.product.state":"working"}}\n' ;; *) printf '{}\n' ;; esac ;;

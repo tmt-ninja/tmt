@@ -24,5 +24,50 @@
   "symptom": [
     "A driver stops working in a second terminal, and nothing says why."
   ],
-  "automated_by": "No script yet"
+  "control": "In the first terminal the driver starts before and after.",
+  "proof": {
+    "fails_on": [
+      "0a9aadd745 for own"
+    ],
+    "passes_on": [
+      "0a9aadd745 for shipped, same"
+    ],
+    "by": "qa-claude"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "approve_driver.py",
+  "variants": [
+    {
+      "name": "own",
+      "runs": 3,
+      "what": "a driver of the person: refused, explained, approved",
+      "open": [
+        8900
+      ]
+    },
+    {
+      "name": "shipped",
+      "runs": 3,
+      "what": "the Herdr driver beside tmt; needs a build with tmt-driver-herdr"
+    },
+    {
+      "name": "same",
+      "runs": 3,
+      "what": "one state folder in both terminals"
+    }
+  ],
+  "automated_by": "Go tests of #8900 cover the approval; not covered here: an installed release, and Rex"
 }

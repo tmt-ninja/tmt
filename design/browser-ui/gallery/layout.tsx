@@ -113,8 +113,14 @@ const OPEN_TABS: BrowserDocumentTab[] = [
   { id: 'mkt', title: 'tmt-mkt tracking', kind: 'team', attention: true },
   { id: 'settings', title: 'Settings notes' },
 ];
-export function DocumentTabsFrame({ maxWidth = 1000 }: { maxWidth?: number }) {
-  const [tabs, setTabs] = useState(OPEN_TABS);
+export function DocumentTabsFrame({
+  maxWidth = 1030,
+  count,
+}: {
+  maxWidth?: number;
+  count?: number;
+}) {
+  const [tabs, setTabs] = useState(OPEN_TABS.slice(0, count));
   const [current, setCurrent] = useState('gui');
   return (
     <div style={{ maxWidth }}>
@@ -125,6 +131,7 @@ export function DocumentTabsFrame({ maxWidth = 1000 }: { maxWidth?: number }) {
         onSelect={setCurrent}
         onClose={(id) => setTabs((all) => all.filter((tab) => tab.id !== id))}
         onCloseOthers={(id) => setTabs((all) => all.filter((tab) => tab.id === id))}
+        add={{ label: 'Open a page in a new tab', onAdd() {} }}
       />
     </div>
   );
@@ -138,6 +145,13 @@ export function DocumentTabsSection() {
         note="Tabs that do not fit wait behind +N; the current one stays."
       >
         {() => <DocumentTabsFrame />}
+      </Pair>
+      <Pair
+        stacked
+        title="BrowserDocumentTabs, one page"
+        note="The only tab has no close button; the + opens another page."
+      >
+        {() => <DocumentTabsFrame count={1} />}
       </Pair>
       <Pair
         title="BrowserDocumentTabs, phone"

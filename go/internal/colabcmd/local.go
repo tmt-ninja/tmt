@@ -258,6 +258,11 @@ func (c *command) local(ctx context.Context, args []string) error {
 			return c.selectedSource(source, nil, selection)
 		}
 		if !c.json && args[0] == "read" {
+			if meta, _ := v.Content["meta"].(object); !selection.legacy && meta["pageType"] == "blocks" {
+				return fmt.Errorf("%w: This is a page of blocks, so it has no HTML source to print. Read it with `tmt colab page read %s --json`, or list its blocks with `tmt colab block ls %[2]s --json`.", errInputInvalid, id)
+			} else if meta["pageType"] == "shell" {
+				return fmt.Errorf("%w: This is a dashboard, so it has no HTML source to print. Read it with `tmt colab dashboard read %s --json`.", errInputInvalid, id)
+			}
 			_, err = io.WriteString(c.out, source)
 			return err
 		}

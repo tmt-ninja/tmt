@@ -2025,6 +2025,72 @@ While the file is invalid, `tmt providers show` refuses. So does every `tmt run`
 that would start something, before it creates a member or starts a process. This includes
 runs that ignore the settings, such as `--isolated` or a command that is not a provider.
 
+## Settings catalog
+
+`tmt config ls --json` lists every setting of `config.json` in the words a person
+reads. It is a local, read-only command. The board and the browser draw this document
+and keep no names, limits or texts of their own. `config show --json` is unchanged.
+
+```json
+{
+  "version": 1,
+  "paths": { "global": "/Users/ann/.config/tmt/config.json", "local": "/work/tmt.json" },
+  "groups": [
+    {
+      "id": "messages",
+      "title": "Messages",
+      "advanced": false,
+      "settings": [
+        {
+          "key": "exchange.retentionDays",
+          "title": "Keep messages",
+          "summary": "How long you can read a message and its reply.",
+          "applies": "For new messages. Stored messages keep their date.",
+          "kind": "number",
+          "choices": [{ "value": 90, "label": "90 days" }],
+          "unit": { "singular": "day", "plural": "days", "per": 1 },
+          "minimum": 1,
+          "maximum": 3650,
+          "default": 90,
+          "defaultLabel": "90 days",
+          "value": 30,
+          "valueLabel": "30 days",
+          "set": true,
+          "changed": true,
+          "editable": true,
+          "command": "tmt config set exchange.retentionDays 30 --global"
+        }
+      ]
+    }
+  ]
+}
+```
+
+- Groups and settings come in display order. A client shows a group with `advanced: true`
+  folded. New groups, settings and members may appear in version 1.
+- `kind` is `switch`, `choice`, `number` or `text`. `choices` are the two values of a
+  switch (on first), all values of a choice, and suggestions for a number.
+- A number is stored in its own unit. A person types `unit`, and one typed unit is `per`
+  stored ones. `minimum` and `maximum` are stored values.
+- `value` holds in every folder: the global file's value, else `default`. `folder`
+  (`{value, valueLabel}`) is present when the current folder's file has its own value,
+  which applies there instead. A client without a folder ignores it.
+- `set` says that the global file has the key; `changed`, that the value is not the default.
+- `problem` is present when the global file has an invalid value. `value` is then the
+  default, and the other settings are still listed. A file that is not a JSON object fails
+  the whole command with `CONFIG_ERROR`.
+- `inactive` says why the setting has no effect now, and `caution` what a change cannot undo.
+- `editable: false` comes with a `reason`; a client shows such a setting and does not offer
+  to change it. `command` sets the present value again, as an example to edit. A setting
+  that no command can change has `filePath` instead, its path in the global file.
+
+To change a value, run `tmt config set <key> <value> --global`; for the default, run
+`tmt config rm <key> --global`. The second is a success without a write when the key is not
+set, and works while this or another key is invalid. Both need the person for `user.name`
+(`HUMAN_REQUIRED`). `editable` grants nothing: a client that lets a person change settings
+decides by its own rules which keys it accepts. An older `tmt` refuses `config ls` with
+`USAGE_ERROR`.
+
 ## Isolated provider profiles
 
 `tmt run --isolated <name> <agent>` and `tmt run --profile <profile> <name> <agent>` start

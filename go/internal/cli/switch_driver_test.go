@@ -19,30 +19,30 @@ import (
 
 // Native switch_driver.rs
 // switch_refusals_preserve_the_selected_driver_options_and_actionable_remedy:
-// the retry repeats the driver, retry, model, effort and channel choice, and
+// the retry repeats the driver, model, effort and channel choice, and
 // the channel refusal suggests the same launch without the channel. (The
 // launch_failure "old agent was stopped" wording belongs to the launch
 // effect, which the CLI-01 wiring ports.)
 func TestSwitchRefusalsPreserveSelectedDriverOptionsLikeNative(t *testing.T) {
 	model, effort := "model name", "high"
-	request := switchRequest{name: "-Saved agent", retry: true, model: &model, effort: &effort, channel: channelRequired}
+	request := switchRequest{name: "-Saved agent", model: &model, effort: &effort, channel: channelRequired}
 	codex := "codex"
 	if got, want := switchRetry(request, codex),
-		flavor.Binary+" resume --driver codex --retry --model 'model name' --effort high --channel -- '-Saved agent'"; got != want {
+		flavor.Binary+" resume --driver codex --model 'model name' --effort high --channel -- '-Saved agent'"; got != want {
 		t.Fatalf("retry = %q, want %q", got, want)
 	}
 	refusal := switchChannelRefusal(request, &codex)
 	if refusal.Code != "CHANNEL_UNSUPPORTED" || refusal.Status != 1 ||
 		refusal.Message != "This driver's message-channel launch cannot accept initial handoff input. No agent was stopped or launched." ||
-		refusal.Suggestion != "Retry without the channel: "+flavor.Binary+" resume --driver codex --retry --model 'model name' --effort high --no-channel -- '-Saved agent'" {
+		refusal.Suggestion != "Retry without the channel: "+flavor.Binary+" resume --driver codex --model 'model name' --effort high --no-channel -- '-Saved agent'" {
 		t.Fatalf("channel refusal = %+v", refusal)
 	}
 	for _, mode := range []channelMode{channelDefault, channelDisabled} {
 		request := request
 		request.channel = mode
-		want := flavor.Binary + " resume --driver codex --retry --model 'model name' --effort high -- '-Saved agent'"
+		want := flavor.Binary + " resume --driver codex --model 'model name' --effort high -- '-Saved agent'"
 		if mode == channelDisabled {
-			want = flavor.Binary + " resume --driver codex --retry --model 'model name' --effort high --no-channel -- '-Saved agent'"
+			want = flavor.Binary + " resume --driver codex --model 'model name' --effort high --no-channel -- '-Saved agent'"
 		}
 		if got := switchRetry(request, codex); got != want {
 			t.Fatalf("retry with channel mode %d = %q, want %q", mode, got, want)
@@ -52,21 +52,6 @@ func TestSwitchRefusalsPreserveSelectedDriverOptionsLikeNative(t *testing.T) {
 	fresh := switchRequest{name: "worker", channel: channelDisabled}
 	if got := switchChannelRetry(fresh, nil); got != "Retry without the channel: "+flavor.Binary+" resume --new --no-channel -- worker" {
 		t.Fatalf("fresh channel retry = %q", got)
-	}
-}
-
-// Native switch_driver.rs
-// stale_selected_driver_suggests_retrying_that_record_without_forgetting_the_current_driver
-// (the suggestion resume.rs select_command gives for a switch): retry the
-// selected driver's record, never --forget.
-func TestStaleSelectedDriverSuggestsRetryLikeNative(t *testing.T) {
-	model := "model name"
-	request := switchRequest{name: "-Saved agent", model: &model, channel: channelDisabled}
-	got := switchStaleSuggestion(request, "codex")
-	want := "To try the selected driver's session once more, run: " + flavor.Binary +
-		" resume --driver codex --retry --model 'model name' --no-channel -- '-Saved agent'"
-	if got != want {
-		t.Fatalf("stale suggestion = %q, want %q", got, want)
 	}
 }
 
@@ -235,15 +220,18 @@ func TestMoveLaunchFailureReportsEffectLikeNative(t *testing.T) {
 		effect         launchEffect
 		message, retry string
 	}{
-		{effectNotLaunched, "No new agent was launched", flavor.Binary + " resume --move -- '-Saved agent'"},
-		{effectOldEnded, "The old agent has ended. No new agent was launched", flavor.Binary + " resume --move -- '-Saved agent'"},
+		{effectNotLaunched, "No new agent was launched", ""},
+		{effectOldEnded, "The old agent has ended. No new agent was launched", flavor.Binary + " resume -- '-Saved agent'"},
 		{effectOldStopped, "The old agent was stopped. No new agent was launched", flavor.Binary + " resume -- '-Saved agent'"},
 		{effectBoundHere, "No new agent was launched", flavor.Binary + " resume -- '-Saved agent'"},
 		{effectLaunched, "A new agent was launched", flavor.Binary + " resume -- '-Saved agent'"},
 	} {
 		failure := moveLaunchFailure(&output.Failure{Code: "PROCESS_ERROR", Message: "Observation failed.", Status: 1}, "-Saved agent", test.effect)
 		want := "After resolving this refusal, retry: " + test.retry
-		if test.effect == effectOldStopped {
+		switch test.effect {
+		case effectNotLaunched:
+			want = "After resolving this refusal, run the same command again."
+		case effectOldStopped:
 			want = "To resume in this pane, run: " + test.retry
 		}
 		if failure.Code != "PROCESS_ERROR" || failure.Status != 1 || !strings.Contains(failure.Message, test.message) || failure.Suggestion != want {
@@ -257,10 +245,10 @@ func TestMoveLaunchFailureReportsEffectLikeNative(t *testing.T) {
 // refusal's own remedy, else suggests the same switch.
 func TestSwitchLaunchFailureKeepsRemedyLikeNative(t *testing.T) {
 	model, effort := "model name", "high"
-	request := switchRequest{name: "-Saved agent", retry: true, model: &model, effort: &effort, channel: channelRequired}
+	request := switchRequest{name: "-Saved agent", model: &model, effort: &effort, channel: channelRequired}
 	refusal := switchLaunchFailure(switchChannelRefusal(request, new("codex")), request, "codex", effectNotLaunched)
 	if refusal.Code != "CHANNEL_UNSUPPORTED" ||
-		refusal.Suggestion != "Retry without the channel: "+flavor.Binary+" resume --driver codex --retry --model 'model name' --effort high --no-channel -- '-Saved agent'" {
+		refusal.Suggestion != "Retry without the channel: "+flavor.Binary+" resume --driver codex --model 'model name' --effort high --no-channel -- '-Saved agent'" {
 		t.Fatalf("channel refusal = %+v", refusal)
 	}
 	for _, mode := range []channelMode{channelDefault, channelDisabled} {

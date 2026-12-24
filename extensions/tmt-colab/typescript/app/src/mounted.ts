@@ -112,6 +112,9 @@ export async function mountedTransport(
   const mount = options.mount ?? mountUrl(),
     pairedSdk = await remoteSdk();
   lifetime.signal.throwIfAborted();
+  // Remote serves plain HTTP only on this machine. For a network origin it refuses every Core
+  // operation and the device list, and a refused Core call ends the SDK's session.
+  const local = mount.protocol === 'http:';
   const shared = options.session;
   const reopen = (previous?: unknown, options?: { retry?: 'bounded'; signal?: AbortSignal }) => {
     if (!shared) return pairedSdk.reopenSession(previous, options);
@@ -146,6 +149,7 @@ export async function mountedTransport(
   async function attach(registration: LiveSession['registration']): Promise<LiveSession> {
     // Consume this exact verified Session before opening any sync Connection.
     let remote: RemoteClient | null = null;
+    if (!local) return { registration, remote };
     try {
       const port = await createRemoteClient(mount, undefined, registration.remoteSession);
       remote = {
@@ -179,7 +183,7 @@ export async function mountedTransport(
   const remotePresence = new RemotePresence(() => {
     const session = current.registration.remoteSession;
     const readManagement = pairedSdk.management;
-    if (lifetime.signal.aborted || !session || !readManagement) return undefined;
+    if (!local || lifetime.signal.aborted || !session || !readManagement) return undefined;
     return {
       generation: current.registration,
       devices: (input) => readManagement(session, { timeoutMs: 20000 }).devices(input),

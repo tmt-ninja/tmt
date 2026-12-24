@@ -11,6 +11,10 @@ import (
 // The board's cron feature joins the shared frame through these hooks; the
 // shared wiring files call each one at its place and own nothing else of cron.
 
+// clockLookMS is how often an open board looks after Core's clock: a clock that
+// crashed changes nothing that the board would read by itself.
+const clockLookMS = 60_000
+
 // cronReadJobs are the read-lane jobs cron asks for after a frame.
 func (a *boardApp) cronReadJobs() []LaneJob {
 	s := &a.cron
@@ -19,6 +23,13 @@ func (a *boardApp) cronReadJobs() []LaneJob {
 		s.reading = true
 		return []LaneJob{{work: func(core *Core) func(*boardApp) {
 			service, err := callClockService(core, "board.service", Obj())
+			return func(a *boardApp) { a.cron.reading = false; a.clockRead(change, service, err) }
+		}}}
+	}
+	if !s.reading && !s.due && s.service != nil && !s.noService && a.nowMS >= s.serviceReadMS+clockLookMS {
+		s.reading = true
+		return []LaneJob{{work: func(core *Core) func(*boardApp) {
+			service, err := callClockService(core, "service.ensure", Obj())
 			return func(a *boardApp) { a.cron.reading = false; a.clockRead(change, service, err) }
 		}}}
 	}

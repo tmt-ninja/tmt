@@ -6,6 +6,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/jobcalendar"
 )
 
 type tickJob struct {
@@ -73,6 +74,7 @@ func (w *Window) runJobs(now uint64, port jobPassPort) (JobPassReport, error) {
 			break
 		}
 		if next == nil {
+			w.missedFrom, w.recovered = 0, nil
 			return report, nil
 		}
 		if *next <= cursor {
@@ -110,6 +112,25 @@ func (w *Window) runJobSlots(after int64, now uint64, entry tickJob, port jobPas
 	if failure != nil {
 		return ErrInvalid
 	}
+	if _, done := w.recovered[job.ID]; w.missedFrom != 0 && !done {
+		// The last time that passed since the last clock covers all of them.
+		slot, exists, err := newestMissed(calendar, job, w.missedFrom, int64(now))
+		if err != nil {
+			return ErrInvalid
+		}
+		if exists {
+			w.runSlot(job, slot, port, report)
+		}
+		if port.ready() {
+			if w.recovered == nil {
+				w.recovered = make(map[string]struct{})
+			}
+			w.recovered[job.ID] = struct{}{}
+		}
+		if exists {
+			return nil
+		}
+	}
 	for port.ready() {
 		slot, exists, err := calendar.NextAfter(after)
 		if err != nil {
@@ -127,6 +148,18 @@ func (w *Window) runJobSlots(after int64, now uint64, entry tickJob, port jobPas
 		}
 	}
 	return nil
+}
+
+// newestMissed is the newest time of a job after from. The job must have been as
+// it is now at that time.
+func newestMissed(calendar *jobcalendar.Schedule, job core.OrchJob, from, through int64) (int64, bool, error) {
+	if job.ChangedMs != nil {
+		from = max(from, *job.ChangedMs)
+	}
+	if from >= through {
+		return 0, false, nil
+	}
+	return calendar.NewestBetween(from, through)
 }
 
 func (w *Window) runSlot(job core.OrchJob, slot int64, port jobPassPort, report *JobPassReport) bool {

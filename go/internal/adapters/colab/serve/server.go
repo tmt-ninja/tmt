@@ -124,6 +124,7 @@ func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...open
 	if err != nil {
 		return nil, err
 	}
+	s.owner.Folded = s.folded
 	if err = s.startPages(ctx, root, copy...); err != nil {
 		return nil, err
 	}

@@ -39,7 +39,7 @@ import { pageTitle } from './page-index.js';
 import { rankPages } from './quick-switcher.js';
 import { composeEntries, scopeNames, type SwitcherEntry } from './quick-switcher-groups.js';
 import { useSwitcherSource } from './quick-switcher-source.js';
-import { QuickSwitcherContext, useQuickSwitcher } from './quick-switcher-context.js';
+import { QuickSwitcherContext, useQuickSwitcher, type TabPick } from './quick-switcher-context.js';
 import { admitsSwitcherShortcut, usesCommandKey } from './quick-switcher-key.js';
 import { text } from './strings.js';
 import type { PageTransport } from './transport.js';
@@ -121,6 +121,9 @@ export function QuickSwitcherHost({
   children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  /** Set while the open search adds a tab. */
+  const [tab, setTab] = useState<TabPick>();
+  const [full, setFull] = useState(false);
   const control = useRef<HTMLButtonElement | null>(null);
   const inputHost = useRef<HTMLDivElement>(null);
   const [edit, setEdit] = useState<SearchEdit>(() => editFromSearch([], ''));
@@ -138,21 +141,26 @@ export function QuickSwitcherHost({
       mounted.current = false;
     };
   }, []);
-  const activate = useCallback(() => {
-    if (!latest.current.allowed || latest.current.open) return false;
-    if (
-      [...document.querySelectorAll<HTMLElement>('dialog[open],[role="menu"]')].some(
-        (node) => node.getClientRects().length > 0,
+  const activate = useCallback(
+    (adding?: TabPick) => {
+      if (!latest.current.allowed || latest.current.open) return false;
+      if (
+        [...document.querySelectorAll<HTMLElement>('dialog[open],[role="menu"]')].some(
+          (node) => node.getClientRects().length > 0,
+        )
       )
-    )
-      return false;
-    latest.current.open = true;
-    restoring.current = true;
-    setEdit(editFromSearch([], ''));
-    setResetKey((value) => value + 1);
-    setOpen(true);
-    return true;
-  }, [setEdit]);
+        return false;
+      latest.current.open = true;
+      restoring.current = true;
+      setEdit(editFromSearch([], ''));
+      setResetKey((value) => value + 1);
+      setTab(adding);
+      setFull(false);
+      setOpen(true);
+      return true;
+    },
+    [setEdit],
+  );
   useEffect(() => {
     if (!shortcut) return;
     const key = (event: KeyboardEvent) => {
@@ -188,7 +196,7 @@ export function QuickSwitcherHost({
           source.pages,
           { projects: filter.projects, authors: filter.authors, text: filter.q },
           source.opened,
-          { exclude: pageId },
+          { exclude: pageId, recentFirst: tab !== undefined },
         )
       : [];
   const entries = composeEntries({
@@ -225,10 +233,14 @@ export function QuickSwitcherHost({
       return;
     }
     const id = entry.result.page.id;
+    const going = tab ? tab.add(id) : latest.current.navigate(id);
+    if (!going) {
+      setFull(true);
+      return;
+    }
     restoring.current = false;
     setOpen(false);
-    void latest.current
-      .navigate(id)
+    void going
       .then(() => {
         if (!mounted.current || latest.current.pageId !== id) return;
         focusPageHeading();
@@ -254,7 +266,13 @@ export function QuickSwitcherHost({
               ? t.noOtherPages
               : t.noMatch;
   // The global list shows what it has while the pages load or fail, and says so beneath it.
-  const status = entries.length ? (search && source.state !== 'ready' ? message : '') : message;
+  const status = full
+    ? t.tabsFull
+    : entries.length
+      ? search && source.state !== 'ready'
+        ? message
+        : ''
+      : message;
   const optionOf = (entry: SwitcherEntry) => ({
     value: entry.value,
     label:
@@ -270,7 +288,7 @@ export function QuickSwitcherHost({
     <QuickSwitcherContext value={presentation}>
       {children}
       <BrowserDialog
-        title={search ? t.titleGlobal : t.title}
+        title={tab ? t.newTab : search ? t.titleGlobal : t.title}
         open={open}
         className="quick-switcher-dialog"
         data-quick-switcher

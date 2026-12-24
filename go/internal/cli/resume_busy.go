@@ -7,7 +7,6 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
-	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
@@ -59,7 +58,7 @@ func (b bindingCLI) startedElsewhere(ctx context.Context, selection identitySele
 	}
 	failure := bindingFailure("RUNTIME_CONFLICT", fmt.Sprintf(
 		"Another command is starting %s in %s pane %s."+noAgentLaunched, identity.Name, target.Server.Host, target.PaneID), 5)
-	failure.Suggestion = "Go to it with: " + flavor.Binary + " focus " + core.CommandWord(string(identity.Name))
+	failure.Suggestion = "Go to it with: " + b.reachCommand(identity.Name, target)
 	return failure
 }
 

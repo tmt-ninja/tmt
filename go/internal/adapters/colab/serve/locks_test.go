@@ -86,7 +86,8 @@ func TestLocksAreTakenInOneOrder(t *testing.T) {
 }
 
 // heldInput is the decoder child's input. A child whose input has the words in
-// the program's .hold file says so in .held, and waits until .hold is gone.
+// the program's .hold file says so in .held, and waits until .hold is gone. A
+// killed test never removes it, so the wait ends with the decoder's deadline.
 func heldInput() io.Reader {
 	hold := os.Args[0] + ".hold"
 	words, err := os.ReadFile(hold)
@@ -98,13 +99,16 @@ func heldInput() io.Reader {
 		return bytes.NewReader(raw)
 	}
 	if os.WriteFile(os.Args[0]+".held", nil, 0o600) == nil {
-		for err == nil {
+		for end := time.Now().Add(heldDeadline); err == nil && time.Now().Before(end); {
 			time.Sleep(time.Millisecond)
 			_, err = os.Stat(hold)
 		}
 	}
 	return bytes.NewReader(raw)
 }
+
+// heldDeadline is what a decode may take there; its owner then ends the child.
+const heldDeadline = colabdecoder.RaceScale * 10 * time.Second
 
 // heldServe has two pages and a decoder whose child can be held.
 type heldServe struct {
@@ -125,7 +129,7 @@ func startHeld(t *testing.T) *heldServe {
 	program := filepath.Join(t.TempDir(), "colab")
 	must(t, os.Symlink(exe, program))
 	h := &heldServe{fixture: serveAt(t, root, program, ""), program: program}
-	must(t, h.owner.Decoder.SetDeadline(colabdecoder.RaceScale*10*time.Second))
+	must(t, h.owner.Decoder.SetDeadline(heldDeadline))
 	for n := 1; n <= 2; n++ {
 		must(t, h.owner.Create(t.Context(), id(n), h.local, object{"meta": object{"title": "P", "layout": "column"}, "html": "<p>zero</p>"}))
 	}

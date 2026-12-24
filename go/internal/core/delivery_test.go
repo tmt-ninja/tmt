@@ -79,7 +79,7 @@ func TestDeliveryProjectionPrecedence(t *testing.T) {
 				t.Fatalf("unreachable text = %q", view.ReasonText)
 			}
 			if view.Reason == "session_not_bound" &&
-				view.ReasonText != "session not bound · the old session is still running; move it with: tmt resume --move -- 'two words'" {
+				view.ReasonText != "session not bound · the old session is still running; go to it with: tmt focus -- 'two words'" {
 				t.Fatalf("start refusal recovery = %q", view.ReasonText)
 			}
 		})

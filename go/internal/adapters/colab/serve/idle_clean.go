@@ -1,12 +1,16 @@
 package serve
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
@@ -135,7 +139,9 @@ func (s *Server) cleanIdle(ctx context.Context, id string, now time.Time, idle t
 	if err != nil {
 		return now.Add(idleLocked)
 	}
-	o := &page.Owner{Store: s.owner.Store, Key: s.owner.Key, Decoder: decoder, Pages: s.owner.Pages}
+	// A full page is combined below, so its purge does not make room first.
+	noRoom := func(context.Context, string) error { return colabstore.ErrCapacity }
+	o := &page.Owner{Store: s.owner.Store, Key: s.owner.Key, Decoder: decoder, Pages: s.owner.Pages, Room: noRoom}
 	_ = s.owner.Store.Recount(ctx, id)
 	v, err := o.Read(ctx, id)
 	if err != nil {
@@ -166,7 +172,7 @@ func (s *Server) compactIdle(ctx context.Context, o *page.Owner, v *page.View, i
 		}
 	}
 	purge, err := o.PreparePurge(ctx, v, s.local, colabmodel.NewGeneratedID(), uint64(now.UnixMilli()))
-	if err != nil {
+	if err != nil && !errors.Is(err, colabstore.ErrCapacity) {
 		return err
 	}
 	if purge != nil {
@@ -183,17 +189,31 @@ func (s *Server) compactIdle(ctx context.Context, o *page.Owner, v *page.View, i
 			return err
 		}
 	}
-	compaction, err := o.PrepareCompact(ctx, v, s.local, s.local.ID)
-	if err != nil || compaction.Merged == 0 {
-		return err
+	streams := v.DueTails(s.local)
+	if !slices.Contains(streams, s.local.ID) {
+		streams = slices.Insert(streams, 0, s.local.ID)
 	}
-	return s.commitIdle(func() error {
-		if err := o.CommitCompact(ctx, compaction); err != nil {
-			return err
+	// One device's changes that cannot be combined do not keep the others.
+	var failed error
+	for i, stream := range streams {
+		if i > 0 {
+			if v, err = o.Read(ctx, id); err != nil {
+				return err
+			}
 		}
-		s.announceCheckpoints(ctx, id, s.local.ID)
-		return nil
-	})
+		compaction, err := o.PrepareCompact(ctx, v, s.local, stream)
+		if err == nil && compaction.Merged > 0 {
+			err = s.commitIdle(func() error {
+				if err := o.CommitCompact(ctx, compaction); err != nil {
+					return err
+				}
+				s.announceCheckpoints(ctx, id, stream)
+				return nil
+			})
+		}
+		failed = cmp.Or(failed, err)
+	}
+	return failed
 }
 
 // commitIdle holds the locks a write holds, so open tabs hear each change in

@@ -545,16 +545,10 @@ func (e *memberEdit) currentError(a *boardApp) string {
 	if snapshot == nil {
 		return changed
 	}
-	// A squad edit holds its whole room; a member's edit only needs its squad.
 	roomCurrent := func(room *roomTarget) bool {
 		for _, squad := range snapshot.Roster.Squads {
 			if squad.RoomID == room.id && squad.Name == room.name && squad.Observation == ObservationComplete {
-				if e.target.squad == nil {
-					return true
-				}
-				row, ok := snapshot.Rows[squadTarget(room.id)]
-				revision, has := U64(row.Get("revision"))
-				return ok && has && revision == room.revision
+				return true
 			}
 		}
 		return false

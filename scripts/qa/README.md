@@ -38,6 +38,7 @@ One JSON file per case in `cases/`, with its script beside it; `qa.py check` val
 | `proof` | A build on which it fails and one on which it passes. An empty list is a gap |
 | `needs`, `limit_seconds` | Platform and tools; the time after which a run is "not tested" |
 | `run`, `variants` | The script, and each situation with the number of runs that a pass needs |
+| `open` in a variant | The issues for which it is expected to fail today. Remove it with the fix |
 | `automated_by` | The test in CI that covers it, or why none does |
 
 A case without a script is written down as soon as it is known. It counts as not tested.
@@ -47,6 +48,10 @@ A case without a script is written down as soon as it is known. It counts as not
 Each run is one JSON line in `~/.local/state/tmt-qa/results.jsonl`, or `$TMT_QA_RESULTS`, with its
 output beside it. They stay on the computer that ran them. A variant passes only when all its runs
 pass in one batch. "Not tested" is never a pass.
+
+A failure of a variant with `open` issues is still a failure, but the run lists it as known. `run`
+ends with 0 when all pass, 1 on a new failure, 2 when something was not tested, and 3 when only
+known failures are left. A known failure still holds the upgrade.
 
 ## A script
 

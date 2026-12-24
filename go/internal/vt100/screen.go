@@ -138,10 +138,14 @@ func (s *Screen) Cell(row, col uint16) (Cell, bool) {
 
 func (s *Screen) Resize(rows, cols uint16) {
 	r, c := int(max(rows, 1)), int(max(cols, 1))
+	s.normal.history = &s.history
 	s.normal.resize(r, c)
 	s.alternate.resize(r, c)
 }
 
+// resize drops the rows below the cursor first. When the rest is still too
+// tall, the oldest rows leave the top as they do when output scrolls: a program
+// that does not draw again has no other copy of its newest lines.
 func (g *grid) resize(rows, cols int) {
 	if g.bottom == len(g.rows)-1 {
 		g.bottom = rows - 1
@@ -149,6 +153,17 @@ func (g *grid) resize(rows, cols int) {
 	g.bottom = min(g.bottom, rows-1)
 	if g.top > g.bottom {
 		g.top = 0
+	}
+	if above := g.pos.row - (rows - 1); above > 0 {
+		for _, gone := range g.rows[:above] {
+			if g.history != nil {
+				g.history.add(gone.cells)
+			}
+		}
+		clear(g.rows[:above])
+		g.rows = g.rows[above:]
+		g.pos.row -= above
+		g.saved.row = max(g.saved.row-above, 0)
 	}
 	for i := range g.rows {
 		g.rows[i].wrapped = false

@@ -65,7 +65,10 @@
     {
       "name": "prompt",
       "runs": 3,
-      "what": "a message sent right after the upgrade arrives within 15 s; the old release needs the fix of #8905 too"
+      "what": "a message sent right after the upgrade arrives within 15 s; the old release needs the fix of #8905 too",
+      "open": [
+        8905
+      ]
     }
   ],
   "automated_by": "The download, `tmt upgrade` itself and Colab are not part of it; the release proofs cover the archives"

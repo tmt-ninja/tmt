@@ -388,7 +388,7 @@ func (d *Door) acquire(ctx context.Context, conn connection, handler Handler) (*
 	}
 	// Exact numeric authority defeats DNS rebinding; no alias is admitted.
 	if host == nil || *host != d.host {
-		return nil, 0, Empty(400)
+		return nil, 0, d.refuseHost(host, head.method, header)
 	}
 	path := head.target
 	if !Target(path) {

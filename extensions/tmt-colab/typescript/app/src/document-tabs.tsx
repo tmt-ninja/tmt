@@ -11,7 +11,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from 'react';
-import { useRouter } from '@tanstack/react-router';
+import { useRouter, useRouterState } from '@tanstack/react-router';
 import { BrowserDocumentTabs, type BrowserDocumentTab } from '@tmt/browser-ui/document-tabs';
 import '@tmt/browser-ui/document-tabs.css';
 import { BrowserTopBarLead } from '@tmt/browser-ui/react';
@@ -23,6 +23,7 @@ import {
   tabValue,
 } from './document-search.js';
 import { pageTitle } from './page-index.js';
+import { useQuickSwitcher } from './quick-switcher-context.js';
 import { pageLinkKey } from './page-link.js';
 import { openSearch, pageSearch } from './reading-link.js';
 import { SharedTopBar } from './shared-top-bar.js';
@@ -39,12 +40,15 @@ export interface DocumentTabs {
   current?: string;
   /** `number` sets a page apart from another open one with the same title. */
   tabs: readonly (BrowserDocumentTab & { number?: string })[];
-  /** An open page tells its own title, newer than the list's. */
-  name(id: string, title: string): void;
+  /** An open page tells its own title and icon, newer than the list's. */
+  name(id: string, title: string, icon?: string): void;
   /** Adds a page behind what is on screen. `place` is where in it a link points. */
   openInTab(id: string, place?: PageHint): void;
   /** Shows a page: its own tab when it has one, else the current tab, else a new one. */
   open(id: string): void;
+  /** Shows a page in a tab of its own, or the tab it already has; undefined when the address has no
+   * room for another. */
+  add(id: string): Promise<unknown> | undefined;
   close(id: string): void;
   closeOthers(): void;
 }
@@ -59,13 +63,21 @@ export function useDocumentTabs(
   pages: readonly PageSummary[] | undefined,
 ): DocumentTabs | undefined {
   const router = useRouter();
+  const opening = useRouterState({ select: (state) => state.status === 'pending' });
   // A link to a passage opens its tab there, the first time the reader looks at it. The address
   // holds pages only, so a reload before that opens the page at its top.
   const places = useRef(new Map<string, PageHint>());
-  const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
+  const [names, setNames] = useState<ReadonlyMap<string, { title: string; icon?: string }>>(
+    new Map(),
+  );
   const name = useCallback(
-    (id: string, title: string) =>
-      setNames((all) => (all.get(id) === title ? all : new Map(all).set(id, title))),
+    (id: string, title: string, icon?: string) =>
+      setNames((all) => {
+        const held = all.get(id);
+        return held?.title === title && held.icon === icon
+          ? all
+          : new Map(all).set(id, { title, icon });
+      }),
     [],
   );
   // A list's address keeps the page the reader left (#8723): arriving there it still says only "the
@@ -117,7 +129,7 @@ export function useDocumentTabs(
     const show = (id: string, next: readonly string[]) => {
       const hint = places.current.get(id);
       places.current.delete(id);
-      void router.navigate({
+      return router.navigate({
         to: '/pages/$pageId',
         params: { pageId: id },
         search: { ...hint, tabs: tabValue(next, id) },
@@ -129,13 +141,13 @@ export function useDocumentTabs(
       tabs: ids.map((id) => {
         const page = pages?.find((item) => item.id === id);
         const fields = page?.summary?.fields;
-        // A page the list does not hold may be deleted, or only past its end; one it holds may have
-        // no title read yet. Neither is an untitled page.
-        const own = names.get(id);
+        // A page the list does not hold may be deleted, only past its end, or still on its way; one it
+        // holds may have no title read yet. None is an untitled page.
+        const own = names.get(id)?.title;
         const listed = !page ? undefined : page.titleMissing ? page.workNumber : pageTitle(page);
         const title =
           (id === current ? (own ?? listed) : (listed ?? own)) ??
-          (pages ? text.teamWork.menu.unlistedPage : text.loading);
+          (pages && !(id === current && opening) ? text.teamWork.menu.unlistedPage : text.loading);
         const same =
           page?.workNumber !== undefined &&
           ids.some((other) => {
@@ -145,6 +157,7 @@ export function useDocumentTabs(
         return {
           id,
           title,
+          icon: names.get(id)?.icon,
           number: same ? page.workNumber : undefined,
           kind: fields?.team ? 'team' : fields?.owner ? 'agent' : 'page',
           attention: (page?.summary?.needsYou ?? 0) > 0,
@@ -160,33 +173,37 @@ export function useDocumentTabs(
         if (id === current) return;
         const instead = current ?? place;
         const swapped = ids.map((held) => (held === instead ? id : held));
-        show(id, ids.includes(id) ? ids : instead ? swapped : [...ids, id]);
+        void show(id, ids.includes(id) ? ids : instead ? swapped : [...ids, id]);
+      },
+      add(id) {
+        const next = ids.includes(id) ? ids : [...ids, id];
+        return next.length < 2 || tabValue(next, id) ? show(id, next) : undefined;
       },
       close(id) {
         const index = ids.indexOf(id);
         const next = ids.filter((held) => held !== id);
         places.current.delete(id);
         if (id !== current) keep(next);
-        else if (next.length) show(next[index] ?? next[index - 1], next);
+        else if (next.length) void show(next[index] ?? next[index - 1], next);
       },
       closeOthers: () => current && keep([current]),
     };
-  }, [current, left, pathname, search, pages, router, names, name]);
+  }, [current, left, pathname, search, pages, router, names, name, opening]);
 }
 export const DocumentTabsContext = createContext<DocumentTabs | undefined>(undefined);
 
-/** Another page than the one on screen is open, so the strip shows. On a page it also names it. */
+/** The strip shows wherever a page is open: on a page, that page's own tab at least (#8814). */
 export const useDocumentStrip = () => {
   const documents = useContext(DocumentTabsContext);
-  return documents && documents.tabs.length > (documents.current ? 1 : 0) ? documents : undefined;
+  return documents && documents.tabs.length > 0 ? documents : undefined;
 };
 
-/** Tells the window's tabs the open page's own title, before the page is painted. */
-export function useOpenPageTitle(id: string, title: string | undefined) {
+/** Tells the window's tabs the open page's own title and icon, before the page is painted. */
+export function useOpenPageTitle(id: string, title: string | undefined, icon?: string) {
   const name = useContext(DocumentTabsContext)?.name;
   useLayoutEffect(() => {
-    if (title !== undefined) name?.(id, title);
-  }, [name, id, title]);
+    if (title !== undefined) name?.(id, title, icon);
+  }, [name, id, title, icon]);
 }
 
 /** The window's one tab bar (#8815). The shell draws it beside its pages, never inside one, so a
@@ -194,6 +211,7 @@ export function useOpenPageTitle(id: string, title: string | undefined) {
 export function DocumentStrip() {
   const documents = useDocumentStrip();
   const shared = useContext(SharedTopBar);
+  const search = useQuickSwitcher();
   if (!documents || !shared) return null;
   return (
     <BrowserTopBarLead>
@@ -208,6 +226,17 @@ export function DocumentStrip() {
           onSelect={documents.open}
           onClose={documents.close}
           onCloseOthers={documents.closeOthers}
+          add={
+            search
+              ? {
+                  label: text.quickSwitcher.newTab,
+                  onAdd(opener) {
+                    search.control.current = opener as HTMLButtonElement;
+                    search.activate(documents);
+                  },
+                }
+              : undefined
+          }
         />
       </div>
     </BrowserTopBarLead>

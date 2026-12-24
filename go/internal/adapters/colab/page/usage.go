@@ -81,52 +81,28 @@ func (o *Owner) CompactPage(ctx context.Context, v *View, w Writer, notify func(
 	}
 	report := Object{"pageId": a.Page, "by": w.ID, "before": before, "through": 0}
 	var folded, left []Object
-	merged := 0
-	streams := []string{w.ID}
 	for _, id := range slices.Sorted(maps.Keys(v.streams)) {
-		if id != w.ID {
-			streams = append(streams, id)
+		if st := v.snapshot.Streams[id]; st != nil && len(st.Updates) > 0 && (!v.ownerDevice(id) || v.snapshot.Revoked[id]) {
+			left = append(left, Object{"stream": id, "why": "not-owner-device"})
 		}
 	}
-	for _, id := range streams {
-		st := v.snapshot.Streams[id]
-		if st == nil || len(st.Updates) == 0 {
-			continue
-		}
-		if !v.ownerDevice(id) || v.snapshot.Revoked[id] {
-			left = append(left, Object{"stream": id, "why": "not-owner-device"})
-			continue
-		}
-		count, e := o.Compact(ctx, v, w, id)
-		if e != nil {
-			return nil, e
-		}
-		if count == 0 {
-			continue
-		}
+	merged := 0
+	v, err = o.CombineTails(ctx, v, w, v.combinable(w), func(id string, count int, after *View) {
 		merged += count
+		through := after.snapshot.Streams[id].Last
 		if id == w.ID {
-			report["through"] = st.Last
+			report["through"] = through
 		} else {
-			folded = append(folded, Object{"stream": id, "through": st.Last, "mergedObjects": count})
-		}
-		v, err = o.Read(ctx, a.Page)
-		if err != nil {
-			return nil, err
+			folded = append(folded, Object{"stream": id, "through": through, "mergedObjects": count})
 		}
 		if notify != nil {
-			stored := v.snapshot.Streams[id]
-			if stored == nil {
-				return nil, ErrInvalid
-			}
-			for _, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
-				cp, ok := stored.Checkpoints[ns]
-				if !ok || cp.Sequence != st.Last {
-					return nil, ErrInvalid
-				}
+			for _, cp := range after.Cut(id) {
 				notify(cp)
 			}
 		}
+	})
+	if err != nil {
+		return nil, err
 	}
 	if len(left) > 0 {
 		report["left"] = left

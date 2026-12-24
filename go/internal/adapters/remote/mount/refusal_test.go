@@ -65,7 +65,9 @@ func setup(t *testing.T, config Config) *fixture {
 	}
 	config.Root = root
 	config.Prefix = prefix
-	config.Origin = origin
+	if config.Origin == "" {
+		config.Origin = origin
+	}
 	f := &fixture{Mounts: New(config), t: t, socket: socket, listener: listener, requests: make(chan *http.Request, 100), done: make(chan struct{})}
 	f.answer(good)
 	go func() {

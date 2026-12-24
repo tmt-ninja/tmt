@@ -55,7 +55,10 @@ const (
 	// restartStoppedWithin is how long the launcher waits for the worker to
 	// record the stop its agent has just ended by.
 	restartStoppedWithin = 5 * time.Second
-	restartPoll          = 150 * time.Millisecond
+	// restartStopTries is how often a stop is tried while the member's record
+	// changes under it, as a turn that has just ended changes it.
+	restartStopTries = 5
+	restartPoll      = 150 * time.Millisecond
 )
 
 type restartReport struct {
@@ -413,10 +416,13 @@ func (w restartWorker) run(ctx context.Context) *output.Failure {
 			}
 			continue
 		}
-		failure := w.replace(ctx)
+		again, failure := w.replace(ctx)
 		release()
 		if failure != nil {
 			return failure
+		}
+		if again {
+			continue
 		}
 		return w.watch(ctx)
 	}
@@ -442,36 +448,38 @@ func (w restartWorker) idle(ctx context.Context, view *restartView) bool {
 }
 
 // replace asks for the handoff, stops the old agent once and starts the new
-// one. It returns once the new agent's launch has begun.
-func (w restartWorker) replace(ctx context.Context) *output.Failure {
+// one. It returns once the new agent's launch has begun, or with again when the
+// operation has to be read anew: its member began a turn that has to end first.
+func (w restartWorker) replace(ctx context.Context) (again bool, refused *output.Failure) {
 	view, err := w.view(ctx)
 	if errors.Is(err, errOperationTaken) {
-		return nil
+		return false, nil
 	} else if err != nil {
-		return bindingFailure("IDENTITY_ERROR", "Could not access member state.", 1)
+		return false, bindingFailure("IDENTITY_ERROR", "Could not access member state.", 1)
 	}
 	operation := *view.operation
 	binding := view.binding
 	alive := binding != nil && processAlive(ctx, binding.Session.Runtime)
-	if alive && (operation.Driver != operation.From || operation.Fresh) {
+	handedOff := alive && (operation.Driver != operation.From || operation.Fresh)
+	if handedOff {
 		if err := w.advance(ctx, func(o *core.MemberOperation) { o.State = core.OperationHandoff }); err != nil {
-			return nil
+			return false, nil
 		}
 		if failure := w.app.requestHandoff(ctx, w.root, w.app.store, view.identity, *binding, nil); failure != nil {
-			return failure
+			return false, failure
 		}
 		// The turn that writes the notes has to end before the agent is
 		// stopped; its reply comes first.
 		for until := time.Now().Add(restartReadyWithin); time.Now().Before(until); waitForTalkTimer(ctx, restartPoll) {
 			if view, err = w.view(ctx); err != nil {
-				return nil
+				return false, nil
 			}
 			if !view.working() {
 				break
 			}
 		}
 		if current := view.binding; current == nil || current.ID != binding.ID || !reflect.DeepEqual(current.Session.Runtime, binding.Session.Runtime) {
-			return restartRefusal("IDENTITY_CONFLICT", "The agent changed during the handoff, so nothing was stopped.")
+			return false, restartRefusal("IDENTITY_CONFLICT", "The agent changed during the handoff, so nothing was stopped.")
 		}
 		binding = view.binding
 	}
@@ -485,23 +493,68 @@ func (w restartWorker) replace(ctx context.Context) *output.Failure {
 			o.Runtime = binding.Session.Runtime
 		}
 	}); err != nil {
-		return nil
+		return false, nil
 	}
 	if alive {
-		binder := newBindingCLI(w.app.store, nil)
-		binder.root = w.root
-		report, _ := w.app.verifiedStop(ctx, w.root, binder, false, view.identity, binding, &view.resume, nil, true)
-		if failure, ok := report.(*output.Failure); ok {
-			return restartStopFailure(view.identity.Name, failure)
+		again, failure := w.stop(ctx, view, !handedOff)
+		if again || failure != nil {
+			return again, failure
 		}
+		binding = view.binding
 	}
 	if err := w.advance(ctx, func(o *core.MemberOperation) { o.Stopped = true }); err != nil {
-		return nil
+		return false, nil
 	}
 	if owner != nil && w.launched(ctx, restartTakeOverWithin, *owner) {
-		return nil
+		return false, nil
 	}
-	return w.launchElsewhere(ctx, *view, binding)
+	return false, w.launchElsewhere(ctx, *view, binding)
+}
+
+// stop ends the old agent once and leaves view at the record it was stopped
+// by. Hooks write that record too, most often when a turn has just ended. A
+// stop that finds it changed has signalled nothing, so the same agent in the
+// same place is tried again; any other agent is left alone.
+func (w restartWorker) stop(ctx context.Context, view *restartView, waits bool) (again bool, refused *output.Failure) {
+	binder := newBindingCLI(w.app.store, nil)
+	binder.root = w.root
+	for try := 1; ; try++ {
+		report, fence := w.app.verifiedStop(ctx, w.root, binder, false, view.identity, view.binding, &view.resume, nil, true)
+		failure, failed := report.(*output.Failure)
+		if !failed {
+			return false, nil
+		}
+		if failure.Code != "IDENTITY_CONFLICT" || fence == nil || fence.signalled {
+			return false, restartStopFailure(view.identity.Name, failure)
+		}
+		if try == restartStopTries {
+			return false, restartRefusal(failure.Code, fmt.Sprintf("%s's record changed at each of %d tries to stop its agent, so nothing was stopped.", view.identity.Name, try))
+		}
+		waitForTalkTimer(ctx, restartPoll)
+		next, err := w.view(ctx)
+		if errors.Is(err, errOperationTaken) {
+			return true, nil
+		} else if err != nil {
+			return false, bindingFailure("IDENTITY_ERROR", "Could not access member state; nothing was stopped.", 1)
+		}
+		if !sameAgent(view.binding, next.binding) {
+			return false, restartRefusal("IDENTITY_CONFLICT", "The agent changed before the stop, so nothing was stopped.")
+		}
+		*view = *next
+		if waits && view.operation.WhenIdle && view.working() {
+			_ = w.advance(ctx, func(o *core.MemberOperation) {
+				o.State, o.Worker, o.Owner, o.Runtime = core.OperationWaiting, nil, nil, nil
+			})
+			return true, nil
+		}
+	}
+}
+
+// sameAgent: one process in one place. What its hooks report may differ.
+func sameAgent(a, b *core.Binding) bool {
+	return a != nil && b != nil && a.ID == b.ID && a.Server == b.Server && a.PaneID == b.PaneID && a.PanePID == b.PanePID &&
+		reflect.DeepEqual(a.PaneIncarnation, b.PaneIncarnation) && a.Session.Runtime != nil &&
+		reflect.DeepEqual(a.Session.Runtime, b.Session.Runtime) && reflect.DeepEqual(a.Session.LaunchOwner, b.Session.LaunchOwner)
 }
 
 func restartStopFailure(name core.Name, failure *output.Failure) *output.Failure {
@@ -644,8 +697,8 @@ func restartArguments(operation core.MemberOperation, builtin, elsewhere bool) [
 	case elsewhere:
 		args = append(args, "--move")
 	}
-	// A launch that ended at once leaves its session marked as gone. The
-	// restart is the user's request to try that session again.
+	// A conversation without a turn has no transcript yet. Its agent ran a
+	// moment ago, so its driver decides, not the transcript check.
 	if !operation.Fresh {
 		args = append(args, "--retry")
 	}

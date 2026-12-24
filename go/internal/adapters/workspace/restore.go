@@ -440,7 +440,7 @@ func prepareRevival(snapshot Snapshot, records []PreviewRecord, executable strin
 		case plan.Action == "no_remembered_session":
 			row.needsYou("no remembered conversation")
 		case plan.Action == "stale_requires_retry":
-			row.needsYou("stale conversation; tmt resume --retry -- " + core.CommandWord(name))
+			row.needsYou("its last start failed; tmt resume -- " + core.CommandWord(name))
 		}
 		rows = append(rows, row)
 	}

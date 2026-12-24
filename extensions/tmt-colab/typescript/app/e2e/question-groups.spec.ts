@@ -285,7 +285,9 @@ test('disclosures require current placement while digits preserve typing and lon
 test('a single-member group and a lone question have no tab strip', async ({ page }) => {
   await mount(page, { count: 1, lone: true });
   await expect(page.locator('[data-question-group]')).toHaveCount(2);
-  await expect(page.getByRole('tab')).toHaveCount(0);
+  await expect(
+    page.locator('[role="tab"]:not([data-document-tab])').filter({ visible: true }),
+  ).toHaveCount(0);
   await expect(page.locator('[data-question-group][data-detached]')).toHaveCount(0);
 });
 
@@ -504,7 +506,9 @@ for (const width of [1440, 390])
         await run(page, 'questionGroup', { count: 1, darkPage });
         await expect(rows).toHaveCount(1);
         await expect(group.locator('.question-compact-heading')).toHaveCount(0);
-        await expect(page.getByRole('tab')).toHaveCount(0);
+        await expect(
+          page.locator('[role="tab"]:not([data-document-tab])').filter({ visible: true }),
+        ).toHaveCount(0);
         await capture('one-member');
       });
     }

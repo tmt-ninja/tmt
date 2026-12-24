@@ -382,8 +382,8 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   goes stale only if still pending, the exit was non-zero and not 128+n, and the TMT
   SessionStart hook was installed at launch; otherwise only the mark clears. `resume` never
   falls back to a fresh start. Ordinary resume checks the original recorded agent before
-  binding reconciliation: live or stopped evidence names the old pane and explicit
-  `--move` command; unknown evidence refuses with a check-the-old-pane next step.
+  binding reconciliation: live or stopped evidence names the old pane and the command that goes to it
+  from the caller; unknown evidence refuses with a look-at-the-pane next step.
   Only conclusive exit or a different native process incarnation permits continuing.
   Fresh launches keep their existing degraded-evidence policy.
 - Before an exact resume without `--retry` or `--move`, the session's first-party driver probes
@@ -401,11 +401,12 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   when the preset's executable is one of the driver's registered executables, matched by file
   name; a wrapper may set its own `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, so its session is
   `Unknown`. A wrapper installed under the driver's own name (for example `~/bin/claude`) is
-  still probed, so it needs `--retry` when its sessions live elsewhere. The preset's
+  still probed, so set the same variable for the resume when its sessions live elsewhere. The preset's
   environment keys cannot change the config root; its isolated profile name does, and the probe
   then reads that profile. The probe marks, forgets and launches nothing; `--retry`
-  skips it. The missing, unreadable and stale refusals name `tmt resume --new -- <name>`; `--new`
-  skips the probe and the stale check. A stale refusal carries `error.reason: session_stale`. Read `error.reason` with
+  skips it. Only the missing refusal names `tmt resume --new -- <name>`, which skips the probe.
+  A stale mark, left by a start that failed, refuses nothing: resume tries the session again.
+  Messages never name `--retry`, `--move` or `--forget`. Read `error.reason` with
   `error.code`: a runtime refusal keeps its own reason vocabulary.
 - Explicit `tmt stop` and `identity.stop` share binding and private-main proof with
   move. With tmux or the built-in host and a provider quit command, recheck the

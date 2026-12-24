@@ -1,0 +1,42 @@
+{
+  "id": "QA-154",
+  "title": "The share service does not start on a folder that it cannot write",
+  "area": "colab",
+  "severity": "medium",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
+    "This case needs the process and the folder of the service. It runs only against one on this computer.",
+    "The data folder, or one of the files in it, is read-only. The service is not running."
+  ],
+  "steps": [
+    "Start the service. Then open a link, call a tool with the MCP client, and share a page.",
+    "Make the folder writable again and start the service. Start a second one for the same folder, and one for a folder that other users can read."
+  ],
+  "expect": [
+    "The start fails at once. The message names the folder, says that it cannot be written, and gives the next step.",
+    "No page opens as if it could be edited, and nothing is shared. The command names the workspace that does not answer.",
+    "The folder is unchanged by the try. After the repair, the service starts with everything that was confirmed.",
+    "The second one and the one with the open folder do not start, and say why. The first one goes on."
+  ],
+  "symptom": [
+    "The service starts, takes the text of people and loses it."
+  ],
+  "control": "The same folder, writable, starts and shows the page.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}
