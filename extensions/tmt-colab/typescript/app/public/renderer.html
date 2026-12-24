@@ -1476,21 +1476,27 @@
           // END GENERATED PAGE FRAME
           const accent = 'var(--tmt-ui-color-annotation-rule-selected)';
           const accentTint = (percent) => `color-mix(in srgb,${accent} ${percent}%,transparent)`;
+          const picked =
+            'background:var(--tmt-ui-surface-annotation-highlight-selected);color:var(--tmt-ui-color-annotation-on-action)';
           const highlightStyle =
             annotationTokens +
             pageFrame +
             'body:has(>[data-colab-highlight]:not([data-colab-markers])){isolation:isolate}' +
             // Each rule runs unbroken under descenders: a 2 px rule broken at every descender reads as
             // dotted. The page root's skip-ink does not reach a highlight's decoration; the highlight's
-            // own does. One accent at three strengths: at rest a light tint under a 1 px rule, the
-            // pointer's between, the open thread's the deepest under a solid 2 px rule; a resolved thread
-            // that is open keeps only a quiet dashed rule.
+            // own does. At rest a light tint of the accent under a 1 px rule, the pointer's a little
+            // deeper; a resolved thread that is open keeps only a quiet dashed rule. The passage a person
+            // works on, picked for a comment or of the open thread, has a ground and an ink of its own, so
+            // it reads on whatever the author painted under it, a colored card too (4.5:1).
+            // While the comment is written the keyboard is in the page around the frame, and the browser
+            // paints the selection its own gray without regard to the page's colors.
+            `:root[data-colab-picked] ::selection{${picked.replaceAll(';', '!important;')}!important}` +
             `::highlight(colab-edit-locks){background:${accentTint(20)};color:inherit}` +
             '::highlight(colab-unsent-sending){color:inherit;text-decoration:underline;text-decoration-color:var(--tmt-ui-color-waiting);text-decoration-thickness:var(--tmt-ui-rule-width);text-decoration-skip-ink:none}' +
             '::highlight(colab-unsent-failed){color:inherit;text-decoration:underline;text-decoration-color:var(--tmt-ui-color-blocked);text-decoration-thickness:var(--tmt-ui-rule-width);text-decoration-skip-ink:none}' +
             '::highlight(colab-reading){background:var(--tmt-ui-surface-annotation-highlight);color:inherit}' +
             `::highlight(colab-comments){background:${accentTint(14)};color:inherit;text-decoration:underline;text-decoration-color:${accentTint(45)};text-decoration-thickness:1px;text-decoration-skip-ink:none}` +
-            `::highlight(colab-selected){background:${accentTint(28)};color:inherit;text-decoration:underline;text-decoration-color:${accent};text-decoration-thickness:2px;text-decoration-skip-ink:none}` +
+            `::highlight(colab-selected){${picked};text-decoration:underline;text-decoration-color:${accent};text-decoration-thickness:2px;text-decoration-skip-ink:none}` +
             `::highlight(colab-hover){background:${accentTint(20)};color:inherit;text-decoration:underline;text-decoration-color:${accentTint(45)};text-decoration-thickness:2px;text-decoration-skip-ink:none}` +
             `::highlight(colab-quiet){color:inherit;text-decoration:underline dashed;text-decoration-color:${accentTint(45)};text-decoration-thickness:1px;text-decoration-skip-ink:none}` +
             `
@@ -3789,6 +3795,13 @@
                 document.documentElement.addEventListener('pointerleave', endGesture);
                 document.addEventListener('visibilitychange', endGesture);
                 addEventListener('blur', endGesture);
+                addEventListener('blur', () => {
+                  if (!getSelection()?.isCollapsed)
+                    document.documentElement.dataset.colabPicked = '';
+                });
+                addEventListener('focus', () => {
+                  delete document.documentElement.dataset.colabPicked;
+                });
                 document.addEventListener('keyup', finishKeyboardSelection, true);
                 for (const type of READER_INPUT)
                   addEventListener(type, readerInput, { capture: true, passive: true });

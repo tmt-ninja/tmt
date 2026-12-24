@@ -368,6 +368,8 @@ the renderer handle's `select(id | null)`, which `router.tsx` calls with the ope
 posts `colab.render.select` (the frame accepts only the current request and an ID it holds); the
 frame paints that passage in `::highlight(colab-selected)` above the hover look, or on its overlay
 marks without the Highlight API, and rings that thread's lane marker (`data-colab-selected`).
+That look has its own ground and ink, so it reads on any color of the author's, and a selection takes it
+while the keyboard is outside the frame (`data-colab-picked`), as when its comment is written.
 `router.tsx` binds the renderer from the live view; `use-page-renderer.ts` mounts a fresh frame
 only when its frame key changes (the page, `layout`, page type, and `sourceFrameKey` in
 `renderer.ts`: a source that may hold a script, an inline handler or the runtime marker is keyed by
