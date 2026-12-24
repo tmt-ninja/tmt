@@ -45,6 +45,8 @@ func serveClient(ctx context.Context, argv []string, link *ops.TerminalLink, del
 	if err != nil {
 		return refused
 	}
+	// Before anything takes the writes: the frame's size may wait there already.
+	link.Snapshot(ptyprotocol.Size{Cols: clientCols, Rows: clientRows}, nil)
 	left := make(chan error, 1)
 	go func() { left <- command.Wait() }()
 	// Closing the terminal hangs up the client.
@@ -73,7 +75,6 @@ func serveClient(ctx context.Context, argv []string, link *ops.TerminalLink, del
 		}
 	}()
 
-	link.Snapshot(ptyprotocol.Size{Cols: clientCols, Rows: clientRows}, nil)
 	var said strings.Builder
 	chunk, tmux, asked := make([]byte, ptyprotocol.MaxOutput), false, false
 	for {

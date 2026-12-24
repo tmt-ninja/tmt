@@ -91,6 +91,26 @@ func TestClientTakesInputAndLeavesWithTheFrame(t *testing.T) {
 	}
 }
 
+// The board draws the frame, and so sends its size, before the client starts.
+func TestClientTakesASizeThatWaitsForIt(t *testing.T) {
+	// Often enough for the writes to be taken at any moment of the start.
+	for range 100 {
+		link := ops.NewTerminalLink(8)
+		link.Resize(ptyprotocol.Size{Cols: 100, Rows: 30})
+		shown := make(chan string, 1)
+		go func() {
+			shown <- serveClient(t.Context(), []string{"/bin/sh", "-c",
+				`until test "$(stty size)" = "30 100"; do sleep 0.01; done`}, link, func(ops.BoardEvent) bool { return true })
+		}()
+		if text := waitText(t, shown); text != "" {
+			t.Fatalf("the client says %q", text)
+		}
+		if _, there := link.Line(29); !there {
+			t.Fatal("the screen has not the size of the frame")
+		}
+	}
+}
+
 func TestClientAsksBeforeItDraws(t *testing.T) {
 	link := ops.NewTerminalLink(8)
 	ctx, cancel := context.WithCancel(t.Context())
