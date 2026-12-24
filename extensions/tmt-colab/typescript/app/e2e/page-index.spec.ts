@@ -84,6 +84,25 @@ for (const width of [1440, 390])
     }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme });
+
+    const cdp8953=await page.context().newCDPSession(page);
+    await cdp8953.send('Emulation.setCPUThrottlingRate',{rate:4});
+    page.on('console',msg=>{ if(msg.text().startsWith('PROBE'))console.log('8953',test.info().repeatEachIndex,msg.text().slice(0,600)) });
+    page.on('pageerror',e=>console.log('8953',test.info().repeatEachIndex,'pageerror',e.message.slice(0,180)));
+
+      await page.addInitScript(()=>{
+        let adds=0, removes=0, batches=0, prev=0;
+        new MutationObserver(entries=>{
+          batches++;
+          for(const e of entries){adds+=e.addedNodes.length; removes+=e.removedNodes.length}
+        }).observe(document,{childList:true,subtree:true});
+        const report=(what:string)=>console.log('PROBE list',what,Math.round(performance.now()),adds,removes,batches,document.querySelectorAll('[data-page-id]').length,(document.activeElement as HTMLElement)?.getAttribute('aria-rowindex'));
+        addEventListener('keydown',e=>report(e.key),true);
+        addEventListener('scroll',()=>report('scroll'),true);
+        new PerformanceObserver(list=>{for(const e of list.getEntries())if(e.duration>350)report('long-'+Math.round(e.duration))}).observe({type:'longtask'});
+        const tick=(t:number)=>{if(prev&&t-prev>500)report('gap-'+Math.round(t-prev));prev=t;requestAnimationFrame(tick)};
+        requestAnimationFrame(tick);
+      });
       await page.goto('/');
       await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
       await page.evaluate(async () => {

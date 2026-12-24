@@ -846,6 +846,23 @@ test('Work tabs scroll from the keyboard and restore their exact position on bro
     const owner = await pairBrowser(world, 'work-keyboard-scroll');
     seedWorkScrollCatalog(world);
     const page = await owner.context.newPage();
+
+    const cdp8938=await page.context().newCDPSession(page);
+    await cdp8938.send('Emulation.setCPUThrottlingRate',{rate:3});
+    page.on('console',msg=>{ if(msg.text().startsWith('PROBE'))console.log('8938',test.info().repeatEachIndex,msg.text().slice(0,600)) });
+    page.on('pageerror',e=>console.log('8938',test.info().repeatEachIndex,'pageerror',e.message.slice(0,180)));
+
+    await page.addInitScript(()=>{
+      const rec=(event:Event)=>{
+        const frame=document.querySelector('.work-frame');
+        if(!frame || (event.type==='keydown' && (event as KeyboardEvent).key!=='PageDown'))return;
+        const describe=(t:EventTarget|null)=> t instanceof Element?t.tagName+':'+t.className.toString().slice(0,44):'?';
+        const report=(when:string)=>console.log('PROBE work',when,Math.round(performance.now()),innerWidth,location.pathname,describe(event.target),describe(document.activeElement),event.defaultPrevented,frame.isConnected,frame.hasAttribute('data-test-scroll-ended'),frame.scrollTop,!!frame.closest('[inert]'));
+        report(event.type);
+        if(event.type==='keydown')requestAnimationFrame(()=>report('next'));
+      };
+      for(const k of ['keydown','scrollend'])addEventListener(k,rec,true);
+    });
     const shellMain = page.locator('.tmt-ui-shell-main');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const frame = shellMain.locator('.work-frame');

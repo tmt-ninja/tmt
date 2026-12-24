@@ -7457,6 +7457,23 @@ for (const [width, theme] of [
         }
       }).observe({ type: 'layout-shift', buffered: true });
     });
+
+    const cdp8856=await page.context().newCDPSession(page);
+    await cdp8856.send('Emulation.setCPUThrottlingRate',{rate:4});
+    page.on('console',msg=>{ if(msg.text().startsWith('PROBE'))console.log('8856',test.info().repeatEachIndex,msg.text().slice(0,600)) });
+    page.on('pageerror',e=>console.log('8856',test.info().repeatEachIndex,'pageerror',e.message.slice(0,180)));
+
+    page.on('requestfinished',r=>{
+      if(r.url().includes('/assets/colab-runtime'))console.log('CHUNK',test.info().repeatEachIndex,r.url().split('/').pop(),r.timing().responseStart,r.timing().responseEnd);
+    });
+    await page.addInitScript(()=>{
+      let last='';
+      new MutationObserver(()=>{
+        const box=document.querySelector('[data-block-id="mock"] .tmt-block-mockup-frame');
+        const state=box?.getAttribute('aria-busy')+':'+!!box?.querySelector('iframe');
+        if(box&&last!==state){last=state;console.log('PROBE mock',performance.now(),state)}
+      }).observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-busy']});
+    });
     await servePageRuntime(page);
     await page.goto(fixturePage);
     await page.evaluate(async () => {

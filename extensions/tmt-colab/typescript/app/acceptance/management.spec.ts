@@ -212,6 +212,23 @@ for (const action of ['manual state', 'source', 'Chat', 'block typing'] as const
         await page.reload();
         await expect(block).toHaveText('Plan edits continued');
       } else if (action === 'manual state') {
+
+    const cdp8890=await page.context().newCDPSession(page);
+    await cdp8890.send('Emulation.setCPUThrottlingRate',{rate:4});
+    page.on('console',msg=>{ if(msg.text().startsWith('PROBE'))console.log('8890',test.info().repeatEachIndex,msg.text().slice(0,600)) });
+    page.on('pageerror',e=>console.log('8890',test.info().repeatEachIndex,'pageerror',e.message.slice(0,180)));
+
+        await page.evaluate(()=>{
+          const label=(n:EventTarget|null)=>n instanceof Element ? [n.tagName,n.getAttribute('role'),n.getAttribute('aria-label'),n.getAttribute('aria-expanded'),n.className?.toString().slice(0,45)].join('/'):'none';
+          for(const kind of ['focusin','focusout','pointerdown','pointerup','click','keydown']) document.addEventListener(kind,e=>console.log('PROBE',Math.round(performance.now()),kind,label(e.target),label(document.activeElement)),true);
+          let last='',button:Element|null=null;
+          new MutationObserver(()=>{
+            const next=document.querySelector('button[aria-label^="Page state:"]');
+            const info=[document.querySelector('.page-connection .status-label')?.textContent,document.querySelectorAll('[role=menuitemradio]').length,label(next),document.querySelectorAll('[role=dialog]').length].join(',');
+            if(last!==info||button!==next)console.log('PROBE state',Math.round(performance.now()),info,button!==next?'replaced':'same');
+            button=next;last=info;
+          }).observe(document.body,{childList:true,attributes:true,subtree:true,attributeFilter:['aria-expanded','data-state'],characterData:true});
+        });
         await allowLinksInOtherTab(page);
         await page.getByRole('button', { name: 'More', exact: true }).click();
         await page.getByRole('menuitem', { name: 'Manual page state…' }).click();
