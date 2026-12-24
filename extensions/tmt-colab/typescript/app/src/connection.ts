@@ -174,6 +174,8 @@ export interface RetainedFold {
   readonly fold: Fold;
   readonly baseline: string | null;
   readonly projection: Projection;
+  /** The size of the updates the fold holds. */
+  readonly bytes: number;
 }
 
 interface SaveRequest {
@@ -211,6 +213,7 @@ export class Connection {
   readonly fold: Fold;
   #running = 0;
   #resume: RetainedFold | undefined;
+  #foldBytes = 0;
   #retain: ((state: RetainedFold) => void) | undefined;
   #reuseView: ((previous: Admission) => boolean) | undefined;
   #objectFetch = new AbortController();
@@ -299,6 +302,7 @@ export class Connection {
     this.objects = reconnect?.resume?.objects.continueWith(admission) ?? new Objects(admission);
     this.fold = reconnect?.resume?.fold ?? new Fold();
     this.#resume = reconnect?.resume;
+    this.#foldBytes = this.#resume?.bytes ?? 0;
     this.#retain = reconnect?.retain;
     this.#reuseView = reconnect?.reuseView;
     this.#catchup = new Catchup(admission, sharing, this.objects, admission.epoch, reading);
@@ -572,6 +576,7 @@ export class Connection {
       if (!this.#stopped) this.#emit(this.#projection);
       return;
     }
+    this.#foldBytes += update.update.length;
     try {
       const projection = await this.fold.run({ type: 'apply', ...this.#batch([update]) }, true);
       if (!this.#stopped) this.#emit(projection);
@@ -618,6 +623,7 @@ export class Connection {
       try {
         const baseline = this.#catchup.baseline;
         const resume = this.#resume;
+        this.#foldBytes += this.#catchup.bytes;
         if (resume && this.#catchup.baselineIdentity !== resume.baseline)
           throw new ResumeRejected('Retained page baseline changed');
         // The retained fold stops being restartable when this attempt begins mutating it.
@@ -1133,6 +1139,7 @@ export class Connection {
           fold: this.fold,
           baseline: this.#catchup.baselineIdentity,
           projection: this.#projection,
+          bytes: this.#foldBytes,
         }
       : null;
   }
