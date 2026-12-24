@@ -21,11 +21,13 @@ function requestKey(failure: MessageSendFailure) {
 export function ThreadSendFailureProvider({ children }: { children: ReactNode }) {
   const [failures, setFailures] = useState<ReadonlyMap<string, MessageSendFailure>>(new Map());
   const pending = useRef(new Set<string>());
+  const asking = useRef(new Map<string, Promise<void>>());
   const [, updatePending] = useState(0);
   return (
     <ThreadSendFailureContext
       value={{
         entries: [...failures.values()],
+        asking: asking.current,
         record(failure) {
           setFailures((previous) => new Map(previous).set(requestKey(failure), failure));
         },

@@ -340,6 +340,9 @@ export function useAnnotations({
   function continueAnnotation(key: string, ref: DiscussionRef, nextDraft?: ComposerEdit) {
     const value = annotationsRef.current.find((item) => item.key === key);
     if (!value) return;
+    // Its composer goes with it, and reports nothing more: what is left of the send is the thread's.
+    sending.current.delete(key);
+    recorded.current.delete(key);
     if (unsent.current.delete(key)) setSendVersion((n) => n + 1);
     keepDraft(annotationKey(value), null);
     if (nextDraft?.value.trim() && nextDraft.edited !== false)

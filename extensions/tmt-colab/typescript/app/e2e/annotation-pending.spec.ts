@@ -3,6 +3,7 @@ import { receivesCenterHit } from '../test/layer-order.js';
 import { capturePath } from './captures.js';
 import { pageAction } from '../test/page-actions.js';
 import { text } from '../src/strings.js';
+import { destination } from '../test/ask-fixtures.js';
 import {
   backToComments,
   commentsClose,
@@ -187,6 +188,76 @@ for (const width of [1440, 390])
     await expect(dialog(page)).toHaveCount(0);
     expect(await drawn(discussionThread(page), 'comment-entry')).toEqual(sending);
   });
+
+// #9222: the window is done when the comment is stored. Its agents are asked one after the other
+// behind it, and the discussion that took its place shows how each of them goes.
+test.describe('a comment for two agents', () => {
+  const agents = ['Alpha', 'Beta'].map((agentName, at) => ({
+    ...destination(),
+    agent: `30000000-0000-4000-8000-00000000000${at + 1}`,
+    agentName,
+    presence: 'active' as const,
+  }));
+  const asked = (page: Page) =>
+    page.evaluate(async (fixture) => (await import(fixture)).proof().sends.length, fixture);
+
+  test('closes once it is stored, and a reply waits for its agents', async ({ page }) => {
+    await page.goto('/');
+    await run(page, 'mount', { agents });
+    await annotate(page, FIRST);
+    await input(page).fill('@Alpha @Beta One question.');
+    await run(page, 'pausePrepare');
+    await input(page).press('Enter');
+    await expect(dialog(page)).toHaveCount(0);
+    const thread = discussionThread(page);
+    await expect(thread.getByTestId('comment-entry')).toHaveCount(1);
+    await expect(thread.getByTestId('comment-entry')).toContainText('One question.');
+    expect(await asked(page), 'no agent has been asked yet').toBe(0);
+    const reply = thread.getByRole('combobox', { name: 'Message', exact: true });
+    await reply.fill('@Alpha And one more.');
+    await reply.press('Enter');
+    await expect(thread.getByTestId('comment-entry')).toHaveCount(2);
+    await run(page, 'resumePrepare');
+    await expect.poll(() => asked(page)).toBe(3);
+    const order = await page.evaluate(
+      async (fixture) => JSON.stringify((await import(fixture)).proof().sends),
+      fixture,
+    );
+    expect(order.indexOf('And one more.')).toBeGreaterThan(order.lastIndexOf('One question.'));
+  });
+
+  test('an agent that could not be asked is at the comment, with the way to ask again', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await run(page, 'mount', { agents, prepareFailures: 1 });
+    await annotate(page, FIRST);
+    await input(page).fill('@Alpha @Beta One question.');
+    await input(page).press('Enter');
+    await expect(dialog(page)).toHaveCount(0);
+    const thread = discussionThread(page);
+    const failure = thread.getByTestId('recipient-failure');
+    await expect(failure).toHaveCount(1);
+    await expect(failure).toContainText('Alpha · Not delivered');
+    await expect.poll(() => asked(page)).toBe(1);
+    await thread.getByRole('button', { name: 'Ask again', exact: true }).click();
+    await expect.poll(() => asked(page)).toBe(2);
+    await expect(failure).toHaveCount(0);
+  });
+
+  test('a comment that cannot be stored keeps the window and its text', async ({ page }) => {
+    await page.goto('/');
+    await run(page, 'mount', { agents });
+    await annotate(page, FIRST);
+    await input(page).fill('@Alpha @Beta One question.');
+    await run(page, 'failNextReply');
+    await input(page).press('Enter');
+    const row = dialog(page).getByTestId('comment-echo');
+    await expect(row.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+    await expect(row).toContainText('One question.');
+    expect(await asked(page)).toBe(0);
+  });
+});
 
 // The recipient line changes its words as a message is typed (nobody asked, an unknown name, a
 // chosen agent). It stays one line, so the field above it and the history never move (#7415).

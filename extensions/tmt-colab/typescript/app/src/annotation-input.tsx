@@ -473,6 +473,7 @@ export function AnnotationInput({
     let retained: string | undefined;
     let finishDispatch = () => {};
     let asking = false;
+    let handedOver = false;
     // Gives up this send's fence once; a later send's fence is its own.
     const release = () => {
       if (!ownsSend) return;
@@ -621,17 +622,35 @@ export function AnnotationInput({
       }
       if (!separate) files.committed();
       // Messages reach their agents in the order they were sent: this send's Asks start once the
-      // previous send from this composer has finished asking.
-      const previous = dispatched.current;
-      dispatched.current = new Promise<void>((resolve) => (finishDispatch = resolve));
+      // previous send from this composer, or into this discussion, has finished asking.
+      const discussionKey = `${origin.thread.writer}:${origin.thread.id}`;
+      const previous = Promise.all([
+        dispatched.current,
+        threadFailures?.asking.get(discussionKey),
+      ]);
+      const own = new Promise<void>((resolve) => (finishDispatch = resolve));
+      dispatched.current = own;
+      threadFailures?.asking.set(discussionKey, own);
+      void own.then(() => {
+        if (threadFailures?.asking.get(discussionKey) === own)
+          threadFailures.asking.delete(discussionKey);
+      });
       asking = true;
       setDeliveringCount(++delivering.current);
       if (chat && echoed) {
         // Recorded and shown: its recipients' delivery settles on that row, so Chat takes the next
-        // message now instead of waiting for every agent to be reached (#7489). A thread's or an
-        // annotation's composer keeps its send until the Asks are done, as before.
+        // message now instead of waiting for every agent to be reached (#7489). A thread's composer
+        // keeps its send until the Asks are done.
         setError(undefined);
         release();
+      }
+      const next = () =>
+        sameComposerContent(current, latestEdit.current) ? undefined : latestEdit.current;
+      if (!chat && !captured.thread && threadFailures) {
+        // Stored: the new discussion takes over from this window and shows each agent's delivery,
+        // also one that fails, while the Asks go on here (#9222).
+        handedOver = true;
+        committed(origin.thread, next());
       }
       await previous;
       const deliveries: MessageEcho['deliveries'][number][] = [];
@@ -664,10 +683,7 @@ export function AnnotationInput({
       failures.forEach(recordFailure);
       if (!separate && !echoed && sameComposerContent(current, latestEdit.current)) clearDraft();
       if (!(chat && echoed)) setError(undefined);
-      committed(
-        origin.thread,
-        sameComposerContent(current, latestEdit.current) ? undefined : latestEdit.current,
-      );
+      if (!handedOver) committed(origin.thread, next());
     } catch (failure) {
       if (!origin && failure instanceof AttachmentStaleError) {
         files.stale(failure.attachmentIds);
