@@ -259,3 +259,21 @@ func TestADamagedLeaseIsReplacedByTheLockHolder(t *testing.T) {
 		t.Fatalf("the next clock = %+v", status)
 	}
 }
+
+func TestAStartWaitsForAClockThatGivesUpItsLock(t *testing.T) {
+	root := backgroundRoot(t)
+	lease := holdClock(t, root, "run", uint64(time.Now().UnixMilli()))
+	if err := lease.dir.Remove(recordName); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(200*time.Millisecond, func() { _ = lease.lock.Close() })
+	started := 0
+	starter := Starter{Executable: fixtureProgram(t), Spawn: func(string, []string, []string) error {
+		started++
+		_, err := ChangeService(root, func(r *ServiceRecord) bool { r.Background = lease.holder.Token; return true })
+		return err
+	}}
+	if err := starter.Request(root, uint64(time.Now().UnixMilli())); err != nil || started != 1 {
+		t.Fatalf("started %d clocks, %v", started, err)
+	}
+}

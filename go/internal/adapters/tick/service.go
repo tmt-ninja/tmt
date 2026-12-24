@@ -245,7 +245,8 @@ func BeginRequestedStart(root home.Root, mode string, now uint64) (bool, error) 
 }
 
 // ending reports a clock that has to be gone, or to report, before a requested
-// start is complete: one that was asked to end, or one that is starting.
+// start is complete: one that was asked to end, one between its record and the
+// lock, or one that is starting.
 func ending(root home.Root, now uint64) (bool, error) {
 	record, err := ReadService(root)
 	if err != nil || record.StoppedAtMs != nil {
@@ -256,7 +257,8 @@ func ending(root home.Root, now uint64) (bool, error) {
 		return false, err
 	}
 	held := clock.State == "running" || clock.State == "unconfirmed"
-	return record.starting(now) || held && clock.Holder != nil && clock.Holder.Token == record.EndToken, nil
+	// A clock takes its record away just before it gives up the lock.
+	return record.starting(now) || held && (clock.Holder == nil || clock.Holder.Token == record.EndToken), nil
 }
 
 // declineStart takes back the attempt of a clock that a stop overtook, so a

@@ -1,0 +1,65 @@
+{
+  "id": "QA-132",
+  "title": "No scheduled job is lost when many are due together, over a sleep, or after a stop and a start",
+  "area": "jobs",
+  "severity": "high",
+  "origin": [
+    8963
+  ],
+  "start": [
+    "One member with jobs.",
+    "Fake providers; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Let 16 jobs be due in the same minute while each command takes 5 s, or stop every program of TMT for 6 minutes and let it go on, or run `tmt service stop` and `tmt service start` right after each other.",
+    "Wait for the jobs."
+  ],
+  "expect": [
+    "Each job that was due runs once: all 16, and the one whose time passed during the sleep.",
+    "The job of each minute runs once for the whole sleep, not once per missed minute.",
+    "After each start a clock runs, and it still runs 3 s later."
+  ],
+  "symptom": [
+    "Some jobs of a full minute never run, and nothing says so.",
+    "A job at 09:00 does not run when the computer was asleep at 09:00.",
+    "`tmt service start` says that the clock runs, and then no job runs."
+  ],
+  "control": "The clock runs before the change, and at least one of the jobs that are due together runs.",
+  "proof": {
+    "fails_on": [],
+    "passes_on": []
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 900,
+  "run": "lost_jobs.py",
+  "variants": [
+    {
+      "name": "together",
+      "runs": 1,
+      "what": "16 jobs in one minute on a slow computer"
+    },
+    {
+      "name": "slept",
+      "runs": 1,
+      "what": "a sleep of more than 6 minutes over the time of a job"
+    },
+    {
+      "name": "stop-start",
+      "runs": 3,
+      "what": "a start 0 to 3 s after a stop, eight times"
+    }
+  ],
+  "automated_by": "internal/adapters/tick/lost_test.go"
+}
