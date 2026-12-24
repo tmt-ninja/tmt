@@ -225,6 +225,45 @@ func TestAStopPausesBetweenTheStepsOfItsFiles(t *testing.T) {
 	}
 }
 
+func TestAPageOnItsWayHomeHoldsUpNoOther(t *testing.T) {
+	f, h := sharingFixture(t)
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	other := shares.Page{ID: id(2), Workspace: "home", Remote: id(3), State: shares.Shared, Addresses: []shares.Address{shares.NewAddress(shares.Browser, true, "")}}
+	must(t, f.keep(t.Context(), other))
+	asked := false
+	h.fail = func(method, path string) int {
+		if asked || method != "GET" || path == "pages" {
+			return 0
+		}
+		asked = true
+		h.Unlock() // the service answers others while it sends the page
+		defer h.Lock()
+		done := make(chan error, 1)
+		go func() {
+			_, err := f.applySharing(t.Context(), "share.end", other.ID, []byte(`{"address":"`+other.Addresses[0].ID+`"}`))
+			if err == nil {
+				_, err = f.applySharing(t.Context(), "share.read", id(1), []byte("{}"))
+			}
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(4 * time.Second):
+			t.Error("another page waited")
+		}
+		return 0
+	}
+	f.guestAction(t, 101, "share.stop", object{}, 200)
+	list, err := shares.Read(f.root)
+	must(t, err)
+	if left, err := list.Page(other.ID); !asked || err != nil || len(left.Addresses) != 0 || len(list.Pages) != 1 {
+		t.Fatal(asked, err, list.Pages)
+	}
+}
+
 func TestAFullStoreAtHomeIsNamed(t *testing.T) {
 	for limit, elsewhere := range map[extobjects.Limit]bool{extobjects.LimitNamespaceBytes: true, extobjects.LimitExtensionBytes: false} {
 		err := error(objectchannel.Refusal{Failure: extobjects.ErrorCode{Code: extobjects.CodeCapacity, Limit: limit}})

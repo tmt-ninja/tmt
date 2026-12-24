@@ -63,8 +63,9 @@ func (s *Server) applySharing(ctx context.Context, operation, id string, payload
 	if strict(payload, &in) != nil || !in.fits(operation) {
 		return nil, colabstore.ErrInvalid
 	}
-	s.sharing.Lock()
-	defer s.sharing.Unlock()
+	if operation != "share.read" { // which shows a page also while it comes home
+		defer s.sharing.lock(id)()
+	}
 	out := object{}
 	var err error
 	switch operation {
