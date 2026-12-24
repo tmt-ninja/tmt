@@ -331,10 +331,12 @@ function Page() {
             inset={bar.current?.offsetHeight ?? 0}
             control
             open={() => {
-              const quote = blockQuoteOf(words.range.toString());
-              about.current = words.range;
+              // The browser tells of the last keys a moment later, when the focus is here already.
+              const { block, range } = selectedWords(stage.current) ?? words;
+              const quote = blockQuoteOf(range.toString());
+              about.current = range;
               setWords(undefined);
-              show({ anchor: { block: words.block.dataset.blockId!, ...(quote && { quote }) } });
+              show({ anchor: { block: block.dataset.blockId!, ...(quote && { quote }) } });
             }}
           />
         )}

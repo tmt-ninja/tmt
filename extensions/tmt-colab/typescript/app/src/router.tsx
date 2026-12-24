@@ -2704,21 +2704,27 @@ function OpenPage({
   // title their window "Annotate the block"; a text selection's says "Annotate the selection".
   const blockQuote = useRef<Range | null>(null);
   const wholeBlocks = useRef(new Set<string>());
+  /** Takes the words that are selected now, if there are any. */
+  const readWords = useRef<() => void>(undefined);
   // A block page's text is its editor, in the parent document: a text selection in one block
   // offers the same Annotate control an HTML page's selection does, without Selection mode (#6611).
   useEffect(() => {
     if (!blockPage || !canSelect) return;
     let reported = false;
     blockQuote.current = null;
+    const read = () => {
+      const words = selectedWords(structuredStage.current);
+      if (!words) return false;
+      const { block, range } = words;
+      reported = selectBlockRef.current(range.toString(), block, range.getBoundingClientRect());
+      if (reported) blockQuote.current = range;
+      return true;
+    };
+    readWords.current = read;
     const change = () => {
       // An open window moves focus to its composer; that is not a new selection.
       if (annotationRef.current || document.activeElement?.closest('.selection-control')) return;
-      const words = selectedWords(structuredStage.current);
-      if (words) {
-        const { block, range } = words;
-        reported = selectBlockRef.current(range.toString(), block, range.getBoundingClientRect());
-        if (reported) blockQuote.current = range;
-      } else if (reported) {
+      if (!read() && reported) {
         reported = false;
         onSelection(null, null);
       }
@@ -2726,6 +2732,7 @@ function OpenPage({
     document.addEventListener('selectionchange', change);
     return () => {
       document.removeEventListener('selectionchange', change);
+      readWords.current = undefined;
       if (reported) onSelection(null, null);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onSelection only sets state
@@ -4965,7 +4972,11 @@ function OpenPage({
           structured={view.pageType === 'blocks'}
           rectangle={rectangle}
           inset={toolbar.current?.offsetHeight ?? 0}
-          open={annotate}
+          open={() => {
+            // The browser tells of the last keys a moment later, when the focus is here already.
+            readWords.current?.();
+            annotate();
+          }}
           control={annotationControl}
         />
       )}

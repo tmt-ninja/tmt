@@ -1534,8 +1534,20 @@ pageTest('a comment on a structured block survives reopening', async ({ runPage 
     // The keyboard path selects the same way.
     await block.getByText('Review this release before launch.').click();
     await page.keyboard.press(textEnd);
-    for (const _ of 'launch.') await page.keyboard.press('Shift+ArrowLeft');
-    await page.getByRole('button', { name: 'Annotate', exact: true }).click();
+    await page.keyboard.press('Shift+ArrowLeft');
+    const annotate = page.getByRole('button', { name: 'Annotate', exact: true });
+    await expect(annotate).toBeVisible();
+    // The browser tells of the other keys when the control has the focus already (#9168).
+    await page.evaluate(() => {
+      const late = (event: Event) => event.stopImmediatePropagation();
+      addEventListener('selectionchange', late, true);
+      addEventListener('focusin', () => removeEventListener('selectionchange', late, true), {
+        once: true,
+      });
+    });
+    for (let n = 1; n < 'launch.'.length; n++) await page.keyboard.press('Shift+ArrowLeft');
+    await annotate.focus();
+    await page.keyboard.press('Enter');
     const annotation = page.getByRole('dialog', { name: 'Annotate selection' });
     // Titled and marked as an HTML page's selection: the quoted text stays marked while it is open.
     await expectNewWindow(annotation, 'Annotate the selection');
