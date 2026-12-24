@@ -117,6 +117,10 @@ frame keeps its old width until it has said where its line goes in the new one
 A panel's state draws the page view again, not the blocks: `still-blocks.tsx` draws them only when a
 prop that they show changes. A new prop for the blocks keeps its identity between renders; a handler
 written inline joins `HANDLERS`.
+What the page knows beside its blocks' content (comments, questions, image and work sources, the
+right to annotate) arrives after the first drawing: `page-facts.tsx` holds it, and the part that
+shows a fact reads it there with `usePageFact`. A tab switch draws each block once;
+`acceptance/block-draws.spec.ts` counts it and names the inputs behind a repeated drawing.
 
 On headers with a project group (`page-projects.tsx`), the group follows the title as one
 writer-only button: up to three 22px pills, a count of the rest, and Plus; an empty group
