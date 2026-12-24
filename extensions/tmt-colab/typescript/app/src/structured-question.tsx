@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AskBinding, PageAsk } from './ask-panel.js';
 import { QuestionRecipientPicker } from './question-recipient-picker.js';
 import { useQuestionRecipient } from './use-question-recipient.js';
-import type { PageBinding, PageView } from './transport.js';
+import type { PageBinding } from './transport.js';
 import type { BlockRecord } from './block-model.js';
 import {
   QUESTION_CHOICES,
@@ -37,7 +37,7 @@ export const renderedDescription = (value: string | undefined) =>
  * discussion, as the HTML page's question layer has them. */
 export interface QuestionPage {
   title: string;
-  questions?: readonly RegisteredQuestion[];
+  questions?: RegisteredQuestion[];
   threads?: readonly ThreadView[];
   discussionPending?: boolean;
   creator?: PageCreator;
@@ -49,8 +49,8 @@ export interface QuestionPage {
   /** No answer can be sent now (the page is not live, or this device may not write). */
   blocked: boolean;
   /** What a question's recipient is chosen through (the owner device's metadata frame): the page's
-   * view and its live binding. Absent, the editor shows the recipient and offers no choice. */
-  metadata?: { view: PageView; binding: PageBinding };
+   * live binding. Absent, the editor shows the recipient and offers no choice. */
+  metadata?: PageBinding;
 }
 
 /**
@@ -337,7 +337,7 @@ export function QuestionEditor({
   const entry = page?.questions?.find((value) => value.id === question.id);
   const creator = page && questionCreator(page, text.unknownAuthor);
   const recipient = (entry?.agent ?? creator)?.name;
-  const recipients = useQuestionRecipient(page?.metadata?.view, page?.metadata?.binding);
+  const recipients = useQuestionRecipient(page?.metadata && page, page?.metadata);
   return (
     <QuestionBlockEditor
       title={question.title}
