@@ -60,11 +60,12 @@ type Writer struct {
 	Hash     []byte
 }
 
-// Who made a change, to show it. It proves nothing. Without a name nobody knows.
+// Who made a change. The name is only to show, and may be empty. Guest is what
+// lets a guest bring back what they deleted.
 type Who struct {
 	Name  string `json:"name"`
 	Agent bool   `json:"agent,omitempty"`
-	Guest string `json:"guest,omitempty"` // the member, for a guest of the page
+	Guest string `json:"guest,omitempty"` // for a guest of the page, the writer of their comments
 }
 
 // Trashed is a deleted block, and who deleted it.

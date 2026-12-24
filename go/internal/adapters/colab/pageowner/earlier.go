@@ -70,7 +70,7 @@ func (p *Page) EarlierTexts(ctx context.Context, s *Sub, id string, now uint64) 
 		if size += len(v.Value); size > earlierBytes && len(out) > 0 {
 			break
 		}
-		out = append(out, EarlierText{v.Revision, v.At, v.Who, block["text"]})
+		out = append(out, EarlierText{v.Revision, v.At, named(v.Who), block["text"]})
 	}
 	return out, nil
 }
@@ -114,8 +114,16 @@ func (p *Page) RemovedBlocks(ctx context.Context, s *Sub, now uint64) ([]Removed
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Removed{id, at, row.Who, block, under[id]})
+		out = append(out, Removed{id, at, named(row.Who), block, under[id]})
 	}
 	slices.SortFunc(out, func(a, b Removed) int { return cmp.Or(cmp.Compare(b.At, a.At), cmp.Compare(a.ID, b.ID)) })
 	return out, nil
+}
+
+// named is who it was as a reader sees it: nobody without a name.
+func named(w pagestore.Who) pagestore.Who {
+	if w.Name == "" {
+		return pagestore.Who{}
+	}
+	return pagestore.Who{Name: w.Name, Agent: w.Agent}
 }

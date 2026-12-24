@@ -180,6 +180,41 @@ test('a comment has the name that was given, and only its writer can change it',
   await expect(kim.getByTestId('comment-entry')).not.toContainText('You');
 });
 
+test('a visitor without a name takes back what they deleted, and nobody else can', async ({
+  browser,
+}) => {
+  const { edit } = await service.publish();
+  const [sam, kim] = await Promise.all([visitor(browser, edit.url), visitor(browser, edit.url)]);
+  const remove = async () => {
+    await block(sam, SECOND).hover();
+    await sam.locator('[data-grip]').first().click();
+    await sam
+      .getByRole('menu', { name: 'Block actions' })
+      .getByRole('menuitem', { name: /^Delete/ })
+      .click();
+    for (const page of [sam, kim]) await expect(block(page, SECOND)).toHaveCount(0);
+  };
+  const back = async () => {
+    for (const page of [sam, kim]) await expect(block(page, SECOND)).toContainText('More.');
+  };
+  await back();
+  await remove();
+  await sam.getByRole('button', { name: /^Undo/ }).click();
+  await back();
+  await remove();
+  // Kim's Undo takes back only what Kim did.
+  await typeAtEnd(kim, INTRO, ' From Kim.');
+  await expect(block(sam, INTRO)).toContainText('Start. From Kim.');
+  for (let n = 0; n < 4; n++) await kim.keyboard.press('ControlOrMeta+z');
+  await expect(block(sam, INTRO)).not.toContainText('From Kim.');
+  await typeAtEnd(kim, INTRO, ' Later.');
+  await expect(block(sam, INTRO)).toContainText('Later.');
+  await expect(block(sam, SECOND)).toHaveCount(0);
+  await sam.keyboard.press('ControlOrMeta+z');
+  await back();
+  await expect(sam.getByText('Only the page’s owner can change that')).toHaveCount(0);
+});
+
 test('an ended link closes the page at once, and the other one goes on', async ({ browser }) => {
   const { edit, view } = await service.publish();
   const [sam, reader] = await Promise.all([visitor(browser, edit.url), visitor(browser, view.url)]);

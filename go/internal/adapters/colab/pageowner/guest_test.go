@@ -46,10 +46,17 @@ func withGuest(t *testing.T, blocks object) *guestPage {
 
 func (g *guestPage) join() Joined {
 	g.Helper()
-	s, j, err := g.page.JoinGuest(g.Context(), guestMember, guestDevice, "Sam", guestTab, true, start)
-	must(g, err)
-	g.guest, g.numbers[s] = s, j.Last
+	var j Joined
+	g.guest, j = g.joinAs(guestMember, "Sam", guestTab)
 	return j
+}
+
+func (g *guestPage) joinAs(person, name, writer string) (*Sub, Joined) {
+	g.Helper()
+	s, j, err := g.page.JoinGuest(g.Context(), guestMember, guestDevice, person, name, writer, true, start)
+	must(g, err)
+	g.numbers[s] = j.Last
+	return s, j
 }
 
 func (g *guestPage) change(from *Sub, ops ...colabschema.PageOp) error {
@@ -138,6 +145,49 @@ func TestAGuestBringsBackOnlyWhatTheyDeleted(t *testing.T) {
 	}
 }
 
+// Everybody at one address is one member. Their name tells nobody apart, and
+// whoever has no identity is nobody.
+func TestADeletedBlockComesBackOnlyForThePersonWhoDeletedIt(t *testing.T) {
+	const first, second = "50000000-0000-4000-8000-000000000001", "50000000-0000-4000-8000-000000000002"
+	tab := func(n string) string { return guestTab[:35] + n }
+	del, restore := object{"op": "delete", "id": blockID(1)}, object{"op": "restore", "id": blockID(1)}
+	for _, v := range []struct{ what, person, name, other, otherName string }{
+		{"no names", first, "", second, ""},
+		{"one name", first, "Sam", second, "Sam"},
+		{"two names", first, "Sam", second, "Kim"},
+		{"the other has no identity", first, "", "", ""},
+	} {
+		t.Run(v.what, func(t *testing.T) {
+			g := withGuest(t, fourBlocks())
+			mine, _ := g.joinAs(v.person, v.name, tab("3"))
+			must(t, g.change(mine, blockOps(del)))
+			g.guest, _ = g.joinAs(v.other, v.otherName, tab("4"))
+			g.refused("another person's deleted block", restore)
+			g.page = reopen(t, g.store) // what was stored decides, in a new tab too
+			mine, _ = g.joinAs(v.person, v.name, tab("5"))
+			must(t, g.change(mine, blockOps(restore)))
+		})
+	}
+	t.Run("nobody has an identity", func(t *testing.T) {
+		g := withGuest(t, fourBlocks())
+		mine, _ := g.joinAs("", "", tab("3"))
+		must(t, g.change(mine, blockOps(del)))
+		g.guest = mine
+		g.refused("a block that nobody deleted", restore)
+	})
+	t.Run("the owner", func(t *testing.T) {
+		g := withGuest(t, fourBlocks())
+		mine, _ := g.joinAs(first, "", tab("3"))
+		must(t, g.change(mine, blockOps(del)))
+		list, err := g.page.RemovedBlocks(t.Context(), g.owner, start)
+		must(t, err)
+		if raw, _ := json.Marshal(list); len(list) != 1 || strings.Contains(string(raw), `"who"`) || strings.Contains(string(raw), first) {
+			t.Fatalf("%s", raw) // nobody has a name to show
+		}
+		must(t, g.change(g.owner, blockOps(restore)))
+	})
+}
+
 func TestAGuestGetsThePageAndNothingBeside(t *testing.T) {
 	g := withGuest(t, fourBlocks())
 	g.page.now.Meta["pageState"] = "in-progress"
@@ -173,7 +223,7 @@ func TestARemovedGuestChangesNothing(t *testing.T) {
 	}
 	must(t, g.change(g.owner, typed))
 	again := reopen(t, g.store)
-	if _, _, err := again.JoinGuest(t.Context(), guestMember, guestDevice, "Sam", ownerTab[:35]+"9", true, start); !errors.Is(err, ErrDenied) {
+	if _, _, err := again.JoinGuest(t.Context(), guestMember, guestDevice, guestMember, "Sam", ownerTab[:35]+"9", true, start); !errors.Is(err, ErrDenied) {
 		t.Fatal(err)
 	}
 	if now, _ := again.View(); !slices.Equal([]rune(letters(now.Blocks[blockID(0)].(object))), []rune("xStart.")) {

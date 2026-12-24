@@ -2305,7 +2305,8 @@ message, or a field that is not listed, ends the connection.
 - **A change** is checked by its result, whatever the operations were. A guest changes the title and blocks. `mockup`,
   `question` and `work-bundle` blocks they only move. They edit the text of a heading or a to-do and tick it, but do not
   set, change or remove `topic` or `assignee`, nor delete a block that has one. They add no reference to a file that the page does not show. They
-  restore what they deleted, and nothing that others did. What is refused has the code `COLAB_GUEST`.
+  restore what they deleted, with a name or without, and nothing that others did. What is refused has the code `COLAB_GUEST`.
+  Who deleted a block is kept as the writer of their comments, never as their name.
 - **A comment** is `{block[, quote], body}` for a new thread, `{thread:{writer,id}, body}` for a reply, `{message, revision, body}` for
   an edit and `{message, revision, delete:true}` to delete, the last two only for the guest's own. The serve makes
   the record, so it has no file, question, status or request in it. The same `operation` again stores nothing more.
