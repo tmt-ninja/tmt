@@ -24,7 +24,7 @@ const run = (id: number, commit: number, fields: Record<string, unknown> = {}) =
   ...fields,
 });
 // The push CI run of commit n, created when it landed.
-const push = (n: number, conclusion: string | null = 'cancelled', status = 'completed') => ({
+const push = (n: number, conclusion: string | null = 'success', status = 'completed') => ({
   id: n + 1,
   head_sha: sha(n),
   created_at: new Date(n * MINUTE).toISOString(),
@@ -40,15 +40,19 @@ const decide = ({
   status = 'completed',
   pushed = undefined as number[] | undefined,
   docs = [] as number[],
+  later = [] as ReturnType<typeof push>[],
   minute = undefined as number | undefined,
 }) =>
   decideColabBatch({
     history: history(head),
     runs,
     // Every commit was its own push unless `pushed` names the pushes' heads.
-    pushes: (pushed ?? Array.from({ length: head + 1 }, (_, n) => n)).map((n) =>
-      n === head ? push(n, last, status) : push(n)
-    ),
+    pushes: [
+      ...(pushed ?? Array.from({ length: head + 1 }, (_, n) => n)).map((n) =>
+        n === head ? push(n, last, status) : push(n)
+      ),
+      ...later,
+    ],
     now: (minute ?? head) * MINUTE,
     affects: (base, to) => {
       for (let n = parseInt(base, 16) + 1; n <= parseInt(to, 16); n += 1)
@@ -70,6 +74,17 @@ describe('the Colab batch run decision (#8829)', () => {
         action: 'wait',
         reason: 'main is still moving',
       });
+  });
+
+  it('takes no finished run behind the head for quiet (#9007)', () => {
+    // Many merges in a row: earlier runs finished, the newest still waits.
+    expect(decide({ head: 5, last: null, status: 'pending', minute: 10 }).action).toBe('wait');
+    // One merge during a run, pushed after this checkout: the head's finished run is not quiet.
+    expect(decide({ later: [push(4, null, 'pending')], minute: 10 }).action).toBe('wait');
+    // A red run behind the head, then the head's own result.
+    const red = { head: 3, pushed: [0, 2, 3], minute: 10 };
+    expect(decide({ ...red, last: null, status: 'in_progress' }).action).toBe('wait');
+    expect(decide(red)).toMatchObject({ action: 'dispatch', sha: sha(3) });
   });
 
   it('runs at the limit, counted from the first untested merge that affects the suites', () => {
@@ -150,16 +165,14 @@ describe('the quiet signal (#8829)', () => {
   const workflow = (name: string) =>
     readFileSync(new URL(`../../../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
 
-  // The batch run reads "CI finished" as "no merge came": that holds only while a push to main
-  // cancels the previous main run.
-  it('rests on main CI being cancelled by the next push', () => {
+  // A push leaves the running main run alone and replaces only the waiting one, so a finished
+  // head run means no merge came while it waited and ran.
+  it('rests on main CI finishing, with one run waiting per group (#9007)', () => {
     const concurrency = /^concurrency:\n([\s\S]*?)\n\n/m.exec(workflow('ci'))![1];
     expect(concurrency).toContain(
       "github.event_name == 'push' && github.ref == 'refs/heads/main' && 'ci-main-verification'"
     );
-    expect(concurrency).toContain(
-      "cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}"
-    );
+    expect(concurrency).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
     expect(workflow('colab-batch')).toContain('workflows: [CI, Colab browser verification]');
     expect(workflow('ci')).toMatch(/^name: CI$/m);
   });

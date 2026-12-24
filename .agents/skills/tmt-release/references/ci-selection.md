@@ -308,11 +308,15 @@ reruns E2E that its merge group skipped.
 
 ## Trusted main verification
 
-Each main push selects full CI only after a bounded read admits its SHA as current
-main. Newer pushes cancel older main runs. A cancelled run provides no verification
-evidence for its SHA. Collectors stop on workflow cancellation. The failure watch
-ignores cancelled main CI runs even if a collector failed during teardown. An
-individual job cancellation in an active run still fails verification.
+Main verification runs share one concurrency group and are never cancelled by a push. A running
+one finishes; GitHub keeps one more waiting and replaces it with the newest push, so a busy main
+still gets a full result once per run time. Every run that starts verifies its own commit, also when
+main has moved on: a waiting run that skipped a newer head could starve the group (#9007). Its result
+is evidence for that SHA only, never for the head, and releases do not read it. A replaced or manually
+cancelled run provides no verification evidence for its SHA. Collectors stop on workflow cancellation.
+The failure watch names the commit of a failed run and ignores cancelled main CI runs even if a
+collector failed during teardown. An individual job cancellation in an active run still fails
+verification.
 The selector checks for one successful
 `ci.yml` merge group on the identical SHA and reads its completed attempt. Missing,
 ambiguous or incomplete evidence runs the work again. Only successful matching
@@ -485,13 +489,14 @@ too.
 
 [Colab batch run](../../../../.github/workflows/colab-batch.yml) starts one `release_cut` dispatch
 of the newest main per batch of merges that select a Colab browser suite. Main's CI is the quiet
-signal: the next push cancels it, so a finished one (passed or failed) means no merge came for as
-long as CI takes. A cancelled one waits, up to 60 minutes after the first untested such merge
-landed. It decides again when a main CI run ends, and daily; a full run that a workflow token
-dispatched raises no event when it ends, so the next main CI run follows it up. It stores nothing: the tested
-commits are read from the release-pinned runs, so a lost event loses no merge, and no run starts
-while one is in progress. While the newest finished full run is red, one issue names the pull
-requests since the last green one and the `colab` gate holds releases.
+signal: main is quiet when the newest push run has finished (passed or failed) and is the head's, so
+no merge came while it waited and ran. A finished run behind the head is not quiet. Otherwise the
+batch waits, up to 60 minutes after the first untested such merge landed. It decides again when a
+main CI run ends, so a busy main can add one CI run time to that limit, and daily; a full run that a
+workflow token dispatched raises no event when it ends, so the next main CI run follows it up. It
+stores nothing: the tested commits are read from the release-pinned runs, so a lost event loses no
+merge, and no run starts while one is in progress. While the newest finished full run is red, one
+issue names the pull requests since the last green one and the `colab` gate holds releases.
 [`colab-batch.mjs`](../../../../typescript/scripts/colab-batch.mjs) owns the decision.
 
 ## Gate-time budgets
