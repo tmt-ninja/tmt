@@ -269,7 +269,11 @@ func (s *Server) sharingView(ctx context.Context, id string) (object, error) {
 			}
 			shown = append(shown, row)
 		}
-		view["shared"] = object{"workspace": p.Workspace, "reachable": err == nil, "addresses": shown}
+		shared := object{"workspace": p.Workspace, "reachable": err == nil, "addresses": shown}
+		if p.State != shares.Shared && s.sharing.held(id) {
+			shared["busy"] = true
+		}
+		view["shared"] = shared
 		return view, nil
 	}
 	v, err := s.owner.Read(ctx, id)
@@ -285,6 +289,13 @@ func (s *Server) sharingView(ctx context.Context, id string) (object, error) {
 		view["goes"] = o.summary()
 	}
 	return view, nil
+}
+
+// held reports whether anything holds the page or waits for it.
+func (l *pageLocks) held(page string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.pages[page] != nil
 }
 
 func (s *Server) sharedPage(id string) (p shares.Page, w shares.Workspace, err error) {

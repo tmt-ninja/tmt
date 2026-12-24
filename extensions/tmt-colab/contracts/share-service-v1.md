@@ -147,6 +147,7 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   `share` is `{shared, workspaces[, goes][, unavailable]}`. `shared` is null or `{workspace, reachable, addresses:[{id, right, client[, name]}]}`;
   `goes` is what sharing would copy, `{pictures, files, bytes, missing}`. With a name in `missing` nothing is shared.
   `share` has `working`, `start` or `stop`, while the serve is at a start or stop that the panel asked for.
+  `shared` has `busy:true` while any start or stop of the page is at work, one by command too; `share ls` says so instead of naming `share stop`.
 
 - **A start or stop from the panel may outlast its request**, as Remote ends each request after 15 seconds. After 10 seconds the serve answers 503
   `COLAB_SHARE_UNFINISHED` and goes on by itself, for 5 minutes at most. The same request again waits for the same work and gets its result, and a page has

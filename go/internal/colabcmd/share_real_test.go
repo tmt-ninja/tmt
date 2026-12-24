@@ -6,6 +6,9 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -299,5 +302,60 @@ func TestAPersonHearsWhenTheEndOfASharingIsNotConfirmed(t *testing.T) {
 	has(say("share", "ls", one), "did not say that it ended")
 	if got := run("share", "workspace", "remove", "home"); !slices.Equal(got["unconfirmed"].([]any), []any{one}) {
 		t.Error(got)
+	}
+}
+
+func TestTheListSaysThatAStartIsAtWork(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Plan", "--no-open")["pageId"].(string)
+	service, _ := shareServiceAt(t, c.exe, 0)
+	colabRuns(t, c)
+	c.person = func() bool { return true }
+
+	target, err := url.Parse(service.Address())
+	if err != nil {
+		t.Fatal(err)
+	}
+	arrived, goOn := make(chan struct{}, 1), make(chan struct{})
+	release := sync.OnceFunc(func() { close(goOn) })
+	forward := httputil.NewSingleHostReverseProxy(target)
+	way := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.Count(r.URL.Path, "/") == 3 { // the page itself
+			arrived <- struct{}{}
+			<-goOn
+		}
+		r.Host = target.Host
+		forward.ServeHTTP(w, r)
+	}))
+	t.Cleanup(way.Close)
+	t.Cleanup(release)
+	run("share", "workspace", "add", "home", way.URL, "--key-file", service.KeyPath())
+
+	starting := &command{root: c.root, exe: c.exe, core: c.core, out: &bytes.Buffer{}, json: true, start: c.start, person: c.person}
+	started := make(chan error, 1)
+	go func() { started <- starting.local(t.Context(), []string{"share", "start", id, "--yes"}) }()
+	select {
+	case <-arrived:
+	case err := <-started:
+		t.Fatal("the start did not wait:", err)
+	}
+	list := func() string {
+		t.Helper()
+		c.json = false
+		c.out.(*bytes.Buffer).Reset()
+		if err := c.local(t.Context(), []string{"share", "ls"}); err != nil {
+			t.Fatal(err)
+		}
+		return c.out.(*bytes.Buffer).String()
+	}
+	if text := list(); !strings.Contains(text, "being shared or brought back now") || strings.Contains(text, "share stop") {
+		t.Error(text)
+	}
+	release()
+	if err := <-started; err != nil {
+		t.Fatal(err)
+	}
+	if text := list(); strings.Contains(text, "now;") || !strings.Contains(text, "edit") {
+		t.Error(text)
 	}
 }

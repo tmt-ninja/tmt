@@ -66,6 +66,8 @@ type sharingView struct {
 	Shared *struct {
 		Workspace string `json:"workspace"`
 		Reachable bool   `json:"reachable"`
+		// Busy: a start or a stop is at work.
+		Busy      bool `json:"busy,omitempty"`
 		Addresses []struct {
 			ID     string `json:"id"`
 			Right  string `json:"right"`
@@ -455,6 +457,8 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 		} else {
 			state := ""
 			switch {
+			case s.Busy:
+				state = "  (being shared or brought back now; look again in a moment)"
 			case !s.Reachable:
 				state = "  (the service does not answer)"
 			case len(s.Addresses) == 0:

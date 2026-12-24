@@ -72,13 +72,13 @@ func TestASlowStartGoesOnAndIsAskedForAgain(t *testing.T) {
 	if got := f.guestAction(t, 102, "share.stop", object{}, 409); got["code"] != "COLAB_SHARE_REFUSED" { // not while it starts
 		t.Fatal(got)
 	}
-	if view := f.guestAction(t, 103, "share.read", object{}, 200)["share"].(object); view["working"] != "start" {
+	if view := f.guestAction(t, 103, "share.read", object{}, 200)["share"].(object); view["working"] != "start" || view["shared"].(object)["busy"] != true {
 		t.Fatal(view)
 	}
 	goOn <- 0
 	f.shareAnswer = 5 * time.Second
 	view := f.guestAction(t, 104, "share.start", home, 200)["share"].(object)
-	if view["working"] != nil || len(view["shared"].(object)["addresses"].([]any)) != 1 {
+	if view["working"] != nil || view["shared"].(object)["busy"] != nil || len(view["shared"].(object)["addresses"].([]any)) != 1 {
 		t.Fatal(view)
 	}
 	if n := h.count("POST pages/"); n != 1 {
