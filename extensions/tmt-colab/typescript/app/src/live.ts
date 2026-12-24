@@ -1,6 +1,7 @@
 import { waitReadmitDelay } from './readmit.js';
 import { recoveryDiagnostics } from './recovery-diagnostics.js';
 import {
+  pageMoved,
   ProgressReads,
   readReadingDetails,
   readWorkFacts,
@@ -648,6 +649,7 @@ export class Live implements PageBinding {
     this.#workFactsTimer = undefined;
     const request = new AbortController();
     this.#workFactsRequest = request;
+    let moved = false;
     void this.#readFacts(request.signal)
       .then((facts) => {
         if (this.#closed || request.signal.aborted) return;
@@ -656,8 +658,11 @@ export class Live implements PageBinding {
         this.#workFacts = facts;
         this.#publish();
       })
-      .catch(() => {
+      .catch((error) => {
         if (this.#closed || request.signal.aborted) return;
+        // The page moved during every read: what is shown stays, and a read soon has it (#9224).
+        moved = pageMoved(error);
+        if (moved) return;
         if (this.#workFacts === undefined) {
           // The first read failed: the status is unknown, no longer being checked (#9155).
           this.#workFacts = {
@@ -686,6 +691,8 @@ export class Live implements PageBinding {
         if (this.#workFactsDirty) {
           this.#workFactsDirty = false;
           this.#refreshWorkFacts();
+        } else if (moved) {
+          this.#workFactsTimer = setTimeout(() => this.#refreshWorkFacts(), 1000);
         } else if (
           this.#workFacts?.pulls.length ||
           (this.#workFacts?.titleDiscovery &&
