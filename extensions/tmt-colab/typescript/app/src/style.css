@@ -488,6 +488,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 }
 .structured-page-stage [data-block-id] {
   scroll-margin-top: calc(var(--page-bar-size) + var(--colab-anchor-gap));
+  scroll-margin-bottom: 24px;
 }
 /* The compact HTML outline starts under the bar. A wide outline uses the frame’s left gutter. */
 .html-outline {
@@ -616,6 +617,8 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   }
   .structured-page-stage [data-block-id] {
     scroll-margin-top: calc(var(--page-bar-size) + 64px);
+    /* The phone's floating page tools take the last lines of the window. */
+    scroll-margin-bottom: calc(88px + env(safe-area-inset-bottom));
   }
   .structured-layout {
     display: block;

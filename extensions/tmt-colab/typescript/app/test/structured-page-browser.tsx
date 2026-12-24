@@ -264,6 +264,67 @@ const TOPICS_PAGE: BlockRecord[] = [
   deleted: false,
 }));
 
+/** Every kind of block a key can meet, one after the other (#9057). */
+const KEYS_PAGE = (
+  [
+    { id: 'title', type: 'heading', text: 'A heading', props: { level: 2 } },
+    {
+      id: 'wrapped',
+      type: 'paragraph',
+      text: 'Words that wrap over a few drawn lines. '.repeat(9),
+    },
+    {
+      id: 'han',
+      type: 'paragraph',
+      text: '換行之後上下鍵先在同一個區塊裡逐行移動，再到下一個。'.repeat(6),
+    },
+    { id: 'short', type: 'paragraph', text: 'Hi' },
+    { id: 'blank', type: 'paragraph', text: '' },
+    { id: 'blank2', type: 'paragraph', text: '' },
+    {
+      id: 'item',
+      type: 'list',
+      text: 'An item of a list with some words',
+      props: { style: 'bullet' },
+    },
+    { id: 'task', type: 'todo', text: 'A task with some more words in it' },
+    { id: 'card', type: 'card', props: { title: 'Open card' } },
+    { id: 'inside', type: 'paragraph', parent: 'card', text: 'Inside the open card' },
+    { id: 'closed', type: 'card', props: { title: 'Closed', collapsible: true, collapsed: true } },
+    { id: 'hidden', type: 'paragraph', parent: 'closed', text: 'Not drawn' },
+    {
+      id: 'table',
+      type: 'table',
+      props: {
+        columns: [
+          { id: 'a', name: 'Name' },
+          { id: 'b', name: 'Value' },
+        ],
+      },
+    },
+    { id: 'row1', type: 'row', parent: 'table', cells: { a: 'one', b: 'two' } },
+    { id: 'row2', type: 'row', parent: 'table', cells: { a: 'three', b: 'four' } },
+    { id: 'code', type: 'code', text: 'first line\n\nlast line' },
+    { id: 'line', type: 'divider' },
+    { id: 'end', type: 'paragraph', text: 'The last words' },
+  ] satisfies (Partial<BlockRecord> & { id: string; type: BlockRecord['type'] })[]
+).map((block, index): BlockRecord => ({
+  parent: 'root',
+  pos: `B${String(index).padStart(3, '0')}V`,
+  props: {},
+  deleted: false,
+  ...block,
+}));
+const LONG_PAGE = Array.from({ length: 200 }, (_, index): BlockRecord => ({
+  id: `p${index}`,
+  type: 'paragraph',
+  parent: 'root',
+  pos: `B${String(index).padStart(3, '0')}V`,
+  props: {},
+  text: `Paragraph ${index} of a long page`,
+  deleted: false,
+}));
+
 const LISTS_PAGE = [
   { id: 'bullets', type: 'heading', text: 'Bulleted list', props: { level: 2 } },
   { id: 'scope', type: 'list', text: 'Plan the release', props: { style: 'bullet' } },
@@ -644,6 +705,8 @@ export function mount(
     | 'spec'
     | 'layout'
     | 'lists'
+    | 'keys'
+    | 'long'
     | 'topics'
     | 'charts'
     | 'diagrams'
@@ -690,19 +753,23 @@ export function mount(
       ? SPEC_PAGE
       : content === 'layout'
         ? LAYOUT_PAGE
-        : content === 'lists'
-          ? LISTS_PAGE
-          : content === 'topics'
-            ? TOPICS_PAGE
-            : content === 'charts'
-              ? CHARTS_PAGE
-              : content === 'diagrams'
-                ? DIAGRAMS_PAGE
-                : content === 'unsupported-diagram'
-                  ? DIAGRAMS_PAGE.filter((block) => block.id === 'other')
-                  : content.startsWith('empty')
-                    ? []
-                    : start;
+        : content === 'keys'
+          ? KEYS_PAGE
+          : content === 'long'
+            ? LONG_PAGE
+            : content === 'lists'
+              ? LISTS_PAGE
+              : content === 'topics'
+                ? TOPICS_PAGE
+                : content === 'charts'
+                  ? CHARTS_PAGE
+                  : content === 'diagrams'
+                    ? DIAGRAMS_PAGE
+                    : content === 'unsupported-diagram'
+                      ? DIAGRAMS_PAGE.filter((block) => block.id === 'other')
+                      : content.startsWith('empty')
+                        ? []
+                        : start;
   if (options.mockup) {
     const props = options.mockup;
     blocks = blocks.map((b) => (b.id === 'mock' ? { ...b, props } : b));
@@ -1396,6 +1463,7 @@ export function mount(
       selected,
       selectionFocus,
       selectionRequest,
+      selectStop,
       pageKey,
       toast,
       undo,
@@ -1507,6 +1575,7 @@ export function mount(
           selected={selected}
           selectionFocus={selectionFocus}
           selectionRequest={selectionRequest}
+          onSelectStop={selectStop}
           onPageKey={pageKey}
           toast={toast}
           onFilesRefused={refuseFiles}
