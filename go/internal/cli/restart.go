@@ -357,10 +357,10 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 }
 
 // terminalOccupant is what holds the built-in terminal of a member: a shell
-// after its agent, a suspended agent, or a supervisor that does not answer. It
-// returns the step that frees the terminal, nil when nothing is in the way, or
-// a refusal. An idle shell is ended without a question. For a program in the
-// shell and for a silent terminal ask gets the yes of a person.
+// after its agent, or a supervisor that does not answer. It returns the step
+// that frees the terminal, nil when nothing is in the way, or a refusal. An
+// idle shell is ended without a question. For a program in the shell and for a
+// silent terminal ask gets the yes of a person.
 func (app application) terminalOccupant(ctx context.Context, root home.Root, identity core.Identity, binding *core.Binding,
 	again string, ask func(string) personAnswer,
 ) (func() *output.Failure, *output.Failure) {
@@ -369,15 +369,6 @@ func (app application) terminalOccupant(ctx context.Context, root home.Root, ide
 		return nil, nil
 	}
 	state, err := app.settledTerminal(ctx, root, identity, *binding)
-	if err == nil && state.Paused && !state.Shell {
-		// A suspended agent takes no signal to end; let it go on first.
-		return func() *output.Failure {
-			if err := app.wakeTerminal(ctx, root, identity, *binding); err != nil {
-				return restartRefusal("RUNTIME_CONFLICT", fmt.Sprintf("%s is suspended and could not be resumed: %s. Nothing was stopped.", name, err))
-			}
-			return nil
-		}, nil
-	}
 	if err == nil && state.Ended != nil || !pty.TerminalSilent(err) && processAlive(ctx, binding.Session.Runtime) {
 		return nil, nil
 	}
@@ -464,22 +455,6 @@ func (app application) askPerson(ctx context.Context, json bool, stderr io.Write
 			return saidNo
 		}
 		return saidYes
-	}
-}
-
-// wakeTerminal lets a suspended program go on, and waits until it does.
-func (app application) wakeTerminal(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) error {
-	if err := pty.ResumeTerminal(ctx, root, identity, binding); err != nil {
-		return err
-	}
-	for end := time.Now().Add(restartRefusedWithin); ; waitPoll(ctx, endingAgentPoll) {
-		state, err := pty.ReadTerminalState(ctx, root, identity, binding)
-		if err != nil || !state.Paused {
-			return err
-		}
-		if ctx.Err() != nil || time.Now().After(end) {
-			return errors.New("it suspended itself again")
-		}
 	}
 }
 

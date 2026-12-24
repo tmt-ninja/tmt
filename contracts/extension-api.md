@@ -707,7 +707,8 @@ themselves. Idle means: in the foreground and without any child, also none in th
 paused or on another terminal. Otherwise the command names what runs and asks a person on
 their own terminal once. An agent, a script and `--json` are refused, with `TERMINAL_BUSY` or,
 for a silent supervisor, `TERMINAL_SILENT`, and with the command for the person; no option
-says yes for them. A suspended agent goes on first, so that it can end. A restart that fails
+says yes for them. A suspended agent gets TERM, then goes on, and gets TERM once more
+when it still runs after 1 s. A restart that fails
 within about 2 s answers `RESTART_FAILED` with the reason; later progress is the member's
 `operation`.
 
