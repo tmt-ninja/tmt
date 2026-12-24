@@ -1,5 +1,6 @@
-/** The waits before a stylesheet that failed is asked for again. */
-export const SHEET_RETRY_MS = [500, 1_500, 4_000, 8_000];
+/** The waits before a stylesheet that failed is asked for again. The first is none: Safari that was
+ * closed and opened again answers the first request with a refusal from before the page's session. */
+export const SHEET_RETRY_MS = [0, 1_000, 3_000, 8_000];
 
 export type ModuleSheet = {
   /** The link in the document now; a retry puts a new one in its place. */
