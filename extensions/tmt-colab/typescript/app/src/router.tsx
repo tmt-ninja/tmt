@@ -1814,6 +1814,9 @@ const snapshotView = (snapshot: PageSnapshot): PageView => ({
   own: snapshot.own,
   asks: snapshot.asks,
   threads: snapshot.threads,
+  threadPresentations: snapshot.threadPresentations,
+  editLocks: snapshot.editLocks,
+  workFacts: snapshot.workFacts,
 });
 function OpenPage({
   transport,

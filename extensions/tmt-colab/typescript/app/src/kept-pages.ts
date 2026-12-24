@@ -1,6 +1,7 @@
 import type { VerifiedAsks } from './ask-records.js';
 import type { RetainedFold } from './connection.js';
 import type { PageChannel } from './page-channel.js';
+import type { PageView } from './transport.js';
 
 /** What a kept page costs, as measured in Chromium (#9038): the Worker of its decoder, 4.2 to
  * 4.5 MiB on a page of little text, and up to 29 bytes for each byte of the updates it has read. */
@@ -15,6 +16,16 @@ export interface KeptPage {
   readonly texts: PageChannel;
   /** The asks whose signatures were verified; each is known by its own bytes. */
   readonly asks: VerifiedAsks;
+  readonly shown: ShownPart;
+}
+
+/** What the page showed beside its document, which a return shows again until its own answers come. */
+export interface ShownPart extends Pick<PageView, 'workFacts' | 'todoNumbers'> {
+  /** Verified, with the `own` state it was read from. */
+  readonly discussion?: Pick<
+    PageView,
+    'own' | 'asks' | 'threads' | 'threadPresentations' | 'editLocks'
+  >;
 }
 
 function release({ state, texts }: KeptPage) {

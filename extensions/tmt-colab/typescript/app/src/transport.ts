@@ -87,6 +87,7 @@ export interface PageSnapshot extends PageSummary {
   readonly attachments?: Projection['attachments'];
   readonly historyReclaimedAtMs?: number;
   readonly todoNumbers?: PageView['todoNumbers'];
+  readonly workFacts?: PageView['workFacts'];
   readonly owner?: Projection['owner'];
   readonly priority?: Projection['priority'];
   readonly next?: Projection['next'];

@@ -557,6 +557,7 @@ it('a return that is left before it is ready leaves the decoder alive for the ne
     state,
     texts: new PageChannel().hold(),
     asks: new VerifiedAsks(),
+    shown: {},
   });
   const waiting = Promise.withResolvers<PageView>();
   const constructed = Promise.withResolvers<void>();
@@ -597,6 +598,95 @@ it('a return that is left before it is ready leaves the decoder alive for the ne
   expect(close).not.toHaveBeenCalled();
   expect(kept.take(pageId)?.state).toBe(state);
 });
+
+it.each(['nothing changed', 'the discussion changed', 'the kept state is refused'] as const)(
+  'a return first shows the discussion and facts it was left with: %s (#9038)',
+  async (meanwhile) => {
+    connections.length = 0;
+    // This connection's own facts are still on their way.
+    vi.stubGlobal('fetch', (input: URL | RequestInfo) =>
+      String(input).includes('/api/work-facts')
+        ? new Promise<Response>(() => {})
+        : Promise.reject(new Error('offline')),
+    );
+    const pageId = '10000000-0000-4000-8000-000000000001';
+    const kept = new KeptPages();
+    const threads = [{ ref: { writer: 'a', id: 'b' } }] as unknown as PageView['threads'];
+    const editLocks = [{ lockId: 'lock' }] as unknown as PageView['editLocks'];
+    const workFacts = {
+      asOfMs: 1,
+      known: true,
+      state: 'discussing',
+      activity: null,
+      pulls: [],
+    } as unknown as PageView['workFacts'];
+    kept.keep(pageId, {
+      state: {
+        objects: { admission: {}, epoch: '1' },
+        fold: { close: vi.fn() },
+        baseline: null,
+        bytes: 1,
+      } as unknown as RetainedFold,
+      texts: new PageChannel().hold(),
+      asks: new VerifiedAsks(),
+      shown: {
+        // The fixture's connection publishes a page without own records.
+        discussion: {
+          own: meanwhile === 'nothing changed' ? undefined : {},
+          asks: [],
+          threads,
+          threadPresentations: [],
+          editLocks,
+        },
+        workFacts,
+        todoNumbers: { task: 'W-3' },
+      },
+    });
+    if (meanwhile === 'the kept state is refused')
+      connectionPlans.push({
+        ready: Promise.reject(new ResumeRejected()),
+        constructed: () => {},
+        closed: () => {},
+      });
+    let release!: () => void;
+    asks.project.mockImplementationOnce(
+      () => new Promise((resolve) => (release = () => resolve([]))),
+    );
+    const live = new Live(
+      new URL('https://example.test/colab/'),
+      {
+        space: 'space',
+        revision: '1',
+        owner: new Uint8Array(32),
+        pages: [],
+      } as unknown as Bootstrap,
+      { deviceId: 'device' } as Registration,
+      { pageId, epoch: '1', sharing: 'private' } as PageInfo,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      kept,
+    );
+    try {
+      const first = await live.snapshot();
+      expect(first.workFacts).toEqual(workFacts);
+      expect(first.todoNumbers).toEqual({ task: 'W-3' });
+      // Shown, not trusted: what needs this connection's own check still waits for it.
+      expect(first.attachmentsReady).toBe(false);
+      const whole = meanwhile !== 'the kept state is refused';
+      expect(first.discussionPending).toBe(whole ? undefined : true);
+      expect(first.threads).toEqual(whole ? threads : undefined);
+      expect(first.editLocks).toEqual(meanwhile === 'nothing changed' ? editLocks : undefined);
+      release();
+      // This connection's own answer takes its place.
+      await vi.waitFor(async () => expect((await live.snapshot()).threads).toEqual([]));
+    } finally {
+      Object.assign(connections.at(-1)!, { leave: () => null });
+      live.close();
+    }
+  },
+);
 
 /** A `Live` of one page over `kept`, and what it is left with. */
 function keptPage() {
