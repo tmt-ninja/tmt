@@ -3933,10 +3933,11 @@ normalized steps as granular Yjs edits and refuses a projection that differs fro
 A batch carries no revision: ops address blocks by ID and merge into the current page, so two
 writers' batches converge without a fence the caller supplies. The commit still rechecks the base
 its preparation froze: a page that moved between the two refuses `COLAB_STALE_BASE` and writes
-nothing. `tmt colab block` then prepares the same ops again from a fresh snapshot, at most 3 more
-times, as `page patch` does, and only after that confirmed refusal. An outcome in doubt is never
+nothing. `tmt colab block` then prepares the same ops again from a fresh snapshot, after a short
+random pause and for at most 20 seconds, and only after that confirmed refusal, so agents that write
+to one page at the same moment all succeed. An outcome in doubt is never
 retried, and the refusal of the last attempt is the command's. The browser sends a batch refused
-that way again as a new batch, the same number of times and inside its turn: a later batch of the
+that way again as a new batch, at most 3 more times and inside its turn: a later batch of the
 same tab waits until it settles, so a retry never lands behind a newer one. A batch that adds files
 keeps its own recovery. After the last refusal the page says the change was not saved and offers
 Retry; a batch whose outcome is in doubt is said to be, with no Retry.
@@ -8269,7 +8270,9 @@ operation authority. Private material stays in Keyring.
 After preparation releases the read snapshot, the caller tries the serve lifecycle
 lock. Holding it selects the offline existing-state writer: `page::commit_publication`,
 then a best-effort combine of this device's own tail. A held lock selects the running
-serve through the existing owned 0600 Unix socket. One device transaction checks the
+serve through the existing owned 0600 Unix socket. When no serve answers there, another command holds
+the lock for its own write, and this one waits for it, at most 20 seconds. A creation follows the same
+rule, and it is not refused for what else changed in the space since the command read it. One device transaction checks the
 pinned chain and the frozen base/head/epoch/positions, then commits the device chain,
 every signed encrypted append of the batch and the scoped terminal outcome together, or
 records a terminal rejection and no content; a commit never splits a batch. Exact frozen
