@@ -1,0 +1,109 @@
+package shares
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"slices"
+
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+)
+
+var (
+	ErrShared    = errors.New("the page is shared already")
+	ErrNotShared = errors.New("the page is not shared")
+	ErrNoAddress = errors.New("the page has no such address")
+)
+
+// How far a page has come. It is stored before each step, so whatever is cut off
+// can be done again.
+const (
+	Starting = "starting" // it may be in the service
+	Shared   = "shared"
+	Stopping = "stopping" // its addresses have ended; the text is not home yet
+	AtHome   = "home"     // the text is home; the service may still have the page
+)
+
+// Kinds of address.
+const (
+	Browser = "browser"
+	MCP     = "mcp"
+)
+
+// Page is a local page that is shared. Its text is in the service, as the page
+// Remote.
+type Page struct {
+	ID        string    `json:"id"`
+	Workspace string    `json:"workspace"`
+	Remote    string    `json:"remote"`
+	State     string    `json:"state"`
+	Addresses []Address `json:"addresses"`
+	Saved     string    `json:"saved,omitempty"` // the new page that has the text, if not this one
+	// Comments are the new pages with the comments that found no room beside the text.
+	Comments []string `json:"comments,omitempty"`
+}
+
+// Address opens a shared page. The service has only the hash of Secret.
+type Address struct {
+	ID     string `json:"id"`
+	Edit   bool   `json:"edit"`
+	Kind   string `json:"kind"`
+	Name   string `json:"name,omitempty"`
+	Secret string `json:"secret"`
+}
+
+// NewAddress makes an address with a secret of its own.
+func NewAddress(kind string, edit bool, name string) Address {
+	secret := make([]byte, 32)
+	_, _ = rand.Read(secret) // it never fails
+	return Address{ID: colabmodel.NewGeneratedID(), Edit: edit, Kind: kind, Name: name, Secret: base64.RawURLEncoding.EncodeToString(secret)}
+}
+
+// hash is what the service keeps of an address.
+func (a Address) hash() string {
+	secret, _ := colabmodel.Binary(a.Secret, 32)
+	sum := sha256.Sum256(secret)
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// URL is what a person gives to others.
+func (p Page) URL(w Workspace, a Address) string {
+	if a.Kind == MCP {
+		return w.Address + "/mcp/" + p.Remote + "/" + a.Secret
+	}
+	return w.Address + "/" + p.Remote + "#" + a.Secret
+}
+
+// Address returns one of the page's addresses.
+func (p Page) Address(id string) (Address, error) {
+	i := slices.IndexFunc(p.Addresses, func(a Address) bool { return a.ID == id })
+	if i < 0 {
+		return Address{}, ErrNoAddress
+	}
+	return p.Addresses[i], nil
+}
+
+// Page returns what is known of a shared page.
+func (w Workspaces) Page(id string) (Page, error) {
+	i := slices.IndexFunc(w.Pages, func(p Page) bool { return p.ID == id })
+	if i < 0 {
+		return Page{}, ErrNotShared
+	}
+	return w.Pages[i], nil
+}
+
+// Put stores a page as it is now.
+func (w *Workspaces) Put(p Page) {
+	i := slices.IndexFunc(w.Pages, func(x Page) bool { return x.ID == p.ID })
+	if i < 0 {
+		w.Pages = append(w.Pages, p)
+	} else {
+		w.Pages[i] = p
+	}
+}
+
+// Forget drops a page that is no longer shared.
+func (w *Workspaces) Forget(id string) {
+	w.Pages = slices.DeleteFunc(w.Pages, func(p Page) bool { return p.ID == id })
+}

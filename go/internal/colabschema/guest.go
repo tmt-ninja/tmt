@@ -20,6 +20,10 @@ var guestEdits = map[string]bool{
 	"page-view": true, "chart": true, "diagram": true,
 }
 
+// GuestMakes reports a type of block that a guest may add. A row comes with a
+// table's own operation.
+func GuestMakes(kind string) bool { return guestEdits[kind] && kind != blockRow }
+
 func guestOnlyMoves(block fieldsMap) bool {
 	return block != nil && !guestEdits[stringOf(block["type"])]
 }
@@ -155,4 +159,22 @@ func GuestFile(blocks map[string]any, id string) bool {
 		}
 	}
 	return false
+}
+
+// ShowsExactly reports whether the blocks show each of these files, and no
+// other file of the page.
+func ShowsExactly(blocks map[string]any, ids []string) bool {
+	shown := map[string]bool{}
+	for token := range references(blocks, false) {
+		found := false
+		for _, id := range ids {
+			if matches(token, id) {
+				shown[id], found = true, true
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return len(shown) == len(ids)
 }

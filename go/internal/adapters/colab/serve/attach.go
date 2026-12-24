@@ -12,6 +12,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -73,6 +74,9 @@ func (s *Server) attachStage(ctx context.Context, body []byte) (any, error) {
 	if !ok {
 		return nil, colabstore.ErrCapacity
 	}
+	if s.owner.Away.Has(req.Page) {
+		return nil, pageowner.ErrShared
+	}
 	v, err := s.attachmentView(ctx, req.Page)
 	if err != nil {
 		return nil, err
@@ -121,6 +125,9 @@ func (s *Server) attachRun(ctx context.Context, body []byte) (any, error) {
 	// refused before anything is published.
 	if owner, ok := slots.PageOf(req.Slot); !ok || owner != req.Page {
 		return nil, codedError{404, "COLAB_STATE_MISSING", colabstore.ErrInvalid}
+	}
+	if s.owner.Away.Has(req.Page) {
+		return nil, pageowner.ErrShared
 	}
 	// A staged file is the serve's to finish: a caller that dies after
 	// staging leaves an attach that completes on its own, bounded here.

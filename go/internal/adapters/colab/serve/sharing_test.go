@@ -1,0 +1,387 @@
+//go:build colabshare
+
+package serve
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+)
+
+// fakeShare answers as a share service does, and can be down.
+type fakeShare struct {
+	sync.Mutex
+	pages map[string]object
+	open  map[string][]string
+	asked []string
+	fail  func(method, path string) int
+}
+
+func (h *fakeShare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.Lock()
+	defer h.Unlock()
+	path := strings.TrimPrefix(r.URL.Path, "/owner/")
+	h.asked = append(h.asked, r.Method+" "+path)
+	if h.fail != nil {
+		if status := h.fail(r.Method, path); status != 0 {
+			w.WriteHeader(status)
+			code := "UNAVAILABLE"
+			if status == 507 {
+				code = shareDisk
+			}
+			_ = json.NewEncoder(w).Encode(object{"code": code})
+			return
+		}
+	}
+	answer := func(v any) { _ = json.NewEncoder(w).Encode(v) }
+	parts := strings.Split(path, "/")
+	switch what := r.Method + " " + parts[0]; {
+	case path == "pages":
+		pages := []object{}
+		for id := range h.pages {
+			open := []object{}
+			for _, a := range h.open[id] {
+				open = append(open, object{"id": a})
+			}
+			pages = append(pages, object{"page": id, "addresses": open})
+		}
+		answer(object{"version": 1, "pages": pages})
+	case what == "POST pages" && len(parts) == 2:
+		form, _ := r.MultipartReader()
+		part, _ := form.NextPart()
+		var given object
+		_ = json.NewDecoder(part).Decode(&given)
+		h.pages[parts[1]] = given
+		for _, a := range given["addresses"].([]any) {
+			h.open[parts[1]] = append(h.open[parts[1]], a.(object)["id"].(string))
+		}
+		w.WriteHeader(204)
+	case what == "POST pages":
+		var a object
+		_ = json.NewDecoder(r.Body).Decode(&a)
+		h.open[parts[1]] = append(h.open[parts[1]], a["id"].(string))
+		w.WriteHeader(204)
+	case what == "DELETE addresses":
+		for id := range h.open {
+			h.open[id] = slices.DeleteFunc(h.open[id], func(a string) bool { return a == parts[1] })
+		}
+		w.WriteHeader(204)
+	case h.pages[parts[1]] == nil && r.Method == "DELETE":
+		w.WriteHeader(204)
+	case h.pages[parts[1]] == nil:
+		w.WriteHeader(404)
+		answer(object{"code": "NOT_FOUND"})
+	case what == "DELETE pages" && len(parts) == 3:
+		delete(h.open, parts[1])
+		w.WriteHeader(204)
+	case what == "DELETE pages":
+		if len(h.open[parts[1]]) > 0 {
+			w.WriteHeader(409)
+			answer(object{"code": "SHARE_OPEN"})
+			return
+		}
+		delete(h.pages, parts[1])
+		w.WriteHeader(204)
+	default:
+		p := h.pages[parts[1]]
+		threads := p["threads"]
+		if threads == nil {
+			threads = []any{}
+		}
+		answer(object{"meta": object{"title": p["title"]}, "blocks": p["blocks"], "threads": threads, "replies": []any{}, "files": []any{}})
+	}
+}
+
+func sharingFixture(t *testing.T) (*fixture, *fakeShare) {
+	t.Helper()
+	f := typedFixture(t)
+	h := &fakeShare{pages: map[string]object{}, open: map[string][]string{}}
+	service := httptest.NewServer(h)
+	t.Cleanup(service.Close)
+	_, err := shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error {
+		return w.Add(shares.Workspace{Name: "home", Address: service.URL, Key: strings.Repeat("A", 43)})
+	})
+	must(t, err)
+	return f, h
+}
+
+func (f *fixture) blocks(t *testing.T) object {
+	t.Helper()
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	return v.Content["blocks"].(object)
+}
+
+func text(block any) string {
+	b, _ := block.(object)
+	v, _ := b["text"].(object)
+	return str(v["s"])
+}
+
+// try is a block edit of the command line that may be refused.
+func (f *fixture) try(t *testing.T, op object) error {
+	exe, err := os.Executable()
+	must(t, err)
+	_, err = Edit(t.Context(), f.root, exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
+		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op}}}}, nil
+	})
+	return err
+}
+
+func TestAPageGoesToTheServiceAndComesBackIntoTheSamePage(t *testing.T) {
+	f, h := sharingFixture(t)
+	f.command(t, object{"op": "insert", "id": id(31), "type": "paragraph", "text": "Deleted before."})
+	f.command(t, object{"op": "delete", "id": id(31)})
+
+	read := f.guestAction(t, 100, "share.read", object{}, 200)["share"].(object)
+	if read["shared"] != nil || read["goes"].(object)["pictures"] != 0.0 || len(read["workspaces"].([]any)) != 1 || strings.Contains(string(wire(t, read)), "AAAA") {
+		t.Fatal(read)
+	}
+	started := f.guestAction(t, 101, "share.start", object{"workspace": "home"}, 200)["share"].(object)["shared"].(object)
+	address := started["addresses"].([]any)[0].(object)
+	if started["reachable"] != true || address["right"] != "edit" || address["client"] != "browser" || len(address) != 3 {
+		t.Fatal(started)
+	}
+	list, err := shares.Read(f.root)
+	must(t, err)
+	remote := list.Pages[0].Remote
+	sent := string(wire(t, h.pages[remote]))
+	if !strings.Contains(sent, "Start.") || strings.Contains(sent, "Deleted before.") || strings.Contains(sent, list.Pages[0].Addresses[0].Secret) || remote == id(1) {
+		t.Fatal(sent)
+	}
+	f.guestAction(t, 102, "share.start", object{"workspace": "home"}, 409)
+
+	// Nobody changes it here.
+	if err := f.try(t, object{"op": "insert", "id": id(32), "type": "paragraph", "text": "No."}); err != pageowner.ErrShared {
+		t.Fatal(err)
+	}
+	for _, operation := range []string{"page.delete", "page.archive"} {
+		m := Management{Page: id(1), ID: colabmodel.NewGeneratedID(), Operation: operation, Payload: encode(wire(t, object{"pageId": id(1)}))}
+		exe, _ := os.Executable()
+		if _, _, err := Manage(t.Context(), f.root, exe, m); err != pageowner.ErrShared {
+			t.Fatal(operation, err)
+		}
+	}
+
+	added := f.guestAction(t, 103, "share.address", object{"right": "view", "client": "mcp", "name": "Robin"}, 200)
+	rows := added["share"].(object)["shared"].(object)["addresses"].([]any)
+	if len(rows) != 2 || rows[1].(object)["name"] != "Robin" || added["address"] != nil || strings.Contains(string(wire(t, added)), "/mcp/") {
+		t.Fatal(added)
+	}
+	mcp := rows[1].(object)["id"]
+	if url := f.guestAction(t, 104, "share.copy", object{"address": mcp}, 200)["url"].(string); !strings.Contains(url, "/mcp/"+remote+"/") {
+		t.Fatal(url)
+	}
+	if left := f.guestAction(t, 105, "share.end", object{"address": mcp}, 200)["share"].(object)["shared"].(object)["addresses"].([]any); len(left) != 1 {
+		t.Fatal(left)
+	}
+	f.guestAction(t, 106, "share.end", object{"address": mcp}, 404)
+	f.guestAction(t, 107, "share.address", object{"right": "own", "client": "browser"}, 400)
+
+	h.Lock()
+	h.pages[remote]["title"] = "New title"
+	h.pages[remote]["blocks"].(object)[id(typedBlock)].(object)["text"].(object)["s"] = "Written there."
+	h.pages[remote]["threads"] = []any{object{"id": id(60), "at": "0", "comments": []any{
+		object{"id": id(61), "deviceName": "Sam", "at": "60000", "body": "Good."}, object{"id": id(62), "deleted": true, "at": "0", "body": "Gone."}}}}
+	h.Unlock()
+
+	// The service is down in the middle, twice, and then is back.
+	for n, step := range []string{"DELETE pages/" + remote + "/addresses", "GET pages/" + remote, "DELETE pages/" + remote} {
+		h.Lock()
+		h.fail = func(method, path string) int {
+			if method+" "+path == step {
+				return 503
+			}
+			return 0
+		}
+		h.Unlock()
+		f.guestAction(t, 110+n, "share.stop", object{}, 409)
+		if err := f.try(t, object{"op": "insert", "id": id(32), "type": "paragraph", "text": "No."}); err != pageowner.ErrShared {
+			t.Fatal(step, err)
+		}
+	}
+	h.Lock()
+	h.fail = nil
+	h.Unlock()
+	stopped := f.guestAction(t, 120, "share.stop", object{}, 200)
+	if stopped["share"].(object)["shared"] != nil || stopped["saved"] != nil || len(h.pages) != 0 {
+		t.Fatal(stopped, h.pages)
+	}
+	blocks := f.blocks(t)
+	said := []string{}
+	for _, b := range blocks {
+		said = append(said, text(b))
+	}
+	slices.Sort(said)
+	if want := []string{"Comments made while this page was shared", "Deleted before.", "Sam, 1970-01-01 00:01 UTC: Good.", "Written there."}; !slices.Equal(said, want) || blocks[id(31)].(object)["deleted"] == nil {
+		t.Fatal(said)
+	}
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if v.Content["meta"].(object)["title"] != "New title" {
+		t.Fatal(v.Content["meta"])
+	}
+	must(t, f.try(t, object{"op": "insert", "id": id(32), "type": "paragraph", "text": "Yes."}))
+}
+
+func TestAPageWhoseServiceIsGoneOpensAgain(t *testing.T) {
+	keep, confirmed := object{"keepLocal": true}, object{"keepLocal": true, "confirmed": true}
+	for name, gone := range map[string]func(*fakeShare){
+		"no answer":      nil,
+		"another folder": func(h *fakeShare) { h.fail = func(string, string) int { return 401 } },
+		"no such page":   func(h *fakeShare) { clear(h.pages) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, h := sharingFixture(t)
+			f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+			if got := f.guestAction(t, 101, "share.stop", confirmed, 409); got["code"] != "COLAB_SHARE_STILL_THERE" {
+				t.Fatal(got)
+			}
+			if gone != nil {
+				h.Lock()
+				gone(h)
+				h.Unlock()
+				if got := f.guestAction(t, 102, "share.stop", object{}, 409); got["code"] != "COLAB_SHARE_LOST" {
+					t.Fatal(got)
+				}
+			} else {
+				_, err := shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error { w.List[0].Address = "http://127.0.0.1:1"; return nil })
+				must(t, err)
+				f.guestAction(t, 102, "share.stop", object{}, 503)
+			}
+			if got := f.guestAction(t, 103, "share.stop", keep, 409); got["code"] != "COLAB_CONFIRMATION_REQUIRED" {
+				t.Fatal(got)
+			}
+			if err := f.try(t, object{"op": "insert", "id": id(32), "type": "paragraph", "text": "No."}); err != pageowner.ErrShared {
+				t.Fatal(err)
+			}
+			if got := f.guestAction(t, 104, "share.stop", confirmed, 200); got["share"].(object)["shared"] != nil {
+				t.Fatal(got)
+			}
+			must(t, f.try(t, object{"op": "insert", "id": id(32), "type": "paragraph", "text": "Mine."}))
+			if text(f.blocks(t)[id(typedBlock)]) != "Start." {
+				t.Fatal(f.blocks(t))
+			}
+		})
+	}
+	t.Run("text at home already", func(t *testing.T) {
+		f, h := sharingFixture(t)
+		f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+		h.Lock()
+		h.fail = func(method, path string) int {
+			if method == "DELETE" && !strings.HasSuffix(path, "/addresses") {
+				return 500
+			}
+			return 0
+		}
+		h.Unlock()
+		f.guestAction(t, 101, "share.stop", object{}, 409)
+		h.Lock()
+		h.fail = func(string, string) int { return 401 }
+		h.Unlock()
+		if got := f.guestAction(t, 102, "share.stop", keep, 200); got["share"].(object)["shared"] != nil {
+			t.Fatal(got)
+		}
+	})
+	// A service that has trouble may still have the page.
+	f, h := sharingFixture(t)
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	h.Lock()
+	h.fail = func(string, string) int { return 507 }
+	h.Unlock()
+	if got := f.guestAction(t, 101, "share.stop", confirmed, 409); got["code"] != "COLAB_SHARE_DISK" {
+		t.Fatal(got)
+	}
+}
+
+func TestAnOpenTabCannotTypeIntoASharedPage(t *testing.T) {
+	f, _ := sharingFixture(t)
+	tab := f.openTab(t, f.dial(t, 4), id(4))
+	tab.join(id(200), true)
+	tab.send(typed("One. "))
+	tab.next("page-changed")
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	tab.send(typed("Two. "))
+	if got := tab.next("page-refused"); got["code"] != "COLAB_SHARED" {
+		t.Fatal(got)
+	}
+	list, err := shares.Read(f.root)
+	must(t, err)
+	if len(list.Pages) != 1 || text(f.blocks(t)[id(typedBlock)]) != "One. Start." {
+		t.Fatal(list.Pages, f.blocks(t))
+	}
+}
+
+func TestAShareThatFailsLeavesThePageAsItWas(t *testing.T) {
+	f, h := sharingFixture(t)
+	f.guestAction(t, 100, "share.start", object{"workspace": "wrok"}, 404)
+	h.fail = func(method, path string) int {
+		if method == "POST" {
+			return 503
+		}
+		return 0
+	}
+	f.guestAction(t, 101, "share.start", object{"workspace": "home"}, 409)
+	must(t, f.try(t, object{"op": "insert", "id": id(32), "type": "paragraph", "text": "Still mine."}))
+
+	// The answer is lost and nothing can be taken back: it is said, and stopping
+	// clears it up.
+	h.Lock()
+	h.fail = func(method, path string) int {
+		if path != "pages" {
+			return 503
+		}
+		return 0
+	}
+	h.Unlock()
+	f.guestAction(t, 102, "share.start", object{"workspace": "home"}, 409)
+	if shared := f.guestAction(t, 103, "share.read", object{}, 200)["share"].(object)["shared"].(object); len(shared["addresses"].([]any)) != 0 {
+		t.Fatal(shared)
+	}
+	h.Lock()
+	h.fail = nil
+	h.Unlock()
+	f.guestAction(t, 104, "share.stop", object{}, 200)
+	must(t, f.try(t, object{"op": "insert", "id": id(33), "type": "paragraph", "text": "Mine again."}))
+}
+
+func TestMoreTextThanOneChangeHoldsComesHomeInANewPage(t *testing.T) {
+	f, h := sharingFixture(t)
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	h.Lock()
+	for _, p := range h.pages {
+		blocks := p["blocks"].(object)
+		for n := range 10 {
+			b := maps.Clone(blocks[id(typedBlock)].(object))
+			b["pos"], b["text"] = fmt.Sprintf("a%05d5", n), object{"s": strings.Repeat("x", 60<<10), "marks": []any{}}
+			blocks[id(1000+n)] = b
+		}
+	}
+	h.Unlock()
+	saved, _ := f.guestAction(t, 101, "share.stop", object{}, 200)["saved"].(string)
+	v, err := f.owner.Read(t.Context(), saved)
+	must(t, err)
+	if n := len(text(v.Content["blocks"].(object)[id(1009)])); n != 60<<10 {
+		t.Fatal(n)
+	}
+}
+
+func TestABuildThatSharesSaysSo(t *testing.T) {
+	f := typedFixture(t)
+	if raw := f.request(t, "GET", "/api/serve-release", nil, device(t, 4), 200); !strings.Contains(string(raw), `"sharing":true`) {
+		t.Fatal(string(raw))
+	}
+}

@@ -1,0 +1,172 @@
+# Share service v1
+
+**Not in a released build.** It needs the build tag `colabshare` and listens on loopback only (#8980).
+
+The share service is Colab's server code as a process of its own, with a space of its own: `space.db`, the
+[page store](colab-v1.md#the-page-store-8101), comments, trash and limits as in [colab-v1](colab-v1.md). It has no
+Remote, no devices, no agents and no pairing. Other people reach a page in it by an **address**.
+
+A shared page has one home, the service. The page it was copied from stays where it was and is not kept in step.
+
+## Start and data folder
+
+`tmt colab share-service DIR [--port 7444]` runs in the foreground until it is stopped. It makes `DIR` with mode 0700, or
+refuses one that others can read. It writes nowhere else, temporary files too. A second process for the
+same folder does not start, nor does one that cannot write there, and each says why.
+
+| In `DIR/colab`         | What it is                                                                                               |
+| ---------------------- | -------------------------------------------------------------------------------------------------------- |
+| `space.db`, `pages.db` | Both databases. The addresses are a table in `pages.db`                                                  |
+| `owner.key`            | The space's key, as in any space                                                                         |
+| `pages.key`            | The key of the page store, which lies in the folder here and nowhere else                                |
+| `share.key`            | The key of whoever shares, made at the first start. The start prints this path, not the key              |
+| `files/<object ID>`    | A picture or file: one sealed object each, in the [binary form](colab-v1.md#immutable-encrypted-objects) |
+
+- **The folder is as secret as the pages.** It holds every key. All files have mode 0600.
+- **Confirmed means on the disk.** Nobody hears of a change, a comment, an address or its end before it is stored, as
+  [a change](colab-v1.md#a-change) says. When the disk is full or read-only, the write is refused with `SHARE_DISK`, also in `page-refused` and `commented`. The page can still be read. Until there is room again nobody can join to write, and its files can be refused with `SHARE_DISK` as well. A file is written and synced, and so is its folder, before the page that shows it.
+- **After a stop or a kill** everything confirmed is there, and an ended address stays ended.
+- **A start from a backup or a copy** brings everything back as it was then. An address that was ended later is open again. The start says how
+  many addresses are open.
+- **Backup:** `tmt colab backup TO --service DIR`, also while the service runs, or a copy of the whole `DIR` while it is stopped.
+  Both hold keys, addresses and files. The first is checked as [a backup](colab-v1.md#backups-8101) is.
+- The space is marked, so that an older release and `tmt colab serve` refuse it.
+
+## Addresses
+
+The table exists only in the space of a service. It does not change the version of the page store.
+
+An address opens **one page**, to view or to edit, for a browser or for MCP. Its secret is 32 random bytes, as base64url.
+
+| Column          | Holds                                                                   |
+| --------------- | ----------------------------------------------------------------------- |
+| `id`            | A random UUID. It also signs for the comments made through this address |
+| `hash`          | SHA-256 of the secret, unique. The service stores nothing else of it    |
+| `page`          | The page                                                                |
+| `edit`          | 1 or 0                                                                  |
+| `kind`          | `browser` or `mcp`                                                      |
+| `name`          | For MCP: whose name its comments have. Sealed with the page's key       |
+| `made`, `ended` | Times in milliseconds. `ended` is null while it is open                 |
+
+```text
+http://127.0.0.1:7444/<page ID>#<secret>        browser
+http://127.0.0.1:7444/mcp/<page ID>/<secret>    MCP
+```
+
+- **Checked** when a request or connection starts, with every message, and again in the transaction that stores a change. A comment
+  is stored under the same lock that an end takes.
+- **Ending** one closes its open connections. Once it is answered, nothing more is stored or sent through it.
+- An unknown page, an unknown secret, an ended one, one of the other kind and one of another page get the same answer.
+- One write touches one page: the check of the address and the change are in one transaction. No request needs two pages.
+- **What it may do** follows [a guest](colab-v1.md#a-guest-8764): `GuestMay` checks the result of each change, for everybody. An
+  address to view changes nothing and writes no comment.
+- A comment is changed or deleted only through the address that made it.
+
+## Requests
+
+Only what is listed here exists. `Host` has to be the service's own `127.0.0.1` or `localhost` with its port. An `Origin` may
+be missing, or has to be the same address; MCP and `/owner/` follow the same rule. No path, header, body or name of a page is logged.
+
+### For a browser
+
+The app and its files are the same for every page ID and tell nothing about a page. The secret stays in the browser's address, so that reloading, a bookmark
+and copying it work. A browser sends no fragment to a server. Every answer has `Referrer-Policy: no-referrer` and `frame-ancestors 'none'`, and a
+block with code runs in a frame of another origin, which cannot read the address.
+
+| Request                                    | Answer                                                                                     |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `GET /<page ID>` and the app's files       | The app, marked `<meta name="tmt-colab-guest">` as for [a guest](colab-v1.md#a-guest-8764) |
+| `GET /api/guest/<page ID>`                 | 200 with `right`: `edit` or `view`                                                         |
+| `GET /api/guest/<page ID>/files/<file ID>` | The bytes of a file that a block on the page shows                                         |
+| WebSocket `/api/guest/<page ID>`           | The protocol `colab-guest-v1`                                                              |
+
+The two `GET` requests of `/api/guest/` carry `Authorization: Bearer <secret>`. 401 means that the address was ended or never was one.
+Any other failure means: try again.
+
+On the WebSocket a tab first sends `{type:"open", secret, person}`. `person` is a random UUID that this browser keeps. Then the messages
+of a guest follow as they are, with these differences:
+
+- A `comment` also has `name`: what the person calls themself, 1 to 64 characters on one line, without space around it.
+- In `threads`, a thread and a comment that this `person` made through this address have `own:true`. Only such a comment can be
+  changed or deleted. Nobody gets the `person` of somebody else. This separates people who hold one address. It is a convenience, no
+  protection: the service believes whoever holds the address.
+- An address to view joins with an empty `writer`. The connection ends if it sends a change or a comment.
+- At most 16 connections of one address and 64 in all are open. One more is closed with the
+  code 1013, and a request for MCP gets 503. One address cannot use up the places of the others.
+- When an address ends, its connections close. The tab then asks `GET /api/guest/<page ID>` and gets 401.
+
+### For MCP
+
+`POST /mcp/<page ID>/<secret>`: streamable HTTP with plain JSON answers, no session and no server push. `GET` and `DELETE` are 405. An address
+that does not open is 404, as an MCP client takes 401 for the start of a sign-in. The tools and their forms are the operations module's.
+
+### For whoever shares
+
+`Authorization: Bearer <the content of share.key>`. It publishes pages and makes and ends addresses. A wrong key is 401.
+
+| Request                                   | What it does                                                                                                                             |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /owner/pages`                        | `{version:1, pages:[{page, title, addresses:[{id, edit, kind, name, made}]}]}`, the open addresses only. A page without any is there too |
+| `POST /owner/pages/<page ID>`             | Publishes a page of blocks, below                                                                                                        |
+| `GET /owner/pages/<page ID>`              | `{meta, blocks, threads, replies, files:[{id, name, bytes}]}`                                                                            |
+| `GET /owner/pages/<page ID>/files/<id>`   | A file's bytes                                                                                                                           |
+| `POST /owner/pages/<page ID>/addresses`   | `{id, hash, edit, kind[, name]}` makes an address                                                                                        |
+| `DELETE /owner/addresses/<id>`            | Ends one. Again it changes nothing                                                                                                       |
+| `DELETE /owner/pages/<page ID>/addresses` | Ends every address of the page in one step                                                                                               |
+| `DELETE /owner/pages/<page ID>`           | Removes the page with its files. 409 `SHARE_OPEN` while an address is open. Again it changes nothing                                     |
+
+- **Whoever shares makes the secret** and sends its hash. They store the address first, so a lost answer loses none.
+- **Publishing** is one `multipart/form-data` request. The first part, `page`, is JSON `{title[, icon], blocks, addresses}` with at least one
+  address. Each further part, `file`, has the ID that the blocks use as its field `name` and the file's name as `filename`. A page is there with all its files or
+  not at all. Nobody reaches it before its addresses are stored, all in one step. After a kill between the two, the same request completes
+  it; files of no page are removed at the next start. The page ID is new and chosen by
+  whoever shares. The same request again is no error. An ID that another page has, or a removed one had, is `SHARE_EXISTS`.
+- **To stop sharing** they end every address, read the page and its files, store them at home, and then remove the page here. Nobody writes
+  once the addresses are ended. If reading or storing fails, the page is still here, closed, and they can do it again.
+- Limits are those of [blocks](colab-v1.md#limits), with 8 MiB for a file and 256 MiB for one request.
+- **A Colab that shares** keeps the workspaces with their keys, and its shared pages with their addresses, in `colab/shares.json` (0600). Its
+  panel asks with signed [management requests](colab-v1.md) that name the local page and no revision; `tmt colab share` asks the same operations
+  over the local socket. An agent gets `share ls` only. Each answers `{operationId, share}`:
+
+  | Operation       | Payload                   | More in the answer                                                                                                                                   |
+  | --------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `share.read`    | `{}`                      |                                                                                                                                                      |
+  | `share.start`   | `{workspace}`             |                                                                                                                                                      |
+  | `share.address` | `{right, client[, name]}` |                                                                                                                                                      |
+  | `share.end`     | `{address}`               |                                                                                                                                                      |
+  | `share.copy`    | `{address}`               | `url` instead of `share`; no other answer has it                                                                                                     |
+  | `share.stop`    | `{}`                      | `saved`, a new page, if the text did not fit into the one it came from. `comments`, a list of new pages, if the comments did not fit beside the text |
+
+  `share` is `{shared, workspaces[, goes][, unavailable]}`. `shared` is null or `{workspace, reachable, addresses:[{id, right, client[, name]}]}`;
+  `goes` is what sharing would copy, `{pictures, files, bytes, missing}`. With a name in `missing` nothing is shared.
+
+- `GET /api/serve-release` of a build that can share has `sharing:true`, and the app shows the Share dialog only then.
+- **The local page takes no change while it is shared.** An edit, archiving and deleting are refused with `COLAB_SHARED`. The text comes back as one
+  change of the same page, followed by a list of the comments made meanwhile. Blocks that were deleted meanwhile do not come back. Every page comes
+  home, also one that is at the limits of a page. A page that is too large for the service to make is refused with `COLAB_SHARE_TOO_LARGE`.
+- **A service that is gone** must not keep the local page closed. `share.stop` with `{keepLocal:true, confirmed:true}`, in the command
+  `share stop PAGE --keep-local --yes`, opens it with the text from before the sharing. It is refused with `COLAB_SHARE_STILL_THERE` when the service
+  answers and has the page. Without `confirmed` it is refused with `COLAB_CONFIRMATION_REQUIRED`.
+- After a 503 `COLAB_SHARE_UNREACHABLE` it is not known what the service did, and `share.read` tells what is so here. Every request can be made again,
+  but a page that `share.start` left closed needs `share.stop` first. Each start makes a new page ID and a new address.
+
+### Errors
+
+`{code}`, and nothing about what exists. Whoever asks turns it into a sentence.
+
+| Status           | Code           | When                                                                       |
+| ---------------- | -------------- | -------------------------------------------------------------------------- |
+| 400              | `INVALID`      | The request has another form, or `Host` or `Origin` do not fit             |
+| 401, for MCP 404 | `SHARE_ENDED`  | The address was ended or never was one                                     |
+| 401              | `SHARE_KEY`    | The key of whoever shares is wrong                                         |
+| 404              | `NOT_FOUND`    | Not in the lists above, or no such page for whoever shares                 |
+| 409              | `SHARE_OPEN`   | An address of the page is still open                                       |
+| 409              | `SHARE_EXISTS` | The ID or hash is taken by something else                                  |
+| 413              | `CAPACITY`     | Larger than a limit                                                        |
+| 507              | `SHARE_DISK`   | The disk is full or read-only. Nothing was stored                          |
+| 503              | `UNAVAILABLE`  | Stopping, too many connections, or the store failed. Nothing was confirmed |
+
+## From an address to the page
+
+The door turns a secret into a `pageops.Visit` ([Go](../../../go/internal/adapters/colab/pageops/visit.go)), which reaches one page and nothing else. MCP has no other way in. The browser's connection has
+the same checks. Each call checks the address again, and `GuestMay` holds in each.

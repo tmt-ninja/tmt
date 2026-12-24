@@ -375,7 +375,7 @@ func TestRemovalEndsEverythingAtOnce(t *testing.T) {
 	}
 	d := memberContext(guestMember, guestPhone)
 	grant := pagestore.Guest{Member: id(guestMember), Page: id(1), Name: "Sam"}
-	if err := f.guestComment(t.Context(), d, grant, id(95), page.GuestComment{Block: id(typedBlock), Body: "late"}); err != colabstore.ErrDenied {
+	if err := f.guestComment(t.Context(), f.guestVisitor(d, grant), grant.Name, id(95), page.GuestComment{Block: id(typedBlock), Body: "late"}); err != colabstore.ErrDenied {
 		t.Fatal(err) // one that was on its way
 	}
 	f.invite(t, 74)

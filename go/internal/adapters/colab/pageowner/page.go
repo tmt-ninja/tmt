@@ -41,6 +41,7 @@ var keepChanges, keepBytes = 200, 1 << 20 // tests keep fewer
 
 // Page is the owner of one page. What it holds is a copy of what is stored.
 type Page struct {
+	away   *Away
 	mu     sync.Mutex
 	store  *pagestore.Store
 	page   *pagestore.Page // its Parts are only set while it loads
@@ -180,6 +181,7 @@ type waiting struct {
 	at          uint64
 	raw         []byte
 	out         colabschema.AppliedChange
+	receipt     colabschema.BlockReceipt
 	err         error
 }
 
@@ -188,13 +190,21 @@ type waiting struct {
 // that still stands, so nothing a writer sent before it came back can arrive
 // afterwards. attribution is the one of a structured edit, with the time.
 func (p *Page) Change(ctx context.Context, from *Sub, c colabschema.PageChange, attribution object) (colabschema.AppliedChange, error) {
+	out, _, err := p.Edit(ctx, from, c, attribution)
+	return out, err
+}
+
+// Edit is Change for a writer that has to hear what its edits of blocks did:
+// the blocks they made, and the text that was not taken. Nobody else gets the
+// receipt and it is not stored, so a repeat of a change has an empty one.
+func (p *Page) Edit(ctx context.Context, from *Sub, c colabschema.PageChange, attribution object) (colabschema.AppliedChange, colabschema.BlockReceipt, error) {
 	at, err := strconv.ParseUint(number(attribution["timeMs"]), 10, 63)
 	if err != nil {
-		return colabschema.AppliedChange{}, ErrInvalid
+		return colabschema.AppliedChange{}, colabschema.BlockReceipt{}, ErrInvalid
 	}
 	raw, err := json.Marshal(c)
 	if err != nil {
-		return colabschema.AppliedChange{}, err
+		return colabschema.AppliedChange{}, colabschema.BlockReceipt{}, err
 	}
 	for try := 0; ; try++ {
 		w := &waiting{ctx: ctx, from: from, change: c, attribution: attribution, at: at, raw: raw}
@@ -202,10 +212,10 @@ func (p *Page) Change(ctx context.Context, from *Sub, c colabschema.PageChange, 
 		p.shared.Do(w, p.together)
 		p.gate.leave()
 		if !errors.Is(w.err, colabstore.ErrBehind) || try == 3 {
-			return w.out, w.err
+			return w.out, w.receipt, w.err
 		}
 		if err = p.space.CatchUp(ctx, p.page.ID); err != nil {
-			return colabschema.AppliedChange{}, err
+			return colabschema.AppliedChange{}, colabschema.BlockReceipt{}, err
 		}
 	}
 }
@@ -232,7 +242,7 @@ func (p *Page) together(all []*waiting) {
 			if w.err = err; err == nil {
 				p.tell(w.out)
 			} else {
-				w.out = colabschema.AppliedChange{}
+				w.out, w.receipt = colabschema.AppliedChange{}, colabschema.BlockReceipt{}
 			}
 		}
 		next, steps, stored = p.now, nil, nil
@@ -292,6 +302,8 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 		}
 		w.out = colabschema.AppliedChange{Revision: last.Revision, Writer: name, Number: c.Number}
 		return s, nil, nil
+	case p.away.Has(p.page.ID):
+		return s, nil, ErrShared
 	case c.Number != last.Number+1 || c.Base > s.revision:
 		return s, nil, ErrInvalid
 	case !s.keeps(c.Base):
@@ -352,6 +364,7 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 	if err = colabschema.WithinPageLimits(count, size); err != nil {
 		return s, nil, err
 	}
+	w.receipt = result.Receipt
 	step.Writer, step.Guest, step.From = name, who.Guest, pagestore.Writer{Device: w.from.Device, Number: c.Number, Revision: after.revision, Hash: hash}
 	after.writers = maps.Clone(s.writers)
 	after.writers[name] = step.From
@@ -546,12 +559,25 @@ func (p *Page) JoinGuest(ctx context.Context, member, device, name, writer strin
 	defer p.mu.Unlock()
 	s, j, err := p.join(ctx, &Sub{Device: device, Name: name, Writer: writer, Guest: member}, fresh, 0, now)
 	if err == nil {
-		page := *j.Page
-		s.meta = colabschema.GuestMeta(page.Meta, page.Blocks)
-		page.HTML, page.Meta = "", s.meta
-		j.Page = &page
+		s.forGuest(&j)
 	}
 	return s, j, err
+}
+
+// WatchGuest is JoinGuest for one who only reads.
+func (p *Page) WatchGuest(member string) (*Sub, Joined) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s, j := p.enter(&Sub{Guest: member}, 0)
+	s.forGuest(&j)
+	return s, j
+}
+
+func (s *Sub) forGuest(j *Joined) {
+	page := *j.Page
+	s.meta = colabschema.GuestMeta(page.Meta, page.Blocks)
+	page.HTML, page.Meta = "", s.meta
+	j.Page = &page
 }
 
 // EndGuest ends a guest's connections. Their grant is gone from the store.

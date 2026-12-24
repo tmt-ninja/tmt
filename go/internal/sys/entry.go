@@ -166,3 +166,11 @@ func NativeFileErrorText(err error) string {
 	}
 	return fmt.Sprintf("%s (os error %d)", text, int(errno))
 }
+
+// ErrDiskFull is what a write to a full disk fails with.
+var ErrDiskFull error = unix.ENOSPC
+
+// DiskRefuses reports a write to a disk that is full, read-only or over quota.
+func DiskRefuses(err error) bool {
+	return errors.Is(err, ErrDiskFull) || errors.Is(err, unix.EROFS) || errors.Is(err, unix.EDQUOT)
+}

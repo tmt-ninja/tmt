@@ -1,0 +1,180 @@
+//go:build colabshare
+
+package serve
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+)
+
+// grown is a page of n blocks with text of one length, below one that it has.
+func grown(blocks object, n, length int) object {
+	all := maps.Clone(blocks)
+	for i := 0; len(all) < n; i++ {
+		b := maps.Clone(blocks[id(typedBlock)].(object))
+		b["pos"], b["text"] = fmt.Sprintf("a%05d5", i), object{"s": strings.Repeat("x", length), "marks": []any{}}
+		all[id(10_000+i)] = b
+	}
+	return all
+}
+
+// saidThere has a comment for each text. The last one was made first.
+func (h *fakeShare) saidThere(texts ...string) {
+	h.Lock()
+	defer h.Unlock()
+	for _, p := range h.pages {
+		threads := []any{}
+		for n, body := range texts {
+			at := strconv.Itoa((len(texts) - n) * 60_000)
+			threads = append(threads, object{"id": id(60 + n), "at": at, "comments": []any{object{"id": id(500 + n), "at": at, "deviceName": "Sam", "body": body}}})
+		}
+		p["threads"] = threads
+	}
+}
+
+func (f *fixture) lists(t *testing.T, page string) (said []string) {
+	t.Helper()
+	v, err := f.owner.Read(t.Context(), page)
+	must(t, err)
+	blocks := v.Content["blocks"].(object)
+	order := slices.SortedFunc(maps.Keys(blocks), func(a, b string) int {
+		return strings.Compare(str(blocks[a].(object)["pos"]), str(blocks[b].(object)["pos"]))
+	})
+	for _, block := range order {
+		said = append(said, text(blocks[block]))
+	}
+	return said
+}
+
+func TestAPageNearItsLimitComesHomeWithItsComments(t *testing.T) {
+	for _, count := range []int{2047, 2048} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			f, h := sharingFixture(t)
+			must(t, f.fill(t.Context(), id(1), grown(f.blocks(t), count, 1)))
+			f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+			h.Lock()
+			for _, p := range h.pages {
+				p["blocks"].(object)[id(typedBlock)].(object)["text"] = object{"s": "Changed there.", "marks": []any{}}
+			}
+			h.Unlock()
+			h.saidThere("Third.", "Sec\x00ond\r\nline <&>.", "First.")
+			// The answer to the first try is lost on its way to the service.
+			h.Lock()
+			h.fail = func(method, path string) int {
+				if method == "DELETE" && !strings.HasSuffix(path, "addresses") {
+					return 503
+				}
+				return 0
+			}
+			h.Unlock()
+			f.guestAction(t, 101, "share.stop", object{}, 409)
+			h.Lock()
+			h.fail = nil
+			h.Unlock()
+			stopped := f.guestAction(t, 102, "share.stop", object{}, 200)
+			pages, _ := stopped["comments"].([]any)
+			if stopped["saved"] != nil || len(pages) != 1 || stopped["share"].(object)["shared"] != nil {
+				t.Fatal(stopped)
+			}
+			if blocks := f.blocks(t); len(blocks) != count || text(blocks[id(typedBlock)]) != "Changed there." {
+				t.Fatal(len(blocks), text(blocks[id(typedBlock)]))
+			}
+			want := []string{"Comments made while this page was shared", "Sam, 1970-01-01 00:01 UTC: First.", "Sam, 1970-01-01 00:02 UTC: Second\nline <&>.", "Sam, 1970-01-01 00:03 UTC: Third."}
+			if said := f.lists(t, pages[0].(string)); !slices.Equal(said, want) {
+				t.Fatalf("%q", said)
+			}
+		})
+	}
+}
+
+func TestFourMegabytesOfTextComeHome(t *testing.T) {
+	for name, count := range map[string]int{"long blocks": 66, "many blocks": 2048} {
+		t.Run(name, func(t *testing.T) {
+			f, h := sharingFixture(t)
+			f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+			var whole object
+			h.Lock()
+			for _, p := range h.pages {
+				first := p["blocks"].(object)
+				size := func(length int) int {
+					raw, err := json.Marshal(grown(first, count, length))
+					must(t, err)
+					return len(raw)
+				}
+				whole = grown(first, count, ((4<<20)-size(0))/(count-1))
+				p["blocks"] = whole
+			}
+			h.Unlock()
+			if raw, _ := json.Marshal(whole); len(raw) < 4<<20-1<<12 || colabschema.ValidateBlocks(whole) != nil {
+				t.Fatal("not a page at its limit:", len(raw))
+			}
+			h.saidThere(strings.Repeat("c", 16<<10), "Short.")
+			// Not over the test's connection, which waits six seconds only.
+			stopped, err := f.applySharing(t.Context(), "share.stop", id(1), []byte("{}"))
+			must(t, err)
+			saved, _ := stopped["saved"].(string)
+			pages, _ := stopped["comments"].([]string)
+			if saved == "" || len(pages) != 1 {
+				t.Fatal(saved, pages)
+			}
+			v, err := f.owner.Read(t.Context(), saved)
+			must(t, err)
+			got, _ := json.Marshal(v.Content["blocks"])
+			if want, _ := json.Marshal(whole); string(got) != string(want) {
+				t.Fatal("the text differs:", len(got), len(want))
+			}
+			if said := f.lists(t, pages[0]); len(said) != 3 {
+				t.Fatal(len(said))
+			}
+			// The new page is as large, and the service cannot make it at once.
+			h.Lock()
+			h.fail = func(method, path string) int {
+				if method == "POST" {
+					return 503
+				}
+				return 0
+			}
+			h.Unlock()
+			_, err = f.applySharing(t.Context(), "share.start", saved, []byte(`{"workspace":"home"}`))
+			if refused := (codedError{}); !errors.As(err, &refused) || refused.code != "COLAB_SHARE_TOO_LARGE" {
+				t.Fatal(err)
+			}
+			must(t, f.fill(t.Context(), saved, object{})) // it is not closed
+		})
+	}
+}
+
+func TestCommentsGetAsManyPagesAsTheyNeed(t *testing.T) {
+	comments := func(n, length int) []any {
+		out := []any{object{"text": "Heading"}}
+		for range n {
+			out = append(out, object{"text": strings.Repeat("c", length)})
+		}
+		return out
+	}
+	for _, c := range []struct{ n, length, pages int }{{0, 0, 0}, {1, 5, 1}, {1500, 5, 1}, {1501, 5, 2}, {300, 16 << 10, 3}} {
+		all := 0
+		var given []any
+		if c.n > 0 {
+			given = comments(c.n, c.length)
+		}
+		parts := commentPages(given)
+		for _, part := range parts {
+			all += len(part) - 1
+			if part[0].(object)["text"] != "Heading" || len(part) < 2 {
+				t.Errorf("%+v: %d", c, len(part))
+			}
+		}
+		if len(parts) != c.pages || all != c.n {
+			t.Errorf("%+v: %d pages, %d comments", c, len(parts), all)
+		}
+	}
+}

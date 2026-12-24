@@ -29,6 +29,9 @@ import (
 
 var Version = "0.1.0-dev"
 
+// shareService runs a Colab share service. A released build has none.
+var shareService func(args []string, stdout, stderr io.Writer, app fs.FS) int
+
 type object = map[string]any
 type command struct {
 	root, core, exe string
@@ -44,6 +47,16 @@ type command struct {
 	// ask puts a yes or no question to the person at the terminal; nil when
 	// an agent or a script runs the command.
 	ask func(question string) (bool, error)
+	// person tells whether a person runs the command; nil asks Core.
+	person func() bool
+}
+
+// humanRequired refuses an agent what only a person decides. command is what
+// the agent shows them.
+type humanRequired struct{ command string }
+
+func (e *humanRequired) Error() string {
+	return "Only a person can do this, so nothing was changed. Show them this command to run in their own terminal: tmt colab " + e.command
 }
 
 // terminalAsk returns the ask of a command that a person runs at a terminal.
@@ -71,6 +84,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		return agentHook(args[1:], stdin, stdout)
 	}
 
+	if len(args) > 0 && args[0] == "share-service" && shareService != nil {
+		return shareService(args[1:], stdout, stderr, app)
+	}
 	if len(args) > 0 && args[0] == "__decoder" {
 		return colabdecoder.RunChild(args[1:], stdin, stdout, stderr)
 	}
@@ -236,6 +252,10 @@ func (c *command) refusal(args []string, err error) (string, string) {
 	var refused *colabschema.BlockRefused
 	if errors.As(err, &refused) {
 		code = refused.Code
+	}
+	var person *humanRequired
+	if errors.As(err, &person) {
+		return "HUMAN_REQUIRED", msg
 	}
 	return code, c.refusalText(args, code, err, msg)
 }

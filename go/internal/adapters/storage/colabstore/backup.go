@@ -124,3 +124,8 @@ type Moment = sqliteopen.Moment
 func (s *Store) Hold(ctx context.Context) (*Moment, error) {
 	return sqliteopen.Hold(ctx, s.path)
 }
+
+// HoldFile is Hold for a store that another process has open.
+func HoldFile(ctx context.Context, path string) (*Moment, error) {
+	return sqliteopen.Hold(ctx, path)
+}

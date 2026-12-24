@@ -34,6 +34,9 @@ type Owner struct {
 	Key     *colabstore.Keyring
 	Decoder *colabdecoder.Owner
 	Pages   *Pages // nil while the page store is off
+	// Away are the pages whose text is on a share service. Only a whole
+	// text that comes from elsewhere is written to them.
+	Away *pageowner.Away
 	// Rekeyed hears of a page that got a new key because access to it ended.
 	Rekeyed func(page string)
 }
@@ -185,6 +188,12 @@ func (o *Owner) Read(ctx context.Context, page string) (*View, error) {
 		return err == nil && now.Revision == v.Revision, err
 	}}, time.Now())
 	return v, nil
+}
+
+// ReadBehind is Read for when the newest text cannot be written back, as on a
+// full disk. The text can be behind the page's owner; the rest is not.
+func (o *Owner) ReadBehind(ctx context.Context, page string) (*View, error) {
+	return o.readStored(ctx, page)
 }
 
 func (o *Owner) readStored(ctx context.Context, page string) (*View, error) {

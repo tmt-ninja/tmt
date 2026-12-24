@@ -23,6 +23,9 @@ const lostKey = "The key of this space is gone (colab/owner.key in the TMT data 
 // moved answers a write that met a newer page or space than it had read.
 const moved = "The page or the space changed after it was read, so the command was not done. Read it again, then run the command again."
 
+// unreachable follows the sentence that a share service does not answer.
+const unreachable = "This was not finished. The page and its text stay where they are. Start the service, look at tmt colab share ls PAGE, then run the command again. If the service is gone for good, tmt colab share stop PAGE --keep-local opens the page here without the shared text."
+
 // refusals says, for each code that is returned without a text of its own, what
 // did not happen, why, and the next step. PAGE becomes the page the command named.
 var refusals = map[string]string{
@@ -59,6 +62,19 @@ var refusals = map[string]string{
 	"COLAB_QUESTION_UNREGISTERED":        "The page source has a question that is not registered, so nothing was written. Create the page without the question, register it with tmt colab question add, then add it to the page.",
 	"COLAB_READ_RANGE":                   "The page does not have these lines. Read it whole with tmt colab page read PAGE.",
 	"COLAB_READ_TOO_LARGE":               "This part of the page is too long to print. Ask for fewer lines with --lines FIRST:LAST, or write the page to a file with --out FILE.",
+	"COLAB_SHARED":                       "This page is shared, so it was not changed here: its text is on the share service now. Change it there. tmt colab share stop PAGE ends the sharing and brings the text back into this page.",
+	"COLAB_SHARE_ADDRESS_UNKNOWN":        "The page has no such address, so nothing was changed. tmt colab share ls PAGE lists its addresses.",
+	"COLAB_SHARE_BLOCKS_ONLY":            "Only a page of blocks that is not archived can be shared. Nothing was shared.",
+	"COLAB_SHARE_EXISTS":                 "The page is shared already, so nothing was changed. tmt colab share ls PAGE shows where, and tmt colab share address PAGE makes another address.",
+	"COLAB_SHARE_FILE_MISSING":           "A file that the page shows is not here, so nothing was shared. Add the file again or delete its block, then share the page.",
+	"COLAB_SHARE_LOST":                   "The service at this address does not have the page, or is another service, so its text cannot come back from there. Nothing was changed. If the right one is gone for good, tmt colab share stop PAGE --keep-local opens the page here without the shared text.",
+	"COLAB_SHARE_STILL_THERE":            "The service has the page and its text, so nothing was given up. Run tmt colab share stop PAGE, which brings the text back.",
+	"COLAB_SHARE_DISK":                   "The disk of the share service is full or read-only, so this was not finished. Free some space there, look at tmt colab share ls PAGE, then run the command again.",
+	"COLAB_SHARE_NONE":                   "The page is not shared, so nothing was changed. tmt colab share start PAGE shares it.",
+	"COLAB_SHARE_TOO_LARGE":              "The page is too large to be shared, so nothing was shared. Move a part of it to another page, then share it.",
+	"COLAB_SHARE_REFUSED":                "The share service did not take this. tmt colab share ls PAGE shows how the page stands now.",
+	"COLAB_SHARE_UNREACHABLE":            "The share service does not answer. " + unreachable,
+	"COLAB_SHARE_WORKSPACE_UNKNOWN":      "There is no such share workspace, so nothing was shared. tmt colab share workspace ls lists them.",
 	"COLAB_SPACE_FULL":                   "The space holds as many pages as it can, archived ones included, so nothing was created. Delete a page you no longer need with tmt colab delete PAGE --yes.",
 	"COLAB_SPACE_USED_UP":                "The space has no room for another change, so this one was not made. See what takes the room with tmt colab storage.",
 	"COLAB_STALE_BASE":                   moved,

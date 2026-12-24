@@ -1,0 +1,158 @@
+package pagestore
+
+import (
+	"bytes"
+	"testing"
+)
+
+const (
+	editing, viewing = "50000000-0000-4000-8000-000000000001", "50000000-0000-4000-8000-000000000002"
+	agents           = "50000000-0000-4000-8000-000000000003"
+)
+
+func secretOf(n byte) [32]byte { return [32]byte{n} }
+
+// sharing is a share service's store with two pages, and three addresses of the first.
+func sharing(t testing.TB) (string, *Store) {
+	t.Helper()
+	root := newRoot(t)
+	s := openAt(t, root)
+	must(t, s.Create(t.Context(), page, now, parts("a"), nil))
+	must(t, s.Create(t.Context(), otherPage, now, parts("b"), nil))
+	must(t, s.AllowAddresses(t.Context()))
+	must(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(1), secretOf(2), secretOf(3)}, threeAddresses()))
+	return root, s
+}
+
+func threeAddresses() []Address {
+	return []Address{{ID: editing, Page: page, Edit: true, Kind: BrowserAddress, Made: now},
+		{ID: viewing, Page: page, Kind: BrowserAddress, Made: now},
+		{ID: agents, Page: page, Edit: true, Kind: MCPAddress, Name: "Robin Secretname", Made: now}}
+}
+
+func throughAddress(p *Page, id string, number uint64) []*Step {
+	steps := typed(p, id, number)
+	steps[0].From.Device = id
+	return steps
+}
+
+func TestOnlyAShareServiceHasAddresses(t *testing.T) {
+	root := newRoot(t)
+	s := openAt(t, root)
+	must(t, s.Create(t.Context(), page, now, parts("a"), nil))
+	want(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(1)}, threeAddresses()[:1]), ErrDenied)
+	_, err := s.EndAddresses(t.Context(), editing, "", now)
+	want(t, err, ErrDenied)
+	_, err = s.FindAddress(t.Context(), page, secretOf(1), BrowserAddress)
+	want(t, err, ErrDenied)
+	var tables, version int
+	must(t, s.db.QueryRowContext(t.Context(), "SELECT (SELECT count(*) FROM sqlite_schema WHERE name='addresses'), user_version FROM pragma_user_version").Scan(&tables, &version))
+	if tables != 0 || version != schemaVersion {
+		t.Fatal("a normal store changed", tables, version)
+	}
+	must(t, s.AllowAddresses(t.Context()))
+	must(t, s.db.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
+	if version != schemaVersion {
+		t.Fatal("the table changed the store's version", version)
+	}
+}
+
+func TestAnAddressIsFoundByItsSecretAndKind(t *testing.T) {
+	root, s := sharing(t)
+	got, err := s.FindAddress(t.Context(), page, secretOf(3), MCPAddress)
+	must(t, err)
+	if got != threeAddresses()[2] {
+		t.Fatalf("%+v", got)
+	}
+	_, err = s.FindAddress(t.Context(), page, secretOf(3), BrowserAddress)
+	want(t, err, ErrDenied)
+	_, err = s.FindAddress(t.Context(), page, secretOf(4), BrowserAddress)
+	want(t, err, ErrDenied)
+	_, err = s.FindAddress(t.Context(), otherPage, secretOf(1), BrowserAddress)
+	want(t, err, ErrDenied)
+	if bytes.Contains(files(t, root), []byte("Secretname")) {
+		t.Fatal("the name can be read on the disk")
+	}
+}
+
+func TestMakingAnAddressAgainChangesNothing(t *testing.T) {
+	_, s := sharing(t)
+	all := threeAddresses()
+	_, err := s.EndAddresses(t.Context(), editing, "", now)
+	must(t, err)
+	must(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(1)}, all[:1])) // a late repeat
+	_, err = s.FindAddress(t.Context(), page, secretOf(1), BrowserAddress)
+	want(t, err, ErrDenied)
+
+	fresh := Address{ID: phone, Page: page, Edit: true, Kind: BrowserAddress, Made: now}
+	elsewhere, viewer, renamed := all[0], all[0], all[2]
+	elsewhere.Page, viewer.Edit, renamed.Name = otherPage, false, "Kim"
+	for _, c := range []struct {
+		hash byte
+		a    Address
+	}{{9, all[0]}, {1, elsewhere}, {1, viewer}, {3, renamed}, {1, fresh}} {
+		// The one before it goes with it.
+		want(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(8), secretOf(c.hash)}, []Address{{ID: laptop, Page: page, Kind: BrowserAddress, Made: now}, c.a}), ErrAddressTaken)
+	}
+	want(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(8)}, []Address{{ID: laptop, Page: phone, Kind: BrowserAddress, Made: now}}), ErrNoPage)
+	list, err := s.Addresses(t.Context())
+	must(t, err)
+	if len(list) != 3 {
+		t.Fatalf("%+v", list)
+	}
+}
+
+func TestTheAddressIsCheckedWithEveryChange(t *testing.T) {
+	root, s := sharing(t)
+	p := load(t, s, page)
+	want(t, s.Know(t.Context(), p, tab, viewing, viewing, now), ErrDenied)
+	want(t, s.Know(t.Context(), p, tab, phone, editing, now), ErrDenied) // the device is the address
+	want(t, s.Know(t.Context(), p, tab, editing, "", now), ErrDenied)
+	want(t, s.Know(t.Context(), load(t, s, otherPage), tab, editing, editing, now), ErrDenied)
+	must(t, s.Know(t.Context(), p, tab, editing, editing, now))
+	must(t, s.Save(t.Context(), p, throughAddress(p, editing, 1)))
+	for _, other := range []string{viewing, agents, ""} {
+		want(t, s.Save(t.Context(), p, throughAddress(p, other, 2)), ErrDenied)
+	}
+	// A writer that got in while it could edit does not outlive that.
+	must(t, s.Know(t.Context(), p, secondTab, agents, agents, now))
+
+	ended, err := s.EndAddresses(t.Context(), editing, "", now+1)
+	must(t, err)
+	if len(ended) != 1 || ended[0] != editing {
+		t.Fatal(ended)
+	}
+	want(t, s.Save(t.Context(), p, throughAddress(p, editing, 2)), ErrDenied)
+	again, err := s.EndAddresses(t.Context(), editing, "", now+2)
+	must(t, err)
+	if len(again) != 0 {
+		t.Fatal(again)
+	}
+	must(t, s.Close())
+	s = openAt(t, root)
+	p = load(t, s, page)
+	want(t, s.Save(t.Context(), p, throughAddress(p, editing, 2)), ErrDenied)
+	_, err = s.FindAddress(t.Context(), page, secretOf(1), BrowserAddress)
+	want(t, err, ErrDenied)
+	if a, err := s.OpenAddress(t.Context(), agents); err != nil || a.Ended != 0 {
+		t.Fatal(a, err)
+	}
+}
+
+func TestEveryAddressOfAPageEndsAtOnceAndGoesWithIt(t *testing.T) {
+	_, s := sharing(t)
+	must(t, s.MakeAddresses(t.Context(), [][32]byte{secretOf(5)}, []Address{{ID: laptop, Page: otherPage, Kind: BrowserAddress, Made: now}}))
+	ended, err := s.EndAddresses(t.Context(), "", page, now)
+	must(t, err)
+	if len(ended) != 3 {
+		t.Fatal(ended)
+	}
+	_, err = s.OpenAddress(t.Context(), laptop)
+	must(t, err)
+	must(t, s.Delete(t.Context(), page))
+	list, err := s.Addresses(t.Context())
+	must(t, err)
+	if len(list) != 1 || list[0].ID != laptop {
+		t.Fatalf("%+v", list)
+	}
+}

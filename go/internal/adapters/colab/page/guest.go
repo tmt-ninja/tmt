@@ -3,6 +3,7 @@ package page
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -175,6 +176,35 @@ func (c Conversations) GuestReplies() []GuestReply {
 func (o *Owner) GuestWriter(ctx context.Context, member string) (Writer, error) {
 	id, seed, err := o.Store.GuestWriter(ctx, o.Key, member)
 	return Writer{ID: id, Seed: seed}, err
+}
+
+// GuestWriterID is the ID of a member's writer, which it does not make.
+func (o *Owner) GuestWriterID(member string) (string, error) { return o.Key.GuestWriterID(member) }
+
+// crowded is half of the changes that a page can hold since its checkpoints.
+const crowded = 100
+
+// CombineGuests makes room on a crowded page: it combines the changes of its
+// guests and of this writer. It returns the page as it is then.
+func (o *Owner) CombineGuests(ctx context.Context, v *View, w Writer) (*View, error) {
+	if u := v.tally(""); u.Updates < crowded && u.TailBytes < u.TailBytesLimit/2 {
+		return v, nil
+	}
+	for _, id := range slices.Sorted(maps.Keys(v.streams)) {
+		if id != w.ID && !v.snapshot.Guests[id] || v.snapshot.Revoked[id] {
+			continue
+		}
+		n, err := o.Compact(ctx, v, w, id)
+		if err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			if v, err = o.Read(ctx, v.snapshot.Authority.Page); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return v, nil
 }
 
 // GuestWrote reports whether a guest's new comment is stored already, under the
