@@ -108,7 +108,7 @@ func TestARefusalIsNotASilence(t *testing.T) {
 	}
 }
 
-func TestAPageComesHomeWholeOrNotAtAll(t *testing.T) {
+func TestAPageAndItsFilesComeHomeWhole(t *testing.T) {
 	data := "bytes"
 	w := served(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/owner/pages/"+remotePage {
@@ -118,12 +118,15 @@ func TestAPageComesHomeWholeOrNotAtAll(t *testing.T) {
 		_, _ = io.WriteString(w, data)
 	})
 	home, err := w.Fetch(t.Context(), Page{Remote: remotePage})
-	if err != nil || home.Meta.Title != "Plan" || string(home.Files[0].Data) != "bytes" || home.Blocks["b"].(map[string]any)["pos"] != json.Number("1") {
+	if err != nil || home.Meta.Title != "Plan" || len(home.Files) != 1 || home.Blocks["b"].(map[string]any)["pos"] != json.Number("1") {
 		t.Fatal(home, err)
 	}
+	if got, err := w.Download(t.Context(), Page{Remote: remotePage}, home.Files[0]); err != nil || string(got) != data {
+		t.Fatal(string(got), err)
+	}
 	data = "byt"
-	if home, err = w.Fetch(t.Context(), Page{Remote: remotePage}); !errors.Is(err, ErrUnreachable) {
-		t.Fatal(home, err)
+	if _, err = w.Download(t.Context(), Page{Remote: remotePage}, home.Files[0]); !errors.Is(err, ErrUnreachable) {
+		t.Fatal(err)
 	}
 }
 
