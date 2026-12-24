@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // What an in-place reload carries across (board/resume.rs, app/carry.rs):
@@ -317,7 +318,7 @@ func (a *boardApp) reloadBusy() bool {
 // reloadLoses names what a reload cannot carry: every kept text but the
 // Talk drafts, and those too once they could not be written.
 func (a *boardApp) reloadLoses(held boardHeld) []string {
-	if a.reload.uncarried {
+	if a.reload.uncarried || a.reload.older {
 		return append(held.messages, held.unsent...)
 	}
 	return held.unsent
@@ -336,18 +337,30 @@ func (a *boardApp) reloadWaiting() string {
 	if !a.reload.pending() || !a.reloadBlocked() {
 		return ""
 	}
-	switch held := a.held(); {
+	held := a.held()
+	switch {
 	case held.terminal:
 		return reloadWaiting + " · leave the terminal"
 	case held.open:
 		return reloadWaiting + " · finish or Esc"
-	case len(a.reloadLoses(held)) > 0 && a.goToAvailable():
-		return reloadWaiting + " · unsent text · ^P Reload now"
-	case len(a.reloadLoses(held)) > 0:
-		return reloadWaiting + " · unsent text"
 	}
-	return reloadWaiting
+	loses := a.reloadLoses(held)
+	if len(loses) == 0 {
+		return reloadWaiting
+	}
+	more := ""
+	if len(loses) > 1 {
+		more = " and " + itoa(len(loses)-1) + " more"
+	}
+	waiting := reloadWaiting + " · " + strings.TrimRight(fit(loses[0], reloadNameWidth-len(more)), " ") + more
+	if a.goToAvailable() {
+		waiting += " · ^P Reload now"
+	}
+	return waiting
 }
+
+// reloadNameWidth leaves the way to reload in view at 80 columns.
+const reloadNameWidth = 40
 
 // reloadNow is Go to's Reload now: it asks once when text would be lost.
 func (a *boardApp) reloadNow() {

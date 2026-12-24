@@ -112,12 +112,15 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	independentPTY := launch == nil && probe.Server.Host == "pty"
-	current, err := openExistingHookStore(ctx, root)
-	if err != nil || current == nil {
-		return hookReport{}
+	store, opened := app.store.(agyPromptStore)
+	if !opened {
+		current, err := openExistingHookStore(ctx, root)
+		if err != nil || current == nil {
+			return hookReport{}
+		}
+		defer current.Close()
+		store = current
 	}
-	defer current.Close()
-	store := agyPromptStore(current)
 	if !isStop {
 		app.drainProviderSnapshot(ctx, root, store)
 	}
@@ -784,7 +787,7 @@ func commitAgyStartup(ctx context.Context, store ports.Store, event ports.AgySta
 	err := hookCommit(ctx, store, func(tx ports.StoreTx) error {
 		var err error
 		admitted, err = tx.Bindings().ObserveAgyStartup(event)
-		return err
+		return oweStartText(tx, event.Target.Binding.ID, event.Runtime, admitted && !event.InitialAdoption, err)
 	})
 	if err == nil && admitted {
 		noteHookWorkspace(ctx, event.Target.Binding.Server)
@@ -1259,6 +1262,7 @@ func publishAgyPrompt(ctx context.Context, root home.Root, store agyPromptStore,
 	if current, _ := core.EvaluateBinding(snapshot.Identity, &snapshot.Binding, probe); current != core.BindingActive {
 		return hookReport{}
 	}
+	noteOwedStartText(ctx, root, *snapshot, probe, event.Session)
 	render, cancel := renderContext(ctx)
 	contributions := exthooks.ContextContributions(render, root, process.Runner{}, snapshot.Identity.ID)
 	text := boundedPromptContext(*snapshot, contributions)

@@ -3,7 +3,8 @@ import type { PageHeaderAction } from './page-header-actions.js';
 
 type PagePanel = PageHeaderAction | 'reference';
 const PANEL_KEY = 'tmt:colab:side-panel';
-function sidePanel(value: string | null) {
+export type WindowPanel = 'comments' | 'chat' | 'resources' | 'tidy';
+function sidePanel(value: string | null): WindowPanel | null {
   return value === 'comments' || value === 'chat' || value === 'resources' || value === 'tidy'
     ? value
     : null;
@@ -15,6 +16,16 @@ export function windowPanel() {
     return sidePanel(sessionStorage.getItem(PANEL_KEY));
   } catch {
     return null;
+  }
+}
+
+/** Keeps the panel the window opens its next page with; null for none. */
+export function rememberWindowPanel(value: WindowPanel | null) {
+  try {
+    if (value) sessionStorage.setItem(PANEL_KEY, value);
+    else sessionStorage.removeItem(PANEL_KEY);
+  } catch {
+    // The current page still works without session storage.
   }
 }
 
@@ -56,14 +67,8 @@ export function usePagePanels(pageId: string, binding: unknown, embedded: boolea
   }, [pageId, embedded]);
 
   const actions = useMemo(() => {
-    function remember(value: ReturnType<typeof sidePanel>) {
-      if (embedded) return;
-      try {
-        if (value) sessionStorage.setItem(PANEL_KEY, value);
-        else sessionStorage.removeItem(PANEL_KEY);
-      } catch {
-        // The current page still works without session storage.
-      }
+    function remember(value: WindowPanel | null) {
+      if (!embedded) rememberWindowPanel(value);
     }
     return {
       remember,

@@ -88,7 +88,7 @@ func (choice BuiltinRestoreChoice) AcceptBuiltinRestoreChoice(root home.Root, ro
 	}
 	for index, row := range rows {
 		if string(row.IdentityID) != doc.snapshot.Members[index].Identity.ID ||
-			row.Status == "failed" || row.Reason == "budget" {
+			row.Status == "failed" || row.Reason == "stopped" {
 			return false, nil
 		}
 	}
@@ -160,8 +160,12 @@ type BuiltinRestoreStart struct {
 	FailureTail *string
 }
 
+// builtinCheckWithin bounds reading one member and asking its host.
+const builtinCheckWithin = 10 * time.Second
+
 // restoreBuiltin visits the recorded members in order. Each gets its own
-// short recheck and, if admitted, one start limited by the shared deadline.
+// recheck and, if admitted, one start, each with its own limit and none for all
+// of them together (#8948).
 func (choice BuiltinRestoreChoice) restoreBuiltin(
 	ctx context.Context,
 	fresh bool,
@@ -194,16 +198,17 @@ func restoreBuiltinMember(
 	if fresh {
 		flag = "--new"
 	}
-	deadline, bounded := ctx.Deadline()
-	if ctx.Err() != nil || bounded && time.Until(deadline) < time.Second {
+	if ctx.Err() != nil {
 		command := row.retryCommand(flag)
-		row.Reason = "budget"
-		row.Message = "needs you (the restore ran out of time; " + command + ")"
+		row.Reason = "stopped"
+		row.Message = "needs you (the restore was stopped before it started; run the restore again, or " + command + ")"
 		row.Retry = &command
 		return row
 	}
 
-	checkCtx, cancel := context.WithTimeout(ctx, identityReadWithin)
+	// The member under way is finished; the next one sees that ctx has ended.
+	ctx = context.WithoutCancel(ctx)
+	checkCtx, cancel := context.WithTimeout(ctx, builtinCheckWithin)
 	checked, err := check(checkCtx, member)
 	cancel()
 	if err != nil {

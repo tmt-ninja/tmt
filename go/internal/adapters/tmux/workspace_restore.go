@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -52,9 +53,6 @@ var (
 	// native server_changed (:1202-1206)
 	errRestoreServerChanged error = restoreRefusal{"The tmux server restarted or exited while the workspace was being restored, " +
 		"so the restore stopped. Run the restore again once the server is up"}
-	// native timed_out (:1207-1211)
-	errRestoreTimedOut error = restoreRefusal{"The restore ran past its time limit and stopped part way. " +
-		"Run the restore again; it finishes only what is missing"}
 	// native pane_changed (:1223-1227)
 	errRestorePaneChanged error = restoreRefusal{"The restored pane changed or its shell is no longer idle, " +
 		"so no agent was started in it. Start the agent there yourself, or restore again"}
@@ -63,17 +61,22 @@ var (
 		"so no agent was started in the restored pane"}
 )
 
-// restoreGoneOrLate is native gone_or_late (:389-395): a process that cannot
-// be observed live says the restore ran out of time once its deadline has
-// passed, and that the server changed otherwise.
-func restoreGoneOrLate(ctx context.Context) error {
-	// Only a passed deadline is the time limit; a context cancelled for
-	// another reason is not (native has no cancellation here).
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return errRestoreTimedOut
-	}
-	return errRestoreServerChanged
+// WorkspaceRestoreTimeout bounds each tmux command of a restore. The restore as
+// a whole has no limit: a computer that has just started answers slowly, and
+// one more limit would only leave members out (#8948).
+const WorkspaceRestoreTimeout = 10 * time.Second
+
+// restoreLate says that one command had no answer in time. What it asked for
+// may still have happened.
+type restoreLate struct {
+	command string
+	cause   error
 }
+
+func (e restoreLate) Error() string {
+	return fmt.Sprintf("tmux did not answer %s within %d seconds", e.command, int(WorkspaceRestoreTimeout.Seconds()))
+}
+func (e restoreLate) Unwrap() error { return e.cause }
 
 // restoreUnexpected is native unexpected(what) (:1218-1222).
 func restoreUnexpected(what string) error {
@@ -96,6 +99,8 @@ const restoreRefused = "__TMT_GO_RESTORE_REFUSED__"
 
 var restoreCreatedFormat = fields("socket_path", "pid", "start_time", "session_id", "window_id", "pane_id", "pane_pid", "window_index")
 
+var serverRead = []string{"display-message", "-p", fields("socket_path", "pid", "start_time")}
+
 // RestoredTarget pairs identifiers returned by a confirmed creation with the
 // exact shell process supporting its ownership.
 type RestoredTarget struct {
@@ -114,6 +119,11 @@ func (t RestoredTarget) same(other RestoredTarget) bool {
 		t.process.Same(other.process) && t.fresh == other.fresh && t.bootstrap == other.bootstrap && t.idle == other.idle
 }
 
+type markedPane struct {
+	RestoredTarget
+	mark string
+}
+
 type WorkspaceRestoreHost struct {
 	client     Client
 	socket     string
@@ -122,7 +132,9 @@ type WorkspaceRestoreHost struct {
 	nativeTime string
 	owned      map[string]RestoredTarget
 	merged     map[string]bool
-	marked     map[string]RestoredTarget
+	// live are the panes the server had when the restore began, once for each
+	// session that shows them, and marks the saved pane each one stands for.
+	live []markedPane
 	// stale admits a dead socket inode for the first new-session only.
 	stale bool
 }
@@ -133,8 +145,9 @@ func (c Client) BeginWorkspaceRestore(ctx context.Context, socket string) (*Work
 	if !validSocket(socket) {
 		return nil, errors.New("tmux workspace restore needs an explicit socket")
 	}
+	c.Budget = max(c.Budget, WorkspaceRestoreTimeout)
 	host := &WorkspaceRestoreHost{client: c, socket: socket, observer: runtime.Observer{Process: c.Process},
-		owned: make(map[string]RestoredTarget), merged: make(map[string]bool), marked: make(map[string]RestoredTarget)}
+		owned: make(map[string]RestoredTarget), merged: make(map[string]bool)}
 	if _, err := os.Lstat(socket); errors.Is(err, os.ErrNotExist) {
 		return host, nil
 	} else if err != nil {
@@ -144,7 +157,7 @@ func (c Client) BeginWorkspaceRestore(ctx context.Context, socket string) (*Work
 	// tmux whatever the path is. A regular file is still refused and left
 	// untouched: tmux fails to connect, which reports the ordinary tmux exit,
 	// and staleRestoreSocket takes only a socket inode as stale.
-	raw, err := c.run(ctx, socket, 1024, nil, "display-message", "-p", fields("socket_path", "pid", "start_time"))
+	raw, err := host.run(ctx, "display-message", 1024, serverRead...)
 	if err != nil {
 		var exit *commandExit
 		if !errors.As(err, &exit) {
@@ -168,16 +181,25 @@ func (c Client) BeginWorkspaceRestore(ctx context.Context, socket string) (*Work
 	return host, nil
 }
 
+// run asks tmux once. What names the command in the text of a late answer.
+func (h *WorkspaceRestoreHost) run(ctx context.Context, what string, limit int, args ...string) (string, error) {
+	body, err := h.client.run(ctx, h.socket, limit, nil, args...)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "", restoreLate{command: what, cause: err}
+	}
+	return body, err
+}
+
 // Process is the live server's process; it is zero when none runs yet.
 func (h *WorkspaceRestoreHost) Process() core.ProcessIncarnation {
 	return core.ProcessIncarnation{PID: uint64(h.server.PID), StartIdentity: h.server.Start}
 }
 
 // Lost reports that no later session can be restored either: the server is
-// gone or changed, or the time is up.
+// gone or changed.
 func (h *WorkspaceRestoreHost) Lost(ctx context.Context) bool {
-	if ctx.Err() != nil || h.server.PID == 0 {
-		return true
+	if h.server.PID == 0 {
+		return false // None has started yet; the next session starts it.
 	}
 	live, err := h.liveProcess(ctx, h.server.PID)
 	return err != nil || !live.Same(h.server)
@@ -196,7 +218,7 @@ func (h *WorkspaceRestoreHost) pinServer(ctx context.Context, row []string) erro
 	}
 	observed, err := h.observer.Observe(ctx, int(pid))
 	if pid == 0 || err != nil || observed.State != runtime.Alive || !observed.Incarnation.Valid() {
-		return restoreGoneOrLate(ctx)
+		return errRestoreServerChanged
 	}
 	stamp, err := strconv.ParseUint(row[2], 10, 64)
 	if err != nil || !decimal(row[2]) {
@@ -214,17 +236,19 @@ func (h *WorkspaceRestoreHost) pinServer(ctx context.Context, row []string) erro
 }
 
 func (h *WorkspaceRestoreHost) guarded(ctx context.Context, target *RestoredTarget, extra []string, args ...string) (string, error) {
-	return h.guardAt(ctx, target, "", extra, args...)
+	return h.guardAt(ctx, target, "", extra, args)
 }
 
-func (h *WorkspaceRestoreHost) guardAt(ctx context.Context, target *RestoredTarget, at string, extra []string, args ...string) (string, error) {
+// guardAt runs the commands in one tmux call, behind one check of the server
+// and the target. tmux skips the rest once one of them fails.
+func (h *WorkspaceRestoreHost) guardAt(ctx context.Context, target *RestoredTarget, at string, extra []string, commands ...[]string) (string, error) {
 	// Native guarded (:417-420).
 	if h.server.PID == 0 {
 		return "", errRestoreServerChanged
 	}
 	current, err := h.observer.Observe(ctx, h.server.PID)
 	if err != nil || current.State != runtime.Alive || !current.Incarnation.Same(h.server) {
-		return "", restoreGoneOrLate(ctx)
+		return "", errRestoreServerChanged
 	}
 	conditions := []string{formatEqual("pid", strconv.Itoa(h.server.PID)), formatEqual("start_time", h.nativeTime)}
 	invocation := []string{"if-shell", "-F"}
@@ -236,7 +260,7 @@ func (h *WorkspaceRestoreHost) guardAt(ctx context.Context, target *RestoredTarg
 		if err != nil || live.State != runtime.Alive || !live.Incarnation.Same(target.process) {
 			return "", ErrWorkspaceRestoreChanged
 		}
-		if target.fresh && args[0] != "new-window" && args[0] != "link-window" && args[0] != "set-option" {
+		if first := commands[0][0]; target.fresh && first != "new-window" && first != "link-window" && first != "set-option" {
 			return "", ErrWorkspaceRestoreChanged
 		}
 		conditions = append(conditions, formatEqual("window_id", target.Window))
@@ -253,8 +277,8 @@ func (h *WorkspaceRestoreHost) guardAt(ctx context.Context, target *RestoredTarg
 		}
 	}
 	conditions = append(conditions, extra...)
-	invocation = append(invocation, andFormats(conditions[0], conditions[1:]...), restoreCommand(args), "display-message -p "+restoreRefused)
-	body, err := h.client.run(ctx, h.socket, 1024*1024, nil, invocation...)
+	invocation = append(invocation, andFormats(conditions[0], conditions[1:]...), restoreCommands(commands), "display-message -p "+restoreRefused)
+	body, err := h.run(ctx, commands[0][0], 1024*1024, invocation...)
 	if err != nil {
 		return "", err
 	}
@@ -270,6 +294,14 @@ func restoreCommand(args []string) string {
 		words[i] = tmuxCommandWord([]byte(arg))
 	}
 	return strings.Join(words, " ")
+}
+
+func restoreCommands(commands [][]string) string {
+	texts := make([]string, len(commands))
+	for i, command := range commands {
+		texts[i] = restoreCommand(command)
+	}
+	return strings.Join(texts, " ; ")
 }
 
 func (h *WorkspaceRestoreHost) created(ctx context.Context, body string) (RestoredTarget, error) {
@@ -288,7 +320,7 @@ func (h *WorkspaceRestoreHost) created(ctx context.Context, body string) (Restor
 	}
 	live, err := h.observer.Observe(ctx, int(pid))
 	if pid == 0 || err != nil || live.State != runtime.Alive || !live.Incarnation.Valid() {
-		return RestoredTarget{}, restoreGoneOrLate(ctx)
+		return RestoredTarget{}, errRestoreServerChanged
 	}
 	index, err := strconv.ParseUint(row[7], 10, 31)
 	if err != nil || !decimal(row[7]) {
@@ -331,22 +363,43 @@ func privateServerDirectory(directory string) error {
 	return fmt.Errorf("no tmux server was started and nothing was opened, because %s %s, and whoever controls it controls the server; %s", directory, why, next)
 }
 
-func (h *WorkspaceRestoreHost) CreateSession(ctx context.Context, name, title, cwd string, width, height uint64, bootstrap bool) (RestoredTarget, error) {
+// CreateSession opens a session and marks it and its first pane in the same
+// call, so a restore that ends at any moment leaves nothing it cannot find
+// again.
+func (h *WorkspaceRestoreHost) CreateSession(ctx context.Context, name, title, cwd string, width, height uint64, bootstrap bool, marker, mark string) (RestoredTarget, error) {
 	args := []string{"new-session", "-d", "-P", "-F", restoreCreatedFormat, "-s", name, "-n", restoreFormatLiteral(title),
 		"-x", strconv.FormatUint(width, 10), "-y", strconv.FormatUint(height, 10), "-c", restoreFormatLiteral(cwd)}
 	if bootstrap {
 		args = append(args, "/bin/sh", "-i")
 	}
+	commands := [][]string{args, {"set-option", "-t", "=" + name + ":", workspaceRestoredOption, marker},
+		{"set-option", "-p", "-t", "=" + name + ":", workspacePaneOption, mark}}
 	var body string
 	var err error
 	starting := h.server.PID == 0
 	if starting {
 		if _, statErr := os.Lstat(h.socket); !errors.Is(statErr, os.ErrNotExist) && !h.stale {
-			return RestoredTarget{}, ErrWorkspaceRestoreChanged
+			// An earlier session's call had no answer in time, but tmux started.
+			if raw, err := h.run(ctx, "display-message", 1024, serverRead...); err != nil {
+				return RestoredTarget{}, err
+			} else if row, ok := decodeRow(strings.TrimSuffix(raw, "\n"), 3); !ok {
+				return RestoredTarget{}, errRestoreServerChanged
+			} else if err := h.pinServer(ctx, row); err != nil {
+				return RestoredTarget{}, err
+			}
+			return h.CreateSession(ctx, name, title, cwd, width, height, bootstrap, marker, mark)
 		}
-		for i := range args {
-			if strings.HasSuffix(args[i], ";") {
-				args[i] = strings.TrimSuffix(args[i], ";") + "\\;"
+		h.stale = false
+		args = nil
+		for i, command := range commands {
+			if i > 0 {
+				args = append(args, ";")
+			}
+			for _, word := range command {
+				if strings.HasSuffix(word, ";") {
+					word = strings.TrimSuffix(word, ";") + "\\;"
+				}
+				args = append(args, word)
 			}
 		}
 		// A restart empties /tmp, and tmux makes its own directory only for the
@@ -356,9 +409,9 @@ func (h *WorkspaceRestoreHost) CreateSession(ctx context.Context, name, title, c
 				return RestoredTarget{}, err
 			}
 		}
-		body, err = h.client.run(ctx, h.socket, 1024*1024, nil, args...)
+		body, err = h.run(ctx, "new-session", 1024*1024, args...)
 	} else {
-		body, err = h.guarded(ctx, nil, nil, args...)
+		body, err = h.guardAt(ctx, nil, "", nil, commands...)
 	}
 	if err != nil {
 		return RestoredTarget{}, err
@@ -384,16 +437,23 @@ func (h *WorkspaceRestoreHost) CreateSession(ctx context.Context, name, title, c
 	return target, err
 }
 
-func (h *WorkspaceRestoreHost) CreateWindow(ctx context.Context, anchor RestoredTarget, index uint64, name, cwd string, idle bool) (RestoredTarget, error) {
+// CreateWindow opens a window at an unused index and marks its pane in the same
+// call. The first one in a person's fresh session also marks that session.
+func (h *WorkspaceRestoreHost) CreateWindow(ctx context.Context, anchor RestoredTarget, index uint64, name, cwd string, idle bool, marker, mark string) (RestoredTarget, error) {
 	if index > math.MaxInt32 {
 		return RestoredTarget{}, ErrWorkspaceRestoreChanged
 	}
-	args := []string{"new-window", "-d", "-P", "-F", restoreCreatedFormat, "-t", fmt.Sprintf("%s:%d", anchor.Session, index),
+	at := fmt.Sprintf("%s:%d", anchor.Session, index)
+	args := []string{"new-window", "-d", "-P", "-F", restoreCreatedFormat, "-t", at,
 		"-n", restoreFormatLiteral(name), "-c", restoreFormatLiteral(cwd)}
 	if idle {
 		args = append(args, "/bin/sh", "-i")
 	}
-	body, err := h.guarded(ctx, &anchor, []string{formatEqual("session_id", anchor.Session)}, args...)
+	commands := [][]string{args, {"set-option", "-p", "-t", at, workspacePaneOption, mark}}
+	if anchor.fresh && !h.merged[anchor.Session] {
+		commands = append(commands, []string{"set-option", "-t", anchor.Session, workspaceRestoredOption, marker})
+	}
+	body, err := h.guardAt(ctx, &anchor, "", []string{formatEqual("session_id", anchor.Session)}, commands...)
 	if err != nil {
 		return RestoredTarget{}, err
 	}
@@ -415,17 +475,19 @@ func (h *WorkspaceRestoreHost) CreateWindow(ctx context.Context, anchor Restored
 	return window, nil
 }
 
-func (h *WorkspaceRestoreHost) SplitWindow(ctx context.Context, anchor RestoredTarget, horizontal bool, extent uint16, cwd string, idle bool) (RestoredTarget, error) {
+// SplitWindow opens a pane and marks it in the same call. The new pane becomes
+// the window's active one, which is how the mark finds it.
+func (h *WorkspaceRestoreHost) SplitWindow(ctx context.Context, anchor RestoredTarget, horizontal bool, extent uint16, cwd string, idle bool, mark string) (RestoredTarget, error) {
 	axis := "-v"
 	if horizontal {
 		axis = "-h"
 	}
-	args := []string{"split-window", "-d", "-P", "-F", restoreCreatedFormat, axis, "-l",
+	args := []string{"split-window", "-P", "-F", restoreCreatedFormat, axis, "-l",
 		strconv.Itoa(int(extent)), "-t", anchor.Pane, "-c", restoreFormatLiteral(cwd)}
 	if idle {
 		args = append(args, "/bin/sh", "-i")
 	}
-	body, err := h.guarded(ctx, &anchor, nil, args...)
+	body, err := h.guardAt(ctx, &anchor, "", nil, args, []string{"set-option", "-p", "-t", anchor.Window, workspacePaneOption, mark})
 	if err != nil {
 		return RestoredTarget{}, err
 	}
@@ -456,22 +518,28 @@ func (h *WorkspaceRestoreHost) MoveWindow(ctx context.Context, target RestoredTa
 	return err
 }
 
-func (h *WorkspaceRestoreHost) SetWindowSize(ctx context.Context, target RestoredTarget, width, height uint64) error {
-	// Native sets the window's own size option to manual before resizing;
-	// ReleaseWindowSize removes exactly that option again.
-	if _, err := h.guarded(ctx, &target, nil, "set-option", "-w", "-t", target.Window, "window-size", "manual"); err != nil {
-		return err
-	}
-	_, err := h.guarded(ctx, &target, nil, "resize-window", "-t", target.Window,
-		"-x", strconv.FormatUint(width, 10), "-y", strconv.FormatUint(height, 10))
-	return err
+// PrepareWindow sets the border and the saved size. Native sets the window's
+// own size option to manual before resizing; ReleaseWindowSize removes exactly
+// that option again.
+func (h *WorkspaceRestoreHost) PrepareWindow(ctx context.Context, target RestoredTarget, border string, width, height uint64) error {
+	return h.prepareWindow(ctx, target, border, width, height)
 }
 
-func (h *WorkspaceRestoreHost) SetBorderStatus(ctx context.Context, target RestoredTarget, status string) error {
-	if status != "off" && status != "top" && status != "bottom" {
+// FrameWindow is all that a window with one pane needs: the border and the
+// saved size, given back to its clients in the same call.
+func (h *WorkspaceRestoreHost) FrameWindow(ctx context.Context, target RestoredTarget, border string, width, height uint64) error {
+	return h.prepareWindow(ctx, target, border, width, height, []string{"set-option", "-wu", "-t", target.Window, "window-size"})
+}
+
+func (h *WorkspaceRestoreHost) prepareWindow(ctx context.Context, target RestoredTarget, border string, width, height uint64, then ...[]string) error {
+	if border != "off" && border != "top" && border != "bottom" {
 		return ErrWorkspaceRestoreChanged
 	}
-	_, err := h.guarded(ctx, &target, nil, "set-option", "-w", "-t", target.Window, "pane-border-status", status)
+	_, err := h.guardAt(ctx, &target, "", nil, append([][]string{
+		{"set-option", "-w", "-t", target.Window, "pane-border-status", border},
+		{"set-option", "-w", "-t", target.Window, "window-size", "manual"},
+		{"resize-window", "-t", target.Window, "-x", strconv.FormatUint(width, 10), "-y", strconv.FormatUint(height, 10)},
+	}, then...)...)
 	return err
 }
 
@@ -503,14 +571,12 @@ func (h *WorkspaceRestoreHost) SelectLayout(ctx context.Context, target Restored
 }
 
 func (h *WorkspaceRestoreHost) SelectPane(ctx context.Context, target RestoredTarget, zoom bool) error {
-	if _, err := h.guarded(ctx, &target, nil, "select-pane", "-t", target.Pane); err != nil {
-		return err
-	}
+	commands := [][]string{{"select-pane", "-t", target.Pane}}
 	if zoom {
-		_, err := h.guarded(ctx, &target, nil, "resize-pane", "-Z", "-t", target.Pane)
-		return err
+		commands = append(commands, []string{"resize-pane", "-Z", "-t", target.Pane})
 	}
-	return nil
+	_, err := h.guardAt(ctx, &target, "", nil, commands...)
+	return err
 }
 
 func (h *WorkspaceRestoreHost) SelectWindow(ctx context.Context, anchor, window RestoredTarget, index uint64) error {
@@ -519,7 +585,7 @@ func (h *WorkspaceRestoreHost) SelectWindow(ctx context.Context, anchor, window 
 	}
 	at := fmt.Sprintf("%s:%d", anchor.Session, index)
 	_, err := h.guardAt(ctx, &window, at, []string{formatEqual("session_id", anchor.Session),
-		formatEqual("window_index", strconv.FormatUint(index, 10))}, "select-window", "-t", at)
+		formatEqual("window_index", strconv.FormatUint(index, 10))}, []string{"select-window", "-t", at})
 	return err
 }
 
@@ -578,17 +644,17 @@ func (h *WorkspaceRestoreHost) StartRevival(ctx context.Context, target Restored
 	if target.idle {
 		shell = []string{formatEqual(workspacePaneOption, marker)}
 	}
-	if _, err = h.guarded(ctx, &target, shell,
-		"respawn-pane", "-k", "-t", target.Pane, "-c", restoreFormatLiteral(cwd), row[1], "-c", command); err != nil {
+	body, err = h.guardAt(ctx, &target, "", shell,
+		[]string{"respawn-pane", "-k", "-t", target.Pane, "-c", restoreFormatLiteral(cwd), row[1], "-c", command},
+		[]string{"set-option", "-p", "-t", target.Pane, workspacePaneOption, marker},
+		[]string{"display-message", "-p", "-t", target.Pane, "#{pane_pid}"})
+	if err != nil {
 		return target, err
 	}
 	// The start is under way: a pane that is gone by now ended it.
 	started := target
 	started.command, started.process = command, runtime.Incarnation{}
-	// Without the mark a later restore only names the command to run instead.
-	_, _, _ = h.serverGuarded(ctx, target.Pane, nil, "set-option", "-p", "-t", target.Pane, workspacePaneOption, marker)
-	body, refused, err := h.serverGuarded(ctx, target.Pane, nil, "display-message", "-p", "-t", target.Pane, "#{pane_pid}")
-	if pid, bad := strconv.ParseUint(strings.TrimSpace(body), 10, 31); err == nil && !refused && bad == nil {
+	if pid, err := strconv.ParseUint(strings.TrimSpace(body), 10, 31); err == nil {
 		started.process.PID = int(pid)
 	}
 	return started, nil
@@ -619,13 +685,21 @@ func (h *WorkspaceRestoreHost) StartEnded(started RestoredTarget) bool {
 	return status == sys.ArgsRead && !slices.Equal(argv, server)
 }
 
-// IdlePane finds the pane an earlier restore started for the same saved pane
+// IdlePane finds the pane an earlier restore opened for the same saved pane
 // and proves nobody uses it: its shell waits at the prompt with nothing below.
 func (h *WorkspaceRestoreHost) IdlePane(ctx context.Context, marker string) (RestoredTarget, bool) {
-	target, found := h.marked[marker]
-	if !found {
-		return target, false
+	for _, pane := range h.live {
+		if pane.mark != marker {
+			continue
+		}
+		if target, idle := h.idlePane(ctx, pane.RestoredTarget, marker); idle {
+			return target, true
+		}
 	}
+	return RestoredTarget{}, false
+}
+
+func (h *WorkspaceRestoreHost) idlePane(ctx context.Context, target RestoredTarget, marker string) (RestoredTarget, bool) {
 	live, err := h.liveProcess(ctx, target.process.PID)
 	if err != nil || !live.Valid() {
 		return target, false
@@ -639,6 +713,69 @@ func (h *WorkspaceRestoreHost) IdlePane(ctx context.Context, marker string) (Res
 	}
 	busy, err := h.observer.HasChildren(ctx, live.PID)
 	return target, err == nil && !busy
+}
+
+// Adopt takes a live pane of a session that an earlier restore did not finish:
+// the one with this mark, or any pane without one. An empty session means any.
+func (h *WorkspaceRestoreHost) Adopt(ctx context.Context, session, mark string) (RestoredTarget, bool) {
+	panes := slices.Clone(h.live)
+	// tmux may name another session for a pane of a linked window.
+	linked := func(pane markedPane) int {
+		return len(slices.DeleteFunc(slices.Clone(h.live), func(other markedPane) bool { return other.Pane != pane.Pane }))
+	}
+	slices.SortStableFunc(panes, func(a, b markedPane) int { return linked(a) - linked(b) })
+	for _, pane := range panes {
+		if session != "" && pane.Session != session || mark != "" && pane.mark != mark {
+			continue
+		}
+		if live, err := h.liveProcess(ctx, pane.process.PID); err == nil && live.Valid() {
+			target := pane.RestoredTarget
+			target.process = live
+			h.owned[target.Pane] = target
+			return target, true
+		}
+	}
+	return RestoredTarget{}, false
+}
+
+// AdoptBootstrap takes the placeholder that an unfinished restore left.
+func (h *WorkspaceRestoreHost) AdoptBootstrap(ctx context.Context, session, mark string) (RestoredTarget, bool) {
+	target, found := h.Adopt(ctx, session, mark)
+	if found {
+		target.bootstrap = true
+		h.owned[target.Pane] = target
+	}
+	return target, found
+}
+
+// Panes counts the panes a window had when the restore began.
+func (h *WorkspaceRestoreHost) Panes(session, window string) (count int) {
+	for _, pane := range h.live {
+		if pane.Session == session && pane.Window == window {
+			count++
+		}
+	}
+	return count
+}
+
+// FreeIndex is the wanted window index of a session, or the first one after
+// all of its windows when that is taken.
+func (h *WorkspaceRestoreHost) FreeIndex(session string, wanted uint64) uint64 {
+	taken, next := false, uint64(0)
+	for _, pane := range h.live {
+		if pane.Session == session {
+			taken, next = taken || pane.Index == wanted, max(next, pane.Index+1)
+		}
+	}
+	for _, target := range h.owned {
+		if target.Session == session {
+			taken, next = taken || target.Index == wanted, max(next, target.Index+1)
+		}
+	}
+	if taken {
+		return next
+	}
+	return wanted
 }
 
 func restoreShellWord(value string) string {
@@ -658,7 +795,7 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 	}
 	format := fields("pid", "start_time", "session_id", "session_name", "window_id", "window_index",
 		"pane_id", "pane_pid", AgentOption, flavor.OptionNamespace+"workspace-command", workspaceRestoredOption, workspacePaneOption)
-	raw, err := h.client.run(ctx, h.socket, 1024*1024, nil, "list-panes", "-a", "-F", format)
+	raw, err := h.run(ctx, "list-panes", 1024*1024, "list-panes", "-a", "-F", format)
 	if err != nil {
 		return nil, err
 	}
@@ -683,7 +820,8 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 		}
 		// Native parses the window index of every admitted row as a decimal
 		// u64 (:761-769, number :1264-1269), before any planning.
-		if _, err := strconv.ParseUint(row[5], 10, 64); err != nil || !decimal(row[5]) {
+		index, err := strconv.ParseUint(row[5], 10, 64)
+		if err != nil || !decimal(row[5]) {
 			return nil, restoreUnexpected("a number")
 		}
 		session := sessions[row[2]]
@@ -702,9 +840,9 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 		}
 		session.count++
 		// A pane whose pid cannot be read is not found again, nothing else.
-		if pid, err := strconv.ParseUint(row[7], 10, 31); row[11] != "" && err == nil && pid != 0 {
-			h.marked[row[11]] = RestoredTarget{Session: row[2], Window: row[4], Pane: row[6], process: runtime.Incarnation{PID: int(pid)}}
-		}
+		pid, _ := strconv.ParseUint(row[7], 10, 31)
+		h.live = append(h.live, markedPane{mark: row[11], RestoredTarget: RestoredTarget{Session: row[2], Window: row[4], Pane: row[6],
+			Index: index, process: runtime.Incarnation{PID: int(pid)}}})
 	}
 	result := make([]RestoreSessionEvidence, 0, len(order))
 	for _, id := range order {
@@ -800,7 +938,7 @@ func (h *WorkspaceRestoreHost) killBootstrap(ctx context.Context, target Restore
 	}
 	var failed []string
 	for _, check := range checks {
-		answer, err := h.client.run(ctx, h.socket, 1024, nil, "display-message", "-p", "-t", target.Pane, check.test)
+		answer, err := h.run(ctx, "display-message", 1024, "display-message", "-p", "-t", target.Pane, check.test)
 		if err != nil {
 			// A pane that is gone by now needs no removal.
 			delete(h.owned, target.Pane)
@@ -843,7 +981,7 @@ func (h *WorkspaceRestoreHost) serverGuarded(ctx context.Context, at string, ext
 		return "", false, errRestoreServerChanged
 	}
 	if live, err := h.liveProcess(ctx, h.server.PID); err != nil || !live.Same(h.server) {
-		return "", false, restoreGoneOrLate(ctx)
+		return "", false, errRestoreServerChanged
 	}
 	conditions := append([]string{formatEqual("pid", strconv.Itoa(h.server.PID)), formatEqual("start_time", h.nativeTime)}, extra...)
 	invocation := []string{"if-shell", "-F"}
@@ -851,7 +989,7 @@ func (h *WorkspaceRestoreHost) serverGuarded(ctx context.Context, at string, ext
 		invocation = append(invocation, "-t", at)
 	}
 	invocation = append(invocation, andFormats(conditions[0], conditions[1:]...), restoreCommand(args), "display-message -p "+restoreRefused)
-	body, err := h.client.run(ctx, h.socket, 1024*1024, nil, invocation...)
+	body, err := h.run(ctx, args[0], 1024*1024, invocation...)
 	if err != nil {
 		return "", false, err
 	}

@@ -226,9 +226,13 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 	// Native kills its worker at the work deadline (Reason::BudgetTimeout); a
 	// result that arrives later is discarded for the provider's failure output.
 	spent := !time.Now().Before(deadline)
+	// What was committed before that is still a member to save.
 	if spent || budget.refused {
-		run.report, run.failed, run.workspace = app.hookFailed(provider, body, spent), true, nil
+		run.report, run.failed = app.hookFailed(provider, body, spent), true
 	}
+	delivery, stopDelivery := context.WithDeadline(context.WithoutCancel(ctx), publication)
+	run = app.settleStartText(delivery, provider, body, budget, run)
+	stopDelivery()
 	if run.turnEnd && !run.failed {
 		ended, _ := hookSession(core.DriverName(provider), body)
 		app.continueWaitingOperations(ctx, root, ended)
@@ -558,7 +562,7 @@ func (app application) runIndependentCompaction(ctx context.Context, root home.R
 				Expected: binding, Fence: current.Fence, Next: next, Driver: driver, Mode: mode,
 				ProviderSession: session, Model: model, ObservedAtMs: hookNowMs(),
 			})
-			return err
+			return oweStartText(tx, binding.ID, runtime, committed, err)
 		})
 		if err != nil || !committed {
 			return app.hookFailed(string(driver), nil, false)

@@ -70,6 +70,9 @@ func readCallerContextOn(r records, endpoint core.EndpointKey, nowMs uint64,
 		return nil, nil, err
 	}
 	next := &core.CallerContextSnapshot{Identity: *identity, Binding: *binding}
+	if err := r.one("SELECT start_text_owed FROM bindings WHERE id=?", binding.ID).Scan(&next.StartTextOwed); err != nil {
+		return nil, nil, err
+	}
 	next.Role, next.RoleTruncated, err = callerContextRole(r, identity.ID)
 	if err != nil {
 		return nil, nil, err

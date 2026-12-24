@@ -40,6 +40,12 @@ export const CHAT_TURN_BATCH = 50;
 /** A Chat turn's identity in history order, as its row's React key. */
 const turnKey = (comment: CommentView) => `${comment.ref.writer}:${comment.messageId}`;
 
+/** Chat that comes with a page leaves the focus where the reader is, as on the tab just chosen
+ * (#8815). Chat the reader opens already has the focus in its panel. */
+const chatMayFocus = () => {
+  const held = document.activeElement;
+  return !held || held === document.body || !!held.closest('.tmt-side-panel');
+};
 export function ChatPanel(props: Parameters<typeof ChatContents>[0]) {
   return (
     <ThreadSendFailureProvider>
@@ -385,6 +391,7 @@ function ChatContents({
               initialEdit={initialEdit}
               activation={activation}
               quickChatSend={quickChatSend}
+              mayFocus={chatMayFocus}
               recovery={recovered}
               onDraft={(_value, edit) => onDraft?.(edit)}
               blocked={blocked || !!own?.deleted}

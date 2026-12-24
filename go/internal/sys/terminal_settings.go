@@ -32,3 +32,8 @@ func SetTerminalSettings(terminal *os.File, encoded string) error {
 	}
 	return controlFile(terminal, func(fd int) error { return unix.IoctlSetTermios(fd, setPTYSettingsRequest, &settings) })
 }
+
+// DropTerminalInput discards what was typed and not read.
+func DropTerminalInput(terminal *os.File) error {
+	return controlFile(terminal, dropInput)
+}

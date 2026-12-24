@@ -28,7 +28,7 @@ func (a *boardApp) typingCarried() (*carriedTyping, bool) {
 	if !a.typingHere() {
 		return nil, m.lost == ""
 	}
-	if m.opening != nil || a.typingConnects() || t.held != nil || t.menu != nil || t.selection != nil || t.pressed {
+	if a.reload.older || m.opening != nil || a.typingConnects() || t.held != nil || t.menu != nil || t.selection != nil || t.pressed {
 		return nil, false
 	}
 	identity, _ := a.typingInto()

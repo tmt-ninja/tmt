@@ -19,6 +19,7 @@ const c = {
   tab: 'tmt-ui-document-tab',
   tabTitle: 'tmt-ui-document-tab-title',
   tabClose: 'tmt-ui-document-tab-close',
+  tabMark: 'tmt-ui-document-tab-mark',
   tabSync: 'tmt-ui-document-tab-sync',
   tabIcon: 'tmt-ui-document-tab-icon',
   tabEmoji: 'tmt-ui-document-tab-emoji',
@@ -63,6 +64,9 @@ const ENGLISH: BrowserDocumentTabsWords = {
   needsYou: 'needs you',
 };
 
+const onButton = (event: { target: EventTarget }) =>
+  (event.target as Element).closest('button') !== null;
+
 /** A tab's mark: the agent's avatar, or a team or page icon. */
 function TabIcon({ tab }: { tab: BrowserDocumentTab }) {
   if (tab.icon)
@@ -88,8 +92,13 @@ const ROW_EDGES = 6;
 export const DOCUMENT_TAB_MAX_WIDTH = 184;
 export const DOCUMENT_TAB_MIN_WIDTH = 144;
 
-/** A strip this narrow draws one count button instead (a phone). */
-export const documentTabsCompact = (width: number) => width < 392;
+/** A strip this narrow draws one count button instead, always on a phone. In a wider window a lone tab
+ * stays a tab where it fits, as beside a side panel. */
+export const documentTabsCompact = (width: number, count: number, phone: boolean) =>
+  width < 392 &&
+  (phone ||
+    count > 1 ||
+    width < ROW_EDGES + DOCUMENT_TAB_MIN_WIDTH + TAB_GAP + DOCUMENT_TABS_ADD_WIDTH);
 
 /**
  * Which tabs a strip of `width` px draws, in order, which go to the overflow list, and how wide each
@@ -151,17 +160,22 @@ export function BrowserDocumentTabs({
 }: BrowserDocumentTabsProps) {
   const strip = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(Infinity);
+  const [phone, setPhone] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   useLayoutEffect(() => {
     const node = strip.current;
     if (!node) return;
-    const measure = () => setWidth(node.clientWidth);
+    const measure = () => {
+      setWidth(node.clientWidth);
+      setPhone(node.ownerDocument.defaultView!.innerWidth <= 640);
+    };
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     measure();
     return () => observer.disconnect();
   }, []);
-  const compact = documentTabsCompact(width);
+  // An open sheet stays when all tabs but one were closed in it.
+  const compact = documentTabsCompact(width, listOpen ? Infinity : tabs.length, phone);
   // The tab last called from the list keeps the row's last place when another one is chosen, so
   // choosing a tab on the row changes nothing else there.
   const [called, setCalled] = useState(current);
@@ -192,6 +206,8 @@ export function BrowserDocumentTabs({
       event.preventDefault();
       setListOpen(false);
       trigger.current?.focus();
+      // The button may go with its sheet; a lone tab then takes the focus.
+      chosen.current = current;
     };
     owner.addEventListener('pointerdown', outside, true);
     owner.addEventListener('keydown', escape);
@@ -199,7 +215,7 @@ export function BrowserDocumentTabs({
       owner.removeEventListener('pointerdown', outside, true);
       owner.removeEventListener('keydown', escape);
     };
-  }, [listOpen, canExpand]);
+  }, [listOpen, canExpand, current]);
   const [focused, setFocused] = useState(current);
   const tabbable = shown.some((tab) => tab.id === focused) ? focused : (current ?? shown[0]?.id);
   const focus = (id: string | undefined) => {
@@ -210,14 +226,16 @@ export function BrowserDocumentTabs({
       ?.focus();
   };
   // Closing a row takes its focused button away: the row that takes its place gets the focus, or
-  // what is left of the strip when the list went with it (#8746).
-  const closed = useRef<{ id: string; at: number } | undefined>(undefined);
+  // what is left of the strip when the list went with it (#8746). A tab closed on the strip, which
+  // has no place in the list, leaves it to the chosen one.
+  const closed = useRef<{ id: string; at?: number } | undefined>(undefined);
   useLayoutEffect(() => {
     const gone = closed.current;
     if (!gone || tabs.some((tab) => tab.id === gone.id)) return;
     closed.current = undefined;
     const owner = strip.current!.ownerDocument;
     if (owner.activeElement && owner.activeElement !== owner.body) return;
+    if (gone.at === undefined) return compact ? trigger.current?.focus() : focus(tabbable);
     const rows = panel.current?.querySelectorAll<HTMLElement>('[data-document-row]');
     const row = rows?.[Math.min(gone.at, rows.length - 1)];
     if (row) row.querySelector<HTMLElement>(':scope > button:last-of-type')!.focus();
@@ -235,7 +253,7 @@ export function BrowserDocumentTabs({
     if (compact) trigger.current?.focus();
     else focus(current);
   });
-  const closeRow = (id: string, at: number) => {
+  const close = (id: string, at?: number) => {
     closed.current = { id, at };
     onClose(id);
   };
@@ -283,7 +301,7 @@ export function BrowserDocumentTabs({
           type="button"
           className={c.tabClose}
           aria-label={words.close(tab.title)}
-          onClick={() => closeRow(tab.id, at)}
+          onClick={() => close(tab.id, at)}
         >
           <X aria-hidden="true" />
         </button>
@@ -362,13 +380,19 @@ export function BrowserDocumentTabs({
               tabIndex={tab.id === tabbable ? 0 : -1}
               title={tab.title}
               onFocus={() => setFocused(tab.id)}
-              onClick={() => onSelect(tab.id)}
+              // A mouse chooses on its press, as a browser's tabs do; a finger may still be scrolling.
+              onPointerDown={(event) => {
+                if (event.pointerType === 'mouse' && event.button === 0 && !onButton(event))
+                  onSelect(tab.id);
+              }}
+              onClick={() => tab.id !== current && onSelect(tab.id)}
+              onMouseDown={(event) => event.button === 1 && event.preventDefault()}
+              onAuxClick={(event) => event.button === 1 && closable && close(tab.id)}
             >
-              {tab.syncing ? (
-                <LoaderCircle className={c.tabSync} aria-hidden="true" />
-              ) : (
+              <span className={c.tabMark} data-syncing={tab.syncing || undefined}>
                 <TabIcon tab={tab} />
-              )}
+                {tab.syncing && <LoaderCircle className={c.tabSync} aria-hidden="true" />}
+              </span>
               <span className={c.tabTitle}>{tab.title}</span>
               {tab.attention && (
                 <>
@@ -384,7 +408,7 @@ export function BrowserDocumentTabs({
                   aria-label={words.close(tab.title)}
                   onClick={(event) => {
                     event.stopPropagation();
-                    onClose(tab.id);
+                    close(tab.id);
                   }}
                 >
                   <X aria-hidden="true" />

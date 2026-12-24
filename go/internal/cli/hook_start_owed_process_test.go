@@ -1,0 +1,205 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
+)
+
+const slowStartHookEnv = "TMT_TEST_SLOW_START_HOOK"
+
+// slowStartStore takes the callback's time away right after a commit. The file
+// slow has one line for each commit until then, from the one that admits the
+// member's session on.
+type slowStartStore struct {
+	*storage.Storage
+	gate string
+}
+
+func (s slowStartStore) Write(ctx context.Context, fn func(ports.StoreTx) error) error {
+	err := s.Storage.Write(ctx, fn)
+	if err != nil {
+		return err
+	}
+	var admitted bool
+	if err := s.Read(ctx, func(tx ports.StoreTx) error {
+		identity, err := tx.Identities().FindByCanonicalName("worker")
+		if err != nil || identity == nil {
+			return err
+		}
+		binding, err := tx.Bindings().FindByIdentity(identity.ID)
+		admitted = binding != nil && binding.Session.ProviderSessionID != nil
+		return err
+	}); err != nil || !admitted {
+		return err
+	}
+	path := filepath.Join(s.gate, "slow")
+	left, err := os.ReadFile(path)
+	switch {
+	case err != nil:
+		return nil
+	case len(left) > 1:
+		return os.WriteFile(path, left[1:], 0o600)
+	}
+	time.Sleep(hookBudget)
+	return os.Remove(path)
+}
+
+// runSlowStartHookCLI makes this test binary the CLI. Only a provider hook
+// differs, once for each file named slow in the gate directory.
+func runSlowStartHookCLI(gate string, args []string) int {
+	if gate == "" || len(args) == 0 || args[0] != "__hook" {
+		return ProcessMain(args, os.Stdout, os.Stderr)
+	}
+	if _, err := os.Stat(filepath.Join(gate, "slow")); err != nil {
+		return ProcessMain(args, os.Stdout, os.Stderr)
+	}
+	ctx := context.Background()
+	dir := os.Getenv(flavor.EnvHome)
+	store, err := storage.Open(ctx, home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)})
+	if err != nil {
+		return 1
+	}
+	defer store.Close()
+	app := systemApplication()
+	app.store = slowStartStore{store, gate}
+	return app.run(ctx, args, os.Stdout, os.Stderr)
+}
+
+// slowStartTools installs this test binary as the CLI, next to fake agents. It
+// is a file of its own: Linux resolves a symbolic link to the test's own name,
+// which Claude's launch does not accept as a callback.
+func slowStartTools(t *testing.T, agents ...string) (tmt, bin string) {
+	t.Helper()
+	bin = t.TempDir()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmt = filepath.Join(bin, flavor.Binary)
+	if os.Link(self, tmt) != nil {
+		body, err := os.ReadFile(self)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(tmt, body, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, agent := range agents {
+		buildPrivateFixture(t, t.Context(), filepath.Join(bin, agent), "../../test/fixtures/fakeagent")
+	}
+	tmuxtest.TraceWrapper(t, bin)
+	return tmt, bin
+}
+
+// #8912: a start whose time ended between the admission and its answer left
+// the member without its identity text, and nothing sent it later.
+func TestALateStartTextComesWithTheNextPromptOnce(t *testing.T) {
+	tmt, bin := slowStartTools(t, "claude", "codex", "agy", "pi")
+	for _, tc := range []struct{ tool, name, slow, want string }{
+		{"claude", "in time", "", "SessionStart first"},
+		{"claude", "late", "\n", "UserPromptSubmit first"},
+		{"codex", "in time", "", "SessionStart first"},
+		{"codex", "late", "\n", "UserPromptSubmit first"},
+		// Agy starts its session with its first prompt and commits that after the start.
+		{"agy", "in time", "", "PreInvocation first"},
+		{"agy", "late after its start", "\n", "PreInvocation second"},
+		{"agy", "late after its first prompt", "\n\n", "PreInvocation second"},
+		{"pi", "in time", "", "session_start first"},
+		{"pi", "late", "\n", "before_agent_start first"},
+	} {
+		t.Run(tc.tool+" "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newRestartWorld(t, tmt, bin)
+			w.mode(tc.tool+"-contexts", true)
+			gate := t.TempDir()
+			w.server.Run("set-environment", "-g", slowStartHookEnv, gate)
+			w.env = append(w.env, slowStartHookEnv+"="+gate)
+			if tc.slow != "" {
+				if err := os.WriteFile(filepath.Join(gate, "slow"), []byte(tc.slow), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pane := w.terminal()
+			w.say(pane, w.tmt+" run --save worker "+tc.tool)
+			w.until("the agent started", func() bool { return len(w.starts()) == 1 })
+			db, err := sql.Open("sqlite", "file:"+filepath.Join(w.dir, "state", home.DatabaseName)+"?mode=ro&_pragma=busy_timeout(5000)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			row := func() (owed, reason string) {
+				t.Helper()
+				if err := db.QueryRowContext(t.Context(), `SELECT ifnull(b.start_text_owed,''),ifnull(l.step||' '||l.reason,'')
+					FROM bindings b JOIN launch_observations l ON l.binding_id=b.id`).Scan(&owed, &reason); err != nil {
+					t.Fatal(err)
+				}
+				return owed, reason
+			}
+			// The second turn lasts until the launch was looked at in it.
+			w.mode(tc.tool+"-work", true)
+			for i, text := range []string{"first", "work", "third"} {
+				w.say(pane, text)
+				if tc.slow != "" && strings.HasSuffix(tc.want, []string{"first", "second", "third"}[i]) {
+					// The slow hook had no time left to say why. The late text
+					// does, until an Agy turn ends cleanly.
+					w.until("the reason is recorded", func() bool { _, reason := row(); return reason == "context budget_timeout" })
+				}
+				if text == "work" {
+					w.mode(tc.tool+"-work", false)
+				}
+				w.until("turn "+text+" ended", func() bool {
+					stops := 0
+					for _, record := range w.records() {
+						if record.Kind == "stop" {
+							stops++
+						}
+					}
+					return stops == i+1
+				})
+			}
+			if _, err := os.Stat(filepath.Join(gate, "slow")); err == nil {
+				t.Fatal("no start was delayed")
+			}
+			w.until("worker is idle in its session", func() bool {
+				member := w.member("worker")
+				return member.RunningDriver == tc.tool && member.Resume.Session == w.starts()[0].Session
+			})
+			// The answers that carry the identity, each before the turn it belongs to.
+			var got []string
+			turn := 0
+			for _, record := range w.records() {
+				if record.Kind == "stop" {
+					turn++
+				}
+				if strings.HasPrefix(record.Kind, "context ") && strings.Contains(record.Prompt, "TMT identity:") {
+					got = append(got, strings.TrimPrefix(record.Kind, "context ")+" "+[]string{"first", "second", "third"}[turn])
+				}
+			}
+			w.say(pane, "/quit")
+			w.until("the agent ended", func() bool {
+				return slices.ContainsFunc(w.records(), func(r fakeAgentRecord) bool { return r.Kind == "end" })
+			})
+			if owed, reason := row(); owed != "" || tc.slow == "" && reason != "" {
+				t.Errorf("owes %q, reason %q", owed, reason)
+			}
+			if len(got) != 1 || got[0] != tc.want {
+				t.Fatalf("the identity came with %q, want once with %q\n%+v", got, tc.want, w.records())
+			}
+		})
+	}
+}

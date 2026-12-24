@@ -174,8 +174,12 @@ that attempt. It saves a private `reload/resume-<pid>.json` under the Ops cache;
 drafts that cannot be saved hold the reload. After worker shutdown
 `BoardSession.Restart` execs the launcher. The terminal stays in raw mode over the
 exec, and the snapshot carries its modes from before the board, which the last board
-restores. A failed exec restores them, removes the snapshot and returns
-`SQUAD_RELOAD_FAILED`.
+restores. The exec is tried again for ten seconds, because a second upgrade can be
+under way. After that the modes are restored, unread input is dropped, and
+`SQUAD_RELOAD_FAILED` names the snapshot when it has drafts; else the snapshot is removed.
+`reloadWatch.judge` finds an older program by the missing name of the newest snapshot
+field. Drafts and an open terminal then hold the reload, and the terminal gets its first
+modes back before the exec. Update `carriedField` with each new field.
 `board_resume.go` checks the snapshot's size, version, pid and freshness
 on one-time admission. `restorePending` restores controls, shell tab, tree
 expansion, focus, follow mode and scroll offsets once the view is loaded.

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -24,6 +23,9 @@ type scriptedRestoreTmux struct {
 	calls   int
 	// seen is each tmux command's arguments, in order.
 	seen [][]string
+	// late gives no more answers in time. limit is what the last command had.
+	late  bool
+	limit time.Duration
 }
 
 const scriptedTmuxPath = "/nonexistent/scripted-tmux"
@@ -34,6 +36,10 @@ func (r *scriptedRestoreTmux) Run(ctx context.Context, spec ports.ProcessSpec) (
 	}
 	r.calls++
 	r.seen = append(r.seen, append([]string(nil), spec.Args...))
+	r.limit = spec.Timeout
+	if r.late {
+		return ports.Bounded{}, context.DeadlineExceeded
+	}
 	if len(r.answers) == 0 {
 		return ports.Bounded{}, errors.New("scripted tmux has no answer left")
 	}
@@ -112,7 +118,7 @@ func TestWorkspaceRestoreRefusalsSayNativeSentences(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = host.CreateSession(t.Context(), "work", "shell", "/tmp", 80, 24, false)
+			_, err = host.CreateSession(t.Context(), "work", "shell", "/tmp", 80, 24, false, "unfinished 7/$1", "7/%1")
 			require(t, err, test.want)
 		})
 	}
@@ -124,11 +130,11 @@ func TestWorkspaceRestoreRefusalsSayNativeSentences(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		anchor, err := host.CreateSession(t.Context(), "work", "shell", "/tmp", 80, 24, false)
+		anchor, err := host.CreateSession(t.Context(), "work", "shell", "/tmp", 80, 24, false, "unfinished 7/$1", "7/%1")
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = host.CreateWindow(t.Context(), anchor, 1, "next", "/tmp", false)
+		_, err = host.CreateWindow(t.Context(), anchor, 1, "next", "/tmp", false, "unfinished 7/$1", "7/%2")
 		require(t, err, server)
 	})
 	t.Run("split in another window", func(t *testing.T) {
@@ -136,11 +142,11 @@ func TestWorkspaceRestoreRefusalsSayNativeSentences(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		anchor, err := host.CreateSession(t.Context(), "work", "shell", "/tmp", 80, 24, false)
+		anchor, err := host.CreateSession(t.Context(), "work", "shell", "/tmp", 80, 24, false, "unfinished 7/$1", "7/%1")
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = host.SplitWindow(t.Context(), anchor, true, 40, "/tmp", false)
+		_, err = host.SplitWindow(t.Context(), anchor, true, 40, "/tmp", false, "7/%3")
 		require(t, err, server)
 	})
 
@@ -166,7 +172,7 @@ func TestWorkspaceRestoreRefusalsSayNativeSentences(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		target, err := host.CreateSession(t.Context(), "work", "shell", "/tmp", 80, 24, true)
+		target, err := host.CreateSession(t.Context(), "work", "shell", "/tmp", 80, 24, true, "unfinished 7/$1", "7/%1")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -182,35 +188,28 @@ func TestWorkspaceRestoreRefusalsSayNativeSentences(t *testing.T) {
 		require(t, start(host, target, []string{"agent", "run"}...), pane)
 	})
 
-	// Native gone_or_late (:389-395): once the deadline has passed, a
-	// process that cannot be observed says the restore ran out of time, at
-	// each of the four places a process is observed.
-	t.Run("past the time limit", func(t *testing.T) {
-		const late = "The restore ran past its time limit and stopped part way. " +
-			"Run the restore again; it finishes only what is missing"
-		spent, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
-		defer cancel()
-		// The first server read.
-		tmux := &scriptedRestoreTmux{answers: []string{row(socket, self, "22")}}
-		host := &WorkspaceRestoreHost{client: Client{Path: scriptedTmuxPath, Process: tmux}, socket: socket,
-			observer: runtime.Observer{Process: tmux}, owned: make(map[string]RestoredTarget), merged: make(map[string]bool)}
-		require(t, host.pinServer(spent, []string{socket, self, "22"}), late)
-		// The created pane's process, on a host whose server is pinned.
-		host, _, err := begin(t)
+	// A command without an answer names itself and its limit, never the raw
+	// error, and what it asked for is not called undone (#8948).
+	t.Run("late answer", func(t *testing.T) {
+		host, tmux, err := begin(t, created("$1", "@1", "%1", self, "0"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = host.created(spent, created("$1", "@1", "%1", self, "0"))
-		require(t, err, late)
-		// A fenced write and a server-fenced write.
-		target := RestoredTarget{Session: "$1", Window: "@1", Pane: "%1"}
-		host.owned[target.Pane] = target
-		require(t, host.MarkSession(spent, target, "7/$1"), late)
-		require(t, host.ReleaseWindowSize(spent, target), late)
-		// A restore cancelled for another reason did not run out of time.
-		cancelled, stop := context.WithCancel(t.Context())
-		stop()
-		require(t, host.MarkSession(cancelled, target, "7/$1"), server)
+		anchor, err := host.CreateSession(t.Context(), "work", "shell", "/tmp", 80, 24, false, "unfinished 7/$1", "7/%1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmux.late = true
+		_, err = host.CreateWindow(t.Context(), anchor, 1, "next", "/tmp", false, "unfinished 7/$1", "7/%2")
+		if want := "tmux did not answer new-window within 10 seconds"; err == nil || err.Error() != want || !IsCommandFailure(err) {
+			t.Fatalf("late answer = %v, want %q", err, want)
+		}
+		if tmux.limit != WorkspaceRestoreTimeout {
+			t.Fatalf("the command had %s, want %s", tmux.limit, WorkspaceRestoreTimeout)
+		}
+		if host.Lost(t.Context()) {
+			t.Fatal("a late answer counts as a lost server")
+		}
 	})
 
 	// Native inspect_live (:767, :771-773).

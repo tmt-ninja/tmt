@@ -112,6 +112,7 @@ import { BLOCK_CELL_BYTES, richType } from './blocks.js';
 import { BlockTextEditor, type TextRange } from './block-text-editor.js';
 import type { BlockTree } from './block-tree.js';
 import { text as strings } from './strings.js';
+import { clearRecentUpdate, markRecentUpdate } from './recent-update.js';
 import { DiagramBlock } from './diagram-block.js';
 import { type Drag, useBlockDrag } from './use-block-drag.js';
 import {
@@ -216,7 +217,7 @@ export interface StructuredPageProps {
   /** Blocks an agent has locked: the lock layer marks their updates (#8722). */
   lockedBlocks?: ReadonlySet<string>;
   /** Someone else changed a locked block, or a block inside it. */
-  onLockedChange?(block: string): void;
+  onLockedChange?(block: string, locked: string): void;
   /** Counted sections by heading block ID (#6619): a mark before each heading and its count. */
   sections?: ReadonlyMap<string, SectionSummary>;
   /** `whole` when no text in the block was selected: the block itself is annotated. */
@@ -437,19 +438,6 @@ class ReadingPosition extends Component<ReadingProps, object, ReadingAnchor | nu
   }
 }
 
-const updateTimers = new WeakMap<HTMLElement, number>();
-function markRecentUpdate(block: HTMLElement) {
-  window.clearTimeout(updateTimers.get(block));
-  block.dataset.recentUpdate = strings.updatedJustNow;
-  updateTimers.set(
-    block,
-    window.setTimeout(() => {
-      delete block.dataset.recentUpdate;
-      updateTimers.delete(block);
-    }, 3000),
-  );
-}
-
 /**
  * A structured page drawn from its block tree with the design system's block parts (#6005). Every
  * block draws as static content except the focused text block, which holds the one editor.
@@ -464,7 +452,8 @@ export function StructuredPage(props: StructuredPageProps) {
     tree: props.tree,
     locked: props.lockedBlocks,
   });
-  useEffect(() => {
+  // Before the paint, so the lock's region already holds what this change added to it.
+  useLayoutEffect(() => {
     const before = previous.current;
     const records = props.admittedBlocks;
     const locked = props.lockedBlocks;
@@ -490,21 +479,41 @@ export function StructuredPage(props: StructuredPageProps) {
       changed.add(next.cells ? next.parent : next.id);
     }
     if (!changed.size) return;
-    for (const block of root.current.querySelectorAll<HTMLElement>('[data-block-id]')) {
+    // A change and its release can arrive together, so the lock just before counts too.
+    const holds = (id: string) => locked?.has(id) || before.locked?.has(id);
+    const within = (block: Element | null | undefined) =>
+      block?.closest<HTMLElement>('[data-block-id]') ?? undefined;
+    const all = [...root.current.querySelectorAll<HTMLElement>('[data-block-id]')];
+    const siblings = Map.groupBy(all, (block) => within(block.parentElement));
+    for (const block of all) {
       const id = block.dataset.blockId!;
-      // A change and its release can arrive together, so the lock just before counts too.
       if (!changed.has(id)) continue;
-      let holder: HTMLElement | null | undefined = block;
-      while (holder) {
-        const { blockId } = holder.dataset;
-        if (locked?.has(blockId!) || before.locked?.has(blockId!)) break;
-        holder = holder.parentElement?.closest<HTMLElement>('[data-block-id]');
+      let holder: HTMLElement | undefined = block;
+      while (holder && !holds(holder.dataset.blockId!)) holder = within(holder.parentElement);
+      // An agent locks the block it puts new ones next to: they are part of the same work (#8818).
+      if (!holder && !before.tree.get(id)) {
+        const row = siblings.get(within(block.parentElement))!;
+        for (const step of [-1, 1]) {
+          let at = row.indexOf(block) + step;
+          while (row[at] && !before.tree.get(row[at]!.dataset.blockId!)) at += step;
+          if (row[at] && holds(row[at]!.dataset.blockId!)) holder ??= row[at];
+        }
       }
-      if (holder) props.onLockedChange?.(holder.dataset.blockId!);
+      if (holder) props.onLockedChange?.(id, holder.dataset.blockId!);
       else markRecentUpdate(block);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.admittedBlocks, props.tree, props.lockedBlocks]);
+  // From the lock on, the agent's region speaks for its blocks; a mark from just before goes (#8818).
+  useLayoutEffect(() => {
+    if (!props.lockedBlocks?.size) return;
+    for (const block of root.current?.querySelectorAll<HTMLElement>('[data-recent-update]') ?? []) {
+      let at: HTMLElement | null | undefined = block;
+      while (at && !props.lockedBlocks.has(at.dataset.blockId!))
+        at = at.parentElement?.closest<HTMLElement>('[data-block-id]');
+      if (at) clearRecentUpdate(block);
+    }
+  }, [props.lockedBlocks]);
   // The page's topics, by their H2s (#7243).
   const topics = props.tree
     .children(PAGE_PARENT)
