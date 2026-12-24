@@ -249,6 +249,7 @@ const sharePort: SharePort = {
     shareCalls.push('stop');
     if (shares === 'stop-slow' && shareCalls.length === 1)
       throw new ShareRefused('COLAB_SHARE_UNFINISHED');
+    if (shares === 'stop-lost') throw new ShareRefused('COLAB_SHARE_LOST');
     if (shares === 'stop-full') throw new ShareRefused('COLAB_SHARE_NO_ROOM');
     shareState = { ...shareState, shared: null };
     return {

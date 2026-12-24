@@ -205,6 +205,9 @@ test.describe('share by link', () => {
     await shares(page, 'stop-full');
     await stop();
     await expect(links(page).getByRole('alert')).toContainText('Delete pages with files');
+    await shares(page, 'stop-lost');
+    await stop();
+    await expect(links(page).getByRole('alert')).toContainText('does not have the page');
     await shares(page, 'stop-slow');
     await stop();
     await expect(links(page).getByRole('alert')).toContainText('Nothing is lost');
@@ -215,6 +218,7 @@ test.describe('share by link', () => {
   test('changes nothing while the workspace is away, and offers a stop again', async ({ page }) => {
     await shares(page, 'away');
     await expect(links(page)).toContainText('Home does not answer.');
+    await expect(links(page)).toContainText('--keep-local');
     await expect(links(page).getByRole('button', { name: 'Stop sharing…' })).toBeDisabled();
     await expect(links(page).getByRole('button', { name: 'End: Link to edit' })).toBeDisabled();
     await shares(page, 'closed');

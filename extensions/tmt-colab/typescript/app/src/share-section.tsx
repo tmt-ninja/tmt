@@ -23,6 +23,8 @@ const REASONS: Record<string, string> = {
   COLAB_SHARE_TOO_LARGE: text.share.tooLarge,
   COLAB_SHARE_UNFINISHED: text.share.unfinished,
   COLAB_SHARE_NO_ROOM: text.share.noRoom,
+  COLAB_SHARE_LOST: text.share.lost,
+  COLAB_SHARE_DISK: text.share.disk,
 };
 
 /** The links and addresses that a page is shared by, in its Share dialog (#8980). */

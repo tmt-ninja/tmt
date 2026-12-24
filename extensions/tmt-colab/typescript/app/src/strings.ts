@@ -50,7 +50,7 @@ export const text = {
     sharedIn: (workspace: string) =>
       `Shared in ${workspace}. Whoever has a link can open the shared page, so give it only to people you trust.`,
     unreachable: (workspace: string) =>
-      `${workspace} does not answer. Links cannot be opened, made or ended until it runs again.`,
+      `${workspace} does not answer. Links cannot be opened, made or ended until it runs again. If it is gone for good, tmt colab share stop PAGE --keep-local opens this page without the shared text.`,
     closed: (workspace: string) =>
       `No link is open. The shared page is still in ${workspace}. Stop sharing to take it home, or make a new link.`,
     links: 'Links',
@@ -89,6 +89,8 @@ export const text = {
       'This page is too large to share, and nothing was changed. Move a part of it to another page and share that.',
     unfinished:
       'Stopping takes longer than usual. Nothing is lost. Stop sharing again, and it goes on.',
+    lost: 'The service at this address does not have the page, or is another service. Nothing was changed. If the right one is gone for good, tmt colab share stop PAGE --keep-local opens this page without the shared text.',
+    disk: 'The disk of the computer that shares pages is full or read-only, so this was not finished. Free some space there, then try again.',
     noRoom:
       'The files of the shared page do not fit into Colab on this computer. Delete pages with files, then stop sharing again. Until then the text and the files stay in the workspace.',
     keep: 'Keep',
