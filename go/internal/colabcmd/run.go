@@ -47,6 +47,16 @@ type command struct {
 	// ask puts a yes or no question to the person at the terminal; nil when
 	// an agent or a script runs the command.
 	ask func(question string) (bool, error)
+	// person tells whether a person runs the command; nil asks Core.
+	person func() bool
+}
+
+// humanRequired refuses an agent what only a person decides. command is what
+// the agent shows them.
+type humanRequired struct{ command string }
+
+func (e *humanRequired) Error() string {
+	return "Only a person can do this, so nothing was changed. Show them this command to run in their own terminal: tmt colab " + e.command
 }
 
 // terminalAsk returns the ask of a command that a person runs at a terminal.
@@ -242,6 +252,10 @@ func (c *command) refusal(args []string, err error) (string, string) {
 	var refused *colabschema.BlockRefused
 	if errors.As(err, &refused) {
 		code = refused.Code
+	}
+	var person *humanRequired
+	if errors.As(err, &person) {
+		return "HUMAN_REQUIRED", msg
 	}
 	return code, c.refusalText(args, code, err, msg)
 }
