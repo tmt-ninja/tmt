@@ -1,5 +1,5 @@
 name: Colab browser verification
-run-name: Compare selection and focus on main 49926ff0d1 (#9038)
+run-name: Compare open discussions and reply drafts on main 49926ff0d1 (#9038)
 on:
   workflow_dispatch:
     inputs:

@@ -34,7 +34,7 @@ test('state across tab changes',async()=>{
   };
   const away=make('Away'), docs=[make('Notes'),make('Article',true)];
   const errors=[];
-  for(const doc of docs)for(const width of [1440,390])for(const mode of (doc.html?['selection']:['selection','edit','selected'])){
+  for(const doc of docs)for(const width of [1440,390])for(const mode of ['thread','draft']){
     const page=await owner.context.newPage();
     page.setDefaultTimeout(7000);
     const key={kind:doc.name,width,mode};
@@ -138,6 +138,8 @@ test('state across tab changes',async()=>{
           }
         }
         const before=await state();
+        expect(before.thread).toBeTruthy();
+        if(mode==='draft')expect(before.draft).toBe(draft);
         await page.evaluate(()=>{window.moves=[];window.focusLog=[]});
         await go(away);
         if(visit!=='quick')await ready(away);
@@ -155,6 +157,8 @@ test('state across tab changes',async()=>{
           }
           await expect(thread).toContainText('Thread '+label);
           recovered=await state();
+          expect.soft(recovered.thread).toBe(before.thread);
+          if(mode==='draft')expect.soft(recovered.draft).toBe(before.draft);
         }
         if(mode==='edit'){
           await expect.poll(()=>cli('block','get',doc.pageId,doc.ids[12]).block.base,{timeout:20000}).toContain(token);
