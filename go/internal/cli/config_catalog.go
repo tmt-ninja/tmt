@@ -255,8 +255,8 @@ func (r catalogRow) changed() bool {
 	return r.problem != "" || r.label(r.value) != r.label(r.fallback)
 }
 
-// command is what a person types to set the present value again; the value
-// is the word to change.
+// command turns a switch over. For any other setting it sets the present
+// value again, and the value is the word to change.
 func (r catalogRow) command() string {
 	if r.closed == fileOnly {
 		return ""
@@ -264,6 +264,14 @@ func (r catalogRow) command() string {
 	value := r.value
 	if value == nil || r.problem != "" {
 		value = r.fallback
+	}
+	if r.kind == kindSwitch {
+		for _, choice := range r.choices {
+			if r.label(choice.value) != r.label(value) {
+				value = choice.value
+				break
+			}
+		}
 	}
 	text := strings.Trim(string(plainJSON(value)), `"`)
 	if _, err := strconv.ParseFloat(text, 64); err != nil && strings.ContainsAny(text, " '\"$`\\*?[]{}()<>|&;!#~") {
@@ -460,7 +468,9 @@ func resetGlobalSetting(ctx context.Context, files config.Files, key string) out
 	err := files.Update(ctx, config.Global, func(doc *config.Document) error {
 		target, err := settingsContainer(doc, files.Path(config.Global), container)
 		if err != nil {
-			return err
+			// A container that is no object holds no setting to keep.
+			doc.Delete(container)
+			return nil
 		}
 		if target.Get(name) == nil {
 			return errSettingNotSet

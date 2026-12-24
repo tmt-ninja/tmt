@@ -2077,12 +2077,14 @@ and keep no names, limits or texts of their own. `config show --json` is unchang
   which applies there instead. A client without a folder ignores it.
 - `set` says that the global file has the key; `changed`, that the value is not the default.
 - `problem` is present when the global file has an invalid value. `value` is then the
-  default, and the other settings are still listed. A file that is not a JSON object fails
-  the whole command with `CONFIG_ERROR`.
+  default, and the other settings are still listed. A file that is not a JSON object, or
+  that has something else where an object of settings belongs (`"notifications": 5`), fails
+  both commands with `CONFIG_ERROR`. The message names the file and the place to edit.
 - `inactive` says why the setting has no effect now, and `caution` what a change cannot undo.
 - `editable: false` comes with a `reason`; a client shows such a setting and does not offer
-  to change it. `command` sets the present value again, as an example to edit. A setting
-  that no command can change has `filePath` instead, its path in the global file.
+  to change it. `command` turns a switch over; for any other setting it sets the present
+  value again, as an example to edit. A setting that no command can change has `filePath`
+  instead, its path in the global file.
 
 To change a value, run `tmt config set <key> <value> --global`; for the default, run
 `tmt config rm <key> --global`. The second is a success without a write when the key is not

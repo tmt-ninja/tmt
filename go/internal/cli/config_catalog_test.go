@@ -192,6 +192,52 @@ func TestCatalogRepairsInvalidValuesOneByOne(t *testing.T) {
 	}
 }
 
+// The file check leaves service and theme to the settings themselves, so the
+// reset can remove a damaged one. Any other needs the file, and the error
+// names the place.
+func TestGlobalResetRemovesADamagedContainer(t *testing.T) {
+	run, list, path := catalogWorld(t, `{"service":5,"theme":"dark","mine":1}`, "")
+	document := list()
+	for _, key := range []string{"service.mode", "theme.base"} {
+		if document.entry(t, key).Problem == "" {
+			t.Fatalf("%s has no problem", key)
+		}
+	}
+	run(0, "config", "rm", "service.mode", "--global")
+	run(0, "config", "rm", "theme.base", "--global")
+	document = list()
+	for _, key := range []string{"service.mode", "theme.base"} {
+		if entry := document.entry(t, key); entry.Problem != "" || entry.Set {
+			t.Fatalf("%s after the reset: %+v", key, entry)
+		}
+	}
+	if body, err := os.ReadFile(path); err != nil || strings.Contains(string(body), "service") || !strings.Contains(string(body), `"mine"`) {
+		t.Fatalf("kept %s (%v)", body, err)
+	}
+
+	run, _, _ = catalogWorld(t, `{"notifications":5}`, "")
+	for _, args := range [][]string{{"config", "ls"}, {"config", "rm", "notifications.typingQuietMs", "--global"}} {
+		if reply := run(1, args...); !strings.Contains(reply, "(notifications): must be a non-null object") {
+			t.Fatalf("%v does not name the place: %s", args, reply)
+		}
+	}
+}
+
+func TestCatalogCommandTurnsASwitchOver(t *testing.T) {
+	_, list, _ := catalogWorld(t, `{"ui":{"paneBadge":"off"}}`, "")
+	document := list()
+	for key, want := range map[string]string{
+		"experimental.channel":   flavor.Binary + " config set experimental.channel true --global",
+		"ui.paneBadge":           flavor.Binary + " config set ui.paneBadge on --global",
+		"preambleMode":           flavor.Binary + " config set preambleMode disabled --global",
+		"exchange.retentionDays": flavor.Binary + " config set exchange.retentionDays 90 --global",
+	} {
+		if got := document.entry(t, key).Command; got != want {
+			t.Errorf("%s: %q, want %q", key, got, want)
+		}
+	}
+}
+
 func TestGlobalResetWritesOnlyWhatIsSet(t *testing.T) {
 	run, list, path := catalogWorld(t, "", `{"$config":{"preambleEvery":9}}`)
 	run(0, "config", "rm", "exchange.retentionDays", "--global")
