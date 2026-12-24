@@ -176,8 +176,13 @@ func (s *coreSetting) parse(text string) (string, string) {
 	}
 	number, err := strconv.ParseFloat(text, 64)
 	stored := number * s.per
-	if err != nil || stored < s.minimum || stored > s.maximum || stored != float64(int64(stored)) {
+	switch {
+	case err != nil:
 		return "", "Type a number, " + s.limits() + "."
+	case stored < s.minimum || stored > s.maximum:
+		return "", "This is outside the limits. Type " + s.limits() + "."
+	case stored != float64(int64(stored)):
+		return "", "Type a whole number, " + s.limits() + "."
 	}
 	return strconv.FormatInt(int64(stored), 10), ""
 }

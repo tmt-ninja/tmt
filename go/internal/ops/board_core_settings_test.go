@@ -226,6 +226,8 @@ func TestCoreSettingsRefusals(t *testing.T) {
 	offerTo(a, "Other…")
 	before := calls()
 	retype(a, "90")
+	screenHas(t, a, 100, 40, "✕ This is outside the limits. Type 0 to 60 seconds.")
+	retype(a, "soon")
 	screenHas(t, a, 100, 40, "✕ Type a number, 0 to 60 seconds.")
 	if calls() != before || a.coreSettings.saving != "" {
 		t.Fatal("a value outside the limits was sent")
