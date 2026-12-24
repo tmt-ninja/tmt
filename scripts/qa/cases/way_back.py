@@ -114,6 +114,8 @@ def back(state, hand, host='pty'):
         if not w.check(agent, f'a person with the {hand} alone gets back to a working agent', view.text()[:2000]):
             return
         w.check(agent['session'] == first['session'], 'with the same conversation', agent['session'])
+        if state == 'paused' and host == 'tmux':
+            w.check(agent['pid'] == first['pid'], 'in the same process', (first['pid'], agent['pid']))
         w.check(len(w.agents()) == 1, 'and only one agent runs', len(w.agents()))
         w.must('talk', 'worker', 'after the way back', '--detach')
         w.check(reached('the message', lambda: w.deliveries('after the way back'), 10), 'which gets messages', view.text()[:800])
