@@ -4,7 +4,9 @@ import (
 	"cmp"
 	json "encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -79,13 +81,21 @@ func (s *publicationStore) checkRetained(c *Catalogue) (protected bool) {
 	return false
 }
 
-// setAside renames a damaged file, so that a save can write a new one.
+// setAside renames a damaged file, so that a save can write a new one. The name
+// has the digest, so only a file with the same bytes can be replaced. A file that
+// may not be read has none and takes a free name.
 func (s *publicationStore) setAside(name string) error {
-	suffix := setAsideMark + "unread"
 	if data, err := readPrivateDocument(s.directory, name, errSnapshot); err == nil {
-		suffix = setAsideMark + digestHex(data)[:12]
+		return s.root.Rename(name, name+setAsideMark+digestHex(data)[:12])
 	}
-	return s.root.Rename(name, name+suffix)
+	for number := 1; ; number++ {
+		free := fmt.Sprintf("%s%sunread-%d", name, setAsideMark, number)
+		if _, err := s.root.Lstat(free); errors.Is(err, fs.ErrNotExist) {
+			return s.root.Rename(name, free)
+		} else if err != nil {
+			return err
+		}
+	}
 }
 
 // rebuildCatalogue makes an index again from the saved files, in the order of

@@ -51,7 +51,8 @@ One damaged file stops neither a later save nor a restore, and no readable file 
   newest generation is damaged.
 - A damaged or missing generation keeps its place in the index for a week, at most ten of them, so a repaired file counts again. It takes no
   place from a readable one in the retention, and the protection moves to a readable one.
-- A damaged `latest.json` or `generations.json` is renamed to `<name>.damaged-<digest>` before the save writes a new one.
+- A damaged `latest.json` or `generations.json` is renamed to `<name>.damaged-<digest>` before the save writes a new one, or to a free
+  name `<name>.damaged-unread-<number>` when it may not be read. None of them is ever deleted or replaced by another file.
 - A damaged index is made again from the generations whose bytes match their name, in the order of their time. The list of
   owed members decides which one is protected; on the built-in host a save then uses no baseline. Without that list it is the one with the most agents. Without any readable
   generation the index stays an error for readers, and a save starts a new one.

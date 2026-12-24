@@ -417,6 +417,37 @@ func TestADamagedIndexOfTheBuiltInHostBringsBackNobodyWhoWasStopped(t *testing.T
 	}
 }
 
+// A file that may not be read has no digest for its name, so each one takes a
+// free name and none replaces another.
+func TestEveryUnreadableFileThatIsSetAsideStays(t *testing.T) {
+	w := newOwedWorld(t)
+	want := []string{"first", "second", "third"}
+	for _, text := range want {
+		w.save(owedServerA, "a", text)
+		w.write(latestFile, text)
+		if err := os.Chmod(w.file(latestFile), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.save(owedServerA, "a")
+	kept, err := filepath.Glob(w.file(latestFile + setAsideMark + "*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, file := range kept {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, string(data))
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("kept %q, want %q", got, want)
+	}
+}
+
 // Files of another version are not damaged: nothing is written beside them.
 func TestFilesOfAnotherVersionAreLeftAlone(t *testing.T) {
 	for _, name := range []string{indexFile, latestFile} {
