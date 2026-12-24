@@ -67,7 +67,6 @@ const diagramChunk = {
         name: 'shared-initial',
         tags: ['$initial' as const],
         minShareCount: 2,
-        includeDependenciesRecursively: false,
         priority: -1,
       },
       // An icon that two chunks draw is otherwise a file of its own, and the native app takes 160.
