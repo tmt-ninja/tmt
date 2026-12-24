@@ -496,7 +496,8 @@ func (s *Server) takeHome(ctx context.Context, p shares.Page, home *shares.Home)
 		return "", nil
 	}
 	var refused *colabschema.BlockRefused
-	if code := contentCode(err); !errors.As(err, &refused) && code != "COLAB_INVALID" && code != "COLAB_CAPACITY" {
+	// ErrRejected: it differs in more than one change can hold.
+	if code := contentCode(err); !errors.As(err, &refused) && !errors.Is(err, colabdecoder.ErrRejected) && code != "COLAB_INVALID" && code != "COLAB_CAPACITY" {
 		return "", err
 	}
 	id := workID("share-home", s.Space(), p.Remote)
