@@ -5,10 +5,80 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, openPage } from './harness/ask.js';
+import { createPage, openPage, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
+
+test('document tabs share recent presence and Recheck sees agent changes', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world);
+    const browser = await pairBrowser(world, 'switcher');
+    const article = createPage(
+      world,
+      'Article',
+      '<meta name="tmt-ds" content="tmt-gui"><h1>Article body</h1>',
+    );
+    const notes = JSON.parse(
+      run(world, world.binaries.colab, [
+        'page',
+        'create',
+        '--title',
+        'Notes',
+        '--structured',
+        '--no-open',
+        '--json',
+      ]),
+    ) as { pageId: string };
+    run(world, world.binaries.colab, [
+      'block',
+      'insert',
+      notes.pageId,
+      '--type',
+      'paragraph',
+      '--text',
+      'Notes body',
+      '--json',
+    ]);
+    const page = await browser.context.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const url = new URL(article.path, door.origin);
+    url.searchParams.set('tabs', `-,${notes.pageId}`);
+    const reads: number[] = [];
+    page.on('request', (request) => {
+      if (
+        new URL(request.url()).pathname.endsWith('/append') &&
+        request.postDataJSON()?.operation === 'agents.list'
+      )
+        reads.push(performance.now());
+    });
+    await page.goto(url.href);
+    const heading = page
+      .frameLocator('.frame-host iframe')
+      .getByRole('heading', { name: 'Article body' });
+    await expect(heading).toBeVisible();
+    await expect.poll(() => reads.length).toBe(1);
+    for (let i = 0; i < 3; i++) {
+      await page.locator(`[data-document-tab="${notes.pageId}"]`).click();
+      await expect(page.getByText('Notes body', { exact: true })).toBeVisible();
+      await page.locator(`[data-document-tab="${article.pageId}"]`).click();
+      await expect(heading).toBeVisible();
+    }
+    // Allow a new read for each complete freshness interval on a slower runner.
+    expect(reads.length).toBeLessThanOrEqual(
+      1 + Math.floor((performance.now() - reads[0]!) / 3000),
+    );
+
+    const agent = await world.startAgent('tab-agent');
+    await (await pageAction(page, 'Agents')).click();
+    const panel = page.locator('.tmt-ui-drawer[data-panel=agents]');
+    const row = panel.locator('.agent-status-list li').filter({ hasText: agent.id });
+    await expect(row).toHaveAttribute('data-presence', 'active');
+    world.tmux(['kill-pane', '-t', agent.pane]);
+    await panel.getByRole('button', { name: 'Recheck status' }).click();
+    await expect(row).toHaveAttribute('data-presence', 'offline');
+  });
+});
 
 test('the served Agents view reads the admitted directory without sending or reopening', async () => {
   await withWorld(async (world) => {

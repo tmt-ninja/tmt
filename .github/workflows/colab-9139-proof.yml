@@ -17,16 +17,33 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: bfae2756afcc04ba1c2178cd97c0b8529af29854
+          ref: b6b701315a31107b030b1db9ccab1519582aef81
       - uses: ./.github/actions/setup-tooling
       - uses: ./.github/actions/install-chromium-deps
       - name: Install app and browser
         run: |
           pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
           pnpm --filter @tmt/colab-app exec playwright install chromium
-      - name: Three selected blocks before the fix
+      - name: App checks
+        run: pnpm --filter @tmt/colab-app --fail-if-no-match check
+      - name: All app unit tests
+        if: always()
+        run: pnpm --filter @tmt/colab-app --fail-if-no-match test
+      - name: Build browser fixture
+        id: preview
+        if: always()
+        working-directory: extensions/tmt-colab/typescript/app
         run: |
-          env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:browser --workers=1 --trace off block-keys.spec.ts -g 'move three selected blocks'
+          NODE_ENV=development ./node_modules/.bin/vp build --mode e2e
+          echo "COLAB_APP_E2E_DIST=$PWD/node_modules/.colab-preview" >> "$GITHUB_ENV"
+      - name: Ten rounds in Chromium
+        if: always() && steps.preview.outcome == 'success'
+        run: |
+          env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:browser --workers=1 --trace off --repeat-each=10 --max-failures=3 block-keys.spec.ts -g '#9139'
+      - name: Block navigation, topic, grip and menu regression
+        if: always() && steps.preview.outcome == 'success'
+        run: |
+          env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:browser --workers=1 --trace off block-keys.spec.ts structured-page.spec.ts -g 'block-keys.spec.ts|a topic surface follows|the handle opens the block menu|a tap opens the block menu|focus on a selected block'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

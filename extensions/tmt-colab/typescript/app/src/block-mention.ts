@@ -117,6 +117,7 @@ export function mentionEntries(
   query: string,
   self?: string,
   other?: MentionPagesState,
+  initialAgents?: readonly string[],
 ): MentionEntry[] {
   if (other && 'open' in other) {
     const back: MentionEntry = {
@@ -158,7 +159,16 @@ export function mentionEntries(
       value: page.id,
       label: page.title,
     }));
-  return [...thisPage(tree, agents, query, self), ...pages];
+  const here = thisPage(tree, initialAgents ?? agents, query, self);
+  if (!initialAgents) return [...here, ...pages];
+  // Leave one of the eight places for a late match. Never displace a displayed block
+  // or page, even if Remote returns the new name first.
+  const shown = here.slice(0, MENTION_ROWS - 1);
+  const known = new Set(initialAgents);
+  const late = agentEntries(agents)
+    .filter((entry) => !known.has(entry.value) && matches(entry.label, query))
+    .slice(0, MENTION_ROWS - shown.length);
+  return [...shown, ...pages, ...late];
 }
 
 /** The topic picker shows only visible headings and publishes the existing block mark. */
@@ -181,13 +191,8 @@ export function topicMentionEntries(tree: BlockTree, query: string): MentionEntr
   return rows;
 }
 
-function thisPage(
-  tree: BlockTree,
-  agents: readonly string[],
-  query: string,
-  self?: string,
-): MentionEntry[] {
-  const people = [...new Set(agents)]
+function agentEntries(agents: readonly string[]): MentionEntry[] {
+  return [...new Set(agents)]
     .filter((name) => validMarkValue('agent', name))
     .map((name): MentionEntry => ({
       id: `agent:${name}`,
@@ -195,6 +200,14 @@ function thisPage(
       value: name,
       label: `@${name}`,
     }));
+}
+
+function thisPage(
+  tree: BlockTree,
+  agents: readonly string[],
+  query: string,
+  self?: string,
+): MentionEntry[] {
   const blocks = tree
     .flat()
     .filter(
@@ -207,7 +220,7 @@ function thisPage(
       label: mentionLabel(block),
       type: block.type,
     }));
-  return [...people, ...blocks]
+  return [...agentEntries(agents), ...blocks]
     .filter((entry) => matches(entry.label, query))
     .slice(0, MENTION_ROWS);
 }

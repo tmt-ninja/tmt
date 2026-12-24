@@ -229,6 +229,24 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** No edit is refused as too many changes. Both tabs show the same text at the end,
   and after a reload.
 
+### QA-071 Type immediately after choosing Edit anyway
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. At 1440 px, click between two letters in an unlocked paragraph. Type `NEW` and reload.
+     Check that the letters stayed where you clicked before testing the locked paragraph.
+  2. On a fresh copy, have an agent lock the paragraph with `tmt colab block lock PAGE BLOCK`.
+     Click in the same place, click Edit anyway and type `NEW` immediately without clicking again.
+  3. Check the paragraph on screen, with `tmt colab block get PAGE BLOCK --json` and after reload.
+  4. Repeat on a fresh copy with Enter on Edit anyway. Repeat all steps at 390 px.
+  5. At both widths, open a shared page as a visitor with an edit link. Click inside a paragraph,
+     type `NEW` immediately and reload. Visitors see no agent lock question.
+- **Expected:** The caret stays at the chosen position. Each check shows `NEW` there exactly once,
+  with the original letters on either side.
+- **Reproduce:** On published alpha.764 both unlocked controls passed. In all four locked trials
+  the editor lost focus and none of the letters appeared or were saved (#9133).
+
 ### QA-060 Walk and select over blocks with the keys and the mouse
 
 - **Kind:** functional
@@ -759,6 +777,31 @@ IDs are never reused. A removed case leaves a gap.
   confirmation bar's Download.
 
 ## Document tabs
+
+### QA-067 Switch pages without exhausting the device's call budget
+
+- **Kind:** performance
+- **Severity:** high
+- **Steps:**
+  1. In one paired browser window, open two block pages and two HTML pages as Colab tabs. Include
+     a page with 600 blocks and an HTML page using the built-in design system.
+  2. Switch tabs once a second for a minute, then three times a second for a minute. Repeat with
+     two windows on the same device. Count signed calls to `/append` across both windows.
+  3. Open another page by its address. Start an agent, open Agents, stop the agent and choose
+     Recheck status.
+  4. Focus a text block. Type @ while the directory answer is held for 500 ms. Observe the first
+     highlighted row and the blocks below it, release the answer and press Enter. Repeat with a
+     query that matches only a name in the delayed answer. Leave the query unchanged.
+  5. In an isolated test device, exhaust the call budget and open another page. Leave it open.
+- **Expected:** Switching stays below 120 calls per minute. Agents shows the running agent and
+  Recheck shows it offline. The directory answer moves no visible rows and Enter inserts the
+  highlighted choice. A late matching name can be picked without typing again.
+  At exhaustion the page explains the possible limit and opens by
+  itself after one minute. A second refusal offers Reload without further automatic attempts.
+- **Automated by:** `acceptance/agent-status.spec.ts` covers switching and agent changes.
+  `e2e/structured-page.spec.ts` covers late mention answers and the saved choice.
+  `e2e/mounted.spec.ts` covers delayed recovery and repeated refusal.
+- **Origin:** #9123
 
 ### QA-050 Switch between tabs while pages load slowly
 

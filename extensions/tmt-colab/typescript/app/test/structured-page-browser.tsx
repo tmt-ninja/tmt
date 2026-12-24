@@ -14,7 +14,7 @@ import {
 import type { WorkBundleSource } from '@tmt/browser-ui/blocks';
 import type { Mark } from '../src/blocks.js';
 import type { AskBinding } from '../src/ask-panel.js';
-import type { AgentDestination } from '../src/live-ask.js';
+import { AgentPresentation } from '../src/agent-directory.js';
 import type { ThreadBinding } from '../src/thread-store.js';
 import type { QuoteSelector, ThreadView } from '../src/thread-records.js';
 import type { ParentPageViewSource } from '../src/parent-page-view.js';
@@ -688,6 +688,8 @@ declare global {
     /** Other pages the @ picker read (#6208): the list reads, each page read, and those ended
      * before they settled. */
     pageListReads: number;
+    mentionReads: number;
+    releaseMentionAgents(): void;
     pageReads: string[];
     pageAborts: string[];
     /** While true, a page read fails. */
@@ -705,13 +707,11 @@ const RECIPIENT_AGENTS = [
   agent: fixtureId(n as number),
   agentName: agentName as string,
 }));
-/** The agents an @ names, at once as after the page's own read. */
-const mentionAgents = {
-  directory: {
-    destinations: async () =>
-      ['tmt-gui-lead', 'gui-2'].map((agentName) => ({ agentName }) as AgentDestination),
-  },
-};
+const presentedAgents = ['tmt-gui-lead', 'gui-2'].map((agentName, i) => ({
+  ...destination(),
+  agent: fixtureId(i + 6),
+  agentName,
+}));
 const QUESTION_ID = '7a1c2e3f-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
 const QUESTION_ATTRIBUTION = { writerId: '30000000-0000-4000-8000-000000000001', timeMs: 1_000 };
 
@@ -751,6 +751,8 @@ export function mount(
     questionAnswered?: string;
     /** An answer's write waits until `window.releaseAnswers()` is called (#8921). */
     holdAnswers?: boolean;
+    /** The first caret starts a read that adds a new agent ahead of the displayed rows. */
+    holdMentionAgents?: boolean;
     /** Start with `discussionPending: true` until `window.resolveDiscussion()` is called. */
     discussionPending?: boolean;
     /** The page can ask agents, and this many Asks fail before anything is sent (#8111). */
@@ -1145,6 +1147,23 @@ export function mount(
   window.refuseFiles = false;
   window.extraFiles = 0;
   window.downloads = [];
+  window.mentionReads = 0;
+  const mentionGate = new Promise<void>((resolve) => {
+    window.releaseMentionAgents = resolve;
+  });
+  const mentionAgents = {
+    directory: {
+      async destinations() {
+        window.mentionReads++;
+        if (!options.holdMentionAgents) return presentedAgents;
+        await mentionGate;
+        return [
+          { ...destination(), agent: fixtureId(8), agentName: 'new-agent-gui' },
+          ...presentedAgents,
+        ];
+      },
+    },
+  };
   window.pageListReads = 0;
   window.pageReads = [];
   window.pageAborts = [];
@@ -1644,5 +1663,9 @@ export function mount(
       </section>
     );
   }
-  createRoot(host).render(<Page />);
+  createRoot(host).render(
+    <AgentPresentation value={options.holdMentionAgents ? presentedAgents : []}>
+      <Page />
+    </AgentPresentation>,
+  );
 }

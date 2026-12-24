@@ -41,7 +41,7 @@ export interface AskBinding {
   /** How Remote attributed this page session's first send worth saying; absent when none. */
   identity?: SendIdentityNotice;
   /** Status-only read; never the effect-bearing Ask destination admission path. */
-  observeDestinations?(): Promise<AgentDirectoryObservation>;
+  observeDestinations?(use?: 'presentation'): Promise<AgentDirectoryObservation>;
   destinations(): Promise<(AskDestination & { presence?: RemoteAgent['presence'] })[]>;
   /** Whether the last `destinations()` read still stands; absent counts as fresh (#7087). */
   destinationsFresh?(): boolean;

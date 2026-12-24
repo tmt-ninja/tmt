@@ -1,6 +1,6 @@
 import { readReadingDetails, readWorkActivity, readWorkFacts } from './reading-details.js';
 import { RemotePresence } from './remote-presence.js';
-import { createRemoteClient, type RemoteClient } from './ask-remote.js';
+import { createRemoteClient, sessionAgentList, type RemoteClient } from './ask-remote.js';
 import {
   ManagementClient,
   ManagementError,
@@ -138,7 +138,8 @@ export async function mountedTransport(
   };
   const sdk = {
       reopenSession: (previous?: unknown, options?: { retry?: 'bounded'; signal?: AbortSignal }) =>
-        owned(() => reopen(previous, options)),
+        // A signal selects one typed attempt, just like the shell's initial admission.
+        owned(() => reopen(previous, options ?? { signal: lifetime.signal })),
       certifyKey: (purpose: 'sign' | 'enc', key: Uint8Array) =>
         owned(() => pairedSdk.certifyKey(purpose, key)),
       transportUrl: (session: unknown, url: string | URL) => pairedSdk.transportUrl(session, url),
@@ -164,9 +165,13 @@ export async function mountedTransport(
     if (!local) return { registration, remote };
     try {
       const port = await createRemoteClient(mount, undefined, registration.remoteSession);
+      const listAgents = sessionAgentList(
+        () => port.listAgents(),
+        () => current.remote === remote && !replacement,
+      );
       remote = {
         context: () => owned(() => port.context()),
-        listAgents: () => owned(() => port.listAgents()),
+        listAgents: (use) => owned(() => listAgents(use)),
         send: (input) => owned(() => port.send(input)),
         operation: (id) => owned(() => port.operation(id)),
         result: (id) => owned(() => port.result(id)),

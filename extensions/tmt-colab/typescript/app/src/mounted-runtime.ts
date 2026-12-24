@@ -3,11 +3,12 @@ import { buildWatch } from './app-build.js';
 import { createAppRouter } from './router.js';
 import { mountedTransport, sharedMountedTransport, type SharedSession } from './mounted.js';
 import { DeviceKeyError } from './keyring.js';
+import { ReopenFailedError } from './registration.js';
 import { SessionLimitError } from './session-limit-error.js';
 
 export type MountedSnapshot =
   | { state: 'loading' }
-  | { state: 'failed'; limit?: SessionLimitError; keys?: DeviceKeyError }
+  | { state: 'failed'; limit?: SessionLimitError; keys?: DeviceKeyError; retrying?: boolean }
   | { state: 'ready'; router: ReturnType<typeof createAppRouter> };
 
 /**
@@ -21,6 +22,7 @@ export function startMounted(options: { session?: SharedSession } = {}) {
   let snapshot: MountedSnapshot = { state: 'loading' };
   let mounted: Awaited<ReturnType<typeof mountedTransport>> | null = null;
   let closed = false;
+  let retry: number | undefined;
   const publish = (next: MountedSnapshot) => {
     if (closed) return;
     snapshot = next;
@@ -29,6 +31,7 @@ export function startMounted(options: { session?: SharedSession } = {}) {
   const close = () => {
     if (closed) return;
     closed = true;
+    window.clearTimeout(retry);
     controller.abort();
     mounted?.close();
     if (snapshot.state === 'ready') snapshot.router.history.destroy();
@@ -40,7 +43,7 @@ export function startMounted(options: { session?: SharedSession } = {}) {
   };
   window.addEventListener('pagehide', close);
   window.addEventListener('pageshow', restore);
-  void (async () => {
+  async function open() {
     try {
       mountUrl();
     } catch {
@@ -57,7 +60,20 @@ export function startMounted(options: { session?: SharedSession } = {}) {
         router: createAppRouter(next.transport, next.space, next.pages),
       });
     } catch (error) {
-      // A device at its Remote session limit is refused with a reason a reload can clear.
+      if (closed) return;
+      // Remote leaves a spent device budget indistinguishable from other unsigned refusals.
+      // Give the entire window time to expire, once, before registration has even started.
+      if (
+        retry === undefined &&
+        error instanceof ReopenFailedError &&
+        error.reason === 'unconfirmed'
+      ) {
+        retry = window.setTimeout(() => {
+          publish({ state: 'loading' });
+          void open();
+        }, 60_000);
+        return publish({ state: 'failed', retrying: true });
+      }
       publish({
         state: 'failed',
         limit: error instanceof SessionLimitError ? error : undefined,
@@ -65,7 +81,8 @@ export function startMounted(options: { session?: SharedSession } = {}) {
       });
       void buildWatch.check();
     }
-  })();
+  }
+  void open();
   return {
     subscribe(listener: () => void) {
       listeners.add(listener);
