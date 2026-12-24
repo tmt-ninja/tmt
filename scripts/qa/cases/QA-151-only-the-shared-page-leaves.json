@@ -1,0 +1,42 @@
+{
+  "id": "QA-151",
+  "title": "Only the shared page leaves the computer",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer.",
+    "The page has a subpage, a link to another page, a block that shows another page, a Chat, older versions, an agent's lock and a file that no block shows."
+  ],
+  "steps": [
+    "Share the page. Look at everything that the second person can open, request or receive.",
+    "Follow the link to the subpage and to the other page.",
+    "Try to share an HTML page, a page in the trash and a page that is locked."
+  ],
+  "expect": [
+    "The second person gets the title, the icon, the blocks, their pictures and files, and the comments. Nothing else arrives in the browser, also not hidden.",
+    "The subpage and the other page do not open, and the page says that they are not shared. Their titles do not arrive, except as text of the block itself.",
+    "A page that cannot be shared is refused with the reason, before anything is sent.",
+    "On the first computer, the page, its history and its Chat are the same as before."
+  ],
+  "symptom": [
+    "The title of a private page is visible to a guest."
+  ],
+  "control": "The second person sees the text of the shared page.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}

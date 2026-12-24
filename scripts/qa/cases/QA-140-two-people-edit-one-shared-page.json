@@ -1,0 +1,42 @@
+{
+  "id": "QA-140",
+  "title": "Two people edit one shared page together",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer."
+  ],
+  "steps": [
+    "The first person shares the page and sends the edit link. The second person opens it in a browser and chooses a name.",
+    "Both type at the same moment: in different blocks, in the same paragraph, and with a Chinese input method. They add, move and delete blocks, and undo.",
+    "Both close everything and open the page again."
+  ],
+  "expect": [
+    "Text of one person appears at the other within 2 seconds, without a reload. The cursor and the selection of the person who types stay where they are.",
+    "Every typed character is there once, at both people and in `tmt colab page read` on the first computer. The three texts are equal.",
+    "Undo takes back only one's own change.",
+    "Both see who is here, with the names that people chose."
+  ],
+  "symptom": [
+    "A word is lost, doubled or jumps to another place while the other person types.",
+    "The two people see different pages, and nobody notices."
+  ],
+  "control": "One person alone edits the same page, and the text reaches the local page.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}

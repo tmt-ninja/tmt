@@ -1,0 +1,39 @@
+{
+  "id": "QA-143",
+  "title": "The share service ends and starts again while people type",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer."
+  ],
+  "steps": [
+    "End the service in the middle of typing: once in order, once with SIGKILL. Start it after 10 seconds with the same folder.",
+    "Fill the disk quota of the service, or make its folder read-only, and type."
+  ],
+  "expect": [
+    "Both people go on typing and are connected again within 15 seconds after the start, without a reload.",
+    "Every change that the page showed as saved is there after the restart, once. All pages are equal.",
+    "If the service cannot store, the page says so and keeps the text. It never shows such a change as saved."
+  ],
+  "symptom": [
+    "The page says Live and saved, but after the restart the last words are missing."
+  ],
+  "control": "The service runs, and a change made before the restart is stored.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}

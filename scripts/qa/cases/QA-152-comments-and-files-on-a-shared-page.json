@@ -1,0 +1,40 @@
+{
+  "id": "QA-152",
+  "title": "Comments, answers, pictures and files travel in both directions",
+  "area": "colab",
+  "severity": "medium",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer."
+  ],
+  "steps": [
+    "Each person comments on a passage, answers the other one, and resolves a thread. Each answers a question block.",
+    "Each puts a picture and a 10 MB file into the page; one upload loses its line halfway.",
+    "The second person mentions an agent in a comment."
+  ],
+  "expect": [
+    "Comments, answers and their state are equal on both sides and in `tmt colab threads`, with the name of the writer.",
+    "Pictures are drawn and files open with the same bytes on both sides. A broken upload can be repeated, and leaves nothing half in the page.",
+    "The mention wakes no agent, and the page does not promise that it does."
+  ],
+  "symptom": [
+    "A picture stays an empty frame at the other person."
+  ],
+  "control": "A plain comment without a file arrives.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}

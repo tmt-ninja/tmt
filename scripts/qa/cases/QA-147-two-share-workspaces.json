@@ -1,0 +1,42 @@
+{
+  "id": "QA-147",
+  "title": "Two share workspaces at once, and never the wrong one",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer.",
+    "Two share services with their own folders, configured under two names; one is the default."
+  ],
+  "steps": [
+    "Share one page in each, and one without a name. Edit all of them.",
+    "End the service of one workspace and share a page there. Do it with the default one, too.",
+    "Name a workspace that does not exist, use one name twice, and remove a workspace that still has shared pages."
+  ],
+  "expect": [
+    "The answer of the command and the page name the workspace. Each page is only in the folder of its own service.",
+    "If a workspace cannot be reached, nothing is shared. The error names the workspace and the next step. The page never goes to the other one.",
+    "Pages in the other workspace go on without a break.",
+    "A removal says which shared pages it affects before it does anything."
+  ],
+  "symptom": [
+    "The page is in the workspace of somebody else."
+  ],
+  "control": "Both services answer, and each one receives a page.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}

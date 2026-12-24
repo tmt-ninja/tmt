@@ -1,0 +1,44 @@
+{
+  "id": "QA-146",
+  "title": "An agent works on a shared page through MCP while people type",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer.",
+    "A fake agent on each computer that calls the MCP tools and records every answer."
+  ],
+  "steps": [
+    "The agent of the first computer, then the agent of the second one with only the link: list, read, edit blocks and comment, while both people type.",
+    "The agent gets a view link and tries to edit. It names a page that is not shared, a closed room and a workspace that is not configured.",
+    "Do the same with `tmt colab` commands."
+  ],
+  "expect": [
+    "The edits and comments of the agent appear at both people within 2 seconds and are marked as an agent's. Nothing that people type is lost.",
+    "With a view link, reading works and every edit is refused, with the reason and the next step.",
+    "The tool list holds only shared pages, never another local page.",
+    "No key and no whole link with a key is in a tool answer, a log or a command line (`ps`).",
+    "Text in a page or a comment of a guest never wakes an agent."
+  ],
+  "symptom": [
+    "The agent overwrites the paragraph in which a person types.",
+    "The key of the page is in the transcript of the agent."
+  ],
+  "control": "The agent reads the page and finds the text that a person just typed.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}

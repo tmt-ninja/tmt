@@ -1,0 +1,42 @@
+{
+  "id": "QA-145",
+  "title": "Stop sharing, and make new links",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer.",
+    "An open view link, an open edit link, and one closed browser that knows the edit link."
+  ],
+  "steps": [
+    "Make new links while the others have the page open. Use each old link again, in an open tab, after a reload and by a request made by hand.",
+    "Stop sharing while the others have the page open and type.",
+    "Do both also while the service cannot be reached, and look again when it is back."
+  ],
+  "expect": [
+    "Old links get nothing new and cannot write, from the moment that the command or the button says it is done. The page tells the person that the link ended and whom to ask.",
+    "New links work, with the whole page. The page on the first computer is unchanged and stays usable.",
+    "After the stop, the service gives the room to nobody, and its folder no longer holds the content.",
+    "Without the service, the answer says that the links still work, and what will happen; it does not claim success."
+  ],
+  "symptom": [
+    "The owner believes that sharing ended, but an open tab still receives text."
+  ],
+  "control": "Before the change, each old link opens the page and the edit link writes.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}
