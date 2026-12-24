@@ -157,7 +157,9 @@ export function commands(selection, root, env, temp, execute) {
               !results.some(
                 (result) =>
                   result.status === 'passed' &&
-                  new RegExp(test.pattern).test([...result.ancestorTitles, result.title].join(' '))
+                  new RegExp(test.pattern).test(
+                    [...result.ancestorTitles, result.title].join(' > ')
+                  )
               )
           )
           .map((test) => `line ${test.line}`);

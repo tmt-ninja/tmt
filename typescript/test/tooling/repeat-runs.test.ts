@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,7 +38,7 @@ describe('which TypeScript tests changed (#8939)', () => {
   };
 
   it('names the changed test with its suite, and any row or template value', () => {
-    expect(select(8).patterns).toEqual(['^the door closes .* times \\(.*\\)$']);
+    expect(select(8).patterns).toEqual(['^the door > closes .* times \\(.*\\)$']);
     expect(select(10).patterns).toEqual(['^stays .*$']);
     expect(select(1).at).toEqual([]);
   });
@@ -252,6 +252,35 @@ describe('the ten runs (#8939)', () => {
     expect(result.builds).toHaveLength(11);
     expect(result.printed).toContain('FAIL run 4/10 under load');
     expect(result.printed).toContain('trace');
+  });
+
+  it('selects a test inside a suite in the way the real vitest does', () => {
+    const file = 'typescript/test/tooling/repeat-runs.test.ts';
+    const source = readFileSync(path.join(root, file), 'utf8');
+    const line = source.split('\n').findIndex((text) => text.includes("it('marks the lines")) + 1;
+    const { tests } = selectTsTests(source, lines(line));
+    expect(tests).toHaveLength(1);
+    const temp = mkdtempSync(path.join(os.tmpdir(), 'tmt-repeat-'));
+    try {
+      const [command] = commands(
+        { ...none, ts: [{ file, tests }] },
+        root,
+        process.env,
+        temp,
+        () => ({ status: 1, output: '', errors: '' })
+      );
+      // The job starts it with `pnpm exec`; the arguments after that are the subject here.
+      expect(command!.args.slice(0, 2)).toEqual(['exec', 'vp']);
+      const result = spawnSync(
+        path.join(command!.cwd, 'node_modules/.bin/vp'),
+        command!.args.slice(2),
+        { cwd: command!.cwd, encoding: 'utf8' }
+      );
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(command!.ran(result.stdout)).toEqual([]);
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
   });
 
   it('is red when a selected test did not run', () => {

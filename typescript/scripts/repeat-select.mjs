@@ -151,7 +151,8 @@ export function selectTsTests(source, lines) {
   for (const test of picked) {
     const parts = [...test.suites.map((suite) => suite.name), test.name];
     if (parts.includes(undefined)) untraced.push(`test at line ${test.line} (computed title)`);
-    else selected.push({ line: test.line, pattern: `^${parts.join(' ')}$` });
+    // Vitest matches `-t` against the titles joined like this.
+    else selected.push({ line: test.line, pattern: `^${parts.join(' > ')}$` });
   }
   return { tests: selected.sort((a, b) => a.line - b.line), untraced };
 }
