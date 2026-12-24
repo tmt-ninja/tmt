@@ -8,7 +8,8 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link.",
+    "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
+    "This case needs the process and the folder of the service. It runs only against one on this computer.",
     "The data folder lies on a small volume of its own, which can be filled up and made read-only.",
     "Two people and an MCP client write. A record notes each change at the moment that the page or the MCP answer calls it saved."
   ],

@@ -8,7 +8,8 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link.",
+    "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
+    "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one.",
     "An independent MCP client that speaks HTTP, on an account without TMT. It has only the address that the first person made for it."
   ],
   "steps": [

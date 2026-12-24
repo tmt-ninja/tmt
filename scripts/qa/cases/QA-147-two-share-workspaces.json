@@ -8,16 +8,17 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link.",
-    "Two share services with their own folders, configured under two names; one is the default."
+    "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
+    "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one.",
+    "Two share services with an address each, configured under two names; one is the default."
   ],
   "steps": [
     "Share one page in each, and one without a name. Edit all of them.",
-    "End the service of one workspace and share a page there. Do it with the default one, too. Name a workspace that does not exist.",
-    "Add a workspace whose address is not on this computer."
+    "Cut the line to the service of one workspace and share a page there. Do it with the default one, too. Name a workspace that does not exist.",
+    "Version 1 only: add a workspace whose address is not on this computer."
   ],
   "expect": [
-    "The answer of the command and the page name the workspace. Each page is only in the folder of its own service.",
+    "The answer of the command and the page name the workspace. Each page is only in the list of its own service, and only its own service opens its links.",
     "If a workspace cannot be reached, nothing is shared. The error names the workspace and the next step. The page never goes to the other one.",
     "Pages in the other workspace go on without a break.",
     "An address outside this computer is refused with \"not yet\", and nothing connects to it."

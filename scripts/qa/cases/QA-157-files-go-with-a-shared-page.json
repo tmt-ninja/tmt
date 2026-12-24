@@ -1,0 +1,46 @@
+{
+  "id": "QA-157",
+  "title": "The files of a page go with it when it is shared",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
+    "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one.",
+    "The page shows three pictures and two other files, one of them at the present size limit of Colab. It also has a file that no block shows any more, one in its Chat and one in a comment."
+  ],
+  "steps": [
+    "Read what the Share panel and the command say before the address exists. Share the page.",
+    "Open each picture and file as the second person, with the view link and with the edit link. Ask by hand for the other files.",
+    "Remove one file in the store of the first computer and share again. Cut the line in the middle of the copy and share again.",
+    "Stop sharing."
+  ],
+  "expect": [
+    "The panel and the command say the number of pictures and files and their size, and that fits what is sent.",
+    "Every file that the page shows arrives with the same bytes. A file that is not a picture is offered as a download and never opens inside the page.",
+    "The files that no block shows are not in the service, and a request for them gets the same answer as one for a file that does not exist.",
+    "If one file is missing or cannot be copied, nothing is shared, no address exists, and the message names the file. After the repair the page is shared once.",
+    "After the stop, all files are on the new page of the first computer with the same bytes."
+  ],
+  "symptom": [
+    "The page is shared, but a file on it is empty.",
+    "A removed file is still sent."
+  ],
+  "control": "A page with one small picture is shared, and the picture is drawn.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}

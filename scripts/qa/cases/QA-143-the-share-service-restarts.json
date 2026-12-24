@@ -8,7 +8,8 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link.",
+    "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
+    "This case needs the process and the folder of the service. It runs only against one on this computer.",
     "The page has comments, two pictures, both links and an MCP address of each kind. One more link and one more MCP address were ended.",
     "Two people and an agent over MCP write without a pause. A record notes each change at the moment that the page or the MCP answer calls it saved."
   ],
@@ -19,10 +20,11 @@
     "Make a backup with `tmt colab backup TO --service DIR` while the people and the agent write, and start the service from it."
   ],
   "expect": [
-    "Every change in the record is there after the start, once: text, blocks, comments, pictures. With the backup, that is every change confirmed before the backup began, and no change is there in part.",
+    "Every change in the record is there after the start, once: text, blocks, comments, pictures. With the copy and the backup, that is every change confirmed before they began, and no change is there in part.",
     "What people typed while the service was away is there, too.",
     "Both people are connected again by themselves within 15 seconds after the start, without a reload. The MCP client goes on with the same address.",
-    "Every link and address has the same right as before. The ended ones stay ended.",
+    "After a restart and after a kill, every address has the same right as before, and the ended ones stay ended.",
+    "After a start from the copy or the backup, the addresses are as they were then, also one that was ended later. The start says how many are open.",
     "The one folder holds everything. The copy starts without a repair by hand, and `tmt colab share` works with it as before."
   ],
   "symptom": [

@@ -8,13 +8,14 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link."
+    "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
+    "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one."
   ],
   "steps": [
     "Without help: press Share, or type `tmt colab share PAGE`, copy a link and send it. Share the same page a second time.",
     "Make an address for an agent in the same place, and give it to an MCP client by following only what the screen says.",
     "Open the link on a computer without TMT, also in a window as small as a phone. Choose a name, or none.",
-    "Open a link that lacks its end, that was ended, or whose service is off.",
+    "Open a link that lacks its end, that was ended, or whose service cannot be reached.",
     "Read every sentence."
   ],
   "expect": [

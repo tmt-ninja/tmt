@@ -8,7 +8,8 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link."
+    "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
+    "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one."
   ],
   "steps": [
     "The first person shares the page and sends the edit link. The second person opens it in a browser and chooses a name.",
@@ -20,13 +21,13 @@
     "Every typed character is there once: at both people, after a reload, and in what an MCP client reads.",
     "Undo takes back only one's own change.",
     "The second person has no way to add an HTML or a mockup block, and one that is sent by hand is refused.",
-    "The page on the first computer stays as it was, and a line above it leads to the shared one."
+    "The page on the first computer stays as it was and can only be read. A line above it leads to the shared one."
   ],
   "symptom": [
     "A word is lost, doubled or jumps to another place while the other person types.",
     "The two people see different pages, and nobody notices."
   ],
-  "control": "One person alone edits the shared page, and the text is in the service.",
+  "control": "One person alone edits the shared page, and a new browser shows the text.",
   "needs": {
     "platform": [
       "macos",

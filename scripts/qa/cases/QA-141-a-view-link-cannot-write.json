@@ -8,12 +8,13 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link.",
+    "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
+    "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one.",
     "The view link, the edit link, and an MCP address of each kind for the same page."
   ],
   "steps": [
     "Open the view link, read, and look for any way to type, comment, move or upload.",
-    "By hand, with the secret of the view link and with the view address of an agent: send every request that writes, through the browser's API and through MCP. Edit, comment, new address, end of the sharing.",
+    "By hand, with the secret of the view link and with the view address of an agent: send every request that writes, through the browser's API and through MCP. Edit, comment, upload, new address, end of the sharing.",
     "Send the same with a wrong secret and with none, and with the secret of one kind at the entry of the other kind."
   ],
   "expect": [

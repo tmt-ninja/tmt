@@ -8,14 +8,15 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link.",
+    "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
+    "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one.",
     "Two people with the page open, one by each link; an MCP client at each MCP address."
   ],
   "steps": [
     "End the view link, the edit link and each MCP address, one after another. Use the ended one again: in the open tab, after a reload, by a request made by hand, and from the MCP client.",
     "Stop sharing while the others have the page open and type.",
     "Stop sharing while the service does not answer.",
-    "Stop sharing, and let the copy to the first computer fail in the middle: end the command, and end the service. Then take the page home again."
+    "Stop sharing, and let the copy to the first computer fail in the middle: end the command, and cut the line to the service. Then take the page home again."
   ],
   "expect": [
     "An ended address gets nothing new and cannot write, from the moment that the command or the button says it is done, also in an open tab. The page tells the person that the link ended.",

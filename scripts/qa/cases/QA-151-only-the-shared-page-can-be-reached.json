@@ -8,20 +8,20 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link.",
+    "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
+    "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one.",
     "The page has a subpage, a link to another page, a block that shows another page, a Chat, older versions and an agent's lock.",
     "The same service holds a second shared page with links of its own."
   ],
   "steps": [
     "Look at everything that the second person can open, request or receive. Follow the link to the subpage and to the other page.",
-    "By hand, with the edit link and with the MCP address of the first page: read, edit and comment on the second page and its pictures, by every ID and number that can be known. Ask for Work, agents, templates, storage and management.",
+    "By hand, with the edit link and with the MCP address of the first page: read, edit and comment on the second page and its pictures, by every ID and number that can be known. Use the secret of the first page with the ID of the second one, in the browser, at the API and for MCP. Ask for Work, agents, templates, storage and management.",
     "Try to share an HTML page."
   ],
   "expect": [
     "The second person gets the title, the icon, the blocks, their pictures, and the comments. Nothing else arrives in the browser, also not hidden.",
-    "Every request for something else is refused, and the refusal does not tell whether it exists.",
+    "Every request for something else is refused, and the refusal does not tell whether it exists. The secret of one page with the ID of another one gets the same answer as a wrong secret.",
     "The subpage and the other page do not open, and the page says that they are not shared. Their titles do not arrive, except as text of the block itself.",
-    "The service holds only pages that were shared, and nothing about terminals, squads, agents or settings of the first computer.",
     "A page that cannot be shared is refused with the reason, before anything is sent."
   ],
   "symptom": [

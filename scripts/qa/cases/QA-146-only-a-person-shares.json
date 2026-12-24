@@ -8,7 +8,8 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link.",
+    "SHARE is the address of the share service. One page of blocks is shared there from the first computer; from then on the service is its only home, and both people open it by link.",
+    "The case knows the service by SHARE alone and never looks into its process, folder or computer. So it runs in the same way against a service on this computer and a deployed one.",
     "An agent and a person on the first computer."
   ],
   "steps": [
@@ -19,7 +20,7 @@
   "expect": [
     "Each try of the agent is refused, with the command to show the person. The person can do each of them.",
     "The agent edits the shared page over MCP like any other client.",
-    "The present commands work as before, on both pages. An edit of the local page does not change the shared one, and the line above it says where the shared one is.",
+    "The present commands work as before, on both pages. On the local page, everything that writes is refused while it is shared, and the message says where the shared one is.",
     "No secret is in the output of a command except the address that the person just made, and never in a command line (`ps`).",
     "Text in a page or a comment of a visitor never wakes an agent."
   ],
