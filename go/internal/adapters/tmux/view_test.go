@@ -71,7 +71,9 @@ func TestViewChangesNothingForAnotherClient(t *testing.T) {
 	before := sees()
 	sessions := func() string { return server.Run("list-sessions", "-F", "#{session_name}") }
 
-	for _, end := range []string{"detached", "terminal closed", "client killed"} {
+	// A view that a killed process left behind on an older tmux.
+	server.Run("new-session", "-d", "-t", "t", "-s", viewPrefix+"left")
+	for _, end := range []string{"detached", "terminal closed", "client killed", "hung up"} {
 		t.Run(end, func(t *testing.T) {
 			master, slave := terminalOf(t, 60, 20)
 			left := make(chan error, 1)
@@ -122,6 +124,14 @@ func TestViewChangesNothingForAnotherClient(t *testing.T) {
 			case "terminal closed":
 				_ = slave.Close()
 				_ = master.Close()
+			case "hung up":
+				self, err := os.FindProcess(os.Getpid())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := self.Signal(sys.HangupSignal); err != nil {
+					t.Fatal(err)
+				}
 			case "client killed":
 				pid, err := strconv.Atoi(row[0])
 				if err != nil || pid <= 1 {
@@ -170,8 +180,14 @@ func TestViewChangesNothingForAnotherClient(t *testing.T) {
 
 func TestViewNeedsATmuxThatLeavesTheSizeAlone(t *testing.T) {
 	for version, old := range map[string]bool{"2.9a": true, "3.1c": true, "3.2": false, "3.2a": false, "3.8": false, "next-3.9": false, "4.0": false, "master": false} {
-		if tooOldForView(version) != old {
+		if olderThan(version, 3, 2) != old {
 			t.Errorf("tmux %s: old=%v", version, !old)
+		}
+	}
+	// Only from 3.8 on may tmux itself end the session.
+	for version, safe := range map[string]bool{"3.6a": false, "3.7c": false, "next-3.8": false, "master": false, "": false, "3.8": true, "3.8a": true, "3.10": true, "4.0": true} {
+		if endsUnattachedSafely(version) != safe {
+			t.Errorf("tmux %s: ends safely=%v", version, !safe)
 		}
 	}
 }

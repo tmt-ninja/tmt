@@ -7,14 +7,17 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // viewPrefix names the sessions that View opens. A view is a second window list
@@ -47,29 +50,44 @@ func (c Client) View(ctx context.Context, pane ports.PaneRef, activate bool, in,
 	if !validPane(pane.PaneID) {
 		return errAttachTarget
 	}
-	text, err := c.run(ctx, pane.Server, 4096, nil, "display-message", "-p", "-t", pane.PaneID,
-		"#{session_id} #{window_id} #{pane_active} #{version}")
+	text, err := c.run(ctx, pane.Server, 64<<10, nil, "list-panes", "-a", "-f", "#{==:#{pane_id},"+pane.PaneID+"}",
+		"-F", "#{session_id} #{window_id} #{pane_active} #{version} #{session_name}")
 	if err != nil {
 		return err
 	}
-	row := strings.Fields(text)
-	if len(row) != 4 || !workspaceTopologyID(row[0], '$') || !workspaceTopologyID(row[1], '@') || !workspaceTopologyFlag(row[2]) {
+	// Another view of the pane may end at any moment, so its own session leads.
+	var row []string
+	for line := range strings.Lines(text) {
+		if found := strings.SplitN(strings.TrimSpace(line), " ", 5); len(found) == 5 && (row == nil || isView(row[4])) {
+			row = found
+		}
+	}
+	if len(row) != 5 || !workspaceTopologyID(row[0], '$') || !workspaceTopologyID(row[1], '@') || !workspaceTopologyFlag(row[2]) {
 		return errAttachTarget
 	}
-	if tooOldForView(row[3]) {
+	if olderThan(row[3], 3, 2) {
 		return ErrViewOldTmux
 	}
 	if row[2] != "1" && !activate {
 		return ErrViewOtherPane
 	}
+	// A closed terminal ends this process too, but not before its session.
+	ctx, release := signal.NotifyContext(ctx, sys.HangupSignal, sys.TerminationSignal)
+	defer release()
+	c.endLeftViews(ctx, pane.Server)
 	name := viewPrefix + strings.ToLower(rand.Text())
+	defer c.endView(ctx, pane.Server, name)
 	target := "=" + name + ":"
 	words := []string{
 		"new-session", "-t", row[0], "-s", name, "-f", "ignore-size", ";",
-		"set-option", "-t", target, "destroy-unattached", "on", ";",
 		"set-option", "-t", target, "detach-on-destroy", "on", ";",
 		"set-option", "-t", target, "status", "off", ";",
 		"select-window", "-t", target + row[1],
+	}
+	// Before 3.8 this option can end the whole tmux server: any other client that
+	// leaves while this one does destroys the session under it (tmux #5497).
+	if endsUnattachedSafely(row[3]) {
+		words = append(words, ";", "set-option", "-t", target, "destroy-unattached", "on")
 	}
 	if row[2] != "1" {
 		words = append(words, ";", "select-pane", "-Z", "-t", pane.PaneID)
@@ -77,18 +95,46 @@ func (c Client) View(ctx context.Context, pane ports.PaneRef, activate bool, in,
 	return c.interactive(ctx, pane, in, out, diagnostics, words...)
 }
 
+// endView ends a view's session, which is gone already where tmux itself ends
+// it. The panes stay with the session that they belong to.
+func (c Client) endView(ctx context.Context, server, name string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	_, _ = c.run(ctx, server, 4096, nil, "kill-session", "-t", "="+name)
+}
+
+// endLeftViews ends the views that nobody looks at. Only a view whose process
+// was killed on a tmux before 3.8 leaves its session behind.
+func (c Client) endLeftViews(ctx context.Context, server string) {
+	text, err := c.run(ctx, server, 1<<20, nil, "list-sessions", "-F", "#{session_attached} #{session_name}")
+	if err != nil {
+		return
+	}
+	for line := range strings.Lines(text) {
+		if attached, name, _ := strings.Cut(strings.TrimSpace(line), " "); attached == "0" && isView(name) {
+			c.endView(ctx, server, name)
+		}
+	}
+}
+
 var tmuxVersion = regexp.MustCompile(`^(?:next-)?(\d+)\.(\d+)`)
 
-// tooOldForView is false for a version that names no number, as a development
-// build does: tmux itself then refuses what it does not know.
-func tooOldForView(version string) bool {
+// olderThan is false for a version that names no number, as a development build
+// does: tmux itself then refuses what it does not know.
+func olderThan(version string, wantMajor, wantMinor int) bool {
 	number := tmuxVersion.FindStringSubmatch(version)
 	if number == nil {
 		return false
 	}
 	major, _ := strconv.Atoi(number[1])
 	minor, _ := strconv.Atoi(number[2])
-	return major < 3 || major == 3 && minor < 2
+	return major < wantMajor || major == wantMajor && minor < wantMinor
+}
+
+// endsUnattachedSafely is true only for a release that is known to have the
+// repair; TMT ends the session itself in any case.
+func endsUnattachedSafely(version string) bool {
+	return version != "" && version[0] >= '0' && version[0] <= '9' && !olderThan(version, 3, 8)
 }
 
 var errAttachTarget = errors.New("invalid tmux attach target")

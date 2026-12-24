@@ -17,8 +17,9 @@ import (
 const (
 	// clientCols and clientRows are the terminal until the frame has drawn its room.
 	clientCols, clientRows = 80, 24
-	// clientEnds is how long a client whose terminal closed may take to leave.
-	clientEnds = time.Second
+	// clientEnds is how long a client whose terminal closed may take to leave
+	// and to end what it opened in tmux.
+	clientEnds = 5 * time.Second
 	// clientSays is more than Core writes before tmux draws.
 	clientSays = 16 << 10
 )
