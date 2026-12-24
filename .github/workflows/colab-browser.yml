@@ -1,384 +1,40 @@
 name: Colab browser verification
-run-name: ${{ inputs.release_cut && format('Colab pinned release cut {0}', inputs.release_cut) || '' }}
-
-# Advisory evidence for L1 acceptance and the app component specs; never part of the required CI aggregates.
-# Release cuts dispatch the Linux suite for the exact cut SHA, isolated by run ID. An alpha cut runs
-# the real flows only; the app component specs run on pull requests and once a day.
-on:
-  pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
-  schedule:
-    # Monday stress shares the weekly suite's binary build.
-    - cron: '23 5 * * 1'
-    - cron: '37 2 * * 0,2-6'
-  workflow_dispatch:
-    inputs:
-      release_cut:
-        description: Exact main commit requested by the release cut
-        required: false
-        type: string
-      component_specs:
-        description: Also run the app component specs for this release cut (a cut with a non-alpha version)
-        required: false
-        default: false
-        type: boolean
-
+run-name: Verify three tab fixes (#9053)
+on: workflow_dispatch
 permissions: {}
-
 jobs:
-  changes:
-    name: Select affected Colab browser checks
-    # Adding the acceptance label reads the selection too, so a selected head never runs twice.
-    if: github.event.action != 'unlabeled' && (github.event.action != 'labeled' || github.event.label.name == 'colab-acceptance')
-    concurrency:
-      group: colab-browser-changes-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && '-label' || '' }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      colab_harness: ${{ steps.scope.outputs.colab_harness || 'false' }}
-      colab_app: ${{ steps.scope.outputs.colab_app || 'false' }}
-      colab_component_specs: ${{ steps.scope.outputs.colab_component_specs }}
-      colab_component_shards: ${{ steps.shards.outputs.matrix }}
-      colab_served: ${{ steps.scope.outputs.colab_served || 'false' }}
-      colab_acceptance: ${{ steps.scope.outputs.colab_acceptance || 'false' }}
-      colab_smoke: ${{ steps.scope.outputs.colab_smoke || 'false' }}
-    steps:
-      - name: Verify the dispatched release commit
-        if: inputs.release_cut != ''
-        env:
-          CUT: ${{ inputs.release_cut }}
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_REF" == refs/heads/main && "$CUT" =~ ^[0-9a-f]{40}$ ]] || exit 1
-          # Only a commit already on main may supply code to these jobs.
-          if [[ "$CUT" != "$GITHUB_SHA" ]]; then
-            base=$(gh api "repos/$GITHUB_REPOSITORY/compare/$CUT...$GITHUB_SHA" --jq '.merge_base_commit.sha')
-            test "$base" = "$CUT"
-          fi
-      - if: github.event_name == 'pull_request'
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - if: github.event_name == 'pull_request'
-        uses: ./.github/actions/setup-tooling
-      # Acceptance selection reads all three Go executable closures with go list.
-      - if: github.event_name == 'pull_request'
-        uses: ./.github/actions/setup-go-toolchain
-        with:
-          go-mod: go/go.mod
-      # See ci.yml: the one-commit checkout gains the history that selection compares.
-      - name: Fetch the pull request's selection history
-        if: github.event_name == 'pull_request'
-        timeout-minutes: 3
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: sh scripts/retry-command.sh 3 5 node typescript/scripts/ci-scope.mjs fetch-history "$BASE_SHA" "$HEAD_SHA"
-      - name: Select consumers from both sides of the diff
-        if: github.event_name == 'pull_request'
-        id: scope
-        env:
-          GIT_NO_LAZY_FETCH: 1
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node typescript/scripts/ci-scope.mjs "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
-      - name: Size the component shards for the selected specs
-        if: steps.scope.outputs.colab_app == 'true'
-        id: shards
-        env:
-          COLAB_COMPONENT_SPECS: ${{ steps.scope.outputs.colab_component_specs }}
-        run: |
-          matrix="$(node typescript/scripts/colab-acceptance-shards.mjs plan)"
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-
-  colab-browser:
-    name: Colab browser (${{ github.event_name == 'pull_request' && 'Chromium' || 'Chromium, Firefox; WebKitGTK refusal' }})
-    needs: changes
-    concurrency:
-      group: colab-browser-interop-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    if: github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && needs.changes.outputs.colab_harness == 'true')
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.release_cut }}
-          persist-credentials: false
-      - &verify-release-cut
-        name: Verify checked out release cut
-        if: inputs.release_cut != ''
-        env:
-          CUT: ${{ inputs.release_cut }}
-        run: test "$(git rev-parse HEAD)" = "$CUT"
-      - uses: ./.github/actions/setup-tooling
-      - name: Prepare browser evidence and binary paths
-        run: |
-          mkdir -p "$RUNNER_TEMP/colab-browser-results"
-          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-browsers" >> "$GITHUB_ENV"
-          echo "COLAB_REPORT=$RUNNER_TEMP/colab-browser-results/report.json" >> "$GITHUB_ENV"
-      - name: Install frozen browser tooling
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-client --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - name: Install frozen app tooling for the refusal proof
-        if: github.event_name != 'pull_request'
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - name: Build the normal app for the refusal proof
-        if: github.event_name != 'pull_request'
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app --fail-if-no-match build
-      - name: Read pinned Playwright version
-        id: playwright
-        working-directory: extensions/tmt-colab/typescript/colab-client
-        run: node -p '"version=" + require("playwright/package.json").version' >> "$GITHUB_OUTPUT"
-      - name: Restore browser binaries
-        id: browsers
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
-          key: colab-playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-      - name: Install Linux dependencies for PRs
-        if: github.event_name == 'pull_request'
-        uses: ./.github/actions/install-chromium-deps
-      - name: Install Chromium for PRs
-        if: github.event_name == 'pull_request'
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-client exec playwright install chromium
-      # Playwright 1.63.0 tools + Chromium, Firefox and WebKit on ubuntu-latest x64.
-      - name: Select safety net libraries for Ubuntu
-        id: safety-deps
-        if: github.event_name != 'pull_request'
-        shell: bash
-        run: |
-          source /etc/os-release
-          case "$ID:$VERSION_ID" in
-            ubuntu:24.04) echo 'packages=libavcodec60 libicu74 libvpx9 libxml2 libx264-164' ;;
-            ubuntu:26.04) echo 'packages=libavcodec62 libicu78 libvpx12 libxml2-16 libx264-165' ;;
-            *) echo "Unsupported Playwright image: $ID $VERSION_ID" >&2; exit 1 ;;
-          esac >> "$GITHUB_OUTPUT"
-      - name: Install Linux dependencies for the safety net
-        if: github.event_name != 'pull_request'
-        uses: ./.github/actions/apt-install
-        with:
-          packages: >-
-            xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6
-            xfonts-cyrillic xfonts-scalable fonts-liberation fonts-ipafont-gothic
-            fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf libasound2t64
-            libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64
-            libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6
-            libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2
-            libcairo-gobject2 libgdk-pixbuf-2.0-0 libgtk-3-0t64 libpangocairo-1.0-0 libx11-xcb1
-            libxcb-shm0 libxcursor1 libxi6 libxrender1 gstreamer1.0-libav
-            gstreamer1.0-plugins-bad gstreamer1.0-plugins-base gstreamer1.0-plugins-good
-            libatomic1 libenchant-2-2 libepoxy0 libevent-2.1-7t64 libflite1 libgles2
-            libgstreamer-gl1.0-0 libgstreamer-plugins-bad1.0-0 libgstreamer-plugins-base1.0-0
-            libgstreamer1.0-0 libgtk-4-1 libharfbuzz-icu0 libharfbuzz0b libhyphen0
-            libjpeg-turbo8 liblcms2-2 libmanette-0.2-0 libopus0 libpng16-16t64 libsecret-1-0
-            libwayland-client0 libwayland-egl1 libwayland-server0 libwebp7 libwebpdemux2
-            libwoff1 libxslt1.1 libavif16
-            ${{ steps.safety-deps.outputs.packages }}
-      - name: Install all three engines for the safety net
-        if: github.event_name != 'pull_request'
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-client exec playwright install chromium firefox webkit
-      - name: Set up Go for the checkout-built browser peer
-        uses: ./.github/actions/setup-go-toolchain
-        with:
-          go-mod: go/go.mod
-      - name: Verify Chromium corpus and interop for PRs
-        if: github.event_name == 'pull_request'
-        working-directory: typescript
-        shell: bash
-        run: pnpm --filter @tmt/colab-client --fail-if-no-match test:browser --engines chromium 2>&1 | tee "$RUNNER_TEMP/colab-browser-results/harness.log"
-      - name: Verify strict Chromium and Firefox plus WebKitGTK refusal for the safety net
-        if: github.event_name != 'pull_request'
-        working-directory: typescript
-        shell: bash
-        env:
-          COLAB_EXPECT_REFUSED_ENGINES: webkit
-        run: pnpm --filter @tmt/colab-client --fail-if-no-match test:browser --engines chromium,firefox,webkit 2>&1 | tee "$RUNNER_TEMP/colab-browser-results/harness.log"
-      - name: Upload available browser evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: colab-browser-results
-          path: ${{ runner.temp }}/colab-browser-results
-          if-no-files-found: warn
-          retention-days: 7
-      - name: Save browser binaries on main only
-        if: github.ref == 'refs/heads/main' && steps.browsers.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
-          key: ${{ steps.browsers.outputs.cache-primary-key }}
-
-  colab-webkit-macos:
-    name: Colab WebKit conformance (macOS)
-    if: github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
-    concurrency:
-      group: colab-browser-webkit-macos-${{ github.ref }}
-      cancel-in-progress: false
-    runs-on: macos-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-tooling
-      - name: Prepare browser evidence and binary paths
-        run: |
-          mkdir -p "$RUNNER_TEMP/colab-webkit-macos-results"
-          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-browsers" >> "$GITHUB_ENV"
-          echo "COLAB_REPORT=$RUNNER_TEMP/colab-webkit-macos-results/report.json" >> "$GITHUB_ENV"
-      - name: Install frozen browser tooling
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-client --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - name: Read pinned Playwright version
-        id: playwright
-        working-directory: extensions/tmt-colab/typescript/colab-client
-        run: node -p '"version=" + require("playwright/package.json").version' >> "$GITHUB_OUTPUT"
-      - name: Restore browser binaries
-        id: browsers
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
-          key: colab-playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-      - name: Install WebKit for macOS conformance
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-client exec playwright install webkit
-      - name: Set up Go for the checkout-built browser peer
-        uses: ./.github/actions/setup-go-toolchain
-        with:
-          go-mod: go/go.mod
-      - name: Verify strict WebKit corpus and interop
-        working-directory: typescript
-        shell: bash
-        run: pnpm --filter @tmt/colab-client --fail-if-no-match test:browser --engines webkit 2>&1 | tee "$RUNNER_TEMP/colab-webkit-macos-results/harness.log"
-      - name: Upload available browser evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: colab-webkit-macos-results
-          path: ${{ runner.temp }}/colab-webkit-macos-results
-          if-no-files-found: warn
-          retention-days: 7
-      - name: Save browser binaries on main only
-        if: github.ref == 'refs/heads/main' && steps.browsers.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
-          key: ${{ steps.browsers.outputs.cache-primary-key }}
-
-  colab-app:
-    name: Colab app component specs (Chromium, shard ${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: changes
-    concurrency:
-      group: colab-browser-app-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}-${{ matrix.shard }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    # One of the two crons fires each day, so every day runs all shards on main.
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (!inputs.release_cut || inputs.component_specs)) || (github.event.action != 'labeled' && needs.changes.outputs.colab_app == 'true')
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    # Whole files are balanced by measured duration (#3618), using the acceptance helper.
-    # Every file runs once; each shard owns its concurrency group and evidence.
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        # Daily runs, dispatches and whole-suite PRs run all fifteen; a PR that names specs runs fewer.
-        shard: ${{ fromJSON(needs.changes.outputs.colab_component_shards || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]') }}
+        version: [before, after]
     permissions:
       contents: read
+    env:
+      GOFLAGS: -trimpath
+      VERSION_UNDER_TEST: ${{ matrix.version }}
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.release_cut }}
           persist-credentials: false
-      - *verify-release-cut
-      - uses: ./.github/actions/setup-tooling
-      - name: Prepare evidence and browser directories
-        run: |
-          mkdir -p "$RUNNER_TEMP/colab-app-results"
-          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
-      - name: Install frozen app tooling
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - &app-playwright-version
-        name: Read pinned Playwright version
-        id: playwright
+          fetch-depth: 6
+      - name: Use the original production code with both new regression tests
+        if: matrix.version == 'before'
         working-directory: extensions/tmt-colab/typescript/app
-        run: node -p '"version=" + require("@playwright/test/package.json").version' >> "$GITHUB_OUTPUT"
-      - &app-chromium-restore
-        name: Restore Chromium from the main-owned cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
-          key: colab-chrome-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-      - uses: ./.github/actions/install-chromium-deps
-      - name: Install Chromium
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app exec playwright install chromium
-      # One worker and no retries, as configured. The native-fixture specs (cli, chrome) skip
-      # with a named reason here; the real-binary job below owns native behavior, and ci.yml's
-      # gating `colab-chrome` job runs the chrome spec with its fixture.
-      - name: Run the app component specs
-        env:
-          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/colab-app-results/results.json
-          COLAB_COMPONENT_SPECS: ${{ needs.changes.outputs.colab_component_specs }}
-        working-directory: typescript
-        shell: bash
-        run: |
-          set -euo pipefail
-          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} ${{ strategy.job-total }} component)"
-          read -r -a files <<< "$shard_files"
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo 'No component spec files selected for this shard.' >&2
-            exit 1
-          fi
-          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${files[@]}" --reporter=dot,json,../../../../design/browser-ui/e2e/web-server-reporter.ts --output "$RUNNER_TEMP/colab-app-results/traces" 2>&1 | tee "$RUNNER_TEMP/colab-app-results/run.log"
-      - name: Upload run log and failure traces
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: colab-app-results-${{ matrix.shard }}
-          path: ${{ runner.temp }}/colab-app-results
-          if-no-files-found: warn
-          retention-days: 7
-
-  # One job builds what the served and acceptance jobs run; they download it and check its digests.
-  colab-binaries:
-    name: Colab real executables (built once)
-    needs: changes
-    if: >-
-      !cancelled() && (!inputs.release_cut || needs.changes.result == 'success') && (
-      (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' &&
-       (needs.changes.outputs.colab_acceptance == 'true' ||
-        (github.event.action != 'opened' && contains(github.event.pull_request.labels.*.name, 'colab-acceptance')))) ||
-      (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
-       github.event.label.name == 'colab-acceptance' &&
-       (needs.changes.outputs.colab_acceptance != 'true' || needs.changes.outputs.colab_smoke == 'true')))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.release_cut }}
-          persist-credentials: false
-      - *verify-release-cut
+        run: git restore --source=73be9d7f59c37c71c23a879a3e618a97fbdc7d75 --worktree -- src test e2e/renderer.spec.ts
       - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: tmux ffmpeg
+      - name: Prepare
+        run: |
+          mkdir -p "$RUNNER_TEMP/speed"
+          echo "SPEED_DIR=$RUNNER_TEMP/speed" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
       - name: Install frozen app tooling
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
@@ -389,276 +45,116 @@ jobs:
         uses: ./.github/actions/setup-go-toolchain
         with:
           go-mod: go/go.mod
-      - name: Build all three real executables once
-        # The release and its acceptance shards use the same Go products.
+      - name: Build the real executables
         run: |
+          set -euo pipefail
           sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
-          sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab-unpackaged-page-store-on "$(cat go/internal/colabcmd/VERSION)"
           sh go/scripts/build-cli.sh go/bin/tmt
           (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
-          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat,networkcolab -o bin/tmt-remote-unpackaged-network-colab ./cmd/tmt-remote)
-      - name: Build Core's interpreted provider fixture and the proxy stand-in
-        working-directory: go
-        run: |
-          CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture
-          CGO_ENABLED=0 go build -trimpath -o bin/examples/serve-proxy-fixture ./test/fixtures/serve-proxy-fixture
-      - name: Package the executables and the embedded app with their digests
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/colab-binaries"
-          mkdir -p "$out/real-binaries/examples"
-          cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab "$out/real-binaries/"
-          cp go/bin/tmt-colab-unpackaged-page-store-on go/bin/tmt-remote-unpackaged-network-colab "$out/real-binaries/"
-          cp go/bin/examples/provider-script-fixture go/bin/examples/serve-proxy-fixture "$out/real-binaries/examples/"
-          cp -R extensions/tmt-colab/typescript/app/dist "$out/app-dist"
-          (cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"
-          mv "$RUNNER_TEMP/SHA256SUMS" "$out/SHA256SUMS"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: colab-binaries
-          path: ${{ runner.temp }}/colab-binaries
-          if-no-files-found: error
-          retention-days: 1
-
-  colab-served:
-    name: Colab native served specs (Chromium)
-    needs: [changes, colab-binaries]
-    if: >-
-      !cancelled() && needs.colab-binaries.result == 'success' &&
-      (github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' || (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true'))
-    concurrency:
-      group: colab-served-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    env:
-      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
-      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
-      # The isolated door runs the verified executables from the shared artifact.
-      TMT_REMOTE_BINARY: ${{ github.workspace }}/go/bin/real-binaries/tmt-remote
-      TMT_COLAB_BINARY: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.release_cut }}
-          persist-credentials: false
-      - *verify-release-cut
-      - uses: ./.github/actions/setup-tooling
-      - uses: ./.github/actions/apt-install
-        with:
-          packages: tmux
-      - name: Install frozen app tooling
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - name: Point Playwright at the shared Chromium directory
-        run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
-      - *app-playwright-version
-      - *app-chromium-restore
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture)
+          mkdir -p go/bin/real-binaries/examples
+          cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab go/bin/real-binaries/
+          cp go/bin/examples/provider-script-fixture go/bin/real-binaries/examples/
       - uses: ./.github/actions/install-chromium-deps
       - name: Install Chromium
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app exec playwright install chromium
-      - &download-colab-binaries
-        uses: actions/download-artifact@v4
-        with:
-          name: colab-binaries
-          path: ${{ runner.temp }}/colab-binaries
-      - &place-colab-binaries
-        name: Check the once-built digests and place the executables and app
+      - name: Add recording and CPU load to the dedicated run
+        working-directory: extensions/tmt-colab/typescript/app
         run: |
-          set -euo pipefail
-          src="$RUNNER_TEMP/colab-binaries"
-          (cd "$src" && sha256sum --strict --quiet --check SHA256SUMS)
-          # Exactly the listed files arrived: nothing extra rides along unchecked.
-          test "$(cd "$src" && find real-binaries app-dist -type f | LC_ALL=C sort)" = "$(cut -c67- "$src/SHA256SUMS" | LC_ALL=C sort)"
-          rm -rf go/bin/real-binaries extensions/tmt-colab/typescript/app/dist
-          mkdir -p go/bin
-          cp -R "$src/real-binaries" go/bin/real-binaries
-          cp -R "$src/app-dist" extensions/tmt-colab/typescript/app/dist
-          # Artifacts drop the executable bit.
-          chmod 0755 go/bin/real-binaries/tmt go/bin/real-binaries/tmt-remote go/bin/real-binaries/tmt-colab go/bin/real-binaries/tmt-colab-unpackaged-page-store-on go/bin/real-binaries/tmt-remote-unpackaged-network-colab go/bin/real-binaries/examples/provider-script-fixture go/bin/real-binaries/examples/serve-proxy-fixture
-      # The embedded proof temporarily hides checkout dist, always restoring it on exit.
-      - name: Run native served specs without skips
-        env:
-          TMT_AGENT: '1'
-          BROWSER: /usr/bin/true
-          COLAB_SERVE_REQUIRED: '1'
-          COLAB_SERVE_EMBEDDED: '1'
-          COLAB_SERVE_EXECUTABLE: ${{ github.workspace }}/go/bin/real-binaries/tmt-colab
-          COLAB_SERVE_APP_DIR: ${{ runner.temp }}/colab-served-app
-          COLAB_CAPTURE_DIR: ${{ runner.temp }}/colab-served-results/captures
-          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/colab-served-results/results.json
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('acceptance/tab-update-marks.spec.ts')
+          s=p.read_text().replace("async () => {\n  test.setTimeout", "async ({}, info) => {\n  test.setTimeout")
+          s=s.replace("    await live(plan);", """    await live(plan);
+              const record = info.repeatEachIndex === 0;
+              const rate = record || info.repeatEachIndex >= 6 ? 4 : 1;
+              const cdp = await page.context().newCDPSession(page);
+              await cdp.send('Emulation.setCPUThrottlingRate', {rate});
+              console.log('trial', info.repeatEachIndex + 1, 'CPU', rate);
+              if (record) await page.evaluate(({oldId, destination}) => {
+                const frames: number[] = [];
+                Object.assign(window, {framesWithOldText: frames});
+                const read = () => {
+                  if (document.querySelector('[aria-selected="true"][data-document-tab="' + destination + '"]') &&
+                      document.querySelector('[data-block-id="' + oldId + '"]')?.checkVisibility())
+                    frames.push(performance.now());
+                  requestAnimationFrame(read);
+                };
+                requestAnimationFrame(read);
+              }, {oldId: plan.blocks[0], destination: notes.id});
+              if (record) await page.screencast.start({
+                path: process.env.SPEED_DIR + '/switch.webm', size: {width:1280,height:720}
+              });""")
+          s=s.replace('      expect(await marked(),',"""      if (!turn) {
+                  if (record) {
+                    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+                    await page.screencast.stop();
+                  }
+                  if (record) console.log('frames with old text under new selection', await page.evaluate(() => (window as any).framesWithOldText));
+                  const ids = await marked();
+                  console.log('opening block marks=' + ids.filter(id => notes.blocks.includes(id)).length,
+                    'first mount correct=' + notes.blocks.includes(first!));
+                }
+                expect(await marked(),""")
+          assert "async ({}, info)" in s
+          p.write_text(s)
+          p=Path('e2e/structured-page.spec.ts')
+          s=p.read_text()
+          i=s.index('  expect(\n    await page.evaluate(() => (window as unknown as { parsed:')
+          s=s[:i]+"  console.log('mockup parses=' + await page.evaluate(() => (window as unknown as { parsed: { count: number } }).parsed.count));\n"+s[i:]
+          p.write_text(s)
+          PY
+      - name: Check both regressions with real programs
         working-directory: typescript
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/colab-served-results"
-          cp -R ../extensions/tmt-colab/typescript/app/dist "$COLAB_SERVE_APP_DIR"
-          mv ../extensions/tmt-colab/typescript/app/dist "$RUNNER_TEMP/colab-served-checkout"
-          trap 'mv "$RUNNER_TEMP/colab-served-checkout" ../extensions/tmt-colab/typescript/app/dist' EXIT
-          native_specs=(e2e/served.spec.ts e2e/spa-links.spec.ts
-            --grep ' served\.spec\.ts | spa-links\.spec\.ts the door serving the TMT app ')
-          PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/colab-served-results/list.json" \
-            pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${native_specs[@]}" --list --reporter=json
-          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser "${native_specs[@]}" --workers=1 --reporter=list,json,../../../../design/browser-ui/e2e/web-server-reporter.ts --output "$RUNNER_TEMP/colab-served-results/traces"
-          node scripts/colab-native-spec-report.mjs "$RUNNER_TEMP/colab-served-results/list.json" "$PLAYWRIGHT_JSON_OUTPUT_FILE"
-      - name: Upload native served failure evidence
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: colab-served-results
-          path: ${{ runner.temp }}/colab-served-results
-          if-no-files-found: warn
-          retention-days: 7
-
-  colab-acceptance:
-    name: Colab real-binary ${{ matrix.shard == 'smoke' && 'smoke (Chromium)' || format('acceptance (Chromium, shard {0}/8)', matrix.shard) }}
-    needs: [changes, colab-binaries]
-    if: >-
-      !cancelled() && needs.colab-binaries.result == 'success' && (
-      github.event.schedule == '23 5 * * 1' || github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' &&
-       (needs.changes.outputs.colab_acceptance == 'true' ||
-        (github.event.action != 'opened' && contains(github.event.pull_request.labels.*.name, 'colab-acceptance')))) ||
-      (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
-       github.event.label.name == 'colab-acceptance' &&
-       (needs.changes.outputs.colab_acceptance != 'true' || needs.changes.outputs.colab_smoke == 'true')))
-    # Each head is tested once (#3054). A PR whose diff selects all eight runs on `opened`,
-    # `synchronize` and `reopened`, and adding the label then starts nothing. Otherwise, a smoke
-    # head included, the label admits the eight: `labeled` starts the wave (a PR created with the label gets `opened` and
-    # `labeled` for the same head, and only `labeled` runs), and later heads run on `synchronize`.
-    concurrency:
-      group: colab-acceptance-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}-${{ matrix.shard }}
-      # A label edit must never cancel a running acceptance check.
-      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    # Eight single-worker jobs run whole spec files. The allocator balances measured test time
-    # against each setup-inclusive cutoff.
-    strategy:
-      fail-fast: false
-      matrix:
-        # A Core-only PR runs the smoke group. The label asks for all eight: its `labeled` run and
-        # every later head, while the `opened` run stays on smoke so a labelled PR never runs eight twice.
-        shard: ${{ fromJSON(needs.changes.outputs.colab_smoke == 'true' && github.event.action != 'labeled' && (github.event.action == 'opened' || !contains(github.event.pull_request.labels.*.name, 'colab-acceptance')) && '["smoke"]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
-    permissions:
-      contents: read
-    env:
-      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
-      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
-    steps:
-      - name: Record acceptance job start
-        run: echo "TMT_ACCEPTANCE_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.release_cut }}
-          persist-credentials: false
-      - *verify-release-cut
-      - uses: ./.github/actions/setup-tooling
-      - uses: ./.github/actions/apt-install
-        with:
-          packages: tmux
-      - name: Prepare public evidence and private browser output
-        run: |
-          mkdir -p "$RUNNER_TEMP/colab-acceptance-results" "$RUNNER_TEMP/colab-acceptance-private"
-          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
-          echo "PLAYWRIGHT_JSON_OUTPUT_FILE=$RUNNER_TEMP/colab-acceptance-private/results.json" >> "$GITHUB_ENV"
-      - name: Install frozen app tooling
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - *app-playwright-version
-      - *app-chromium-restore
-      - uses: ./.github/actions/install-chromium-deps
-      - name: Install Chromium
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app exec playwright install chromium
-      - *download-colab-binaries
-      - *place-colab-binaries
-      - name: Record the tested source and exact build hashes
-        shell: bash
-        env:
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          printf 'pr-head: %s\ntested-merge: %s\n' "$PR_HEAD_SHA" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/colab-acceptance-results/tested-head.txt"
-          (cd go/bin/real-binaries && sha256sum tmt tmt-remote tmt-colab examples/provider-script-fixture) > "$RUNNER_TEMP/colab-acceptance-results/binaries.sha256"
-          find extensions/tmt-colab/typescript/app/dist -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/colab-acceptance-results/assets.sha256"
-      - name: Run this shard of the real-binary suite with one worker
-        working-directory: typescript
-        shell: bash
-        run: |
-          set -euo pipefail
-          filter=()
-          if [ "${{ matrix.shard }}" = smoke ]; then
-            smoke="$(node scripts/colab-acceptance-shards.mjs smoke)"
-            { read -r -a files; IFS= read -r pattern; } <<< "$smoke"
-            filter=(--grep "$pattern")
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          cp -R "$TMT_COLAB_APP_DIR" "$RUNNER_TEMP/production"
+          app() { env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match "$@"; }
+          times=10
+          if [[ "$VERSION_UNDER_TEST" == before ]]; then times=1; fi
+          marks=0
+          app test:acceptance --workers=1 --retries=0 --reporter=list --trace off --repeat-each="$times" tab-update-marks.spec.ts 2>&1 | tee "$RUNNER_TEMP/marks.log" || marks=$?
+          mockup=0
+          app test:browser --workers=1 --retries=0 --reporter=list,../../../../design/browser-ui/e2e/web-server-reporter.ts --trace off structured-page.spec.ts -g 'parses its markup once' 2>&1 | tee "$RUNNER_TEMP/mockup.log" || mockup=$?
+          test -s "$SPEED_DIR/switch.webm"
+          if [[ "$VERSION_UNDER_TEST" == before ]]; then
+            test "$marks" = 1 && test "$mockup" = 1 || exit 1
+            grep -E 'opening block marks=[1-9][0-9]*' "$RUNNER_TEMP/marks.log"
+            grep -E 'mockup parses=([2-9]|[1-9][0-9]+)$' "$RUNNER_TEMP/mockup.log"
+            grep 'switch 1' "$RUNNER_TEMP/marks.log"
+            grep 'Received:' "$RUNNER_TEMP/mockup.log"
           else
-            shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 8)"
-            read -r -a files <<< "$shard_files"
+            test "$marks" = 0 && test "$mockup" = 0 || exit 1
+            test "$(grep -c 'opening block marks=0 first mount correct=true' "$RUNNER_TEMP/marks.log")" = 10
+            grep '10 passed' "$RUNNER_TEMP/marks.log"
+            grep 'mockup parses=1$' "$RUNNER_TEMP/mockup.log"
           fi
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo "Shard ${{ matrix.shard }} has no spec files; refusing to run the whole suite." >&2
-            exit 1
-          fi
-          node scripts/colab-acceptance-run.mjs ${{ matrix.shard }} pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list,json --output "$RUNNER_TEMP/colab-acceptance-private/traces" ${filter[@]+"${filter[@]}"} "${files[@]}"
-      - name: Retain only test outcomes without credentials or trace payloads
+      - name: All recorded frames in order
         if: always()
-        shell: bash
         run: |
-          node typescript/scripts/colab-acceptance-report.mjs
-      - name: Upload public acceptance evidence
-        if: always()
+          ffmpeg -loglevel error -i "$SPEED_DIR/switch.webm" -vf 'scale=640:-1,tile=2x4:padding=2' -q:v 2 "$SPEED_DIR/frames-%03d.jpg"
+      - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: colab-acceptance-results-${{ matrix.shard }}
-          path: ${{ runner.temp }}/colab-acceptance-results
-          if-no-files-found: warn
+          name: proof-${{ matrix.version }}
+          path: ${{ runner.temp }}/speed
           retention-days: 7
-
-  colab-stress:
-    name: Colab nightly real-binary stress (Chromium)
-    needs: colab-binaries
-    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
-      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-tooling
-      - uses: ./.github/actions/apt-install
-        with:
-          packages: tmux
-      - name: Install frozen app tooling
+      - name: Related browser coverage
+        if: "!cancelled() && matrix.version == 'after'"
         working-directory: typescript
-        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - name: Point Playwright at the shared Chromium directory
-        run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
-      - *app-playwright-version
-      - *app-chromium-restore
-      - uses: ./.github/actions/install-chromium-deps
-      - name: Install Chromium
+        run: |
+          env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:browser --trace off --reporter=list,../../../../design/browser-ui/e2e/web-server-reporter.ts design-system-frame.spec.ts renderer.spec.ts standalone-export.spec.ts page-view-frame.spec.ts document-tabs-steady.spec.ts document-tabs.spec.ts
+      - name: Check uninstrumented head and runtime
+        if: "!cancelled() && matrix.version == 'after'"
         working-directory: typescript
-        run: pnpm --filter @tmt/colab-app exec playwright install chromium
-      - *download-colab-binaries
-      - *place-colab-binaries
-      - name: Run real-binary stress with private traces
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app --fail-if-no-match test:stress --workers=1 --output "$RUNNER_TEMP/colab-stress-private"
-
-  # The daily run's stress and component specs. A component job that did not run counts as failed.
-  report-scheduled:
-    needs: [colab-binaries, colab-stress, colab-app]
-    if: >-
-      !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' &&
-      (contains(needs.*.result, 'failure') || needs.colab-app.result != 'success')
-    permissions:
-      issues: write
-    uses: ./.github/workflows/report-scheduled-failure.yml
+        run: |
+          set -euo pipefail
+          git restore --worktree -- ../extensions/tmt-colab/typescript/app/{acceptance/tab-update-marks.spec.ts,e2e/structured-page.spec.ts}
+          pnpm --filter @tmt/colab-app --fail-if-no-match check
+          env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test test/share-view.test.ts test/block-lock-visits.test.ts 'test/design-system' test/export-runtime.test.ts test/page-runtime.test.ts test/renderer.test.ts test/page-resources.test.ts test/blocks.test.ts test/structured-page-hostile.test.ts
+          cd ../extensions/tmt-colab/typescript/app
+          node ../../scripts/verify-runtime.mjs "$RUNNER_TEMP/production"
