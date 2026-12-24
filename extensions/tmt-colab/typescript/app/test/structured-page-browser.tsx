@@ -307,6 +307,12 @@ const KEYS_PAGE = (
     { id: 'code', type: 'code', text: 'first line\n\nlast line' },
     { id: 'line', type: 'divider' },
     { id: 'end', type: 'paragraph', text: 'The last words' },
+    {
+      id: 'ask',
+      type: 'question',
+      text: 'Which day?',
+      props: { kind: 'short', description: 'For the review.' },
+    },
   ] satisfies (Partial<BlockRecord> & { id: string; type: BlockRecord['type'] })[]
 ).map((block, index): BlockRecord => ({
   parent: 'root',
@@ -740,6 +746,8 @@ export function mount(
     copyBlockLink?: boolean;
     /** The block menu offers earlier texts (#8101). */
     earlier?: boolean;
+    /** The person is a guest of the page (#8764). */
+    guest?: boolean;
   } = {},
 ) {
   document.getElementById('root')?.setAttribute('hidden', '');
@@ -747,6 +755,12 @@ export function mount(
   host.id = 'structured-page-fixture';
   // The layout page is measured at a stage wider than its prose measure (#6257).
   host.style.cssText = `max-width:${content === 'layout' ? 1100 : 720}px;margin:24px auto;padding:12px`;
+  if (content === 'keys' || content === 'long') {
+    // The stage's rule keeps blocks clear of the page's bars; the fixture has only their sizes.
+    host.className = 'structured-page-stage';
+    host.style.setProperty('--page-bar-size', '56px');
+    host.style.setProperty('--colab-anchor-gap', '8px');
+  }
   document.body.append(host);
   let blocks =
     content === 'spec'
@@ -1464,6 +1478,8 @@ export function mount(
       selectionFocus,
       selectionRequest,
       selectStop,
+      selectRange,
+      pageClipboard,
       pageKey,
       toast,
       undo,
@@ -1507,6 +1523,7 @@ export function mount(
         : undefined,
       undefined,
       options.earlier,
+      options.guest,
     );
     window.settleEdits = settle;
     return (
@@ -1576,6 +1593,8 @@ export function mount(
           selectionFocus={selectionFocus}
           selectionRequest={selectionRequest}
           onSelectStop={selectStop}
+          onSelectRange={selectRange}
+          onPageClipboard={pageClipboard}
           onPageKey={pageKey}
           toast={toast}
           onFilesRefused={refuseFiles}

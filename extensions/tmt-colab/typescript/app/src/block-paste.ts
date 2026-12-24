@@ -1,7 +1,8 @@
 import { linkHref } from '@tmt/browser-ui/blocks';
 import { autolinks, richType, type Mark } from './blocks.js';
-import type { BlockType } from './block-model.js';
-import { MAX_INDENT } from './block-ops.js';
+import type { BlockOp, BlockType } from './block-model.js';
+import { insertBlock, MAX_INDENT } from './block-ops.js';
+import type { BlockTree } from './block-tree.js';
 import { parseMarkdown, type Block, type Inline } from './markdown.js';
 import { inlineMarkdown } from './block-markdown.js';
 
@@ -331,4 +332,27 @@ function mergeMarks(marks: Mark[]): Mark[] {
     else out.push({ ...mark });
   }
   return out.sort((a, b) => a.from - b.from || a.mark.localeCompare(b.mark));
+}
+
+/** New blocks after `after`, one for each pasted one, in one gesture (#9057). */
+export function insertPasted(
+  tree: BlockTree,
+  after: string,
+  blocks: readonly PastedBlock[],
+  newId: () => string,
+): { ops: BlockOp[]; ids: string[] } {
+  const ids = blocks.map(newId);
+  const ops = blocks.flatMap(({ type, text, marks, props }, at): BlockOp[] => {
+    const id = ids[at]!;
+    const insert = insertBlock(tree, { id, type, after, text, ...(props && { props }) });
+    return [
+      at ? ({ ...insert, after: ids[at - 1]! } as BlockOp) : insert,
+      ...marks.map(({ from, to, mark, value }): BlockOp => ({
+        op: 'text',
+        id,
+        format: { from, to, mark, value: value ?? true },
+      })),
+    ];
+  });
+  return { ops, ids };
 }

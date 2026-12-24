@@ -21,6 +21,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ClipboardEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -116,6 +117,7 @@ import { text as strings } from './strings.js';
 import { clearRecentUpdate, markRecentUpdate } from './recent-update.js';
 import { DiagramBlock } from './diagram-block.js';
 import { type Drag, useBlockDrag } from './use-block-drag.js';
+import { OWN_CLICK, useBlockRange } from './use-block-range.js';
 import {
   BLOCK_MENU_ACTIONS,
   blockMenuActions,
@@ -324,6 +326,10 @@ export interface StructuredPageProps {
   onSelectBlock?(id: string): void;
   /** A click on a block without a text of its own, at this x. */
   onSelectStop?(id: string, x: number): void;
+  /** Select whole blocks to `focus`, from `anchor` or where the person is; false when nowhere. */
+  onSelectRange?(focus: string, anchor?: string): boolean;
+  /** Copy, cut or paste for the selected blocks; true when the page did it. */
+  onPageClipboard?(event: ClipboardEvent): boolean;
   /** Changes only when something selects a block on purpose (a menu action, a key, a click), not
    * on a render the page's other changes cause. */
   selectionRequest?: object;
@@ -448,6 +454,7 @@ class ReadingPosition extends Component<ReadingProps, object, ReadingAnchor | nu
 export function StructuredPage(props: StructuredPageProps) {
   const blockImages = useBlockImageSession(props.imageSource);
   const root = useRef<HTMLDivElement>(null);
+  const rootElement = useCallback(() => root.current, []);
   // Compare each incoming projection with what this tab already drew, including its
   // optimistic writes. A local acknowledgement must not look like another edit.
   const previous = useRef({
@@ -549,6 +556,7 @@ export function StructuredPage(props: StructuredPageProps) {
     [props.onMove],
   );
   const { drag, start, wasDrag } = useBlockDrag(props.tree, () => root.current, drop);
+  const range = useBlockRange(rootElement, props.onSelectRange);
   // A block selected on purpose from its own handle (the ⋯ menu's items keep focus on the handle)
   // takes keyboard focus. Only a new request does: a handle a person tabbed to keeps focus while
   // the page redraws (#6221).
@@ -700,6 +708,10 @@ export function StructuredPage(props: StructuredPageProps) {
           }
           if (props.onPageKey?.(event)) event.preventDefault();
         }}
+        {...range}
+        onCopy={(event) => props.onPageClipboard?.(event) && event.preventDefault()}
+        onCut={(event) => props.onPageClipboard?.(event) && event.preventDefault()}
+        onPaste={(event) => props.onPageClipboard?.(event) && event.preventDefault()}
         // The handle follows the last block the pointer entered and stays when the pointer leaves
         // it (toward the handle, or into the space between blocks); only entering another block
         // moves it (#6283). Going back out from a nested block to its parent enters nothing.
@@ -996,7 +1008,12 @@ function Blocks({
       ref={(node: HTMLDivElement | null) => {
         if (!node || rest.selectionFocus !== block.id) return;
         const active = document.activeElement;
-        if (node.contains(active)) {
+        // A block selected from another inside it (a card from its text) takes the focus over.
+        const inner =
+          pointer.focus.applied !== block.id &&
+          active !== node &&
+          active?.matches('[data-block-id]');
+        if (node.contains(active) && !inner) {
           // The outline can focus this block before its selection is drawn.
           pointer.focus.applied = block.id;
           return;
@@ -1017,12 +1034,7 @@ function Blocks({
         // A click on the handle or a menu inside the block is theirs, not a click on the block.
         const target = event.target as HTMLElement;
         // The handle, a menu and a control in the block (a to-do's checkbox) take their own click.
-        if (
-          target.closest(
-            '[data-slot="block-handle"], [data-slot="block-menu"], input, textarea, button, a[href], summary',
-          )
-        )
-          return;
+        if (target.closest(OWN_CLICK)) return;
         // The innermost block takes the click.
         if (target.closest('[data-block-id]') !== event.currentTarget) return;
         // A pointer drag across the text ends in this click (#6636): the dragged text stays the
