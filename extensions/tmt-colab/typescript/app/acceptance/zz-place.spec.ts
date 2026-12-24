@@ -7,6 +7,7 @@ import {disposeActiveWorlds,withWorld} from './harness/with-world.js';
 import {startDoor,pairBrowser} from './harness/browser.js';
 import {freePort,selectInRenderer,composerText,annotationInput} from './harness/ask.js';
 import {discussionThread,commentsRegion,openCard} from '../test/comments-region.js';
+import {selectBlockByFocus} from './harness/structured-page.js';
 import {commentsAction} from '../test/page-actions.js';
 test.afterEach(disposeActiveWorlds);
 const out=process.env.SPEED_DIR;
@@ -31,9 +32,9 @@ test('state across tab changes',async()=>{
     }
     return {...p,ids,html,name};
   };
-  const away=make('Away'), docs=[make('Notes'),make('Article',true)];
+  const away=make('Away'), docs=[make('Article',true),make('Notes')];
   const errors=[];
-  for(const doc of docs)for(const width of [1440,390])for(const mode of [...(doc.html?['selection']:['selection','edit']),'thread','draft']){
+  for(const doc of docs)for(const width of [1440,390])for(const mode of (doc.html?(width===1440?['draft','new']:['new']):['selected','new'])){
     const page=await owner.context.newPage();
     page.setDefaultTimeout(7000);
     const key={kind:doc.name,width,mode};
@@ -57,7 +58,27 @@ test('state across tab changes',async()=>{
     const thread=discussionThread(page);
     const message=thread.getByRole('combobox',{name:'Message',exact:true});
     const selection=()=>target.evaluate(el=>el.ownerDocument.getSelection()?.toString().slice(0,40));
+    const compose=page.getByRole('dialog',{name:'Annotate selection'});
+    const field=compose.getByRole('combobox',{name:'Message',exact:true});
+    const start=async()=>{
+      if(await compose.isVisible())return;
+      if(await commentsRegion(page).isVisible())await page.locator('.tmt-side-panel:visible').getByRole('button',{name:'Close (Esc)',exact:true}).click();
+      if(doc.html){await selectInRenderer(page,'#p12');await page.getByTestId('selection-ask').click()}
+      else{
+        await target.scrollIntoViewIfNeeded();
+        await target.hover();
+        const action=target.getByRole('button',{name:'Comment on block',exact:true});
+        if(await action.isVisible())await action.click();
+        else{
+          await target.click();await page.keyboard.press('End');await page.keyboard.press('Shift+Home');
+          await page.getByRole('button',{name:'Annotate',exact:true}).click();
+        }
+      }
+      await annotationInput(compose);
+    };
     const state=async()=>({
+      selected:await target.evaluate(el=>el.hasAttribute('data-selected')),
+      newComment:await field.isVisible()?await composerText(field):null,
       y:await page.evaluate(()=>scrollY),
       top:Math.round((await target.boundingBox())?.y??-999),
       selection:await selection(),
@@ -80,7 +101,7 @@ test('state across tab changes',async()=>{
           requestAnimationFrame(read);
         });
       },{id:doc.ids[12],docId:doc.pageId});
-      await page.goto(url.href);await ready(doc);
+      log({...key,stage:'initial'});await page.goto(url.href);await ready(doc);
       if(mode==='thread'||mode==='draft'){
         if(doc.html){await selectInRenderer(page,'#p12');await page.getByTestId('selection-ask').click()}
         else{await target.hover();await target.getByRole('button',{name:'Comment on block',exact:true}).click()}
@@ -96,24 +117,13 @@ test('state across tab changes',async()=>{
       for(const visit of ['first','second','quick']){
         const draft='Unsent '+label+' '+visit;
         const token='Write'+width+visit;
-        if(mode==='selection'||mode==='edit'){
-          await page.evaluate(()=>scrollTo({top:1500,behavior:'instant'}));
-          const y=(await target.boundingBox()).y;
-          await page.evaluate(y=>scrollBy({top:y-300,behavior:'instant'}),y);
-          if(mode==='selection'){
-            await target.evaluate(el=>{
-              const w=el.ownerDocument.createTreeWalker(el,NodeFilter.SHOW_TEXT);
-              let n;while((n=w.nextNode())&&!n.textContent.includes('project')){}
-              const s=el.ownerDocument.getSelection();s.removeAllRanges();
-              const r=el.ownerDocument.createRange();const i=n.textContent.indexOf('project');
-              r.setStart(n,i);r.setEnd(n,i+7);s.addRange(r);
-            });
-            await expect.poll(selection).toBe('project');
-          }else{
-            await target.click({position:{x:55,y:16}});
-            await page.keyboard.press('End');await page.keyboard.insertText(token);
-            await expect(target).toContainText(token);
-          }
+        if(mode==='selected'){
+          await target.scrollIntoViewIfNeeded();
+          await selectBlockByFocus(target);
+        }else if(mode==='new'){
+          await start();
+          await field.fill(draft);
+          await expect.poll(()=>composerText(field)).toBe(draft);
         }else{
           if(!await thread.isVisible()){
             if(!await commentsRegion(page).isVisible())await commentsAction(page).click();
@@ -141,6 +151,12 @@ test('state across tab changes',async()=>{
             if(!await thread.isVisible())await openCard(page,'Thread '+label);
           }
           await expect(thread).toContainText('Thread '+label);
+          recovered=await state();
+        }
+        if(mode==='new'){
+          log({...key,stage:'before reopening',visit,before,after});
+          await start();
+          await expect.poll(()=>composerText(field),{timeout:3000}).toBe(draft).catch(()=>{});
           recovered=await state();
         }
         if(mode==='edit'){

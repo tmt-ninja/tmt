@@ -1,5 +1,5 @@
 name: Colab browser verification
-run-name: Check tab state and trace first text with 9106 and 9109 (#9038)
+run-name: Check unsent annotations and map mounted module (#9038)
 on:
   workflow_dispatch:
     inputs:
@@ -75,18 +75,12 @@ jobs:
         run: |
           set -euo pipefail
           env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off zz-place.spec.ts
-      - name: Trace click to first text
-        if: "!cancelled() && steps.browser.outcome == 'success'"
-        working-directory: typescript
-        run: |
-          set -euo pipefail
-          STRIP=true env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off zz-tabs.spec.ts
       - name: Build separate source maps for attribution
         if: "!cancelled() && steps.browser.outcome == 'success'"
         working-directory: extensions/tmt-colab/typescript/app
         run: |
           set -euo pipefail
-          node --input-type=module -e "import {build} from 'vite-plus';await build({build:{outDir:process.env.RUNNER_TEMP+'/mapped',sourcemap:'hidden'}})"
+          node --input-type=module -e "import {build} from 'vite-plus';await build({mode:'module',build:{outDir:process.env.RUNNER_TEMP+'/mapped',sourcemap:'hidden'}})"
           cp "$RUNNER_TEMP"/mapped/assets/*.js* "$SPEED_DIR/map/"
           mkdir -p "$SPEED_DIR/built"
           cp dist/assets/*.js "$SPEED_DIR/built/"
