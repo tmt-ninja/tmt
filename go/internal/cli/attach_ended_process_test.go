@@ -272,12 +272,15 @@ func TestAnEndedBuiltInMemberStartsAgainInItsTerminal(t *testing.T) {
 		w.shows(first, "Detached from worker")
 		w.system("/bin/kill", "-STOP", supervisor)
 		defer w.system("/bin/kill", "-CONT", supervisor)
-		for _, command := range []string{"attach", "resume"} {
-			// Outside any host, resume asks the member's own terminal.
-			w.say(first, "clear; env -u TMUX -u TMUX_PANE "+w.tmt+" "+command+" worker")
-			w.shows(first, "its supervisor, process "+supervisor+", is busy or stopped")
-			w.shows(first, "Try again with: "+flavor.Binary+" "+command+" -- worker")
-		}
+		w.say(first, "clear; "+w.tmt+" attach worker")
+		w.shows(first, "its supervisor, process "+supervisor+", is busy or stopped")
+		w.shows(first, flavor.Binary+" restart -- worker")
+		// A start asks the person before it ends the terminal; outside any host,
+		// resume asks the member's own terminal.
+		w.say(first, "clear; env -u TMUX -u TMUX_PANE "+w.tmt+" resume worker")
+		w.shows(first, "End it and start worker again? [y/N]")
+		w.say(first, "n")
+		w.shows(first, "Nothing was ended")
 		if len(w.starts()) != 1 {
 			t.Fatalf("a refused start started something: %+v", w.starts())
 		}
