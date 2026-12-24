@@ -201,6 +201,8 @@ type missingMember struct {
 	Reason   string  `json:"reason"`
 	Message  string  `json:"message"`
 	NextStep *string `json:"nextStep"`
+	// anew is a member without a recorded conversation.
+	anew bool
 }
 
 // memberOutcome is what a restore reported for one member.
@@ -251,9 +253,28 @@ func (app application) presentMembers(ctx context.Context, root home.Root) (rows
 	return rows, failure
 }
 
+// memberRuns doubts a pane that is there: it runs on as a shell when its agent
+// has ended, was killed or never started.
 func memberRuns(row bindingPresence) bool {
-	return row.presence == "active" && (row.binding.Session.RuntimeState != "ended" || row.program != nil || row.starting)
+	if row.presence != "active" {
+		return false
+	}
+	session, gone := row.binding.Session, row.session.Activity.State == "ended"
+	switch {
+	case row.program != nil || row.starting || row.runningDriver != nil:
+		return true
+	case session.RuntimeState == "ended":
+		return false
+	case session.RuntimeState == "running" && !gone, row.person, neverRan(row):
+		return true
+	case row.binding.Server.Host == "pty": // Its pane does not say what runs in it.
+		return session.Runtime != nil && !gone
+	}
+	return row.pane == nil || !bindingShell(row.pane.Command)
 }
+
+// neverRan is a name that no agent ever had.
+func neverRan(row bindingPresence) bool { return row.resume == nil && row.driverSupport == "" }
 
 // missingMembers compares the snapshots with the members that run now. The
 // others are members that no opened snapshot holds.
@@ -318,7 +339,7 @@ func (e everybody) missingMembers(rows []bindingPresence, outcomes map[string]me
 		switch binding := row.binding; {
 		case row.conflict != nil:
 		case binding == nil:
-			if row.identity.Lifetime != core.LifetimeSaved || row.resume == nil && row.driverSupport == "" {
+			if row.identity.Lifetime != core.LifetimeSaved || neverRan(row) {
 				continue // No agent of this identity ever ran.
 			}
 			// A pane that is gone is not listed, so the text claims no more than that.
@@ -326,8 +347,8 @@ func (e everybody) missingMembers(rows []bindingPresence, outcomes map[string]me
 			if row.resume == nil {
 				missing.Reason, missing.Message = "no_session", "it is in no pane now, and no conversation is recorded for it"
 			}
-		case binding.Session.RuntimeState == "ended" && row.presence == "active":
-			continue // Its agent ended in a pane that is still open.
+		case row.presence == "active":
+			missing.Reason, missing.Message = "pane_without_agent", "its pane is open, but no agent runs in it"
 		case binding.Server.Host == "tmux" && servers[binding.Server.Socket]:
 			missing.Reason, missing.Message = "server_not_opened", "its tmux server was not opened"
 		case binding.Server.Host == "tmux" || binding.Server.Host == "pty":
@@ -369,7 +390,7 @@ func newMissingMember(row bindingPresence) missingMember {
 	}
 	flag := ""
 	if row.resume == nil {
-		flag = "--new "
+		flag, missing.anew = "--new ", true
 	}
 	next := flavor.Binary + " resume " + flag + "-- " + core.CommandWord(missing.Name)
 	missing.NextStep = &next
@@ -395,18 +416,19 @@ func (m missingMember) line() string {
 // namedOthers bounds the names on one line; the JSON document holds them all.
 const namedOthers = 10
 
-// othersText names each member with a recorded pane, and the rest in one line.
+// othersText names each member whose pane is lost, and the rest in one line for each reason.
 func othersText(others []missingMember) string {
 	var text strings.Builder
 	idle := make(map[string][]string)
 	for _, member := range others {
-		if member.Host != nil {
+		if member.Host != nil && (member.Reason != "pane_without_agent" || member.anew) {
 			text.WriteString(member.line())
 		} else {
 			idle[member.Reason] = append(idle[member.Reason], clistyle.Escape(member.Name))
 		}
 	}
 	for _, kind := range []struct{ reason, text, next string }{
+		{"pane_without_agent", "In an open pane, but without a running agent", "To bring one back, run " + flavor.Binary + " resume <name>"},
 		{"no_pane", "In no pane now, and not named in the saved workspace", "To bring one back, run " + flavor.Binary + " resume <name>"},
 		{"no_session", "In no pane now, and without a recorded conversation", "To start one anew, run " + flavor.Binary + " resume --new <name>"},
 	} {
