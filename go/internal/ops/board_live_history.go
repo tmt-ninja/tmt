@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"maps"
 	"slices"
 	"time"
 )
@@ -108,6 +109,43 @@ func (a *boardApp) liveHistoryJob() (LaneJob, bool) {
 // Pin one closed cut across pages. Sixteen identities leave space for driver
 // splits inside the transport's 16 MiB response cap. All pages share a deadline.
 func readLiveHistory(ids []string, through uint64, read func(string, any, time.Duration) (any, *SquadError)) (map[string]*historySeed, bool) {
+	return readRecentHistory(ids, through, liveHourMS, liveSlots, read)
+}
+
+// readWindowTotals reads one total a member for the closed slots of a window
+// that ends in the open slot at through. Slots matter only to a member whose
+// tokens are not all split by driver: the rate then decides each slot's owner.
+func readWindowTotals(ids []string, through uint64, window TokenWindow, read func(string, any, time.Duration) (any, *SquadError)) (map[string]*historySeed, bool) {
+	seeds, ok := readRecentHistory(ids, through, uint64(window)-rateSlotMS, 1, read)
+	if !ok {
+		return nil, false
+	}
+	var slots []string
+	for _, id := range ids {
+		if seed := seeds[id]; seed != nil && !seed.split() {
+			slots = append(slots, id)
+		}
+	}
+	fine, ok := readLiveHistory(slots, through, read)
+	maps.Copy(seeds, fine)
+	return seeds, ok
+}
+
+// split says that every token of the seed has a recorded driver.
+func (s *historySeed) split() bool {
+	for _, slice := range s.buckets {
+		tokens := slice.inputTokens + slice.outputTokens
+		for _, part := range slice.byDriver {
+			tokens -= part.tokens
+		}
+		if tokens != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func readRecentHistory(ids []string, through, window, slots uint64, read func(string, any, time.Duration) (any, *SquadError)) (map[string]*historySeed, bool) {
 	deadline := time.Now().Add(4 * time.Second)
 	seeds := map[string]*historySeed{}
 	for page := range slices.Chunk(ids, 16) {
@@ -115,7 +153,7 @@ func readLiveHistory(ids []string, through uint64, read func(string, any, time.D
 		if remaining <= 0 {
 			return nil, false
 		}
-		response, err := read("consumption.history", Obj("identityIds", stringsJSON(page), "windowsMs", []any{Num(liveHourMS)}, "maxBuckets", Num(liveSlots), "throughMs", Num(through)), remaining)
+		response, err := read("consumption.history", Obj("identityIds", stringsJSON(page), "windowsMs", []any{Num(window)}, "maxBuckets", Num(slots), "throughMs", Num(through)), remaining)
 		if err != nil {
 			return nil, false
 		}
@@ -134,7 +172,7 @@ func readLiveHistory(ids []string, through uint64, read func(string, any, time.D
 			if !found {
 				continue
 			}
-			seed, ok := readHistoryCut(response, row, liveHourMS, int(liveSlots), &through)
+			seed, ok := readHistoryCut(response, row, window, int(slots), &through)
 			if !ok {
 				return nil, false
 			}

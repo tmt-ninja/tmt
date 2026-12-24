@@ -53,10 +53,91 @@ func decodeUsageBucket(row scanner) (storedUsageBucket, error) {
 	return b, nil
 }
 
+func usageBucketWidth(window, width, maxBuckets uint64) uint64 {
+	return ((window/width + maxBuckets - 1) / maxBuckets) * width
+}
+
+// readWideUsageBuckets reads the rows of a fine window whose buckets are wide.
+// A rollup row is the sum of its fine rows, written in the same transactions,
+// so it stands for them where a bucket holds its whole slot.
+func readWideUsageBuckets(r records, id core.IdentityID, from, through, width uint64) ([]storedUsageBucket, error) {
+	var rows []storedUsageBucket
+	read := func(from, through uint64, rollup bool) ([]storedUsageBucket, error) {
+		if from >= through {
+			return nil, nil
+		}
+		return readUsageBuckets(r, id, from, through, rollup)
+	}
+	for start := from; start < through; start += width {
+		end := min(start+width, through)
+		first, last := (start+usageRollupWidth-1)/usageRollupWidth*usageRollupWidth, end/usageRollupWidth*usageRollupWidth
+		if first >= last {
+			first, last = end, end
+		}
+		head, err := read(start, first, false)
+		if err != nil {
+			return nil, err
+		}
+		slots, err := read(first, last, true)
+		if err != nil {
+			return nil, err
+		}
+		tail, err := read(last, end, false)
+		if err != nil {
+			return nil, err
+		}
+		bucket := head
+		for _, slot := range slots {
+			whole := []storedUsageBucket{slot}
+			if !usageSplitsAddUp(slot) {
+				if whole, err = read(slot.FromMs, slot.FromMs+usageRollupWidth, false); err != nil {
+					return nil, err
+				}
+			}
+			bucket = append(bucket, whole...)
+		}
+		bucket = append(bucket, tail...)
+		// Four names fit in a split; what a fifth one leaves depends on the
+		// order of the rows.
+		if !usageNamesFit(bucket) {
+			if bucket, err = read(start, end, false); err != nil {
+				return nil, err
+			}
+		}
+		rows = append(rows, bucket...)
+	}
+	return rows, nil
+}
+
+// usageSplitsAddUp says that a rollup row lost no part of its splits.
+func usageSplitsAddUp(row storedUsageBucket) bool {
+	var models, drivers core.UsageTokens
+	for _, model := range row.ByModel {
+		models = addUsageTokens(models, model.UsageTokens)
+	}
+	for _, driver := range row.ByDriver {
+		drivers = addUsageTokens(drivers, driver.UsageTokens)
+	}
+	return models == row.UsageTokens && drivers == row.UsageTokens
+}
+
+func usageNamesFit(rows []storedUsageBucket) bool {
+	models, drivers := map[string]bool{}, map[core.DriverName]bool{}
+	for _, row := range rows {
+		for _, model := range row.ByModel {
+			models[model.ModelID] = true
+		}
+		for _, driver := range row.ByDriver {
+			drivers[driver.Driver] = true
+		}
+	}
+	return len(models) <= 4 && len(drivers) <= 4
+}
+
 func projectUsageWindow(rows []storedUsageBucket, window, through, width, maxBuckets uint64) (core.ConsumptionWindow, error) {
 	from := subtractUsageMs(through, window)
 	slotCount := window / width
-	bucketWidth := ((slotCount + maxBuckets - 1) / maxBuckets) * width
+	bucketWidth := usageBucketWidth(window, width, maxBuckets)
 	view := core.ConsumptionWindow{WindowMs: window, FromMs: from, ToMs: through, BucketMs: bucketWidth,
 		Buckets: make([]core.ConsumptionBucket, 0, min(slotCount, maxBuckets))}
 	for len(rows) > 0 && rows[0].FromMs < from {
