@@ -610,6 +610,8 @@ declare global {
     serveText(id: string): string | undefined;
     /** The scripted agent: one batch of block ops, as `tmt colab block batch`. */
     agentBatch(ops: BlockOp[]): void;
+    /** The committed order of the page's top-level blocks. */
+    serveOrder(): string[];
     /** The serve's cells for a table's rows now, in order. */
     serveRows(table: string): { id: string; cells?: Record<string, string> }[];
     serveProps(id: string): Readonly<Record<string, unknown>> | undefined;
@@ -1314,6 +1316,7 @@ export function mount(
   window.serveProps = (id) => blocks.find((block) => block.id === id)?.props;
   window.serveType = (id) => blocks.find((block) => block.id === id)?.type;
   window.serveMarks = (id) => blocks.find((block) => block.id === id)?.marks;
+  window.serveOrder = () => new BlockTree(blocks).children().map(({ id }) => id);
   window.serveRows = (table) =>
     new BlockTree(blocks).rows(table).map(({ id, cells }) => ({ id, ...(cells && { cells }) }));
   window.serveColumns = (table) =>
