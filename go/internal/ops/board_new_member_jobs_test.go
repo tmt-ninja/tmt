@@ -163,3 +163,33 @@ func TestCreatingAMemberRunsTheHostCommandAndSelectsTheNewMember(t *testing.T) {
 		t.Fatalf("selected = %+v", selected)
 	}
 }
+
+func TestNewMemberRefreshesChangedLaunchWithoutRunningIt(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	core, marker := createTMT(t)
+	app.workspaceAction("NewMember")
+	runJobs(t, app, core)
+	c := app.newMember
+	c.draft.set(slotName, "night-2")
+	c.draft.set(slotTool, "claude")
+	c.draft.set(slotHost, "tmux")
+	c.draft.set(slotSession, "work")
+	review, problem := c.draft.review(c.loaded)
+	if problem != "" {
+		t.Fatal(problem)
+	}
+	other := *c.loaded.config
+	if err := other.setLaunch("tmux", []string{"changed", "{session}", "{command}"}); err != nil {
+		t.Fatal(err)
+	}
+	c.stage = memberStageLaunching
+	app.createMember(review)
+	runJobs(t, app, core)
+	next, problem := c.draft.review(c.loaded)
+	if problem != "" || c.stage != memberStageForm || next.name != "night-2" || next.outer[0] != "changed" || c.notice == nil {
+		t.Fatalf("review %v, problem %q, notice %v", next, problem, c.notice)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("old command ran", err)
+	}
+}

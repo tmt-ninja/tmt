@@ -38,9 +38,8 @@ func TestAddingAMemberReadsTheSquadAgain(t *testing.T) {
 	}
 }
 
-func TestAddingAMemberRefusesOnlyItselfOrADeletedSquad(t *testing.T) {
+func TestWorkspaceRefusesAnAbsentMemberOrDeletedSquad(t *testing.T) {
 	for _, c := range []struct{ room, member, kind, code string }{
-		{`{"room":{"id":"room","name":"squad-p","revision":3,"retired":false}}`, "other", "add", "SQUAD_ALREADY_MEMBER"},
 		{`{"room":{"id":"room","name":"squad-p","revision":3,"retired":false}}`, "sol", "remove", "SQUAD_NOT_MEMBER"},
 		{`{"room":{"id":"room","name":"squad-p","revision":3,"retired":true}}`, "sol", "add", "ROOM_REVISION_CONFLICT"},
 	} {
@@ -131,5 +130,29 @@ esac`)
 	_, err := applyWorkspace(core, config, &workspaceOperation{kind: "create", name: "core"}, nil)
 	if err == nil || err.Code != "SQUAD_ALREADY_EXISTS" {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestWorkspaceAlreadyInSquad(t *testing.T) {
+	for _, kind := range []string{"add", "assign", "move"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newMemberFixture(t, rosterMember("sol", Obj()))
+			f.put(t, "room", `{"room":{"id":"room","name":"squad-p","revision":9,"retired":false}}`)
+			config, _ := LoadConfig(f.core)
+			room := &roomTarget{"room", "p", 3}
+			op := &workspaceOperation{kind: kind, room: room, member: ptr("sol")}
+			if kind == "move" {
+				op.kind, op.source, op.moveMember = "assign", room, true
+			}
+			out, err := applyWorkspace(f.core, config, op, nil)
+			if err != nil || !out.Complete || Path(out.Document, "alreadyMember") != "sol" || Path(out.Document, "squad") != "p" {
+				t.Fatalf("outcome %s, error %v", Encode(out.Document), err)
+			}
+			for _, write := range []string{"room join", "room leave", "identity meta set", "identity meta rm"} {
+				if strings.Contains(f.calls(), write) {
+					t.Fatal(f.calls())
+				}
+			}
+		})
 	}
 }
