@@ -394,6 +394,7 @@ function gateFixture(
       files: string[];
       restStatus?: number;
       restResponse?: string;
+      subjects?: string[];
     }) => SpawnSyncReturns<string> & { summary: string }
   ) => void
 ) {
@@ -401,7 +402,7 @@ function gateFixture(
   try {
     writeExecutable(
       path.join(directory, 'git'),
-      `#!${process.execPath}\nconst fs = require('node:fs');\nif (process.argv[2] !== 'diff' || process.argv[5] !== '-z' || process.argv[6] !== '${base}...${head}') process.exit(2);\nprocess.stdout.write(fs.readFileSync(process.env.GIT_FIXTURE_FILES, 'utf8'));\n`,
+      `#!${process.execPath}\nconst fs = require('node:fs');\nif (process.argv.slice(2).join(' ') === 'log --format=%s ${base}..${head} --') { process.stdout.write(process.env.GIT_FIXTURE_SUBJECTS); process.exit(0); }\nif (process.argv[2] !== 'diff' || process.argv[5] !== '-z' || process.argv[6] !== '${base}...${head}') process.exit(2);\nprocess.stdout.write(fs.readFileSync(process.env.GIT_FIXTURE_FILES, 'utf8'));\n`,
       0o700
     );
     // The event payload carries a stale title; only REST holds the current one.
@@ -422,7 +423,7 @@ function gateFixture(
         },
       })
     );
-    run(({ title, files, restStatus = 0, restResponse }) => {
+    run(({ title, files, restStatus = 0, restResponse, subjects = ['first', 'second'] }) => {
       const filesPath = path.join(directory, 'files');
       const summaryPath = path.join(directory, 'summary');
       writeFileSync(filesPath, files.map((file) => `${file}\0`).join(''));
@@ -439,6 +440,7 @@ function gateFixture(
             GITHUB_EVENT_PATH: eventPath,
             GITHUB_STEP_SUMMARY: summaryPath,
             GIT_FIXTURE_FILES: filesPath,
+            GIT_FIXTURE_SUBJECTS: subjects.map((subject) => `${subject}\n`).join(''),
             GH_FIXTURE_TITLE: title,
             GH_FIXTURE_STATUS: String(restStatus),
             GH_FIXTURE_RESPONSE: restResponse ?? '',
@@ -494,6 +496,19 @@ describe('real pull-request gate command', () => {
       expect(corrected.status).toBe(0);
       expect(corrected.summary).toContain('Every PR title must follow the approved syntax');
       expect(corrected.stdout).toBe(corrected.summary);
+    }));
+  it('refuses the subject of a single commit, which GitHub takes for the squash', () =>
+    gateFixture((invoke) => {
+      const title = 'fix(colab): show command forms in page help';
+      const subject = 'Show <b>command</b> forms (#8791)';
+      const refused = invoke({ title, files: [remotePath], subjects: [subject] });
+      expect(refused.status).toBe(1);
+      expect(refused.summary).toContain('Show &lt;b&gt;command&lt;/b&gt; forms (#8791)');
+      expect(refused.summary).toContain('Amend the commit so that its subject is the PR title');
+      expect(refused.stdout).toBe(refused.summary);
+      expect(invoke({ title, files: [remotePath], subjects: [title] }).status).toBe(0);
+      // With more commits GitHub takes the PR title.
+      expect(invoke({ title, files: [remotePath], subjects: [subject, 'more'] }).status).toBe(0);
     }));
   it('fails closed when the title cannot be read', () =>
     gateFixture((invoke) => {

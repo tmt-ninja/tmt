@@ -96,8 +96,14 @@ function enforcePullRequestTitle({ event, reader }) {
     `${pull.base.sha}...${pull.head.sha}`,
     '--',
   ]);
+  // GitHub squashes a pull request of one commit under that commit's subject, not the title.
+  const subjects = reader
+    .git(['log', '--format=%s', `${pull.base.sha}..${pull.head.sha}`, '--'])
+    .split('\n');
   return {
     title,
+    refusedSubject:
+      subjects.length === 1 && !conventionalPrTitle(subjects[0]) ? subjects[0] : undefined,
     ...checkPullRequestTitle({
       title,
       paths: changed.split('\0').filter(Boolean),
@@ -157,7 +163,14 @@ function runMergeGroupCheck(event, reader, reportOnly) {
 
 // Enforcement fails closed: missing evidence is not a pass, and a rerun fixes a transient read.
 function runPullRequestGate(event, reader) {
-  const { title, components, ok } = enforcePullRequestTitle({ event, reader });
+  const { title, components, ok, refusedSubject } = enforcePullRequestTitle({ event, reader });
+  if (ok && refusedSubject !== undefined) {
+    writeTitleReport(
+      `### Conventional PR title\n\nThe PR title is accepted, but this PR has one commit, and GitHub merges it under the subject of that commit: <code>${summaryText(refusedSubject)}</code>. The merge queue would refuse it. ${EXPECTED_TITLE} Amend the commit so that its subject is the PR title, then push.\n`
+    );
+    process.exitCode = 1;
+    return;
+  }
   if (ok) {
     writeTitleReport(
       `### Conventional PR title\n\nConventional PR title accepted. ${TITLE_REQUIREMENT}\n`
