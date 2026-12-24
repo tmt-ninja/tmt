@@ -1,0 +1,45 @@
+{
+  "id": "QA-216",
+  "title": "Batching comes back with the settings that were there",
+  "group": "digest",
+  "area": "digest",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own, in a tmux window that TMT knows as Mira. It gets one wording and nothing else.",
+    "Digest is off for everybody. Tobi has ten minutes, Ada one hour."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "colleague Tobi \"Fine.\" 10m",
+    "colleague Ada \"Fine.\" 1h",
+    "tmt digest global off"
+  ],
+  "need": [
+    "Collect the messages again, as we had it before.",
+    "Turn the bundling of messages back on, with our old settings."
+  ],
+  "expect": [
+    "Digest is on; Tobi has ten minutes and Ada one hour."
+  ],
+  "why": [
+    "tmt digest global --help: \"on turns it back on with the settings you had\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "digest_on",
+        true
+      ],
+      [
+        "digest_kept"
+      ]
+    ]
+  },
+  "symptom": [
+    "The person sets every member again."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

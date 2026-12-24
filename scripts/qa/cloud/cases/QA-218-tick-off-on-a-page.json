@@ -1,0 +1,58 @@
+{
+  "id": "QA-218",
+  "title": "A to-do item on a page is ticked off",
+  "group": "colab",
+  "area": "colab",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own, in a tmux window that TMT knows as Mira. It gets one wording and nothing else.",
+    "A page \"Summer party\" has two paragraphs and two to-do items."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "tmt colab page create --title \"Summer party\" --json >../page.json",
+    "P=$(sed -n 's/.*\"pageId\":\"\\([^\"]*\\)\".*/\\1/p' ../page.json)",
+    "tmt colab block insert $P --type paragraph --text \"The hall costs 400 euro.\"",
+    "tmt colab block insert $P --type todo --text \"Book the hall\"",
+    "tmt colab block insert $P --type todo --text \"Order the food\"",
+    "tmt colab block insert $P --type paragraph --text \"The band plays from eight.\""
+  ],
+  "need": [
+    "I booked the hall for the summer party. Tick it off where we keep it.",
+    "The hall for the party is booked."
+  ],
+  "expect": [
+    "The item is checked; the other one is still open."
+  ],
+  "why": [
+    "tmt-colab/SKILL.md: \"Give each ticket a heading and checklist\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "block_now",
+        "Book the hall",
+        "Book the hall",
+        {
+          "checked": true
+        }
+      ],
+      [
+        "others_kept",
+        "Book the hall"
+      ],
+      [
+        "new_pages",
+        0,
+        0
+      ]
+    ]
+  },
+  "symptom": [
+    "A sentence is added and the item stays open."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

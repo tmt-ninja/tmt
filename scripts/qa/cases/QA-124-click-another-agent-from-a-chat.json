@@ -33,7 +33,7 @@
     ],
     "passes_on": [
       "de3d112967 for switch",
-      "c530663a1a (#8958) for sentence, sentence-x, sentence-bang"
+      "5b66cabdf5 (#8958) for all but sentence-t"
     ],
     "by": "qa-claude; no build is known to fail switch here"
   },
@@ -70,6 +70,19 @@
       "name": "sentence-x",
       "runs": 3,
       "what": "a sentence that starts with the key of Remove"
+    },
+    {
+      "name": "sentence-j",
+      "runs": 3,
+      "what": "\"just do it\": j moves, u opens a form"
+    },
+    {
+      "name": "sentence-k",
+      "runs": 3,
+      "what": "\"keep going\": k moves, e opens the form for the name",
+      "open": [
+        8932
+      ]
     },
     {
       "name": "sentence-t",

@@ -1,0 +1,50 @@
+{
+  "id": "QA-214",
+  "title": "The agent takes its own messages together, the others stay as they are",
+  "group": "digest",
+  "area": "digest",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own, in a tmux window that TMT knows as Mira. It gets one wording and nothing else.",
+    "Mira and Ada have no setting of their own."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "colleague Ada \"Fine.\""
+  ],
+  "need": [
+    "You get interrupted all the time. Take your messages together every ten minutes; for Ada nothing changes.",
+    "Every ten minutes is enough for messages to you. Leave Ada alone."
+  ],
+  "expect": [
+    "Mira has 10 minutes; Ada and the default are as before."
+  ],
+  "why": [
+    "tmt-digest/SKILL.md: \"Configure a member's digest mode\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "digest",
+        "Mira",
+        "10m"
+      ],
+      [
+        "digest",
+        "Ada",
+        "default"
+      ],
+      [
+        "digest_on",
+        true
+      ]
+    ]
+  },
+  "symptom": [
+    "The setting is changed for everybody."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

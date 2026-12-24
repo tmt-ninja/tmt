@@ -28,10 +28,12 @@
     "fails_on": [
       "6b4e544c32 for board-closed",
       "e9bee62eb6 for upgraded-mid-turn, in some runs only",
-      "e1deabfb36 for clock-crashed"
+      "e1deabfb36 for clock-crashed",
+      "8656b273f8 for clock-gone and clock-hangs"
     ],
     "passes_on": [
-      "e9bee62eb6 (#8801) for board-closed and restarted, one run each, and upgraded"
+      "e9bee62eb6 (#8801) for board-closed and restarted, one run each, and upgraded",
+      "c39dedba86 (#9027) for clock-crashed, clock-gone and clock-hangs"
     ],
     "by": "qa-claude; clock-crashed was found by qa-claude-2"
   },
@@ -79,6 +81,32 @@
       "open": [
         8905
       ]
+    },
+    {
+      "name": "clock-gone",
+      "runs": 3,
+      "what": "the clock dies; the title says since when and how many jobs wait, and Start brings another one",
+      "open": [
+        8905
+      ]
+    },
+    {
+      "name": "clock-hangs",
+      "runs": 3,
+      "what": "the clock hangs; the title says so, and Start replaces it",
+      "open": [
+        8905
+      ]
+    },
+    {
+      "name": "comes-back",
+      "runs": 1,
+      "what": "an installed TMT, on a hosted runner only: the clock dies and another one comes by itself; the missed job runs once"
+    },
+    {
+      "name": "comes-back-after-a-hang",
+      "runs": 1,
+      "what": "the same with a clock that hangs"
     }
   ],
   "automated_by": "Tests of #8801 cover the background clock"

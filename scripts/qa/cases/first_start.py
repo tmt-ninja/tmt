@@ -29,7 +29,8 @@ def accept(view, line, done, seconds):
     return view.text()
 
 
-def first_start(w):
+def install(w):
+    """Installs the newest public release into the world's own account. Returns the terminal and when it began."""
     if not hosted():
         raise NotTested('it runs the real installer: only on a hosted CI runner')
     code, script = w.run('curl', '-fsSL', NEWEST)
@@ -46,12 +47,27 @@ def first_start(w):
     said = accept(view, INSTALL + '; echo "installer: $?"', 'installer: ', 180)
     w.check('installer: 0' in said, 'the installer succeeds', said)
     if not w.check(w.run('tmt', '--version')[1].strip() == wanted, 'it installs the release under test', f'wanted {wanted}\n{said}'):
-        return
+        return None, began
     w.check(re.search(r'\btmt [a-z]+', said.split('installer: ')[-2]), 'its last lines name a next command', said)
+    os.rmdir(w.home + '/tmt')  # The world reads the store here; an installed TMT keeps it in its default place.
+    os.symlink(w.home + '/.config/tmt', w.home + '/tmt')
+    plain = w.pane
+
+    def pane(*command):  # The tmux server is older than the installation: a pane gets what a new login has.
+        new = plain(*command)
+        w.type(new, f'unset TMT_HOME TMT_EXECUTABLE TMT_HINTS; PATH={w.env["PATH"]}; clear')
+        return new
+    w.pane = pane
+    return view, began
+
+
+def first_start(w):
+    view, began = install(w)
+    if not view:
+        return
     said = accept(view, 'clear; tmt setup; echo "setup: $?"', 'setup: ', 60)
     w.check('setup: 0' in said, '`tmt setup` succeeds with the proposed answers', said)
-    pane = w.pane()  # Its tmux server is older than the installation: give it what a new login has.
-    w.type(pane, f'unset TMT_HOME TMT_EXECUTABLE TMT_HINTS; PATH={w.env["PATH"]}; clear')
+    pane = w.pane()
     w.type(pane, 'tmt run --save helper claude')
     until('the first agent', lambda: w.agents() or w.shows(pane), 30)
     code, said = w.run('tmt', 'talk', 'helper', 'hello', '--detach')

@@ -237,17 +237,17 @@ def unknown(w):
 
 
 def midreboot(w):
-    """A restore on a busy computer stops in the middle, the part that runs is saved, and then the whole computer restarts."""
-    members = team(w, *((f'T{n}', 'tmux') for n in range(1, 7)), *((f'P{n}', 'pty') for n in range(1, 3)))
+    """Codex cannot start during the restore, as in the middle of its update. The person works on with the others, and then
+    the whole computer restarts. Codex is well again by then."""
+    members = team(w, *((f'T{n}', 'tmux') for n in (1, 2, 3, 4, 5, 7)), *((f'P{n}', 'pty') for n in (1, 3)))
     w.kill_all()
-    w.slow(.4)
+    os.rename(w.bin + '/codex', w.bin + '/codex.away')
     first = w.restore()
-    w.slow(0)
-    time.sleep(4)
+    os.rename(w.bin + '/codex.away', w.bin + '/codex')
     ran = [name for name, m in members.items() if running(w, m)]
-    if not 4 <= sum(name[0] == 'T' for name in ran) < 6:  # More than half, so that the part counts as a whole team.
+    if sorted(ran) != ['P1', 'P3', 'T1', 'T3', 'T5', 'T7']:  # Four of six in tmux: the part counts as a whole team.
         raise RuntimeError(f'not tested: the first restore started {ran}')
-    for name in ran:  # The person works on with the ones that run, and starts one more.
+    for name in ran:
         pane = (w.member(name) or {}).get('pane')
         if members[name]['host'] == 'tmux' and pane:
             w.type(pane, 'hello')
@@ -257,7 +257,10 @@ def midreboot(w):
     before = saved(w)
     w.kill_all()
     said = w.restore()
-    return judge(w, members), f'ran before the reboot: {ran}\n{first}\n{before}\n===== after the reboot\n{said}'
+    faults = judge(w, members)
+    if first.startswith('exit 0'):
+        faults.append('the first restore ends with exit 0 although T2 and T4 do not run')
+    return faults, f'ran before the reboot: {ran}\n{first}\n{before}\n===== after the reboot\n{said}'
 
 
 def by_hand(w, faults, said):

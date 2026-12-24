@@ -107,10 +107,7 @@
     {
       "name": "coldls",
       "runs": 20,
-      "what": "a reboot, then an upgrade; the person types `tmt ls` first",
-      "open": [
-        8927
-      ]
+      "what": "a reboot, then an upgrade; the person types `tmt ls` first"
     },
     {
       "name": "coldboard",
@@ -245,9 +242,8 @@
     {
       "name": "midreboot",
       "runs": 5,
-      "what": "a restore on a busy computer stops in the middle, then the whole computer restarts (#8948, #8959)",
+      "what": "a provider cannot start during the restore, the person works on with the others, then the whole computer restarts (#8959)",
       "open": [
-        8948,
         8959
       ]
     },

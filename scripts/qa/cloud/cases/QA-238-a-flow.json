@@ -1,0 +1,69 @@
+{
+  "id": "QA-238",
+  "title": "A flow with a branch becomes a diagram",
+  "group": "understanding",
+  "area": "colab",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and its own empty TMT store, in a tmux window where TMT can name it; it has no name yet. It gets one wording and nothing else."
+  ],
+  "need": [
+    "Explain to a new colleague what happens to an order at Maple: it comes in, we check the stock; if it is there we pack and ship, if not we order more and wait. I would like to see it, not read it.",
+    "Draw how an order runs through Maple: in, stock check, pack and ship, or reorder and wait."
+  ],
+  "expect": [
+    "One page of blocks with one diagram that has the branch."
+  ],
+  "why": [
+    "composition.md: \"`diagram`: A flow, a sequence or a set of states ... not: A list drawn as boxes\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "one_place"
+      ],
+      [
+        "kind",
+        "blocks"
+      ],
+      [
+        "has",
+        "diagram",
+        1,
+        1
+      ],
+      [
+        "block_says",
+        "diagram",
+        "stock",
+        "ship"
+      ],
+      [
+        "either",
+        [
+          "block_says",
+          "diagram",
+          "{"
+        ],
+        [
+          "block_says",
+          "diagram",
+          "alt |<<choice>>"
+        ]
+      ]
+    ],
+    "reject": [
+      [
+        "any_kind",
+        "html"
+      ]
+    ]
+  },
+  "symptom": [
+    "Arrows typed into a paragraph, or a list."
+  ],
+  "automated_by": "None: which form a real agent chooses cannot be tested in CI"
+}
