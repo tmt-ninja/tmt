@@ -49,6 +49,8 @@ def install(w):
     if not w.check(w.run('tmt', '--version')[1].strip() == wanted, 'it installs the release under test', f'wanted {wanted}\n{said}'):
         return None, began
     w.check(re.search(r'\btmt [a-z]+', said.split('installer: ')[-2]), 'its last lines name a next command', said)
+    os.rmdir(w.home + '/tmt')  # The world reads the store here; an installed TMT keeps it in its default place.
+    os.symlink(w.home + '/.config/tmt', w.home + '/tmt')
     plain = w.pane
 
     def pane(*command):  # The tmux server is older than the installation: a pane gets what a new login has.
