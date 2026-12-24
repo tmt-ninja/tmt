@@ -177,6 +177,9 @@ func (o *Owner) GuestWriter(ctx context.Context, member string) (Writer, error) 
 	return Writer{ID: id, Seed: seed}, err
 }
 
+// GuestWriterID is the ID of a member's writer, which it does not make.
+func (o *Owner) GuestWriterID(member string) (string, error) { return o.Key.GuestWriterID(member) }
+
 // GuestWrote reports whether a guest's new comment is stored already, under the
 // operation that is its ID.
 func (v *View) GuestWrote(writer, operation string, c GuestComment) bool {

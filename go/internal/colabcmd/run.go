@@ -29,6 +29,9 @@ import (
 
 var Version = "0.1.0-dev"
 
+// shareService runs a Colab share service. A released build has none.
+var shareService func(args []string, stdout, stderr io.Writer, app fs.FS) int
+
 type object = map[string]any
 type command struct {
 	root, core, exe string
@@ -71,6 +74,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		return agentHook(args[1:], stdin, stdout)
 	}
 
+	if len(args) > 0 && args[0] == "share-service" && shareService != nil {
+		return shareService(args[1:], stdout, stderr, app)
+	}
 	if len(args) > 0 && args[0] == "__decoder" {
 		return colabdecoder.RunChild(args[1:], stdin, stdout, stderr)
 	}

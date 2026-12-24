@@ -31,35 +31,45 @@ type Writer struct {
 }
 
 func (w Writer) seal(filename string, plain []byte) (Upload, []byte, error) {
+	d, raw, err := w.Seal(freshID(), filename, plain)
+	if err != nil {
+		return Upload{}, nil, err
+	}
+	u, err := Freeze(d, w.Base, freshID())
+	return u, raw, err
+}
+
+// Seal makes a file of a page: its descriptor under id, and its sealed bytes.
+func (w Writer) Seal(id, filename string, plain []byte) (model.AttachmentDescriptor, []byte, error) {
+	var none model.AttachmentDescriptor
 	ctx := w.Context
 	if len(plain) > model.AttachmentPlaintextBytes || ctx.Kind != "asset" || ctx.Namespace != "content" || ctx.StreamSeq != "0" || ctx.PrevHash != [32]byte{} {
-		return Upload{}, nil, ErrInvalid
+		return none, nil, ErrInvalid
 	}
 	env, err := model.SealObject(ctx, w.Secret, w.SigningSeed, plain)
 	if err != nil {
-		return Upload{}, nil, err
+		return none, nil, err
 	}
 	header, err := env.Header()
 	if err != nil {
-		return Upload{}, nil, err
+		return none, nil, err
 	}
 	raw := env.Bytes()
 	hash, err := env.Hash()
 	if err != nil {
-		return Upload{}, nil, err
+		return none, nil, err
 	}
 	digest := sha256.Sum256(raw)
 	sig := env.Signature()
 	d := model.AttachmentDescriptor{
-		Version: 1, AttachmentID: freshID(), Space: ctx.Space, Page: ctx.Page, Epoch: ctx.Epoch, Namespace: ctx.Namespace,
+		Version: 1, AttachmentID: id, Space: ctx.Space, Page: ctx.Page, Epoch: ctx.Epoch, Namespace: ctx.Namespace,
 		ObjectID: header.ObjectID, AuthorDevice: ctx.AuthorDevice, MembershipRevision: ctx.MembershipRevision,
 		Source:       model.AttachmentSource{Kind: "document", SourceDigest: hex.EncodeToString(w.SourceDigest[:])},
 		EnvelopeHash: hex.EncodeToString(hash[:]), Signature: base64.RawURLEncoding.EncodeToString(sig[:]),
 		PayloadSHA256: hex.EncodeToString(digest[:]), PayloadBytes: strconv.Itoa(len(raw)),
 		PlaintextBytes: strconv.Itoa(len(plain)), Filename: filename, MediaType: mediaType(plain),
 	}
-	u, err := Freeze(d, w.Base, freshID())
-	return u, raw, err
+	return d, raw, d.Validate()
 }
 
 // MediaType is the stored label for these bytes, from the same bounded header

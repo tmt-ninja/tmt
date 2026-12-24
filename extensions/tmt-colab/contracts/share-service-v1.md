@@ -20,7 +20,7 @@ same folder does not start, nor does one that cannot write there, and each says 
 | `owner.key`            | The space's key, as in any space                                                                         |
 | `pages.key`            | The key of the page store, which lies in the folder here and nowhere else                                |
 | `share.key`            | The key of whoever shares, made at the first start. The start prints this path, not the key              |
-| `files/<file ID>`      | A picture or file: one sealed object each, in the [binary form](colab-v1.md#immutable-encrypted-objects) |
+| `files/<object ID>`    | A picture or file: one sealed object each, in the [binary form](colab-v1.md#immutable-encrypted-objects) |
 
 - **The folder is as secret as the pages.** It holds every key. All files have mode 0600.
 - **Confirmed means on the disk.** Nobody hears of a change, a comment, an address or its end before it is stored, as
@@ -117,12 +117,13 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 
 - **Whoever shares makes the secret** and sends its hash. They store the address first, so a lost answer loses none.
 - **Publishing** is one `multipart/form-data` request. The first part, `page`, is JSON `{title[, icon], blocks, addresses}` with at least one
-  address. Each further part, `file`, has the ID that the blocks use as its field `name` and the file's name as `filename`. A page is there with all its files and
-  its addresses, or not at all; what a kill left behind is removed at the next start. The page ID is new and chosen by
+  address. Each further part, `file`, has the ID that the blocks use as its field `name` and the file's name as `filename`. A page is there with all its files or
+  not at all. Nobody reaches it before its addresses are stored, all in one step. After a kill between the two, the same request completes
+  it; files of no page are removed at the next start. The page ID is new and chosen by
   whoever shares. The same request again is no error.
 - **To stop sharing** they end every address, read the page and its files, store them at home, and then remove the page here. Nobody writes
   once the addresses are ended. If reading or storing fails, the page is still here, closed, and they can do it again.
-- Limits are those of [blocks](colab-v1.md#limits), with 8 MiB for a file.
+- Limits are those of [blocks](colab-v1.md#limits), with 8 MiB for a file and 256 MiB for one request.
 
 ### Errors
 

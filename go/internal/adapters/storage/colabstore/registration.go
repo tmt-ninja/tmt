@@ -197,6 +197,17 @@ func (s *Store) GuestWriter(ctx context.Context, key *Keyring, member string) (s
 	return s.derivedWriter(ctx, key, member)
 }
 
+// GuestWriterID is the ID that GuestWriter gives a member's device.
+func (k *Keyring) GuestWriterID(member string) (string, error) {
+	if k.closed {
+		return "", ErrDenied
+	}
+	id, sign, enc, err := colabmodel.GuestWriter(k.seed, k.space, member)
+	clear(sign[:])
+	clear(enc[:])
+	return id, err
+}
+
 func (s *Store) derivedWriter(ctx context.Context, key *Keyring, guest string) (string, [32]byte, error) {
 	var zero [32]byte
 	if key.closed {

@@ -1,0 +1,769 @@
+package serve
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"mime/multipart"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/share"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+)
+
+const (
+	sharedPageID, otherSharedPage = 1, 2
+	pictureID                     = 40
+	editLink, viewLink, mcpLink   = 51, 52, 53
+	sam, kim                      = 61, 62
+)
+
+// picture is a small PNG header with a mark to find.
+var picture = append([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00"), "find this picture"...)
+
+func shareUntilKilled(dir string) int {
+	exe, err := os.Executable()
+	if err == nil {
+		var h *ShareService
+		app, e := testApp()
+		if err = e; err == nil {
+			if h, err = OpenShare(context.Background(), dir, exe, 0, app); err == nil {
+				fmt.Println(h.Address())
+				err = h.Run(context.Background())
+			}
+		}
+	}
+	fmt.Fprintln(os.Stderr, "share service ended:", err)
+	return 1
+}
+
+// sharer is whoever shares, and everybody they gave an address.
+type sharer struct {
+	t        *testing.T
+	dir      string
+	base     string
+	ownerKey string
+}
+
+type runningShare struct {
+	*ShareService
+	*sharer
+	stop func()
+}
+
+func newShareFolder(t *testing.T) string { return filepath.Join(t.TempDir(), "share") }
+
+func (s *sharer) at(base string) {
+	s.t.Helper()
+	key, err := os.ReadFile(filepath.Join(s.dir, "colab", shareKeyName))
+	must(s.t, err)
+	s.base, s.ownerKey = base, string(key)
+}
+
+func startShare(t *testing.T, dir string) *runningShare {
+	t.Helper()
+	exe, err := os.Executable()
+	must(t, err)
+	app, err := testApp()
+	must(t, err)
+	h, err := OpenShare(t.Context(), dir, exe, 0, app)
+	must(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	time.AfterFunc(0, func() { done <- h.Run(ctx) })
+	out := &runningShare{ShareService: h, sharer: &sharer{t: t, dir: dir}}
+	out.at(h.Address())
+	out.stop = sync.OnceFunc(func() { cancel(); must(t, <-done) })
+	t.Cleanup(out.stop)
+	return out
+}
+
+func linkSecret(n int) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "secret %d", n))
+	return encode(sum[:])
+}
+
+func givenLink(n int, edit bool, kind, name string) givenAddress {
+	raw, _ := colabmodel.Binary(linkSecret(n), 32)
+	hash := sha256.Sum256(raw)
+	return givenAddress{ID: id(n), Hash: encode(hash[:]), Edit: edit, Kind: kind, Name: name}
+}
+
+func (s *sharer) ask(method, path, secret string, body io.Reader, more http.Header) (int, []byte) {
+	s.t.Helper()
+	r, err := http.NewRequestWithContext(s.t.Context(), method, s.base+path, body)
+	must(s.t, err)
+	maps.Copy(r.Header, more)
+	if secret != "" {
+		r.Header.Set("Authorization", "Bearer "+secret)
+	}
+	resp, err := http.DefaultClient.Do(r)
+	must(s.t, err)
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	must(s.t, err)
+	return resp.StatusCode, raw
+}
+
+func (s *sharer) owner(method, path string, body any, want int) []byte {
+	s.t.Helper()
+	var in io.Reader
+	if body != nil {
+		in = bytes.NewReader(wire(s.t, body))
+	}
+	code, raw := s.ask(method, "/owner/"+path, s.ownerKey, in, nil)
+	if code != want {
+		s.t.Fatalf("%s %s: %d %s", method, path, code, raw)
+	}
+	return raw
+}
+
+// blocksOf are the stored blocks that these operations make.
+func blocksOf(t *testing.T, ops ...any) object {
+	t.Helper()
+	r, err := colabschema.ApplyChange(colabschema.PageState{Meta: object{"title": "Plan", "pageType": "blocks"}, Blocks: object{}}, nil,
+		[]colabschema.PageOp{{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}}, object{"writerId": id(99), "timeMs": json.Number("1")})
+	must(t, err)
+	return r.Page.Blocks
+}
+
+func planBlocks(t *testing.T) object {
+	t.Helper()
+	// An edit can name only a file that its page has; a page to publish brings it.
+	const elsewhere = "https://example.com/plan.png"
+	blocks := blocksOf(t, object{"op": "insert", "id": id(typedBlock), "type": "paragraph", "text": "Start."},
+		object{"op": "insert", "id": id(41), "type": "image", "props": object{"variant": "file", "files": []any{object{"name": "plan.png", "href": elsewhere}}}})
+	var out object
+	must(t, json.Unmarshal(bytes.ReplaceAll(wire(t, blocks), []byte(elsewhere), []byte("colab-attachment:"+id(pictureID))), &out))
+	return out
+}
+
+func (s *sharer) publishForm(page object, files map[string][]byte) (io.Reader, http.Header) {
+	s.t.Helper()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	must(s.t, form.WriteField("page", string(wire(s.t, page))))
+	for file, data := range files {
+		part, err := form.CreateFormFile(file, "plan.png")
+		must(s.t, err)
+		_, err = part.Write(data)
+		must(s.t, err)
+	}
+	must(s.t, form.Close())
+	return &body, http.Header{"Content-Type": {form.FormDataContentType()}}
+}
+
+func (s *sharer) post(n int, page object, files map[string][]byte) (int, []byte) {
+	s.t.Helper()
+	body, header := s.publishForm(page, files)
+	return s.ask("POST", "/owner/pages/"+id(n), s.ownerKey, body, header)
+}
+
+// sharePlan publishes a page with a picture and three addresses.
+func (s *sharer) sharePlan() {
+	s.t.Helper()
+	code, raw := s.post(sharedPageID, object{"title": "Plan", "blocks": planBlocks(s.t),
+		"addresses": []givenAddress{givenLink(editLink, true, "browser", ""), givenLink(viewLink, false, "browser", ""), givenLink(mcpLink, true, "mcp", "Robin")}},
+		map[string][]byte{id(pictureID): picture})
+	if code != 204 {
+		s.t.Fatal(code, string(raw))
+	}
+}
+
+func (s *sharer) dialPage(n int) *websocket.Conn {
+	s.t.Helper()
+	ctx, cancel := context.WithTimeout(s.t.Context(), receiveWait)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, strings.Replace(s.base, "http", "ws", 1)+"/api/guest/"+id(n), &websocket.DialOptions{Subprotocols: []string{guestProtocol}})
+	must(s.t, err)
+	c.SetReadLimit(1 << 20)
+	s.t.Cleanup(func() { c.CloseNow() })
+	return c
+}
+
+// tab opens the page in a browser of somebody who has a link.
+func (s *sharer) tab(link, person int) *guestTab {
+	s.t.Helper()
+	g := &guestTab{t: s.t, c: s.dialPage(sharedPageID), pending: map[string][]json.RawMessage{}}
+	g.put(object{"type": "open", "secret": linkSecret(link), "person": id(person)})
+	return g
+}
+
+func (g *guestTab) joinAs(writer string) pageJoined {
+	g.t.Helper()
+	g.put(object{"type": "page-join", "writer": writer, "fresh": writer != ""})
+	var j pageJoined
+	g.next("page-joined", &j)
+	g.revision, g.number = j.Revision, j.Last
+	return j
+}
+
+func blockText(blocks object, n int) string {
+	block, _ := blocks[id(n)].(object)
+	raw, _ := json.Marshal(block["text"])
+	return string(raw)
+}
+
+func (s *sharer) read(want int) (out struct {
+	Meta, Blocks object
+	Threads      []page.Thread
+	Files        []object
+}) {
+	s.t.Helper()
+	raw := s.owner("GET", "pages/"+id(sharedPageID), nil, want)
+	if want == 200 {
+		must(s.t, json.Unmarshal(raw, &out))
+	}
+	return out
+}
+
+func TestTwoBrowsersAndAnAgentUseASharedPage(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	first, second := s.tab(editLink, sam), s.tab(editLink, kim)
+	a, b := first.joinAs(id(81)), second.joinAs(id(82))
+	if a.Page.Meta["title"] != "Plan" || a.Revision != b.Revision || !strings.Contains(blockText(a.Page.Blocks, typedBlock), "Start.") {
+		t.Fatalf("%+v", a.Page)
+	}
+	first.send(typed("Sam. "))
+	first.changed()
+	if got := second.changed(); got.Writer != id(81) {
+		t.Fatalf("%+v", got)
+	}
+
+	visit := s.visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
+	read, err := visit.Read(t.Context())
+	must(t, err)
+	revision, _, err := visit.Edit(t.Context(), read.Revision, insert(object{"id": id(33), "type": "paragraph", "text": "From an agent."}).Edit)
+	must(t, err)
+	if got := second.changed(); got.Revision != revision || got.Ops[0].ID != id(33) {
+		t.Fatalf("%+v", got)
+	}
+	must(t, visit.Comment(t.Context(), id(91), share.Written{Block: id(33), Text: "I added this."}))
+	if read, err = visit.Read(t.Context()); err != nil || len(read.Threads) != 1 || read.Threads[0].Comments[0].Author != "Robin" || read.Threads[0].Comments[0].Text != "I added this." {
+		t.Fatalf("%+v %v", read, err)
+	}
+
+	page := s.read(200)
+	if text := blockText(page.Blocks, typedBlock); !strings.Contains(text, "Sam. Start.") {
+		t.Fatal(text)
+	}
+	if len(page.Files) != 1 || page.Files[0]["name"] != "plan.png" || page.Files[0]["bytes"] != float64(len(picture)) {
+		t.Fatalf("%+v", page.Files)
+	}
+}
+
+func must2[T any](v T, err error) func(testing.TB) T {
+	return func(t testing.TB) T { t.Helper(); must(t, err); return v }
+}
+
+func TestAPictureGoesToWhoeverHasTheAddress(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	file := "/api/guest/" + id(sharedPageID) + "/files/" + id(pictureID)
+	for _, link := range []int{editLink, viewLink} {
+		if code, raw := s.ask("GET", file, linkSecret(link), nil, nil); code != 200 || !bytes.Equal(raw, picture) {
+			t.Fatal(link, code, len(raw))
+		}
+	}
+	if code, raw := s.ask("GET", "/owner/pages/"+id(sharedPageID)+"/files/"+id(pictureID), s.ownerKey, nil, nil); code != 200 || !bytes.Equal(raw, picture) {
+		t.Fatal(code)
+	}
+	for _, secret := range []string{"", linkSecret(9), linkSecret(mcpLink), s.ownerKey} {
+		if code, _ := s.ask("GET", file, secret, nil, nil); code != 401 {
+			t.Fatal(code)
+		}
+	}
+	if code, _ := s.ask("GET", "/api/guest/"+id(sharedPageID)+"/files/"+id(39), linkSecret(editLink), nil, nil); code != 404 {
+		t.Fatal(code)
+	}
+	must(t, filepath.WalkDir(s.dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			t.Errorf("%s is open to others: %v", path, info.Mode())
+		}
+		if d.IsDir() {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if bytes.Contains(raw, []byte("find this picture")) || bytes.Contains(raw, []byte("Start.")) || bytes.Contains(raw, []byte(linkSecret(editLink))) {
+			t.Errorf("%s holds what is secret as it is", path)
+		}
+		return err
+	}))
+}
+
+func TestALinkToViewWritesNothing(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	if code, raw := s.ask("GET", "/api/guest/"+id(sharedPageID), linkSecret(viewLink), nil, nil); code != 200 || string(raw) != `{"right":"view"}` {
+		t.Fatal(code, string(raw))
+	}
+	viewer := s.tab(viewLink, sam)
+	if j := viewer.joinAs(""); j.Page == nil || j.Page.Meta["title"] != "Plan" {
+		t.Fatalf("%+v", j)
+	}
+	editor := s.tab(editLink, kim)
+	editor.joinAs(id(81))
+	editor.send(typed("Seen. "))
+	if got := viewer.changed(); got.Writer != id(81) {
+		t.Fatalf("%+v", got)
+	}
+	viewer.send(typed("Not mine. "))
+	viewer.closed()
+	for _, frame := range []object{
+		{"type": "comment", "operation": id(90), "name": "Sam", "comment": page.GuestComment{Block: id(typedBlock), Body: "No."}},
+		{"type": "page-join", "writer": id(83), "fresh": true},
+		{"type": "page-change", "change": colabschema.PageChange{Number: 1, Base: 1, Ops: []colabschema.PageOp{typed("x")}}},
+	} {
+		tab := s.tab(viewLink, sam)
+		tab.put(frame)
+		tab.closed()
+	}
+	raw, _ := colabmodel.Binary(linkSecret(viewLink), 32)
+	a, err := s.addresses().FindAddress(t.Context(), id(sharedPageID), sha256.Sum256(raw), "browser")
+	must(t, err)
+	visit := s.visit(a)
+	if _, _, err := visit.Edit(t.Context(), 1, insert(object{"id": id(36), "type": "paragraph", "text": "x"}).Edit); !errors.Is(err, share.ErrViewOnly) {
+		t.Fatal(err)
+	}
+	if err := visit.Comment(t.Context(), id(92), share.Written{Block: id(typedBlock), Text: "x"}); !errors.Is(err, share.ErrViewOnly) {
+		t.Fatal(err)
+	}
+	after := s.read(200)
+	if text := blockText(after.Blocks, typedBlock); !strings.Contains(text, `Seen. Start.`) || strings.Contains(text, "mine") || len(after.Threads) != 0 {
+		t.Fatal(text, after.Threads)
+	}
+}
+
+func TestCommentsBelongToAPersonAtAnAddress(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	say := func(g *guestTab, operation int, name string, c page.GuestComment) object {
+		t.Helper()
+		g.put(object{"type": "comment", "operation": id(operation), "name": name, "comment": c})
+		var answer object
+		g.next("commented", &answer)
+		return answer
+	}
+	threads := func(g *guestTab, ready func([]page.Thread) bool) (string, []page.Thread) {
+		t.Helper()
+		for {
+			var got struct {
+				Writer  string
+				Threads []page.Thread
+			}
+			g.next("threads", &got)
+			if ready(got.Threads) {
+				return got.Writer, got.Threads
+			}
+		}
+	}
+	one := func(l []page.Thread) bool { return len(l) == 1 }
+	first, second, viewer := s.tab(editLink, sam), s.tab(editLink, kim), s.tab(viewLink, sam)
+	first.joinAs(id(81))
+	second.joinAs(id(82))
+	viewer.joinAs("")
+	comment := page.GuestComment{Block: id(typedBlock), Body: "Why?"}
+	for range 2 { // the first answer may be lost
+		if answer := say(first, 90, "Sam", comment); answer["code"] != nil {
+			t.Fatal(answer)
+		}
+	}
+	writer, mine := threads(first, one)
+	if !mine[0].Own || !mine[0].Comments[0].Own || mine[0].Comments[0].DeviceName != "Sam" || len(mine[0].Comments) != 1 {
+		t.Fatalf("%+v", mine)
+	}
+	for _, g := range []*guestTab{second, viewer} {
+		other, theirs := threads(g, one)
+		if theirs[0].Own || theirs[0].Comments[0].Own || other == writer {
+			t.Fatalf("%+v", theirs)
+		}
+	}
+	change := page.GuestComment{Message: mine[0].Comments[0].Id, Revision: "1", Body: "Changed."}
+	if answer := say(second, 91, "Kim", change); answer["code"] != "COLAB_INVALID" {
+		t.Fatal(answer)
+	}
+	if answer := say(first, 92, "Sam", change); answer["code"] != nil {
+		t.Fatal(answer)
+	}
+	if _, again := threads(s.tabJoined(editLink, sam, 84), one); !again[0].Own || again[0].Comments[0].Body != "Changed." {
+		t.Fatalf("%+v", again) // the same browser later
+	}
+}
+
+func (s *sharer) tabJoined(link, person, writer int) *guestTab {
+	s.t.Helper()
+	g := s.tab(link, person)
+	g.joinAs(id(writer))
+	return g
+}
+
+func TestAnAddressOpensOnePageUntilItEnds(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	if code, raw := s.post(otherSharedPage, object{"title": "Other", "blocks": blocksOf(t, object{"op": "insert", "id": id(35), "type": "paragraph", "text": "Else."}), "addresses": []givenAddress{givenLink(59, true, "browser", "")}}, nil); code != 204 {
+		t.Fatal(code, string(raw))
+	}
+	for _, path := range []string{"/api/guest/" + id(otherSharedPage), "/api/guest/" + id(7)} {
+		if code, raw := s.ask("GET", path, linkSecret(editLink), nil, nil); code != 401 || !strings.Contains(string(raw), shareEnded) {
+			t.Fatal(path, code, string(raw))
+		}
+	}
+	wrong := &guestTab{t: t, c: s.dialPage(otherSharedPage), pending: map[string][]json.RawMessage{}}
+	wrong.put(object{"type": "open", "secret": linkSecret(editLink), "person": id(sam)})
+	wrong.closed()
+
+	editor, viewer := s.tabJoined(editLink, sam, 81), s.tab(viewLink, kim)
+	viewer.joinAs("")
+	visit := s.visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
+	for range 2 {
+		s.owner("DELETE", "addresses/"+id(editLink), nil, 204)
+	}
+	editor.closed()
+	if code, _ := s.ask("GET", "/api/guest/"+id(sharedPageID), linkSecret(editLink), nil, nil); code != 401 {
+		t.Fatal(code)
+	}
+	late := s.tab(editLink, sam)
+	late.closed()
+	// The others go on.
+	read, err := visit.Read(t.Context())
+	must(t, err)
+	if _, _, err = visit.Edit(t.Context(), read.Revision, insert(object{"id": id(34), "type": "paragraph", "text": "Still here."}).Edit); err != nil {
+		t.Fatal(err)
+	}
+	viewer.changed()
+
+	s.owner("DELETE", "pages/"+id(sharedPageID), nil, 409)
+	s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses", nil, 204)
+	viewer.closed()
+	if _, err = visit.Read(t.Context()); !errors.Is(err, share.ErrEnded) {
+		t.Fatal(err)
+	}
+	if _, _, err = visit.Edit(t.Context(), read.Revision, insert(object{"id": id(36), "type": "paragraph", "text": "Late."}).Edit); !errors.Is(err, share.ErrEnded) {
+		t.Fatal(err)
+	}
+	if err = visit.Comment(t.Context(), id(93), share.Written{Block: id(34), Text: "Late."}); !errors.Is(err, share.ErrEnded) {
+		t.Fatal(err)
+	}
+	// Whoever shared takes the page home and then away.
+	home := s.read(200)
+	if !strings.Contains(blockText(home.Blocks, 34), "Still here.") {
+		t.Fatalf("%+v", home.Blocks)
+	}
+	for range 2 {
+		s.owner("DELETE", "pages/"+id(sharedPageID), nil, 204)
+	}
+	s.read(404)
+	if files, err := os.ReadDir(filepath.Join(s.dir, "colab", filesFolder)); err != nil || len(files) != 0 {
+		t.Fatal(files, err)
+	}
+	if code, _ := s.ask("GET", "/api/guest/"+id(otherSharedPage), linkSecret(59), nil, nil); code != 200 {
+		t.Fatal(code)
+	}
+}
+
+func TestPublishingIsAllOrNothingAndCanBeRepeated(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	link := []givenAddress{givenLink(editLink, true, "browser", "")}
+	whole := object{"title": "Plan", "blocks": planBlocks(t), "addresses": link}
+	with := func(key string, value any) object {
+		out := maps.Clone(whole)
+		out[key] = value
+		return out
+	}
+	bad := givenLink(editLink, true, "browser", "")
+	bad.Hash = "short"
+	files := map[string][]byte{id(pictureID): picture}
+	for name, c := range map[string]struct {
+		page  object
+		files map[string][]byte
+	}{
+		"no address":          {with("addresses", []givenAddress{}), files},
+		"a bad address":       {with("addresses", []givenAddress{bad}), files},
+		"no blocks":           {with("blocks", nil), files},
+		"bad blocks":          {with("blocks", object{id(3): object{"type": "nothing"}}), files},
+		"another field":       {with("html", "<p>"), files},
+		"a file is missing":   {whole, nil},
+		"a file no one shows": {whole, map[string][]byte{id(38): picture}},
+	} {
+		if code, raw := s.post(sharedPageID, c.page, c.files); code != 400 {
+			t.Fatal(name, code, string(raw))
+		}
+	}
+	if code, raw := s.post(sharedPageID, whole, map[string][]byte{id(pictureID): make([]byte, colabmodel.AttachmentPlaintextBytes+1)}); code != 413 {
+		t.Fatal(code, string(raw))
+	}
+	var list struct{ Pages []object }
+	must(t, json.Unmarshal(s.owner("GET", "pages", nil, 200), &list))
+	left, err := os.ReadDir(filepath.Join(s.dir, "colab", filesFolder))
+	must(t, err)
+	if len(list.Pages) != 0 || len(left) != 0 {
+		t.Fatal(list, left)
+	}
+	for range 2 {
+		if code, raw := s.post(sharedPageID, whole, files); code != 204 {
+			t.Fatal(code, string(raw))
+		}
+	}
+	must(t, json.Unmarshal(s.owner("GET", "pages", nil, 200), &list))
+	if len(list.Pages) != 1 || list.Pages[0]["title"] != "Plan" || len(list.Pages[0]["addresses"].([]any)) != 1 {
+		t.Fatal(list)
+	}
+	s.owner("POST", "pages/"+id(sharedPageID)+"/addresses", givenLink(viewLink, false, "browser", ""), 204)
+	s.owner("POST", "pages/"+id(sharedPageID)+"/addresses", givenLink(viewLink, true, "browser", ""), 409)
+	s.owner("POST", "pages/"+id(8)+"/addresses", givenLink(58, true, "browser", ""), 404)
+}
+
+func TestTheDoorIsAClosedList(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	host := strings.TrimPrefix(s.base, "http://")
+	guest, app := "/api/guest/"+id(sharedPageID), "/"+id(sharedPageID)
+	for _, c := range []struct {
+		method, path, secret, origin string
+		want                         int
+	}{
+		{"GET", app, "", "", 200}, {"GET", "/" + id(77), "", "", 200}, {"GET", "/renderer.html", "", "", 200},
+		{"GET", "/", "", "", 404}, {"POST", app, "", "", 404}, {"GET", "/sync", "", "", 404}, {"GET", "/reader.html", "", "", 404},
+		{"POST", "/.tmt/local/backup", s.ownerKey, "", 404}, {"GET", "/api/guest", linkSecret(editLink), "", 404}, {"GET", "/api/management", s.ownerKey, "", 404},
+		{"GET", app + "?x=1", "", "", 400}, {"POST", guest, linkSecret(editLink), "", 404},
+		{"GET", guest, linkSecret(editLink), "http://" + host, 200}, {"GET", guest, linkSecret(editLink), "https://evil.example", 400}, {"GET", guest, linkSecret(editLink), "null", 400},
+		{"GET", "/owner/pages", "", "", 401}, {"GET", "/owner/pages", linkSecret(editLink), "", 401}, {"GET", "/owner/pages", s.ownerKey, "https://evil.example", 400},
+		{"GET", "/owner/pages/" + id(sharedPageID) + "/addresses", s.ownerKey, "", 404}, {"GET", "/owner/", s.ownerKey, "", 404},
+		{"POST", "/mcp/" + id(sharedPageID) + "/" + linkSecret(mcpLink), "", "", 404}, // no tools yet
+	} {
+		more := http.Header{}
+		if c.origin != "" {
+			more.Set("Origin", c.origin)
+		}
+		if code, raw := s.ask(c.method, c.path, c.secret, nil, more); code != c.want {
+			t.Errorf("%s %s: %d %s, want %d", c.method, c.path, code, raw, c.want)
+		}
+	}
+	r, err := http.NewRequestWithContext(t.Context(), "GET", s.base+guest, nil)
+	must(t, err)
+	r.Host = "evil.example"
+	resp, err := http.DefaultClient.Do(r)
+	must(t, err)
+	resp.Body.Close()
+	if resp.StatusCode != 400 || resp.Header.Get("Referrer-Policy") != "no-referrer" || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Fatal(resp.StatusCode, resp.Header)
+	}
+}
+
+func TestMCPNeedsItsOwnKindOfAddress(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	s.MCP = func(w http.ResponseWriter, _ *http.Request, v share.Visit) {
+		respond(w, 200, object{"edits": v.Edits()})
+	}
+	s.sharePlan()
+	path := "/mcp/" + id(sharedPageID) + "/"
+	if code, raw := s.ask("POST", path+linkSecret(mcpLink), "", nil, nil); code != 200 || string(raw) != `{"edits":true}` {
+		t.Fatal(code, string(raw))
+	}
+	for _, wrong := range []string{path + linkSecret(editLink), path + linkSecret(9), "/mcp/" + id(otherSharedPage) + "/" + linkSecret(mcpLink), path} {
+		if code, _ := s.ask("POST", wrong, "", nil, nil); code != 404 {
+			t.Fatal(wrong, code)
+		}
+	}
+}
+
+func TestOneAddressLeavesRoomForTheOthers(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	for n := range shareSocketsOfOne {
+		s.tabJoined(editLink, sam, 100+n)
+	}
+	extra := s.tab(editLink, sam)
+	var err error
+	for err == nil {
+		_, _, err = extra.read()
+	}
+	if websocket.CloseStatus(err) != websocket.StatusTryAgainLater {
+		t.Fatal(err)
+	}
+	s.tab(viewLink, kim).joinAs("")
+}
+
+func TestAShareServiceTakesOnlyItsOwnFolder(t *testing.T) {
+	exe, err := os.Executable()
+	must(t, err)
+	app, err := testApp()
+	must(t, err)
+	s := startShare(t, newShareFolder(t))
+	if _, err := OpenShare(t.Context(), s.dir, exe, 0, app); err == nil || !strings.Contains(err.Error(), "running already") {
+		t.Fatal(err)
+	}
+	s.stop()
+	if serve, err := Bind(t.Context(), s.dir, exe, app); !errors.Is(err, colabstore.ErrShared) {
+		t.Fatal(serve, err)
+	}
+	open := newShareFolder(t)
+	must(t, os.Mkdir(open, 0o755))
+	if _, err := OpenShare(t.Context(), open, exe, 0, app); err == nil || !strings.Contains(err.Error(), "nobody else") {
+		t.Fatal(err)
+	}
+	fixed := newShareFolder(t)
+	must(t, os.Mkdir(fixed, 0o500))
+	if _, err := OpenShare(t.Context(), fixed, exe, 0, app); err == nil {
+		t.Fatal("a folder that cannot be written was taken")
+	}
+	must(t, os.Chmod(fixed, 0o700))
+	normal := start(t)
+	if _, err := OpenShare(t.Context(), normal.root, exe, 0, app); err == nil {
+		t.Fatal("a normal Colab was taken")
+	}
+}
+
+// killedShare starts the service as a process of its own.
+func (s *sharer) killedShare() (kill func()) {
+	t := s.t
+	t.Helper()
+	exe, err := os.Executable()
+	must(t, err)
+	cmd := exec.CommandContext(t.Context(), exe, "__share", s.dir)
+	cmd.Env = releasedEnvironment(t, filepath.Dir(s.dir))
+	cmd.Stderr = os.Stderr
+	out, err := cmd.StdoutPipe()
+	must(t, err)
+	must(t, clitest.Start(cmd))
+	kill = sync.OnceFunc(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	t.Cleanup(kill)
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		t.Fatal("the service did not start", err)
+	}
+	s.at(strings.TrimSpace(line))
+	return kill
+}
+
+func TestWhatWasConfirmedLastsThroughAKillAndACopy(t *testing.T) {
+	s := &sharer{t: t, dir: newShareFolder(t)}
+	kill := s.killedShare()
+	s.sharePlan()
+	key := s.ownerKey
+	s.owner("DELETE", "addresses/"+id(viewLink), nil, 204)
+	first, second := s.tabJoined(editLink, sam, 81), s.tabJoined(editLink, kim, 82)
+	first.send(typed("Before the kill. "))
+	first.changed()
+	second.changed()
+	first.put(object{"type": "comment", "operation": id(90), "name": "Sam", "comment": page.GuestComment{Block: id(typedBlock), Body: "Kept?"}})
+	var answer object
+	if first.next("commented", &answer); answer["code"] != nil {
+		t.Fatal(answer)
+	}
+	kill()
+	copied := newShareFolder(t)
+	must(t, os.CopyFS(copied, os.DirFS(s.dir)))
+	must(t, filepath.WalkDir(copied, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.Chmod(path, 0o700)
+		}
+		return os.Chmod(path, 0o600)
+	}))
+	stray := strings.Repeat("a", 64)
+	must(t, os.WriteFile(filepath.Join(s.dir, "colab", filesFolder, stray), []byte("left by a kill"), 0o600))
+
+	for _, dir := range []string{s.dir, copied} {
+		again := &sharer{t: t, dir: dir}
+		kill := again.killedShare()
+		if again.ownerKey != key {
+			t.Fatal("the key of whoever shares changed")
+		}
+		after := again.read(200)
+		if text := blockText(after.Blocks, typedBlock); !strings.Contains(text, "Before the kill. Start.") || len(after.Threads) != 1 || after.Threads[0].Comments[0].Body != "Kept?" {
+			t.Fatalf("%s %+v", text, after.Threads)
+		}
+		if code, raw := again.ask("GET", "/api/guest/"+id(sharedPageID)+"/files/"+id(pictureID), linkSecret(editLink), nil, nil); code != 200 || !bytes.Equal(raw, picture) {
+			t.Fatal(code)
+		}
+		if code, _ := again.ask("GET", "/api/guest/"+id(sharedPageID), linkSecret(viewLink), nil, nil); code != 401 {
+			t.Fatal("an ended address opened again", code)
+		}
+		// The tab sends its change again, because the answer could be lost.
+		tab := again.tab(editLink, sam)
+		if j := tab.joinAs(id(81)); !j.Known || j.Last != 1 {
+			t.Fatalf("%+v", j)
+		}
+		tab.send(typed("After. "))
+		tab.changed()
+		if text := blockText(again.read(200).Blocks, typedBlock); !strings.Contains(text, "After. Before the kill. Start.") {
+			t.Fatal(text)
+		}
+		names, err := os.ReadDir(filepath.Join(dir, "colab", filesFolder))
+		must(t, err)
+		if len(names) != 1 || slices.ContainsFunc(names, func(e os.DirEntry) bool { return e.Name() == stray }) {
+			t.Fatal(names)
+		}
+		kill()
+	}
+}
+
+func TestABackupOfARunningShareServiceStarts(t *testing.T) {
+	exe, err := os.Executable()
+	must(t, err)
+	s := &sharer{t: t, dir: newShareFolder(t)}
+	s.killedShare()
+	s.sharePlan()
+	tab := s.tabJoined(editLink, sam, 81)
+	tab.send(typed("Saved. "))
+	tab.changed()
+	to := newShareFolder(t)
+	report, err := BackupShare(t.Context(), s.dir, exe, to)
+	must(t, err)
+	if report.Pages != 1 || report.Attachments != 1 {
+		t.Fatalf("%+v", report)
+	}
+	tab.send(typed("Later. ")) // the service goes on
+	tab.changed()
+	s.owner("DELETE", "addresses/"+id(viewLink), nil, 204)
+
+	again := startShare(t, to)
+	if text := blockText(again.read(200).Blocks, typedBlock); !strings.Contains(text, "Saved. Start.") || strings.Contains(text, "Later") {
+		t.Fatal(text)
+	}
+	if n, err := again.OpenAddresses(t.Context()); err != nil || n != 3 {
+		t.Fatal(n, err) // as they were then
+	}
+	if code, raw := again.ask("GET", "/api/guest/"+id(sharedPageID)+"/files/"+id(pictureID), linkSecret(viewLink), nil, nil); code != 200 || !bytes.Equal(raw, picture) {
+		t.Fatal(code)
+	}
+	if _, err = BackupShare(t.Context(), s.dir, exe, to); !errors.Is(err, ErrBackup) {
+		t.Fatal(err)
+	}
+	if _, err = BackupShare(t.Context(), start(t).root, exe, newShareFolder(t)); !errors.Is(err, ErrBackup) {
+		t.Fatal("a normal Colab was copied as a service")
+	}
+}

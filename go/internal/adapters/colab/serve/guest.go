@@ -37,14 +37,32 @@ const (
 type guestPeer struct {
 	server  *Server
 	conn    *websocket.Conn
-	device  colabstore.DeviceContext
-	grant   pagestore.Guest
+	who     visitor
 	page    *pageowner.Page
 	sub     *pageowner.Sub
 	threads chan struct{} // the page's comments changed
 	ctx     context.Context
 	end     context.CancelFunc
 	sending sync.Mutex
+}
+
+// visitor is who uses a guest's door: the guest of a hub, or somebody who has an
+// address of a share service.
+type visitor struct {
+	page   string
+	member string // whom the page store checks with each change
+	device string
+	name   string // empty where each comment brings its own
+	signer string // the member whose writer signs their comments
+	view   bool   // may only read
+	// check asks again whether they may do this now.
+	check func(context.Context, colabstore.MemberOperation) error
+}
+
+func (s *Server) guestVisitor(d colabstore.DeviceContext, g pagestore.Guest) visitor {
+	return visitor{page: g.Page, member: g.Member, device: d.ID, name: g.Name, signer: g.Member, check: func(ctx context.Context, op colabstore.MemberOperation) error {
+		return s.admitGuest(ctx, d, g.Page, op)
+	}}
 }
 
 // allowGuests makes this serve a hub. Without it no member of a network gets
@@ -140,14 +158,7 @@ func (s *Server) guestRequest(w http.ResponseWriter, r *http.Request, d colabsto
 		refuse()
 		return
 	}
-	defer clear(data)
-	// The app knows the type from the page. Nothing here is a page to open.
-	h := w.Header()
-	h.Set("Content-Type", "application/octet-stream")
-	h.Set("Content-Disposition", "attachment")
-	h.Set("Cache-Control", "no-store")
-	h.Set("X-Content-Type-Options", "nosniff")
-	_, _ = w.Write(data)
+	sendFile(w, data)
 }
 
 // guestFile opens a file that a block on the page shows. A file of a comment,
@@ -165,6 +176,9 @@ func (s *Server) guestFile(ctx context.Context, id, file string) ([]byte, error)
 		return c.Source == "document" && c.Selector.AttachmentID == file
 	}) {
 		return nil, ErrAttachmentNotFound
+	}
+	if s.files != nil {
+		return s.shareFile(v, file)
 	}
 	body, err := json.Marshal(AttachReadRequest{Version: 1, Page: id, Attachment: file})
 	if err != nil {
@@ -203,11 +217,22 @@ func (s *Server) guestSocket(w http.ResponseWriter, r *http.Request, d colabstor
 		s.hub.Unlock()
 		return
 	}
-	p := &guestPeer{server: s, conn: conn, device: d, grant: g, threads: make(chan struct{}, 1)}
+	p := s.letIn(conn, s.guestVisitor(d, g))
+	s.hub.Unlock()
+	p.run()
+}
+
+// letIn notes a new tab. The caller holds the hub, and then runs the tab.
+func (s *Server) letIn(conn *websocket.Conn, who visitor) *guestPeer {
+	p := &guestPeer{server: s, conn: conn, who: who, threads: make(chan struct{}, 1)}
 	p.ctx, p.end = context.WithCancel(context.Background())
 	s.guests[p] = true
 	s.tunnels.Add(1)
-	s.hub.Unlock()
+	return p
+}
+
+func (p *guestPeer) run() {
+	s, conn := p.server, p.conn
 	defer func() {
 		if cause := recover(); cause != nil { // as for a peer's frame
 			log.Printf("colab: panic in a guest's frame: %v\n%s", cause, debug.Stack())
@@ -278,6 +303,8 @@ type guestFrame struct {
 	Change    json.RawMessage   `json:"change,omitzero"`
 	Operation string            `json:"operation,omitzero"`
 	Comment   page.GuestComment `json:"comment,omitzero"`
+	// Name is who comments through an address.
+	Name string `json:"name,omitzero"`
 }
 
 // frame handles one frame. An error ends the connection, and says nothing.
@@ -288,7 +315,11 @@ func (p *guestPeer) frame(raw []byte) error {
 	}
 	ctx, cancel := context.WithTimeout(p.ctx, 60*time.Second)
 	defer cancel()
-	if err := p.server.admitGuest(ctx, p.device, p.grant.Page, colabstore.MemberEdit); err != nil {
+	op := colabstore.MemberEdit
+	if p.who.view && f.Type == "page-join" {
+		op = colabstore.MemberRead
+	}
+	if err := p.who.check(ctx, op); err != nil {
 		return err
 	}
 	switch f.Type {
@@ -303,21 +334,24 @@ func (p *guestPeer) frame(raw []byte) error {
 }
 
 func (p *guestPeer) join(ctx context.Context, f guestFrame) error {
-	if !colabmodel.ValidGeneratedID(f.Writer) {
+	if p.who.view && f.Writer != "" || !p.who.view && !colabmodel.ValidGeneratedID(f.Writer) {
 		return colabstore.ErrInvalid
 	}
 	p.leave()
 	s := p.server
-	if _, err := s.owner.Read(ctx, p.grant.Page); err != nil {
+	if _, err := s.owner.Read(ctx, p.who.page); err != nil {
 		return err
 	}
 	now := time.Now()
-	owner, err := s.owner.Pages.Open(ctx, p.grant.Page, now)
+	owner, err := s.owner.Pages.Open(ctx, p.who.page, now)
 	if err != nil {
 		return err
 	}
-	sub, joined, err := owner.JoinGuest(ctx, p.grant.Member, p.device.ID, p.grant.Name, f.Writer, f.Fresh, uint64(now.UnixMilli()))
-	if err != nil {
+	var sub *pageowner.Sub
+	var joined pageowner.Joined
+	if p.who.view {
+		sub, joined = owner.WatchGuest(p.who.member)
+	} else if sub, joined, err = owner.JoinGuest(ctx, p.who.member, p.who.device, p.who.name, f.Writer, f.Fresh, uint64(now.UnixMilli())); err != nil {
 		return err
 	}
 	p.page, p.sub = owner, sub
@@ -352,9 +386,13 @@ func (p *guestPeer) change(ctx context.Context, f guestFrame) error {
 	if err == nil {
 		return nil
 	}
+	full := colabstore.DiskRefuses(err)
 	refusal, err := s.changeRefused(c, err)
 	if err != nil {
 		return err
+	}
+	if full && s.files != nil {
+		refusal["code"] = shareDisk
 	}
 	return p.send("page-refused", refusal)
 }
@@ -366,10 +404,18 @@ func (p *guestPeer) comment(ctx context.Context, f guestFrame) error {
 		return colabstore.ErrInvalid
 	}
 	defer s.admitted.Done()
-	err := s.guestComment(ctx, p.device, p.grant, f.Operation, f.Comment)
+	name := p.who.name
+	if name == "" {
+		name = f.Name
+	} else if f.Name != "" {
+		return colabstore.ErrInvalid
+	}
+	err := s.guestComment(ctx, p.who, name, f.Operation, f.Comment)
 	answer := object{"operation": f.Operation}
 	switch {
 	case err == nil:
+	case s.files != nil && colabstore.DiskRefuses(err):
+		answer["code"] = shareDisk
 	case errors.Is(err, colabstore.ErrDenied):
 		return err
 	case errors.Is(err, page.ErrInvalid), errors.Is(err, page.ErrThreadNotFound), errors.Is(err, colabstore.ErrConflict):
@@ -383,22 +429,22 @@ func (p *guestPeer) comment(ctx context.Context, f guestFrame) error {
 	return p.send("commented", answer)
 }
 
-func (s *Server) guestComment(ctx context.Context, d colabstore.DeviceContext, g pagestore.Guest, operation string, c page.GuestComment) error {
+func (s *Server) guestComment(ctx context.Context, who visitor, name, operation string, c page.GuestComment) error {
 	s.writer.Lock()
 	defer s.writer.Unlock()
-	w, err := s.owner.GuestWriter(ctx, g.Member)
+	w, err := s.owner.GuestWriter(ctx, who.signer)
 	if err != nil {
 		return err
 	}
 	defer clear(w.Seed[:])
-	v, err := s.owner.ReadToWrite(ctx, g.Page)
+	v, err := s.owner.ReadToWrite(ctx, who.page)
 	if err != nil {
 		return err
 	}
 	if v.GuestWrote(w.ID, operation, c) {
 		return nil
 	}
-	p, err := s.owner.PrepareGuestComment(ctx, v, w, g.Name, colabmodel.NewGeneratedID(), [2]string{operation, operation}, c, uint64(time.Now().UnixMilli()))
+	p, err := s.owner.PrepareGuestComment(ctx, v, w, name, colabmodel.NewGeneratedID(), [2]string{operation, operation}, c, uint64(time.Now().UnixMilli()))
 	if err != nil || p == nil {
 		return err
 	}
@@ -409,7 +455,7 @@ func (s *Server) guestComment(ctx context.Context, d colabstore.DeviceContext, g
 	s.hub.Lock()
 	defer s.hub.Unlock()
 	// A removal holds both locks, so it is either stored by now or comes after.
-	if err = s.admitGuest(ctx, d, g.Page, colabstore.MemberDiscuss); err != nil {
+	if err = who.check(ctx, colabstore.MemberDiscuss); err != nil {
 		return err
 	}
 	raw, accepted, err := s.owner.Commit(ctx, p)
@@ -433,7 +479,7 @@ func (s *Server) guestComment(ctx context.Context, d colabstore.DeviceContext, g
 // caller holds the hub.
 func (s *Server) guestThreadsDue(page string) {
 	for g := range s.guests {
-		if g.grant.Page == page {
+		if g.who.page == page {
 			g.threadsDue()
 		}
 	}
@@ -454,14 +500,18 @@ func (p *guestPeer) tellThreads() {
 			return
 		case <-p.threads:
 		}
-		err := p.server.admitGuest(p.ctx, p.device, p.grant.Page, colabstore.MemberRead)
+		err := p.who.check(p.ctx, colabstore.MemberRead)
 		var v *page.View
 		if err == nil {
-			v, err = p.server.owner.Read(p.ctx, p.grant.Page)
+			v, err = p.server.owner.Read(p.ctx, p.who.page)
 		}
 		if err == nil {
-			c := v.Conversations()
-			err = p.send("threads", object{"page": p.grant.Page, "writer": p.writer(), "threads": c.GuestThreads(), "replies": c.GuestReplies()})
+			c, writer := v.Conversations(), p.writer()
+			threads := c.GuestThreads()
+			if p.server.files != nil {
+				markOwn(threads, writer)
+			}
+			err = p.send("threads", object{"page": p.who.page, "writer": writer, "threads": threads, "replies": c.GuestReplies()})
 		}
 		if err != nil {
 			p.end() // it comes back and gets them
@@ -472,12 +522,14 @@ func (p *guestPeer) tellThreads() {
 
 // writer signs the guest's comments. By it the tab knows which are theirs.
 func (p *guestPeer) writer() string {
-	w, err := p.server.owner.GuestWriter(p.ctx, p.grant.Member)
+	if p.who.view {
+		return ""
+	}
+	id, err := p.server.owner.GuestWriterID(p.who.signer)
 	if err != nil {
 		return ""
 	}
-	clear(w.Seed[:])
-	return w.ID
+	return id
 }
 
 // send sends one value in as many frames as it needs.
@@ -518,7 +570,7 @@ func (s *Server) removeGuest(ctx context.Context, page, member string) error {
 		return err
 	}
 	for g := range s.guests {
-		if g.grant.Member == member {
+		if g.who.member == member {
 			g.end()
 		}
 	}

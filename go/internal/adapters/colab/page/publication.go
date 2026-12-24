@@ -75,23 +75,70 @@ func (o *Owner) CreateChecked(ctx context.Context, page string, w Writer, c *New
 
 func (o *Owner) createChecked(ctx context.Context, page string, w Writer, content *NewContent, project string) error {
 	return o.Store.NewPage(ctx, o.Key, page, content.shell, project, func(a *colabmodel.Authority, secret [32]byte) ([]colabstore.Envelope, error) {
-		c := writerContext(a, w, "content")
-		var entries []colabstore.Envelope
-		for i, chunk := range content.chunks {
-			c.StreamSeq = number(uint64(i + 1))
-			obj, err := colabmodel.SealObject(c, secret, w.Seed, chunk)
-			if err != nil {
-				return nil, err
-			}
-			e, err := entry(obj, w.ID)
-			if err != nil {
-				return nil, err
-			}
-			entries = append(entries, e)
-			c.PrevHash = e.Hash
-		}
-		return entries, nil
+		return content.seal(a, w, secret)
 	})
+}
+
+func (content *NewContent) seal(a *colabmodel.Authority, w Writer, secret [32]byte) ([]colabstore.Envelope, error) {
+	c := writerContext(a, w, "content")
+	var entries []colabstore.Envelope
+	for i, chunk := range content.chunks {
+		c.StreamSeq = number(uint64(i + 1))
+		obj, err := colabmodel.SealObject(c, secret, w.Seed, chunk)
+		if err != nil {
+			return nil, err
+		}
+		e, err := entry(obj, w.ID)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, e)
+		c.PrevHash = e.Hash
+	}
+	return entries, nil
+}
+
+// CreateWithFiles commits a new page of blocks together with its files. seal
+// makes each file for the page, whose key is new, and stores its bytes. Those are
+// on the disk before the page is.
+func (o *Owner) CreateWithFiles(ctx context.Context, page string, w Writer, content Object, seal func(c colabmodel.ObjectContext, secret [32]byte) ([]colabmodel.AttachmentDescriptor, error)) error {
+	return o.Store.NewPage(ctx, o.Key, page, false, "", func(a *colabmodel.Authority, secret [32]byte) ([]colabstore.Envelope, error) {
+		c := writerContext(a, w, "content")
+		c.Kind, c.StreamSeq = "asset", "0"
+		files, err := seal(c, secret)
+		if err != nil {
+			return nil, err
+		}
+		full, err := withFiles(content, files)
+		if err != nil {
+			return nil, err
+		}
+		checked, err := o.NewContent(ctx, full)
+		if err != nil {
+			return nil, err
+		}
+		return checked.seal(a, w, secret)
+	})
+}
+
+func withFiles(content Object, files []colabmodel.AttachmentDescriptor) (Object, error) {
+	if len(files) == 0 {
+		return content, nil
+	}
+	raw, err := json.Marshal(files)
+	if err != nil {
+		return nil, err
+	}
+	var list []any
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if err = d.Decode(&list); err != nil {
+		return nil, err
+	}
+	out := maps.Clone(content)
+	meta := maps.Clone(object(content["meta"]))
+	meta["attachments"], out["meta"] = list, meta
+	return out, nil
 }
 
 type Publication struct {

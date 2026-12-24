@@ -36,6 +36,9 @@ type Address struct {
 
 // AllowAddresses makes the store able to hold addresses.
 func (s *Store) AllowAddresses(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, "PRAGMA temp_store=MEMORY"); err != nil { // no file outside the folder
+		return err
+	}
 	err := s.alone(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, addressSchema)
 		return err

@@ -40,6 +40,12 @@ func OpenShared(ctx context.Context, root string) (*Store, error) {
 
 // admitShared keeps each kind of space to those who know it.
 func admitShared(ctx context.Context, db *sql.DB, shared bool) error {
+	if shared {
+		// SQLite writes no file outside the folder.
+		if _, err := db.ExecContext(ctx, "PRAGMA temp_store=MEMORY"); err != nil {
+			return err
+		}
+	}
 	version, marked, err := formatNumber(ctx, db)
 	switch {
 	case err != nil || marked == shared:
