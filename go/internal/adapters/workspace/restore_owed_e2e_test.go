@@ -37,17 +37,32 @@ func TestOneRestoreBringsBackEverybodyWhoIsOwed(t *testing.T) {
 		w.requireOK(w.run(restoreRun{outside: true}, "stop", stopped), "stop a member that has ended")
 		team.crash()
 
+		// One that only an older save holds waits for a person's agreement.
+		waits := team.members[9]
+		options := func(document string) {
+			t.Helper()
+			w.exec(`UPDATE identity_start_options SET options=? WHERE identity_id=(SELECT id FROM identities WHERE name=?)`, document, waits)
+		}
+		options(`{"names":["--settings"]}`)
+		want = slices.DeleteFunc(want, func(name string) bool { return name == waits })
+
 		var ended []string
 		withoutAgent := func() bool { return false } // the member stopped last is named, with its way back
 		left := 0                                    // windows that stay closed
+		var told []restoredMember
 		restore := func() []string {
 			t.Helper()
 			var restored restoredEverybody
 			res := w.runJSON(restoreRun{outside: true, limit: 90 * time.Second}, &restored, "workspace", "restore")
-			if res.ExitCode != 0 {
-				team.logUnstarted(restored.rows())
+			told = slices.DeleteFunc(restored.rows(), func(row restoredMember) bool { return row.Name != waits })
+			partial := 0
+			if len(told) == 1 && told[0].Status == "needs_you" {
+				partial = 1
 			}
-			w.requireOK(res, "a plain restore")
+			if res.ExitCode != partial {
+				team.logUnstarted(restored.rows())
+				t.Fatalf("a plain restore ended with %d, want %d: %s%s", res.ExitCode, partial, res.Stdout, res.Stderr)
+			}
 			w.adoptServer()
 			started := restored.started()
 			if len(started) != 0 && len(started) != len(want) {
@@ -89,6 +104,9 @@ func TestOneRestoreBringsBackEverybodyWhoIsOwed(t *testing.T) {
 		if running := team.live(); len(running) != len(want) || running[unbound] != "" || running[stopped] != "" {
 			t.Fatalf("running after the restore: %v", running)
 		}
+		if len(told) != 1 || told[0].Status != "needs_you" || !strings.Contains(told[0].Message, " resume --accept-missing-options -- "+waits) {
+			t.Fatalf("%s waits for an agreement: %+v", waits, told)
+		}
 		if again := restore(); len(again) != 0 || len(team.live()) != len(want) || fresh() != 7 {
 			t.Fatalf("the second restore started %v; running %v; the new session has %d windows", again, team.live(), fresh())
 		}
@@ -97,6 +115,10 @@ func TestOneRestoreBringsBackEverybodyWhoIsOwed(t *testing.T) {
 		w.requireOK(w.run(restoreRun{outside: true, limit: 30 * time.Second}, "stop", want[0]), "stop a member in its open pane")
 		if again := restore(); len(again) != 0 || !withoutAgent() {
 			t.Fatalf("the restore after a stop started %v; the stopped member is named with its way back: %t", again, withoutAgent())
+		}
+		options("{}")
+		if later := restore(); !slices.Equal(later, []string{waits}) || len(team.live()) != len(want) {
+			t.Fatalf("with its options known, the restore started %v; running %v", later, team.live())
 		}
 	})
 }

@@ -11,6 +11,11 @@ export interface BlockSelection {
   readonly anchor: string;
   /** The end that moves. */
   readonly focus: string;
+  /** The caret stands on this one block, which has no text of its own (#9057): a plain arrow key
+   * walks on from it to the next text, near this x. */
+  readonly caretX?: number;
+  /** The page stays where it is: the mouse is on it, or everything is selected (#9057). */
+  readonly still?: boolean;
 }
 
 const order = (tree: BlockTree) => tree.flat().map((block) => block.id);

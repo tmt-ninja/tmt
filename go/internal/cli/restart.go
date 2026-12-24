@@ -235,6 +235,11 @@ func (app application) runRestart(ctx context.Context, root home.Root, inv invoc
 	if failure != nil {
 		return failure
 	}
+	plan, failure := app.checkRestartOptions(ctx, root, *view, *operation, inv, os.Stderr)
+	if failure != nil {
+		return failure
+	}
+	operation.Accepted = plan.missing
 	if ok, err := app.replaceOperation(ctx, identity.ID, view.operation, operation); err != nil {
 		return bindingFailure("IDENTITY_ERROR", "Could not record the restart; nothing was stopped.", 1)
 	} else if !ok {
@@ -456,6 +461,9 @@ func (w restartWorker) replace(ctx context.Context) (again bool, refused *output
 		return false, bindingFailure("IDENTITY_ERROR", "Could not access member state.", 1)
 	}
 	operation := *view.operation
+	if _, failure := w.app.checkRestartOptions(ctx, w.root, *view, operation, invocation{}, io.Discard); failure != nil {
+		return false, failure
+	}
 	binding := view.binding
 	alive := binding != nil && processAlive(ctx, binding.Session.Runtime)
 	handedOff := alive && (operation.Driver != operation.From || operation.Fresh)

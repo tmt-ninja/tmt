@@ -86,6 +86,7 @@ type hookBudgetState struct {
 	refused      bool
 	failed       bool
 	workspace    *core.ServerEvidence
+	started      core.IdentityID
 	writeFailure string
 	compact      *compactStart
 	start        *startText
@@ -133,6 +134,13 @@ func writeHookStorageDiagnostic(w io.Writer, packet string) {
 func noteHookWorkspace(ctx context.Context, server core.ServerEvidence) {
 	if state, ok := ctx.Value(hookBudgetKey{}).(*hookBudgetState); ok {
 		state.workspace = &server
+	}
+}
+
+// noteHookStart records whose session just started.
+func noteHookStart(ctx context.Context, id core.IdentityID) {
+	if state, ok := ctx.Value(hookBudgetKey{}).(*hookBudgetState); ok {
+		state.started = id
 	}
 }
 

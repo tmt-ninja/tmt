@@ -26,6 +26,8 @@ spec.loader.exec_module(c)
 root = Path.cwd()
 c.ROOT = root / 'managed'
 c.CACHE = root / 'cache'
+real_temporary = c.temporary
+c.temporary = lambda: root / 'temp'
 now = int(time.time()) + 10
 day = c.DAY
 def run(*args):
@@ -135,6 +137,63 @@ c.sweep_seats(now+3*day, True)
 assert all(p.exists() for p in [git, linked, special, changed, new, busy])
 assert outside.read_text() == 'outside'
 `);
+  });
+
+  it.runIf(process.platform === 'darwin')('finds the temporary folder of the user', () => {
+    const folder = execFileSync('getconf', ['DARWIN_USER_TEMP_DIR'], { encoding: 'utf8' }).trim();
+    expect(exercise('print(real_temporary())').trim()).toBe(realpathSync(folder));
+  });
+
+  it('removes day-old leftovers of test runs and nothing that is in use, recent or a store', () => {
+    const output = exercise(String.raw`
+temp = root / 'temp'
+temp.mkdir()
+def put(name, *files, age=2 * day):
+    for file in files:
+        item = temp / name / file
+        item.parent.mkdir(parents=True, exist_ok=True)
+        item.write_bytes(b'x')
+    (temp / name).mkdir(exist_ok=True)
+    for item in [*(temp / name).rglob('*'), temp / name]:
+        os.utime(item, (now - age, now - age))
+    return temp / name
+hashed = 'ssr/' + 'a' * 40
+gone = [
+    put('V1StGXR8_Z5jdHi6B-myT', hashed),
+    put('go-build123', 'b001/exe/cli.test'),
+    put('tmt-core-test-process-77', 'home/config'),
+    put('TestRestartKeeps123', '001/global/tmt.db'),
+]
+(gone[3] / 'link').symlink_to(root)
+os.utime(gone[3], (now - 2 * day, now - 2 * day))
+busy = put('go-build456', 'b001/exe/cli.test')
+kept = [
+    busy,
+    put('W1StGXR8_Z5jdHi6B-myT', hashed, 'notes.txt'),
+    put('AudioConverterService'),
+    put('TestColab9', '001/spaces/pages.db'),
+    put('TestRecent9', 'a', age=day / 2),
+    put('somebody-elses-1', 'a'),
+]
+late = put('TestLate9', 'deep/a')
+os.utime(late / 'deep' / 'a', (now, now))
+(temp / 'go-build789').symlink_to(root)
+def used(command, **kwargs):
+    if busy.name in command[-1]:
+        return subprocess.CompletedProcess(command, 0, b'77', b'')
+    return clean(command, **kwargs)
+c.subprocess.run = used
+c.sweep_leftovers(now, False)
+assert all(p.exists() for p in gone)
+c.sweep_leftovers(now, True)
+assert not any(p.exists() for p in gone)
+assert all(p.exists() for p in [*kept, late, root])
+assert (temp / 'go-build789').is_symlink()
+`);
+    expect(output.match(/"action": "removed"/g)).toHaveLength(4);
+    expect(output).toContain('busy or unknown');
+    expect(output).toContain('Colab store');
+    expect(output).toContain('not only a vitest cache');
   });
 
   it('plans oldest first by allocated bytes, stops at the cap and protects the last six hours', () => {

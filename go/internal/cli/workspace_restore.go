@@ -229,16 +229,19 @@ func (app application) runWorkspaceRestore(ctx context.Context, root home.Root, 
 	if failure != nil {
 		return failure
 	}
-	return app.restorePrepared(ctx, root, inv, prepared)
+	return app.restorePrepared(ctx, root, inv, prepared, stderr)
 }
 
-func (app application) restorePrepared(ctx context.Context, root home.Root, inv invocation, prepared workspace.PreparedLayout) output.Report {
+func (app application) restorePrepared(ctx context.Context, root home.Root, inv invocation, prepared workspace.PreparedLayout, stderr io.Writer) output.Report {
 	if app.tmux == nil {
 		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", "The selected host does not support layout restoration.", 1)
 	}
 	client, err := app.tmux()
 	if err != nil {
 		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error(), 1)
+	}
+	if !inv.has("layout-only") {
+		prepared.Held = app.heldStarts(ctx, root, inv, workspace.Source{Document: prepared.Document()}.Members(), stderr)
 	}
 	ctx, end, failure := beginRestore(ctx, root)
 	if failure != nil {

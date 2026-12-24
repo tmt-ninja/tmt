@@ -20,6 +20,9 @@ interface Run {
   readonly base: string;
   set: string;
   open: boolean;
+  /** The step that made the block and that the typing belongs to (#9057): typing over selected
+   * blocks. One undo takes back the step with everything typed since. */
+  readonly start?: { readonly ops: readonly BlockOp[]; readonly inverse: BlockOp[] };
 }
 
 /** Typing sent: a block's whole text, or a cell's. */
@@ -125,6 +128,15 @@ function changed(a: string, b: string): number {
 /** The run as a step: its whole text from where it started with the marks the typed text took,
  * and the text back as it was, with its marks. */
 function runEntry(run: Run): { ops: BlockOp[]; inverse: BlockOp[] } {
+  if (run.start) {
+    const { ops, inverse } = run.start;
+    return {
+      ops: ops.map((op) =>
+        op.op === 'insert' && op.id === run.id ? { ...op, text: run.set } : op,
+      ),
+      inverse,
+    };
+  }
   if (run.cell) {
     // A cell is plain text: its whole text, and back.
     const cell = (text: string, base: string): BlockOp => ({
@@ -194,6 +206,14 @@ export class BlockHistory {
     }
     const next: Run = { id, ...(cell && { cell }), before, base, set, open: true };
     this.#push({ ...runEntry(next), run: next });
+  }
+  /** Record a gesture that inserts `block` with its first typed text: what is typed into it next
+   * joins this step (#9057). */
+  replaced(before: BlockTree, ops: readonly BlockOp[], block: BlockRecord) {
+    const text = block.text ?? '';
+    const start = { ops, inverse: inverseOps(before, ops) };
+    const run: Run = { id: block.id, before: block, base: text, set: text, open: true, start };
+    this.#push({ ...runEntry(run), run });
   }
   #push(entry: Entry) {
     const top = this.#undo.at(-1);

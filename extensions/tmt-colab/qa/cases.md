@@ -195,6 +195,52 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** No edit is refused as too many changes. Both tabs show the same text at the end,
   and after a reload.
 
+### QA-060 Walk and select over blocks with the keys and the mouse
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page with a heading, paragraphs that wrap, a short and an empty one, lists, an open and
+     a closed card, a table, code, a picture and a question. Use a wide and a phone-width window.
+  2. Hold Down from the first text to the last and Up back again. Repeat with Left and Right over
+     two short texts. Compose a word with an input method and use the arrows in its list.
+  3. In the middle of a text hold Shift and press Down until several blocks are selected, then Up.
+     Select the same blocks with Shift+click, and again by dragging the mouse from one text into
+     another, also past the edge of the window.
+  4. Copy the selection, paste it, undo. Cut it, undo. Type a sentence over it, undo once.
+  5. Quickly cut the selection, paste it and undo twice without a pause.
+  6. With blocks selected, open a picture and then a mockup in full size. Press the arrows, Delete,
+     copy and cut. Close it.
+  7. In a Hebrew or Arabic paragraph press Left at its end and Right at its start. In an empty
+     paragraph press Option (Ctrl on Windows and Linux) with an arrow.
+  8. Repeat step 4 as a guest with a question in the selection.
+  9. Select from a callout over a card, code, a picture and a question to a text, in light and in dark.
+     Cut it, paste it elsewhere, undo twice.
+  10. In a text press Command+A twice (Ctrl+A on Windows and Linux) and Delete, then undo. Repeat
+      with a cut, a paste and two undos. Do the same beside a closed card: cut the block after it,
+      paste, undo twice.
+  11. Select blocks by dragging, then mark a word in another block with the mouse and press Delete.
+      Start a drag left of the text, right of it, and between two blocks.
+  12. Cut a to-do with a date and an assignee, a topic, a quote, code with a file name, and words
+      with a color and a green highlight. Paste them. Copy two blocks and paste them over three
+      others, undo once.
+  13. With blocks selected press Escape, then Down and Enter.
+- **Expected:** Each press moves the caret one drawn line or to the next block, near the same
+  horizontal place, and it stays in sight, clear of the bars. Closed cards are passed over. While a
+  word is composed the arrows belong to the input method. Letters are selected inside one block and
+  whole blocks beyond it, with no other text marked. The paste keeps headings, lists, to-dos and
+  marks. One undo brings every replaced or cut block back in its place; the second quick undo is not
+  lost. The page behind a full-size picture or mockup does not change. In step 7 the caret goes on
+  to the next block or back to the one before. In step 9 the blocks read as one blue selection
+  with no comment button of selected letters left. The cut leaves the picture and the question and
+  says so; the callout is pasted as a callout, and the undo restores the page. In step 10 the first press
+  marks the text, the second selects the page, and no undo or paste is lost, also on the empty page;
+  a text in a closed card is never selected by itself. In step 11 the word ends the selection of the
+  blocks and Delete removes none of them; each drag selects whole blocks. In step 12 all of it comes
+  back as it was, the cut's notice names what a paste does not bring back, and the pasted blocks take
+  the place of the three. In step 13 the keys go on from the last block. A guest's change that would
+  remove the question is refused with the reason and changes nothing.
+
 ### QA-010 Recover from a refused Chat send
 
 - **Kind:** functional

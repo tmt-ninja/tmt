@@ -163,7 +163,7 @@ func (app application) recordLaunchPreset(ctx context.Context, store ports.Store
 	case plan.rebound != nil:
 		preset = plan.rebound(binding.ID, owner)
 	case plan.resume == nil && plan.launcher != "" && !plan.fileSettings:
-		preset = capturePreset(plan.launcher, plan.profile, plan.command.Args, binding.ID, owner, app.caller.lookup)
+		preset = capturePreset(plan.launcher, plan.profile, withoutStartOptions(core.DriverName(plan.provider), plan.command.Args), binding.ID, owner, app.caller.lookup)
 	}
 	if plan.settings != nil {
 		// A restart that changes the model or effort of the same session

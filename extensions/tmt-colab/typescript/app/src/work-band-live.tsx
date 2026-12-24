@@ -238,9 +238,8 @@ function ComputedStatus({
   const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   const trigger = useRef<HTMLButtonElement>(null);
   const restoredOnEscape = useRef(false);
-  const state = facts?.state ?? 'unknown';
-  const label = computedLabel(state, facts);
-  const tone = computedTone(state);
+  const label = facts ? computedLabel(facts.state, facts) : t.checkingStatus;
+  const tone = facts ? computedTone(facts.state) : 'muted';
   return (
     <UiTheme theme={theme}>
       <Popover>
@@ -268,7 +267,16 @@ function ComputedStatus({
             restoredOnEscape.current = false;
           }}
         >
-          <StatusDetailsBody state={state} facts={facts} blocked={blocked} change={change} />
+          {facts ? (
+            <StatusDetailsBody
+              state={facts.state}
+              facts={facts}
+              blocked={blocked}
+              change={change}
+            />
+          ) : (
+            <strong>{label}</strong>
+          )}
         </PopoverContent>
       </Popover>
     </UiTheme>

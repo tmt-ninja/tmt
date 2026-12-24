@@ -29,7 +29,7 @@ func (app application) runResumeFresh(ctx context.Context, root home.Root, inv i
 	if failure = freshSnapshotFailure(snapshot, failure); failure != nil {
 		return fail(failure)
 	}
-	plan, driver, failure := app.prepareFreshResume(ctx, root, inv, snapshot)
+	plan, driver, failure := app.prepareFreshResume(ctx, root, bindings.store, inv, snapshot, stderr)
 	if failure != nil {
 		return fail(failure)
 	}
@@ -70,7 +70,7 @@ func (app application) runFreshPTYResume(ctx context.Context, root home.Root, in
 	if driver := freshDriver(snapshot); driver != nil && *driver != core.DriverClaude && *driver != core.DriverCodex {
 		return fail(resumeConflict())
 	}
-	plan, driver, failure := app.prepareFreshResume(ctx, root, inv, snapshot)
+	plan, driver, failure := app.prepareFreshResume(ctx, root, bindings.store, inv, snapshot, stderr)
 	if failure != nil {
 		return fail(failure)
 	}
@@ -126,8 +126,8 @@ func freshDriver(snapshot *core.ResumeSnapshot) *core.DriverName {
 // carry it (run.rs:389-414). The old launcher is rebound only when it is
 // replayed, with the preset's own model (run.rs:747-765); otherwise the
 // launch captures its own preset.
-func (app application) prepareFreshResume(ctx context.Context, root home.Root, inv invocation,
-	snapshot *core.ResumeSnapshot,
+func (app application) prepareFreshResume(ctx context.Context, root home.Root, store ports.Store, inv invocation,
+	snapshot *core.ResumeSnapshot, stderr io.Writer,
 ) (runPlan, core.DriverName, *output.Failure) {
 	name := string(snapshot.Identity.Name)
 	driver := freshDriver(snapshot)
@@ -170,10 +170,16 @@ func (app application) prepareFreshResume(ctx context.Context, root home.Root, i
 	if value, ok := inv.options["channel"]; ok {
 		fresh.options["channel"] = value
 	}
+	options, words, failure := app.checkFreshOptions(ctx, root, store, inv, snapshot, *driver, stderr)
+	if failure != nil {
+		return runPlan{}, "", failure
+	}
+	fresh.operands = append(fresh.operands, words...)
 	plan, failure := prepareAgentRun(ctx, root, fresh, runCallerHosts{}, app.providers)
 	if failure != nil {
 		return runPlan{}, "", failure
 	}
+	plan.options = options
 	if requestedChannelMode(inv) == channelRequired {
 		return runPlan{}, "", switchChannelRefusal(request, nil)
 	}

@@ -2809,3 +2809,89 @@ test('@ marks a block on another page and opens it in the viewport', async () =>
     await page.close();
   });
 });
+
+for (const pageStore of [false, true])
+  test(`blocks that were cut and pasted back are kept by the page with their settings (#9057)${on(pageStore)}`, async () => {
+    await withWorld(
+      async (world) => {
+        const door = await startDoor(world, await freePort());
+        const owner = await pairBrowser(world, 'cut-paste');
+        await owner.context.grantPermissions(['clipboard-read', 'clipboard-write']);
+        world.linkExtensions();
+        const cli = (...args: string[]) =>
+          JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+        const created = cli('page', 'create', '--title', 'Cut and paste', '--no-open') as {
+          pageId: string;
+          path: string;
+        };
+        const wanted = [
+          { type: 'paragraph', text: 'Before.', props: {} },
+          {
+            type: 'todo',
+            text: 'Notes',
+            props: { checked: true, due: '2026-12-30', assignee: 'ann' },
+          },
+          { type: 'heading', text: 'A topic', props: { level: 2, topic: true } },
+          { type: 'quote', text: 'Somebody said this.', props: {} },
+          { type: 'code', text: 'tmt ls', props: { language: 'sh', filename: 'try.sh' } },
+          { type: 'callout', text: 'Waiting.', props: { tone: 'waiting', heading: 'Blocked' } },
+        ];
+        const file = path.join(world.root, 'cut-paste.json');
+        fs.writeFileSync(file, JSON.stringify(wanted.map((one) => ({ op: 'insert', ...one }))));
+        cli('block', 'batch', created.pageId, '--file', file);
+        const listed = () =>
+          (
+            cli('block', 'ls', created.pageId) as {
+              blocks: {
+                id: string;
+                type: string;
+                text: string | { s: string };
+                props?: Record<string, unknown>;
+              }[];
+            }
+          ).blocks;
+        // A topic's code comes from its block's id, so a pasted topic has another one.
+        const stored = () =>
+          listed().map(({ type, text, props: { code: _code, ...props } = {} }) => ({
+            type,
+            text: typeof text === 'string' ? text : text.s,
+            props,
+          }));
+        expect(stored()).toEqual(wanted);
+        const ids = () => listed().map(({ id }) => id);
+        const before = ids();
+
+        const page = await owner.context.newPage();
+        const address = new URL(created.path, `${door.address}/`).href;
+        await page.goto(address);
+        const blocks = page.locator('[data-slot="block"]');
+        await blocks.nth(1).click();
+        for (let n = 0; n < 4; n++) await page.keyboard.press('Shift+ArrowDown');
+        await expect(page.locator('[data-block-id][data-chosen]')).toHaveCount(5);
+        await page.keyboard.press('ControlOrMeta+x');
+        await expect.poll(stored).toEqual(wanted.slice(0, 1));
+        await page.keyboard.press('ControlOrMeta+v');
+        await expect.poll(stored).toEqual(wanted);
+        expect(ids()).not.toEqual(before);
+        await page.keyboard.press('ControlOrMeta+z');
+        await expect.poll(stored).toEqual(wanted.slice(0, 1));
+        await page.keyboard.press('ControlOrMeta+z');
+        await expect.poll(ids).toEqual(before);
+        expect(stored()).toEqual(wanted);
+
+        // Undo of a paste takes the caret's paragraph away, and Redo needs no click (#9162).
+        await blocks.first().click();
+        await page.keyboard.press(textEnd);
+        await page.keyboard.press('ControlOrMeta+v');
+        // The first pasted text goes on in the caret's paragraph.
+        const twice = wanted.length + 4;
+        await expect.poll(() => stored().length).toBe(twice);
+        await page.keyboard.press('ControlOrMeta+z');
+        await expect.poll(ids).toEqual(before);
+        await page.keyboard.press('ControlOrMeta+Shift+z');
+        await expect.poll(() => stored().length).toBe(twice);
+      },
+      undefined,
+      { pageStore },
+    );
+  });

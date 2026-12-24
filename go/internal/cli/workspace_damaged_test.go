@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,7 +101,7 @@ func TestARestoreOfSeveralHostsHoldsOneLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	failure, failed := application{}.restoreEverybody(t.Context(), root, invocation{}, found, nil, nil).(*output.Failure)
+	failure, failed := application{}.restoreEverybody(t.Context(), root, invocation{}, found, nil, nil, io.Discard).(*output.Failure)
 	release()
 	if !failed || failure.Code != "WORKSPACE_RESTORE_RUNNING" {
 		t.Fatalf("beside a running restore = %+v", failure)

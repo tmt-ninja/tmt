@@ -71,7 +71,7 @@ An admitted provider session associates a wrapper with that exact launch; a wrap
 name alone never identifies a provider. Generic commands leave the prior harness
 preference intact.
 Bare `tmt run <name>` launches the remembered registered executable through PATH
-with no arguments; without one, supply an explicit command.
+with the start options kept for it; without one, supply an explicit command.
 
 Outside tmux, Herdr and Rex, `tmt run` and named `tmt resume` create a built-in-host
 member. They report the actual name, host and pane after managed startup is

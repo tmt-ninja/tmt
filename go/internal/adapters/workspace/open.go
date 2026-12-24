@@ -37,6 +37,8 @@ type Source struct {
 	Document Document
 	// Progress, when set, hears each member's result as soon as it is known.
 	Progress func(name, message string)
+	// Held are members that do not start before a person agreed to it.
+	Held map[core.IdentityID]bool
 	// Name is the selector the person gave, nil for the default choice.
 	Name *string
 	// builtin is the exact choice of a built-in snapshot.
@@ -218,6 +220,7 @@ func (s Source) plan(ctx context.Context, root home.Root, executable string, run
 	}
 	rows := s.panes(records, executable)
 	skipRunningMembers(ctx, rows, records, running)
+	holdMembers(rows, s.Held)
 	return rows, records, nil
 }
 

@@ -126,12 +126,14 @@ func (app application) runBuiltinWorkspaceRestore(ctx context.Context, root home
 			return bindingFailure("WORKSPACE_RESTORE_DECLINED", "Nothing was restored.", 1)
 		}
 	}
-	return app.restoreBuiltinChoice(ctx, root, choice, fresh, 0)
+	return app.restoreBuiltinChoice(ctx, root, choice, inv, 0, stderr)
 }
 
 // restoreBuiltinChoice starts the chosen members. NotOpened counts panes of
 // another host's snapshot that hold no member: this host has no plain panes.
-func (app application) restoreBuiltinChoice(ctx context.Context, root home.Root, choice workspace.BuiltinRestoreChoice, fresh bool, notOpened int) output.Report {
+func (app application) restoreBuiltinChoice(ctx context.Context, root home.Root, choice workspace.BuiltinRestoreChoice, inv invocation, notOpened int, stderr io.Writer) output.Report {
+	fresh := inv.has("fresh")
+	choice.Held = app.heldStarts(ctx, root, inv, choice.Members(), stderr)
 	ctx, end, failure := beginRestore(ctx, root)
 	if failure != nil {
 		return failure

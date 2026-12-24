@@ -172,6 +172,52 @@ func TestFourMegabytesOfTextComeHome(t *testing.T) {
 	}
 }
 
+func TestTakeHomeAPageNearItsLimits(t *testing.T) {
+	for name, c := range map[string]struct{ count, length int }{"many": {2000, 1 << 10}, "long": {128, 16 << 10}} {
+		t.Run(name, func(t *testing.T) {
+			f, h := sharingFixture(t)
+			must(t, f.owner.Decoder.SetDeadline(heldDeadline)) // this is about the size, also on a busy host
+			f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+			var whole object
+			h.Lock()
+			for _, p := range h.pages {
+				first := p["blocks"].(object)
+				raw, err := json.Marshal(grown(first, 2048, 0))
+				must(t, err)
+				whole = grown(first, 2048, ((4<<20)-len(raw))/2047)
+				p["blocks"] = whole
+			}
+			h.Unlock()
+			if raw, _ := json.Marshal(whole); len(raw) < 4<<20-1<<12 || colabschema.ValidateBlocks(whole) != nil {
+				t.Fatal("not a page at its limit:", len(raw))
+			}
+			body := strings.Repeat(`"`, c.length)
+			h.saidThere(slices.Repeat([]string{body}, c.count)...)
+			// Not over the test's connection, which waits six seconds only.
+			stopped, err := f.applySharing(t.Context(), "share.stop", id(1), []byte("{}"))
+			must(t, err)
+			saved, _ := stopped["saved"].(string)
+			v, err := f.owner.Read(t.Context(), saved)
+			must(t, err)
+			got, _ := json.Marshal(v.Content["blocks"])
+			if want, _ := json.Marshal(whole); string(got) != string(want) {
+				t.Fatal("the text differs:", len(got), len(want))
+			}
+			home := 0
+			for _, page := range stopped["comments"].([]string) {
+				for _, said := range f.lists(t, page) {
+					if strings.HasSuffix(said, ": "+body) {
+						home++
+					}
+				}
+			}
+			if home != c.count {
+				t.Fatal("came home:", home)
+			}
+		})
+	}
+}
+
 func TestCommentsGetAsManyPagesAsTheyNeed(t *testing.T) {
 	comments := func(n, length int) []any {
 		out := []any{object{"text": "Heading"}}

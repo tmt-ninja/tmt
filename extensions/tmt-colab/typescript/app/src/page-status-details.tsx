@@ -52,7 +52,6 @@ export function PageStatusDetails({
   /** Ignores or restores a PR matched by the page's number (#6657). */
   change?: ChangeBinding;
 }) {
-  const state = facts?.state ?? 'unknown';
   const activity = facts?.activity;
   return (
     <div className="page-status-details">
@@ -71,10 +70,10 @@ export function PageStatusDetails({
           )
         ) : (
           <>
-            <strong>{computedLabel(state, facts)}</strong>
-            <span>
-              {facts ? statusReason(state, facts, blocked) : text.workBand.statusUnavailable}
-            </span>
+            <strong>
+              {facts ? computedLabel(facts.state, facts) : text.workBand.checkingStatus}
+            </strong>
+            {facts && <span>{statusReason(facts.state, facts, blocked)}</span>}
           </>
         )}
       </p>
@@ -100,7 +99,7 @@ export function PageStatusDetails({
           </>
         )}
         {/* A blocked status already says its reason in the headline. */}
-        {blocked && state !== 'blocked' && !manual?.blocked && (
+        {blocked && facts?.state !== 'blocked' && !manual?.blocked && (
           <>
             <dt>{t.blocked}</dt>
             <dd>{blocked}</dd>

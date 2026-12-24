@@ -2385,6 +2385,7 @@ func privatePTYResumeIdentity(t *testing.T, ctx context.Context, root home.Root,
 	_, err = db.ExecContext(ctx, `INSERT INTO identity_session_preferences
 		(identity_id, preferred_harness, remembered_harness, runtime_mode, provider_session_id, channel)
 		VALUES (?, 'codex', 'codex', 'embedded', ?, 0)`, id, session)
+	storagetest.KnowStartOptions(t, db)
 	if err := errors.Join(err, db.Close()); err != nil {
 		t.Fatal(err)
 	}

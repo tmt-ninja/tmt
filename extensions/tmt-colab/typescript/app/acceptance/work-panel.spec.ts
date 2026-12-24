@@ -773,7 +773,7 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
           await page.reload();
           const meta = page.locator('.page-mobile-title:visible .page-meta-line');
           const trigger = meta.locator('button.page-meta-state');
-          await expect(trigger).toHaveAttribute('data-state', 'unknown');
+          await expect(trigger).toHaveAttribute('data-state', 'checking');
           await expect(meta.locator('button.page-meta-add:disabled')).toHaveCount(1);
           const showProjects = async () => {
             releaseProjects();
@@ -791,7 +791,7 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
             const layer = page.locator('body > [data-tmt-ui-layers] .page-status-details');
             const headline = layer.locator('.page-status-headline strong');
             await expect(layer).toBeVisible();
-            await expect(headline).toHaveText('Status unknown');
+            await expect(headline).toHaveText('Checking…');
             await showProjects();
             await expect(layer).toBeVisible();
             await showFacts();
@@ -841,6 +841,18 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
         }
       });
     }
+    await test.step('a failed first read says that the status is unknown', async () => {
+      const factsPath = /\/api\/work-facts$/;
+      const fail = (route: Route) => route.abort();
+      await page.route(factsPath, fail);
+      await page.reload();
+      const trigger = page.locator('.page-mobile-title:visible button.page-meta-state');
+      await expect(trigger).toHaveText('Status unknown');
+      await expect(trigger).toHaveAttribute('data-state', 'unknown');
+      await page.unroute(factsPath, fail);
+      await page.reload();
+      await expect(trigger).toHaveText('Discussing');
+    });
     if (captures) {
       for (const width of [1440, 1100, 800, 390])
         for (const theme of ['light', 'dark']) {

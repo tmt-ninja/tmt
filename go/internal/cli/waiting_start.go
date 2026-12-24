@@ -37,6 +37,12 @@ func waitForStore(ctx context.Context, root home.Root, selector string) (_ conte
 
 type startMarkKey struct{}
 
+// personAnswered gives a start its patience anew: the time that a person took to
+// answer a question is not a wait for the store.
+func personAnswered(ctx context.Context) {
+	storage.RenewPatience(ctx, time.Now().Add(startPatience))
+}
+
 // agentStarted ends the wait: the start's mark goes, and no write waits longer.
 func agentStarted(ctx context.Context) context.Context {
 	if done, ok := ctx.Value(startMarkKey{}).(func()); ok {
@@ -54,25 +60,15 @@ func calledOff(ctx context.Context, failure *output.Failure) *output.Failure {
 		"This member was stopped, unbound or removed while the start waited, so no agent was launched.", 5)
 }
 
-// stillThisStart is the last look before the agent runs: the member is wanted,
-// has the same binding, and no newer start has taken it. owner is nil for a
-// plain program, which records no launch.
+// stillThisStart is the last look before the agent runs.
 func stillThisStart(ctx context.Context, store ports.Store, binding core.Binding, owner *core.ProcessIncarnation, nowMs uint64) *output.Failure {
 	if !storage.StillWanted(ctx) {
 		return calledOff(ctx, nil)
 	}
 	same := false
 	if err := store.Read(ctx, func(tx ports.StoreTx) error {
-		current, err := tx.Bindings().FindByIdentity(binding.IdentityID)
-		if err != nil || current == nil || current.ID != binding.ID {
-			return err
-		}
-		if owner == nil {
-			same = true
-			return nil
-		}
-		starting, err := tx.Bindings().FindStartingLaunch(binding.ID, nowMs)
-		same = err == nil && starting != nil && *starting == *owner
+		var err error
+		same, err = ownsStart(tx, binding, owner, nowMs)
 		return err
 	}); err != nil {
 		return bindingFailure("RUN_LAUNCH_FAILED", "Could not check whether this member is still to be started here. No agent was launched.", 1)
@@ -82,4 +78,18 @@ func stillThisStart(ctx context.Context, store ports.Store, binding core.Binding
 			"The member was unbound or started by another command before launch. No agent was launched; inspect the member and rerun this command.", 1)
 	}
 	return nil
+}
+
+// ownsStart says that the member has the same binding, and that no newer start
+// has taken it. owner is nil for a plain program, which records no launch.
+func ownsStart(tx ports.StoreTx, binding core.Binding, owner *core.ProcessIncarnation, nowMs uint64) (bool, error) {
+	current, err := tx.Bindings().FindByIdentity(binding.IdentityID)
+	if err != nil || current == nil || current.ID != binding.ID {
+		return false, err
+	}
+	if owner == nil {
+		return true, nil
+	}
+	starting, err := tx.Bindings().FindStartingLaunch(binding.ID, nowMs)
+	return err == nil && starting != nil && *starting == *owner, err
 }

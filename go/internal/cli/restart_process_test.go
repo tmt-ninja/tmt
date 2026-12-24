@@ -70,7 +70,7 @@ func newRestartWorldIn(t *testing.T, world, tmt, bin string) *restartWorld {
 	w := &restartWorld{t: t, ctx: ctx, server: tmuxtest.Start(t), tmt: tmt, dir: world, path: path, root: root,
 		env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir,
 			"PATH="+path, "TMT_EXECUTABLE="+tmt, "CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"),
-			"CODEX_HOME="+filepath.Join(world, "codex"), "TMT_FAKE_AGENT="+world, "TMT_HOOK_DEBUG=1"))}
+			"CODEX_HOME="+filepath.Join(world, "codex"), "PI_CODING_AGENT_DIR="+filepath.Join(world, "pi"), "TMT_FAKE_AGENT="+world, "TMT_HOOK_DEBUG=1"))}
 	// A window that a restart opens has only the server's environment.
 	for _, entry := range w.env {
 		name, value, _ := strings.Cut(entry, "=")

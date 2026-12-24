@@ -76,6 +76,7 @@ func (app application) clockOptions(root home.Root, executable string) tick.RunO
 		Executable: executable, Extensions: filepath.Dir(launcher), Build: Version,
 		WorkspaceCapture: api.SupportsOperation("workspace.capture"),
 		Checks:           func(store *storage.Storage) tick.CheckLane { return app.checkRuns(root, store) },
+		Started:          func(ctx context.Context, store *storage.Storage) { learnRunningOptions(ctx, root, store) },
 		SendTimer: func(ctx context.Context, store *storage.Storage, timer storage.DigestTimer) (core.DispatchAcceptance, error) {
 			delivery := app.apiDispatchDelivery(root)
 			settings, err := delivery.Settings()

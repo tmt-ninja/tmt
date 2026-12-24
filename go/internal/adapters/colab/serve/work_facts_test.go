@@ -64,6 +64,13 @@ func TestWorkFactsLocalStatusAndQuestionPrecedence(t *testing.T) {
 		t.Fatal(got)
 	}
 	f.request(t, "POST", "/api/work-facts", []byte(`{"pageId":"x"}`), device(t, 2), 400)
+
+	// The question page still needs the writer to bind answers to forms.
+	f.writer.Lock()
+	defer f.writer.Unlock()
+	if got = facts(blocks); got["known"] != false || got["state"] != "unknown" {
+		t.Fatal(got)
+	}
 }
 
 func TestWorkFactsPullRequests(t *testing.T) {
@@ -147,6 +154,11 @@ esac
 				if got := facts(object{"exclusion": excl}); got["state"] != "waiting-ci" {
 					t.Fatal(got)
 				}
+				// Editing exclusions still requires an available writer.
+				f.writer.Lock()
+				defer f.writer.Unlock()
+				body := wire(t, object{"pageId": id(1), "exclusion": excl})
+				f.request(t, "POST", "/api/work-facts", body, device(t, 2), 503)
 			}
 		})
 	}
@@ -196,17 +208,27 @@ func TestSavedTaskUsesExactRevisionAndRecoversFromLostReply(t *testing.T) {
 	if got := SectionProgress(after); got["done"] != 2 || got["total"] != 2 {
 		t.Fatal(got)
 	}
-	var facts struct {
-		State    string
-		Sections []struct {
-			ID, State   string
-			Done, Total int
+	checkFacts := func() {
+		t.Helper()
+		var facts struct {
+			Known    bool
+			State    string
+			Sections []struct {
+				ID, State   string
+				Done, Total int
+			}
+		}
+		must(t, json.Unmarshal(f.request(t, "POST", "/api/work-facts", wire(t, object{"pageId": id(1)}), device(t, 2), 200), &facts))
+		if !facts.Known || facts.State != "done" || len(facts.Sections) != 2 || facts.Sections[0].ID != "h1" || facts.Sections[0].Done != 2 {
+			t.Fatalf("saved task facts: %+v", facts)
 		}
 	}
-	must(t, json.Unmarshal(f.request(t, "POST", "/api/work-facts", wire(t, object{"pageId": id(1)}), device(t, 2), 200), &facts))
-	if facts.State != "done" || len(facts.Sections) != 2 || facts.Sections[0].ID != "h1" || facts.Sections[0].Done != 2 {
-		t.Fatal(facts)
-	}
+	checkFacts()
+	// A save can still hold the writer after its receipt. A page with no
+	// question forms must report the same committed sections during a write.
+	f.writer.Lock()
+	defer f.writer.Unlock()
+	checkFacts()
 }
 
 func TestSaveStatusIsFinalWhileBroadcastIsBlocked(t *testing.T) {

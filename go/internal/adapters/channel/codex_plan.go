@@ -87,9 +87,13 @@ func exactCodexResume(args []string, resume string) ([]string, bool) {
 	}
 	pos := 1
 	for pos < len(args) {
-		switch args[pos] {
-		case "-m", "--model", "-c", "--config":
-			pos += 2
+		name, _, inline := strings.Cut(args[pos], "=")
+		switch name {
+		case "-m", "--model", "-c", "--config", "-s", "--sandbox", "-a", "--ask-for-approval":
+			pos++
+			if !inline {
+				pos++
+			}
 		default:
 			tail := args[pos:]
 			return args[1:pos], tail[0] == resume && (len(tail) == 1 || len(tail) == 2 && tail[1] == "--no-daemon")
@@ -198,15 +202,14 @@ func (p CodexPlan) remoteForeground(endpoint netip.AddrPort, token string) (port
 	}
 	args = append(args, "--remote", "ws://"+endpoint.String(), "--remote-auth-token-env", codexTokenEnv, "-C", p.cwd)
 	args = append(args, p.foreground...)
+	if p.sandbox != "" {
+		args = append(args, "--sandbox", p.sandbox)
+	}
+	if p.approval != "" {
+		args = append(args, "--ask-for-approval", p.approval)
+	}
 	if p.resume != "" {
 		args = append(args, p.resume)
-	} else {
-		if p.sandbox != "" {
-			args = append(args, "--sandbox", p.sandbox)
-		}
-		if p.approval != "" {
-			args = append(args, "--ask-for-approval", p.approval)
-		}
 	}
 	command.Args = args
 	command.Env = invoke.OverlayEnv(command.Env, []string{codexTokenEnv + "=" + token})
@@ -229,6 +232,12 @@ func (p CodexPlan) resumeParams() map[string]string {
 	params := map[string]string{"threadId": p.resume, "cwd": p.cwd}
 	if p.model != "" {
 		params["model"] = p.model
+	}
+	if p.sandbox != "" {
+		params["sandbox"] = p.sandbox
+	}
+	if p.approval != "" {
+		params["approvalPolicy"] = p.approval
 	}
 	return params
 }

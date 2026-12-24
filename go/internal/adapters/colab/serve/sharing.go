@@ -787,7 +787,8 @@ func addBlocks(old, blocks object, step int) (now object, more bool, err error) 
 	return now, false, nil
 }
 
-// A page of comments stays well within the limits of a page.
+// A page of comments stays well within the limits of a page, by its size as it is
+// stored.
 const (
 	pageComments     = 1500
 	pageCommentBytes = 2 << 20
@@ -798,13 +799,23 @@ func commentPages(comments []any) (parts [][]any) {
 	if len(comments) == 0 {
 		return nil
 	}
+	for _, part := range inParts(comments[1:], pageComments, pageCommentBytes) {
+		parts = append(parts, append([]any{comments[0]}, part...))
+	}
+	return parts
+}
+
+// inParts divides operations that add text into parts of at most most, and of
+// this many bytes unless one alone has more.
+func inParts(ops []any, most, bytes int) (parts [][]any) {
 	size := 0
-	for _, c := range comments[1:] {
-		size += len(str(c.(object)["text"]))
-		if n := len(parts) - 1; n < 0 || size > pageCommentBytes || len(parts[n]) > pageComments {
-			parts, size = append(parts, []any{comments[0]}), len(str(c.(object)["text"]))
+	for _, op := range ops {
+		raw, _ := json.Marshal(op.(object)["text"]) // a string
+		size += len(raw)
+		if n := len(parts) - 1; n < 0 || size > bytes || len(parts[n]) == most {
+			parts, size = append(parts, nil), len(raw)
 		}
-		parts[len(parts)-1] = append(parts[len(parts)-1], c)
+		parts[len(parts)-1] = append(parts[len(parts)-1], op)
 	}
 	return parts
 }
@@ -832,7 +843,7 @@ func (s *Server) homeContent(base object, home *shares.Home, comments []any) (ob
 		}
 	}
 	content := object{"html": base["html"], "meta": meta, "blocks": blocks}
-	for ops := range slices.Chunk(comments, 200) {
+	for _, ops := range inParts(comments, 200, 512<<10) {
 		edit := object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}
 		attribute(edit, s.local.ID)
 		var err error

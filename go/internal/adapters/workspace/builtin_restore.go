@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
@@ -18,6 +19,8 @@ type BuiltinRestoreChoice struct {
 	RequiresConsent bool
 	// Progress, when set, hears each member's result as soon as it is known.
 	Progress func(name, message string)
+	// Held are members that do not start before a person agreed to it.
+	Held map[core.IdentityID]bool
 }
 
 func PrepareBuiltinRestore(root home.Root, selector, expect string) (BuiltinRestoreChoice, error) {
@@ -36,13 +39,27 @@ func (choice BuiltinRestoreChoice) Selection() (SnapshotEntry, *Generation) {
 	return choice.document.entry, choice.document.baseline
 }
 
+// Members lists the members once each, in the saved order.
+func (choice BuiltinRestoreChoice) Members() []SourceMember {
+	var members []SourceMember
+	for _, member := range choice.document.snapshot.Members {
+		members = append(members, SourceMember{ID: member.Identity.ID, Name: member.Identity.Name})
+	}
+	return members
+}
+
 // Restore checks the admitted selection using exact current binding evidence.
 // Each eligible member is started through the ordinary built-in resume caller.
 func (choice BuiltinRestoreChoice) Restore(ctx context.Context, root home.Root, fresh bool,
 	observeOtherHost func(context.Context, core.Identity, core.Binding) (bool, error), start BuiltinRestoreStarter,
 ) []BuiltinRestoreRow {
 	return choice.restoreBuiltin(ctx, fresh, func(ctx context.Context, member BuiltinMember) (BuiltinMemberPreview, error) {
-		return checkBuiltinRestoreMember(ctx, root, member, observeOtherHost)
+		checked, err := checkBuiltinRestoreMember(ctx, root, member, observeOtherHost)
+		startable := checked.Action == "resumable" || fresh && (checked.Action == "no_remembered_session" || checked.Action == "stale_requires_retry")
+		if err == nil && startable && choice.Held[checked.IdentityID] {
+			checked.Action = "start_options"
+		}
+		return checked, err
 	}, start, func(_, _ int, row BuiltinRestoreRow) {
 		if choice.Progress != nil && row.Status != "started" {
 			choice.Progress(row.Name, row.Message)
@@ -240,6 +257,11 @@ func restoreBuiltinMember(
 			folder = *row.Cwd
 		}
 		row.Message = "needs you (folder " + core.CommandWord(folder) + " is missing; recreate it, then " + command + ")"
+		row.Retry = &command
+		return row
+	case "start_options":
+		command := row.retryCommand(strings.TrimSpace(flag + " " + acceptMissingOptions))
+		row.Message = "needs you (" + optionsMissing + command + ")"
 		row.Retry = &command
 		return row
 	case "no_remembered_session":

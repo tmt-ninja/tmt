@@ -627,6 +627,17 @@ export class Live implements PageBinding {
     );
   }
   #abort = () => this.close();
+  async #readFacts(signal: AbortSignal): Promise<WorkFactView> {
+    let facts = await readWorkFacts(this.mount, this.page.pageId, signal);
+    // A busy serve answers "not known" and knows a moment later. The first answer that is shown
+    // waits for it, so an opening page does not say "Status unknown" in between (#9155).
+    for (const delay of [100, 250, 500]) {
+      if (facts.known || this.#workFacts) break;
+      await waitReadmitDelay(delay, signal);
+      facts = await readWorkFacts(this.mount, this.page.pageId, signal);
+    }
+    return facts;
+  }
   #refreshWorkFacts() {
     if (this.#closed || this.#error || !this.canWork() || pageHidden()) return;
     if (this.#workFactsRequest) {
@@ -637,7 +648,7 @@ export class Live implements PageBinding {
     this.#workFactsTimer = undefined;
     const request = new AbortController();
     this.#workFactsRequest = request;
-    void readWorkFacts(this.mount, this.page.pageId, request.signal)
+    void this.#readFacts(request.signal)
       .then((facts) => {
         if (this.#closed || request.signal.aborted) return;
         this.#workFactsPending = !facts.known && this.#workFacts?.known === true;
@@ -646,7 +657,17 @@ export class Live implements PageBinding {
         this.#publish();
       })
       .catch(() => {
-        if (!this.#closed && !request.signal.aborted && this.#workFacts !== undefined) {
+        if (this.#closed || request.signal.aborted) return;
+        if (this.#workFacts === undefined) {
+          // The first read failed: the status is unknown, no longer being checked (#9155).
+          this.#workFacts = {
+            asOfMs: Date.now(),
+            known: false,
+            state: 'unknown',
+            activity: null,
+            pulls: [],
+          };
+        } else if (this.#workFacts.known) {
           // Unknown for the page's own status too: an older `ownState` would outlive it (#6997).
           const { ownState: _, ...known } = this.#workFacts;
           this.#workFacts = {
@@ -655,8 +676,8 @@ export class Live implements PageBinding {
             activity: null,
             pulls: this.#workFacts.pulls.map(({ url }) => ({ url, fact: null })),
           };
-          this.#publish();
-        }
+        } else return;
+        this.#publish();
       })
       .finally(() => {
         if (this.#workFactsRequest !== request) return;
