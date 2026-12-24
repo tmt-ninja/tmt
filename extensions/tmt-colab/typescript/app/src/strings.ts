@@ -80,7 +80,7 @@ export const text = {
     stop: 'Stop sharing',
     stopped: 'Sharing has stopped. The shared text is in this page again.',
     stoppedNew:
-      'Sharing has stopped. The shared text could not go into this page, so it is in a new one.',
+      'Sharing has stopped. The shared text could not go into this page, so it is in a new one. Its pictures and files, if it has any, stayed in this page.',
     openSaved: 'Open that page',
     commentsNew: 'The comments did not fit beside the text, so they are in new pages:',
     openComments: (number: number, of: number) =>
