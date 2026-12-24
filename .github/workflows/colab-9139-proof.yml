@@ -1,0 +1,36 @@
+name: Verify Colab selected moves 9139
+on:
+  push:
+    branches: [gui-system-codex/9139-proof]
+permissions:
+  contents: read
+jobs:
+  keys:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: typescript
+    env:
+      COLAB_CAPTURE_DIR: ${{ github.workspace }}/captures
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: bfae2756afcc04ba1c2178cd97c0b8529af29854
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/install-chromium-deps
+      - name: Install app and browser
+        run: |
+          pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+          pnpm --filter @tmt/colab-app exec playwright install chromium
+      - name: Three selected blocks before the fix
+        run: |
+          env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:browser --workers=1 --trace off block-keys.spec.ts -g 'move three selected blocks'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selected-moves
+          path: captures
+          if-no-files-found: warn
+          retention-days: 14
