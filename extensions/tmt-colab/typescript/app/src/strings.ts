@@ -50,6 +50,13 @@ export const text = {
     listClosed: 'Only the page’s owner sees this list.',
   },
   updatedJustNow: 'Updated just now',
+  /** The comment markers beside an HTML page's sheet (#9003). */
+  sheetMarker: {
+    thread: (ordinal: number, quote: string) => `Thread ${ordinal}: ${quote}`,
+    threads: (ordinals: readonly number[]) => `${ordinals.length} threads: ${ordinals.join(', ')}`,
+    open: (title: string) => `Open annotation: ${title}`,
+    openList: (title: string) => `Open the thread list: ${title}`,
+  },
   /** An agent's lock on blocks of the page (#8722). */
   blockLock: {
     here: 'is changing this',
@@ -428,7 +435,6 @@ export const text = {
     'This browser cannot safely verify Work signatures. Update it or open Work in another supported browser.',
   unknownPageTitle: 'Untitled page',
   originalAuthor: 'Original author',
-  headerByAuthor: (name: string) => `by ${name}`,
   /** The opened page's summary in the top bar (#6611). */
   pageBar: {
     /** What the status chip says of the page's to-dos (#6997). */
@@ -467,14 +473,12 @@ export const text = {
   authorAttributionNote:
     'Names are publisher-provided labels, not proof of identity or permission.',
   messageLabel: 'Message',
-  messageCreator: 'Creator',
   /** The recipient line's control: who this message will ask; it opens the agent list (m11). */
   recipientCommentOnly: 'Comment only',
   /** Up to two names, then how many more. */
   recipientAsks: (names: readonly string[]) =>
     `Ask ${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}`,
   recipientMenu: 'Who is asked',
-  recipientMenuHelp: 'Choose who to ask',
   recipientCreatorStart: (name: string) => `Start new messages with @${name}`,
   messageMention: 'Mention an agent',
   messageMentionState: {
@@ -564,7 +568,6 @@ export const text = {
     unsent: 'Chat holds an unsent message. Send or clear it first.',
     unavailable: 'Sending is not available on this page now. Reload the page to try again.',
   },
-  selecting: 'Selecting',
   selectionModeHint: 'Click an element or select text to comment · Esc or C to stop',
   /** The side rail's name: the page's own tools along the window's end (#7026). */
   pageTools: 'Page tools',
@@ -574,16 +577,12 @@ export const text = {
   /** A new thread window's send (m3, #7089). */
   annotationComment: 'Comment',
   messagePlaceholder: 'Write a message…',
-  messageUnavailable: 'Sending is unavailable right now.',
   messageAgentsUnavailable: 'Agents are unavailable.',
   messageCommentAvailable: 'You can still post a comment.',
   messageAgentsChecking: 'Checking for agents…',
   messageAgentsRetry: 'Try again',
-  messageWrite: 'Write a message.',
-  messageSending: 'Sending…',
   answerNotSentYet: 'Not sent yet',
   messageComment: 'Posts as a comment.',
-  messageCommentOnly: 'Posts as a comment. No agent will be asked.',
   messageAsks: 'Asks {agents}.',
   /** The helper line under the field: who is asked, as a control that changes it, or that nobody
    * is, and how to send (m11, #7089). */
@@ -598,10 +597,6 @@ export const text = {
   messageAgentsEmpty: 'No agents are available. This posts as a comment.',
   messageAskAgain: 'Mention {agent} in a new message to ask again.',
   askAgain: 'Ask again',
-  messageRecordedDeliveryFailed: 'Delivery failed. The recorded turn was kept.',
-  messageRecordedUncertain:
-    'The turn was recorded, but delivery is unavailable or uncertain. Check the thread before sending again.',
-  messageRecordFailed: 'The turn could not be recorded.',
   messageNotSent: 'Not sent. Your draft is kept; try again.',
   /** A sent message's failed row; the row holds the draft. */
   messageUnsent: 'Not sent.',
@@ -637,7 +632,6 @@ export const text = {
     tooLarge: `This file is larger than ${humanSize(8 * 1024 * 1024)}, the limit per file.`,
     tooMany: 'A message holds up to 16 files.',
   },
-  attachFilesHint: 'Files upload when you send. Nothing is sent until then.',
   attachListLabel: 'Attachments to send',
   attachReady: 'Uploads on send',
   attachUploading: (percent: number) => `Uploading ${percent}%`,
@@ -664,13 +658,6 @@ export const text = {
       `${name} is larger than ${humanSize(8 * 1024 * 1024)}, the limit per file.`,
     'too-many': (name: string) => `${name} was not added. A message holds up to 16 files.`,
     unreadable: (name: string) => `${name} could not be read.`,
-  },
-  attachBlocked: {
-    unknown: 'Your message was not sent. Check or remove the unconfirmed upload.',
-    refused: 'Your message was not sent. Remove the refused file or try again.',
-    failed: 'Your message was not sent. A file could not be attached.',
-    stale:
-      'Your message was not sent. The page changed while attaching; send again to upload the files.',
   },
   files: 'Files',
   /** The More menu's entry for the page's sharing, with its state as secondary text. */
@@ -773,7 +760,6 @@ export const text = {
   messageAttachmentsLabel: 'Attached files',
   attachmentDownload: 'Download',
   attachmentPreview: 'Preview',
-  attachmentHidePreview: 'Hide preview',
   attachmentOpening: 'Opening…',
   attachmentReason: {
     denied: 'You can no longer open this file.',
@@ -793,17 +779,9 @@ export const text = {
   savedDraftQuote: 'Select this quote again to continue.',
   savedDraftThreadGone: 'The thread for this draft is no longer available.',
   savedDraftDiscard: 'Discard draft',
-  askShort: 'Ask',
   comments: 'Comments',
   commentsFilter: 'Thread filter',
   commentsViewAll: 'All',
-  commentSelection: 'Comment on selection',
-  commentPage: 'Comment on page',
-  commentPost: 'Post comment',
-  commentReply: 'Reply',
-  commentPostReply: 'Post reply',
-  pageComments: 'Page comments',
-  commentsViews: 'Comment views',
   commentsViewOpen: 'Open',
   commentsViewResolved: 'Resolved',
   commentsResolvedHint: 'Resolved threads are under Resolved in the thread filter.',
@@ -812,11 +790,6 @@ export const text = {
   commentsEmptyBlocksHint: 'Select text or use Comment on a block to start a thread.',
   commentsEmptyTitle: 'Nothing waiting here.',
   commentsEmptyCaughtUp: 'You are caught up in this view.',
-  /** The Comments panel's pressed toggle: resolved threads are hidden until it is on. */
-  showResolved: 'Show resolved',
-  commentsNoOpen: 'No open threads',
-  commentsNoOpenHidden: 'Resolved threads are hidden. Turn on Show resolved to see them.',
-  commentCount: (count: number) => `${count} ${count === 1 ? 'comment' : 'comments'}`,
   commentDevice: 'Commenting device',
   commentEdited: 'edited',
   commentDeleted: 'Comment deleted',
@@ -853,8 +826,6 @@ export const text = {
   threadResolvedBy: (name: string) => `Resolved by ${name}`,
   threadUnseen: 'New',
   threadNotNotified: 'Not notified:',
-  allComments: 'All comments',
-  discussionReply: 'Reply',
   discussionPrevious: 'Previous',
   discussionNext: 'Next',
   discussionClose: 'Close (Esc)',
@@ -964,13 +935,6 @@ export const text = {
 
   ask: 'Ask agent',
   asks: 'Page asks',
-  askSelection: 'Select text in the page to ask your agent.',
-  askComment: 'Question or instruction',
-  askPick: 'Choose an agent on your machine',
-  askLoading: 'Loading your agents…',
-  askNone: 'No agents are available on your machine.',
-  askPreviewFailed: 'Could not prepare the preview. Refresh your agents and try again.',
-  askRefresh: 'Refresh agents',
   askOffline: 'Your machine or page connection is offline. Reconnect and review a new preview.',
   askExpired: 'This preview has expired. Create a new preview before sending.',
   askRecheck: 'Check again',
@@ -1014,14 +978,11 @@ export const text = {
   askActionFailed: 'Could not update this ask. Its delivery may still be uncertain.',
   askEmpty: 'No asks on this page yet.',
   askReply: 'Agent reply',
-  askReplied: (agent: string) => `${agent} replied.`,
   askDeliveryAccepted: 'Accepted by your machine.',
-  askReplyFrom: 'Reply from',
   askAgentLabel: 'Agent',
   askDeviceLabel: 'Asking device',
   askYou: 'You',
   askJustNow: 'Just now',
-  askCreated: 'Ask created:',
   askDetails: 'Details',
   askOperation: 'Operation',
   askEmptyReply: 'The agent returned an empty reply.',
@@ -1078,17 +1039,11 @@ export const text = {
   agentStatusNoRead: 'No successful directory read yet.',
   agentStatusReadOnly:
     'Read-only observations. This panel does not send messages, control an agent, reopen a session or prove delivery.',
-  presenceOnline: 'Online',
   presenceOffline: 'Offline',
   presenceUnknown: 'Unknown',
   online: 'Online',
   offline: 'Offline',
   unknown: 'Online state unavailable',
-  channel: 'Channel ready',
-  paste: 'Paste only',
-  not_ready: 'Not ready',
-  not_running: 'Not running',
-  deliveryUnknown: 'Delivery status unavailable',
   askPreparing: 'Preparing send…',
   askFailed: 'Could not prepare this send. Nothing was sent.',
   askHeld: 'Waiting for approval on your machine.',
@@ -1098,7 +1053,6 @@ export const text = {
     'Your machine refused this message and gave no reason. Look at the agent’s work before you send it again.',
   askCancelled: 'The send was cancelled.',
   export: 'Export page',
-  download: 'Download',
   exportUnavailable: 'Export requires a verified paired page.',
   exportDiscussions:
     'Includes the comments and Ask conversations visible on this page, as of this copy.',
@@ -1406,7 +1360,6 @@ export const text = {
   shellCommandCopied: 'Copied.',
   shellCommandCopyFailed: 'Clipboard unavailable. Select and copy the displayed command.',
   local: 'Local preview',
-  mounted: 'Paired space',
   mountedNote: 'Connected through your paired Remote session.',
   registering: 'Opening your paired space…',
   registrationFailed: 'Could not open this paired space. Reload to retry.',
@@ -1997,9 +1950,6 @@ export const text = {
     },
   },
   updateTimeUnknown: 'Update time unknown',
-  lastUpdated: 'Last updated',
-  pageActions: 'Actions',
-  pageActionsFor: (title: string) => `Actions for ${title}`,
   pageHeaderActions: 'Page actions',
   discussion: 'Discussion',
   chat: 'Chat',
@@ -2010,13 +1960,6 @@ export const text = {
   aboutPage: 'About this page',
   aboutAuthor: 'Author and publisher',
   aboutScripts: 'Page scripts',
-  /** The About panel's Layout row (#3926): how Colab frames the page, never a prompt or a badge. */
-  /** A question line: its eyebrow, and the state word, Needs your answer until answered. */
-  questionLine: {
-    eyebrow: (agent: string) => (agent ? `Q&A · ${agent}` : 'Q&A'),
-    waiting: 'Needs your answer',
-    answered: 'Answered',
-  },
   /** The line under a question's choices that says who the answer goes to. */
   questionGoesTo: 'Goes to',
   questionOtherLabel: 'Your other answer',
@@ -2193,10 +2136,6 @@ export const text = {
     showAll: 'Show all',
     showLess: 'Show less',
   },
-  sourceAndExport: 'Source and export',
-  intro: 'A place for pages you share.',
-  open: 'Open page',
-  empty: 'No pages in this space yet. Create one on your machine with ',
   private: 'Private',
   link: 'Link',
   public: 'Public',
@@ -2279,7 +2218,6 @@ export const text = {
   openingPage: 'Opening page',
   /** Where comments and chat will be until the page's threads are verified. */
   discussionPending: 'Loading comments…',
-  loaded: 'Live preview',
   live: 'Live',
   boundary: 'Page content',
   error: 'Page unavailable',

@@ -10,6 +10,7 @@ import { mkdirSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
 import { annotationInput } from '../acceptance/harness/ask.js';
+import { sheetMarkers } from './sheet-markers.js';
 
 const fixture = '/test/ask-page-browser.tsx';
 const captureDir = process.env.COLAB_UPDATE_CAPTURE_DIR ?? '/tmp/colab-live-update-captures';
@@ -220,9 +221,7 @@ for (const width of [1440, 390]) {
         'Exact selected text',
       );
       await expect(composer.getByText(text.commentQuoteChanged)).toBeVisible();
-      await expect(
-        page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]'),
-      ).toHaveCount(0);
+      await expect(sheetMarkers(page)).toHaveCount(0);
       const after = (await composer.boundingBox())!;
       console.log(
         JSON.stringify({
@@ -258,9 +257,7 @@ for (const width of [1440, 390]) {
       await expect.poll(() => messageText(reply)).toBe(continuedThreadDraft);
       await expect(thread).toHaveAttribute('data-anchor', 'attached');
       await expect(thread.getByText(text.commentQuoteChanged)).toHaveCount(0);
-      await expect(
-        page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]'),
-      ).toHaveCount(1);
+      await expect(sheetMarkers(page)).toHaveCount(1);
       expect(Math.abs((await page.evaluate(() => window.scrollY)) - threadScroll)).toBeLessThan(2);
       await backToComments(page).click();
       await panel(page, 'chat');
@@ -513,9 +510,7 @@ for (const width of [1440, 390]) {
           .click();
       await expect(thread).toHaveCount(0);
       // The associated marker opens the thread's Discussion view with its quote, draft and bound mention.
-      const marker = page
-        .frameLocator('#ask-page-fixture iframe')
-        .locator(`[data-colab-thread$="${threadId}"]`);
+      const marker = sheetMarkers(page, `[data-colab-thread$="${threadId}"]`);
       // A phone's Comments sheet lies over the page: the reader closes it to reach the marker (#7026).
       if (width === 390) await commentsClose(page, 'discussion').click();
       await marker.click();

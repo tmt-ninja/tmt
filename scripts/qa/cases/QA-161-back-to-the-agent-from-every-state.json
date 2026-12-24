@@ -1,0 +1,140 @@
+{
+  "id": "QA-161",
+  "title": "From every state a person gets back to a working agent, with the mouse alone or the keyboard alone",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    9084,
+    9080
+  ],
+  "start": [
+    "A member on the board whose agent ended, crashed or is paused; or with a shell open, or a program in that shell."
+  ],
+  "steps": [
+    "With the mouse alone, use what the screen offers: the bar, the session menu, Actions, Edit.",
+    "The same with the keyboard alone: the terminal with z, Edit agent with e."
+  ],
+  "expect": [
+    "The same conversation works again, once, and gets messages.",
+    "No command and no second terminal is needed, and the board stays open."
+  ],
+  "symptom": [
+    "Every button and key leads back to the same screen."
+  ],
+  "control": "An ended agent of the built-in terminal comes back with both.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.940 (e473817152) for shell-*, program-*, paused-tmux-*"
+    ],
+    "passes_on": [
+      "the same for the others"
+    ],
+    "by": "qa-claude, 3 runs of each"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 180,
+  "run": "way_back.py",
+  "variants": [
+    {
+      "name": "ended-mouse",
+      "runs": 3,
+      "what": "the agent ended, mouse alone"
+    },
+    {
+      "name": "ended-keys",
+      "runs": 3,
+      "what": "the agent ended, keyboard alone"
+    },
+    {
+      "name": "shell-mouse",
+      "runs": 3,
+      "what": "a shell is open, mouse alone",
+      "open": [
+        9080
+      ]
+    },
+    {
+      "name": "shell-keys",
+      "runs": 3,
+      "what": "a shell is open, keyboard alone",
+      "open": [
+        9080
+      ]
+    },
+    {
+      "name": "program-mouse",
+      "runs": 3,
+      "what": "a program runs in the shell, mouse alone",
+      "open": [
+        9080
+      ]
+    },
+    {
+      "name": "program-keys",
+      "runs": 3,
+      "what": "a program runs in the shell, keyboard alone",
+      "open": [
+        9080
+      ]
+    },
+    {
+      "name": "paused-mouse",
+      "runs": 3,
+      "what": "the agent is suspended, mouse alone"
+    },
+    {
+      "name": "paused-keys",
+      "runs": 3,
+      "what": "the agent is suspended, keyboard alone"
+    },
+    {
+      "name": "crashed-mouse",
+      "runs": 3,
+      "what": "the process was killed, mouse alone"
+    },
+    {
+      "name": "crashed-keys",
+      "runs": 3,
+      "what": "the process was killed, keyboard alone"
+    },
+    {
+      "name": "ended-tmux-mouse",
+      "runs": 3,
+      "what": "the agent ended, tmux, mouse alone"
+    },
+    {
+      "name": "ended-tmux-keys",
+      "runs": 3,
+      "what": "the agent ended, tmux, keyboard alone"
+    },
+    {
+      "name": "paused-tmux-mouse",
+      "runs": 3,
+      "what": "the agent is suspended, tmux, mouse alone",
+      "open": [
+        9084
+      ]
+    },
+    {
+      "name": "paused-tmux-keys",
+      "runs": 3,
+      "what": "the agent is suspended, tmux, keyboard alone",
+      "open": [
+        9084
+      ]
+    }
+  ],
+  "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: Herdr, Rex, and a terminal host that does not answer"
+}

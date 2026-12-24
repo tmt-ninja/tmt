@@ -13,7 +13,7 @@ import {
   type Pending,
   type Selection,
 } from '../src/management.js';
-import { ShareRefused } from '../src/share-port.js';
+import { shareClient, ShareRefused } from '../src/share-port.js';
 import { text } from '../src/strings.js';
 import type { Registration } from '../src/registration.js';
 import type { Bootstrap, PageInfo } from '../src/bootstrap.js';
@@ -780,7 +780,7 @@ it('signs the initial binding and preserves the created ID when only the link fa
 it('shares a page, and tells a refusal from no answer', async () => {
   const address = '44444444-4444-4444-8444-444444444444';
   try {
-    const { shares } = (await fixture()).client;
+    const shares = (await fixture()).client.sharing(shareClient);
     const view = {
       shared: {
         workspace: 'Home',

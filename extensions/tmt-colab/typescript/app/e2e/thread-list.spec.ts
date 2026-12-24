@@ -2,6 +2,7 @@ import { fixturePage, runAsk as run } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
 import { commentsRegion } from '../test/comments-region.js';
 import { commentsAction } from '../test/page-actions.js';
+import { sheetMarkers } from './sheet-markers.js';
 
 // Comments opens to a list of thread cards (m3, #7089). A card opens its thread's view, which goes
 // back to the list with Back or Escape; a marker opens the thread's view directly.
@@ -86,8 +87,8 @@ test('the cards are one tab stop; arrows move, Enter opens, Back and Escape retu
 });
 
 test("a marker opens its thread's view directly, and Back shows the list", async ({ page }) => {
-  const frame = await mount(page);
-  await frame.locator('[data-colab-thread]').filter({ hasText: /^2$/ }).click();
+  await mount(page);
+  await sheetMarkers(page).filter({ hasText: /^2$/ }).click();
   await expect(view(page)).toHaveAttribute('data-view', 'discussion');
   await expect(list(page)).toHaveCount(0);
   await commentsRegion(page).getByRole('button', { name: 'Back to comments', exact: true }).click();
@@ -97,8 +98,8 @@ test("a marker opens its thread's view directly, and Back shows the list", async
 test('after Back, a marker opens the same thread as its own view: Escape closes Comments', async ({
   page,
 }) => {
-  const frame = await mount(page);
-  const marker = frame.locator('[data-colab-thread]').filter({ hasText: /^2$/ });
+  await mount(page);
+  const marker = sheetMarkers(page).filter({ hasText: /^2$/ });
   const back = commentsRegion(page).getByRole('button', { name: 'Back to comments', exact: true });
   await marker.click();
   const id = await view(page).getAttribute('data-thread-id');
@@ -152,7 +153,7 @@ test("the selected thread's composer keeps its node and reads nothing across a w
   page,
 }) => {
   const frame = await mount(page);
-  await frame.locator('[data-colab-thread]').filter({ hasText: /^2$/ }).click();
+  await sheetMarkers(page).filter({ hasText: /^2$/ }).click();
   const composer = view(page).getByRole('combobox', { name: 'Message', exact: true });
   await expect(composer).toBeVisible();
   const id = (await view(page).getAttribute('data-thread-id'))!;

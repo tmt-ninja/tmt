@@ -105,3 +105,64 @@ export function shareView(value: unknown): ShareView {
   }
   return view as ShareView;
 }
+
+export type ShareOperation = `share.${'read' | 'start' | 'address' | 'copy' | 'end' | 'stop'}`;
+
+/** What the serve does for sharing a page by address (#8980), each a signed request. */
+export function shareClient(
+  signed: (
+    page: string,
+    operation: ShareOperation,
+    payload: object,
+  ) => Promise<Record<string, any>>,
+): SharePort {
+  /** The serve answers with the page's sharing as it is after the request. */
+  async function ask(
+    page: string,
+    operation: ShareOperation,
+    payload: object,
+    keys: string[] = ['share'],
+  ): Promise<Record<string, any>> {
+    try {
+      const answer = await signed(page, operation, payload);
+      exactKeys(answer, [
+        'operationId',
+        ...keys,
+        ...['saved', 'comments', 'address', 'earlier', 'unconfirmed'].filter(
+          (key) => key in answer,
+        ),
+      ]);
+      return answer;
+    } catch (error) {
+      // A `ManagementError`.
+      const { code } = error as { code?: unknown };
+      if (
+        typeof code === 'string' &&
+        !['UNKNOWN', 'UNAVAILABLE', 'COLAB_SHARE_UNREACHABLE'].includes(code)
+      )
+        throw new ShareRefused(code);
+      throw error;
+    }
+  }
+  return {
+    read: async (page) => shareView((await ask(page, 'share.read', {})).share),
+    start: async (page, workspace) =>
+      shareView((await ask(page, 'share.start', { workspace })).share),
+    add: async (page, address) => shareView((await ask(page, 'share.address', address)).share),
+    copy: async (page, address) => {
+      const { url } = await ask(page, 'share.copy', { address }, ['url']);
+      requireValue(typeof url === 'string' && /^http:\/\/(127\.0\.0\.1|localhost):/.test(url));
+      return url;
+    },
+    end: async (page, address) => shareView((await ask(page, 'share.end', { address })).share),
+    stop: async (page) => {
+      const { share, saved, comments, unconfirmed } = await ask(page, 'share.stop', {});
+      if (saved !== undefined) generatedId(saved);
+      if (comments !== undefined) {
+        requireValue(Array.isArray(comments) && comments.length > 0);
+        comments.forEach((id: string) => generatedId(id));
+      }
+      return { view: shareView(share), saved, comments, unconfirmed };
+    },
+  };
+}

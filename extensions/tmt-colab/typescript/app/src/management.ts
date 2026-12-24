@@ -38,7 +38,7 @@ import {
   type Registration,
 } from './registration.js';
 import { GuestRefused, guestView, type GuestPort } from './guest-port.js';
-import { ShareRefused, shareView, type SharePort } from './share-port.js';
+import type { shareClient, ShareOperation, SharePort } from './share-port.js';
 import { storagePort, type StoragePort } from './storage-usage.js';
 import { readTemplates, type TemplateListing } from './templates.js';
 
@@ -540,7 +540,6 @@ function projectPages(changes: readonly ProjectChange[]) {
   requireValue(pages.every((page, index) => !index || pages[index - 1].pageId < page.pageId));
   return pages;
 }
-type ShareOperation = `share.${'read' | 'start' | 'address' | 'copy' | 'end' | 'stop'}`;
 export class ManagementClient implements ManagementPort {
   readonly storage: StoragePort;
   readonly guests: GuestPort = {
@@ -553,29 +552,12 @@ export class ManagementClient implements ManagementPort {
     remove: async (page, memberId) =>
       guestView((await this.guest(page, 'guest.remove', { memberId })).guest),
   };
-  readonly shares: SharePort = {
-    read: async (page) => shareView((await this.share(page, 'share.read', {})).share),
-    start: async (page, workspace) =>
-      shareView((await this.share(page, 'share.start', { workspace })).share),
-    add: async (page, address) =>
-      shareView((await this.share(page, 'share.address', address)).share),
-    copy: async (page, address) => {
-      const { url } = await this.share(page, 'share.copy', { address }, ['url']);
-      requireValue(typeof url === 'string' && /^http:\/\/(127\.0\.0\.1|localhost):/.test(url));
-      return url;
-    },
-    end: async (page, address) =>
-      shareView((await this.share(page, 'share.end', { address })).share),
-    stop: async (page) => {
-      const { share, saved, comments, unconfirmed } = await this.share(page, 'share.stop', {});
-      if (saved !== undefined) generatedId(saved);
-      if (comments !== undefined) {
-        requireValue(Array.isArray(comments) && comments.length > 0);
-        comments.forEach((id: string) => generatedId(id));
-      }
-      return { view: shareView(share), saved, comments, unconfirmed };
-    },
-  };
+  /** `client` is `shareClient`, which loads late: first paint has no room for it. */
+  sharing = (client: typeof shareClient): SharePort =>
+    // The serve works on it for up to 60 s, and says when that was not enough.
+    client((page, operation, payload) =>
+      this.signed(page, operation, payload, crypto.randomUUID(), 70_000),
+    );
   constructor(
     readonly mount: URL,
     readonly registration: Registration,
@@ -796,33 +778,6 @@ export class ManagementClient implements ManagementPort {
     } catch (error) {
       if (error instanceof ManagementError && !['UNKNOWN', 'UNAVAILABLE'].includes(error.code))
         throw new GuestRefused(error.code);
-      throw error;
-    }
-  }
-  /** The serve answers with the page's sharing as it is after the request. */
-  private async share(
-    page: string,
-    operation: ShareOperation,
-    payload: object,
-    keys: string[] = ['share'],
-  ): Promise<Record<string, any>> {
-    try {
-      // The serve works on it for up to 60 s, and says when that was not enough.
-      const answer = await this.signed(page, operation, payload, crypto.randomUUID(), 70_000);
-      exactKeys(answer, [
-        'operationId',
-        ...keys,
-        ...['saved', 'comments', 'address', 'earlier', 'unconfirmed'].filter(
-          (key) => key in answer,
-        ),
-      ]);
-      return answer;
-    } catch (error) {
-      if (
-        error instanceof ManagementError &&
-        !['UNKNOWN', 'UNAVAILABLE', 'COLAB_SHARE_UNREACHABLE'].includes(error.code)
-      )
-        throw new ShareRefused(error.code);
       throw error;
     }
   }

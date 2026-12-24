@@ -6,7 +6,8 @@
    Every page reserves a marker lane at the right edge of the frame from its first paint, so a
    comment's number never stands on text and the text never reflows when the first thread appears.
    The renderer reads the lane's width from `--colab-lane`. An inline desktop mockup preview
-   carries no page markers and uses the full width of its stage.
+   carries no page markers and uses the full width of its stage. A page without Colab's column is a
+   sheet (#9003): the lane is beside it, in the parent, and the page fills the frame to every edge.
 
    Colab owns the column width, the side gutters and the vertical rhythm between top-level blocks.
    The `!important` declarations sit in a layer declared before any author style, so an author's
@@ -22,8 +23,13 @@
     padding-inline-end: var(--colab-lane) !important;
   }
 
-  html[data-colab-inline-preview] {
+  html:is([data-colab-inline-preview], [data-colab-sheet]) {
     --colab-lane: 0px !important;
+  }
+  /* A phone's sheet has no space beside it for the markers: a page whose words reach its edge keeps the
+     lane, with or without comments (#9003). */
+  html[data-colab-sheet-lane] {
+    --colab-lane: 28px !important;
   }
 
   html:is([data-colab-layout='column'], [data-colab-layout='full']) {
