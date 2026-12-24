@@ -87,7 +87,36 @@ for (const surface of ['chat', 'thread'])
       });
       await input.press('Enter');
       const panel = surface === 'chat' ? composer : discussionThread(page);
-      if (surface === 'thread') await expect(composer).toHaveCount(0);
+      if (surface === 'thread') {
+        try {
+          await expect(composer).toHaveCount(0);
+        } catch (error) {
+          // #9217: the window waits for both deliveries after recording. Hosted logs retain
+          // no trace. Count the stages at failure, without logging any draft or request data.
+          const state: Record<string, number> = { sessionFailures: failures };
+          try {
+            state.dispatches = world
+              .coreCalls()
+              .filter((c) => c.operation === 'dispatch.create').length;
+            state.alpha = alpha.received().length;
+            state.beta = beta.received().length;
+            state.echoes = await composer.getByTestId('comment-echo').count();
+            state.alerts = await composer.getByRole('alert').count();
+            state.unsent = await composer.locator('.annotation-compose[data-unsent]').count();
+            // The first thread is the sibling. A second means the new comment was stored.
+            const result = await world.tmt(['colab', 'threads', created.pageId, '--json'], {
+              timeoutMs: 2000,
+            });
+            if (result.code === 0 && Array.isArray(result.json?.threads))
+              state.storedThreads = result.json.threads.length;
+          } catch {
+            // Keep any counts already obtained and the original assertion failure.
+          }
+          throw new Error(`${(error as Error).message} · First send ${JSON.stringify(state)}`, {
+            cause: error,
+          });
+        }
+      }
       await expect(panel.getByTestId('recipient-failure')).toContainText(
         `${alpha.name} · Not delivered`,
       );
