@@ -164,7 +164,7 @@ func (s *Server) guestRequest(w http.ResponseWriter, r *http.Request, d colabsto
 // guestFile opens a file that a block on the page shows. A file of a comment,
 // of Chat or of another page is none.
 func (s *Server) guestFile(ctx context.Context, id, file string) ([]byte, error) {
-	v, err := s.owner.Read(ctx, id)
+	v, err := s.owner.Read(ctx, id) // newest text or nothing: it says which files are shown
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +339,7 @@ func (p *guestPeer) join(ctx context.Context, f guestFrame) error {
 	}
 	p.leave()
 	s := p.server
-	if _, err := s.owner.Read(ctx, p.who.page); err != nil {
+	if _, err := s.readForGuest(ctx, p.who.page); err != nil {
 		return err
 	}
 	now := time.Now()
@@ -447,6 +447,11 @@ func (s *Server) guestComment(ctx context.Context, who visitor, name, operation 
 	if v.GuestWrote(w.ID, operation, c) {
 		return nil
 	}
+	if s.files != nil {
+		if v, err = s.owner.CombineGuests(ctx, v, s.local); err != nil {
+			return err
+		}
+	}
 	p, err := s.owner.PrepareGuestComment(ctx, v, w, name, colabmodel.NewGeneratedID(), [2]string{operation, operation}, c, uint64(time.Now().UnixMilli()))
 	if err != nil || p == nil {
 		return err
@@ -506,7 +511,7 @@ func (p *guestPeer) tellThreads() {
 		err := p.who.check(p.ctx, colabstore.MemberRead)
 		var v *page.View
 		if err == nil {
-			v, err = p.server.owner.Read(p.ctx, p.who.page)
+			v, err = p.server.readForGuest(p.ctx, p.who.page)
 		}
 		if err == nil {
 			c, writer := v.Conversations(), p.writer()
@@ -583,4 +588,14 @@ func (s *Server) removeGuest(ctx context.Context, page, member string) error {
 	default:
 	}
 	return nil
+}
+
+// readForGuest reads a page. A share service also reads it on a full disk, and
+// then its text can be behind the page's owner.
+func (s *Server) readForGuest(ctx context.Context, id string) (*page.View, error) {
+	v, err := s.owner.Read(ctx, id)
+	if s.files != nil && colabstore.DiskRefuses(err) {
+		return s.owner.ReadBehind(ctx, id)
+	}
+	return v, err
 }

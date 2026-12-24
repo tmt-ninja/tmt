@@ -615,6 +615,44 @@ func TestAPageIsSharedAgainAfterItStopped(t *testing.T) {
 	}
 }
 
+func TestAPageTakesCommentsBeyondWhatItHoldsUncombined(t *testing.T) {
+	dir := newShareFolder(t)
+	s := startShare(t, dir)
+	s.sharePlan()
+	agent := s.visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
+	browser := must2(s.addresses().OpenAddress(t.Context(), id(editLink)))(t)
+	const each = 105 // together they pass the 200 changes of a page
+	for n := range each {
+		must(t, agent.Comment(t.Context(), id(1000+n), pageops.Written{Block: id(typedBlock), Text: fmt.Sprint("Agent ", n)}))
+		// Six people, who have a writer each.
+		must(t, s.guestComment(t.Context(), s.visitorOf(browser, id(3000+n%6)), "Visitor", id(2000+n), page.GuestComment{Block: id(typedBlock), Body: fmt.Sprint("Person ", n)}))
+	}
+	tab := s.tabJoined(editLink, sam, 81)
+	tab.send(typed("Typed. "))
+	tab.changed()
+	check := func(s *runningShare) {
+		t.Helper()
+		after := s.read(200)
+		if len(after.Threads) != 2*each || !strings.Contains(blockText(after.Blocks, typedBlock), "Typed. Start.") {
+			t.Fatal(len(after.Threads), blockText(after.Blocks, typedBlock))
+		}
+	}
+	check(s)
+	// The first comment is combined by now, and is still its writer's.
+	of := func(threads []page.Thread, body string) int {
+		return slices.IndexFunc(threads, func(t page.Thread) bool { return t.Comments[0].Body == body })
+	}
+	threads := s.read(200).Threads
+	first := threads[of(threads, "Person 0")].Comments[0]
+	must(t, s.guestComment(t.Context(), s.visitorOf(browser, id(3000)), "Again", id(5000), page.GuestComment{Message: first.Id, Revision: first.Revision, Body: "Changed later."}))
+	s.stop()
+	again := startShare(t, dir)
+	check(again)
+	if threads = again.read(200).Threads; of(threads, "Changed later.") < 0 || of(threads, "Person 0") >= 0 {
+		t.Fatal("the change is gone")
+	}
+}
+
 func TestTheDoorIsAClosedList(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
 	s.sharePlan()

@@ -322,7 +322,7 @@ func (h *ShareService) readShared(ctx context.Context, id string) (*page.View, e
 	} else if !known {
 		return nil, errShareUnknown
 	}
-	return h.owner.Read(ctx, id)
+	return h.readForGuest(ctx, id)
 }
 
 func (h *ShareService) sharedPages(ctx context.Context) (any, error) {
@@ -336,7 +336,7 @@ func (h *ShareService) sharedPages(ctx context.Context) (any, error) {
 	}
 	pages := []object{}
 	for _, p := range catalog.Pages {
-		v, err := h.owner.Read(ctx, p.ID)
+		v, err := h.readForGuest(ctx, p.ID)
 		if err != nil {
 			return nil, err
 		}

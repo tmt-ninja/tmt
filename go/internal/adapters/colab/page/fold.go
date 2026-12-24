@@ -187,6 +187,12 @@ func (o *Owner) Read(ctx context.Context, page string) (*View, error) {
 	return v, nil
 }
 
+// ReadBehind is Read for when the newest text cannot be written back, as on a
+// full disk. The text can be behind the page's owner; the rest is not.
+func (o *Owner) ReadBehind(ctx context.Context, page string) (*View, error) {
+	return o.readStored(ctx, page)
+}
+
 func (o *Owner) readStored(ctx context.Context, page string) (*View, error) {
 	p, err := o.Store.Snapshot(ctx, o.Key, page)
 	if err != nil {

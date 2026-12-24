@@ -36,13 +36,13 @@ func (v *visit) Read(ctx context.Context) (*pageops.Page, error) {
 		return nil, err
 	}
 	// Reading brings the page's owner to what space.db has.
-	view, err := v.h.owner.Read(ctx, v.a.Page)
+	view, err := v.h.readForGuest(ctx, v.a.Page)
 	if err != nil {
-		return nil, err
+		return nil, v.refused(ctx, err)
 	}
 	owner, err := v.h.owner.Pages.Open(ctx, v.a.Page, time.Now())
 	if err != nil {
-		return nil, err
+		return nil, v.refused(ctx, err)
 	}
 	state, revision := owner.View()
 	state.HTML, state.Meta = "", colabschema.GuestMeta(state.Meta, state.Blocks)
@@ -83,13 +83,13 @@ func (v *visit) Edit(ctx context.Context, base uint64, edit map[string]any) (uin
 	defer s.admitted.Done()
 	v.in.Lock()
 	defer v.in.Unlock()
-	if _, err := s.owner.Read(ctx, v.a.Page); err != nil {
-		return 0, none, err
+	if _, err := s.readForGuest(ctx, v.a.Page); err != nil {
+		return 0, none, v.refused(ctx, err)
 	}
 	now := time.Now()
 	owner, err := s.owner.Pages.Open(ctx, v.a.Page, now)
 	if err != nil {
-		return 0, none, err
+		return 0, none, v.refused(ctx, err)
 	}
 	sub, joined, err := owner.JoinGuest(ctx, v.a.ID, v.a.ID, v.a.Name, signerOf(v.a.ID, "mcp"), true, uint64(now.UnixMilli()))
 	if err != nil {
@@ -118,9 +118,9 @@ func (v *visit) Comment(ctx context.Context, operation string, c pageops.Written
 		comment.Quote = &page.Quote{Exact: c.Quote, Prefix: c.Before, Suffix: c.After}
 	}
 	if c.Thread != "" {
-		view, err := s.owner.Read(ctx, v.a.Page)
+		view, err := s.readForGuest(ctx, v.a.Page)
 		if err != nil {
-			return err
+			return v.refused(ctx, err)
 		}
 		threads := view.Conversations().GuestThreads()
 		i := slices.IndexFunc(threads, func(t page.Thread) bool { return t.Id == c.Thread })
