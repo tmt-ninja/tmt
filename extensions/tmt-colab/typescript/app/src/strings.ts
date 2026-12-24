@@ -1218,7 +1218,7 @@ export const text = {
     factAge: (age: string) => `Observed ${age.toLowerCase()}`,
     statusDetails: (status: string) => `${status}, show status details`,
     statusUnavailable: 'Status facts are unavailable.',
-    checkingStatus: 'Checking status',
+    checkingStatus: 'Checking…',
     releasedIn: (tag: string) => `Released in ${tag}`,
     checksUnavailable: 'CI unavailable',
     pullState: { open: 'Open', merged: 'Merged', closed: 'Closed' },

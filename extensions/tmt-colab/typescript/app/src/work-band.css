@@ -483,7 +483,8 @@ a.work-row-title:hover {
 .page-meta-state {
   display: inline-block;
 }
-/* The status is not read yet (#9155): its place is kept, and words show only when the read is slow. */
+/* The status is not read yet (#9155): its place is kept, and the word shows only when the read is
+   slow. The word is as wide as the usual states, so the line beside it hardly moves. */
 :is(.page-meta-state, .page-bar-status)[data-state='checking'] > * {
   animation: page-status-checking 1s step-end;
 }
@@ -492,7 +493,7 @@ a.work-row-title:hover {
     opacity: 0;
   }
 }
-/* A phone's line wraps: "Checking status" and the shorter resolved states share one wrap point, so the
+/* A phone's line wraps: the words for a status of any length share one wrap point, so the
    page below does not move when the state arrives. A wider line has no gap after a short state. */
 @media (max-width: 640px) {
   .page-meta-state {

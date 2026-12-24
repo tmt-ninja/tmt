@@ -791,7 +791,7 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
             const layer = page.locator('body > [data-tmt-ui-layers] .page-status-details');
             const headline = layer.locator('.page-status-headline strong');
             await expect(layer).toBeVisible();
-            await expect(headline).toHaveText('Checking status');
+            await expect(headline).toHaveText('Checking…');
             await showProjects();
             await expect(layer).toBeVisible();
             await showFacts();
