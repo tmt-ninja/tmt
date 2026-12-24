@@ -41,10 +41,46 @@ it('draws as many tabs as fit beside the overflow button and keeps the current o
 });
 
 it('draws a lone tab where it fits, and one button for more in the same room', () => {
-  expect(documentTabsCompact(240, 1)).toBe(false);
-  expect(documentTabsCompact(240, 2)).toBe(true);
-  expect(documentTabsCompact(64, 1)).toBe(true);
-  expect(documentTabsCompact(392, 2)).toBe(false);
+  expect(documentTabsCompact(240, 1, false)).toBe(false);
+  expect(documentTabsCompact(240, 2, false)).toBe(true);
+  expect(documentTabsCompact(64, 1, false)).toBe(true);
+  expect(documentTabsCompact(392, 2, false)).toBe(false);
+  // A phone always has the button.
+  expect(documentTabsCompact(358, 1, true)).toBe(true);
+});
+
+it('keeps the sheet open down to one tab, which then stands on the row with the focus', () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(240);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const draw = (count: number) =>
+    act(() =>
+      root.render(
+        <BrowserDocumentTabs
+          tabs={tabs.slice(0, count)}
+          current="p1"
+          label="Open pages"
+          onSelect={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+  draw(2);
+  act(() => host.querySelector<HTMLElement>('button[aria-expanded]')!.click());
+  draw(1);
+  expect(host.querySelectorAll('[data-document-row]')).toHaveLength(1);
+  act(() => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(host.querySelector('[data-document-tab="p1"]'));
+  act(() => root.unmount());
+  host.remove();
 });
 
 it('makes every tab equally wide from their number and the room alone (#8815)', () => {

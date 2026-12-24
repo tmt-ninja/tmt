@@ -92,11 +92,13 @@ const ROW_EDGES = 6;
 export const DOCUMENT_TAB_MAX_WIDTH = 184;
 export const DOCUMENT_TAB_MIN_WIDTH = 144;
 
-/** A strip this narrow draws one count button instead (a phone), unless its only tab fits, as beside a
- * side panel. */
-export const documentTabsCompact = (width: number, count: number) =>
+/** A strip this narrow draws one count button instead, always on a phone. In a wider window a lone tab
+ * stays a tab where it fits, as beside a side panel. */
+export const documentTabsCompact = (width: number, count: number, phone: boolean) =>
   width < 392 &&
-  (count > 1 || width < ROW_EDGES + DOCUMENT_TAB_MIN_WIDTH + TAB_GAP + DOCUMENT_TABS_ADD_WIDTH);
+  (phone ||
+    count > 1 ||
+    width < ROW_EDGES + DOCUMENT_TAB_MIN_WIDTH + TAB_GAP + DOCUMENT_TABS_ADD_WIDTH);
 
 /**
  * Which tabs a strip of `width` px draws, in order, which go to the overflow list, and how wide each
@@ -158,17 +160,22 @@ export function BrowserDocumentTabs({
 }: BrowserDocumentTabsProps) {
   const strip = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(Infinity);
+  const [phone, setPhone] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   useLayoutEffect(() => {
     const node = strip.current;
     if (!node) return;
-    const measure = () => setWidth(node.clientWidth);
+    const measure = () => {
+      setWidth(node.clientWidth);
+      setPhone(node.ownerDocument.defaultView!.innerWidth <= 640);
+    };
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     measure();
     return () => observer.disconnect();
   }, []);
-  const compact = documentTabsCompact(width, tabs.length);
+  // An open sheet stays when all tabs but one were closed in it.
+  const compact = documentTabsCompact(width, listOpen ? Infinity : tabs.length, phone);
   // The tab last called from the list keeps the row's last place when another one is chosen, so
   // choosing a tab on the row changes nothing else there.
   const [called, setCalled] = useState(current);
@@ -199,6 +206,8 @@ export function BrowserDocumentTabs({
       event.preventDefault();
       setListOpen(false);
       trigger.current?.focus();
+      // The button may go with its sheet; a lone tab then takes the focus.
+      chosen.current = current;
     };
     owner.addEventListener('pointerdown', outside, true);
     owner.addEventListener('keydown', escape);
