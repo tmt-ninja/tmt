@@ -8,24 +8,24 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer.",
-    "The view link and the edit link of the same page."
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service holds it.",
+    "The view link, the edit link, and an MCP address of each kind for the same page."
   ],
   "steps": [
     "Open the view link, read, and look for any way to type, comment, move or upload.",
-    "By hand, with everything that the view link holds: send a change without a signature, with a signature of a new key, with a copied signature on other content, a repeated earlier change, a change for another room, a new start state, and the request that closes the room.",
-    "Connect with a wrong read token and with none."
+    "By hand, with the secret of the view link and with the view address of an agent: send every request that writes, through the browser's API and through MCP. Edit, comment, picture, new link, end of the sharing.",
+    "Send the same with a wrong secret and with none, and with the secret of one kind at the entry of the other kind."
   ],
   "expect": [
     "The page shows new text of the others and offers no control that writes. It says that this link is for reading.",
-    "The service refuses every request made by hand. The page, the number of the last change and the folder of the service stay the same.",
-    "Without the right token the service gives nothing."
+    "The service refuses every request made by hand. The page and its comments stay the same.",
+    "Without a right secret the service gives nothing, also not the title."
   ],
   "symptom": [
     "Somebody with the view link changes the page.",
-    "The page hides the change, but the service has stored it."
+    "The page hides the button, but the service takes the request."
   ],
-  "control": "The same requests with the edit link are accepted; so the requests themselves are right.",
+  "control": "The same requests with the edit link are accepted where a guest may do them; so the requests themselves are right.",
   "needs": {
     "platform": [
       "macos",

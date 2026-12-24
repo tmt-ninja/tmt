@@ -1,6 +1,6 @@
 {
   "id": "QA-146",
-  "title": "An agent works on a shared page through MCP while people type",
+  "title": "The owner's own agent works on a shared page while people type",
   "area": "colab",
   "severity": "high",
   "origin": [
@@ -8,28 +8,22 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer.",
-    "A fake agent on each computer that calls the tools of `tmt colab mcp` and records every answer.",
-    "The second person joined the page on their own computer with the edit link."
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service holds it.",
+    "A fake agent on the first computer that calls the tools of `tmt colab mcp`, and one that uses the `tmt colab` commands."
   ],
   "steps": [
-    "The agent of the first computer, then the agent of the second one: list, read, edit blocks and comment, while both people type.",
-    "On a page that was joined with the view link, the agent tries to edit. It names a page that is not shared, and it gives a tool a whole link.",
-    "The agent tries to share a page, to make new links and to add a workspace.",
-    "Do the same with `tmt colab` commands."
+    "Each agent lists, reads, edits blocks and comments, while both people type, also in the same block.",
+    "It names a page that does not exist, and it tries to share a page, to make a link and to add a workspace."
   ],
   "expect": [
     "The edits and comments of the agent appear at both people within 2 seconds and are marked as an agent's. Nothing that people type is lost.",
-    "With a view link, reading works and every edit is refused, with the reason and the next step.",
-    "The list holds only shared pages, never another local page.",
-    "A tool that gets a link refuses, names the command with which a person joins, and does not repeat the link.",
-    "Sharing, new links and a new workspace are refused for an agent, with the command to show the person.",
-    "No key and no whole link with a key is in a tool answer, a log or a command line (`ps`).",
+    "The tools and the commands give the same result and the same refusals.",
+    "Sharing, a new link and a new workspace are refused for an agent, with the command to show the person.",
+    "No secret of a link is in a tool answer, a log or a command line (`ps`).",
     "Text in a page or a comment of a guest never wakes an agent."
   ],
   "symptom": [
-    "The agent overwrites the paragraph in which a person types.",
-    "The key of the page is in the transcript of the agent."
+    "The agent overwrites the paragraph in which a person types."
   ],
   "control": "The agent reads the page and finds the text that a person just typed.",
   "needs": {

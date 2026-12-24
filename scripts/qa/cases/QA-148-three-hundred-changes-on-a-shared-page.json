@@ -9,15 +9,15 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer."
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service holds it."
   ],
   "steps": [
     "300 separate changes from the browser of the second person, then 300 from both people and an agent together, on a page of 80 blocks.",
-    "Afterwards: type, comment, lock a block and edit it with an agent, attach a picture on the first computer. Open the page in a new browser."
+    "Afterwards: type, comment, edit a block with an agent, add a picture on the first computer. Open the page in a new browser."
   ],
   "expect": [
-    "No change is refused, on no side, also not a lock or an agent's edit.",
-    "The local page and every browser hold each change once. All pages are equal.",
+    "No change is refused, on no side.",
+    "The service and every browser hold each change once, and all show the same page.",
     "Text still appears within 2 seconds, and a new browser shows the page within 5 seconds."
   ],
   "symptom": [

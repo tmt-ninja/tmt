@@ -8,20 +8,19 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer."
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service holds it."
   ],
   "steps": [
-    "End Colab and Remote on the first computer. The second person opens the link in a new browser profile, reads and edits for a while.",
-    "Change the page on the first computer without a connection to the service, then connect it again."
+    "End Colab and Remote on the first computer. The second person opens the link in a new browser profile, reads, edits and comments for a while. An agent without TMT edits, too.",
+    "Start the first computer again."
   ],
   "expect": [
     "The second person can open, read and edit the page, and see its pictures.",
-    "After the start, the first computer gets every change by itself. Changes of both sides are in the page once, and all pages are equal.",
-    "Comments that were written meanwhile are in the local page, too."
+    "After the start, the first person sees every change and every comment in the local Colab and with `tmt colab`, without doing anything."
   ],
   "symptom": [
     "The guest sees an empty page or an endless wait.",
-    "The local page overwrites the work of the others."
+    "The local Colab shows the old page as if it were the present one."
   ],
   "control": "With the first computer on, the same page opens for the second person.",
   "needs": {

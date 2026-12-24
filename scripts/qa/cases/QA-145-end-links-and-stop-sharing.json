@@ -1,0 +1,42 @@
+{
+  "id": "QA-145",
+  "title": "End one link alone, and stop sharing",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service holds it.",
+    "Two people with the page open, one by each link; an agent at each MCP address."
+  ],
+  "steps": [
+    "End the view link, the edit link and each MCP address, one after another. Use the ended one again: in the open tab, after a reload, by a request made by hand, and in a running MCP session.",
+    "Stop sharing while the others have the page open and type."
+  ],
+  "expect": [
+    "An ended link or address gets nothing new and cannot write, from the moment that the command or the button says it is done. The page tells the person that the link ended.",
+    "The others go on without a break. A new link works and shows the whole page.",
+    "After the stop, no link and no address opens the page.",
+    "The first person still has the page, with the last text and the comments."
+  ],
+  "symptom": [
+    "The owner believes that sharing ended, but an open tab still receives text.",
+    "Stopping throws away what the others wrote."
+  ],
+  "control": "Before the change, each link and each address opens the page.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}

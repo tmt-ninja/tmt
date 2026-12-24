@@ -1,0 +1,45 @@
+{
+  "id": "QA-153",
+  "title": "An agent without TMT reads and edits a shared page over MCP",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service holds it.",
+    "An independent MCP client that speaks HTTP, on an account without TMT. It has only the address that the first person made for it."
+  ],
+  "steps": [
+    "Connect with the edit address: list the tools, read the page, edit, add and delete blocks, and comment, while both people type, also in the same block.",
+    "Connect with the view address and do the same. Connect with an address that lacks its end, and with one that was ended.",
+    "Edit a block with an old revision, send a block of a kind that a guest may not add, send broken arguments, and send the same call twice after a lost answer."
+  ],
+  "expect": [
+    "The client needs nothing but the address. Name and description of each tool are enough to use it right at the first try.",
+    "The edits and comments appear at both people within 2 seconds and are marked as an agent's. Nothing that people type is lost.",
+    "The view address reads, and every edit is refused.",
+    "Each refusal is a proper MCP answer that says what did not happen, why, and the next step. The connection stays usable.",
+    "The same call sent twice changes the page once, or the answer says that it was done already.",
+    "The result is the same as with `tmt colab mcp` on the first computer."
+  ],
+  "symptom": [
+    "The client connects, but its edit overwrites what a person just typed.",
+    "An error is an empty answer, and the agent goes on as if it had worked."
+  ],
+  "control": "The client reads the text that a person just typed.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}

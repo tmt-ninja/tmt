@@ -1,0 +1,45 @@
+{
+  "id": "QA-151",
+  "title": "A link reaches its own page and nothing else",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service holds it.",
+    "The page has a subpage, a link to another page, a block that shows another page, a Chat, older versions and an agent's lock.",
+    "The same service holds a second shared page with links of its own."
+  ],
+  "steps": [
+    "Look at everything that the second person can open, request or receive. Follow the link to the subpage and to the other page.",
+    "By hand, with the edit link and with the MCP address of the first page: list, read, edit and comment on the second page, on its pictures and on pages of the first computer, by every ID and number that can be known.",
+    "Try to share an HTML page."
+  ],
+  "expect": [
+    "The second person gets the title, the icon, the blocks, their pictures, and the comments. Nothing else arrives in the browser, also not hidden.",
+    "Every request for something else is refused, and the refusal does not tell whether it exists.",
+    "The subpage and the other page do not open, and the page says that they are not shared. Their titles do not arrive, except as text of the block itself.",
+    "The service holds only pages that were shared, and nothing about terminals, squads, agents or settings of the first computer.",
+    "A page that cannot be shared is refused with the reason, before anything is sent."
+  ],
+  "symptom": [
+    "The title of a private page is visible to a guest.",
+    "The address of one page also opens another one."
+  ],
+  "control": "Each link opens its own page.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}

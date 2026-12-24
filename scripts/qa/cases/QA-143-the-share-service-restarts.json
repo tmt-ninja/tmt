@@ -8,14 +8,15 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer."
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service holds it."
   ],
   "steps": [
     "End the service in the middle of typing: once in order, once with SIGKILL. Start it after 10 seconds with the same folder."
   ],
   "expect": [
-    "Both people go on typing and are connected again by themselves within 15 seconds after the start, without a reload.",
-    "Every change that the page showed as saved is there after the restart, once. All pages are equal."
+    "Both people are connected again by themselves within 15 seconds after the start, without a reload. An agent's next call works.",
+    "Every change that the page or an MCP answer called saved is there after the restart, once. What was typed meanwhile is there, too.",
+    "The links and the MCP addresses are the same as before."
   ],
   "symptom": [
     "The page says Live and saved, but after the restart the last words are missing."

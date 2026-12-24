@@ -8,16 +8,18 @@
   ],
   "start": [
     "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
-    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer.",
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service holds it.",
     "A line between each person and the service that can be cut."
   ],
   "steps": [
-    "Cut the line of one person for 5 seconds, for 5 minutes, and until that computer slept or its browser was closed. Both people type meanwhile, also in the same paragraph.",
+    "Cut the line of the second person for 5 seconds, for 5 minutes, and until that computer slept or its browser was closed. Both people type meanwhile, also in the same paragraph.",
+    "Cut the line between the first computer and the service. Read and type there in the local Colab, and edit with `tmt colab`.",
     "Cut both lines, type at both, and bring them back in either order."
   ],
   "expect": [
-    "The page says that it is not connected, and that the typing is kept. It goes on by itself when the line is back, without a reload.",
-    "All text of both people is there once. Where both changed the same words, both versions stay. Both pages and the local page are equal."
+    "Each page says that it is not connected and what happens to the typing. It goes on by itself when the line is back, without a reload.",
+    "Everything that a person could type is in the page once afterwards. Where both changed the same words, both versions stay. Both people see the same page.",
+    "A command without the service fails, says so, and writes nowhere else. No second copy of the page appears."
   ],
   "symptom": [
     "The page looks connected while nothing arrives.",
