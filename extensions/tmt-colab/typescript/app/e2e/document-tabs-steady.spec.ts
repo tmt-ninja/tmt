@@ -310,6 +310,105 @@ for (const [width, theme] of [
     expect(await own.boundingBox()).toEqual(rest);
   });
 
+test('a tab let go while its page still loads keeps its new place and opens (#8819)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(4), { wait: 1500 });
+  await shown(page, 1);
+  const row = page.locator('#tabs-fixture [data-document-tab]');
+  const names = () =>
+    row.evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.documentTab!));
+  const [first, second, third, fourth] = (await names()) as [string, string, string, string];
+  const places = await row.evaluateAll((all) => all.map((one) => one.getBoundingClientRect().x));
+  await page.mouse.move(places[1]! + 40, 30);
+  await page.mouse.down();
+  await page.mouse.move(places[2]! + 40, 30, { steps: 4 });
+  await page.mouse.up();
+  const after = [first, third, second, fourth];
+  expect(await names()).toEqual(after);
+  // Its page is still on its way: the new order neither stops it nor is lost with it.
+  const old = page.locator('#tabs-fixture').frameLocator('iframe');
+  await expect(old.getByText(`Body of ${TITLES[1]}`).first()).toBeVisible();
+  await shown(page, 10);
+  await expect(tab(page, 10)).toHaveAttribute('aria-selected', 'true');
+  expect(await names()).toEqual(after);
+  // One visit: Back is the page before it.
+  await page.goBack();
+  await shown(page, 1);
+});
+
+// A tab under the pointer (#8819): those it passes make room, nothing else moves, and what is let go,
+// also over the page's own frame, stands in its place at once.
+for (const [width, theme] of [
+  [1440, 'light'],
+  [980, 'dark'],
+] as const)
+  test(`a dragged tab moves only those it passes at ${width} (#8819)`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'no-preference' });
+    for (const count of [2, 8, 20])
+      await test.step(`${count} tabs`, async () => {
+        await mount(page, at(count));
+        await shown(page, 1);
+        await frames(page);
+        await expect.poll(async () => (await frames(page)).length).toBeGreaterThan(1);
+        const row = page.locator('#tabs-fixture [data-document-tab]');
+        const names = () =>
+          row.evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.documentTab!));
+        const before = await names();
+        const places = await row.evaluateAll((all) =>
+          all.map((one) => one.getBoundingClientRect().x),
+        );
+        const step = places[1]! - places[0]!;
+        const to = Math.min(2, before.length - 1);
+        await page.mouse.move(places[0]! + 40, 30);
+        await page.mouse.down();
+        await page.mouse.move(places[0]! + 40 + to * step, 30, { steps: 12 });
+        await page.waitForTimeout(200);
+        await reviewScreenshot(page, `8819-drag-${count}-tabs-${width}-${theme}.png`);
+        await page.mouse.move(places[0]! + 40 + to * step, 500, { steps: 4 });
+        const during = await frames(page);
+        await page.mouse.up();
+        const after = [...before.slice(1, to + 1), before[0]!, ...before.slice(to + 1)];
+        await expect.poll(names).toEqual(after);
+        await expect(page.locator('#tabs-fixture [data-drag]')).toHaveCount(0);
+        await page.waitForTimeout(200);
+        const later = await frames(page);
+        expect(during.length).toBeGreaterThan(5);
+        const width0 = during[0]!.boxes[before[0]!]![1];
+        for (const frame of [...during, ...later]) {
+          expect(frame.bars).toBe(1);
+          expect(Object.keys(frame.boxes).sort()).toEqual([...before].sort());
+          for (const [at, key] of before.entries()) {
+            const [x, w] = frame.boxes[key]!;
+            expect(Math.abs(w - width0)).toBeLessThanOrEqual(0.5);
+            const [low, high] =
+              at === 0
+                ? [places[0]!, places[to]!]
+                : at <= to
+                  ? [places[at - 1]!, places[at]!]
+                  : [places[at]!, places[at]!];
+            expect(x).toBeGreaterThanOrEqual(low - 0.5);
+            expect(x).toBeLessThanOrEqual(high + 0.5);
+          }
+        }
+        const last = later.at(-1)!;
+        for (const [at, key] of after.entries())
+          expect(Math.abs(last.boxes[key]![0] - places[at]!)).toBeLessThanOrEqual(0.5);
+        // The page did not change; the order stays with another page and Back.
+        await expect(tab(page, 1)).toHaveAttribute('aria-selected', 'true');
+        const other = count === 2 ? 3 : 10;
+        await tab(page, other).click();
+        await shown(page, other);
+        expect(await names()).toEqual(after);
+        await page.goBack();
+        await shown(page, 1);
+        expect(await names()).toEqual(after);
+      });
+  });
+
 test('the phone keeps one button in one place (#8815)', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mount(page, at(8), { wait: 600 });

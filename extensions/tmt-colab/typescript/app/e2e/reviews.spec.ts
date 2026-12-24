@@ -232,6 +232,29 @@ test('an agent resolving the thread does not close the section; Confirm reopens,
   ).toBeVisible();
 });
 
+test('the recorded note replaces its field before the agent is told, and nothing moves after', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 1100 });
+  const card = await mount(page, { sections: 3 });
+  const next = page.locator('[data-inline-review]').nth(1);
+  await card.getByRole('button', { name: 'Needs change…', exact: true }).click();
+  await card.getByLabel('What needs to change', { exact: true }).fill('Say it in one sentence.');
+  await run(page, 'pausePrepare');
+  await card.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(card).toHaveAttribute('data-review-state', 'changes');
+  await expect(card.locator('.review-note')).toHaveText('Say it in one sentence.');
+  await expect(card.locator('textarea')).toHaveCount(0);
+  await expect(card.locator('[aria-busy="true"]').first()).toBeVisible();
+  await reviewLayout(page);
+  const top = () => next.evaluate((node) => node.getBoundingClientRect().top + scrollY);
+  const before = await top();
+  await run(page, 'resumePrepare');
+  await expect(card.locator('[aria-busy="true"]')).toHaveCount(0);
+  await reviewLayout(page);
+  expect(await top()).toBe(before);
+});
+
 test('page HTML cannot close a section, count or draw controls', async ({ page }) => {
   await page.goto(fixturePage);
   await run(page, 'mount');

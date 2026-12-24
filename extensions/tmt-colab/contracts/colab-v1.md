@@ -6586,7 +6586,10 @@ never carries it. Only the page on screen is opened: an inactive tab is a title 
 outside the app has no tabs. The window draws one tab bar beside its pages, never inside one: a page that
 opens, loads or leaves neither adds a bar nor moves a tab (#8815). It shows for one open page too, and
 its "+" opens a chosen page in a tab of its own, or refuses in words when the 4096 characters are full
-(#8814).
+(#8814). A person puts the tabs in another order by dragging one along the bar, with Ctrl+Shift+Left or
+Right on a focused tab, or with Move up and Move down in the menu of a row of the "+N" list or the
+phone's sheet; the new order replaces the history entry too (#8819). A mouse press opens the tab it
+then drags.
 
 ### Browser settings reference (#4710)
 

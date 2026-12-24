@@ -596,6 +596,19 @@ IDs are never reused. A removed case leaves a gap.
   returns to "+". Once a page's heading has scrolled away, its state and to-do count show at the right
   end of the bar, and no tab moves.
 
+### QA-046 Put open tabs in another order
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. On a wide window, open eight pages in tabs. Drag the first tab two places to the right. Drag another
+     one and press Escape before you let go. Click a tab without moving the pointer.
+  2. Focus a tab and press Ctrl+Shift+Right, then Ctrl+Shift+Left. Reload. Open another tab, then go Back.
+  3. On a phone, open the tabs button and use Move up and Move down in a row's menu.
+- **Expected:** With a mouse, the press opens the tab, as in a browser, and the drag moves it. The other
+  tabs make room and nothing else moves. A tab let go before its page has loaded keeps its new place, and
+  the page opens. Escape puts the tab back in its place, and its page stays open. The order stays after a reload.
+
 ## Page store and backup
 
 ### QA-034 Two people type in one paragraph with the page store on
