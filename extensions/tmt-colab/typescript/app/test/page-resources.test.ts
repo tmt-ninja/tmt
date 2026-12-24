@@ -1,5 +1,6 @@
-import { expect, it } from 'vite-plus/test';
+import { expect, it, vi } from 'vite-plus/test';
 import keyVectors from '../../../contracts/vectors/resource-keys-v1.json';
+import * as markdown from '../src/markdown.js';
 import { documentLinks, relatedPages } from '../src/related-pages.js';
 import { projectPageResources } from '../src/page-resources.js';
 import type { CommentView, ThreadView } from '../src/thread-records.js';
@@ -52,6 +53,19 @@ function thread(writer: string, chat: boolean, body: string, at: number): Thread
     comments: [comment],
   };
 }
+
+it('parses only possible links while indexing a conversation for the rail and related pages', async () => {
+  const plain = thread('Ada', false, 'Review **one** of 3/4 tasks in src/app today.', 100);
+  const linked = thread('Lin', true, '[Plan](/colab/p/40000000)', 200);
+  const parse = vi.spyOn(markdown, 'parseMarkdown');
+  try {
+    const rows = await projectPageResources({ threads: [plain, linked] }, context);
+    expect(rows).toMatchObject([{ group: 'colab', title: 'Plan' }]);
+    expect(parse.mock.calls.map(([body]) => body)).toEqual([linked.comments[0]!.body]);
+  } finally {
+    parse.mockRestore();
+  }
+});
 
 it('deduplicates the exact destination across Chat and Comment and keeps first and latest sources', async () => {
   const chat = thread('Ada', true, issue, 100);
