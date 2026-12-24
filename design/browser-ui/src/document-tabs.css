@@ -71,8 +71,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.tmt-ui-document-tabs .tmt-ui-document-tab-sync {
+/* The turning mark stands in the place of the tab's own, so the title stays where it is. */
+.tmt-ui-document-tab-mark {
+  display: grid;
   flex: none;
+  place-items: center;
+}
+.tmt-ui-document-tab-mark > * {
+  grid-area: 1 / 1;
+}
+.tmt-ui-document-tab-mark[data-syncing] > :first-child {
+  visibility: hidden;
+}
+.tmt-ui-document-tabs .tmt-ui-document-tab-sync {
   width: 14px;
   height: 14px;
   color: var(--tmt-ui-color-secondary);
@@ -369,4 +380,25 @@
 }
 .tmt-ui-document-tabs-sheet li[aria-current='page'] {
   background: var(--tmt-ui-surface-hover);
+}
+/* The sheet covers what stands beside the bar too, such as an open side panel. */
+.tmt-ui-shell-bar:has(.tmt-ui-document-tabs-sheet) {
+  z-index: 60;
+}
+/* A short bar in a wide window: the list hangs from its button. */
+@media (min-width: 761px) {
+  .tmt-ui-document-tabs[data-compact] {
+    position: relative;
+  }
+  .tmt-ui-document-tabs-sheet {
+    position: absolute;
+    inset: calc(100% + var(--tmt-ui-space-s)) auto auto 0;
+    width: 320px;
+    max-height: min(70dvh, 480px);
+    border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+    border-radius: var(--tmt-ui-radius-menu);
+  }
+  .tmt-ui-document-tabs-scrim {
+    background: transparent;
+  }
 }

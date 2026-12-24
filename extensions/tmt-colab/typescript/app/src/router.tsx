@@ -20,7 +20,7 @@ import { useMedia } from './use-media.js';
 import { Sheet, SheetContent, SheetTitle, UiTheme } from '@tmt/browser-ui/ui';
 import { PageStatusDetails } from './page-status-details.js';
 import { PageBarSummary, pageStatusIdentity } from './page-bar-summary.js';
-import { PageOutline } from './page-outline.js';
+import { PageOutline, type OutlineAgent } from './page-outline.js';
 import { AskTodoContext, askTodoProgress } from './ask-todo-line.js';
 import { usePageWorkflow } from './use-page-workflow.js';
 import { AddSubpageDialog } from './work-add-dialog.js';
@@ -89,19 +89,20 @@ import {
   type PageHint,
 } from './reading-link.js';
 import {
-  ArrowUpRight,
   Archive,
   ArrowLeft,
+  ArrowUpRight,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
   CopyPlus,
+  Ellipsis,
+  Library,
   ListChecks,
   MessageCircle,
   MessageSquarePlus,
   MessagesSquare,
   MousePointer2,
-  Library,
   X,
 } from 'lucide-react';
 import { moreButtonRect, PageHeaderActions, type PageHeaderAction } from './page-header-actions.js';
@@ -248,7 +249,6 @@ import { BrowserDrawer } from '@tmt/browser-ui/react';
 import {
   BrowserSidePanel,
   BrowserSideRail,
-  useSideRoom,
   type BrowserSideRailItem,
 } from '@tmt/browser-ui/side-rail';
 import { AgentStatusPanel } from './agent-status-panel.js';
@@ -285,7 +285,12 @@ import { SourceDraft } from './use-page-editor.js';
 import { PageSource } from './page-source.js';
 import { useOwnerActivity } from './owner-activity.js';
 import { PageAgentSend, TidyTodos } from './tidy-panel.js';
-import { usePagePanels, windowPanel } from './use-page-panels.js';
+import {
+  rememberWindowPanel,
+  usePagePanels,
+  windowPanel,
+  type WindowPanel,
+} from './use-page-panels.js';
 import { usePanelPush } from './panel-push.js';
 import { StillBlocks } from './still-blocks.js';
 import { useTicketLinks, type TicketTarget } from './use-ticket-links.js';
@@ -297,6 +302,20 @@ import { useTaskCheckbox } from './use-task-checkbox.js';
 import { usePageRenderer, useMockupMount, useBlockSources } from './use-page-renderer.js';
 
 /** The control belongs to trusted chrome; only mode is projected into author content. */
+/** What each page tool looks like, on the page's rail and on the one that holds its place. */
+const pageTools = {
+  chat: { shortLabel: text.chat, icon: <MessageCircle /> },
+  comments: { shortLabel: text.comments, icon: <MessagesSquare /> },
+  select: { shortLabel: text.selectionModeShort, icon: <MousePointer2 /> },
+  tidy: { shortLabel: text.tidyChecklists, icon: <ListChecks /> },
+  resources: { shortLabel: text.resources.tab, icon: <Library /> },
+};
+type PageTool = keyof typeof pageTools;
+/** The tools of the page last on screen. The opening frame draws the same ones (#8815). */
+const LastPageTools = createContext<{ current: readonly PageTool[] }>({
+  current: ['chat', 'comments', 'resources'],
+});
+
 /** The page's tools in the shell's side rail (#7026): Chat, Comments, Selection and Tidy to-dos, in
  * that order, top to bottom on a wide window and left to right in a phone's bottom bar. */
 function PageFloatingActions({
@@ -328,7 +347,8 @@ function PageFloatingActions({
   /** A hosted page's own box, which makes room for the rail (#7064). */
   scope?(): HTMLElement | null;
   /** The rail mounts with the page view, so its place (a phone's bar reserve) is final before the
-   * router restores the scroll; Chat and Comments wait, disabled, until the page can use them. */
+   * router restores the scroll. Its panels open while the page's content is still drawn, so a switch
+   * of pages never greys the openers; they are disabled once the page cannot be used. */
   usable: boolean;
   enabled: boolean;
   panel: PageHeaderAction | null;
@@ -360,7 +380,7 @@ function PageFloatingActions({
 }) {
   // Chat and Comments each open in one action, and opening either leaves Selection mode (#6725).
   // A selection's thread window opens in Comments (#7026), so both stay on the rail throughout.
-  const items: BrowserSideRailItem[] = [
+  const items: (BrowserSideRailItem & { id: PageTool })[] = [
     {
       id: 'chat',
       label: [
@@ -370,8 +390,7 @@ function PageFloatingActions({
       ]
         .filter(Boolean)
         .join(' · '),
-      shortLabel: text.chat,
-      icon: <MessageCircle />,
+      ...pageTools.chat,
       ...(chatProblems ? { count: chatProblems } : {}),
       attention: chatUnread,
       controls: panelId,
@@ -386,8 +405,7 @@ function PageFloatingActions({
       id: 'comments',
       // No open thread draws no number: the name still says (0) (#6731).
       label: `${text.comments}${comments === undefined ? '' : ` (${comments})`}${unseen ? ` · ${text.threadUnseen}` : ''}`,
-      shortLabel: text.comments,
-      icon: <MessagesSquare />,
+      ...pageTools.comments,
       count: comments,
       attention: unseen,
       controls: panelId,
@@ -405,8 +423,7 @@ function PageFloatingActions({
     items.push({
       id: 'select',
       label: text.selectionMode,
-      shortLabel: text.selectionModeShort,
-      icon: <MousePointer2 />,
+      ...pageTools.select,
       pressed: enabled,
       ariaKeyShortcuts: enabled ? 'c Escape' : 'c',
       onActivate: (event) => {
@@ -418,7 +435,7 @@ function PageFloatingActions({
       id: 'tidy',
       label: text.tidyChecklists,
       help: text.tidyChecklistsHelp,
-      icon: <ListChecks />,
+      ...pageTools.tidy,
       controls: panelId,
       expanded: panel === 'tidy',
       disabled: !usable,
@@ -430,8 +447,7 @@ function PageFloatingActions({
   items.push({
     id: 'resources',
     label: `${text.resources.tab}${resources.count === undefined ? '' : ` (${resources.count})`}`,
-    shortLabel: text.resources.tab,
-    icon: <Library />,
+    ...pageTools.resources,
     count: resources.count,
     controls: resources.panelId,
     expanded: panel === 'resources',
@@ -440,6 +456,10 @@ function PageFloatingActions({
     onActivate: (event) => {
       if (event.isTrusted) resources.toggle();
     },
+  });
+  const last = useContext(LastPageTools);
+  useLayoutEffect(() => {
+    last.current = items.map((item) => item.id);
   });
   return (
     <BrowserSideRail
@@ -1182,9 +1202,6 @@ function PageFrame() {
     opening(true);
     return () => opening(false);
   }, [opening]);
-  // The page's rail and the panel the window keeps open come with it: their room stays (#8815).
-  const [node, setNode] = useState<HTMLElement | null>(null);
-  useSideRoom(node, windowPanel() !== null);
   const pageId = useParams({ strict: false }).pageId;
   // The list the space home last loaded, which the quick switcher also shows at once.
   const listed = new SwitcherSourceStore(transport, space).initial();
@@ -1193,7 +1210,7 @@ function PageFrame() {
   useEffect(() => markOpen(openMarks.frame, openMarks.start), []);
   return (
     // The opening frame has no head row: it keeps the bar's offset until the page draws (#7305).
-    <div ref={setNode} data-page-frame="" aria-busy="true" data-shell-head-none>
+    <div data-page-frame="" aria-busy="true" data-shell-head-none>
       <ColabHeader
         page
         pageRoute
@@ -1206,7 +1223,106 @@ function PageFrame() {
           <BusyMark />
         </span>
       </div>
+      <OpeningTools />
     </div>
+  );
+}
+const nothing = () => {};
+/** The rail and the panels of a page on its way, in their places and without its content: a switch of
+ * pages moves and empties nothing around the page (#8815). The choice of a panel is the window's, so
+ * it works while the page loads, and the page then opens as the reader left it. */
+function OpeningTools() {
+  const id = useId();
+  const tools = useContext(LastPageTools).current;
+  const [panel, setPanel] = useState<WindowPanel | null>(windowPanel);
+  const choose = (next: WindowPanel | null) => {
+    rememberWindowPanel(next);
+    setPanel(next);
+  };
+  useEffect(() => {
+    if (!panel) return;
+    // Escape closes the panel from anywhere, as on the page.
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      rememberWindowPanel(null);
+      setPanel(null);
+    };
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, [panel]);
+  const waiting = {
+    body: (
+      // A phone's panel covers the frame's own mark.
+      <div className="page-opening-panel">
+        <BusyMark />
+      </div>
+    ),
+  };
+  const chrome = { aboveRail: true, onDismiss: () => choose(null) };
+  const conversation = panel === 'resources' ? null : panel;
+  return (
+    <>
+      <BrowserSideRail
+        label={text.pageTools}
+        items={tools.map((tool) => ({
+          id: tool,
+          label: pageTools[tool].shortLabel,
+          ...pageTools[tool],
+          ...(tool === 'select'
+            ? { inert: true, onActivate: nothing }
+            : {
+                controls: `${id}-${tool === 'resources' ? 'resources' : 'panel'}`,
+                expanded: panel === tool,
+                onActivate: () => choose(panel === tool ? null : tool),
+              }),
+        }))}
+        end={
+          <span className="page-opening-more" inert>
+            <BrowserIconAction
+              type="button"
+              variant="text"
+              label={text.more}
+              icon={
+                <>
+                  <Ellipsis />
+                  <span className="tmt-side-rail-label">{text.more}</span>
+                </>
+              }
+              onActivate={nothing}
+            />
+          </span>
+        }
+      />
+      <BrowserSidePanel
+        {...chrome}
+        id={`${id}-panel`}
+        open={conversation !== null}
+        label={text.tidy.panel}
+        closeLabel={text.discussionClose}
+        tabs={[
+          { id: 'chat', label: text.chat },
+          { id: 'comments', label: text.comments },
+          ...(tools.includes('tidy') ? [{ id: 'tidy', label: text.tidy.tab }] : []),
+        ].map((tab) => ({
+          ...tab,
+          tabId: `${id}-${tab.id}`,
+          panelId: `${id}-${tab.id}-panel`,
+        }))}
+        current={conversation ?? 'chat'}
+        onTab={(next) => choose(next as WindowPanel)}
+      >
+        {() => waiting}
+      </BrowserSidePanel>
+      <BrowserSidePanel
+        {...chrome}
+        id={`${id}-resources`}
+        open={panel === 'resources'}
+        label={text.resources.tab}
+        closeLabel={text.resources.close}
+        region={waiting}
+      />
+    </>
   );
 }
 /** What the router keeps of an open page. */
@@ -1237,9 +1353,11 @@ const page = createRoute({
     return openedPage(snapshot, signal);
   },
   // The router keeps the old screen until the load resolves; a slow one gets this frame instead.
+  // Its tab says at once that it loads (document-tabs.tsx), so most pages come straight after the one
+  // on screen, without a frame that flashes between the two and holds them up.
   pendingComponent: PageFrame,
-  pendingMs: 150,
-  pendingMinMs: 300,
+  pendingMs: 400,
+  pendingMinMs: 200,
   onEnter: () => markOpen(openMarks.page, openMarks.start),
   // A loaded page owns a live connection that closes when the reader leaves it. The router must not
   // keep the match, or entering the page again shows that closed snapshot as Live while it reloads.
@@ -1417,6 +1535,7 @@ function Shell() {
   // loading: they switch with the new content, never over the old one (#5911). While a slow page
   // draws its opening frame, that frame is the screen.
   const [opening, setOpening] = useState(false);
+  const lastPageTools = useRef<readonly PageTool[]>(['chat', 'comments', 'resources']);
   const pathname = useRouterState({
     select: (state) =>
       opening ? state.location.pathname : (state.resolvedLocation ?? state.location).pathname,
@@ -1465,7 +1584,9 @@ function Shell() {
           )}
           <main className={isPage ? 'page-main' : undefined}>
             <OpeningFrame.Provider value={setOpening}>
-              <Outlet />
+              <LastPageTools.Provider value={lastPageTools}>
+                <Outlet />
+              </LastPageTools.Provider>
             </OpeningFrame.Provider>
           </main>
           {/* The sample notice belongs to the local preview's sample pages only, never to a
@@ -2726,6 +2847,8 @@ function OpenPage({
         (target.isContentEditable || !!target.closest('input,textarea,select,[role="textbox"]'));
       if (
         !event.isTrusted ||
+        // The page that was left stays mounted, not drawn, while the next one loads (#8815).
+        !host.current?.parentElement?.getClientRects().length ||
         quickSwitcherOwner.current?.open ||
         event.defaultPrevented ||
         editing ||
@@ -2804,7 +2927,7 @@ function OpenPage({
   // The layer outlives the last lock: it tells who waited, and marks what changed.
   const blockLocksSeen = useRef<string>(undefined);
   if (editLockLayer.blockLocks.length) blockLocksSeen.current = snapshot.id;
-  const changedLocked = useRef(new Set<string>());
+  const changedLocked = useRef(new Map<string, string>());
   const lockedBlocks = useMemo(
     () => new Set(editLockLayer.blockLocks.flatMap((lock) => lock.blocks)),
     [editLockLayer.blockLocks],
@@ -3205,6 +3328,7 @@ function OpenPage({
     () => new Map((pageSections ?? []).map((section) => [section.id, section])),
     [pageSections],
   );
+  const [outlineAgents, setOutlineAgents] = useState<ReadonlyMap<string, OutlineAgent>>();
   const outlineHeadings = useMemo(
     () =>
       structuredBlocks.flatMap((block) =>
@@ -4521,6 +4645,7 @@ function OpenPage({
                 locate={locateStructuredHeading}
                 sections={pageSections}
                 sectionCounts={outlineExtraCounts}
+                agents={outlineAgents}
                 collapsedRail={railCollapsed}
                 inlinePinFits={structuredPinFits}
                 waiting={waitingQuestions.size}
@@ -4559,7 +4684,7 @@ function OpenPage({
                       blocks={view.blocks}
                       todoNumbers={view.todoNumbers}
                       lockedBlocks={lockedBlocks}
-                      onLockedChange={(block) => changedLocked.current.add(block)}
+                      onLockedChange={(block, locked) => changedLocked.current.set(block, locked)}
                       seq={view.seq}
                       sections={sectionsById}
                       annotations={blockAnchors}
@@ -4648,6 +4773,8 @@ function OpenPage({
                       stage={structuredStage}
                       locks={editLockLayer.blockLocks}
                       changed={changedLocked.current}
+                      headings={outlineHeadings}
+                      onSections={setOutlineAgents}
                     />
                   </Suspense>
                 )}
@@ -4858,7 +4985,7 @@ function OpenPage({
         }
         panelId={sidePanelId}
         scope={environment.toolsScope}
-        usable={canSelect || (state === 'ready' && !liveError)}
+        usable={canSelect || (!liveError && (state === 'ready' || state === 'loading'))}
         enabled={selectionMode}
         panel={panel === 'reference' ? null : panel}
         toggle={() => {

@@ -24,17 +24,30 @@ const lock = (
 });
 
 /** Opens a page of blocks and returns their IDs in page order. */
-async function open(page: Page): Promise<string[]> {
+async function open(page: Page, sections = 6): Promise<string[]> {
   await page.route('**/sdk/mount', (route) => route.fulfill({ status: 204 }));
   await page.goto('/test/ask-page-browser.html');
-  await run(page, 'mount', { structured: true, structuredOutline: true, outlineSections: 6 });
-  await expect(page.getByRole('heading', { name: 'Section 6' })).toBeAttached();
+  await run(page, 'mount', {
+    structured: true,
+    structuredOutline: true,
+    outlineSections: sections,
+  });
+  await expect(
+    page.getByRole('heading', { name: `Section ${sections}`, exact: true }),
+  ).toBeAttached();
   await page.evaluate(() => {
-    const shifts: number[] = [];
+    const shifts: string[] = [];
     Object.assign(window, { shifts });
     new PerformanceObserver((list) => {
-      for (const entry of list.getEntries())
-        shifts.push((entry as PerformanceEntry & { value: number }).value);
+      for (const entry of list.getEntries()) {
+        const { value, sources } = entry as PerformanceEntry & {
+          value: number;
+          sources: { node?: Node }[];
+        };
+        shifts.push(
+          `${value}: ${sources.map(({ node }) => (node as Element | null)?.className ?? node?.textContent).join(', ')}`,
+        );
+      }
     }).observe({ type: 'layout-shift' });
   });
   return page
@@ -52,17 +65,15 @@ const places = (page: Page) =>
     }),
   }));
 const shifts = (page: Page) =>
-  page.evaluate(() => (window as unknown as { shifts: number[] }).shifts);
+  page.evaluate(() => (window as unknown as { shifts: string[] }).shifts);
 const frames = (page: Page) => page.getByTestId('block-lock');
 const label = (page: Page) => page.locator('.block-lock-who');
-/** The label and each frame's name are all in the clear. A phone shows the label only when no frame is in sight. */
-async function namesApart(page: Page) {
-  const phone = page.viewportSize()!.width <= 640;
-  await expect(label(page)).toBeVisible({ visible: !phone });
-  const names = [
-    ...(phone ? [] : [label(page)]),
-    ...(await page.locator('.block-lock-chip').all()),
-  ];
+/** Each agent's name is on screen once: on its first region in sight, or in the label while none is.
+ * The names are all in the clear. */
+async function namesApart(page: Page, agents: string[]) {
+  const names = await page.locator('.block-lock-who, .block-lock-chip:visible').all();
+  const said = (await Promise.all(names.map((name) => name.innerText()))).join(' ');
+  for (const agent of agents) expect(said.split(agent), agent).toHaveLength(2);
   expect(names.length).toBeGreaterThan(0);
   const boxes = await Promise.all(names.map(async (name) => (await name.boundingBox())!));
   for (const [at, a] of boxes.entries())
@@ -81,15 +92,12 @@ for (const width of [1440, 390])
     await page.setViewportSize({ width, height: 900 });
     const ids = await open(page);
     const before = await places(page);
-    // Two neighbours share a frame; a free block between them and the third splits it.
+    // One lock is one region: the free block between its blocks belongs to it (#8818).
     await run(page, 'setEditLocks', [lock([ids[0], ids[1], ids[3]])]);
-    await expect(frames(page)).toHaveCount(2);
+    await expect(frames(page)).toHaveCount(1);
     await expect(frames(page).first()).toContainText('gui-claude');
-    await expect(label(page)).toHaveText('gui-claude is changing 3 blocks');
-    for (const [index, covered] of [
-      [0, [ids[0], ids[1]]],
-      [1, [ids[3]]],
-    ] as const) {
+    await expect(label(page)).toHaveCount(0);
+    for (const [index, covered] of [[0, ids.slice(0, 4)]] as const) {
       const frame = (await frames(page).nth(index).boundingBox())!;
       for (const id of covered) {
         const box = (await page.locator(`[data-block-id="${id}"]`).boundingBox())!;
@@ -99,7 +107,7 @@ for (const width of [1440, 390])
         expect(frame.x + frame.width).toBeGreaterThanOrEqual(box.x + box.width);
       }
     }
-    await namesApart(page);
+    await namesApart(page, ['gui-claude']);
     expect(await places(page)).toEqual(before);
     await page.screenshot({ path: info.outputPath(`locked-${width}.png`) });
     // The lock grows, a second agent joins, and both let go.
@@ -113,8 +121,7 @@ for (const width of [1440, 390])
     );
     expect(new Set(tones).size).toBe(2);
     expect(await places(page)).toEqual(before);
-    await namesApart(page);
-    await expect(label(page)).toHaveText('gui-claude and 1 more are changing 5 blocks');
+    await namesApart(page, ['gui-claude', 'gui-codex']);
     await page.screenshot({ path: info.outputPath(`two-agents-${width}.png`) });
     await run(page, 'setEditLocks', [
       lock(ids.slice(0, 4), { revision: '3', released: true }),
@@ -239,27 +246,28 @@ for (const theme of ['light', 'dark'] as const)
     await page.screenshot({ path: info.outputPath(`tall-390-${theme}.png`) });
     await page.setViewportSize({ width: 1440, height: 500 });
     await page.evaluate(() => window.scrollTo(0, 0));
-    await expect(label(page)).toBeVisible();
-    await namesApart(page);
+    await expect(label(page)).toHaveCount(0);
+    await namesApart(page, ['gui-claude']);
   });
 
 for (const theme of ['light', 'dark'] as const)
   for (const width of [1440, 390])
-    test(`eight frames stay readable at ${width} in ${theme}, and the label walks through them`, async ({
+    test(`eight places far apart stay readable at ${width} in ${theme}, and the label goes to them`, async ({
       page,
     }, info) => {
       await page.setViewportSize({ width, height: 900 });
       await page.addInitScript((value) => localStorage.setItem('tmt-ui-theme', value), theme);
       await page.emulateMedia({ colorScheme: theme });
-      const ids = await open(page);
-      const every = ids.filter((_, at) => at % 2 === 0).slice(0, 8);
+      const ids = await open(page, 36);
+      const every = ids.filter((_, at) => at % 6 === 0).slice(0, 8);
       expect(every).toHaveLength(8);
       await run(page, 'setEditLocks', [
         lock(every.slice(0, 4)),
         lock(every.slice(4), { agent: 2, name: 'gui-codex' }),
       ]);
       await expect(frames(page)).toHaveCount(8);
-      await namesApart(page);
+      await expect(label(page)).toHaveText('gui-codex is changing 4 blocks');
+      await namesApart(page, ['gui-claude', 'gui-codex']);
       // Each colour drawn over what is behind it, as the screen mixes them.
       const { dark, ratios } = await page.evaluate(() => {
         const context = document.createElement('canvas').getContext('2d')!;
@@ -296,20 +304,27 @@ for (const theme of ['light', 'dark'] as const)
       expect(ratios).toHaveLength(16);
       expect(Math.min(...ratios)).toBeGreaterThanOrEqual(4.5);
       await page.screenshot({ path: info.outputPath(`eight-${width}-${theme}.png`) });
-      if (width === 390) {
-        // No frame is left in sight at the end of the page: the label comes, and goes to the first.
-        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-        await expect(label(page)).toBeInViewport({ ratio: 1 });
-        await page.screenshot({ path: info.outputPath(`none-in-sight-${theme}.png`) });
-        await label(page).click();
-        await expect(frames(page).first()).toBeInViewport();
-        await expect(label(page)).toBeHidden();
-        return;
-      }
-      for (const at of [0, 1, 2]) {
-        await label(page).click();
-        await expect(frames(page).nth(at)).toBeInViewport();
-      }
+      await label(page).click();
+      await expect(frames(page).nth(4)).toBeInViewport();
+      // Scrolling settles first: the names change while it runs.
+      await expect
+        .poll(() =>
+          page.evaluate(async () => {
+            const from = scrollY;
+            for (let n = 0; n < 5; n++) await new Promise(requestAnimationFrame);
+            return scrollY === from;
+          }),
+        )
+        .toBe(true);
+      await namesApart(page, ['gui-claude', 'gui-codex']);
+      // No region is in sight at the end of the page: the label speaks for both, and leads back.
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await expect(label(page)).toHaveText('gui-claude and 1 more are changing 8 blocks');
+      await expect(label(page)).toBeInViewport({ ratio: 1 });
+      await expect(page.locator('.block-lock-chip:visible')).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath(`none-in-sight-${width}-${theme}.png`) });
+      await label(page).click();
+      await expect(page.locator('.block-lock-chip:visible').first()).toBeInViewport();
     });
 
 for (const width of [1440, 980, 760])
@@ -333,13 +348,16 @@ for (const width of [1440, 980, 760])
           const { left, top, right, bottom } = node.getBoundingClientRect();
           return { left, top, right, bottom };
         };
+        const label = document.querySelector('.block-lock-who');
         return {
-          who: box(document.querySelector('.block-lock-who')!),
-          bar: parseFloat(getComputedStyle(document.querySelector('.block-lock-who')!).top) - 8,
-          chips: [...document.querySelectorAll('.block-lock-chip')].map(box),
+          who: label && box(label),
+          bar: label ? parseFloat(getComputedStyle(label).top) - 8 : 0,
+          chips: [...document.querySelectorAll('.block-lock-chip')]
+            .filter((chip) => getComputedStyle(chip).visibility === 'visible')
+            .map(box),
         };
       });
-      if (who.right === who.left) continue;
+      if (!who) continue;
       seen++;
       expect(who.top, `at ${y}`).toBeGreaterThanOrEqual(bar);
       expect(who.right, `at ${y}`).toBeLessThanOrEqual(width);

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { commentsAction } from '../test/page-actions.js';
 import { backToPageList } from '../test/home-list.js';
 import { reviewScreenshot } from './captures.js';
 
@@ -373,6 +374,227 @@ for (const wait of [0, 600])
     }
   });
 
+for (const [width, wait] of [
+  [1440, 0],
+  [1440, 1500],
+  [980, 1500],
+  [390, 1500],
+] as const)
+  test(`an open panel and the page tools stay on screen at ${width} while a page loads for ${wait} ms (#8815)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'comments'));
+    await mount(page, at(8), { wait });
+    await shown(page, 1);
+    const view = page.locator('#tabs-fixture');
+    const panel = view.locator('.tmt-side-panel:not([hidden])');
+    const opener = view.locator('.tmt-side-rail [data-id="comments"] button');
+    await expect(panel).toBeVisible();
+    await expect(opener).toBeEnabled();
+    // Every frame: where the panel and the tools are, and how their buttons look.
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      Object.assign(window, { sideSeen: seen });
+      const place = (node: Element | null) => {
+        if (!node) return 'absent';
+        const { left, top, width, height } = node.getBoundingClientRect();
+        return [left, top, width, height].map(Math.round).join(' ');
+      };
+      // While a page waits, the last one is still in the document and not drawn: only what is drawn
+      // counts, and it is there once.
+      const drawn = (selector: string) => {
+        const nodes = [...document.querySelectorAll(`#tabs-fixture ${selector}`)].filter(
+          (node) => node.getClientRects().length > 0,
+        );
+        return nodes.length === 1 ? nodes[0] : null;
+      };
+      const read = () => {
+        const look = ['chat', 'comments', 'resources'].map((id) => {
+          const button = drawn(`.tmt-side-rail [data-id="${id}"] button`);
+          if (!button) return `${id} absent`;
+          const { color, backgroundColor, opacity } = getComputedStyle(button);
+          return `${id} ${color} ${backgroundColor} ${opacity}`;
+        });
+        const line = [
+          `panel ${place(drawn('.tmt-side-panel:not([hidden])'))}`,
+          `rail ${place(drawn('.tmt-side-rail'))}`,
+          ...look,
+        ].join(' | ');
+        if (seen.at(-1) !== line) seen.push(line);
+        requestAnimationFrame(read);
+      };
+      read();
+    });
+    if (width === 390) {
+      // The sheet covers the page, never the button that lists the tabs.
+      await view.getByRole('button', { name: '8 tabs' }).click();
+      await page
+        .getByRole('dialog', { name: '8 tabs' })
+        .getByRole('button', { name: TITLES[3], exact: true })
+        .click();
+    } else if (width === 980) {
+      // The panel leaves this bar too little for a row of tabs: its count opens the list.
+      await view.getByRole('button', { name: '8 tabs' }).click();
+      await page
+        .getByRole('dialog', { name: '8 tabs' })
+        .getByRole('button', { name: TITLES[3], exact: true })
+        .click();
+    } else await tab(page, 3).click();
+    if (wait) {
+      await expect(view.locator('[data-page-frame]')).toBeVisible();
+      await reviewScreenshot(page, `8815-panel-while-loading-${width}.png`);
+    }
+    await expect(view.locator('[data-block-id]').first()).toBeAttached();
+    await expect(opener).toBeEnabled();
+    const seen = await page.evaluate(() => (window as unknown as { sideSeen: string[] }).sideSeen);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).not.toContain('absent');
+  });
+
+for (const [action, after] of [
+  ['close', null],
+  ['Escape', null],
+  ['Chat', 'Chat'],
+] as const)
+  test(`${action} works on the panel while a page loads, and the page keeps it (#8815)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'comments'));
+    await mount(page, at(8), { wait: 2500 });
+    await shown(page, 1);
+    const view = page.locator('#tabs-fixture');
+    const panel = view.getByRole('complementary', { name: 'Page panel' });
+    await expect(panel).toBeVisible();
+    await tab(page, 3).click();
+    await expect(view.locator('[data-page-frame]')).toBeVisible();
+    // The empty panel takes no focus from the tab that was chosen.
+    await expect(tab(page, 3)).toBeFocused();
+    if (action === 'Escape') await page.keyboard.press('Escape');
+    else if (action === 'Chat') await panel.getByRole('tab', { name: 'Chat' }).click();
+    else await panel.getByRole('button', { name: 'Close' }).click();
+    const settled = async () => {
+      if (after) await expect(panel.getByRole('tab', { selected: true })).toHaveText(after);
+      else await expect(panel).toBeHidden();
+    };
+    await settled();
+    await expect(view.locator('[data-page-frame]')).toBeVisible();
+    await shown(page, 3);
+    await expect(view.locator('[data-page-frame]')).toHaveCount(0);
+    await settled();
+  });
+
+for (const panel of ['chat', 'comments'])
+  test(`the chosen tab keeps the focus when a slow page arrives beside ${panel} (#8815)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.addInitScript(
+      (panel) => sessionStorage.setItem('tmt:colab:side-panel', panel),
+      panel,
+    );
+    await mount(page, at(8), { wait: 900 });
+    await shown(page, 1);
+    await tab(page, 3).click();
+    await shown(page, 3);
+    await expect(page.locator('#tabs-fixture [data-page-frame]')).toHaveCount(0);
+    await expect(tab(page, 3)).toBeFocused();
+  });
+
+for (const width of [761, 980, 1279])
+  for (const theme of ['light', 'dark'] as const)
+    test(`an open panel covers no tab at ${width} in ${theme} (#8815)`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme });
+      await page.addInitScript(() => sessionStorage.setItem('tmt:colab:side-panel', 'comments'));
+      await mount(page, at(8));
+      await shown(page, 1);
+      const view = page.locator('#tabs-fixture');
+      const panel = view.locator('.tmt-side-panel:not([hidden])');
+      await expect(panel).toBeVisible();
+      await reviewScreenshot(page, `8815-panel-beside-tabs-${width}-${theme}.png`);
+      const edge = (await panel.boundingBox())!.x;
+      const ends = await view
+        .locator('.tmt-ui-document-tabs')
+        .evaluateAll((bars) =>
+          bars.flatMap((bar) =>
+            [bar, ...bar.querySelectorAll('[data-document-tab], .tmt-ui-document-tabs-more')]
+              .filter((node) => node.getClientRects().length)
+              .map((node) => node.getBoundingClientRect().right),
+          ),
+        );
+      expect(ends.length).toBeGreaterThan(1);
+      expect(Math.max(...ends)).toBeLessThanOrEqual(edge);
+      // Every other page is still one list away, and the panel does not cover the list.
+      await view.locator('.tmt-ui-document-tabs-more > button').click();
+      await reviewScreenshot(page, `8815-panel-beside-list-${width}-${theme}.png`);
+      await view
+        .locator('.tmt-ui-document-tabs-list')
+        .getByRole('button', { name: TITLES[4], exact: true })
+        .click();
+      await shown(page, 4);
+      await expect(panel).toBeVisible();
+    });
+
+for (const width of [1440, 980])
+  test(`a panel that opens, turns round and closes keeps one bar of tabs at ${width} (#8815)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await mount(page, at(8));
+    await shown(page, 1);
+    const view = page.locator('#tabs-fixture');
+    const comments = commentsAction(view);
+    const panel = view.locator('.tmt-side-panel[aria-label="Page panel"]');
+    const settle = () => expect(page.locator('[data-side-panel-moving]')).toHaveCount(0);
+    await settle();
+    const before = (await frames(page)).at(-1)!;
+    await comments.click();
+    await expect(panel).toBeVisible();
+    await comments.click();
+    await comments.click();
+    await settle();
+    await expect(panel).toBeVisible();
+    await comments.click();
+    await settle();
+    await expect(panel).toBeHidden();
+    const seen = await frames(page);
+    // The bar gives the panel its room, so its tabs can be fewer for a while: never a second bar,
+    // and none is drawn past the one before it.
+    expect(seen.filter((frame) => frame.bars !== 1)).toEqual([]);
+    for (const frame of seen) {
+      const boxes = Object.values(frame.boxes).sort((a, b) => a[0] - b[0]);
+      for (const [n, [left]] of boxes.entries())
+        if (n) expect(left).toBeGreaterThanOrEqual(boxes[n - 1]![0] + boxes[n - 1]![1]);
+    }
+    expect(seen.at(-1)!.boxes).toEqual(before.boxes);
+    expect(seen.at(-1)!.chosen).toBe(before.chosen);
+  });
+
+test('the chosen tab turns a mark in place of its own while its page loads (#8815)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await mount(page, at(4), { wait: 2000 });
+  await shown(page, 1);
+  const title = tab(page, 3).locator('.tmt-ui-document-tab-title');
+  const place = await title.boundingBox();
+  await tab(page, 3).click();
+  const mark = tab(page, 3).locator('.tmt-ui-document-tab-sync');
+  await expect(mark).toBeVisible();
+  const turn = () => mark.evaluate((node) => getComputedStyle(node).rotate);
+  const from = await turn();
+  await expect.poll(turn).not.toBe(from);
+  expect(await title.boundingBox()).toEqual(place);
+  await shown(page, 3);
+  await expect(mark).toHaveCount(0);
+  expect(await title.boundingBox()).toEqual(place);
+});
+
 for (const [width, theme] of [
   [1440, 'light'],
   [980, 'dark'],
@@ -436,4 +658,39 @@ test('a page chosen from "+N" by keyboard gives its tab the focus (#8815)', asyn
   await page.keyboard.press('Enter');
   await shown(page, 20);
   await expect(tab(page, 20)).toBeFocused();
+});
+
+test('the pointer leaves the focus on the strip: a close, "+N" and the phone list (#8815)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(20), { wait: 400 });
+  await shown(page, 1);
+  // The page on screen, closed by its button: its neighbour is chosen.
+  await tab(page, 1).hover();
+  await tab(page, 1)
+    .getByRole('button', { name: /^Close/ })
+    .click();
+  await shown(page, 10);
+  await expect(tab(page, 10)).toBeFocused();
+  // One behind it: the chosen tab stays chosen.
+  await tab(page, 3).hover();
+  await tab(page, 3)
+    .getByRole('button', { name: /^Close/ })
+    .click();
+  await expect(tab(page, 3)).toHaveCount(0);
+  await expect(tab(page, 10)).toBeFocused();
+  await page.getByRole('button', { name: /^\d+ more tabs/ }).click();
+  await page
+    .getByRole('list', { name: /more tabs/ })
+    .getByRole('button', { name: 'Topic 20', exact: true })
+    .click();
+  await shown(page, 20);
+  await expect(tab(page, 20)).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const count = page.locator('#tabs-fixture').getByRole('button', { name: /^\d+ tabs$/ });
+  await count.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Topic 15', exact: true }).click();
+  await shown(page, 15);
+  await expect(count).toBeFocused();
 });
