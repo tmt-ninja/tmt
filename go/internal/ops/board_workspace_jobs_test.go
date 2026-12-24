@@ -36,8 +36,28 @@ func TestRenamingAMemberTypesReviewsAndAppliesThroughTheLane(t *testing.T) {
 	if !strings.Contains(string(raw), `"operation":"identity.rename"`) || !strings.Contains(string(raw), `"name":"worker-two"`) {
 		t.Fatalf("request = %s", raw)
 	}
-	if app.form.stage != stageResult || !strings.HasPrefix(app.form.result, `Renamed: "worker-two".`) {
+	if app.form.stage != stageResult || !strings.HasPrefix(app.form.result, "worker is worker-two now.") {
 		t.Fatalf("result = %v %q", app.form.stage, app.form.result)
+	}
+}
+
+func TestARenameResultNamesTheAgentWithoutItsUUID(t *testing.T) {
+	for _, c := range []struct {
+		outcome, name string
+		err           *SquadError
+		want          string
+	}{
+		{"applied", "worker-two", nil, "worker is worker-two now."},
+		{"conflict", "competitor", nil, "Not renamed: somebody renamed worker to competitor in the meantime."},
+		{"not-found", "", nil, "Not renamed: worker was deleted"},
+		{"", "", newError("NAME_ALREADY_ACTIVE", "Taken."), "Not renamed: Taken. Nothing"},
+		{"", "", newError("TIMEOUT", "No answer."), "It is not known whether worker was renamed: No answer. Nothing"},
+	} {
+		app := crudCase(t, "crud-rename-pending", boardLooks()[0].look)
+		app.finishedMemberRename(*app.form.operation.rename, c.outcome, c.name, true, c.err)
+		if text := app.form.result; !strings.HasPrefix(text, c.want) || strings.Contains(text, sceneMember) || strings.Contains(text, "UUID") {
+			t.Fatalf("%s: %q", c.outcome, text)
+		}
 	}
 }
 

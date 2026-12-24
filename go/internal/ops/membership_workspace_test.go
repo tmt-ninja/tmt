@@ -54,11 +54,68 @@ func TestAddingAMemberRefusesOnlyItselfOrADeletedSquad(t *testing.T) {
 	}
 }
 
-func TestAReviewedRoomThatChangedIsNotWritten(t *testing.T) {
-	core := fakeTMT(t, `printf '%s\n' '{"room":{"id":"r1","name":"squad-core","revision":4,"retired":false}}'`)
+func TestAReviewedSquadThatWasRenamedIsNotWritten(t *testing.T) {
+	core := fakeTMT(t, `printf '%s\n' '{"room":{"id":"r1","name":"squad-other","revision":4,"retired":false}}'`)
 	_, err := applyWorkspace(core, nil, &workspaceOperation{kind: "rename-squad", room: &roomTarget{"r1", "core", 3}, name: "next"}, nil)
-	if err == nil || err.Code != "ROOM_REVISION_CONFLICT" || err.Message != "The displayed squad changed; close and refresh before applying." {
+	if err == nil || err.Code != "ROOM_REVISION_CONFLICT" || err.Message != "Squad core was renamed or deleted in the meantime. Nothing was changed." {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// Somebody joined or left after the review, so the room is at a later
+// revision. Neither the lead, the name nor a deletion depends on that.
+func TestAReviewedChangeGoesOnWhenOthersJoinedOrLeft(t *testing.T) {
+	t.Run("lead", func(t *testing.T) {
+		f := newMemberFixture(t, rosterMember("sol", Obj()), rosterMember("joined", Obj()))
+		f.put(t, "room", `{"room":{"id":"room","name":"squad-p","revision":9,"retired":false}}`)
+		f.put(t, "leads", `"sol"`)
+		config, _ := LoadConfig(f.core)
+		outcome, err := applyWorkspace(f.core, config, &workspaceOperation{kind: "lead", room: &roomTarget{"room", "p", 3}, member: ptr("sol")}, nil)
+		if err != nil || !outcome.Complete || !strings.Contains(f.calls(), "identity meta set") {
+			t.Fatalf("%v %s\n%s", err, Encode(outcome.Document), f.calls())
+		}
+	})
+	t.Run("rename", func(t *testing.T) {
+		_, core, config := newRenameFixture(t, "")
+		outcome, err := applyWorkspace(core, config, &workspaceOperation{kind: "rename-squad", room: &roomTarget{departRoom, "old", 1}, name: "new-name"}, nil)
+		if err != nil || !outcome.Complete {
+			t.Fatal(err, Encode(outcome.Document))
+		}
+	})
+	t.Run("delete", func(t *testing.T) {
+		_, core := newDeleteFixture(t)
+		outcome, err := applyWorkspace(core, nil, &workspaceOperation{kind: "delete-squad", room: &roomTarget{departRoom, "product", 1}, members: []string{departWorker}}, nil)
+		if err != nil || !outcome.Complete {
+			t.Fatal(err, Encode(outcome.Document))
+		}
+	})
+	t.Run("edit", func(t *testing.T) {
+		app := sceneBoard(t, boardLooks()[0].look)
+		app.workspace.Selected = ptr(squadTarget(sceneRoom))
+		edit := &memberEdit{actor: app.view.meID, target: editTarget{squad: &roomTarget{sceneRoom, "product", 1}, selection: squadTarget(sceneRoom)}}
+		if problem := edit.currentError(app); problem != "" {
+			t.Fatal(problem)
+		}
+	})
+}
+
+func TestADeletionNamesWhoJoinedOrLeftSinceItsReview(t *testing.T) {
+	const gone = "99999999-9999-4999-8999-999999999999"
+	for _, c := range []struct {
+		reviewed []string
+		want     string
+	}{
+		{nil, "worker joined in the meantime. Review the squad again, then delete it."},
+		{[]string{departWorker, gone}, "worker left in the meantime. Review the squad again, then delete it."},
+	} {
+		root, core := newDeleteFixture(t)
+		_, err := applyWorkspace(core, nil, &workspaceOperation{kind: "delete-squad", room: &roomTarget{departRoom, "product", 4}, members: c.reviewed}, nil)
+		if err == nil || err.Message != c.want {
+			t.Fatalf("err = %v", err)
+		}
+		if calls, _ := os.ReadFile(filepath.Join(root, "calls")); strings.Contains(string(calls), "room leave") || strings.Contains(string(calls), "rooms.retire") {
+			t.Fatalf("a refused deletion wrote:\n%s", calls)
+		}
 	}
 }
 

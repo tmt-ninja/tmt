@@ -787,26 +787,24 @@ func (a *boardApp) finishedMemberRename(request renameRequest, outcome string, n
 		draft.operation.rename == nil || *draft.operation.rename != request {
 		return
 	}
-	id := request.identityID
+	was := request.expectedName
 	var message string
 	switch {
 	case err != nil:
-		lead := "Unknown"
+		lead := "It is not known whether " + was + " was renamed"
 		switch err.Code {
 		case "INVALID_NAME", "NAME_ALREADY_ACTIVE", "API_INPUT_INVALID", "STORAGE_NOT_WRITABLE":
-			lead = "Not applied"
+			lead = "Not renamed"
 		}
-		message = lead + ": " + err.Message + ". Identity UUID: " + id + ". Close and refresh before a new explicit review. Nothing is retried automatically."
+		message = lead + ": " + strings.TrimSuffix(err.Message, ".") + ". Nothing is retried automatically."
+	case outcome == "applied" && changed:
+		message = was + " is " + name + " now. It keeps its squads, history and timers."
 	case outcome == "applied":
-		lead := "Name unchanged"
-		if changed {
-			lead = "Renamed"
-		}
-		message = lead + ": " + strconv.Quote(name) + ". Identity UUID: " + id + ". The public workspace will refresh; bindings, memberships, history, drafts and timers stay with this identity."
+		message = "Nothing to change: the name is " + name + " already."
 	case outcome == "conflict":
-		message = "Not applied: the current name is " + strconv.Quote(name) + ". Identity UUID: " + id + ". Close and refresh, then review a new rename explicitly. The old review cannot be submitted again."
+		message = "Not renamed: somebody renamed " + was + " to " + name + " in the meantime. Close, then rename " + name + " if you still want to."
 	default:
-		message = "Not applied: this identity is missing or retired. Identity UUID: " + id + ". No same-name successor was selected."
+		message = "Not renamed: " + was + " was deleted in the meantime."
 	}
 	message = safe(message)
 	draft.stage, draft.result = stageResult, message
