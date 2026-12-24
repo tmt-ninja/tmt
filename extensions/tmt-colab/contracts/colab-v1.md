@@ -8209,7 +8209,8 @@ codes apply; failures exit 1. The browser home empty state names this command.
 `tmt colab page read <page> [--json]` captures existing state through the
 owner-authenticated fold and isolated decoder. Raw stdout is exact admitted UTF-8
 source, without an added newline; stderr carries the verified head, epoch and
-page revision. JSON is `{spaceId,pageId,source,title,epoch,membershipHead,
+page revision. A page of blocks and a dashboard have no source: without `--json` the command refuses
+with `COLAB_INPUT_INVALID` and names the command that reads them. JSON is `{spaceId,pageId,source,title,epoch,membershipHead,
 revision,memoryLimit,usage}` (`usage` is defined under
 [Page usage and requested compaction](#page-usage-and-requested-compaction-2846)) with optional bounded `publisherAgent` and `originalAuthor` and optional complete `creationRecipient`, omitted
 when absent. `membershipHead` is `{revision,statementHash}` with decimal
