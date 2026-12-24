@@ -151,6 +151,11 @@ test('a lost answer is read, and the change is not sent again', async ({ page })
 for (const width of [1440, 390])
   test(`an invalid value can be replaced at ${width}`, async ({ page }) => {
     await open(page, 'strained-editable', width, 'dark');
+    const keep = row(page, 'exchange.retentionDays');
+    await expect(keep.locator('option:checked')).toHaveText('Invalid value');
     await expect(page.locator('html')).toHaveJSProperty('scrollWidth', width);
     await capture(page, `edit-strained-${width}-dark`);
+    await keep.getByRole('combobox').selectOption({ label: '7 days' });
+    await expect(status(page, 'exchange.retentionDays')).toHaveText('Saved');
+    await expect(keep).not.toContainText('Invalid value');
   });

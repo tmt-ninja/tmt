@@ -584,6 +584,8 @@ export function sampleRemote(mode: string): CoreSettings | undefined {
   const groups = structuredClone(mode === 'strained-editable' ? strainedGroups() : catalogGroups);
   const find = (key: string) =>
     groups.flatMap(({ settings }) => settings).find((setting) => setting.key === key)!;
+  if (mode === 'strained-editable')
+    Object.assign(find('exchange.retentionDays'), { changed: true, invalid: true });
   const put = (key: string, value: CoreValue | null) => {
     const setting = find(key);
     const { unit } = setting;
