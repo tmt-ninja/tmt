@@ -252,9 +252,7 @@ export interface StructuredPageProps {
   /** Renders a mockup's page source in the sandboxed render frame inside `host` (the router's
    * renderer, with HTML pages' admission); absent draws the mockup unavailable. */
   mountMockup?: MountMockup;
-  diagramTellLabel?: string;
-  /** Why Tell waits, while the page's agent is busy (#7157). */
-  diagramTellBlocked?: string;
+  /** Offered while the page's facts say `diagramTell`. */
   onTellDiagram?(id: string, message: string, trigger: HTMLElement): void;
   /** A to-do's checkbox was ticked or cleared. */
   onChecked?(id: string, checked: boolean): void;
@@ -2360,6 +2358,19 @@ function TodoNumber({ block }: { block: string }) {
   );
 }
 
+function PageDiagram({
+  onTell,
+  ...props
+}: Omit<ComponentProps<typeof DiagramBlock>, 'tellLabel' | 'tellBlocked'>) {
+  const tell = usePageFact('diagramTell');
+  return (
+    <DiagramBlock
+      {...props}
+      {...(tell && { tellLabel: tell.label, tellBlocked: tell.blocked, onTell })}
+    />
+  );
+}
+
 function PageWorkBundle({
   bundle,
   onOpenTicket,
@@ -2565,21 +2576,15 @@ function Content({
       return <ChartBlock {...(block.props as unknown as ChartBlockProps)} />;
     case 'diagram':
       return (
-        <DiagramBlock
+        <PageDiagram
           id={block.id}
           title={typeof block.props.title === 'string' ? block.props.title : undefined}
           source={block.text ?? ''}
           editing={typing}
-          tellLabel={rest.diagramTellLabel}
-          tellBlocked={rest.diagramTellBlocked}
-          onTell={
-            rest.onTellDiagram
-              ? (message, trigger) => rest.onTellDiagram?.(block.id, message, trigger)
-              : undefined
-          }
+          onTell={(message, trigger) => rest.onTellDiagram?.(block.id, message, trigger)}
         >
           {text}
-        </DiagramBlock>
+        </PageDiagram>
       );
     case 'page-view': {
       const spec = pageViewSpec(block);

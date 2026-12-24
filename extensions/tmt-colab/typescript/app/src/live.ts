@@ -793,11 +793,14 @@ export class Live implements PageBinding {
             // Share immutable decoder trees with the connection, including on a
             // page-store-only publication where neither tree has changed.
             const { blocks, own, ...rest } = value;
+            // A comment, or this person's own records, leave the content where it was in the order.
+            if (blocks !== this.#admitted.blocks || rest.source !== this.#admitted.source)
+              this.texts.order++;
             this.#admitted = {
               ...structuredClone(rest),
               ...(blocks && { blocks: shareTree(blocks) }),
               ...(own && { own: shareTree(own) }),
-              seq: ++this.texts.order,
+              seq: this.texts.order,
             };
             this.#refreshWorkFacts();
             void this.#refreshTodoNumbers(value);

@@ -15,6 +15,9 @@ export interface PageFacts {
   /** The person may annotate the blocks now. */
   annotatable?: boolean;
   annotations?: ReadonlyMap<string, readonly StructuredAnnotation[]>;
+  /** Telling the page's agent about a broken diagram: its label, and why it waits while the agent is
+   * busy (#7157). Absent, no diagram offers it. */
+  diagramTell?: { label: string; blocked?: string };
   /** The page's attachment list and authorized read, for image blocks; absent draws each image in
    * its error state. */
   imageSource?: BlockImageSource;
@@ -34,6 +37,7 @@ const fact = <K extends keyof PageFacts>() => createContext<PageFacts[K]>(undefi
 const contexts: { [K in keyof Required<PageFacts>]: Context<PageFacts[K]> } = {
   annotatable: fact<'annotatable'>(),
   annotations: fact<'annotations'>(),
+  diagramTell: fact<'diagramTell'>(),
   imageSource: fact<'imageSource'>(),
   pageViewSource: fact<'pageViewSource'>(),
   questionPage: fact<'questionPage'>(),

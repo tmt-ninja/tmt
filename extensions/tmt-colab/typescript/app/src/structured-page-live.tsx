@@ -90,8 +90,6 @@ export function LiveStructuredPage({
   onLink,
   references,
   mountMockup,
-  diagramTellLabel,
-  diagramTellBlocked,
   onTellDiagram,
   onDownloadFile,
   onSettle,
@@ -127,8 +125,6 @@ export function LiveStructuredPage({
   references?: import('./ticket-links.js').TicketLinks;
   /** The router's sandboxed renderer for mockup blocks. */
   mountMockup?: MountMockup;
-  diagramTellLabel?: StructuredPageProps['diagramTellLabel'];
-  diagramTellBlocked?: StructuredPageProps['diagramTellBlocked'];
   onTellDiagram?: StructuredPageProps['onTellDiagram'];
   /** A file card's Download: the page's confirmed download path. */
   onDownloadFile?(attachmentId: string): void;
@@ -568,8 +564,6 @@ export function LiveStructuredPage({
       onLink={onLink}
       references={references}
       mountMockup={mountMockup}
-      diagramTellLabel={diagramTellLabel}
-      diagramTellBlocked={diagramTellBlocked}
       onTellDiagram={onTellDiagram}
       menu={menu}
       onPick={(entry) => void pick(entry)}
