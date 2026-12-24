@@ -210,7 +210,9 @@ test.describe('share by link', () => {
     await expect(links(page).getByRole('alert')).toContainText('does not have the page');
     await shares(page, 'stop-slow');
     await stop();
+    // It goes on by itself five times, and then with the next press.
     await expect(links(page).getByRole('alert')).toContainText('Nothing is lost');
+    expect(await shareCalls(page)).toHaveLength(5);
     await stop();
     await expect(links(page).getByText('Sharing has stopped.')).toBeVisible();
   });

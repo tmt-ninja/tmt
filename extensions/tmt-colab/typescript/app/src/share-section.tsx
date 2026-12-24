@@ -27,6 +27,17 @@ const REASONS: Record<string, string> = {
   COLAB_SHARE_DISK: text.share.disk,
 };
 
+/** Goes on where one request ran out of time, as with many files; the command does the same. */
+async function stopSharing(port: SharePort, pageId: string) {
+  for (let left = 4; ; left--)
+    try {
+      return await port.stop(pageId);
+    } catch (failure) {
+      const more = failure instanceof ShareRefused && failure.code === 'COLAB_SHARE_UNFINISHED';
+      if (!more || !left) throw failure;
+    }
+}
+
 /** The links and addresses that a page is shared by, in its Share dialog (#8980). */
 export function ShareSection({ port, pageId }: { port: SharePort; pageId: string }) {
   const [view, setView] = useState<ShareView>();
@@ -309,7 +320,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
               busy={busy}
               run={() =>
                 void run(async () => {
-                  const done = await port.stop(pageId);
+                  const done = await stopSharing(port, pageId);
                   setStopped({ saved: done.saved, comments: done.comments });
                   return done.view;
                 })
