@@ -55,7 +55,13 @@ func (s *Server) sharingCommand(ctx context.Context, body []byte) (any, error) {
 	if strict(body, &req) != nil || req.Version != 1 || !colabmodel.ValidGeneratedID(req.Page) {
 		return nil, colabstore.ErrInvalid
 	}
-	return s.applySharing(ctx, req.Operation, req.Page, req.Payload)
+	// Asked before: what ends meanwhile was at work then.
+	busy := req.Operation == "share.read" && s.sharing.held(req.Page)
+	out, err := s.applySharing(ctx, req.Operation, req.Page, req.Payload)
+	if err == nil && busy {
+		out["busy"] = true
+	}
+	return out, err
 }
 
 func (s *Server) applySharing(ctx context.Context, operation, id string, payload []byte) (object, error) {
@@ -269,11 +275,7 @@ func (s *Server) sharingView(ctx context.Context, id string) (object, error) {
 			}
 			shown = append(shown, row)
 		}
-		shared := object{"workspace": p.Workspace, "reachable": err == nil, "addresses": shown}
-		if p.State != shares.Shared && s.sharing.held(id) {
-			shared["busy"] = true
-		}
-		view["shared"] = shared
+		view["shared"] = object{"workspace": p.Workspace, "reachable": err == nil, "addresses": shown}
 		return view, nil
 	}
 	v, err := s.owner.Read(ctx, id)

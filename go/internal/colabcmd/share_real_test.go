@@ -351,6 +351,10 @@ func TestTheListSaysThatAStartIsAtWork(t *testing.T) {
 	if text := list(); !strings.Contains(text, "being shared or brought back now") || strings.Contains(text, "share stop") {
 		t.Error(text)
 	}
+	c.json = true
+	if row := run("share", "ls")["pages"].([]any)[0].(object); row["busy"] != true {
+		t.Error(row)
+	}
 	release()
 	if err := <-started; err != nil {
 		t.Fatal(err)

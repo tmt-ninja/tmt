@@ -60,14 +60,14 @@ type sharing struct {
 	// sharing has ended. Earlier: such a share has ended now.
 	Unconfirmed bool `json:"unconfirmed"`
 	Earlier     bool `json:"earlier"`
+	// Busy: something is at work on the page's sharing.
+	Busy bool `json:"busy"`
 }
 
 type sharingView struct {
 	Shared *struct {
 		Workspace string `json:"workspace"`
 		Reachable bool   `json:"reachable"`
-		// Busy: a start or a stop is at work.
-		Busy      bool `json:"busy,omitempty"`
 		Addresses []struct {
 			ID     string `json:"id"`
 			Right  string `json:"right"`
@@ -445,6 +445,10 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 			}
 		}
 		row := object{"pageId": id, "share": out.Share.Shared}
+		busy := out.Busy && out.Share.Shared != nil && len(out.Share.Shared.Addresses) == 0
+		if busy {
+			row["busy"] = true
+		}
 		if unconfirmed {
 			row["unconfirmed"] = true
 		}
@@ -457,7 +461,7 @@ func (c *command) sharedPages(ctx context.Context, args []string) error {
 		} else {
 			state := ""
 			switch {
-			case s.Busy:
+			case busy:
 				state = "  (being shared or brought back now; look again in a moment)"
 			case !s.Reachable:
 				state = "  (the service does not answer)"
