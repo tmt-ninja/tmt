@@ -218,6 +218,7 @@ test('Shift and an arrow past the first text select whole blocks, and give them 
   expect(await page.evaluate(() => getSelection()!.toString()), 'letters inside').toBe('i');
   await press(page, 'Shift+ArrowDown');
   expect(await at(page)).toEqual(['short', 'blank']);
+  expect(await page.evaluate(() => getSelection()!.toString()), 'no letters any more').toBe('');
   await press(page, 'Shift+ArrowDown', 2);
   expect(await at(page)).toEqual(['short', 'blank', 'blank2', 'item']);
   await press(page, 'Shift+ArrowUp', 4);
@@ -310,7 +311,63 @@ test.describe('with the clipboard', () => {
     await press(page, 'ControlOrMeta+z', 2);
     await expect.poll(() => drawn(page)).toEqual(before);
   });
+
+  test('a cut leaves what the clipboard cannot hold, and says so', async ({ page }) => {
+    await mount(page);
+    const before = await drawn(page);
+    await block(page, 'end').click();
+    await press(page, 'Shift+ArrowUp', 2);
+    expect(await at(page)).toEqual(['code', 'line', 'end']);
+    await press(page, 'ControlOrMeta+x');
+    await expect(block(page, 'end')).toHaveCount(0);
+    expect(await drawn(page)).toEqual(before.filter((id) => id !== 'code' && id !== 'end'));
+    await expect(page.getByText('Deleted 2 blocks. 1 block stays:')).toBeVisible();
+    await press(page, 'ControlOrMeta+z');
+    await expect.poll(() => drawn(page)).toEqual(before);
+    // Nothing that can be cut: the page and the clipboard stay as they are.
+    const held = await page.evaluate(() => navigator.clipboard.readText());
+    expect(held).toBe('first line\n\nlast line\n\nThe last words');
+    await block(page, 'line').click();
+    await press(page, 'ControlOrMeta+x');
+    await expect(page.getByText('1 block stays:')).toBeVisible();
+    expect(await drawn(page)).toEqual(before);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(held);
+  });
 });
+
+for (const colorScheme of ['light', 'dark'] as const)
+  test(`selected blocks look like one selection in ${colorScheme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await mount(page);
+    const fill = (id: string, pseudo?: string) =>
+      block(page, id).evaluate(
+        (node, pseudo) => getComputedStyle(node, pseudo).backgroundColor,
+        pseudo,
+      );
+    await block(page, 'item').click();
+    const typing = await fill('item');
+    await press(page, 'Shift+ArrowDown', 2);
+    expect(await at(page)).toEqual(['item', 'task', 'card']);
+    const selected = await fill('item');
+    expect(selected, 'apart from the block one types in').not.toBe(typing);
+    expect(await fill('task')).toBe(selected);
+    expect(await fill('task', '::before'), 'the space between them').toBe(selected);
+    const over = (selector: string) =>
+      page.locator(selector).evaluate((node) => {
+        const { content, position, pointerEvents } = getComputedStyle(node, '::after');
+        return { content, position, pointerEvents };
+      });
+    const tinted = { content: '""', position: 'absolute', pointerEvents: 'none' };
+    expect(await over('[data-block-id="card"] .tmt-block-card'), 'over a card').toEqual(tinted);
+    expect((await over('[data-block-id="task"]')).content).toBe('none');
+    await block(page, 'blank2').click();
+    await press(page, 'Shift+ArrowDown');
+    expect(await at(page)).toEqual(['blank2', 'item']);
+    expect(await fill('item', '::before'), 'the space above a list').toBe(selected);
+    await block(page, 'line').click();
+    await press(page, 'Shift+ArrowUp');
+    expect(await over('[data-block-id="code"]'), 'over code').toEqual(tinted);
+  });
 
 test('typing over selected blocks makes one paragraph; one undo brings all back', async ({
   page,

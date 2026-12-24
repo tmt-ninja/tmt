@@ -219,6 +219,11 @@ export const text = {
     discard: 'Discard',
     deleted: (count: number) => (count === 1 ? 'Deleted 1 block' : `Deleted ${count} blocks`),
     undo: 'Undo',
+    /** After a cut (#9057): blocks that no clipboard holds are not taken. */
+    kept: (count: number) =>
+      count === 1
+        ? '1 block stays: only text and tables can be cut. Delete removes it.'
+        : `${count} blocks stay: only text and tables can be cut. Delete removes them.`,
   },
   /** A batch of this tab the serve refused for good (#6220): said in the status line. */
   blockEdit: {

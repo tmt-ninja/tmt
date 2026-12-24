@@ -1,11 +1,12 @@
-import { type BlockRecord, tableColumns } from './block-model.js';
+import { type BlockRecord, tableColumns, TEXT_TYPES } from './block-model.js';
 import type { BlockTree } from './block-tree.js';
+import { CALLOUT_PROPS } from './block-paste.js';
 import type { Mark } from './blocks.js';
 
 /**
  * Selected blocks on the clipboard (#9057): plain text for any app, and HTML that `pasted` reads
  * back as the same kinds of text blocks. A block without a text (a picture, a line) has nothing to
- * copy; a card copies what is in it.
+ * copy; a card copies its title and what is in it.
  */
 
 const escaped = (text: string) =>
@@ -54,6 +55,25 @@ function item(block: BlockRecord): string {
   return `<${tag}><li>`.repeat(depth) + body + `</li></${tag}>`.repeat(depth);
 }
 
+/** A callout as a plain box for any app, with what `pasted` needs to make it a callout again. */
+function callout({ props, text, marks }: BlockRecord): string {
+  const kept = CALLOUT_PROPS.filter((name) => typeof props[name] === 'string')
+    .map((name) => ` data-${name}="${escaped(props[name] as string)}"`)
+    .join('');
+  return `<div data-tmt-block="callout"${kept}>${inline(text ?? '', marks)}</div>`;
+}
+
+/** What a cut of `ids` may take: only what the clipboard can hold. A picture, a mockup, a question
+ * or a line stays, and so does a card around it, without its other blocks. */
+export function cutBlocks(tree: BlockTree, ids: readonly string[]) {
+  const all = tree.flat().filter((block) => ids.some((id) => tree.within(block.id, id)));
+  const stay = all.filter(
+    ({ type }) => !TEXT_TYPES.has(type) && type !== 'table' && type !== 'card',
+  );
+  const take = all.filter(({ id }) => !stay.some((kept) => tree.within(kept.id, id)));
+  return { take: take.map(({ id }) => id), stay };
+}
+
 /** What `ids` and everything in them put on the clipboard, in page order. */
 export function copiedBlocks(tree: BlockTree, ids: readonly string[]) {
   const text: string[] = [];
@@ -71,9 +91,22 @@ export function copiedBlocks(tree: BlockTree, ids: readonly string[]) {
       html.push(`<table>${rows.map((row) => `<tr>${cells(row)}</tr>`).join('')}</table>`);
       continue;
     }
+    if (block.type === 'card') {
+      for (const [name, tag] of [
+        ['title', 'h3'],
+        ['meta', 'p'],
+      ] as const) {
+        const value = block.props[name];
+        if (typeof value !== 'string' || !value) continue;
+        text.push(value);
+        html.push(`<${tag}>${escaped(value)}</${tag}>`);
+      }
+      continue;
+    }
     if (block.text === undefined) continue;
     text.push(block.text);
     if (block.type === 'list' || block.type === 'todo') html.push(item(block));
+    else if (block.type === 'callout') html.push(callout(block));
     else if (block.type === 'code') html.push(`<pre>${escaped(block.text)}</pre>`);
     else {
       const tag = block.type === 'heading' ? `h${block.props.level === 3 ? 3 : 2}` : 'p';

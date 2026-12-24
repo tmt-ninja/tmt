@@ -151,6 +151,19 @@ const KIND: Partial<Record<BlockRecord['type'], BlockKind>> = {
   mockup: 'mockup',
 };
 
+/** Blocks that draw a surface over their whole box: a selection is tinted over it (#9057). A card
+ * and a picture have theirs further in. */
+const SURFACE: ReadonlySet<BlockRecord['type']> = new Set([
+  'callout',
+  'question',
+  'code',
+  'mockup',
+  'chart',
+  'diagram',
+  'work-bundle',
+  'page-view',
+]);
+
 /** What the page shows a block as, for assistive technology: its type and opening text. A topic
  * says so (#7243), since its visible chip is hidden from the group's reading. */
 export function blockLabel(block: BlockRecord): string {
@@ -816,6 +829,7 @@ export function StructuredPage(props: StructuredPageProps) {
           ) : (
             <BlockToast onUndo={props.onUndo} undoLabel={strings.blockDelete.undo}>
               {strings.blockDelete.deleted(props.toast.count)}
+              {props.toast.kept && `. ${props.toast.kept}`}
             </BlockToast>
           )}
         </div>
@@ -971,6 +985,10 @@ function Blocks({
         rest.selected?.includes(block.id) ||
         // A card a drag would drop into takes the selection tint.
         drag?.target?.into === block.id
+      }
+      // Whole blocks a person selected, unlike the one they type in (#9057).
+      data-chosen={
+        rest.selected?.includes(block.id) ? (SURFACE.has(block.type) ? 'surface' : '') : undefined
       }
       state={drag?.id === block.id ? 'dragging' : undefined}
       // A selected block takes keyboard focus, so Delete, the arrows and ⌘Z reach the page; focus

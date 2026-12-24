@@ -81,7 +81,7 @@ import {
   stops,
   textElement,
 } from './block-caret.js';
-import { copiedBlocks } from './block-copy.js';
+import { copiedBlocks, cutBlocks } from './block-copy.js';
 import { insertPasted, PASTE_BLOCKS, pasted, type PastedBlock } from './block-paste.js';
 import type { TextRange } from './block-text-editor.js';
 import { applyOps } from './block-apply.js';
@@ -371,6 +371,8 @@ function formatKeyOf(event: KeyboardEvent): 'bold' | 'italic' | 'code' | 'strike
 export interface DeleteToast {
   /** How many blocks the delete took. */
   count: number;
+  /** What a cut left in place, and why (#9057). */
+  kept?: string;
   /** Why files were not added (#6202), or that a batch was refused (#6220); no Undo then. */
   notice?: string;
   /** Sends a refused batch again; the notice then has Retry and stays until it is sent. */
@@ -1363,6 +1365,8 @@ export function useBlockEditing(
       sync.current = undefined;
       setEditing(undefined);
       setMenuAt(undefined);
+      // Letters that were selected are not any more, and the comment button they had goes too.
+      getSelection()?.removeAllRanges();
       setSelection(next);
     },
     [leave],
@@ -2699,7 +2703,11 @@ export function useBlockEditing(
   );
   /** Delete these blocks: they go at once, and the status line offers Undo. */
   const deleteIds = useCallback(
-    (chosen: readonly string[], readingOrder?: readonly string[], cut = false) => {
+    (
+      chosen: readonly string[],
+      readingOrder?: readonly string[],
+      cut?: { readonly kept?: string },
+    ) => {
       const before = treeRef.current;
       const ops = deleteBlocks(before, chosen);
       if (!ops.length || guestRefused(ops)) return;
@@ -2715,7 +2723,7 @@ export function useBlockEditing(
       const next = cut ? (above ?? below) : (below ?? above);
       setSelection(next ? selectBlock(next) : undefined);
       clearTimeout(toastTimer.current);
-      setToast((now) => ({ count: ops.length, id: (now?.id ?? 0) + 1 }));
+      setToast((now) => ({ count: ops.length, kept: cut?.kept, id: (now?.id ?? 0) + 1 }));
       toastTimer.current = setTimeout(() => setToast(undefined), TOAST_MS);
       gesture(ops);
     },
@@ -2877,16 +2885,23 @@ export function useBlockEditing(
       }
       // Letters selected in a drawn text are the browser's own copy.
       if (event.type === 'copy' && getSelection()?.isCollapsed === false) return false;
-      const copy = copiedBlocks(tree, ids);
+      const cut = event.type === 'cut' ? cutBlocks(tree, ids) : undefined;
+      if (cut && guestRefused(deleteBlocks(tree, ids))) return true;
+      const kept = cut?.stay.length ? strings.blockDelete.kept(cut.stay.length) : undefined;
+      if (cut && !cut.take.length) {
+        if (kept) noticeRef.current(kept);
+        return true;
+      }
+      const copy = copiedBlocks(tree, cut?.take ?? ids);
       event.clipboardData.setData('text/plain', copy.text);
       event.clipboardData.setData('text/html', copy.html);
-      if (event.type === 'cut') {
+      if (cut) {
         const order = drawnBlocks(event.currentTarget, tree).map((block) => block.dataset.blockId!);
-        deleteIds(ids, order, true);
+        deleteIds(cut.take, order, { kept });
       }
       return true;
     },
-    [chosen, gesture, deleteIds],
+    [chosen, gesture, deleteIds, guestRefused],
   );
   const openBlockMenu = useCallback(
     (id: string) => {
@@ -3042,7 +3057,7 @@ export function useBlockEditing(
         target instanceof Element &&
         target.closest('button, a[href], [role="menuitem"], [role="option"]');
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'a') {
-        if (ids.length) setSelection({ anchor: ids[0]!, focus: ids.at(-1)!, still: true });
+        if (ids.length) selectInstead({ anchor: ids[0]!, focus: ids.at(-1)!, still: true });
         return true;
       }
       // One typed character; Space keeps scrolling the page.
@@ -3138,6 +3153,7 @@ export function useBlockEditing(
       gesture,
       guest,
       enter,
+      selectInstead,
       typeOver,
     ],
   );

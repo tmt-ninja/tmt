@@ -501,6 +501,61 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 [data-slot='block-doc'][data-selecting] {
   user-select: none;
 }
+/* Whole selected blocks (#9057) read as one selection, in the color of selected letters and apart
+   from the hover and typing tints. */
+[data-slot='block-doc'] {
+  isolation: isolate;
+}
+.tmt-block[data-chosen] {
+  background: var(--tmt-ui-surface-highlight-blue);
+}
+/* Behind both blocks: the space between two selected neighbours, and their round corners. A list
+   has its owner element before its first item. */
+.tmt-block[data-chosen] + .tmt-block[data-chosen]::before,
+.tmt-block[data-chosen] + [data-list-owner] + .tmt-block[data-chosen]::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset-inline: 0;
+  bottom: calc(100% - 8px);
+  height: 44px;
+  background: inherit;
+  pointer-events: none;
+}
+/* A run of items has no space between them. */
+.tmt-block[data-chosen][data-kind='list-item']
+  + .tmt-block[data-chosen][data-kind='list-item']::before,
+.tmt-block[data-chosen][data-kind='todo'] + .tmt-block[data-chosen][data-kind='todo']::before {
+  height: 16px;
+}
+/* A surface or a picture of its own is tinted over, close to the color around it. */
+.tmt-block[data-chosen] :is(.tmt-block-card, .tmt-block-images figure) {
+  position: relative;
+}
+.tmt-block[data-chosen='surface']::after,
+.tmt-block[data-chosen] :is(.tmt-block-card, .tmt-block-images figure)::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  border-radius: var(--tmt-ui-radius-card);
+  background: light-dark(
+    color-mix(in srgb, var(--tmt-ui-color-mark-blue) 14%, transparent),
+    oklch(from var(--tmt-ui-color-mark-blue) 0.5 c h / 0.34)
+  );
+  pointer-events: none;
+}
+.tmt-block[data-chosen='surface']::after {
+  inset: 2px 8px;
+}
+/* What is in a selected card is under the card's own tint. */
+.tmt-block[data-chosen] .tmt-block[data-chosen] {
+  background: none;
+}
+.tmt-block[data-chosen] .tmt-block[data-chosen]::before,
+.tmt-block[data-chosen] .tmt-block[data-chosen]::after {
+  content: none;
+}
 /* The compact HTML outline starts under the bar. A wide outline uses the frame’s left gutter. */
 .html-outline {
   position: absolute;

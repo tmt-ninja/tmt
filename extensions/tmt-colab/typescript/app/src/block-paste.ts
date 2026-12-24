@@ -1,5 +1,5 @@
 import { linkHref } from '@tmt/browser-ui/blocks';
-import { autolinks, richType, type Mark } from './blocks.js';
+import { autolinks, keepsProp, richType, type Mark } from './blocks.js';
 import type { BlockOp, BlockType } from './block-model.js';
 import { insertBlock, MAX_INDENT } from './block-ops.js';
 import type { BlockTree } from './block-tree.js';
@@ -11,7 +11,7 @@ export const PASTE_BLOCKS = 200;
 
 /** One block a paste makes: its type, text, marks (code-point offsets) and props. */
 export interface PastedBlock {
-  type: Extract<BlockType, 'paragraph' | 'heading' | 'list' | 'todo' | 'code'>;
+  type: Extract<BlockType, 'paragraph' | 'heading' | 'list' | 'todo' | 'code' | 'callout'>;
   text: string;
   marks: Mark[];
   props?: Record<string, unknown>;
@@ -46,6 +46,9 @@ const INLINE_MARKS: Record<string, Mark['mark']> = {
   // A highlighter's mark is the yellow highlight; a colour from another app's CSS is not kept.
   MARK: 'highlight',
 };
+
+/** What a copied callout carries beside its text (`block-copy.ts`). */
+export const CALLOUT_PROPS = ['tone', 'label', 'heading'] as const;
 
 /** A line feed and a tab are the only control characters a block's text keeps. */
 const clean = (text: string) =>
@@ -241,6 +244,21 @@ function fromHtml(html: string): PastedBlock[] | undefined {
     if (tag === 'PRE') {
       start({ type: 'code', text: '', marks: [] });
       open!.text = clean(node.textContent ?? '').replace(/\n$/, '');
+      close();
+      return;
+    }
+    // Any page can write these attributes: only values a callout may have are taken.
+    if (node.getAttribute('data-tmt-block') === 'callout') {
+      const props = CALLOUT_PROPS.map((name) => [name, node.getAttribute(`data-${name}`)] as const);
+      start({
+        type: 'callout',
+        text: '',
+        marks: [],
+        props: Object.fromEntries(
+          props.filter(([name, value]) => keepsProp('callout', name, value)),
+        ),
+      });
+      for (const child of node.childNodes) inline(child, marks, href);
       close();
       return;
     }

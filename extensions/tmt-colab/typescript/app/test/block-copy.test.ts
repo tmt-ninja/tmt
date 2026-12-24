@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vite-plus/test';
 import { applyOps } from '../src/block-apply.js';
-import { copiedBlocks } from '../src/block-copy.js';
+import { copiedBlocks, cutBlocks } from '../src/block-copy.js';
 import { BlockHistory } from '../src/block-history.js';
 import { type BlockOp, type BlockRecord, PAGE_PARENT } from '../src/block-model.js';
 import { deleteBlocks, insertBlock } from '../src/block-ops.js';
@@ -77,6 +77,44 @@ describe('copied blocks (#9057)', () => {
       'line',
       'after',
     ]);
+  });
+
+  it('a callout stays a callout, and only values it may have are taken', () => {
+    const props = { tone: 'blocked', label: 'Stop "here"', heading: 'A & b' };
+    const one = new BlockTree([block('call', 'B', { type: 'callout', props, text: 'Words' })]);
+    const { html, text } = copiedBlocks(one, ['call']);
+    expect(pasted('paragraph', html, text)).toEqual({
+      blocks: [{ type: 'callout', text: 'Words', marks: [], props }],
+    });
+    const foreign =
+      '<div data-tmt-block="callout" data-tone="loud" data-heading="' +
+      `${'x'.repeat(257)}" data-label="ok" data-other="1">Words</div>`;
+    expect(pasted('paragraph', foreign, 'Words')).toEqual({
+      blocks: [{ type: 'callout', text: 'Words', marks: [], props: { label: 'ok' } }],
+    });
+    expect(
+      pasted('paragraph', '<div data-tmt-block="mockup">Words</div>', 'Words'),
+    ).toBeUndefined();
+  });
+
+  it('a card copies its title, and a cut leaves what no clipboard holds', () => {
+    const cards = new BlockTree([
+      block('plain', 'B', {
+        type: 'card',
+        text: undefined,
+        props: { title: 'Title', meta: 'Side' },
+      }),
+      block('words', 'B', { parent: 'plain' }),
+      block('mixed', 'C', { type: 'card', text: undefined, props: { title: 'Stays' } }),
+      block('goes', 'B', { parent: 'mixed' }),
+      block('picture', 'C', { type: 'image', text: undefined, parent: 'mixed' }),
+      block('ask', 'D', { type: 'question', text: 'Which day?' }),
+      block('last', 'E'),
+    ]);
+    expect(copiedBlocks(cards, ['plain']).text).toBe('Title\n\nSide\n\nwords');
+    const { take, stay } = cutBlocks(cards, ['plain', 'mixed', 'ask', 'last']);
+    expect(take).toEqual(['plain', 'words', 'goes', 'last']);
+    expect(stay.map(({ id }) => id)).toEqual(['picture', 'ask']);
   });
 
   it('typing that follows a replacement is undone and made again with it', () => {
