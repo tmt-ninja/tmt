@@ -24,9 +24,11 @@ func TestQuestionMarkOpensHelpAndChoosingMotionSavesItOnTheLane(t *testing.T) {
 	if !app.help.settings {
 		t.Fatal("↓ past the keys reaches the settings rows")
 	}
-	// Motion follows the layout choice.
-	app.key(plainKey(tui.KeyCode{Kind: tui.KeyDown}))
-	paint()
+	// Motion follows TMT settings and the layout choice.
+	for range 2 {
+		app.key(plainKey(tui.KeyCode{Kind: tui.KeyDown}))
+		paint()
+	}
 	if selected, _ := app.help.choices.list.Selected(); selected != "motion" {
 		t.Fatalf("selected %q", selected)
 	}
@@ -130,7 +132,7 @@ func TestWorkspaceSettingsWalk(t *testing.T) {
 			t.Fatalf("%dx%d: selection %q not visible", width, height, id)
 			return nil
 		}
-		if b := paint(36); !bufferContains(b, "› Layout") || !bufferContains(b, "Tab help") || bufferContains(b, "Token window") {
+		if b := paint(36); !bufferContains(b, "› TMT settings") || !bufferContains(b, "Tab help") || bufferContains(b, "Token window") {
 			t.Fatalf("%d: unclear settings", width)
 		}
 		for i, entry := range app.workspaceSettingEntries() {
@@ -173,6 +175,7 @@ func TestWorkspaceSettingsWalk(t *testing.T) {
 			t.Fatalf("%d: returned to %q with %d writes", width, id, len(app.jobs))
 		}
 		pressKey(app, tui.KeyHome, 0)
+		pressKey(app, tui.KeyDown, 0)
 		paint(36)
 		pressKey(app, tui.KeyEnter, 0)
 		if app.menu == nil || app.menu.title != "Layout" || len(app.menu.entries) != 3 {

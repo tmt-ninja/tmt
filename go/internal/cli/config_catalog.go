@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"os/user"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -255,8 +256,8 @@ func (r catalogRow) changed() bool {
 	return r.problem != "" || r.label(r.value) != r.label(r.fallback)
 }
 
-// command is what a person types to set the present value again; the value
-// is the word to change.
+// command turns a switch over. For any other setting it sets the present
+// value again, and the value is the word to change.
 func (r catalogRow) command() string {
 	if r.closed == fileOnly {
 		return ""
@@ -264,6 +265,14 @@ func (r catalogRow) command() string {
 	value := r.value
 	if value == nil || r.problem != "" {
 		value = r.fallback
+	}
+	if r.kind == kindSwitch {
+		for _, choice := range r.choices {
+			if r.label(choice.value) != r.label(value) {
+				value = choice.value
+				break
+			}
+		}
 	}
 	text := strings.Trim(string(plainJSON(value)), `"`)
 	if _, err := strconv.ParseFloat(text, 64); err != nil && strings.ContainsAny(text, " '\"$`\\*?[]{}()<>|&;!#~") {
@@ -457,10 +466,16 @@ func resetGlobalSetting(ctx context.Context, files config.Files, key string) out
 		path = field.path
 	}
 	container, name := splitSettingPath(path)
+	var wrong json.RawMessage
 	err := files.Update(ctx, config.Global, func(doc *config.Document) error {
+		wrong = nil
 		target, err := settingsContainer(doc, files.Path(config.Global), container)
 		if err != nil {
-			return err
+			// A container that is no object holds no setting to keep. The
+			// answer shows it, so nothing goes unseen.
+			wrong = slices.Clone(doc.Get(container))
+			doc.Delete(container)
+			return nil
 		}
 		if target.Get(name) == nil {
 			return errSettingNotSet
@@ -485,5 +500,24 @@ func resetGlobalSetting(ctx context.Context, files config.Files, key string) out
 	case err != nil:
 		return configFileFailure(err)
 	}
-	return configChange{"Set " + key + " back to its default in global config"}
+	done := configChange{"Set " + key + " back to its default in global config"}
+	if wrong != nil {
+		return configRepair{done, container, wrong}
+	}
+	return done
+}
+
+// configRepair is a reset that removed the whole wrong value of a group.
+type configRepair struct {
+	configChange
+	group string
+	wrong json.RawMessage
+}
+
+func (r configRepair) Human(w io.Writer) error {
+	return success(w, r.message+". Removed the whole wrong value of "+r.group+": "+plainJSON(r.wrong))
+}
+
+func (r configRepair) JSON() any {
+	return map[string]any{"ok": true, "removed": map[string]any{r.group: r.wrong}}
 }

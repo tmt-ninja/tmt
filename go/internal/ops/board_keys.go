@@ -374,6 +374,9 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.themePicker != nil:
 		a.themePickerEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
+	case a.coreSettings != nil:
+		a.coreSettingsEvent(tui.Event{Kind: tui.EventKey, Key: key})
+		return true
 	case a.settings != nil && a.menu == nil:
 		a.settingsEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true

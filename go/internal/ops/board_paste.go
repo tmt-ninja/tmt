@@ -18,6 +18,10 @@ func (a *boardApp) paste(text string) {
 		}
 		return
 	}
+	if a.coreSettings != nil {
+		a.coreSettingsEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
+		return
+	}
 	if a.settings != nil && a.menu == nil {
 		a.settings.paste(text)
 		return

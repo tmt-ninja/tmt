@@ -7,8 +7,16 @@ Read when you need the terminal's return key, scrolling back in a member's termi
 `,` opens Settings on the last row used in this session. `?` shows the keys.
 Tab or Shift-Tab switches between the two. Use ↑↓ to move and Enter or a click
 to open a choice. Esc backs out one layer. In Help, PgUp/PgDn scroll and ↓ past
-the end opens Settings. ↑ on Layout returns to Help.
+the end opens Settings. ↑ on the first row returns to Help.
 
+- **TMT settings** lists what `tmt config` sets for every folder: your name, pane names,
+  message timing, agent instructions, the saved workspace and the background clock. `/`
+  finds a setting by what it does. Space turns a switch on or off; Enter lists the values,
+  with the default marked, and **Other…** takes your own number. A choice is saved at
+  once; Delete goes back to the default. A click on a name only selects it; a click on the
+  value or on the selected row changes it. The lines below the list say what the setting
+  does and when a change takes effect. A setting that only the terminal can change shows
+  its command; Enter copies it.
 - **Layout** offers Auto, Side and Stack. **Range** sets the [live board range](activity.md#live-board).
   Choose with ↑↓ and Enter, or press Esc to leave the value unchanged.
 - Space or Enter toggles **Motion** and **Live board**. **Panels** previews
