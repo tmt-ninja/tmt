@@ -139,6 +139,21 @@ export function sameDescriptors(
   return canonical(shown) === canonical(expected);
 }
 
+// Only JSON trees from the admitted document and its discussion are shared. Mark
+// every node ourselves, since a shallow freeze alone says nothing about its children.
+const immutable = new WeakSet<object>();
+function shareTree<T>(value: T): T {
+  const pending: unknown[] = [value];
+  while (pending.length) {
+    const node = pending.pop();
+    if (!node || typeof node !== 'object' || immutable.has(node)) continue;
+    Object.freeze(node);
+    immutable.add(node);
+    for (const child of Object.values(node)) pending.push(child);
+  }
+  return value;
+}
+
 export class Live implements PageBinding {
   /** The exact page cuts associated with recent displayed metadata fences. */
   #metadataCuts = new Map<string, string>();
@@ -499,22 +514,31 @@ export class Live implements PageBinding {
   #attachmentsReady(): boolean {
     return !this.#closed && !this.#error && !this.#opening?.pending && this.#discussionVerified;
   }
-  /** Each listener receives its own detached copy, so none can change what another sees. */
+  /** Share immutable document trees. Each listener still owns the remaining mutable fields. */
   #view(): PageView {
     const current =
       this.#projection.source === this.#progressSource &&
       canonical({ work: this.#projection.work, state: this.#projection.state }) ===
         this.#progressKey;
-    const view = structuredClone({
-      ...this.#projection,
-      attachmentsReady: this.#attachmentsReady() && !!this.#connection?.active,
-      workFacts: this.#workFacts,
-      todoNumbers: this.#todoNumbers,
-      progress: current ? this.#progress : null,
-    });
-    if (this.#answerBindings)
-      bindAnswers(view.threads ?? [], this.#answerBindings, this.#bindingsAsked);
-    return view;
+    const { blocks, own, threads, ...rest } = this.#projection;
+    return {
+      ...structuredClone({
+        ...rest,
+        attachmentsReady: this.#attachmentsReady() && !!this.#connection?.active,
+        workFacts: this.#workFacts,
+        todoNumbers: this.#todoNumbers,
+        progress: current ? this.#progress : null,
+      }),
+      ...(blocks && { blocks: shareTree(blocks) }),
+      ...(own && { own: shareTree(own) }),
+      ...(threads && {
+        threads: shareTree(
+          this.#answerBindings
+            ? bindAnswers(threads, this.#answerBindings, this.#bindingsAsked)
+            : threads,
+        ),
+      }),
+    };
   }
   #todoIds(value: PageView) {
     return Object.entries(value.blocks ?? {})

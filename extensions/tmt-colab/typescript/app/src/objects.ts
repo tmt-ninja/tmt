@@ -359,13 +359,8 @@ export class Objects {
       key = author.key;
       ownerDevice = author.ownerDevice;
     }
-    requireValue(
-      await strictVerify(
-        key,
-        env.signature(),
-        await signatureInput(env.header(), env.ciphertext()),
-      ),
-    );
+    // Authenticate even an exact replay, before advancing any speculative head.
+    const decrypt = await env.authenticate(c, key, fold ? stream : undefined);
     const ns = c.namespace;
     const name = `${stream}:${seq}`,
       head = (signal && this.#preparing.get(stream)) || this.head(stream);
@@ -416,7 +411,7 @@ export class Objects {
     }
     requireValue(this.#positions.has(`${stream}:${ns}`) || this.#positions.size < 256);
     signal?.throwIfAborted();
-    const opening = env.open(c, a.readRoot(this.epoch), key, fold ? stream : undefined);
+    const opening = decrypt(a.readRoot(this.epoch));
     const preparedHead = { seq, hash };
     const consumed = new AbortController();
     if (signal) {

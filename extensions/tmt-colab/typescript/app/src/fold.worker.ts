@@ -16,6 +16,7 @@ import {
   retiredDiscussionRecord,
   type BlockPatch,
   type FoldCommand,
+  type FoldPrefix,
   type Projection,
 } from './fold-protocol.js';
 
@@ -278,8 +279,7 @@ function project(doc: Y.Doc, complete = true) {
   validateProjection(projection);
   return projection;
 }
-self.onmessage = async (event: MessageEvent<{ id: number; command: FoldCommand }>) => {
-  const { id, command } = event.data;
+async function step(id: number, command: FoldCommand) {
   const candidate = new Y.Doc();
   declare(candidate);
   const nextOwn = new Map(own),
@@ -450,11 +450,30 @@ self.onmessage = async (event: MessageEvent<{ id: number; command: FoldCommand }
     }
     if (blockPatch) {
       const { blocks: _blocks, ...rest } = projection;
-      self.postMessage({ id, ...rest, blockPatch, own: ownProjection, update });
-    } else self.postMessage({ id, ...projection, own: ownProjection, update });
-  } catch {
+      return { id, ...rest, blockPatch, own: ownProjection, update };
+    } else return { id, ...projection, own: ownProjection, update };
+  } catch (error) {
     candidate.destroy();
     changed.forEach((doc) => doc.destroy());
+    throw error;
+  }
+}
+self.onmessage = async (
+  event: MessageEvent<{ id: number; command: FoldCommand; prefix?: FoldPrefix }>,
+) => {
+  const { id, command, prefix } = event.data;
+  try {
+    // All steps keep their checks and state limits. Only the terminal projection
+    // crosses the Worker boundary. A rejected step terminates this decoder.
+    let baseline;
+    if (prefix?.baseline) {
+      const { source, title } = await step(id, prefix.baseline);
+      baseline = { source, title };
+    }
+    for (const checkpoint of prefix?.checkpoints ?? []) await step(id, checkpoint);
+    const result = await step(id, command);
+    self.postMessage(baseline ? { ...result, baseline } : result);
+  } catch {
     self.postMessage({ id, error: 'Rejected content update' });
   }
 };
