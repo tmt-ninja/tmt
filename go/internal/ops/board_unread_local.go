@@ -332,8 +332,25 @@ func (l *unreadLocal) settle(actor string, changes []markChange, marks unreadMar
 	return ""
 }
 
-// publishMarks reads, or applies changes to, the viewer's cache file.
-func publishMarks(actor string, changes []markChange) (unreadMarks, error) {
+// finish publishes, after the lanes joined, what is still pending; false when
+// a change was lost. The board already told of one that failed before.
+func (l *unreadLocal) finish() bool {
+	saved := true
+	for _, viewer := range l.viewers {
+		viewer.queued = false
+	}
+	for {
+		id, changes, ok := l.offer(nil)
+		if !ok {
+			return saved
+		}
+		marks, err := publishMarks(id, changes)
+		saved = l.settle(id, changes, marks, err) == "" && saved
+	}
+}
+
+// unreadDocument is one viewer's file in the Ops cache.
+func unreadDocument(actor, name string) (*extstate.Document, error) {
 	root := cacheDirectory("unread")
 	if root == "" {
 		return nil, errors.New("No Ops cache directory")
@@ -341,7 +358,12 @@ func publishMarks(actor string, changes []markChange) (unreadMarks, error) {
 	if !uuidLike(actor) {
 		return nil, errors.New("Invalid local unread viewer")
 	}
-	document, err := extstate.New(root, filepath.Join(root, actor+".json"), maxUnreadBytes, localUnreadText)
+	return extstate.New(root, filepath.Join(root, name), maxUnreadBytes, localUnreadText)
+}
+
+// publishMarks reads, or applies changes to, the viewer's cache file.
+func publishMarks(actor string, changes []markChange) (unreadMarks, error) {
+	document, err := unreadDocument(actor, actor+".json")
 	if err != nil {
 		return nil, err
 	}
@@ -352,7 +374,7 @@ func publishMarks(actor string, changes []markChange) (unreadMarks, error) {
 		}
 		return decodeMarks(actor, bytes)
 	}
-	if err := os.MkdirAll(root, 0o700); err != nil {
+	if err := os.MkdirAll(cacheDirectory("unread"), 0o700); err != nil {
 		return nil, err
 	}
 	var published unreadMarks

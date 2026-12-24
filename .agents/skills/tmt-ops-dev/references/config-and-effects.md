@@ -66,10 +66,9 @@ viewport. Terminal focus loss and the Kept picker suspend that admission.
 
 Core owns unread attention revisions. The ordered acknowledgment lane sends only
 `requests.ack` pairs admitted by painted answer bodies or explicit Mark read; no
-normal read writes an Ops watermark. Failures retain unread evidence and retry only
-on a new explicit admission, never a paint loop. Shutdown joins the lane and reports
-unresolved acknowledgment failures after restoring the terminal. Exit drains admitted
-writes, but starts no new history page; unfinished migration retains its cutoffs for
+normal read writes an Ops watermark. Failures retain unread evidence and are
+[repeated after a pause, also by the next board](board-notebooks.md), never in a paint
+loop. Exit starts no new history page; unfinished migration retains its cutoffs for
 restart.
 
 Legacy `[workspace.read_markers.<actor-uuid>]` values are migration input only.
@@ -81,7 +80,7 @@ without a cutoff stay unread. Only after every eligible item settles does the Co
 owner remove exact held cutoffs under its fresh document lock. Concurrently advanced
 cutoffs, other actors and authored preferences survive. A crash before removal repeats
 idempotently. A revision conflict adopts current, leaves that answer unread and
-continues migration; real failures keep the cutoffs and retry on board restart.
+continues migration; real failures keep the cutoffs and are repeated the same way.
 No separate migration flag or history cache is stored.
 
 ## Ops paths

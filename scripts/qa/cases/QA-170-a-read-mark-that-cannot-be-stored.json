@@ -1,0 +1,82 @@
+{
+  "id": "QA-170",
+  "title": "A read mark that TMT cannot store never closes the board or stops a jump, and is not lost",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    9117,
+    9084
+  ],
+  "start": [
+    "One member in the built-in host, in a squad, with one unread answer to the person.",
+    "For `locked`: another program holds the write lock of the store. For `silent`: Core takes the read mark and never answers."
+  ],
+  "steps": [
+    "Mark all answers read while the trouble lasts.",
+    "Let the board reload after an upgrade, choose Resume here for a member, or quit.",
+    "End the trouble. After a jump or a quit, open the board again."
+  ],
+  "expect": [
+    "The board comes back, or the member's agent runs, or the shell comes back with exit code 0.",
+    "No error and no internal words in the shell.",
+    "The read mark is stored without a new action of the person.",
+    "An answer that comes later is unread."
+  ],
+  "symptom": [
+    "The board closes by itself and the shell shows \"Unread update failed … (API_UNAVAILABLE)\". A message that was read is unread again."
+  ],
+  "control": "While the trouble lasts, the store still has the answer as unread.",
+  "proof": {
+    "fails_on": [],
+    "passes_on": [],
+    "by": "tui-claude-20"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 180,
+  "run": "read_mark.py",
+  "variants": [
+    {
+      "name": "locked-reload",
+      "runs": 3,
+      "what": "the store is locked; the board reloads after an upgrade"
+    },
+    {
+      "name": "locked-jump",
+      "runs": 3,
+      "what": "the store is locked; Resume here ends the board for the member"
+    },
+    {
+      "name": "locked-quit",
+      "runs": 3,
+      "what": "the store is locked; the person quits"
+    },
+    {
+      "name": "silent-reload",
+      "runs": 3,
+      "what": "Core never answers the read mark; the board reloads after an upgrade"
+    },
+    {
+      "name": "silent-jump",
+      "runs": 3,
+      "what": "Core never answers the read mark; Resume here ends the board for the member"
+    },
+    {
+      "name": "silent-quit",
+      "runs": 3,
+      "what": "Core never answers the read mark; the person quits"
+    }
+  ],
+  "automated_by": "TestAFailedReadMarkStopsNoEndOfABoardAndTheNextBoardWritesIt in go/internal/ops/run, with a fake Core"
+}

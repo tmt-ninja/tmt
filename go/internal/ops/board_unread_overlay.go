@@ -1120,7 +1120,7 @@ func (a *boardApp) unreadOverlayEvent(event tui.Event) {
 				for _, member := range confirmation.members {
 					members[member] = true
 				}
-				a.unread.writer.walk(answerWalk{actor: confirmation.actor, kind: goalMembers, members: members, before: confirmation.before}, true)
+				a.unread.writer.walk(answerWalk{actor: confirmation.actor, kind: goalMembers, members: members, before: confirmation.before})
 			}
 		case input.Kind == tui.DialogInputMoved:
 			o.painted = nil

@@ -172,7 +172,9 @@ before capturing session state.
 stays in the terminal for the next process. Input that was read but not handled ends
 that attempt. It saves a private `reload/resume-<pid>.json` under the Ops cache; Talk
 drafts that cannot be saved hold the reload. After worker shutdown
-`BoardSession.Restart` execs the launcher. The terminal stays in raw mode over the
+`BoardSession.Restart` execs the launcher, or a member's command after a jump. Nothing that
+fails while the board ends may stop it: `UI` reports a lost read mark or an unconfirmed
+worker end only when `Restart` returns. The terminal stays in raw mode over the
 exec, and the snapshot carries its modes from before the board, which the last board
 restores. The exec is tried again for ten seconds, because a second upgrade can be
 under way. After that the modes are restored, unread input is dropped, and

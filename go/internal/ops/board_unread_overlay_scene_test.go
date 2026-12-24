@@ -82,7 +82,7 @@ func acknowledgeShown(app *boardApp) {
 	for _, key := range app.unreadOverlay.sortedKeys() {
 		completed.items = append(completed.items, ackItem{app.unreadOverlay.items[key], ackOutcome{kind: ackAcknowledged}})
 	}
-	app.finishedUnread(&completed, "")
+	app.finishedUnread(&completed, nil)
 }
 
 // settleSelected acknowledges the selected answer, as the writer settles
@@ -96,7 +96,7 @@ func settleSelected(t *testing.T, app *boardApp) {
 	if err := app.unread.local.completed(completed); err != nil {
 		t.Fatal(err)
 	}
-	app.finishedUnread(&completed, "")
+	app.finishedUnread(&completed, nil)
 }
 
 func unreadOverlayCase(t *testing.T, scene string, look Look) *boardApp {
