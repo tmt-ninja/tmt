@@ -67,12 +67,17 @@ func (a Address) hash() string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// URL is what a person gives to others.
-func (p Page) URL(w Workspace, a Address) string {
-	if a.Kind == MCP {
-		return w.Address + "/mcp/" + p.Remote + "/" + a.Secret
+// URL is what a person gives to others. A hosted service takes the secret of an
+// MCP client in the Authorization header only, because paths get logged. It comes
+// back as bearer then, and is not in the URL.
+func (p Page) URL(w Workspace, a Address) (url, bearer string) {
+	if a.Kind == MCP && w.Hosted {
+		return w.Address + "/mcp/" + p.Remote, a.Secret
 	}
-	return w.Address + "/" + p.Remote + "#" + a.Secret
+	if a.Kind == MCP {
+		return w.Address + "/mcp/" + p.Remote + "/" + a.Secret, ""
+	}
+	return w.Address + "/" + p.Remote + "#" + a.Secret, ""
 }
 
 // Address returns one of the page's addresses.

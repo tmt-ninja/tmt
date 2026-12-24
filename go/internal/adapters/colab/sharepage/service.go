@@ -33,7 +33,8 @@ type Store interface {
 	// MakeAddresses stores more addresses of pages, all or none. The same ones
 	// again change nothing. ErrAddressTaken reports an ID or secret in use.
 	MakeAddresses(ctx context.Context, hashes [][32]byte, list []colabpage.Address) error
-	// EndAddresses ends an address, or every one of a page, and returns those.
+	// EndAddresses ends an address, every one of a page, or with both an address
+	// if it is one of this page. It returns those.
 	EndAddresses(ctx context.Context, id, page string, now uint64) ([]string, error)
 	// FindAddress and OpenAddress return an open address, or ErrDenied.
 	FindAddress(ctx context.Context, page string, hash [32]byte, kind string) (colabpage.Address, error)
