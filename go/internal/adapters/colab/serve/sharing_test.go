@@ -4,6 +4,8 @@ package serve
 
 import (
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -354,4 +356,25 @@ func TestAShareThatFailsLeavesThePageAsItWas(t *testing.T) {
 	h.Unlock()
 	f.guestAction(t, 104, "share.stop", object{}, 200)
 	must(t, f.try(t, object{"op": "insert", "id": id(33), "type": "paragraph", "text": "Mine again."}))
+}
+
+func TestMoreTextThanOneChangeHoldsComesHomeInANewPage(t *testing.T) {
+	f, h := sharingFixture(t)
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	h.Lock()
+	for _, p := range h.pages {
+		blocks := p["blocks"].(object)
+		for n := range 10 {
+			b := maps.Clone(blocks[id(typedBlock)].(object))
+			b["pos"], b["text"] = fmt.Sprintf("a%05d5", n), object{"s": strings.Repeat("x", 60<<10), "marks": []any{}}
+			blocks[id(1000+n)] = b
+		}
+	}
+	h.Unlock()
+	saved, _ := f.guestAction(t, 101, "share.stop", object{}, 200)["saved"].(string)
+	v, err := f.owner.Read(t.Context(), saved)
+	must(t, err)
+	if n := len(text(v.Content["blocks"].(object)[id(1009)])); n != 60<<10 {
+		t.Fatal(n)
+	}
 }
