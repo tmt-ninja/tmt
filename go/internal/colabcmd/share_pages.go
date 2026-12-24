@@ -218,9 +218,9 @@ func (c *command) sharePage(ctx context.Context, verb string, args []string) err
 func (c *command) keepLocal(ctx context.Context, id, selector string, yes bool) (out sharing, done bool, err error) {
 	out, err = c.askSharing(ctx, id, "share.stop", object{"keepLocal": true, "confirmed": yes})
 	if refused := (refusal{}); !yes && errors.As(err, &refused) && refused.code == errConfirm.Error() {
-		const what = "The share service of this page is not there any more. This gives up all that was written since the page was shared: the page here opens again with the text from before. If that service comes back, the old addresses may still open what it has."
+		const what = "The share service does not answer, or does not have this page. If it is only stopped, start it first and run tmt colab share stop PAGE, which brings the text back. Going on gives up all that was written since the page was shared: the page here opens again with the text from before. If that service comes back, the old addresses may still open what it has."
 		if c.ask == nil {
-			return out, false, says(errConfirm, "Nothing was changed yet. %s To do it, run: tmt colab share stop %s --keep-local --yes", what, shellWord(selector))
+			return out, false, says(errConfirm, "Nothing was changed yet. %s To go on, run: tmt colab share stop %s --keep-local --yes", what, shellWord(selector))
 		}
 		if yes, err = c.ask(what + " Give it up? [y/N] "); err != nil {
 			return out, false, err
