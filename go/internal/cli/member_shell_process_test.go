@@ -93,16 +93,16 @@ func TestAMembersShellStartsItsAgent(t *testing.T) {
 	openShell()
 	place := w.member("worker").Pane
 
-	answers("tmt whoami", "0", "worker (saved)")
-	answers("tmt run other claude", "5", "This is the terminal of worker", "tmt run --host pty -- other claude")
-	answers("tmt run claude", "5", "tmt run -- worker claude")
-	answers("tmt this other", "5", "This is the terminal of worker", "tmt this -- worker")
-	answers("tmt restart worker", "1", "tmt resume -- worker")
+	answers(flavor.Binary+" whoami", "0", "worker (saved)")
+	answers(flavor.Binary+" run other claude", "5", "This is the terminal of worker", flavor.Binary+" run --host pty -- other claude")
+	answers(flavor.Binary+" run claude", "5", flavor.Binary+" run -- worker claude")
+	answers(flavor.Binary+" this other", "5", "This is the terminal of worker", flavor.Binary+" this -- worker")
+	answers(flavor.Binary+" restart worker", "1", flavor.Binary+" resume -- worker")
 	// A start that fails leaves the shell and the member as they were.
-	answers("tmt run worker no-such-program", "1")
-	answers("tmt whoami", "0", "worker (saved)")
+	answers(flavor.Binary+" run worker no-such-program", "1")
+	answers(flavor.Binary+" whoami", "0", "worker (saved)")
 
-	for count, command := range []string{"tmt resume", "tmt run worker claude", "tmt resume worker"} {
+	for count, command := range []string{flavor.Binary + " resume", flavor.Binary + " run worker claude", flavor.Binary + " resume worker"} {
 		w.say(view, "clear; "+command+"; echo status:$?.")
 		started(count + 2)
 		if member := w.member("worker"); member.Pane != place {
@@ -120,7 +120,7 @@ func TestAMembersShellStartsItsAgent(t *testing.T) {
 			t.Fatalf("after %s ended the shell is not shown: %+v", command, answer)
 		}
 	}
-	answers("tmt whoami", "0", "worker (saved)")
+	answers(flavor.Binary+" whoami", "0", "worker (saved)")
 
 	// From outside, a program in the shell is named before it is ended.
 	w.say(view, "clear; sleep 300")
@@ -215,7 +215,7 @@ func TestNameOutsideAMembersTerminalOffersRun(t *testing.T) {
 		app := application{caller: callerSelector{lookup: func(key string) (string, bool) { return "", tmux && key == "TMUX_PANE" }}}
 		var stdout, stderr bytes.Buffer
 		code := app.run(t.Context(), []string{"this", "scout"}, &stdout, &stderr)
-		if offered := strings.Contains(stderr.String(), "tmt run -- scout claude"); code != 3 || offered == tmux {
+		if offered := strings.Contains(stderr.String(), flavor.Binary+" run -- scout claude"); code != 3 || offered == tmux {
 			t.Fatalf("in tmux %v: exit %d, %q", tmux, code, stderr.String())
 		}
 	}
@@ -227,7 +227,8 @@ func TestAnotherTerminalIsNotTheMember(t *testing.T) {
 	w := newBuiltInWorld(t, "worker")
 	w.until("started", func() bool { return len(w.starts()) == 1 })
 	id := map[string]any{"identityId": w.member("worker").ID}
-	w.api("terminal.reset", id)
+	// A start that is not finished refuses the reset.
+	w.until("reset", func() bool { return w.api("terminal.reset", id).Reset })
 	if answer := w.api("terminal.relaunch", map[string]any{"identityId": id["identityId"], "kind": "shell"}); answer.Error.Code != "" {
 		t.Fatalf("no shell: %+v", answer.Error)
 	}
@@ -243,7 +244,7 @@ func TestAnotherTerminalIsNotTheMember(t *testing.T) {
 	}
 	w.say(view, "unset TMUX TMUX_PANE")
 	for _, command := range []string{"whoami", "resume", "this worker", "unbind"} {
-		w.say(view, "clear; tmt "+command+"; echo status:$?.")
+		w.say(view, "clear; "+flavor.Binary+" "+command+"; echo status:$?.")
 		w.until("answered", func() bool { return strings.Contains(screen(), "status:") && !strings.Contains(screen(), "status:$") })
 		if text := screen(); strings.Contains(text, "status:0.") {
 			t.Fatalf("tmt %s passed as worker:\n%s", command, text)
