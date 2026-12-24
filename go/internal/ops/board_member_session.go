@@ -313,7 +313,7 @@ func (s *memberSession) cancelReview() {
 }
 
 func (a *boardApp) handoffBlocker() string {
-	unsent := a.unsent()
+	unsent := append(a.unsentMessages(), a.unsent()...)
 	switch {
 	case a.input != nil:
 		return "Keep or send the conversation draft before closing this board."
@@ -321,7 +321,7 @@ func (a *boardApp) handoffBlocker() string {
 		return "Send, save or discard " + unsent[0] + " before closing this board."
 	case a.inFlight > 0:
 		return "Wait for the pending action before closing this board."
-	case a.loading || a.pendingResume != nil:
+	case a.loading || a.pendingResume != nil || a.pendingTyping != nil:
 		return "Wait for the pending board refresh before closing this board."
 	}
 	return ""

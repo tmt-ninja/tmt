@@ -28,8 +28,12 @@ type BoardSession struct {
 	view *viewSession
 	// layer is the admitted view layer a reload carries; restart is the
 	// state of a reload that ended the session, nil otherwise.
-	layer   string
-	restart *boardResume
+	layer      string
+	restarting bool
+	// holdInput stops reading the terminal; false when something was typed.
+	holdInput func() bool
+	// terminalSettings are the terminal's modes from before the board.
+	terminalSettings string
 	// exec replaces the process (execLauncher; a fake in tests).
 	exec func(*reloadLauncher) error
 	// config is the configuration the session opened with; the board's
@@ -250,6 +254,9 @@ func (l *BoardLaunch) Configure(core *Core, startProgram func([]string) error) (
 	if resume != nil {
 		app.workspace.Visibility = resume.visibility
 		app.pendingResume = resume
+		if app.pendingTyping = resume.typing; app.pendingTyping != nil {
+			app.pendingTyping.since = time.Now()
+		}
 		if app.notice == nil {
 			app.notice = &boardNotice{text: reloadedNotice()}
 		}
@@ -312,6 +319,9 @@ func (b *BoardSession) TakesText() bool {
 // Input takes one terminal event. Moving before the view hint applied
 // drops the hint (view_state.rs Session::input).
 func (b *BoardSession) Input(event tui.Event) {
+	if b.app.keepCarried(event) {
+		return
+	}
 	if event.Kind == tui.EventFocusLost || event.Kind == tui.EventFocusGained {
 		b.app.unread.unfocused = event.Kind == tui.EventFocusLost
 		b.app.flow.lamp = tui.Rect{}
@@ -566,6 +576,7 @@ func loadBoardView(core *Core, limits *limitSampler) (*boardView, *SquadError) {
 // names the quiet write of the current view, at most every 2s.
 func (b *BoardSession) ViewJob(now time.Time) (LaneJob, bool) {
 	b.app.restorePending()
+	b.restoreTyping(now)
 	if b.view == nil {
 		return LaneJob{}, false
 	}
@@ -605,8 +616,21 @@ func (b *BoardSession) ReloadDue(now, lastInput time.Time) bool {
 	if b.view != nil {
 		ratios, order = b.view.ratios, b.view.ratioOrder
 	}
-	b.restart = a.resume(ratios, order, b.layer)
-	return b.restart != nil
+	resume := a.resume(ratios, order, b.layer)
+	if resume == nil {
+		return false
+	}
+	resume.terminalSettings = b.terminalSettings
+	if b.holdInput != nil && !b.holdInput() {
+		return false
+	}
+	// Agreed drafts may go; others hold the reload when they cannot be carried.
+	if !a.reload.carry(resume, nowMS()) && !a.reload.now {
+		a.reload.uncarried = true
+		return false
+	}
+	b.restarting = true
+	return true
 }
 
 // Restart replaces the restored board process with a reviewed member
@@ -618,11 +642,27 @@ func (b *BoardSession) Restart() *SquadError {
 		}
 		return nil
 	}
-	if b.restart == nil {
+	if !b.restarting {
 		return nil
 	}
-	return b.app.reload.restart(b.restart, nowMS(), b.exec)
+	return b.app.reload.restart(b.exec)
 }
+
+// HoldInput sets how a due reload stops reading the terminal.
+func (b *BoardSession) HoldInput(hold func() bool) { b.holdInput = hold }
+
+func (b *BoardSession) SetTerminalSettings(settings string) { b.terminalSettings = settings }
+
+// TerminalSettings are the ones that a reload carried, or "".
+func (l *BoardLaunch) TerminalSettings() string {
+	if l.resume == nil {
+		return ""
+	}
+	return l.resume.terminalSettings
+}
+
+// Restarting: a due reload ended the session, with the board's state written.
+func (b *BoardSession) Restarting() bool { return b.restarting }
 
 // Close writes the latest view once, after the lanes joined.
 func (b *BoardSession) Close() {
