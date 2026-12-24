@@ -865,6 +865,9 @@ func exactResumePlan(ctx context.Context, root home.Root, inv invocation, snapsh
 			return runPlan{}, bindingFailure("LAUNCH_FAILED", "Could not start the requested command.", 1)
 		}
 	}
+	if options.folder.path != "" {
+		dir = options.folder.path
+	}
 	if session.Driver == core.DriverAgy {
 		if inv.options["host"] == "pty" || inv.has("move") || inv.has("driver") {
 			return runPlan{}, resumeConflict()

@@ -94,7 +94,9 @@ func TestAPlainResumeStartsAnEndedMember(t *testing.T) {
 	bin := t.TempDir()
 	tmt := filepath.Join(bin, flavor.Binary)
 	buildPrivateFixture(t, t.Context(), tmt, "../../cmd/tmt")
-	buildPrivateFixture(t, t.Context(), filepath.Join(bin, "claude"), "../../test/fixtures/fakeagent")
+	for _, name := range []string{"claude", "codex"} {
+		buildPrivateFixture(t, t.Context(), filepath.Join(bin, name), "../../test/fixtures/fakeagent")
+	}
 	tmuxtest.TraceWrapper(t, bin)
 	run := func(name string, body func(*testing.T, *restartWorld)) {
 		t.Run(name, func(t *testing.T) {
@@ -245,8 +247,10 @@ func TestAPlainResumeStartsAnEndedMember(t *testing.T) {
 			t.Fatalf("starts = %+v", w.starts())
 		}
 	})
-	run("not when the old pane starts it in the gap", raceBesideTheOldPane)
-	run("not when another pane takes it in the gap", raceInTheOldPane)
+	run("not when the old pane starts it in the gap", raceBesideTheOldPane(""))
+	run("not with another driver when the old pane starts it in the gap", raceBesideTheOldPane(" --driver codex"))
+	run("not when another pane takes it in the gap", raceInTheOldPane(""))
+	run("not with another driver when another pane takes it in the gap", raceInTheOldPane(" --driver codex"))
 	run("never stops the one that came first", raceNeverStops)
 	run("as a new conversation only when the old one is gone", func(t *testing.T, w *restartWorld) {
 		first := w.start("worker", "claude")

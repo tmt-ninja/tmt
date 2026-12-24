@@ -5,7 +5,8 @@
 // session starts, silent leaves a handoff unanswered, slow holds its answer to
 // one while the file exists, work holds the turn a "work" prompt starts while
 // the file exists, still leaves the prompt it was started with alone, contexts
-// logs every text a hook answers. Every start, turn and end is a line in
+// logs every text a hook answers, folders keeps a Claude conversation with the
+// folder it began in and finds it only there. Every start, turn and end is a line in
 // TMT_FAKE_AGENT/log.jsonl, and the words of every start are a line in
 // TMT_FAKE_AGENT/given.jsonl. What a hook says on stderr, such as a spent
 // budget, is in TMT_FAKE_AGENT/hooks.log.
@@ -263,6 +264,16 @@ func (a *agent) codexHooks() {
 // remember writes the transcript a later resume looks for.
 func (a *agent) remember() error {
 	dir, file := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", "fake"), a.session+".jsonl"
+	if a.name == "claude" && a.is("folders") {
+		folder, err := workingFolder()
+		if err != nil {
+			return err
+		}
+		dir = filepath.Join(filepath.Dir(dir), regexp.MustCompile("[^A-Za-z0-9]").ReplaceAllString(folder, "-"))
+		if _, err := os.Stat(filepath.Join(dir, file)); a.resumed && err != nil {
+			return fmt.Errorf("No conversation found with session ID: %s", a.session)
+		}
+	}
 	if a.name == "codex" {
 		if a.resumed {
 			return nil
@@ -283,6 +294,15 @@ func (a *agent) remember() error {
 	return os.WriteFile(filepath.Join(dir, file), []byte("{}\n"), 0o600)
 }
 
+// workingFolder is the real path, as the providers see it, and not $PWD.
+func workingFolder() (string, error) {
+	folder, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(folder)
+}
+
 func (a *agent) run(args []string) error {
 	a.model = map[string]string{"claude": "claude-opus-5-6", "codex": "gpt-6.3-astra", "agy": "Gemini 2.5 Pro (High)", "pi": "gemini-next"}[a.name]
 	a.arguments(args)
@@ -293,7 +313,7 @@ func (a *agent) run(args []string) error {
 	if a.session == "" {
 		a.session = newID()
 	}
-	folder, _ := os.Getwd()
+	folder, _ := workingFolder()
 	given, err := json.Marshal(map[string]any{"name": a.name, "folder": folder, "args": args})
 	if err != nil {
 		return err
@@ -367,7 +387,10 @@ func (a *agent) run(args []string) error {
 			text := strings.TrimSpace(typed)
 			typed = ""
 			// Lines typed during a turn arrive together with the next one.
-			if slices.Contains(strings.Split(text, "\n"), "/quit") {
+			if slices.ContainsFunc(strings.Split(text, "\n"), func(line string) bool {
+				line = strings.TrimLeft(line, "\x1b") // an Escape key that came first
+				return line == "/quit" || line == "/exit"
+			}) {
 				return a.end()
 			}
 			if text != "" {

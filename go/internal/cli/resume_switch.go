@@ -71,6 +71,17 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 	}
 	prior := choice.PriorBinding
 	elsewhere := prior != nil && (prior.Server.Socket != target.socket || prior.PaneID != target.pane)
+	// lost answers for a start that came first, else for the failure itself.
+	checked := prior
+	lost := func(failure *output.Failure) int {
+		if other := bindings.startedInstead(ctx, choice.Identity.ID, checked); other != nil {
+			if effect == effectOldStopped {
+				other.Message = "The old agent was stopped. " + other.Message
+			}
+			return app.refuseLaunch(stdout, stderr, other)
+		}
+		return fail(failure)
+	}
 	var plan runPlan
 	var failure *output.Failure
 	switch {
@@ -91,7 +102,7 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 		// while the old runtime may live (check_process), whichever session
 		// it recorded.
 		if failure := preflightResume(ctx, bindings.process, *choice); failure != nil {
-			return fail(failure)
+			return lost(failure)
 		}
 	} else {
 		// run.rs:416-450: from another pane the switch is a move that first
@@ -104,7 +115,7 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 			return app.requestHandoff(ctx, root, store, choice.Identity, old, nil)
 		}
 		if moving, failure = app.moveBinding(ctx, bindings, store, target, *remembered, &effect, handoff); failure != nil {
-			return fail(failure)
+			return lost(failure)
 		}
 	}
 	// The binding may have gone since the first look, and its agent run on.
@@ -120,7 +131,16 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 		effect = effectBoundHere
 	}
 	plan.binding.moving = moving
-	return app.launchSwitch(ctx, root, store, target, choice, driver, request, plan, closeStore, fail, wrap, &effect, stdout, stderr)
+	bound := func(binding *core.Binding) { checked, effect = binding, effectBoundHere }
+	plan.launchFailure = func(failure *output.Failure, spawned bool) *output.Failure {
+		if !spawned {
+			if other := bindings.startedInstead(ctx, choice.Identity.ID, checked); other != nil {
+				return other
+			}
+		}
+		return wrap(failure, switchLaunchEffect(spawned))
+	}
+	return app.launchSwitch(ctx, root, store, target, choice, driver, request, plan, closeStore, lost, bound, stdout, stderr)
 }
 
 // prepareRecordedSwitch is select_command on D's remembered record
@@ -204,8 +224,7 @@ func switchLaunchUnavailable() *output.Failure {
 // switch_driver::activate before the launch.
 func (app application) launchSwitch(ctx context.Context, root home.Root, store ports.Store,
 	target moveTarget, choice *core.ResumeSnapshot, driver core.DriverName, request switchRequest, plan runPlan, closeStore func() error,
-	fail func(*output.Failure) int, wrap func(*output.Failure, launchEffect) *output.Failure, effect *launchEffect,
-	stdout, stderr io.Writer,
+	fail func(*output.Failure) int, bound func(*core.Binding), stdout, stderr io.Writer,
 ) int {
 	if choice.Selected != nil && plan.resume != nil {
 		replay, sessionModel := choice.ReplayPreset, choice.ResumeModel
@@ -240,7 +259,7 @@ func (app application) launchSwitch(ctx context.Context, root home.Root, store p
 	}
 	activate := func(entry bindingEntry, plan *runPlan) *output.Failure {
 		// run.rs:497: a switch is a move, so once bound its refusals say so.
-		*effect = effectBoundHere
+		bound(entry.binding)
 		var activated *core.ResumeSnapshot
 		err := store.Write(ctx, func(tx ports.StoreTx) error {
 			var err error
@@ -255,9 +274,6 @@ func (app application) launchSwitch(ctx context.Context, root home.Root, store p
 		if plan.resume != nil {
 			plan.resume.Fence = activated.Fence
 			plan.binding.resume = activated
-		}
-		plan.launchFailure = func(failure *output.Failure, spawned bool) *output.Failure {
-			return wrap(failure, switchLaunchEffect(spawned))
 		}
 		return nil
 	}
