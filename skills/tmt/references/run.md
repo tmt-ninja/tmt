@@ -8,7 +8,8 @@ The rules of the skill entry (`tmt learn --skill`) still apply.
 `tmt run <registered-agent> [args...]` starts immediately under a generated
 temporary name such as `claude-12ab34cd56ef`, with one naming hint and no prompt.
 Inside the agent, `tmt this <name>` (or `name`) renames only a verified auto-named
-identity, preserving its UUID, binding, session and any opted-in channel.
+identity, preserving its UUID, binding, session and any opted-in channel. In a built-in
+terminal it renames the terminal's own member, also a saved one, when nobody has the name.
 Naming does not save: use `tmt this --save <name>` or `tmt run --save <agent>`.
 Normal exit keeps the binding; temporary retirement still follows unbind or
 conclusive pane loss. A failed spawn retires only the new temporary auto-name.
@@ -139,8 +140,8 @@ keep it for later resumes. `--driver codex` changes the tool: it continues that 
 remembered conversation, else starts from the notes, after one handoff request to the old
 agent. `--new` starts a new conversation from the notes, and combines with `--driver`.
 `--when-idle` waits for the current turn to end; `--cancel` withdraws a restart that still
-waits. On a built-in terminal a program that the user runs in its shell is named and kept;
-`--force` ends it, so ask the user first. Without `--when-idle` a working agent is stopped mid-turn, so ask the user first.
+waits. On a built-in terminal a program that the user runs in its shell is named and kept:
+only the user can end it, with the same command on their own terminal. Without `--when-idle` a working agent is stopped mid-turn, so ask the user first.
 A failed restart keeps every remembered conversation; run the same command again after
 fixing the reason it gives. `needs_you` means the new agent waits in its pane, usually for
 a login or trust answer, which only the user gives. When no launcher is left in the pane,

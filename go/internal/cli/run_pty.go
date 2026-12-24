@@ -278,10 +278,14 @@ func (app application) anotherMembersTerminal(ctx context.Context, root home.Roo
 	if err == nil && identity == nil && resume {
 		return identityMissing(name)
 	}
-	failure := terminalOfAnother(member.Marker.Name, "No agent was launched.")
+	owner := member.Marker.Name
+	if current, err := app.namedIdentity(ctx, root, string(member.Marker.IdentityID)); err == nil && current != nil {
+		owner = current.Name
+	}
+	failure := terminalOfAnother(owner, "No agent was launched.")
 	if err == nil && identity == nil && freshRelaunchable(core.DriverName(name)) {
 		// A tool alone: the name to start it under is the terminal's own.
-		failure.Suggestion = "Start it here with: " + flavor.Binary + " run -- " + core.CommandWord(string(member.Marker.Name)) + " " + name
+		failure.Suggestion = "Start it here with: " + flavor.Binary + " run -- " + core.CommandWord(string(owner)) + " " + name
 		return failure
 	}
 	command := ptyLaunchArguments(inv, resume, name)
@@ -365,7 +369,10 @@ func (app application) launchBuiltIn(ctx context.Context, root home.Root, execut
 ) (pty.StartedMember, error) {
 	quiet := announceWait(stderr, "Waiting for "+label+" to start in its built-in terminal (at most 1 minute)")
 	defer quiet()
-	started, kept, err := app.startKeptPTYLaunch(ctx, root, executable, args, target, resume)
+	started, kept, err := app.startKeptPTYLaunch(ctx, root, executable, args, target, resume, func(question string) personAnswer {
+		quiet() // No other line comes between a question and its answer.
+		return app.askPerson(ctx, false, stderr)(question)
+	})
 	if !kept && err == nil {
 		started, err = pty.StartMember(ctx, root, executable, args, dir)
 	}
@@ -419,7 +426,7 @@ func (app application) endedInBuiltIn(ctx context.Context, root home.Root, name 
 }
 
 func (app application) startKeptPTYLaunch(ctx context.Context, root home.Root, executable string,
-	args []string, name string, resume bool,
+	args []string, name string, resume bool, ask func(string) personAnswer,
 ) (pty.StartedMember, bool, error) {
 	var empty pty.StartedMember
 	identity, previous, err := app.builtInBinding(ctx, root, name)
@@ -431,21 +438,22 @@ func (app application) startKeptPTYLaunch(ctx context.Context, root home.Root, e
 	}
 	state, stateErr := app.settledTerminal(ctx, root, *identity, *previous)
 	switch {
-	case pty.TerminalSilent(stateErr):
-		return empty, true, &keptTerminalBusy{Message: silentText(string(identity.Name), *previous),
-			Next: "Try again with"}
 	case pty.TerminalStarting(stateErr):
 		return empty, true, &keptTerminalBusy{Message: "Another command is starting " + string(identity.Name) + " in its terminal.",
 			Next: "Go to it with", Attach: true}
-	case stateErr == nil && state.Shell:
-		busy := &keptTerminalBusy{Message: "A shell runs in the terminal of " + string(identity.Name) + ".",
-			Next: "Exit that shell first, then choose resume. Go to it with", Attach: true}
-		if pane, _ := app.caller.lookup("TMT_PTY_PANE"); pane == previous.PaneID {
-			busy.Message = "This shell runs in the terminal of " + string(identity.Name) + "."
-			busy.Next = "Leave this shell and choose resume, with"
-			busy.Leave = true
+	case stateErr == nil && state.Shell || pty.TerminalSilent(stateErr):
+		free, failure := app.terminalOccupant(ctx, root, *identity, previous,
+			flavor.Binary+" resume -- "+core.CommandWord(string(identity.Name)), ask)
+		if failure == nil && free != nil {
+			failure = free()
 		}
-		return empty, true, busy
+		if failure != nil {
+			return empty, true, failure
+		}
+		if stateErr != nil {
+			// The silent terminal is gone; the member gets a new one.
+			return empty, false, nil
+		}
 	case stateErr == nil && state.Ended == nil:
 		return empty, false, nil
 	}
@@ -485,7 +493,7 @@ func (app application) startKeptPTYLaunch(ctx context.Context, root home.Root, e
 // was sent to it.
 type keptTerminalBusy struct {
 	Message, Next string
-	Attach, Leave bool
+	Attach        bool
 }
 
 func (e *keptTerminalBusy) Error() string { return e.Message }
@@ -493,14 +501,15 @@ func (e *keptTerminalBusy) Error() string { return e.Message }
 func keepLaunchFailure(failure *output.Failure) *output.Failure { return failure }
 
 func reportPTYLaunchError(stdout, stderr io.Writer, err error, name string, wrap func(*output.Failure) *output.Failure) int {
+	var occupied *output.Failure
+	if errors.As(err, &occupied) {
+		return publish(stdout, stderr, wrap(occupied), false)
+	}
 	var busy *keptTerminalBusy
 	if errors.As(err, &busy) {
 		failure := bindingFailure("PTY_LAUNCH_FAILED", "No member was launched. "+busy.Message, 1)
 		command := flavor.Binary + " resume -- " + core.CommandWord(name)
-		switch {
-		case busy.Leave:
-			command = "exit"
-		case busy.Attach:
+		if busy.Attach {
 			command = flavor.Binary + " attach -- " + core.CommandWord(name)
 		}
 		failure.Suggestion = busy.Next + ": " + command
@@ -611,8 +620,13 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 			return bindingEntry{}, b.occupiedPTYRunRefusal(ctx, selected, existing.identity.ID, server, evidence)
 		}
 		if existing.identity == nil || existing.identity.ID != evidence.Marker.IdentityID {
-			failure := terminalOfAnother(evidence.Marker.Name, "Nothing changed.")
-			failure.Suggestion = "Use its own name here: " + flavor.Binary + " this -- " + core.CommandWord(string(evidence.Marker.Name))
+			// Only a name that another member has comes here; a new one renames.
+			owner := evidence.Marker.Name
+			if current, err := b.findEntry(ctx, string(evidence.Marker.IdentityID)); err == nil && current.identity != nil {
+				owner = current.identity.Name
+			}
+			failure := terminalOfAnother(owner, "Nothing changed.")
+			failure.Suggestion = "Use its own name here: " + flavor.Binary + " this -- " + core.CommandWord(string(owner))
 			return bindingEntry{}, failure
 		}
 		if existing.binding == nil {
@@ -620,8 +634,7 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 		}
 		old := *existing.binding
 		server.ID = old.Server.ID
-		marker := old.Marker(*existing.identity)
-		if server != old.Server || evidence.PaneID != old.PaneID || !reflect.DeepEqual(marker, *evidence.Marker) {
+		if server != old.Server || evidence.PaneID != old.PaneID || !sameMarkedBinding(old, *existing.identity, *evidence.Marker) {
 			return bindingEntry{}, bindingUnverified()
 		}
 		expected = &old.ID

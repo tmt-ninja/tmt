@@ -402,7 +402,7 @@ func (a *boardApp) frameAct(hit frameHit) bool {
 		a.terminal.setNotice(identity, nil)
 		a.frameCall("Resuming…", "terminal.resume", Obj("identityId", identity), terminalActWithin)
 	case hitRelaunch:
-		a.relaunchFramed(hit.relaunch, false)
+		a.relaunchFramed(hit.relaunch, nil)
 	case hitReset:
 		a.resetFramed()
 	case hitConfirm:

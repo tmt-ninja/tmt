@@ -688,8 +688,11 @@ did not confirm, and a program may have started.
 built-in-host member's terminal, so that a start is possible again. The terminal, the
 member and all that is recorded for it stay. `check: true` ends nothing. The answer is
 `{identityId, reset, silent, shell, running}`: `running` names the programs that an end
-ends, or ended, by their file names; `shell` says that a shell runs there; `silent` that the
+ends, or ended, by their file names, and also what a shell started outside its terminal,
+which no end reaches; `shell` says that a shell runs there; `silent` that the
 supervisor does not answer. `reset` is `true` once nothing runs, also when nothing ran.
+Only a person's own terminal, or the board there, may end something; an agent, or a caller
+in doubt, gets `HUMAN_REQUIRED` with the command for the person.
 
 Core sends signals only to the supervisor's own child and its terminal's jobs, each proven
 by process number and start time: a hangup, then a kill for one that stays. When the
@@ -699,9 +702,12 @@ Core ends the proven supervisor too, and the next start opens a new terminal. `c
 way, or a caller inside that terminal. `TERMINAL_RESET_UNCONFIRMED` means that something may
 still run there. Otherwise the binding is checked as for `terminal.stream`.
 
-By command, `tmt restart <name>` ends an idle shell on that terminal by itself. A program in
-the shell, or a silent supervisor, is refused with `TERMINAL_BUSY` and named; `--force` ends
-it and restarts. A suspended agent goes on first, so that it can end. A restart that fails
+By command, `tmt restart <name>` and `tmt resume <name>` end an idle shell on that terminal by
+themselves. Idle means: in the foreground and without any child, also none in the background,
+paused or on another terminal. Otherwise the command names what runs and asks a person on
+their own terminal once. An agent, a script and `--json` are refused, with `TERMINAL_BUSY` or,
+for a silent supervisor, `TERMINAL_SILENT`, and with the command for the person; no option
+says yes for them. A suspended agent goes on first, so that it can end. A restart that fails
 within about 2 s answers `RESTART_FAILED` with the reason; later progress is the member's
 `operation`.
 

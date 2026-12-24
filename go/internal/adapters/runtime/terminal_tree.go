@@ -12,10 +12,13 @@ import (
 type TerminalProcess struct {
 	Incarnation
 	Name string
-	// Job: the program at the head of the tree started it in a process group
-	// of its own, as a shell starts each job.
-	Job   bool
-	group int
+	// Job: the program at the head of the tree started it, in the foreground,
+	// the background or paused.
+	Job bool
+	// Left: it runs on another terminal or on none.
+	Left bool
+	// group and foreground are its process group and the terminal's.
+	group, foreground int
 }
 
 // ErrTerminalProcesses: the processes of a terminal could not be told apart.
@@ -23,10 +26,11 @@ var ErrTerminalProcesses = errors.New("the terminal's processes could not be rea
 
 // TerminalTree reads what runs on the terminal of a built-in supervisor: its
 // one child with a controlling terminal first, then that child's descendants
-// on the same terminal. A process that left the terminal is not listed. An
-// empty tree means that nothing runs there.
+// on the same terminal. Of those that left the terminal it lists only the head's
+// own children, for a shell with any child is not idle. An empty tree means that
+// nothing runs there.
 func (o Observer) TerminalTree(ctx context.Context, supervisor int) ([]TerminalProcess, error) {
-	got, err := o.queryPS(ctx, ancestryLimit, "-A", "-o", "pid=,ppid=,pgid=,tty=,comm=")
+	got, err := o.queryPS(ctx, ancestryLimit, "-A", "-o", "pid=,ppid=,pgid=,tpgid=,tty=,comm=")
 	if err != nil {
 		return nil, err
 	}
@@ -65,15 +69,17 @@ func terminalTree(snapshot string, supervisor int) ([]TerminalProcess, error) {
 		pidText, rest := splitPSField(line)
 		parentText, rest := splitPSField(rest)
 		groupText, rest := splitPSField(rest)
+		foregroundText, rest := splitPSField(rest)
 		tty, command := splitPSField(rest)
 		pid, pidErr := strconv.Atoi(pidText)
 		parent, parentErr := strconv.Atoi(parentText)
 		group, groupErr := strconv.Atoi(groupText)
-		if pidErr != nil || parentErr != nil || groupErr != nil {
+		foreground, foregroundErr := strconv.Atoi(foregroundText)
+		if pidErr != nil || parentErr != nil || groupErr != nil || foregroundErr != nil {
 			return nil, ErrTerminalProcesses
 		}
 		name := strings.TrimLeft(filepath.Base(strings.TrimSpace(command)), "-")
-		children[parent] = append(children[parent], row{TerminalProcess{Incarnation: Incarnation{PID: pid}, Name: name, group: group}, tty})
+		children[parent] = append(children[parent], row{TerminalProcess{Incarnation: Incarnation{PID: pid}, Name: name, group: group, foreground: foreground}, tty})
 	}
 	var root *row
 	for i, child := range children[supervisor] {
@@ -88,14 +94,14 @@ func terminalTree(snapshot string, supervisor int) ([]TerminalProcess, error) {
 	if root == nil {
 		return nil, nil
 	}
-	tree, within := []TerminalProcess{root.TerminalProcess}, map[int]bool{}
+	tree := []TerminalProcess{root.TerminalProcess}
 	for i := 0; i < len(tree) && len(tree) <= 256; i++ {
+		if tree[i].Left {
+			continue
+		}
 		for _, child := range children[tree[i].PID] {
-			if child.tty == root.tty {
-				// A process that a job started belongs to that job.
-				started := within[tree[i].PID]
-				child.Job = child.group != root.group && !started
-				within[child.PID] = started || child.Job
+			child.Job, child.Left = i == 0, child.tty != root.tty
+			if child.Job || !child.Left {
 				tree = append(tree, child.TerminalProcess)
 			}
 		}
@@ -106,8 +112,8 @@ func terminalTree(snapshot string, supervisor int) ([]TerminalProcess, error) {
 	return tree, nil
 }
 
-// JobNames names the jobs of a shell at the head of the tree, one name for
-// each process group.
+// JobNames names what the head of the tree started, one name for each process
+// group. No name means an idle shell: in the foreground, without any child.
 func JobNames(tree []TerminalProcess) []string {
 	var names []string
 	seen := map[int]bool{}
@@ -116,6 +122,9 @@ func JobNames(tree []TerminalProcess) []string {
 			seen[process.group] = true
 			names = append(names, process.Name)
 		}
+	}
+	if len(names) == 0 && len(tree) > 0 && tree[0].foreground != tree[0].group {
+		names = append(names, "another program")
 	}
 	return names
 }

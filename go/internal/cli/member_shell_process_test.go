@@ -5,8 +5,8 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -42,18 +42,60 @@ func (w *restartWorld) api(operation string, input map[string]any) (answer termi
 	return answer
 }
 
+// person is a terminal of the test's own server, where no agent is above the
+// commands. The test itself may run below one, and never counts as a person.
+type person struct {
+	w    *restartWorld
+	pane string
+}
+
+func (w *restartWorld) person() person {
+	w.t.Helper()
+	args := []string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-c", w.dir}
+	for _, entry := range w.env {
+		args = append(args, "-e", entry)
+	}
+	p := person{w, strings.TrimSpace(w.server.Run(append(args, "/bin/sh")...))}
+	w.server.Run("resize-window", "-t", p.pane, "-x", "160", "-y", "50")
+	return p
+}
+
+func (p person) shows(text string) {
+	p.w.t.Helper()
+	p.w.until("showing "+text, func() bool { return strings.Contains(p.w.server.Run("capture-pane", "-p", "-t", p.pane), text) })
+}
+
+// answers types a command that asks, and the answer.
+func (p person) answers(command, question, answer string) {
+	p.w.t.Helper()
+	p.w.say(p.pane, "clear; "+flavor.Binary+" "+command)
+	p.shows(question)
+	p.shows("[y/N]")
+	p.w.say(p.pane, answer)
+}
+
+// reset is the board's reset, which Core takes only from a person.
+func (p person) reset(id any) (answer terminalAnswer) {
+	p.w.t.Helper()
+	file := filepath.Join(p.w.dir, "reset.json")
+	_ = os.Remove(file)
+	p.w.say(p.pane, `clear; echo '{"version":1,"operation":"terminal.reset","input":{"identityId":"`+id.(string)+`"}}' | `+
+		flavor.Binary+" api > "+file+".part; mv "+file+".part "+file)
+	p.w.until("reset answered", func() bool {
+		raw, err := os.ReadFile(file)
+		return err == nil && json.Unmarshal(raw, &answer) == nil
+	})
+	return answer
+}
+
 // The shell that a person opens in a member's terminal takes the commands that
 // start its agent, for this member only, and frees the terminal for a start
 // from outside (#9080).
 func TestAMembersShellStartsItsAgent(t *testing.T) {
 	w := newBuiltInWorld(t, "worker")
 	id := map[string]any{"identityId": w.member("worker").ID}
-	args := []string{"new-window", "-d", "-P", "-F", "#{pane_id}", "-c", w.dir}
-	for _, entry := range w.env {
-		args = append(args, "-e", entry)
-	}
-	view := strings.TrimSpace(w.server.Run(append(args, "/bin/sh")...))
-	w.server.Run("resize-window", "-t", view, "-x", "160", "-y", "50")
+	view := w.person().pane
+	other := w.person()
 	screen := func() string { return w.server.Run("capture-pane", "-p", "-t", view) }
 	shows := func(text string) {
 		t.Helper()
@@ -96,7 +138,12 @@ func TestAMembersShellStartsItsAgent(t *testing.T) {
 	answers(flavor.Binary+" whoami", "0", "worker (saved)")
 	answers(flavor.Binary+" run other claude", "5", "This is the terminal of worker", flavor.Binary+" run --host pty -- other claude")
 	answers(flavor.Binary+" run claude", "5", flavor.Binary+" run -- worker claude")
-	answers(flavor.Binary+" this other", "5", "This is the terminal of worker", flavor.Binary+" this -- worker")
+	// A new name renames the member, and its terminal still proves it.
+	answers(flavor.Binary+" this helper", "0", "Renamed worker to helper")
+	answers(flavor.Binary+" whoami", "0", "helper (saved)")
+	answers(flavor.Binary+" this --save worker", "0", "worker")
+	w.run(0, "mv", "worker", "helper")
+	w.run(0, "mv", "helper", "worker")
 	answers(flavor.Binary+" restart worker", "1", flavor.Binary+" resume -- worker")
 	// A start that fails leaves the shell and the member as they were.
 	answers(flavor.Binary+" run worker no-such-program", "1")
@@ -128,17 +175,19 @@ func TestAMembersShellStartsItsAgent(t *testing.T) {
 		return len(w.api("terminal.reset", map[string]any{"identityId": id["identityId"], "check": true}).Running) == 1
 	})
 	status, refusal := w.detached("restart", "worker")
-	if status != 1 || !strings.Contains(refusal, "sleep runs in the shell") || !strings.Contains(refusal, "restart --force -- worker") {
+	if status != 1 || !strings.Contains(refusal, "sleep runs in the shell") || !strings.Contains(refusal, flavor.Binary+" restart -- worker") {
 		t.Fatalf("restart over a busy shell: %d %s", status, refusal)
 	}
-	w.run(0, "restart", "--force", "worker")
+	other.answers("restart worker", "sleep runs in the shell of worker's terminal and will end.", "n")
+	other.shows("Nothing was ended")
+	other.answers("restart worker", "sleep runs in the shell", "y")
 	started(5)
 	if member := w.settled("worker", "done"); member.Pane != place {
 		t.Fatalf("the restart left the terminal: %+v", member)
 	}
 
 	// A reset ends the agent, and keeps the member and its terminal.
-	if answer := w.api("terminal.reset", id); !answer.Reset || len(answer.Running) != 1 || answer.Running[0] != "claude" {
+	if answer := other.reset(id["identityId"]); !answer.Reset || len(answer.Running) != 1 || answer.Running[0] != "claude" {
 		t.Fatalf("reset: %+v", answer)
 	}
 	if answer := w.api("terminal.stream", id); answer.Ended == nil || answer.Pane != place {
@@ -197,10 +246,10 @@ func TestARestartFreesAStuckTerminal(t *testing.T) {
 
 	supervisor := stop(flavor.Binary, "__pty-serve")
 	status, refusal := w.detached("restart", "worker")
-	if status != 1 || !strings.Contains(refusal, "does not answer") || !strings.Contains(refusal, "restart --force -- worker") {
+	if status != 1 || !strings.Contains(refusal, "does not answer") || !strings.Contains(refusal, flavor.Binary+" restart -- worker") {
 		t.Fatalf("restart over a silent terminal: %d %s", status, refusal)
 	}
-	w.run(0, "restart", "--force", "worker")
+	w.person().answers("restart worker", "the last turn may be lost", "y")
 	w.until("started", func() bool { return len(w.starts()) == 3 })
 	if member := w.settled("worker", "done", "failed"); member.Operation.State != "done" || !strings.HasPrefix(member.Pane, "pty_") || member.Pane == place {
 		t.Fatalf("after a silent terminal: %+v", member)
@@ -227,8 +276,9 @@ func TestAnotherTerminalIsNotTheMember(t *testing.T) {
 	w := newBuiltInWorld(t, "worker")
 	w.until("started", func() bool { return len(w.starts()) == 1 })
 	id := map[string]any{"identityId": w.member("worker").ID}
+	someone := w.person()
 	// A start that is not finished refuses the reset.
-	w.until("reset", func() bool { return w.api("terminal.reset", id).Reset })
+	w.until("reset", func() bool { return someone.reset(id["identityId"]).Reset })
 	if answer := w.api("terminal.relaunch", map[string]any{"identityId": id["identityId"], "kind": "shell"}); answer.Error.Code != "" {
 		t.Fatalf("no shell: %+v", answer.Error)
 	}
@@ -236,10 +286,9 @@ func TestAnotherTerminalIsNotTheMember(t *testing.T) {
 	if worker.Foreground != "shell" || worker.Socket == "" {
 		t.Fatalf("no shell in worker's terminal: %+v", worker)
 	}
-	view := strings.TrimSpace(w.server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-c", w.dir, "/bin/sh"))
-	w.server.Run("resize-window", "-t", view, "-x", "160", "-y", "50")
+	view := w.person().pane
 	screen := func() string { return w.server.Run("capture-pane", "-p", "-t", view) }
-	for _, entry := range append(slices.Clone(w.env), "TMT_PTY_PANE="+worker.Pane, "TMT_PTY_SOCKET="+worker.Socket) {
+	for _, entry := range []string{"TMT_PTY_PANE=" + worker.Pane, "TMT_PTY_SOCKET=" + worker.Socket} {
 		w.say(view, "export '"+entry+"'")
 	}
 	w.say(view, "unset TMUX TMUX_PANE")

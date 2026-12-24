@@ -157,6 +157,9 @@ func waitTerminalEnded(ctx context.Context, root home.Root, identity core.Identi
 func endLeftBehind(ctx context.Context, stopper verifiedstop.Stopper, tree []runtime.TerminalProcess) error {
 	var failed error
 	for _, process := range tree {
+		if process.Left {
+			continue // It chose to outlive the terminal.
+		}
 		failed = errors.Join(failed, stopper.End(ctx, process.Incarnation))
 	}
 	return failed

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -20,6 +21,12 @@ var ErrTerminalEndpointLost = errors.New("the built-in terminal supervisor is go
 type RelaunchRefused struct{ Reason string }
 
 func (e *RelaunchRefused) Error() string { return e.Reason }
+
+// endingAgentWait is what an agent that is just ending gets before the one
+// more try.
+const endingAgentWait = 500 * time.Millisecond
+
+const programStillRunning = "the program is still running; exit it first"
 
 // RelaunchTerminal submits one launch on the exact retained terminal. An
 // inferred missing socket is insufficient to authorize independent launch. A
@@ -65,7 +72,15 @@ func RelaunchTerminal(ctx context.Context, root home.Root, identity core.Identit
 			return ErrTerminalRelaunchUnsupported
 		}
 		requested = true
-		reply, err := member.control(ptyprotocol.Control{Tag: ptyprotocol.ControlRelaunch, RelaunchKind: kind, Program: program})
+		request := ptyprotocol.Control{Tag: ptyprotocol.ControlRelaunch, RelaunchKind: kind, Program: program}
+		reply, err := member.control(request)
+		if err == nil && reply.Tag == ptyprotocol.ReplyError && reply.Text == programStillRunning {
+			select {
+			case <-check.Done():
+			case <-time.After(endingAgentWait):
+				reply, err = member.control(request)
+			}
+		}
 		if err != nil {
 			return err
 		}

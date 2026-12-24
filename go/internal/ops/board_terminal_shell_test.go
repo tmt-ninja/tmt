@@ -41,7 +41,7 @@ func TestAShellOnTheBoardGoesBackToTheAgent(t *testing.T) {
 	h.shows("◌ starting…")
 	runJobs(t, h.b.app, core)
 	h.shows("The terminal is in use", "sleep runs in the shell of the terminal and will", "› Cancel", "End it and start new")
-	if got := calls(); !strings.Contains(got, "restart --new --json -- "+sceneMember) || strings.Contains(got, "--force") {
+	if got := calls(); !strings.Contains(got, "restart --new --json -- "+sceneMember) || strings.Contains(got, "terminal.reset") {
 		t.Fatalf("calls %s", got)
 	}
 	h.click("Cancel")
@@ -49,9 +49,9 @@ func TestAShellOnTheBoardGoesBackToTheAgent(t *testing.T) {
 	h.click(" Resume ")
 	runJobs(t, h.b.app, core)
 	h.click("End it and resume")
-	accepted, forced := coreCalls(t, `,"foreground":"shell"`, restartAccepted)
+	accepted, agreed := coreCalls(t, `,"foreground":"shell"`, restartAccepted)
 	runJobs(t, h.b.app, accepted)
-	if got := forced(); !strings.Contains(got, "restart --force --json -- "+sceneMember) {
+	if got := agreed(); !strings.Contains(got, "restart --json -- "+sceneMember) || strings.Count(got, "api") < 1 {
 		t.Fatalf("calls %s", got)
 	}
 }
@@ -62,7 +62,7 @@ func TestTheQuestionAboutAShellIsAnsweredWithKeys(t *testing.T) {
 	h.answered(located{kind: locatedStream, term: memberTerm{shell: true}})
 	h.sent()
 	core, _ := coreCalls(t, `,"foreground":"shell"`, shellBusy)
-	h.b.app.relaunchFramed(ptyprotocol.RelaunchResume, false)
+	h.b.app.relaunchFramed(ptyprotocol.RelaunchResume, nil)
 	runJobs(t, h.b.app, core)
 	h.rested()
 	h.input("x")
@@ -75,9 +75,9 @@ func TestTheQuestionAboutAShellIsAnsweredWithKeys(t *testing.T) {
 	h.draw()
 	h.draw()
 	h.input("\r")
-	accepted, forced := coreCalls(t, `,"foreground":"shell"`, restartAccepted)
+	accepted, agreed := coreCalls(t, `,"foreground":"shell"`, restartAccepted)
 	runJobs(t, h.b.app, accepted)
-	if got := forced(); !strings.Contains(got, "restart --force --json -- "+sceneMember) || h.sent() != "" {
+	if got := agreed(); !strings.Contains(got, "restart --json -- "+sceneMember) || strings.Count(got, "api") < 1 || h.sent() != "" {
 		t.Fatalf("calls %s", got)
 	}
 }

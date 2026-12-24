@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -200,7 +201,7 @@ func (app application) openRestartStore(ctx context.Context, root home.Root) (ap
 	return app, func() { _ = store.Close() }, nil
 }
 
-func (app application) runRestart(ctx context.Context, root home.Root, inv invocation) output.Report {
+func (app application) runRestart(ctx context.Context, root home.Root, inv invocation, stderr io.Writer) output.Report {
 	app, closeStore, failure := app.openRestartStore(ctx, root)
 	if failure != nil {
 		return failure
@@ -241,7 +242,8 @@ func (app application) runRestart(ctx context.Context, root home.Root, inv invoc
 		return failure
 	}
 	operation.Accepted = plan.missing
-	endOccupant, failure := app.terminalOccupant(ctx, root, *view, inv)
+	endOccupant, failure := app.terminalOccupant(ctx, root, view.identity, view.binding,
+		flavor.Binary+" restart -- "+core.CommandWord(string(identity.Name)), app.askPerson(ctx, inv.json, stderr))
 	if failure != nil {
 		return failure
 	}
@@ -355,19 +357,22 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 }
 
 // terminalOccupant is what holds the built-in terminal of a member: a shell
-// after its agent, a suspended agent, or a supervisor that does not answer. It returns the
-// step that frees the terminal, nil when nothing is in the way, or the refusal
-// that names what --force would end.
-func (app application) terminalOccupant(ctx context.Context, root home.Root, view restartView, inv invocation) (func() *output.Failure, *output.Failure) {
-	binding, name := view.binding, string(view.identity.Name)
+// after its agent, a suspended agent, or a supervisor that does not answer. It
+// returns the step that frees the terminal, nil when nothing is in the way, or
+// a refusal. An idle shell is ended without a question. For a program in the
+// shell and for a silent terminal ask gets the yes of a person.
+func (app application) terminalOccupant(ctx context.Context, root home.Root, identity core.Identity, binding *core.Binding,
+	again string, ask func(string) personAnswer,
+) (func() *output.Failure, *output.Failure) {
+	name := string(identity.Name)
 	if binding == nil || binding.Server.Host != "pty" {
 		return nil, nil
 	}
-	state, err := app.settledTerminal(ctx, root, view.identity, *binding)
+	state, err := app.settledTerminal(ctx, root, identity, *binding)
 	if err == nil && state.Paused && !state.Shell {
 		// A suspended agent takes no signal to end; let it go on first.
 		return func() *output.Failure {
-			if err := app.wakeTerminal(ctx, root, view.identity, *binding); err != nil {
+			if err := app.wakeTerminal(ctx, root, identity, *binding); err != nil {
 				return restartRefusal("RUNTIME_CONFLICT", fmt.Sprintf("%s is suspended and could not be resumed: %s. Nothing was stopped.", name, err))
 			}
 			return nil
@@ -376,48 +381,90 @@ func (app application) terminalOccupant(ctx context.Context, root home.Root, vie
 	if err == nil && state.Ended != nil || !pty.TerminalSilent(err) && processAlive(ctx, binding.Session.Runtime) {
 		return nil, nil
 	}
-	programs, err := pty.ReadTerminalPrograms(ctx, root, view.identity, *binding)
-	force := func(reason string) *output.Failure {
-		failure := restartRefusal("TERMINAL_BUSY", reason)
-		failure.Suggestion = "Nothing was ended. End it and restart " + name + " with: " + flavor.Binary + " restart --force -- " + core.CommandWord(name)
+	programs, err := pty.ReadTerminalPrograms(ctx, root, identity, *binding)
+	refuse := func(code, reason string, answer personAnswer) *output.Failure {
+		failure := restartRefusal(code, reason)
+		failure.Suggestion = "Nothing was ended."
+		if answer == notAsked {
+			failure.Suggestion += " The user can end it from their own terminal, where this asks first: " + again
+		}
 		return failure
 	}
 	unfinished := func(err error) *output.Failure {
-		return restartRefusal("TERMINAL_BUSY", fmt.Sprintf("The terminal of %s could not be freed: %s. No agent was started.", name, err))
+		return restartRefusal(terminalBusy, fmt.Sprintf("The terminal of %s could not be freed: %s. No agent was started.", name, err))
 	}
+	agreed := false
 	switch {
-	case err != nil:
+	case err != nil || programs.Ended:
 		// The launch that follows judges a terminal that cannot be read.
 		return nil, nil
-	case programs.Ended:
-		return nil, nil
 	case programs.Inside:
-		failure := restartRefusal("TERMINAL_BUSY", "This shell runs in the terminal of "+name+".")
+		failure := restartRefusal(terminalBusy, "This shell runs in the terminal of "+name+".")
 		failure.Suggestion = "Start it here with: " + flavor.Binary + " resume -- " + core.CommandWord(name)
 		return nil, failure
-	case programs.Silent && !inv.has("force"):
-		return nil, force("The terminal of " + name + " does not answer.")
 	case programs.Silent:
+		reason := "The terminal of " + name + " does not answer."
+		if answer := ask(reason + " This ends it and its agent; the last turn may be lost. End it and start " + name + " again?"); answer != saidYes {
+			return nil, refuse("TERMINAL_SILENT", reason, answer)
+		}
 		return func() *output.Failure {
-			if err := pty.EndSilentTerminal(ctx, root, view.identity, *binding); err != nil {
+			if err := pty.EndSilentTerminal(ctx, root, identity, *binding); err != nil {
 				return unfinished(err)
 			}
 			return nil
 		}, nil
-	case len(programs.Jobs) > 0 && !inv.has("force"):
-		return nil, force(strings.Join(programs.Jobs, ", ") + " runs in the shell of " + name + "'s terminal.")
+	case len(programs.Jobs) > 0:
+		reason := jobsInShell(programs.Jobs, name)
+		if answer := ask(reason + " and will end. End it and start " + name + "?"); answer != saidYes {
+			return nil, refuse(terminalBusy, reason+".", answer)
+		}
+		agreed = true
 	}
 	return func() *output.Failure {
+		// Read and proven again right before the signal.
 		var running *pty.ProgramsRunning
-		err := pty.EndTerminalProgram(ctx, root, view.identity, *binding, inv.has("force"))
+		err := pty.EndTerminalProgram(ctx, root, identity, *binding, agreed)
 		if errors.As(err, &running) {
-			return force(strings.Join(running.Names, ", ") + " runs in the shell of " + name + "'s terminal.")
+			return refuse(terminalBusy, jobsInShell(running.Names, name)+".", notAsked)
 		}
 		if err != nil {
 			return unfinished(err)
 		}
 		return nil
 	}, nil
+}
+
+const terminalBusy = "TERMINAL_BUSY"
+
+func jobsInShell(jobs []string, name string) string {
+	return strings.Join(jobs, ", ") + " runs in the shell of " + name + "'s terminal"
+}
+
+type personAnswer int
+
+const (
+	notAsked personAnswer = iota
+	saidNo
+	saidYes
+)
+
+// askPerson asks on the caller's own terminal. An agent, a script and --json
+// are not asked, and nothing says yes for them.
+func (app application) askPerson(ctx context.Context, json bool, stderr io.Writer) func(string) personAnswer {
+	return func(question string) personAnswer {
+		diagnostics, ok := stderr.(*os.File)
+		if json || !ok || app.stdin == nil || clistyle.DetectInteraction(false, app.stdin, nil, diagnostics).Prompt() != clistyle.Interactive ||
+			!app.caller.isPerson(ctx) {
+			return notAsked
+		}
+		if _, err := io.WriteString(stderr, clistyle.Escape(question)+" [y/N] "); err != nil {
+			return notAsked
+		}
+		if yes, err := readConsentAnswer(app.stdin, false); err != nil || !yes {
+			return saidNo
+		}
+		return saidYes
+	}
 }
 
 // wakeTerminal lets a suspended program go on, and waits until it does.

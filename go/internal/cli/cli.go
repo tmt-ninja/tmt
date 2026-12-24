@@ -568,7 +568,7 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		defer app.watchClock(ctx, root)()
 		return app.runMemberLaunch(ctx, root, invocation, stdout, stderr, application.runProvider)
 	case "restart":
-		return publish(stdout, stderr, app.runRestart(ctx, root, invocation), invocation.json)
+		return publish(stdout, stderr, app.runRestart(ctx, root, invocation, stderr), invocation.json)
 	case "__member-operation":
 		return app.runMemberOperationWorker(ctx, root, invocation, stdout)
 	case "__hook":

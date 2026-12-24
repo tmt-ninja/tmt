@@ -760,7 +760,8 @@ and New are `tmt restart`, the same request as Edit and Actions; Core is asked j
 whether the program still is ended, so an agent that another viewer started is never replaced, and
 without an answer nothing starts and the reason shows. The Session menu's Restart sends it
 `--when-idle` for a running agent. A refusal shows in these lines. Over a shell the header has Resume and New too. When Core
-answers `TERMINAL_BUSY`, one question (`frameAsk`) names what runs and goes on with `--force`.
+answers `TERMINAL_BUSY` or `TERMINAL_SILENT`, one question (`frameAsk`) names what runs. A yes
+sends `terminal.reset`, which Core takes only from a person, and then the same restart.
 Reset terminal…, in the Session menu and in Actions, asks Core's `terminal.reset` what it would
 end, names it in the same question, and then ends it. A terminal that does not answer says so
 in the header, with the same Reset. A shell is `terminal.relaunch`,

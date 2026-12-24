@@ -151,8 +151,9 @@ func (a *boardApp) shortcut(is func(*Action) bool) string {
 type restartRequest struct {
 	identity, driver, model, effort string
 	fresh, whenIdle, cancel         bool
-	// force ends what runs in a shell on the member's terminal.
-	force bool
+	// agreed: the person said yes to the end of what holds the terminal, and
+	// silent: that is the terminal itself, which does not answer.
+	agreed, silent bool
 }
 
 func (r restartRequest) args() []string {
@@ -171,14 +172,16 @@ func (r restartRequest) args() []string {
 	if r.whenIdle {
 		args = append(args, "--when-idle")
 	}
-	if r.force {
-		args = append(args, "--force")
-	}
 	return args
 }
 
 // send answers the id of the recorded operation.
 func (r restartRequest) send(core *Core) (string, *SquadError) {
+	if r.agreed {
+		if _, err := core.APIWithin("terminal.reset", resetInput(r.identity, r.silent), terminalResetWithin); err != nil {
+			return "", err
+		}
+	}
 	answer, err := core.JSONWithOperands(r.args(), []string{r.identity})
 	if err == nil && Path(answer, "identity", "id") != r.identity {
 		err = newError("SQUAD_CORE_INVALID", "Core's restart answer named another member.")
@@ -259,7 +262,7 @@ func (a *boardApp) runOperationChoice(item *rowAction) {
 		_, err := request.send(core)
 		return func(a *boardApp) {
 			switch {
-			case err != nil && err.Code == terminalBusy && !a.isFramed() && !a.modalOpen():
+			case holdsTerminal(err) && !a.isFramed() && !a.modalOpen():
 				// The question stands over the terminal that it is about.
 				a.openMemberFrame(request.identity)
 				a.askRestart(request, err)

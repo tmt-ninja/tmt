@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
 
 const opsTerminalReset = "terminal.reset"
@@ -57,6 +58,11 @@ func (s *requestSession) respondOpsTerminalReset(ctx context.Context, request Re
 	if input.Check || programs.Ended {
 		result.Reset = programs.Ended
 		return result, nil
+	}
+	if s.isPerson == nil || !s.isPerson(ctx) {
+		// The board has asked the person who sits at it. Nobody else says yes.
+		return nil, &Fault{Code: core.HumanRequired, Message: fmt.Sprintf("Only a person may reset the terminal of %s; nothing was ended. The user can do it on their own terminal with: %s restart -- %s",
+			identity.Name, flavor.Binary, core.CommandWord(string(identity.Name)))}
 	}
 	switch {
 	case programs.Silent && !input.Silent:

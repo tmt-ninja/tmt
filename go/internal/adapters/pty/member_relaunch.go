@@ -34,7 +34,7 @@ func (s *memberService) relaunch(kind ptyprotocol.RelaunchKind, program []string
 		if state.shell {
 			return refuse("the shell is still running; exit it first")
 		}
-		return refuse("the program is still running; exit it first")
+		return refuse(programStillRunning)
 	}
 	if len(program) == 0 || program[0] == "" {
 		return refuse("a relaunch needs a program")
