@@ -66,9 +66,9 @@ function restartRecovery(page: Page) {
         timeout: 60_000,
       });
       await expect(page.getByRole('button', { name: 'Reconnect', exact: true })).toHaveCount(0);
-      await expect(page.getByRole('heading', { name: 'Preview stopped', exact: true })).toHaveCount(
-        0,
-      );
+      await expect(
+        page.getByRole('heading', { name: /^(Preview stopped|Access ended)$/ }),
+      ).toHaveCount(0);
       await expect(content).toBeVisible();
       await openChat(page);
     } finally {

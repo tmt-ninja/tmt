@@ -42,7 +42,9 @@ async function endDraftPage(
   await app(page).getByRole('link', { name: 'Alpha plan' }).click();
   await page.waitForFunction(() => typeof window.endDraftPage === 'function');
   await page.evaluate((reason) => window.endDraftPage?.(reason), code);
-  await expect(app(page).getByRole('heading', { name: 'Preview stopped' })).toBeVisible();
+  // Only the end of the pairing itself has its own title.
+  const title = code === 'REMOTE_DEVICE_REVOKED' ? 'Access ended' : 'Preview stopped';
+  await expect(app(page).getByRole('heading', { name: title, exact: true })).toBeVisible();
 }
 const app = (page: Page) => page.locator('#reentry-fixture');
 const endedCard = (page: Page) => app(page).locator('.notice-card');

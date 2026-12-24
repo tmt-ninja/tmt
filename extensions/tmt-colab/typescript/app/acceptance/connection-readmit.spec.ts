@@ -46,9 +46,9 @@ test('an open owner page survives an epoch advance: it stays live, reads and sen
     await expect(page.locator('.status.live .status-label')).toHaveText('Live', {
       timeout: 60_000,
     });
-    await expect(page.getByRole('heading', { name: 'Preview stopped', exact: true })).toHaveCount(
-      0,
-    );
+    await expect(
+      page.getByRole('heading', { name: /^(Preview stopped|Access ended)$/ }),
+    ).toHaveCount(0);
 
     // It reads: a write after the advance reaches the open tab.
     colab(patchArgs(world, created.pageId, ['--file', '-']), '<h1 id="h">After</h1>');

@@ -353,9 +353,9 @@ test('an open owner page waits out a serve upgrade that outlasts the readmission
     await expect(status(page)).toContainText('Reconnecting…', { timeout: 60_000 });
     await page.waitForTimeout(BEYOND_READMISSION_MS);
     await expect(status(page)).toContainText('Reconnecting…');
-    await expect(page.getByRole('heading', { name: 'Preview stopped', exact: true })).toHaveCount(
-      0,
-    );
+    await expect(
+      page.getByRole('heading', { name: /^(Preview stopped|Access ended)$/ }),
+    ).toHaveCount(0);
 
     upgrade.release();
     await upgrade.replaced();

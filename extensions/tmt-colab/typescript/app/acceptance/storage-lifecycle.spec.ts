@@ -234,12 +234,12 @@ test('principals: owner, a second paired device and a read-only link read; a rev
     // A revoked paired device reads nothing after it reloads.
     revokeMachine(world, peer);
     await second.reload();
-    await expect(second.getByRole('link', { name: 'Pair this browser', exact: true })).toBeVisible({
+    await expect(second.getByRole('heading', { name: text.accessEnded, exact: true })).toBeVisible({
       timeout: 30_000,
     });
-    await expect(
-      second.getByRole('link', { name: 'Pair this browser', exact: true }),
-    ).toHaveAttribute('href', '/remote/');
+    await expect(second.locator('.tmt-ui-notice .tmt-ui-command-text')).toHaveText(
+      'tmt remote pair',
+    );
     await expect(second.locator('iframe')).toHaveCount(0);
     await expect(second.getByTestId('file-row')).toHaveCount(0);
     await expect(second.locator('.page-header-actions')).toHaveCount(0);
@@ -257,7 +257,9 @@ test('principals: owner, a second paired device and a read-only link read; a rev
     await expect(first.locator('.status.live .status-label')).toHaveText('Live', {
       timeout: 60_000,
     });
-    await expect(first.getByRole('heading', { name: 'Preview stopped' })).toHaveCount(0);
+    await expect(
+      first.getByRole('heading', { name: /^(Preview stopped|Access ended)$/ }),
+    ).toHaveCount(0);
     // The Files panel opened earlier stays open across the re-admission.
     await expect(panel.first()).toBeVisible();
     await expect(rowsOf(first)).toHaveCount(1, { timeout: 30_000 });
