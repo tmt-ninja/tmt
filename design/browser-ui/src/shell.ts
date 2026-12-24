@@ -186,6 +186,8 @@ export interface ShellView {
     elsewhere?: boolean;
     /** This browser's access ended: no other sign of a pairing counts. */
     ended?: boolean;
+    /** The machine does not answer now. */
+    waiting?: boolean;
   };
   menu?: ShellMenu;
 }
@@ -211,7 +213,12 @@ export function shellCount(value: number, kind: 'needs-you' | 'plain' = 'needs-y
 
 /** The answer this browser read last, shared by every page so each paints the same rail first. */
 const ANSWER_KEY = 'tmt-shell-answer-v1';
+/** On another machine only the width of the pill's machine name is kept, so that nothing moves
+ * when the name comes: the header names no machine before the live answer. */
+const MACHINE_WIDTH_KEY = 'tmt-shell-machine-width';
+const elsewhere = () => location.protocol === 'https:';
 export function rememberedShellAnswer(): ShellAnswer | undefined {
+  if (elsewhere()) return undefined;
   try {
     const stored = JSON.parse(sessionStorage.getItem(ANSWER_KEY) ?? 'null') as ShellAnswer | null;
     return stored?.version === 1 && Array.isArray(stored.modules) ? stored : undefined;
@@ -224,8 +231,24 @@ export function rememberedShellAnswer(): ShellAnswer | undefined {
 export function forgetShellAnswer(): void {
   try {
     sessionStorage.removeItem(ANSWER_KEY);
+    sessionStorage.removeItem(MACHINE_WIDTH_KEY);
   } catch {
     // Without storage nothing was remembered.
+  }
+}
+
+function machineWidth(): number {
+  try {
+    return Number(sessionStorage.getItem(MACHINE_WIDTH_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+function keepMachineWidth(width: number): void {
+  try {
+    if (width) sessionStorage.setItem(MACHINE_WIDTH_KEY, String(width));
+  } catch {
+    // Without storage the pill grows once when the name comes.
   }
 }
 
@@ -278,7 +301,7 @@ export async function loadShellAnswer(address: string): Promise<ShellAnswer | un
     const answer = (await response.json()) as ShellAnswer;
     if (answer?.version !== 1 || !Array.isArray(answer.modules)) return undefined;
     try {
-      sessionStorage.setItem(ANSWER_KEY, JSON.stringify(answer));
+      if (!elsewhere()) sessionStorage.setItem(ANSWER_KEY, JSON.stringify(answer));
     } catch {
       // Without storage each page still reads its own answer.
     }
@@ -754,7 +777,13 @@ export function mountShell(
       live ? ` · ${live} live ${live === 1 ? 'session' : 'sessions'}` : ''
     }`;
     openDot.toggleAttribute('data-paired', paired);
-    open.setAttribute('aria-description', paired ? 'Paired' : 'Not paired');
+    // On its own machine the pill keeps saying only that the browser is paired.
+    const waiting = paired && latest.rail.elsewhere === true && latest.rail.waiting === true;
+    openDot.style.background = waiting ? 'var(--tmt-ui-color-waiting)' : '';
+    open.setAttribute(
+      'aria-description',
+      waiting ? 'Paired, reconnecting' : paired ? 'Paired' : 'Not paired',
+    );
   };
   pairing.onclick = (event) => {
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -1419,6 +1448,7 @@ export function mountShell(
   // Hosts repaint on every data refresh. An unchanged view keeps its nodes, and a view with the same
   // rows patches them in place, so a press in progress, hover, keyboard focus and an open tip survive.
   let shown = '';
+  let measuredName: string | undefined;
   const render = (next: ShellView) => {
     if (next.menu) checkShellMenu(next.menu);
     latest = next;
@@ -1430,7 +1460,19 @@ export function mountShell(
     openMachine.textContent = machine.textContent;
     openMachine.hidden = !machineName || !next.rail.elsewhere;
     // The page's name needs the room beside it on a phone; the menu's head shows the whole name.
-    if (!openMachine.hidden) openMachine.style.maxWidth = '8ch';
+    // While it reconnects a phone's bar says so beside the pill, and this name gives way first. Up
+    // to 360px the pill has no module word (colab-header.css), so there is room for both.
+    if (!openMachine.hidden)
+      openMachine.style.maxWidth = next.rail.waiting
+        ? 'min(8ch, max(0px, 100vw - 349px, (360.5px - 100vw) * 999))'
+        : '8ch';
+    const kept = next.rail.elsewhere && !machineName && !next.rail.ended ? machineWidth() : 0;
+    openMachine.style.width = kept ? `${kept}px` : '';
+    if (kept) openMachine.hidden = false;
+    else if (!openMachine.hidden && !next.rail.waiting && machineName !== measuredName) {
+      measuredName = machineName;
+      keepMachineWidth(openMachine.getBoundingClientRect().width);
+    }
     syncPairing();
     // Callback identity is not view state, but adding/removing a reorder affordance is.
     const key = JSON.stringify(

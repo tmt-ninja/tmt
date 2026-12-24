@@ -146,3 +146,12 @@ export async function boundedAdmission<T>(
   active(signal);
   throw new ReopenSessionError(ambiguous ? 'unconfirmed' : last.reason, 'budget-exhausted');
 }
+
+/** What a person is told when the machine did not let this browser in for now. */
+export function pairingRecovery(error: unknown): string {
+  if (error instanceof ReopenSessionError && error.detail === 'pairing-unavailable')
+    return 'Your saved pairing could not be read. Check browser storage and try again.';
+  if (error instanceof ReopenSessionError && error.reason === 'capacity')
+    return "This browser has reached your machine's connection limit. Close another tab, or change the limit on your machine. Your pairing is unchanged.";
+  return "Remote may have stopped, or its reply couldn't be verified. Your pairing is unchanged.";
+}

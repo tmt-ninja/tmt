@@ -12,6 +12,7 @@ import {
   boundedAdmission,
   ReopenSessionError,
   type ReopenSessionOptions,
+  pairingRecovery,
 } from './session-reopen.js';
 export { ReopenSessionError } from './session-reopen.js';
 export type {
@@ -119,14 +120,6 @@ async function existingPairing(signal: AbortSignal): Promise<Stored | undefined>
     throw error;
   }
 }
-function pairingRecovery(error: unknown): string {
-  if (error instanceof ReopenSessionError && error.detail === 'pairing-unavailable')
-    return 'Your saved pairing could not be read. Check browser storage and try again.';
-  if (error instanceof ReopenSessionError && error.reason === 'capacity')
-    return "This browser has reached your machine's connection limit. Close another tab, or change the limit on your machine. Your pairing is unchanged.";
-  return "Remote may have stopped, or its reply couldn't be verified. Your pairing is unchanged.";
-}
-
 /** The door's answer for the calling page: this run and the page's own mount. */
 interface Door {
   machineId: string;
@@ -274,12 +267,14 @@ async function reopenOnce(previous?: Session, signal?: AbortSignal): Promise<Ses
       if (error instanceof RefusalError) {
         if (error.code === 'REMOTE_SESSION_LIMIT')
           throw new ReopenSessionError('capacity', 'admission-refused', error);
-        if (error.code === 'REMOTE_DEVICE_REVOKED' || error.code === 'REMOTE_GRANT_EXPIRED')
+        if (error.code === 'REMOTE_DEVICE_REVOKED' || error.code === 'REMOTE_GRANT_EXPIRED') {
+          tellOtherTabs(record.paired.clientId, error.code);
           throw new ReopenSessionError(
             error.code === 'REMOTE_DEVICE_REVOKED' ? 'revoked' : 'expired',
             'admission-refused',
             error,
           );
+        }
       }
       throw new ReopenSessionError('transient', 'unverifiable-response');
     }
@@ -293,6 +288,13 @@ async function reopenOnce(previous?: Session, signal?: AbortSignal): Promise<Ses
     }
     throw new RefusalError('REMOTE_SESSION_ENDED');
   }
+}
+/** Every tab of one pairing follows its end; Colab's open tabs listen (`access-end.ts`). */
+function tellOtherTabs(client: string, code: string): void {
+  if (typeof BroadcastChannel === 'undefined') return;
+  const tabs = new BroadcastChannel(`tmt-access-${client}`);
+  tabs.postMessage(code);
+  tabs.close();
 }
 function sameIdentity(record: Stored, pinned: Paired, publicKey: Uint8Array): boolean {
   const pin = record.paired.machinePublicKey;

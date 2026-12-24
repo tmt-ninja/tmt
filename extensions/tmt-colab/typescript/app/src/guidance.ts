@@ -1,3 +1,4 @@
+import { writeCommand } from '@tmt/browser-ui/static';
 import { entryMount, publicEntry } from './entry.js';
 import { sessionLimit } from './session-limit-error.js';
 import { recoverSession } from './session-recovery.js';
@@ -38,7 +39,7 @@ async function start() {
         command.className = 'tmt-ui-command';
         const code = document.createElement('code');
         code.className = 'tmt-ui-command-text';
-        code.textContent = text.pairCommand;
+        writeCommand(code, text.pairCommand);
         command.append(code);
         guidance.append(command);
       }

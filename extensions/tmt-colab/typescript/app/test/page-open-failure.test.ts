@@ -73,9 +73,9 @@ test('a browser that is not paired any more keeps only the notice and how to pai
   expect(alert.textContent).toContain('failed');
   expect(alert.textContent).toContain("This browser's pairing was removed.");
   expect(alert.textContent).toContain('tmt remote pair');
-  const reference = alert.querySelector('[data-failure-reference]');
-  expect(reference?.textContent).toBe('Pairing removed');
-  expect(reference?.getAttribute('title')).toBe('REMOTE_DEVICE_REVOKED');
+  expect(alert.querySelector('h2')?.textContent).toBe('Access ended');
+  // The sentence says it once; no code repeats it.
+  expect(alert.querySelector('[data-failure-reference]')).toBeNull();
   expect(app.textContent).not.toContain('Alpha plan');
   // Every other view of the space shows the same notice, so only a new document helps.
   expect([...app.querySelectorAll('button')].map((b) => b.textContent)).toContain('Reload');

@@ -1066,6 +1066,27 @@ var browserUiClasses = Object.freeze({
 function countText(value) {
 	return value > 99 ? "99+" : String(value);
 }
+/** A command in parts. A word that a browser would cut at its dashes or slashes is `whole`: it is
+* drawn in a box of its own, so a line ends only at a space, since someone types `--role` by hand
+* (#8762). A word wider than the line still wraps, and copying gives the same text. */
+var commandWords = (command) => command.split(/(\S*[-/]\S*)/).filter(Boolean).map((text) => ({
+	text,
+	whole: !/\s/.test(text) && /[-/]/.test(text)
+}));
+var commandWordStyle = {
+	display: "inline-block",
+	maxWidth: "100%"
+};
+/** The same for a framework-free page. */
+function writeCommand(code, command) {
+	code.replaceChildren(...commandWords(command).map(({ text, whole }) => {
+		if (!whole) return text;
+		const word = document.createElement("span");
+		Object.assign(word.style, commandWordStyle);
+		word.textContent = text;
+		return word;
+	}));
+}
 /** A three-quarter circle on a 16px canvas, shared by React and the static host. */
 var busyArc = "M8 2a6 6 0 1 1-6 6";
 var SVG$3 = "http://www.w3.org/2000/svg";
@@ -1482,7 +1503,12 @@ function shellCount(value, kind = "needs-you") {
 }
 /** The answer this browser read last, shared by every page so each paints the same rail first. */
 var ANSWER_KEY = "tmt-shell-answer-v1";
+/** On another machine only the width of the pill's machine name is kept, so that nothing moves
+* when the name comes: the header names no machine before the live answer. */
+var MACHINE_WIDTH_KEY = "tmt-shell-machine-width";
+var elsewhere = () => location.protocol === "https:";
 function rememberedShellAnswer() {
+	if (elsewhere()) return void 0;
 	try {
 		const stored = JSON.parse(sessionStorage.getItem(ANSWER_KEY) ?? "null");
 		return stored?.version === 1 && Array.isArray(stored.modules) ? stored : void 0;
@@ -1494,6 +1520,19 @@ function rememberedShellAnswer() {
 function forgetShellAnswer() {
 	try {
 		sessionStorage.removeItem(ANSWER_KEY);
+		sessionStorage.removeItem(MACHINE_WIDTH_KEY);
+	} catch {}
+}
+function machineWidth() {
+	try {
+		return Number(sessionStorage.getItem(MACHINE_WIDTH_KEY)) || 0;
+	} catch {
+		return 0;
+	}
+}
+function keepMachineWidth(width) {
+	try {
+		if (width) sessionStorage.setItem(MACHINE_WIDTH_KEY, String(width));
 	} catch {}
 }
 /** The door's mount of one module: `/r/<prefix>/x/<module>/`, the prefix being the machine's 16
@@ -1544,7 +1583,7 @@ async function loadShellAnswer(address) {
 		const answer = await response.json();
 		if (answer?.version !== 1 || !Array.isArray(answer.modules)) return void 0;
 		try {
-			sessionStorage.setItem(ANSWER_KEY, JSON.stringify(answer));
+			if (!elsewhere()) sessionStorage.setItem(ANSWER_KEY, JSON.stringify(answer));
 		} catch {}
 		return answer;
 	} catch {
@@ -1903,7 +1942,9 @@ function mountShell(root, view, select, layerHost) {
 		const live = remote?.kind === "confirmed" ? remote.liveSessions : 0;
 		pairingText.textContent = `${paired ? "Paired" : "Not paired"}${live ? ` · ${live} live ${live === 1 ? "session" : "sessions"}` : ""}`;
 		openDot.toggleAttribute("data-paired", paired);
-		open.setAttribute("aria-description", paired ? "Paired" : "Not paired");
+		const waiting = paired && latest.rail.elsewhere === true && latest.rail.waiting === true;
+		openDot.style.background = waiting ? "var(--tmt-ui-color-waiting)" : "";
+		open.setAttribute("aria-description", waiting ? "Paired, reconnecting" : paired ? "Paired" : "Not paired");
 	};
 	pairing.onclick = (event) => {
 		if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -2388,6 +2429,7 @@ function mountShell(root, view, select, layerHost) {
 		return list;
 	};
 	let shown = "";
+	let measuredName;
 	const render = (next) => {
 		if (next.menu) checkShellMenu(next.menu);
 		latest = next;
@@ -2398,7 +2440,14 @@ function mountShell(root, view, select, layerHost) {
 		machine.hidden = !machineName;
 		openMachine.textContent = machine.textContent;
 		openMachine.hidden = !machineName || !next.rail.elsewhere;
-		if (!openMachine.hidden) openMachine.style.maxWidth = "8ch";
+		if (!openMachine.hidden) openMachine.style.maxWidth = next.rail.waiting ? "min(8ch, max(0px, 100vw - 349px, (360.5px - 100vw) * 999))" : "8ch";
+		const kept = next.rail.elsewhere && !machineName && !next.rail.ended ? machineWidth() : 0;
+		openMachine.style.width = kept ? `${kept}px` : "";
+		if (kept) openMachine.hidden = false;
+		else if (!openMachine.hidden && !next.rail.waiting && machineName !== measuredName) {
+			measuredName = machineName;
+			keepMachineWidth(openMachine.getBoundingClientRect().width);
+		}
 		syncPairing();
 		const key = JSON.stringify([next, next.menu?.groups.map((group) => Boolean(group.reorder))], (_key, value) => value instanceof Element ? value.outerHTML : value instanceof Node ? value.textContent : value);
 		if (key === shown) return;
@@ -4708,6 +4757,8 @@ function startShellHost(root, routes, options = {}) {
 	let asked = false;
 	let settled = false;
 	let ended = false;
+	/** The mount whose page waits for the machine; another one starts without that. */
+	let waitingMount;
 	const listeners = [];
 	let generation = 0;
 	let disposed = false;
@@ -4728,11 +4779,13 @@ function startShellHost(root, routes, options = {}) {
 			const route = routes.find((candidate) => candidate.rail === item.id);
 			if (route && route !== current?.route) item.href = lastLocation.get(route.id) ?? item.href;
 		}
+		const waiting = waitingMount !== void 0 && waitingMount === current?.generation;
 		return {
-			rail: ended ? {
+			rail: {
 				...rail,
-				ended
-			} : rail,
+				ended,
+				waiting
+			},
 			menu
 		};
 	};
@@ -4807,6 +4860,11 @@ function startShellHost(root, routes, options = {}) {
 			else listeners.push(listener);
 		},
 		session: (signal) => options.sessions ? options.sessions.open(signal) : Promise.reject(/* @__PURE__ */ new Error("This shell has no Remote session")),
+		machineWaiting(waiting) {
+			if (current?.generation !== mine) return;
+			waitingMount = waiting ? mine : void 0;
+			paint();
+		},
 		accessEnded() {
 			if (current?.generation !== mine) return;
 			answer = void 0;
@@ -6230,7 +6288,7 @@ function commandCopy(text) {
 	command.className = browserUiClasses.command;
 	const code = document.createElement("code");
 	code.className = browserUiClasses.commandText;
-	code.textContent = text;
+	writeCommand(code, text);
 	const copy = document.createElement("button");
 	copy.className = browserUiClasses.commandCopy;
 	copy.type = "button";
@@ -9732,6 +9790,217 @@ async function remoteApp(shell, main, bar, settingsStyles, pages) {
 	await show();
 }
 //#endregion
+//#region src/session-reopen.ts
+var ReopenSessionError = class extends Error {
+	reason;
+	detail;
+	cause;
+	constructor(reason, detail, cause) {
+		super(`Remote session admission: ${reason} (${detail}).`);
+		this.reason = reason;
+		this.detail = detail;
+		this.name = "ReopenSessionError";
+		this.cause = cause;
+	}
+};
+var DEADLINE = 2e4;
+var ATTEMPT = 4e3;
+var DELAYS = [
+	250,
+	500,
+	1e3
+];
+var runtime = {
+	now: () => performance.now(),
+	later: (callback, ms) => setTimeout(callback, ms),
+	clear: (timer) => clearTimeout(timer),
+	jitter: () => crypto.getRandomValues(/* @__PURE__ */ new Uint32Array(1))[0] / 4294967296
+};
+function active(signal) {
+	if (signal?.aborted) throw new ReopenSessionError("transient", "cancelled");
+}
+/** Bounds even a provider that ignores AbortSignal; abandoned work cannot publish a Session. */
+function bounded(action, ms, owner, clock) {
+	return new Promise((resolve, reject) => {
+		const child = new AbortController();
+		const end = clock.now() + ms;
+		let settled = false;
+		let timer;
+		const finish = (value, error) => {
+			if (settled) return;
+			settled = true;
+			if (timer !== void 0) clock.clear(timer);
+			owner?.removeEventListener("abort", cancel);
+			child.abort();
+			if (error !== void 0) reject(error);
+			else if (clock.now() >= end) reject(new ReopenSessionError("unreachable", "budget-exhausted"));
+			else resolve(value);
+		};
+		const cancel = () => finish(void 0, new ReopenSessionError("transient", "cancelled"));
+		if (owner?.aborted) return cancel();
+		owner?.addEventListener("abort", cancel, { once: true });
+		timer = clock.later(() => finish(void 0, new ReopenSessionError("unreachable", "budget-exhausted")), ms);
+		Promise.resolve().then(() => action(child.signal)).then((value) => finish(value), (error) => finish(void 0, error));
+	});
+}
+async function boundedAdmission(attempt, signal, clock = runtime) {
+	const end = clock.now() + DEADLINE;
+	let last = new ReopenSessionError("unreachable", "budget-exhausted");
+	let ambiguous = false;
+	for (let index = 0; index < 4; index++) {
+		active(signal);
+		const remaining = end - clock.now();
+		if (remaining <= 0) break;
+		try {
+			const value = await bounded(attempt, Math.min(ATTEMPT, remaining), signal, clock);
+			active(signal);
+			return value;
+		} catch (error) {
+			if (!(error instanceof ReopenSessionError)) throw new ReopenSessionError("transient", "admission-unconfirmed");
+			if ([
+				"capacity",
+				"mismatch",
+				"unpaired",
+				"revoked",
+				"expired"
+			].includes(error.reason) || ["cancelled", "unverifiable-response"].includes(error.detail)) throw error;
+			last = error;
+			ambiguous ||= error.reason === "unconfirmed";
+		}
+		const delay = DELAYS[index];
+		if (delay === void 0) break;
+		const wait = Math.min(Math.floor(delay + delay * .25 * clock.jitter()), end - clock.now());
+		if (wait <= 0) break;
+		try {
+			await bounded((waiting) => new Promise((resolve) => {
+				const timer = clock.later(() => {
+					waiting.removeEventListener("abort", cancel);
+					resolve();
+				}, wait);
+				const cancel = () => clock.clear(timer);
+				waiting.addEventListener("abort", cancel, { once: true });
+			}), end - clock.now(), signal, clock);
+		} catch (error) {
+			active(signal);
+			if (!(error instanceof ReopenSessionError) || error.detail === "cancelled") throw error;
+			break;
+		}
+	}
+	active(signal);
+	throw new ReopenSessionError(ambiguous ? "unconfirmed" : last.reason, "budget-exhausted");
+}
+/** What a person is told when the machine did not let this browser in for now. */
+function pairingRecovery(error) {
+	if (error instanceof ReopenSessionError && error.detail === "pairing-unavailable") return "Your saved pairing could not be read. Check browser storage and try again.";
+	if (error instanceof ReopenSessionError && error.reason === "capacity") return "This browser has reached your machine's connection limit. Close another tab, or change the limit on your machine. Your pairing is unchanged.";
+	return "Remote may have stopped, or its reply couldn't be verified. Your pairing is unchanged.";
+}
+//#endregion
+//#region src/pairing-notice.ts
+/** The shell's own notice for a browser that may not open a module: the shared notice, so a page that
+* is loaded again after its pairing ended says the same thing in the same place (#8762). */
+/** The words of Work's own notice for a pairing that ended (`strings.ts`, `failurePairing…`). */
+var ENDED = {
+	revoked: "This browser's pairing was removed.",
+	expired: "This browser's pairing expired."
+};
+/** Whether the machine ended this browser's pairing, by the refusal of a new session. */
+var endedPairing = (error) => error instanceof ReopenSessionError ? ENDED[error.reason] : void 0;
+/** A failure that says nothing about the pairing: the way on is another try, never a new pairing. */
+function connectionNotice(error) {
+	if (error === void 0 || endedPairing(error) || error instanceof ReopenSessionError && (error.reason === "unpaired" || error.reason === "mismatch")) return void 0;
+	return {
+		title: "Could not connect",
+		sentence: pairingRecovery(error),
+		again: "Try again"
+	};
+}
+/** What a browser without a pairing is told; nothing where Remote's own pairing page is the way in. */
+function pairingNotice(title, ended, elsewhere) {
+	const command = elsewhere ? "tmt remote members invite Phone --role owner --confirm" : "tmt remote pair";
+	if (ended) return {
+		title: "Access ended",
+		sentence: ended,
+		lead: "Pair again with:",
+		command
+	};
+	if (!elsewhere) return void 0;
+	return {
+		title: "Not paired",
+		sentence: "This browser is not paired with this machine.",
+		lead: `To open ${title} here, run this on the machine:`,
+		command,
+		after: "Then open the link that it prints in this browser."
+	};
+}
+/** Work's own sizes of the notice (`colab-header.css`, `notice-card.css`): its stylesheet is not
+* here, and this shell's are smaller, so the notice would shrink when the page is loaded again. */
+var WORK_SIZES = {
+	"--tmt-ui-host-eyebrow-line-height": "1.55",
+	"--tmt-ui-host-notice-heading-size": "clamp(26px, 4vw, 36px)",
+	"--tmt-ui-notice-heading-line-height": "1.15",
+	"--tmt-ui-host-notice-heading-weight": "700",
+	"--tmt-ui-host-notice-heading-tracking": "-0.03em",
+	"--tmt-ui-host-notice-body-size": "16px",
+	"--tmt-ui-host-notice-body-line-height": "1.55",
+	"--tmt-ui-host-notice-action-margin": "24px",
+	"--tmt-ui-host-action-min-height": "24px",
+	"--tmt-ui-host-action-underline-offset": "4px",
+	"font-size": "16px",
+	"line-height": "1.55"
+};
+function drawPairingNotice(eyebrow, words) {
+	const make = (tag, className, text = "") => {
+		const node = document.createElement(tag);
+		if (className) node.className = className;
+		node.textContent = text;
+		return node;
+	};
+	const mark = make("div", browserUiClasses.noticeMark);
+	const icon = make("span", "");
+	icon.setAttribute("aria-hidden", "true");
+	const glyph = createIcon("x");
+	Object.assign(glyph.style, {
+		width: "var(--tmt-ui-header-icon-size)",
+		height: "var(--tmt-ui-header-icon-size)",
+		verticalAlign: "middle",
+		strokeWidth: "var(--tmt-ui-header-icon-stroke)",
+		strokeLinecap: "square",
+		strokeLinejoin: "miter"
+	});
+	icon.append(glyph);
+	mark.append(icon, make("span", "", "failed"));
+	const body = make("div", browserUiClasses.noticeBody);
+	body.append(make("p", "", words.sentence));
+	if (words.lead) body.append(make("p", "", words.lead));
+	if (words.command) {
+		const command = make("div", browserUiClasses.command);
+		const text = make("pre", browserUiClasses.commandText);
+		const code = make("code", "");
+		writeCommand(code, words.command);
+		text.append(code);
+		command.append(text);
+		body.append(command);
+	}
+	if (words.after) body.append(make("p", "", words.after));
+	const reload = make("button", browserUiClasses.action);
+	reload.type = "button";
+	reload.dataset.variant = "text";
+	reload.append(make("span", browserUiClasses.actionLabel, words.again ?? "Reload"));
+	reload.addEventListener("click", () => location.reload());
+	const actions = make("div", browserUiClasses.noticeActions);
+	actions.append(reload);
+	const notice = make("section", browserUiClasses.notice);
+	notice.dataset.tone = "blocked";
+	notice.setAttribute("role", "alert");
+	for (const [name, value] of Object.entries(WORK_SIZES)) notice.style.setProperty(name, value);
+	const phone = matchMedia("(max-width: 640px)").matches;
+	notice.style.width = phone ? "calc(100% - 40px)" : "min(680px, calc(100% - 48px))";
+	notice.style.margin = `${phone ? "48px" : "clamp(44px, 11vh, 104px)"} auto 64px`;
+	notice.append(make("div", browserUiClasses.noticeEyebrow, eyebrow), mark, make("h2", browserUiClasses.noticeHeading, words.title), body, actions);
+	return notice;
+}
+//#endregion
 //#region src/core-settings.ts
 function groups(value) {
 	valid(Array.isArray(value) && value.length > 0);
@@ -11591,7 +11860,7 @@ async function answers(entry) {
 /** The answer read now, never a remembered one: a door that restarted is reopened first. */
 async function describedNow(select) {
 	let answer = await started?.redescribe();
-	if (!answer && await reopened()) answer = await started?.redescribe();
+	if (!answer && await reopened()) answer = await redescribedAfterReopen();
 	return {
 		answer,
 		load: select(answer)
@@ -11615,17 +11884,33 @@ function card(title, answer, load) {
 		link,
 		status: void 0
 	};
+	if (answer && location.protocol === "https:") return {
+		retry: true,
+		text: `${title} is not available to this browser. On the machine, check that it runs and that you confirmed this browser.`,
+		status: "Trying again…",
+		link: void 0
+	};
 	if (answer) return {
 		retry: true,
 		text: title === "Work" ? "Work is not running on your machine. Run tmt colab serve there." : `${title} is not available from its extension. Start or update it on your machine.`,
 		status: `Waiting for ${title} to start. Trying again…`,
 		link: void 0
 	};
-	if (location.protocol === "https:") return {
-		retry: false,
-		text: `This browser is not paired with this machine. To open ${title} here, run tmt remote members invite Phone --role owner --confirm on the machine, then open the link that it prints in this browser.`,
+	const failed = connectionNotice(refusal);
+	if (failed) return {
+		retry: true,
+		text: failed.sentence,
 		link: void 0,
-		status: void 0
+		status: void 0,
+		pairing: failed
+	};
+	const pairing = pairingNotice(title, endedPairing(refusal), location.protocol === "https:");
+	if (pairing) return {
+		retry: false,
+		text: pairing.sentence,
+		link: void 0,
+		status: void 0,
+		pairing
 	};
 	return {
 		retry: false,
@@ -11636,6 +11921,15 @@ function card(title, answer, load) {
 		},
 		status: void 0
 	};
+}
+/** Draw a card. The notice names the module itself, so the bar beside the pill does not again. */
+function show(slot, title, view) {
+	if (!view.pairing) return message(slot, title, view.text, view.link, view.status);
+	const place = document.createElement("div");
+	place.dataset.shellHeadNone = "";
+	place.append(drawPairingNotice(title, view.pairing));
+	slot.main.replaceChildren(place);
+	setRouteTitle(slot, "", [], title);
 }
 /**
 * #6810: a card that waits for its module. While the page is visible it reads the answer again,
@@ -11658,7 +11952,7 @@ function waitingCard(title, select, shown) {
 		const paint = (view) => {
 			if (painted === view.text) return;
 			painted = view.text;
-			message(slot, title, view.text, view.link, view.status);
+			show(slot, title, view);
 			waitingTitle = slot.topBarReady() ? slot.setTopBar().title.querySelector("h1") : null;
 		};
 		paint(shown);
@@ -11666,6 +11960,10 @@ function waitingCard(title, select, shown) {
 			const { answer, load } = await describedNow(select);
 			if (stop.signal.aborted) return true;
 			const view = card(title, answer, load);
+			if (view.retry && !load) {
+				paint(view);
+				return false;
+			}
 			if (!view.retry) {
 				if (!answer) slot.accessEnded?.();
 				paint(view);
@@ -11744,7 +12042,7 @@ function waitingCard(title, select, shown) {
 function colabRouteLoad(title, select) {
 	return async (_remembered, settled) => {
 		let answer = await settled();
-		if (!answer && await reopened()) answer = await started?.redescribe();
+		if (!answer && await reopened()) answer = await redescribedAfterReopen();
 		const load = select(answer);
 		if (load?.entry) try {
 			const module = await importEntry(load.entry);
@@ -11757,7 +12055,7 @@ function colabRouteLoad(title, select) {
 		const shown = card(title, answer, load);
 		return shown.retry ? waitingCard(title, select, shown) : { mount(slot) {
 			if (!answer) slot.accessEnded?.();
-			return message(slot, title, shown.text, shown.link);
+			return show(slot, title, shown);
 		} };
 	};
 }
@@ -11825,13 +12123,25 @@ function extraRoute(family, title, rail) {
 function declaredRoutes(answer) {
 	return rootModules(answer).map((module) => extraRoute(module.rootAppFamily, module.rail.label, module.extension === "colab" && module.module === "design" ? "design" : `${module.extension}:${module.module}`));
 }
+/** Why the last try to reopen this browser's session failed. */
+var refusal;
+/** An answer that does not come is a failure to say, not a stuck page. */
+var REOPEN_ANSWER_MS = 15e3;
+/** The shell's answer for the session just opened; without one the connection failed again. */
+async function redescribedAfterReopen() {
+	const answer = await started?.redescribe();
+	if (!answer) refusal = new ReopenSessionError("unconfirmed", "unverifiable-response");
+	return answer;
+}
 /** Whether this browser's pairing reopened a door session. */
 async function reopened() {
 	try {
 		const { reopenSession } = await import("./remote-v1.js");
-		await reopenSession();
+		await reopenSession(void 0, { signal: AbortSignal.timeout(REOPEN_ANSWER_MS) });
+		refusal = void 0;
 		return true;
-	} catch {
+	} catch (error) {
+		refusal = error;
 		return false;
 	}
 }
@@ -12095,106 +12405,6 @@ function shellApp() {
 	window.addEventListener("popstate", changed);
 	window.addEventListener("hashchange", changed);
 	return started;
-}
-//#endregion
-//#region src/session-reopen.ts
-var ReopenSessionError = class extends Error {
-	reason;
-	detail;
-	cause;
-	constructor(reason, detail, cause) {
-		super(`Remote session admission: ${reason} (${detail}).`);
-		this.reason = reason;
-		this.detail = detail;
-		this.name = "ReopenSessionError";
-		this.cause = cause;
-	}
-};
-var DEADLINE = 2e4;
-var ATTEMPT = 4e3;
-var DELAYS = [
-	250,
-	500,
-	1e3
-];
-var runtime = {
-	now: () => performance.now(),
-	later: (callback, ms) => setTimeout(callback, ms),
-	clear: (timer) => clearTimeout(timer),
-	jitter: () => crypto.getRandomValues(/* @__PURE__ */ new Uint32Array(1))[0] / 4294967296
-};
-function active(signal) {
-	if (signal?.aborted) throw new ReopenSessionError("transient", "cancelled");
-}
-/** Bounds even a provider that ignores AbortSignal; abandoned work cannot publish a Session. */
-function bounded(action, ms, owner, clock) {
-	return new Promise((resolve, reject) => {
-		const child = new AbortController();
-		const end = clock.now() + ms;
-		let settled = false;
-		let timer;
-		const finish = (value, error) => {
-			if (settled) return;
-			settled = true;
-			if (timer !== void 0) clock.clear(timer);
-			owner?.removeEventListener("abort", cancel);
-			child.abort();
-			if (error !== void 0) reject(error);
-			else if (clock.now() >= end) reject(new ReopenSessionError("unreachable", "budget-exhausted"));
-			else resolve(value);
-		};
-		const cancel = () => finish(void 0, new ReopenSessionError("transient", "cancelled"));
-		if (owner?.aborted) return cancel();
-		owner?.addEventListener("abort", cancel, { once: true });
-		timer = clock.later(() => finish(void 0, new ReopenSessionError("unreachable", "budget-exhausted")), ms);
-		Promise.resolve().then(() => action(child.signal)).then((value) => finish(value), (error) => finish(void 0, error));
-	});
-}
-async function boundedAdmission(attempt, signal, clock = runtime) {
-	const end = clock.now() + DEADLINE;
-	let last = new ReopenSessionError("unreachable", "budget-exhausted");
-	let ambiguous = false;
-	for (let index = 0; index < 4; index++) {
-		active(signal);
-		const remaining = end - clock.now();
-		if (remaining <= 0) break;
-		try {
-			const value = await bounded(attempt, Math.min(ATTEMPT, remaining), signal, clock);
-			active(signal);
-			return value;
-		} catch (error) {
-			if (!(error instanceof ReopenSessionError)) throw new ReopenSessionError("transient", "admission-unconfirmed");
-			if ([
-				"capacity",
-				"mismatch",
-				"unpaired",
-				"revoked",
-				"expired"
-			].includes(error.reason) || ["cancelled", "unverifiable-response"].includes(error.detail)) throw error;
-			last = error;
-			ambiguous ||= error.reason === "unconfirmed";
-		}
-		const delay = DELAYS[index];
-		if (delay === void 0) break;
-		const wait = Math.min(Math.floor(delay + delay * .25 * clock.jitter()), end - clock.now());
-		if (wait <= 0) break;
-		try {
-			await bounded((waiting) => new Promise((resolve) => {
-				const timer = clock.later(() => {
-					waiting.removeEventListener("abort", cancel);
-					resolve();
-				}, wait);
-				const cancel = () => clock.clear(timer);
-				waiting.addEventListener("abort", cancel, { once: true });
-			}), end - clock.now(), signal, clock);
-		} catch (error) {
-			active(signal);
-			if (!(error instanceof ReopenSessionError) || error.detail === "cancelled") throw error;
-			break;
-		}
-	}
-	active(signal);
-	throw new ReopenSessionError(ambiguous ? "unconfirmed" : last.reason, "budget-exhausted");
 }
 //#endregion
 //#region ../../assets/bip39-english.txt?raw
@@ -12570,11 +12780,6 @@ async function existingPairing(signal) {
 		throw error;
 	}
 }
-function pairingRecovery(error) {
-	if (error instanceof ReopenSessionError && error.detail === "pairing-unavailable") return "Your saved pairing could not be read. Check browser storage and try again.";
-	if (error instanceof ReopenSessionError && error.reason === "capacity") return "This browser has reached your machine's connection limit. Close another tab, or change the limit on your machine. Your pairing is unchanged.";
-	return "Remote may have stopped, or its reply couldn't be verified. Your pairing is unchanged.";
-}
 async function door(send = fetch) {
 	const response = await send("/sdk/mount", {
 		method: "POST",
@@ -12702,7 +12907,10 @@ async function reopenOnce(previous, signal) {
 			if (error instanceof ReopenSessionError) throw error;
 			if (error instanceof RefusalError) {
 				if (error.code === "REMOTE_SESSION_LIMIT") throw new ReopenSessionError("capacity", "admission-refused", error);
-				if (error.code === "REMOTE_DEVICE_REVOKED" || error.code === "REMOTE_GRANT_EXPIRED") throw new ReopenSessionError(error.code === "REMOTE_DEVICE_REVOKED" ? "revoked" : "expired", "admission-refused", error);
+				if (error.code === "REMOTE_DEVICE_REVOKED" || error.code === "REMOTE_GRANT_EXPIRED") {
+					tellOtherTabs(record.paired.clientId, error.code);
+					throw new ReopenSessionError(error.code === "REMOTE_DEVICE_REVOKED" ? "revoked" : "expired", "admission-refused", error);
+				}
 			}
 			throw new ReopenSessionError("transient", "unverifiable-response");
 		}
@@ -12712,6 +12920,13 @@ async function reopenOnce(previous, signal) {
 		if (latest.address !== current.address || latest.windowId !== current.windowId) throw new Error("The door descriptor changed during admission.");
 		throw new RefusalError("REMOTE_SESSION_ENDED");
 	}
+}
+/** Every tab of one pairing follows its end; Colab's open tabs listen (`access-end.ts`). */
+function tellOtherTabs(client, code) {
+	if (typeof BroadcastChannel === "undefined") return;
+	const tabs = new BroadcastChannel(`tmt-access-${client}`);
+	tabs.postMessage(code);
+	tabs.close();
 }
 function sameIdentity(record, pinned, publicKey) {
 	const pin = record.paired.machinePublicKey;

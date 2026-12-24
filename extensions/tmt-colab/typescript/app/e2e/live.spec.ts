@@ -1509,7 +1509,7 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   terminalReplacement = true;
   oldSessionEnded = true;
   f.stopSync();
-  await expect(page.getByRole('heading', { name: 'Preview stopped', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Access ended', exact: true })).toBeVisible();
   await expect(page.locator('.tmt-ui-notice')).toHaveAttribute('data-tone', 'blocked');
   // The notice stands alone, on this machine as on another (#8762).
   await expect(page.locator('iframe')).toHaveCount(0);
@@ -1517,14 +1517,9 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   await expect(page.locator('.tmt-ui-shell-open-dot')).toBeHidden();
   await expect(page).toHaveTitle('Work');
   await expect(page.locator('body')).not.toContainText('Still editable anchored draft.');
-  // The body and code label are readable; the original diagnostic stays in the title.
+  // The sentence says it once; no code repeats it.
   await expect(page.locator('.tmt-ui-notice')).toContainText(copy.failurePairingRemoved);
-  await expect(page.locator('[data-failure-reference]')).toHaveText('Pairing removed');
-  await expect(page.locator('[data-failure-reference]')).toHaveAttribute(
-    'title',
-    'REMOTE_DEVICE_REVOKED',
-  );
-  await expect(page.locator('.failure-reference')).toContainText(copy.failureCodeLabel);
+  await expect(page.locator('[data-failure-reference]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Reconnect', exact: true })).toHaveCount(0);
   // The one action fits the reason: pairing again, with its command.
   await expect(page.locator('.tmt-ui-notice')).toContainText(copy.pairAgain);

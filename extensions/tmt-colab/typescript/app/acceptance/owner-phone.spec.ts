@@ -136,18 +136,93 @@ async function expectNothingLeft(page: Page) {
   expect(left).not.toMatch(/Trip|We leave|desk/);
 }
 
+const INVITE = 'tmt remote members invite Phone --role owner --confirm';
+
+/** What the one notice says and where it stands; `cut` names each word drawn over two lines. */
+function noticeSeen(page: Page) {
+  return page.locator('.tmt-ui-notice').evaluate((notice) => {
+    const code = notice.querySelector('.tmt-ui-command-text code')!;
+    const cut: string[] = [];
+    const walk = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode())
+      for (const { index, 0: word } of node.textContent!.matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(node, index);
+        range.setEnd(node, index + word.length);
+        if (new Set([...range.getClientRects()].map((box) => Math.round(box.top))).size > 1)
+          cut.push(word);
+      }
+    // Selecting it copies the command as it is typed.
+    getSelection()!.selectAllChildren(code);
+    const text = getSelection()!.toString();
+    getSelection()!.removeAllRanges();
+    const { x, y, width, height } = notice.getBoundingClientRect();
+    return {
+      titles: [...document.querySelectorAll('.tmt-ui-shell-main :is(h1, h2)')].map(
+        (title) => title.textContent,
+      ),
+      words: (notice as HTMLElement).innerText,
+      command: { text, cut },
+      box: [x, y, width, height].map(Math.round),
+    };
+  });
+}
+
+/** The page leaves the sight or comes back; headless Chromium does not say so by itself. */
+const sight = (page: Page, state: 'hidden' | 'visible') =>
+  page.evaluate((next) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => next });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+
+/** The words that can be seen, and where the pill and the first of the page's blocks stand. */
+const inSight = (page: Page) =>
+  page.evaluate(() => {
+    const seen: string[] = [];
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode())
+      if (
+        // The page's age is told by the clock.
+        /^(?!Updated )\S/.test(node.textContent!.trim()) &&
+        node.parentElement!.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+      )
+        seen.push(node.textContent!.trim());
+    const box = (selector: string) => {
+      const { x, y, width, height } = document.querySelector(selector)!.getBoundingClientRect();
+      return [x, y, width, height];
+    };
+    return { seen, pill: box('.tmt-ui-shell-open'), block: box('[data-block-id]') };
+  });
+
+const READ = '**/x/-/shell';
+
+/** Hold every read of the shell until the returned function lets them go. */
+async function heldReads(page: Page): Promise<() => Promise<void>> {
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  await page.route(READ, async (route) => {
+    await opened;
+    await route.fallback();
+  });
+  return async () => {
+    open();
+    await page.unroute(READ);
+  };
+}
+
 const pill = (page: Page) => page.locator('.tmt-ui-shell-open');
 
 test('the owner pairs a phone, and it offers what a phone may do', async () => {
   await withWorld(
     async (world) => {
-      const { context, path, block, stored } = await phone(world);
+      const { context, between, path, block, stored } = await phone(world);
       // Before pairing it says how: the command that makes an invitation for this entry.
       const before = await context.newPage();
       await before.goto(`${ORIGIN}/colab/`);
       await expect(before.locator('.tmt-ui-shell-main')).toContainText(
-        'tmt remote members invite Phone --role owner --confirm',
+        'This browser is not paired with this machine.',
       );
+      expect((await noticeSeen(before)).command).toEqual({ text: INVITE, cut: [] });
       await expect(before.getByRole('link', { name: 'Pair this browser' })).toHaveCount(0);
       await before.close();
 
@@ -193,6 +268,24 @@ test('the owner pairs a phone, and it offers what a phone may do', async () => {
       await expect(list.getByRole('link', { name: 'Trip', exact: false }).first()).toBeVisible({
         timeout: 30_000,
       });
+      // Typed while the machine is out of reach: it is kept on the phone for a later sign-in.
+      await page.bringToFront();
+      await page
+        .getByRole('button', { name: /^Close/ })
+        .first()
+        .tap();
+      await page.evaluate(() => {
+        const seen = window as Window & { kept?: boolean };
+        addEventListener('colab:block-draft-durable', () => (seen.kept = true));
+      });
+      between.goSilent();
+      await text.tap();
+      await text.locator('[contenteditable="true"]').press(textEnd);
+      await page.keyboard.insertText(' By train.');
+      await expect
+        .poll(() => page.evaluate(() => (window as Window & { kept?: boolean }).kept))
+        .toBe(true);
+      await page.getByRole('button', { name: /^Chat/ }).tap();
       const { remote } = world.binaries;
       const { members } = json(world, remote, 'members') as {
         members: { memberId: string }[];
@@ -202,16 +295,27 @@ test('the owner pairs a phone, and it offers what a phone may do', async () => {
         machines: { clientId: string }[];
       };
       json(world, remote, 'members', 'remove-machine', machines[0]!.clientId);
+      between.comeBack();
       for (const open of [page, list]) {
         await open.bringToFront();
         await expect(open.locator('.tmt-ui-shell-main')).toContainText('pairing was removed', {
           timeout: 45_000,
         });
         await expectNothingLeft(open);
+        await expect(open.getByRole('button', { name: /Copy/ })).toHaveCount(0);
+        // Only the page where something was typed says that it is kept.
+        const kept = open.locator('.tmt-ui-notice p', { hasText: 'is kept for this owner' });
+        await expect(kept).toHaveCount(open === page ? 1 : 0);
+        if (open === page) await kept.evaluate((line) => line.remove());
+        const said = await noticeSeen(open);
+        expect(said.titles).toEqual(['Access ended']);
+        expect(said.command).toEqual({ text: INVITE, cut: [] });
         await open.reload();
-        await expect(open.locator('.tmt-ui-shell-main')).toContainText('is not paired');
+        await expect(open.locator('.tmt-ui-notice')).toContainText('pairing was removed');
         await expectNothingLeft(open);
+        expect(await noticeSeen(open)).toEqual(said);
       }
+      expect(stored()).toBe('We leave. On Friday.');
     },
     undefined,
     { networkColab: true },
@@ -258,12 +362,87 @@ test('a refused file or a machine that went silent does not leave the phone with
         }),
       ).toEqual({ drawn: true, bare: undefined });
 
+      // The header waits for the answer: no name and no dot before it, and nothing moves then.
+      const named = (await inSight(page)).pill;
+      const answered = await heldReads(page);
+      await page.reload({ waitUntil: 'commit' });
+      await expect(pill(page)).toBeVisible();
+      await expect(pill(page)).not.toContainText('desk');
+      await expect(page.locator('.tmt-ui-shell-open-dot')).toBeHidden();
+      expect(await pill(page).evaluate((open) => open.getBoundingClientRect().width)).toBe(
+        named[2],
+      );
+      await answered();
+      await expect(text).toContainText('We leave.', { timeout: 30_000 });
+      await expect(pill(page)).toContainText('desk');
+      expect((await inSight(page)).pill).toEqual(named);
+
+      // Every tab follows the pairing when it comes back, and nothing moves.
+      const before = await inSight(page);
+      expect(before.seen.join(' ')).toMatch(/Trip.*We leave/);
+      const release = await heldReads(page);
+      await sight(page, 'hidden');
+      await sight(page, 'visible');
+      const covered = await inSight(page);
+      expect(covered.seen.join(' ')).toMatch(/^(tmt · )?Work · desk$/);
+      expect([covered.pill, covered.block]).toEqual([before.pill, before.block]);
+      await release();
+      await expect.poll(async () => (await inSight(page)).seen).toEqual(before.seen);
+      expect(await inSight(page)).toEqual(before);
+
+      // Without an answer nothing is known about the pairing: the page stays and is tried again.
+      await sight(page, 'hidden');
+      await page.route(READ, (route) => route.abort());
+      await sight(page, 'visible');
+      await expect.poll(async () => (await inSight(page)).seen.join(' ')).toContain('We leave.');
+      await page.unroute(READ);
+
+      // A sign-in that fails for its connection says so and never asks for a new pairing.
+      const entry = '**/sdk/mount';
+      await page.route(entry, (route) => route.abort());
+      await page.goto(`${ORIGIN}/colab/`);
+      const notice = page.locator('.tmt-ui-notice');
+      await expect(notice).toContainText('Could not connect', { timeout: 30_000 });
+      await expect(notice.getByRole('button', { name: 'Try again' })).toBeVisible();
+      await expect(page.locator('.tmt-ui-command')).toHaveCount(0);
+      await page.unroute(entry);
+      const trip = page.getByRole('link', { name: 'Trip', exact: false }).first();
+      await expect(trip).toBeVisible({ timeout: 45_000 });
+
+      // An entry that describes no Work to this browser does not say that none runs.
+      await page.route(READ, (route) =>
+        route.fulfill({ json: { version: 1, modules: [], machineName: 'desk', role: 'owner' } }),
+      );
+      await page.reload();
+      const main = page.locator('.tmt-ui-shell-main');
+      await expect(main).toContainText('Work is not available to this browser.');
+      await expect(main).not.toContainText('not running');
+      await page.unroute(READ);
+      await expect(trip).toBeVisible({ timeout: 45_000 });
+      await page.goto(`${ORIGIN}${path}`);
+      await expect(text).toContainText('We leave.', { timeout: 30_000 });
+
       // Nothing closes the connection of a computer that sleeps: the page says it by itself.
       between.goSilent();
       const sign = page.locator('.colab-topbar-phone-title');
       await expect(sign).toHaveText('Reconnecting…', { timeout: 45_000 });
+      // The word is whole, and the dot beside the machine's name is not green meanwhile.
+      const dot = page.locator('.tmt-ui-shell-open-dot');
+      const colour = (name: string) =>
+        page.evaluate((token) => {
+          const probe = document.body.appendChild(document.createElement('i'));
+          probe.style.background = `var(${token})`;
+          const { backgroundColor } = getComputedStyle(probe);
+          probe.remove();
+          return backgroundColor;
+        }, name);
+      await expect(dot).toHaveCSS('background-color', await colour('--tmt-ui-color-waiting'));
+      expect(
+        await sign.locator('> span').evaluate((word) => word.scrollWidth - word.clientWidth),
+      ).toBe(0);
       between.comeBack();
       await expect(sign).toHaveCount(0, { timeout: 45_000 });
+      await expect(dot).toHaveCSS('background-color', await colour('--tmt-ui-color-working'));
       await text.tap();
       await text.locator('[contenteditable="true"]').press(textEnd);
       await page.keyboard.insertText(' On Friday.');

@@ -645,7 +645,7 @@ function AccessEndedNotice({
       view
       state="blocked"
       eyebrow={text.product}
-      title={text.blocked}
+      title={text.accessEnded}
       actions={
         <BrowserAction
           type="button"
@@ -655,7 +655,7 @@ function AccessEndedNotice({
         />
       }
     >
-      <EndedBody error={error} action="pair" ownerKept={ownerKept} draftCopy={draftCopy} />
+      <EndedBody error={error} action="pair" compact ownerKept={ownerKept} draftCopy={draftCopy} />
     </NoticeCard>
   );
 }
@@ -2130,6 +2130,13 @@ function OpenPage({
   const endedError = connection.phase === 'ended' ? connection.error : null;
   const endedPresentation = endedError ? terminalFailure(endedError) : undefined;
   const recoveryRequired = connection.phase === 'reconnecting';
+  // The shell's dot must not say that all is well meanwhile (#8762).
+  const shellSlot = useContext(ShellHostSlot);
+  useLayoutEffect(() => {
+    if (!recoveryRequired) return;
+    shellSlot?.machineWaiting?.(true);
+    return () => shellSlot?.machineWaiting?.(false);
+  }, [recoveryRequired, shellSlot]);
   const connectionPresentation = composerConnection(connection);
   // An ended page speaks once in Comments: the notice above the scroller has the reason and its
   // action, so no composer repeats them (#8650).
@@ -2212,8 +2219,14 @@ function OpenPage({
   const ownerKept = !!ownerDraftStore?.knownOwnerDrafts?.(snapshot.id);
   const keptKnown = ownerKept || !draftStore || sameDrafts;
   const keptDrafts = endedAction !== 'pair' && (ownerKept || (sameDrafts && draftsHeld.kept));
+  // On another machine the kept text waits in the store for the next sign-in.
   const draftCopy =
-    endedError && endedAction === 'pair' && transport.blockDrafts && sameDrafts && draftsHeld.kept
+    !transport.elsewhere &&
+    endedError &&
+    endedAction === 'pair' &&
+    transport.blockDrafts &&
+    sameDrafts &&
+    draftsHeld.kept
       ? ({
           store: transport.blockDrafts,
           page: snapshot.id,

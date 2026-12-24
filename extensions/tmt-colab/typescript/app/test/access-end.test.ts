@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vite-plus/test';
-import { AccessEnd, accessEnd, pairingEnded } from '../src/access-end.js';
+import { AccessEnd, accessEnd, pairingEnded, shareAccessEnd } from '../src/access-end.js';
 import { ReopenFailedError } from '../src/registration.js';
 import type { PageTransport } from '../src/transport.js';
 
@@ -32,4 +32,24 @@ test('a transport without its own end keeps one for its window', () => {
   expect(accessEnd(plain)).toBe(accessEnd(plain));
   const access = new AccessEnd();
   expect(accessEnd({ access } as PageTransport)).toBe(access);
+});
+
+test('every tab follows the pairing', async () => {
+  const lifetime = new AbortController();
+  const [first, second, other] = [new AccessEnd(), new AccessEnd(), new AccessEnd()];
+  shareAccessEnd(first, 'one', lifetime.signal);
+  shareAccessEnd(second, 'one', lifetime.signal);
+  shareAccessEnd(other, 'two', lifetime.signal);
+  first.end(new ReopenFailedError('expired'));
+  await vi.waitFor(() => expect(second.error()?.message).toBe('REMOTE_GRANT_EXPIRED'));
+  expect(pairingEnded(second.error())).toBe(true);
+  expect(other.error()).toBeUndefined();
+  // Something else on the channel ends nothing.
+  const channel = new BroadcastChannel('tmt-access-two');
+  channel.postMessage('Page unavailable');
+  channel.postMessage({ code: 'REMOTE_DEVICE_REVOKED' });
+  channel.postMessage('REMOTE_DEVICE_REVOKED');
+  await vi.waitFor(() => expect(other.error()?.message).toBe('REMOTE_DEVICE_REVOKED'));
+  channel.close();
+  lifetime.abort();
 });

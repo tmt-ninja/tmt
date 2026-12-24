@@ -1,5 +1,5 @@
 import { watchMachine } from './machine-watch.js';
-import { AccessEnd, pairingEnded } from './access-end.js';
+import { AccessEnd, pairingEnded, shareAccessEnd } from './access-end.js';
 import { readReadingDetails, readWorkActivity, readWorkFacts } from './reading-details.js';
 import { RemotePresence } from './remote-presence.js';
 import { createRemoteClient, sessionAgentList, type RemoteClient } from './ask-remote.js';
@@ -202,6 +202,7 @@ export async function mountedTransport(
   const kept = new KeptPages();
   lifetime.signal.addEventListener('abort', () => kept.close(), { once: true });
   const access = new AccessEnd();
+  shareAccessEnd(access, registration.deviceId, lifetime.signal);
   // The pages of the other tabs go with the access, and so does the tab's session.
   access.subscribe(() => {
     kept.close();
@@ -487,9 +488,14 @@ export async function mountedTransport(
         // Without a session the entry answers nothing. Opening one again tells whether this device
         // was removed, also on a list that reads nothing by itself.
         if (response.status === 404 && !access.error())
-          void owner.reconnect(current.registration).catch(() => {});
+          await owner.reconnect(current.registration).catch((error: unknown) => {
+            if (!pairingEnded(error)) throw error;
+          });
       },
       () => losses.forEach((lost) => lost()),
+      // style.css: only the bare frame stays in sight.
+      (covered) =>
+        globalThis.document?.documentElement.toggleAttribute('data-machine-asked', covered),
     );
     lifetime.signal.addEventListener('abort', stop, { once: true });
   }

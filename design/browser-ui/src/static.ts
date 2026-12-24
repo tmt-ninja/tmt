@@ -152,6 +152,28 @@ export function countText(value: number): string {
   return value > 99 ? '99+' : String(value);
 }
 
+/** A command in parts. A word that a browser would cut at its dashes or slashes is `whole`: it is
+ * drawn in a box of its own, so a line ends only at a space, since someone types `--role` by hand
+ * (#8762). A word wider than the line still wraps, and copying gives the same text. */
+export const commandWords = (command: string): { text: string; whole: boolean }[] =>
+  command
+    .split(/(\S*[-/]\S*)/)
+    .filter(Boolean)
+    .map((text) => ({ text, whole: !/\s/.test(text) && /[-/]/.test(text) }));
+export const commandWordStyle = { display: 'inline-block', maxWidth: '100%' } as const;
+/** The same for a framework-free page. */
+export function writeCommand(code: HTMLElement, command: string): void {
+  code.replaceChildren(
+    ...commandWords(command).map(({ text, whole }) => {
+      if (!whole) return text;
+      const word = document.createElement('span');
+      Object.assign(word.style, commandWordStyle);
+      word.textContent = text;
+      return word;
+    }),
+  );
+}
+
 /** The initials an avatar draws: the first letters of up to two words of a name or handle. */
 export function avatarInitials(name: string): string {
   const words = name.split(/[\s\-_.@]+/u).filter(Boolean);

@@ -36,3 +36,29 @@ export function accessEnd(transport: PageTransport): AccessEnd {
   if (!access) own.set(transport, (access = new AccessEnd()));
   return access;
 }
+
+/** A refusal that proves the end, by its code. */
+const PROOF: Partial<Record<FailureCause, string>> = {
+  revoked: 'REMOTE_DEVICE_REVOKED',
+  unpaired: 'REMOTE_DEVICE_NOT_FOUND',
+  expired: 'REMOTE_GRANT_EXPIRED',
+};
+
+/** Every tab of one pairing follows its end: the tab that learns of it tells the others. A new
+ * pairing has another `device`, so an old tab never ends it. */
+export function shareAccessEnd(access: AccessEnd, device: string, signal: AbortSignal): void {
+  if (typeof BroadcastChannel === 'undefined' || signal.aborted) return;
+  const channel = new BroadcastChannel(`tmt-access-${device}`);
+  channel.addEventListener('message', ({ data }: MessageEvent<unknown>) => {
+    if (Object.values(PROOF).includes(data as string)) access.end(new Error(data as string));
+  });
+  const stop = access.subscribe(() => channel.postMessage(PROOF[classify(access.error()!).cause]));
+  signal.addEventListener(
+    'abort',
+    () => {
+      stop();
+      channel.close();
+    },
+    { once: true },
+  );
+}

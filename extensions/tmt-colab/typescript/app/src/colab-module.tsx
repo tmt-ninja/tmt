@@ -212,6 +212,7 @@ export async function mount(slot: ShellSlot): Promise<ShellMounted | (() => void
     session: (signal) => latest.session(signal),
     forgetSession: (previous) => latest.forgetSession(previous),
     accessEnded: () => latest.accessEnded?.(),
+    machineWaiting: (waiting) => latest.machineWaiting?.(waiting),
   });
   // A new forwarding slot on resume is what makes the tree adopt the shell's new top bar and give
   // it its menu again; nothing else in the tree changes.

@@ -1,5 +1,5 @@
 /** A terminal reference with best-effort Copy and inline status; it never executes the command. */
-import { browserUiClasses } from '@tmt/browser-ui/static';
+import { browserUiClasses, writeCommand } from '@tmt/browser-ui/static';
 import { createIcon } from '@tmt/browser-ui/glyph';
 
 export function commandCopy(text: string): HTMLElement {
@@ -7,7 +7,7 @@ export function commandCopy(text: string): HTMLElement {
   command.className = browserUiClasses.command;
   const code = document.createElement('code');
   code.className = browserUiClasses.commandText;
-  code.textContent = text;
+  writeCommand(code, text);
   const copy = document.createElement('button');
   copy.className = browserUiClasses.commandCopy;
   copy.type = 'button';

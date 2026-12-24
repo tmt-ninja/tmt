@@ -6,6 +6,7 @@ import { setSuspended } from '../src/page-visibility.js';
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => {
   setSuspended(false);
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -52,4 +53,69 @@ test('a watch that ended asks no more and reports no loss', async () => {
   await vi.advanceTimersByTimeAsync(WATCH_EVERY_MS * 4);
   expect(ask).toHaveBeenCalledOnce();
   expect(lost).not.toHaveBeenCalled();
+});
+
+/** The document leaves the sight or comes back. */
+function sight(state: 'hidden' | 'visible') {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
+test('every tab follows the pairing when it comes back', async () => {
+  let answer = () => {};
+  const cover = vi.fn();
+  const lost = vi.fn();
+  const stop = watchMachine(
+    (signal) =>
+      new Promise<void>((resolve, reject) => {
+        answer = resolve;
+        signal.addEventListener('abort', () => reject(signal.reason as Error));
+      }),
+    lost,
+    cover,
+  );
+  await vi.advanceTimersByTimeAsync(WATCH_EVERY_MS);
+  const before = answer;
+  sight('hidden');
+  expect(cover).toHaveBeenLastCalledWith(true);
+  // What was asked before says nothing about now.
+  before();
+  await vi.advanceTimersByTimeAsync(0);
+  sight('visible');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(cover).toHaveBeenLastCalledWith(true);
+  answer();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(cover).toHaveBeenLastCalledWith(false);
+  expect(lost).not.toHaveBeenCalled();
+  stop();
+});
+
+test('every tab follows the pairing, and without an answer it reconnects', async () => {
+  const order: string[] = [];
+  const stop = watchMachine(
+    () => Promise.reject(new Error('offline')),
+    () => order.push('lost'),
+    (covered) => order.push(covered ? 'covered' : 'shown'),
+  );
+  sight('hidden');
+  sight('visible');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(order).toEqual(['covered', 'covered', 'lost', 'shown']);
+  stop();
+});
+
+test('every tab follows the pairing on its own route alone', async () => {
+  const cover = vi.fn();
+  const stop = watchMachine(() => Promise.resolve(), vi.fn(), cover);
+  setSuspended(true);
+  expect(cover).toHaveBeenLastCalledWith(false);
+  sight('hidden');
+  sight('visible');
+  expect(cover).toHaveBeenLastCalledWith(false);
+  setSuspended(false);
+  expect(cover).toHaveBeenLastCalledWith(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(cover).toHaveBeenLastCalledWith(false);
+  stop();
 });
