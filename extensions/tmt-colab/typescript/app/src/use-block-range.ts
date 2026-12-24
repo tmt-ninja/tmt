@@ -1,9 +1,9 @@
 import { useEffect, useRef, type MouseEvent, type PointerEvent, type SyntheticEvent } from 'react';
 
-/** How close to the window's edge a drag scrolls the page, and how far in one frame at the edge
+/** How close to the window's edge a drag scrolls the page, and how far in one second at the edge
  * itself: less further in, so a person can stop where they want. */
 const EDGE_PX = 48;
-const SCROLL_PX = 14;
+const SCROLL_PX = 900;
 
 /** What takes its own press and click inside a block. */
 export const OWN_CLICK =
@@ -45,6 +45,7 @@ export function useBlockRange(
 
   useEffect(() => {
     let frame = 0;
+    let drawn: number | undefined;
     let at = { x: 0, y: 0 };
     const reach = () => {
       const now = press.current;
@@ -59,16 +60,22 @@ export function useBlockRange(
       select.current?.(id, now.id);
     };
     /** The page moves on while the pointer rests at its edge. */
-    const scroll = () => {
+    const scroll = (now: number) => {
       frame = 0;
+      const passed = now - (drawn ?? now);
+      drawn = undefined;
       if (!press.current?.over) return;
       const deep = Math.max(0, at.y - (innerHeight - EDGE_PX)) - Math.max(0, EDGE_PX - at.y);
-      const by = Math.sign(deep) * Math.ceil(Math.min(1, Math.abs(deep) / EDGE_PX) * SCROLL_PX);
-      if (!by) return;
+      if (!deep) return;
+      const part = Math.min(1, Math.abs(deep) / EDGE_PX);
+      // By the time that passed, so a slow frame does not slow the page down.
+      const by = Math.sign(deep) * Math.ceil((part * SCROLL_PX * passed) / 1000);
       const before = scrollY;
       scrollBy({ top: by, behavior: 'instant' });
       reach();
-      if (scrollY !== before) frame = requestAnimationFrame(scroll);
+      if (by && scrollY === before) return;
+      drawn = now;
+      frame = requestAnimationFrame(scroll);
     };
     const move = (event: globalThis.PointerEvent) => {
       if (!press.current) return;
