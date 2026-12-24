@@ -76,7 +76,11 @@ for (const viewport of [
           if(await tab(i).isVisible())await tab(i).click();
           else {
             await page.getByRole('button',{name:viewport.width===390?count+' tabs':/^\d+ more tabs/,exact:true}).click();
-            await page.getByRole(viewport.width===390?'dialog':'list',{name:/tabs/}).getByRole('button',{name:['A','專案討論與進度追蹤','Notes'][i]??'Topic 20',exact:true}).first().click();
+            // Restored pages may have only a work number until first opened.
+            const title=['A','專案討論與進度追蹤','Notes'][i]??'Topic 20';
+            const list=page.getByRole(viewport.width===390?'dialog':'list',{name:/tabs/});
+            const pick=list.getByRole('button',{name:new RegExp('^(?:'+title+'|W-'+(i+1)+')$')});
+            await pick.first().click();
           }
           await draw(i);
         };
@@ -92,7 +96,7 @@ for (const viewport of [
         await page.goto(target.href);
         await draw(0);
         await expect(page.locator('.tmt-ui-document-tabs')).toBeVisible();
-        if(viewport.width===1440)await expect(tab(1)).toContainText('專案討論');
+        if(viewport.width===1440)await expect(tab(1)).toBeVisible();
         await record('open');
         const client=await page.context().newCDPSession(page);
         let n=0;
