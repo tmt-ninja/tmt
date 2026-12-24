@@ -394,8 +394,9 @@ message names its path. Ordinary
 panes preserve the user's shell; full restore uses ordinary resume or generic
 external dispatch only in invocation-created panes. Missing, renamed, stale or
 sessionless identities need the user. Snapshot names never resurrect another
-UUID or complete an exchange. Partial effects are retained and reported; a
-partial restore cannot accept a smaller protected baseline. A window, pane or session that fails is
+UUID or complete an exchange. Partial effects are retained and reported. A
+restore in which a start failed, something did not open or a person stopped it cannot accept a smaller protected baseline;
+one that is partial only because a saved member needs the person can, because the snapshot still names that member. A window, pane or session that fails is
 named and left out, and the restore goes on with the next one: only a lost server or a person who stops it leaves the rest
 `not_attempted`. Every member whose own pane opened is started, also in a session that is `partial`.
 
