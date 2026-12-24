@@ -94,7 +94,10 @@ func (w *restartWorld) leave(state string) {
 		for pane := range strings.FieldsSeq(w.server.Run("list-panes", "-a", "-F", "#{pane_id}")) {
 			if pane != "%0" {
 				left++
-				w.say(pane, words[0])
+				// The word before can close the pane now; one that stays is in the next list.
+				if _, err := w.server.Try("send-keys", "-t", pane, "-l", words[0]); err == nil {
+					_, _ = w.server.Try("send-keys", "-t", pane, "Enter")
+				}
 			}
 		}
 		words[0], words[1] = words[1], words[0]
