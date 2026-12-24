@@ -8,33 +8,12 @@ jobs:
   probe:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        version: [after]
-        blocks: [30]
-    env:
-      VERSION_SIDE: ${{ matrix.version }}
-      TABS: ${{ matrix.blocks }}
-      ROUNDS: 10
-      GOFLAGS: -trimpath
-      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
-      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: a7f499207e50eb27737dcec6773a2d629112a171
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          path: measurement
-          sparse-checkout: |
-            extensions/tmt-colab/typescript/app/acceptance
+          ref: 69da36882424c74fe7060ddf66f2ef4b5e683272
       - uses: ./.github/actions/setup-tooling
-      - uses: ./.github/actions/apt-install
-        with:
-          packages: tmux
       - name: Prepare
         run: |
           mkdir -p "$RUNNER_TEMP/speed/map"
@@ -43,50 +22,10 @@ jobs:
       - name: Install frozen app tooling
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
-      - name: Build the app before embedding it
+      - name: Full Colab application unit suite
         working-directory: typescript
-        run: pnpm --filter @tmt/colab-app --fail-if-no-match build
-      - name: Set up Go for the shipped executables
-        uses: ./.github/actions/setup-go-toolchain
-        with:
-          go-mod: go/go.mod
-      - name: Build the real executables
-        run: |
-          set -euo pipefail
-          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
-          sh go/scripts/build-cli.sh go/bin/tmt
-          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
-          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture)
-          mkdir -p go/bin/real-binaries/examples
-          cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab go/bin/real-binaries/
-          cp go/bin/examples/provider-script-fixture go/bin/real-binaries/examples/
-      - uses: ./.github/actions/install-chromium-deps
-      - name: Install Chromium
-        id: chrome
-        working-directory: typescript
-        run: pnpm --filter @tmt/colab-app exec playwright install chromium
-      - name: Application checks
+        run: env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test
+      - name: Colab type lint and formatting checks
+        if: always()
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match check
-      - name: Check tab drawing and agent reads
-        if: always() && steps.chrome.outcome == 'success'
-        working-directory: typescript
-        run: env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off block-draws.spec.ts agent-status.spec.ts
-      - name: Test menu under changed directory
-        if: always() && steps.chrome.outcome == 'success'
-        working-directory: typescript
-        run: env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:browser structured-page.spec.ts -g 'a late agent list|@ in a block offers|@ picks an agent|@ opens another page|@ without the page list' --trace off
-      - name: Measure mention rows and saved choice
-        if: always() && steps.chrome.outcome == 'success'
-        run: |
-          folder=extensions/tmt-colab/typescript/app/acceptance
-          cp measurement/$folder/zz-mention.spec.ts "$folder/"
-          cd typescript
-          env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off zz-mention.spec.ts
-      - uses: actions/upload-artifact@v4
-        if: always() && steps.chrome.outcome == 'success'
-        with:
-          name: mention-frames
-          path: ${{ runner.temp }}/speed
-          if-no-files-found: error
-          retention-days: 14
