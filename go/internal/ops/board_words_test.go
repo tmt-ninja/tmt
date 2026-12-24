@@ -237,3 +237,35 @@ func TestOpenHintNeverCutsTheName(t *testing.T) {
 		}
 	}
 }
+
+// A cut form that comes back is a new question too: the agent's own option is
+// selected and shows, and the title still counts.
+func TestCutFormThatComesBackStartsOver(t *testing.T) {
+	p := formPerson(t)
+	form := func() *memberGlance {
+		options := []glanceOption{{label: "Go", cursor: true}, {label: "Python"}, {label: "Rust"}, {label: "Type something", text: true}}
+		for i := range options[:3] {
+			options[i].description = "What it is good at"
+		}
+		return &memberGlance{phase: "menu", answerable: true, menu: &glanceMenu{id: "lang", state: "lang.0", title: "Which language?", options: options}}
+	}
+	show := func(view *memberGlance) string {
+		p.a.setGlance(sceneMember, view)
+		return screenOf(p.a, 80, 24)
+	}
+	first := show(form())
+	if !strings.Contains(first, "▸ 1  Go") || !strings.Contains(first, " of 4 options shown") || strings.Contains(first, "4  Type something") {
+		t.Fatalf("not a cut form:\n%s", first)
+	}
+	p.a.glance.armedMS = 0
+	p.types("4keep the old")
+	if last := screenOf(p.a, 80, 24); !strings.Contains(last, "keep the old") || !strings.Contains(last, " of 4 options shown") || strings.Contains(last, "1  Go") {
+		t.Fatalf("the typed option is out of sight:\n%s", last)
+	}
+	if closed := show(&memberGlance{answerable: true}); strings.Contains(closed, "options shown") || p.a.glance.tight || p.draft() != "keep the old" {
+		t.Fatalf("message field %q:\n%s", p.draft(), closed)
+	}
+	if again := show(form()); !strings.Contains(again, "▸ 1  Go") || !strings.Contains(again, " of 4 options shown") || p.a.glance.choice != 0 {
+		t.Fatalf("option %d of the last answer is selected:\n%s", p.a.glance.choice+1, again)
+	}
+}
