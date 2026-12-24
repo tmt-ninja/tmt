@@ -17,6 +17,7 @@ vi.mock('../src/design-system.js', () => ({
   BUILT_IN_SYSTEM: undefined,
   builtIn: () => false,
   followedSystem: () => undefined,
+  loadDesignFrame: async () => {},
   pinContent: () => '',
   readerDesignSystem: () => undefined,
 }));
