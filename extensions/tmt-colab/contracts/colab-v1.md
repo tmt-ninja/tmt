@@ -6489,7 +6489,8 @@ running Colab and Remote services and never starts another service, pairs a brow
 changes access or writes content. Explicit opening ignores the automatic-open setting
 and noninteractive-terminal suppression, using the shared `tmt-invoke` opener; like every
 browser handoff it only prints the link under an agent (nonempty `TMT_AGENT`) unless
-`--open` is passed. `--no-open` and `--json` suppress launching. Missing, deleted and ambiguous pages refuse
+`--open` is passed. Over SSH without a display it also opens nothing unless `--open` is passed:
+it prints the link, and on standard error the tunnel command for the other computer. `--no-open` and `--json` suppress launching. Missing, deleted and ambiguous pages refuse
 before opening. Archived pages print their link and open read-only in the paired local browser. An unavailable
 service prints the current link/path and next step. Opener failure warns once and
 retains the link. JSON adds `spaceId`, full `pageId` (null for home), `running` and
