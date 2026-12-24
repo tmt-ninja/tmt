@@ -1,0 +1,94 @@
+name: Diagnose Colab page loading 9123
+on:
+  push:
+    branches: [gui-system-codex/9123-compare]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [before, after]
+    env:
+      VERSION_SIDE: ${{ matrix.version }}
+      GOFLAGS: -trimpath
+      TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
+      TMT_ACCEPTANCE_BIN_DIR: ${{ github.workspace }}/go/bin/real-binaries
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.version == 'before' && '46d26330ce9c00ceb06c77f8c8b37ce2786bdcb1' || '0c2663fc06553db3d7c5a2ff8a2196bcd1338eb4' }}
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: measurement
+          sparse-checkout: |
+            extensions/tmt-colab/typescript/app/acceptance
+      - uses: ./.github/actions/setup-tooling
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - name: Prepare
+        run: |
+          mkdir -p "$RUNNER_TEMP/speed/map"
+          echo "SPEED_DIR=$RUNNER_TEMP/speed" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
+      - name: Install frozen app tooling
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+      - name: Build the app before embedding it
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app --fail-if-no-match build
+      - name: Set up Go for the shipped executables
+        uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      - name: Build the real executables
+        run: |
+          set -euo pipefail
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
+          sh go/scripts/build-cli.sh go/bin/tmt
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
+          (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture)
+          mkdir -p go/bin/real-binaries/examples
+          cp go/bin/tmt go/bin/tmt-remote go/bin/tmt-colab go/bin/real-binaries/
+          cp go/bin/examples/provider-script-fixture go/bin/real-binaries/examples/
+      - uses: ./.github/actions/install-chromium-deps
+      - name: Install Chromium
+        id: chrome
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app exec playwright install chromium
+      - name: Check application code
+        if: matrix.version == 'after'
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app --fail-if-no-match check
+      - name: Test directory and admission
+        if: always() && steps.chrome.outcome == 'success' && matrix.version == 'after'
+        working-directory: typescript
+        run: pnpm --filter @tmt/colab-app --fail-if-no-match test test/live-ask.test.ts test/ask-ledger.test.ts test/agent-directory.test.ts test/ask-person.test.ts test/live.test.ts
+      - name: Add identical acceptance inputs to both builds
+        if: always() && steps.chrome.outcome == 'success'
+        run: |
+          folder=extensions/tmt-colab/typescript/app/acceptance
+          cp measurement/$folder/{agent-status.spec.ts,zz-count.spec.ts} "$folder/"
+          git rev-parse HEAD
+          shasum -a 256 go/bin/real-binaries/tmt*
+      - name: Test first visits, returns and agent changes
+        if: always() && steps.chrome.outcome == 'success'
+        working-directory: typescript
+        run: |
+          times=1
+          if [ "$VERSION_SIDE" = after ]; then times=10; fi
+          env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off --repeat-each="$times" agent-status.spec.ts -g "document tabs share"
+      - name: Count per-device calls
+        if: always() && steps.chrome.outcome == 'success'
+        working-directory: typescript
+        run: env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off zz-count.spec.ts
+      - name: Check existing status, tab drawing and tab return
+        if: always() && steps.chrome.outcome == 'success' && matrix.version == 'after'
+        working-directory: typescript
+        run: env -u TMUX -u TMUX_PANE pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list --trace off agent-status.spec.ts block-draws.spec.ts tab-place.spec.ts --grep-invert "document tabs share"

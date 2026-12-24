@@ -1,0 +1,106 @@
+// Temporary hosted observation on #9154 and #9123. No product changes.
+import { DatabaseSync } from 'node:sqlite';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as pace } from 'node:timers/promises';
+import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { pairBrowser, startDoor } from './harness/browser.js';
+import { freePort, run } from './harness/ask.js';
+import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
+
+test.afterEach(disposeActiveWorlds);
+for (const windows of [1,2]) for (const rate of [1,3]) test(windows+' windows '+rate+' Hz', async () => {
+  const scenario = windows+' windows '+rate+' Hz';
+  test.setTimeout(180000);
+  await withWorld(async world => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'count');
+    let ctx = owner.context;
+    if (windows===2) {
+      await ctx.close();
+      ctx = await chromium.launchPersistentContext(owner.profile,{headless:true,channel:'chromium'});
+      world.onDispose(async ()=>{ await ctx.close(); });
+    }
+    const cli = (args:string[]): {pageId:string;path:string} => JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const docs = ['Article','Notes','Report','Tasks'].map((title,i) => {
+      const file = join(world.root,title+'.html');
+      const html = i%2===0;
+      if (html) writeFileSync(file,(i===0?'<meta name="tmt-ds" content="tmt-gui">':'')+'<h1>Read '+title+'</h1>');
+      const made = cli(['page','create','--title',title,'--no-open',...(html?['--html','--reason','Measure tab switching','--file',file]:[])]);
+      if (!html) cli(['block','insert',made.pageId,'--type','paragraph','--text','Read '+title]);
+      return {...made,html,title,url:new URL(made.path,door.origin).href};
+    });
+    const db = new DatabaseSync(join(world.dataRoot,'remote','remote.db'),{readOnly:true,timeout:1500});
+    const count = () => db.prepare("SELECT used, ? - started_ms AS ageMs FROM budgets WHERE kind='call'").all(Date.now());
+    const ops: Record<string,number> = {};
+    const watch = (context:BrowserContext) => context.on('request', req => {
+      if (!/\/(append|ack|subscribe)$/.test(new URL(req.url()).pathname)) return;
+      const op = req.postDataJSON()?.operation;
+      const key = typeof op==='string' && /^[a-zA-Z]+(\.[a-zA-Z]+){0,3}$/.test(op) && op.length<42 ? op : 'other';
+      ops[key] = (ops[key]??0)+1;
+    });
+    watch(ctx);
+    const start = Date.now();
+    const log = (event:string,extra={})=>console.log(JSON.stringify({scenario,event,ms:Date.now()-start,budget:count(),ops,...extra}));
+    let refused=0;
+    ctx.on('response', response => {
+      if (response.status()>=400 && new URL(response.url()).pathname.endsWith('/append'))
+        log('append refused',{status:response.status(),refused:++refused});
+    });
+    type Doc = (typeof docs)[number];
+    const drawn = async (page:Page,doc:Doc) => {
+      await expect(page).toHaveTitle(new RegExp(doc.title),{timeout:20000});
+      const root = doc.html ? page.frameLocator('.frame-host iframe') : page;
+      await expect(root.getByText('Read '+doc.title,{exact:true}).first()).toBeVisible({timeout:20000});
+    };
+    const open = async (page:Page,doc:Doc,tabs=false) => {
+      const url = new URL(doc.url);
+      if (tabs) url.searchParams.set('tabs',['-',...docs.slice(1).map(x=>x.pageId)].join(','));
+      await page.goto(url.href);
+      await drawn(page,doc);
+    };
+    const newPage = async () => {
+      const page = await ctx.newPage();
+      await page.setViewportSize({width:1600,height:900});
+      return page;
+    };
+    try {
+      log('paired');
+      const first = await newPage();
+      await open(first,docs[0],true);
+      log('first drawn');
+      const pages = [first];
+      if (windows===2) {
+        const cdp = await ctx.newCDPSession(first);
+        const next = ctx.waitForEvent('page');
+        await cdp.send('Target.createTarget',{url:'about:blank',newWindow:true});
+        const second = await next;
+        const ids = await Promise.all([first,second].map(async p=>(await (await ctx.newCDPSession(p)).send('Browser.getWindowForTarget')).windowId));
+        expect(new Set(ids).size).toBe(2);
+        await second.setViewportSize({width:1600,height:900});
+        await open(second,docs[0],true);
+        pages.push(second);
+        log('two distinct windows drawn');
+      }
+      const began = Date.now();
+      for (let i=1;i<=rate*60;i++) {
+        await pace(Math.max(0,began+i*1000/rate-Date.now()));
+        const doc=docs[i%4];
+        await Promise.all(pages.map(async page=>{
+          await page.locator('[data-document-tab="'+doc.pageId+'"]').click({timeout:4000});
+          await drawn(page,doc);
+        }));
+        if (i<=8 || i%10===0 || i===rate*60) log('switch '+i,{title:doc.title,elapsed:Date.now()-began});
+      }
+      log('switching complete',{elapsed:Date.now()-began,windows,rate});
+      if (process.env.VERSION_SIDE==='after') {
+        const total = Object.values(ops).reduce((a,b)=>a+b,0);
+        expect(refused).toBe(0);
+        expect(ops['agents.list']).toBeGreaterThan(0);
+        expect(total).toBeLessThan(80);
+        await open(await newPage(),docs[0]);
+        log('fresh page drawn');
+      }
+    } finally {log('end'); db.close();}
+  });
+});
