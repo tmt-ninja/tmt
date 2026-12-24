@@ -130,6 +130,10 @@ func (o *Owner) Status(ctx context.Context, p *Publication) ([]byte, error) {
 	return o.Store.PublicationStatus(ctx, o.Key, p.job.Manifest)
 }
 func (o *Owner) PrepareContent(ctx context.Context, v *View, w Writer, op string, edit colabdecoder.ContentEdit) (*Publication, error) {
+	return o.withRoom(ctx, v, w, func(v *View) (*Publication, error) { return o.prepareContent(ctx, v, w, op, edit) })
+}
+
+func (o *Owner) prepareContent(ctx context.Context, v *View, w Writer, op string, edit colabdecoder.ContentEdit) (*Publication, error) {
 	attachments := edit.Attachments
 	if edit.Structured["kind"] == "blocks" {
 		if value, ok := object(edit.Structured["body"])["attachments"]; ok {
@@ -210,6 +214,10 @@ type Record struct {
 }
 
 func (o *Owner) PrepareOwn(ctx context.Context, v *View, w Writer, op string, records []Record) (*Publication, error) {
+	return o.withRoom(ctx, v, w, func(v *View) (*Publication, error) { return o.prepareOwn(ctx, v, w, op, records) })
+}
+
+func (o *Owner) prepareOwn(ctx context.Context, v *View, w Writer, op string, records []Record) (*Publication, error) {
 	for _, r := range records {
 		if r.Value["kind"] == "thread-status" && !v.ownerDevice(w.ID) {
 			return nil, ErrInvalid
@@ -297,7 +305,7 @@ func (v *View) admit(updates [][]byte) error {
 	}
 	if u.Updates+len(updates) > u.UpdateLimit || u.TailBytes+added > u.TailBytesLimit {
 		id := v.snapshot.Authority.Page
-		return fmt.Errorf("%w: page %s can retain at most %d changes or %d MiB of recent data. Nothing was written. Export with tmt colab export %s before compacting", colabstore.ErrCapacity, id, u.UpdateLimit, u.TailBytesLimit>>20, id)
+		return fmt.Errorf("%w: page %s can retain at most %d changes or %d MiB of recent data, and they could not be combined to make room. Nothing was written. Run tmt colab page compact %s, which says what it left, and try again. If that does not help, keep the text with tmt colab export %s", errTailFull, id, u.UpdateLimit, u.TailBytesLimit>>20, id, id)
 	}
 	if u.StateBytes+added <= gzipLimit {
 		return nil
@@ -308,6 +316,10 @@ func (v *View) admit(updates [][]byte) error {
 		return err
 	}
 }
+
+// errTailFull reports a write past the page's limit of recent changes, which
+// combining them makes room for.
+var errTailFull = fmt.Errorf("%w", colabstore.ErrCapacity)
 
 // ErrCompressedCapacity reports a write past the page's compressed limit,
 // which only discarding the page's content history can make room for.
