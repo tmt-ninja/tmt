@@ -5,9 +5,6 @@ import { MAX_INDENT } from './block-ops.js';
 import { parseMarkdown, type Block, type Inline } from './markdown.js';
 import { inlineMarkdown } from './block-markdown.js';
 
-/** How many blocks one paste may make; a larger paste goes in as plain text (#6742). */
-export const PASTE_BLOCKS = 200;
-
 /** One block a paste makes: its type, text, marks (code-point offsets) and props. */
 export interface PastedBlock {
   type: Extract<BlockType, 'paragraph' | 'heading' | 'list' | 'todo' | 'code'>;
@@ -16,9 +13,9 @@ export interface PastedBlock {
   props?: Record<string, unknown>;
 }
 
-/** What a paste into a text block does: blocks to make, plain text because it was too large, or
- * the editor's own paste (one paragraph of text, a link, or nothing structured). */
-export type Paste = { blocks: PastedBlock[] } | { tooLarge: true } | undefined;
+/** The blocks that a paste into a text block makes, however many they are, or none: the editor's
+ * own paste (one paragraph of text, a link, or nothing structured). */
+export type Paste = { blocks: PastedBlock[] } | undefined;
 
 const HEADINGS: Record<string, number> = { H1: 2, H2: 2, H3: 3, H4: 3, H5: 3, H6: 3 };
 const BLOCK_TAGS = new Set(['P', 'DIV', 'LI', 'PRE', 'BLOCKQUOTE', 'SECTION', 'ARTICLE', 'TR']);
@@ -69,7 +66,6 @@ export function pasted(into: BlockType, html: string, text: string): Paste {
   if (!richType(into)) return undefined;
   if (!html.trim() && !text.trim()) return undefined;
   const found = html.trim() ? fromHtml(html) : fromText(text);
-  if (found && found.length > PASTE_BLOCKS) return { tooLarge: true };
   const plain = !html.trim();
   const source = clean(text.replace(/\r\n?/g, '\n'));
   // Plain text's inline Markdown converts once: a list's items through the list parser, other
@@ -111,6 +107,7 @@ function fromText(text: string): PastedBlock[] | undefined {
   const source = clean(text.replace(/\r\n?/g, '\n'));
   const markdown = parseMarkdown(source, globalThis.location?.origin ?? '', {
     thematicBreaks: false,
+    document: true,
   });
   if (markdown.some((block) => block.kind === 'list')) {
     const list = fromMarkdownLists(markdown);
@@ -152,7 +149,6 @@ function fromMarkdownLists(tree: Block[]): PastedBlock[] | undefined {
   };
   const list = (block: Extract<Block, { kind: 'list' }>, indent: number): boolean => {
     for (const item of block.items) {
-      if (out.length > PASTE_BLOCKS) return true;
       const [head, ...rest] = item.blocks;
       if (head?.kind !== 'paragraph') return false;
       const value = paragraph(head.children);
@@ -167,7 +163,6 @@ function fromMarkdownLists(tree: Block[]): PastedBlock[] | undefined {
     return true;
   };
   for (const block of tree) {
-    if (out.length > PASTE_BLOCKS) break;
     if (block.kind === 'list') {
       if (!list(block, 0)) return undefined;
     } else if (block.kind === 'paragraph') {
@@ -203,7 +198,6 @@ function fromHtml(html: string): PastedBlock[] | undefined {
     open = block;
   };
   const inline = (node: Node, marks: Mark['mark'][], href: string | undefined) => {
-    if (blocks.length > PASTE_BLOCKS) return;
     if (node.nodeType === Node.TEXT_NODE) {
       open ??= { type: 'paragraph', text: '', marks: [] };
       const value = clean(node.textContent ?? '').replace(/[\s ]+/g, (space) =>

@@ -39,7 +39,7 @@ const shown = (page: Page) =>
 const redoKey = process.platform === 'darwin' ? 'Meta+Shift+z' : 'Control+Shift+z';
 const undoKey = process.platform === 'darwin' ? 'Meta+z' : 'Control+z';
 
-// One paste of any size that a page holds (#9118) is saved whole or not at all, also when the
+// One paste of any size (#9118) and number of paragraphs (#9122) that a page holds is saved whole or not at all, also when the
 // connection or the page ends in the middle of it, while another person types.
 for (const [kb, count] of [
   [50, 10],
@@ -47,8 +47,11 @@ for (const [kb, count] of [
   [120, 24],
   [600, 120],
   [3900, 195],
+  [60, 257],
+  [200, 1000],
+  [400, 2000],
 ] as const)
-  test(`a paste of ${kb} KB is saved whole through a cut and a reload`, async () => {
+  test(`a paste of ${kb} KB in ${count} paragraphs is saved whole through a cut and a reload`, async () => {
     test.setTimeout(240_000);
     await withWorld(
       async (world) => {
@@ -184,14 +187,20 @@ for (const [kb, count] of [
         expect(asked).toBe('beforeunload');
         await everyone(0, 'Bert one two');
 
-        // And the same paste, with nothing in its way. What was undone counts for the page's 4 MiB,
-        // so the largest has no room now: it is refused with the reason, and the page goes on.
-        const again = kb * 2 < 4096;
+        // And the same paste, with nothing in its way. What was undone counts for the page's 4 MiB
+        // and its 2,048 blocks, so the largest has no room now: it is refused with the reason, and
+        // the page goes on.
+        const blocks = count * 2 < 2048;
+        const again = kb * 2 < 4096 && blocks;
         await paste();
         if (!again)
-          await expect(page.getByText(/the page is full\. A page holds 4 MB/)).toBeVisible({
-            timeout: 30_000,
-          });
+          await expect(
+            page.getByText(
+              blocks
+                ? /the page is full\. A page holds 4 MB/
+                : /Nothing was pasted\. It makes 2,000 blocks and the page has room for \d+,/,
+            ),
+          ).toBeVisible({ timeout: 30_000 });
         await types(' three');
         await everyone(again ? count : 0, 'Bert one two three');
         await page.reload();
@@ -350,5 +359,82 @@ for (const pageStore of [true, false])
       },
       undefined,
       { pageStore },
+    );
+  });
+
+// Many paragraphs in one paste (#9122), between two others, as plain text and as a web page's HTML.
+for (const kind of ['plain text', 'HTML'] as const)
+  test(`201, 257, 1,000 and 2,000 paragraphs of ${kind} become blocks in order`, async () => {
+    test.setTimeout(240_000);
+    await withWorld(
+      async (world) => {
+        const door = await startDoor(world, await freePort());
+        const anna = await pairBrowser(world, 'many-anna');
+        const json = (...args: string[]) =>
+          JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
+        const page = await anna.context.newPage();
+        watch(world, page, 'Anna');
+        for (const count of [201, 257, 1000, 2000]) {
+          const made = json('page', 'create', '--title', `Many ${count}`, '--no-open') as {
+            pageId: string;
+            path: string;
+          };
+          for (const text of ['First', 'Last'])
+            json('block', 'insert', made.pageId, '--type', 'paragraph', '--text', text);
+          await page.goto(new URL(made.path, `${door.address}/`).href);
+          const blocks = page.locator('[data-block-id]');
+          await expect(blocks).toHaveText(['First', 'Last']);
+          const parts = Array.from({ length: count }, (_, n) => `Part ${n} of the text.`);
+          const paste = async (texts: string[]) => {
+            await blocks.first().click();
+            await page.keyboard.press('End');
+            await page.evaluate(
+              ([plain, html]) => {
+                const data = new DataTransfer();
+                data.setData('text/plain', plain!);
+                if (html) data.setData('text/html', html);
+                document.activeElement!.dispatchEvent(
+                  new ClipboardEvent('paste', {
+                    clipboardData: data,
+                    bubbles: true,
+                    cancelable: true,
+                  }),
+                );
+              },
+              [
+                texts.join('\n\n'),
+                kind === 'HTML' ? texts.map((text) => `<p>${text}</p>`).join('') : '',
+              ],
+            );
+          };
+          const stored = () =>
+            (
+              json('block', 'ls', made.pageId) as { blocks: { text?: { s?: string } }[] }
+            ).blocks.map(({ text }) => text?.s ?? '');
+          // What the page has no room for changes nothing, and says the numbers.
+          await paste(Array.from({ length: 2100 }, (_, n) => `Too many ${n}`));
+          await expect(
+            page.getByText(
+              /^Nothing was pasted\. It makes 2,100 blocks and the page has room for 2,047,/,
+            ),
+          ).toBeVisible();
+          await expect(blocks).toHaveText(['First', 'Last']);
+
+          await paste(parts);
+          const all = [`First${parts[0]}`, ...parts.slice(1), 'Last'];
+          await expect.poll(() => shown(page), { timeout: 60_000 }).toEqual(all);
+          await expect.poll(stored, { timeout: 60_000 }).toEqual(all);
+          // The caret is at the end of the paste, and one Undo each takes the word and the paste.
+          await page.keyboard.type(' More');
+          all[count - 1] += ' More';
+          await expect.poll(stored, { timeout: 20_000 }).toEqual(all);
+          await page.keyboard.press(undoKey);
+          await page.keyboard.press(undoKey);
+          await expect(blocks).toHaveText(['First', 'Last'], { timeout: 60_000 });
+          await expect.poll(stored, { timeout: 60_000 }).toEqual(['First', 'Last']);
+        }
+      },
+      undefined,
+      { pageStore: true },
     );
   });

@@ -35,7 +35,7 @@ import {
   splitBlock,
   joinTarget,
 } from '../src/block-ops.js';
-import { PASTE_BLOCKS, pasted } from '../src/block-paste.js';
+import { pasted } from '../src/block-paste.js';
 import { dropTarget } from '../src/block-drop.js';
 import { BlockHistory, RUN_SCALARS, UNDO_DEPTH } from '../src/block-history.js';
 import { insertGroups } from '@tmt/browser-ui/blocks';
@@ -628,12 +628,12 @@ describe('paste (#6742)', () => {
     // text pasted into a paragraph would.
     expect(pasted('paragraph', '', 'flowchart LR\n\nA --> B')).toBeDefined();
     expect(pasted('diagram', '', 'flowchart LR\n\nA --> B')).toBeUndefined();
-    // Past the bound it goes in as plain text, never as part of the structure.
-    const many = Array.from({ length: PASTE_BLOCKS + 1 }, (_, at) => `p${at}`).join('\n\n');
-    expect(pasted('paragraph', '', many)).toEqual({ tooLarge: true });
-    expect(pasted('paragraph', '', many.split('\n\n').slice(1).join('\n\n'))).toHaveProperty(
-      'blocks',
-    );
+    // However many there are, each becomes its block: the page decides what it has room for (#9122).
+    const many = Array.from({ length: 5000 }, (_, at) => `p${at}`);
+    const texts = (text: string) =>
+      pasted('paragraph', '', text)?.blocks.map((block) => block.text);
+    expect(texts(many.join('\n\n'))).toEqual(many);
+    expect(texts(many.map((text) => `- ${text}`).join('\n'))).toEqual(many);
   });
   it('turns pasted inline Markdown and HTML strike, underline and highlight into marks (#7218)', () => {
     const mark = (from: number, to: number, name: string, value?: string) => ({

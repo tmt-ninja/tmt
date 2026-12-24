@@ -58,7 +58,7 @@ import {
   type QuestionDraft,
   type TurnInto,
 } from './block-ops.js';
-import { PASTE_BLOCKS, pasted, type PastedBlock } from './block-paste.js';
+import { pasted, type PastedBlock } from './block-paste.js';
 import type { TextRange } from './block-text-editor.js';
 import { applyOps } from './block-apply.js';
 import { MARKDOWN_CLOSERS, typedMarkdown } from './block-markdown.js';
@@ -66,6 +66,7 @@ import { textMerge } from '@tmt/colab-client';
 import {
   BLOCK_CELL_BYTES,
   BLOCK_TEXT_BYTES,
+  BLOCKS,
   RETYPE_TYPES,
   type RichText,
   autolinkBefore,
@@ -1810,6 +1811,15 @@ export function useBlockEditing(
         await out(current, [...typing, ...marks]);
         return;
       }
+      const kept = () => {
+        if (current.pending) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
+      };
+      // The serve counts what was deleted lately too, and so does this.
+      const room = Math.max(0, BLOCKS - [...before.records()].length);
+      if (blocks.length - 1 > room) {
+        noticeRef.current(strings.blockEdit.pasteTooMany(blocks.length, room + 1));
+        return kept();
+      }
       const ids = blocks.slice(1).map(() => crypto.randomUUID());
       const {
         ops,
@@ -1827,8 +1837,7 @@ export function useBlockEditing(
       const tooBig = over?.(ops);
       if (tooBig) {
         noticeRef.current(strings.blockEdit.pasteTooBig(tooBig));
-        if (current.pending) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
-        return;
+        return kept();
       }
       history.current.record(before, ops);
       if (focus === current.id) {
@@ -1855,7 +1864,7 @@ export function useBlockEditing(
     [edit, open, out, flush, over, turnFocused, typedOps, ready],
   );
   /** Text or HTML pasted into the focused block: blocks when it holds structure, else the editor's
-   * own paste. A paste too large to make blocks of goes in as plain text, with a notice. */
+   * own paste. */
   const pasteStructure = useCallback(
     (id: string, html: string, plain: string, text: string, range: TextRange): boolean => {
       const current = sync.current;
@@ -1869,7 +1878,7 @@ export function useBlockEditing(
       const scalars = [...text];
       const head = scalars.slice(0, range.from).join('');
       const tail = scalars.slice(range.to).join('');
-      const parts = result && 'blocks' in result ? result.blocks.map((one) => one.text) : [plain];
+      const parts = result?.blocks.map((one) => one.text) ?? [plain];
       const texts = parts.map(
         (part, at) => (at === 0 ? head : '') + part + (at === parts.length - 1 ? tail : ''),
       );
@@ -1878,10 +1887,6 @@ export function useBlockEditing(
         return true;
       }
       if (!result) return false;
-      if ('tooLarge' in result) {
-        noticeRef.current(strings.blockEdit.pasteTooLarge(PASTE_BLOCKS));
-        return false;
-      }
       current.typed(text);
       void pasteInto(current, range, result.blocks);
       return true;

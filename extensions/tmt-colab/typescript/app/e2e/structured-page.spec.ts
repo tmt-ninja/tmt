@@ -1979,16 +1979,23 @@ test('a paste of paragraphs or of a web page makes blocks, and one ⌘Z takes th
     .toEqual(['Heading | ## and ###']);
   await expect.poll(() => page.evaluate(() => window.serveText('e'))).toBe('Block | Use');
 
-  // Past the bound, the paste goes in as plain text, and the page says why.
+  // More blocks than the page has room for: nothing is pasted, and the page says the numbers (#9122).
   const large = await mountFixture(page);
   await large.locator('[data-block-id="e"]').click();
-  await paste('e', {
-    'text/plain': Array.from({ length: 201 }, (_, index) => `Line ${index}`).join('\n\n'),
+  const lines = (length: number) => ({
+    'text/plain': Array.from({ length }, (_, index) => `Line ${index}`).join('\n\n'),
   });
+  await paste('e', lines(2100));
   await expect(
-    page.getByRole('status').filter({ hasText: text.blockEdit.pasteTooLarge(200) }),
+    page.getByRole('status').filter({ hasText: 'Nothing was pasted. It makes 2,100 blocks' }),
   ).toBeVisible();
+  await expect(large.locator('[data-block-id="e"] [contenteditable="true"]')).toHaveText('');
   expect(await page.evaluate(() => window.sent.some((op) => op.op === 'insert'))).toBe(false);
+  // What fits is one block for each paragraph.
+  await paste('e', lines(201));
+  await expect
+    .poll(() => page.evaluate(() => window.sent.filter((op) => op.op === 'insert').length))
+    .toBe(200);
 
   // One paragraph past a block's text limit: nothing is pasted, and the page says why, instead of
   // a batch the serve refuses.

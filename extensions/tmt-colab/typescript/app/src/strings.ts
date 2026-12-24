@@ -250,8 +250,8 @@ export const text = {
     held: 'The page is reconnecting, so that change was not made. What you type is kept; try it again once the page is back.',
     kept: 'This page cannot take edits now. What you typed is kept on this device.',
     saving: 'Saving your change…',
-    pasteTooLarge: (blocks: number) =>
-      `That paste would make more than ${blocks} blocks, so it went in as plain text.`,
+    pasteTooMany: (blocks: number, room: number) =>
+      `Nothing was pasted. It makes ${blocks.toLocaleString('en')} blocks and the page has room for ${room.toLocaleString('en')}, because it holds 2,048 with what was deleted in the last seven days. Paste a smaller part, or continue in a new page.`,
     pasteMoved:
       'Nothing was pasted, because you went on in another place before the page was ready. Paste it again.',
     /** A change that cannot be sent, whatever made it. */
