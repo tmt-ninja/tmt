@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test, vi } from 'vite-plus/test';
-import { landingPage, pairingPage, reopenSession } from '../src/browser.js';
+import { deviceNameSuggestion, landingPage, pairingPage, reopenSession } from '../src/browser.js';
 import { Door, paired } from './door.js';
 import { DeviceKey, openSession } from '../src/device.js';
 import { RefusalError } from '../src/operations.js';
 import { ReopenSessionError } from '../src/session-reopen.js';
+
+test('a network device starts with the name of the machine it is', () => {
+  const safari = 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_2 like Mac OS X) AppleWebKit/605.1.15';
+  assert.equal(deviceNameSuggestion(safari), 'iPhone');
+  assert.equal(deviceNameSuggestion('Mozilla/5.0 (Linux; Android 17; Pixel 11)'), 'Android');
+  assert.equal(deviceNameSuggestion('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'), 'Mac');
+  assert.equal(deviceNameSuggestion('unknown'), 'Browser');
+});
 
 function pairingLabels() {
   return {

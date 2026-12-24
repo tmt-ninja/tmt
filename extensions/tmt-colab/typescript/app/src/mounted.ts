@@ -458,7 +458,8 @@ export async function mountedTransport(
       get orderAgents() {
         return current.remote ?? undefined;
       },
-      management,
+      elsewhere: !local,
+      management: local ? management : undefined,
       lookupDesignLibrary(request) {
         return owned(async () => {
           const response = await fetch(new URL('api/design-libraries/lookup', mount), {

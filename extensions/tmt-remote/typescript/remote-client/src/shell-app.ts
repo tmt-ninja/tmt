@@ -377,6 +377,14 @@ function card(title: string, answer: ShellAnswer | undefined, load: ModuleLoad |
       status: `Waiting for ${title} to start. Trying again…`,
       link: undefined,
     };
+  // A network entry has no pairing page of its own: the owner's invitation is the only way in.
+  if (location.protocol === 'https:')
+    return {
+      retry: false,
+      text: `This browser is not paired with this machine. To open ${title} here, run tmt remote members invite Phone --role owner --confirm on the machine, then open the link that it prints in this browser.`,
+      link: undefined,
+      status: undefined,
+    };
   return {
     retry: false,
     text: `Pair this browser with Remote to open ${title}. On the machine that runs Remote, run tmt remote pair.`,

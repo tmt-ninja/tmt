@@ -132,6 +132,10 @@ export function offeredAgents<T extends { person?: true }>(agents: readonly T[])
   return agents.filter((agent) => !agent.person);
 }
 
+/** False where no agent can ever be asked: a browser on another machine than the space (#8762).
+ * An agent list that is only absent for now does not change it. */
+export const AgentsOffered = createContext(true);
+
 /** Read-only presentation scope, distinct from the composer's destination admission. */
 export const AgentPresentation = createContext<readonly AgentDestination[]>([]);
 

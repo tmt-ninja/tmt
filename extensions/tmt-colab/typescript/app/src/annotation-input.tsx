@@ -22,7 +22,7 @@ import { useCreatorDefault } from './creator-default.js';
 import { AttachmentDraft } from './attachment-draft.js';
 import { AttachmentStaleError } from './attachment-service.js';
 import { AttachButton, PendingAttachments } from './attachment-tray.js';
-import { useAgentDirectory } from './agent-directory.js';
+import { AgentsOffered, useAgentDirectory } from './agent-directory.js';
 import { AgentChip, agentSentence, agentsSentence } from './components/agent-chip.js';
 import { MessageComposer } from './components/message-composer.js';
 import { MessageToolbar } from './components/message-toolbar.js';
@@ -741,6 +741,7 @@ export function AnnotationInput({
               : diagramReport && !decision.agents.length
                 ? text.diagram.chooseRecipient
                 : problem;
+  const agentsOffered = useContext(AgentsOffered);
   const asking = lineMessage === undefined && !!audience;
   // The connection's words are the panel's notice: the line stays, empty, so the box keeps its height.
   const quiet = connectionPresentation?.body === null;
@@ -768,10 +769,12 @@ export function AnnotationInput({
             data-unknown={decision.unknown.length > 0 || undefined}
           >
             {lineMessage !== undefined
-              ? ` · `
+              ? agentsOffered && ` · `
               : asking
                 ? ` ${text.messageEnterSend}`
-                : text.messageNoAgentEnterSend}
+                : agentsOffered
+                  ? text.messageNoAgentEnterSend
+                  : text.messageOnlyEnterSend}
             {lineMessage}
           </span>
         </>
@@ -874,7 +877,8 @@ export function AnnotationInput({
           : undefined
       }
       disabled={inFlight || inert}
-      recipientSlot={recipientSlot}
+      recipientSlot={agentsOffered ? recipientSlot : undefined}
+      asks={agentsOffered}
       recipientContent={audience || undefined}
     />
   );

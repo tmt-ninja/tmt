@@ -31,6 +31,7 @@ export function MessageToolbar({
   creator,
   disabled,
   recipientSlot,
+  asks = true,
   recipientContent,
 }: {
   attach?: ReactNode;
@@ -43,6 +44,8 @@ export function MessageToolbar({
   disabled: boolean;
   /** Where the recipient line holds its control; absent while the line says something else. */
   recipientSlot?: HTMLElement | null;
+  /** False where no agent can be asked: the @ button is left out. */
+  asks?: boolean;
   /** The control's text: the agents asked, as the line names them (with any offline state); absent
    * while the directory cannot say, it names the mentioned agents. */
   recipientContent?: ReactNode;
@@ -160,18 +163,20 @@ export function MessageToolbar({
       {recipientSlot && createPortal(recipients, recipientSlot)}
       <div className="message-toolbar-tools">
         {attach}
-        <BrowserIconAction
-          type="button"
-          variant="text"
-          label={text.messageMention}
-          icon={<AtSign />}
-          disabled={disabled}
-          onActivate={(event) => {
-            if (!event.isTrusted) return;
-            editor.update($insertMentionTrigger, { tag: HISTORY_PUSH_TAG, discrete: true });
-            editor.focus();
-          }}
-        />
+        {asks && (
+          <BrowserIconAction
+            type="button"
+            variant="text"
+            label={text.messageMention}
+            icon={<AtSign />}
+            disabled={disabled}
+            onActivate={(event) => {
+              if (!event.isTrusted) return;
+              editor.update($insertMentionTrigger, { tag: HISTORY_PUSH_TAG, discrete: true });
+              editor.focus();
+            }}
+          />
+        )}
       </div>
       <div className="message-toolbar-end">{send}</div>
     </div>
