@@ -10,12 +10,12 @@ jobs:
     timeout-minutes: 22
     env:
       BASE: ed674a812f7122029bf26a35d85764b7aac04258
-      CANDIDATE: e9a10816a5a799dbe4b89326f473854410577680
+      CANDIDATE: 6075050ca7e7ecafa4d4253e510e86d290e09d92
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 12
       - uses: ./.github/actions/setup-tooling
       - uses: ./.github/actions/install-chromium-deps
       - name: Prepare fixture
@@ -52,6 +52,9 @@ jobs:
           SIDE: before
         run: |
           set -euo pipefail
+          python3 -m http.server 4188 --bind 127.0.0.1 --directory extensions/tmt-colab/typescript/app/dist >"$RUNNER_TEMP/preview.log" 2>&1 &
+          preview=$!
+          trap 'kill "$preview"' EXIT
           cp "$RUNNER_TEMP/measure-home.spec.ts" extensions/tmt-colab/typescript/app/e2e/measure-home.spec.ts
           cd typescript
           pnpm --filter @tmt/colab-app --fail-if-no-match test:browser --workers=1 --trace off measure-home.spec.ts 2>&1 | tee "$SPEED_DIR/$SIDE-run.txt"
@@ -72,9 +75,12 @@ jobs:
           SIDE: after
         run: |
           set -euo pipefail
+          python3 -m http.server 4188 --bind 127.0.0.1 --directory extensions/tmt-colab/typescript/app/dist >"$RUNNER_TEMP/preview.log" 2>&1 &
+          preview=$!
+          trap 'kill "$preview"' EXIT
           cp "$RUNNER_TEMP/measure-home.spec.ts" extensions/tmt-colab/typescript/app/e2e/measure-home.spec.ts
           cd typescript
-          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser --workers=1 --trace off measure-home.spec.ts page-list.spec.ts -g 'measure (work|list)|a direct page leaves|a missing home view' 2>&1 | tee "$SPEED_DIR/$SIDE-run.txt"
+          pnpm --filter @tmt/colab-app --fail-if-no-match test:browser --workers=1 --trace off measure-home.spec.ts page-list.spec.ts -g 'measure (work|list|production)|a direct page leaves|a missing home view' 2>&1 | tee "$SPEED_DIR/$SIDE-run.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
