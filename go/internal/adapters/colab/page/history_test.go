@@ -189,3 +189,26 @@ func TestSmallEditsOfALargePageWriteOnlyTheChange(t *testing.T) {
 		t.Fatalf("after compaction %+v, created %+v", u, created)
 	}
 }
+
+func TestAPageIsTheSameWithoutTheBlocksDeletedLongAgo(t *testing.T) {
+	page := func(blocks Object) Object { return Object{"html": "", "blocks": blocks} }
+	text, gone := Object{"text": "a"}, Object{"text": "b", "deleted": Object{}}
+	before := page(Object{"1": text, "2": gone})
+	for name, c := range map[string]struct {
+		after Object
+		same  bool
+	}{
+		"combined":            {page(Object{"1": text, "2": gone}), true},
+		"purged":              {page(Object{"1": text}), true},
+		"a shown block gone":  {page(Object{"2": gone}), false},
+		"a block added":       {page(Object{"1": text, "3": text}), false},
+		"a block edited also": {page(Object{"1": gone}), false},
+	} {
+		if sameButPurged(before, c.after) != c.same {
+			t.Error(name)
+		}
+	}
+	if len(before["blocks"].(Object)) != 2 {
+		t.Error("changed the page it compared")
+	}
+}

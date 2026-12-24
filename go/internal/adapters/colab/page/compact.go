@@ -391,8 +391,23 @@ func (o *Owner) makeRoom(ctx context.Context, v *View, w Writer) (*View, error) 
 	if next.Revision == v.Revision {
 		return nil, nil
 	}
-	if !reflect.DeepEqual(next.Content, v.Content) || !reflect.DeepEqual(next.Own, v.Own) {
+	if !reflect.DeepEqual(next.Own, v.Own) || !sameButPurged(v.Content, next.Content) {
 		return nil, colabstore.ErrConflict
 	}
 	return next, nil
+}
+
+// sameButPurged compares a page before and after it was combined, which may
+// also have removed blocks deleted long ago.
+func sameButPurged(before, after Object) bool {
+	left := object(after["blocks"])
+	kept := maps.Clone(before)
+	if blocks := object(before["blocks"]); len(blocks) > len(left) {
+		blocks = maps.Clone(blocks)
+		maps.DeleteFunc(blocks, func(id string, block any) bool {
+			return left[id] == nil && object(block)["deleted"] != nil
+		})
+		kept["blocks"] = blocks
+	}
+	return reflect.DeepEqual(kept, after)
 }
