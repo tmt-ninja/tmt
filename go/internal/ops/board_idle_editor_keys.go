@@ -158,12 +158,53 @@ func (a *boardApp) idleJob(save *idleSave) {
 	e := a.idleEditor
 	owner, room, name := e.owner, e.room, e.name
 	a.submit("", func(core *Core) func(a *boardApp) {
-		config, recovered, err := completeIdleAlert(core, room, name, save)
+		squad, err := (roomTarget{id: room, name: name}).current(core)
+		var config, recovered *Config
+		refresh := ""
+		if err == nil {
+			if save != nil && squad.Name != name {
+				refresh = "Squad renamed. Check the alert before saving."
+			} else {
+				config, recovered, err = completeIdleAlert(core, squad.Name, save)
+				if save != nil && err != nil && err.Code == "SQUAD_CONFIG_CHANGED" && recovered == nil {
+					refresh = "Settings changed. Check the alert before saving."
+				}
+			}
+			if refresh != "" {
+				config, _, err = completeIdleAlert(core, squad.Name, nil)
+			}
+		}
 		notice := ""
-		if save != nil && err == nil {
+		if save != nil && err == nil && refresh == "" {
 			notice = idleDutyNotice(core, config.idleDuty())
 		}
 		return func(a *boardApp) {
+			editor := a.idleEditor
+			if editor == nil || editor.owner != owner {
+				return
+			}
+			if err == nil {
+				editor.name = squad.Name
+				if refresh != "" {
+					// Keep edits and take the new values for untouched fields.
+					before, _ := save.config.IdleAlert(name)
+					current, _ := config.IdleAlert(editor.name)
+					if save.enabled == before.Enabled {
+						editor.enabled = current.Enabled
+					}
+					if save.after == idleThreshold(before.After) {
+						editor.after = tui.NewEditor(idleThreshold(current.After))
+					}
+					editor.config, editor.pending, editor.notice = config, false, &refresh
+					editor.focus, editor.choice = 2, 1
+					editor.invalidate()
+					a.refreshWanted = true
+					if !editor.shown {
+						a.say(refresh + " · " + a.idleReopenHint())
+					}
+					return
+				}
+			}
 			a.finishedIdleAlert(owner, save != nil, config, recovered, err)
 			if notice != "" {
 				a.say(notice)
@@ -173,20 +214,7 @@ func (a *boardApp) idleJob(save *idleSave) {
 }
 
 // completeIdleAlert is load.rs complete.
-func completeIdleAlert(core *Core, room, name string, save *idleSave) (config, recovered *Config, failure *SquadError) {
-	shown, err := core.JSON("room", "show", room)
-	if err != nil {
-		return nil, nil, err
-	}
-	if id, _ := Str(Path(shown, "room", "id")); id != room {
-		return nil, nil, newError("ROOM_REVISION_CONFLICT", "The squad changed. Close and reopen Idle alert.")
-	}
-	if shownName, _ := Str(Path(shown, "room", "name")); shownName != roomName(name) {
-		return nil, nil, newError("ROOM_REVISION_CONFLICT", "The squad changed. Close and reopen Idle alert.")
-	}
-	if retired, ok := Path(shown, "room", "retired").(bool); !ok || retired {
-		return nil, nil, newError("ROOM_REVISION_CONFLICT", "The squad changed. Close and reopen Idle alert.")
-	}
+func completeIdleAlert(core *Core, name string, save *idleSave) (config, recovered *Config, failure *SquadError) {
 	if save == nil {
 		config, err := LoadConfig(core)
 		if err != nil {

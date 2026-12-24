@@ -11,12 +11,70 @@ import (
 // idleTMT answers the squad's room and the config paths of the scene.
 func idleTMT(t *testing.T, app *boardApp) *Core {
 	t.Helper()
+	return idleRoomTMT(t, app, sceneRoom, "product")
+}
+
+func idleRoomTMT(t *testing.T, app *boardApp, room, name string) *Core {
+	t.Helper()
 	config := sceneConfigFile(t, app)
 	return fakeTMT(t, `case "$1 $2" in
-"room show") printf '%s\n' '{"room":{"id":"`+sceneRoom+`","name":"squad-product","retired":false}}' ;;
+"room show") printf '%s\n' '{"room":{"id":"`+room+`","name":"squad-`+name+`","retired":false}}' ;;
 config*) printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(config, "ops.toml")+`config.toml"}}' ;;
 *) exit 9 ;;
 esac`)
+}
+
+func TestIdleAlertRefreshKeepsOnlyEditedFields(t *testing.T) {
+	for _, which := range []string{"renamed", "settings", "replacement"} {
+		t.Run(which, func(t *testing.T) {
+			app := sceneBoard(t, boardLooks()[0].look)
+			app.workspace.Selected = ptr(squadTarget(sceneRoom))
+			core := idleTMT(t, app)
+			app.openIdleAlert(nil)
+			runJobs(t, app, core)
+			e := app.idleEditor
+			e.after = tui.NewEditor("15m")
+			name, room := "product", sceneRoom
+			if which == "renamed" {
+				name = "design"
+			}
+			if which == "replacement" {
+				room = departWorker
+			}
+			core = idleRoomTMT(t, app, room, name)
+			path := app.snapshot().ConfigPath
+			current := "[squad." + name + ".idle_alert]\nenabled = true\nafter = \"1h\"\n"
+			if err := os.WriteFile(path, []byte(current), 0600); err != nil {
+				t.Fatal(err)
+			}
+			save := func() {
+				screenOf(app, 120, 40)
+				pressKey(app, tui.KeyEnter, 0)
+				runJobs(t, app, core)
+			}
+			save()
+			raw, err := os.ReadFile(path)
+			if err != nil || string(raw) != current || e.notice == nil || e.after.String() != "15m" || e.pending {
+				t.Fatalf("unexpected write or lost draft %s %+v", raw, e)
+			}
+			if which == "replacement" {
+				if e.name != "product" || e.enabled || !strings.Contains(*e.notice, "Refused") {
+					t.Fatal(*e.notice)
+				}
+				return
+			}
+			if e.name != name || !e.enabled || e.focus != 2 || e.choice != 1 || !app.refreshWanted {
+				t.Fatalf("missing review %s %v %d %d %s", e.name, e.enabled, e.focus, e.choice, *e.notice)
+			}
+			app.snapshot().Roster.Squads[0].Name = name
+			e.choice = 0
+			save()
+			raw, err = os.ReadFile(path)
+			if err != nil || !strings.Contains(string(raw), `after = "15m"`) || !strings.Contains(string(raw), "enabled = true") || e.unsaved() {
+				t.Fatalf("not saved to refreshed scope %s", raw)
+			}
+		})
+	}
 }
 
 func TestIdleAlertOpensOnTheSquadLoadsChoosesAPresetAndSaves(t *testing.T) {

@@ -66,7 +66,7 @@ func (a *boardApp) idleImpact(e *idleEditor, draft IdleAlert, valid bool) []stri
 		}
 	}
 	if squad == nil {
-		return []string{"✕ Changed · squad no longer observed. Close and reopen."}
+		return []string{"Checking squad activity…"}
 	}
 	lines := []string{"? No lead observed; no idle alert can be sent."}
 	if squad.Lead != nil {
