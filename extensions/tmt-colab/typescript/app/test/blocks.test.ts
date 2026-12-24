@@ -3,7 +3,7 @@ import * as Y from 'yjs';
 import vectors from '../../../contracts/vectors/blocks-v1.json';
 import pageVectors from '../../../contracts/vectors/blocks-page-v1.json';
 import { canonical } from '../src/closed.js';
-import { autolinks, richFromRuns, validateBlocks, type Mark } from '../src/blocks.js';
+import { autolinks, richFromRuns, validateBlocks, validateRich, type Mark } from '../src/blocks.js';
 import { inlineMarkdown } from '../src/block-markdown.js';
 import { mockupScreens, mockupThemed } from '../src/block-parts.js';
 import type { BlockRecord } from '../src/block-model.js';
@@ -153,6 +153,47 @@ it('reads Y.Text runs into the canonical marks, in scalar values', () => {
     [{ insert: 'a', attributes: { link: 'javascript:alert(1)' } }],
   ])
     expect(() => richFromRuns(bad as never)).toThrow();
+});
+
+it('a text has one spelling of its marks', () => {
+  const link = (from: number, to: number, value = 'https://a.org') =>
+    ({ from, to, mark: 'link', value }) as const;
+  const bold = (from: number, to: number) => ({ from, to, mark: 'bold' }) as const;
+  const accepts = (marks: unknown[]) => {
+    try {
+      validateRich({ s: 'a😀cdef', marks }, true, 100);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  for (const marks of [
+    [],
+    [bold(0, 6)],
+    [bold(0, 2), bold(3, 6)],
+    [bold(0, 2), link(0, 2)],
+    [link(0, 4), bold(1, 2), link(4, 6, 'https://b.org')],
+  ])
+    expect(accepts(marks), JSON.stringify(marks)).toBe(true);
+  for (const marks of [
+    // Past the end: an emoji is one character.
+    [bold(0, 7)],
+    [bold(2, 2)],
+    // Not in order of start, end and mark.
+    [bold(3, 6), bold(0, 2)],
+    [bold(0, 3), link(0, 2)],
+    [link(0, 2), bold(0, 2)],
+    // The same mark twice on a character, also behind another mark.
+    [bold(0, 3), bold(2, 6)],
+    [link(0, 4), bold(1, 2), link(3, 6, 'https://b.org')],
+    [bold(0, 2), bold(0, 2)],
+    // One run written as two.
+    [bold(0, 2), bold(2, 6)],
+    [link(0, 2), bold(1, 2), link(2, 6)],
+    [{ ...bold(0, 2), value: 'x' }],
+    [link(0, 2, 'javascript:x')],
+  ])
+    expect(accepts(marks), JSON.stringify(marks)).toBe(false);
 });
 
 it('the actual Worker projects a page of blocks from nested Yjs types and refuses a wrong shape', async () => {
