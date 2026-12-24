@@ -401,6 +401,7 @@ export async function mountedTransport(
   };
   clearRecovery(mount);
   const owner = {
+    elsewhere: !local,
     async rememberTitle(page, title, registration) {
       if (registration !== current.registration || lifetime.signal.aborted) return;
       try {

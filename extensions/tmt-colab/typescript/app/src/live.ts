@@ -109,6 +109,8 @@ export interface LiveSession {
   remote: RemoteClient | null;
 }
 export interface LiveSessionOwner {
+  /** This browser is on another machine than the space (#8762). */
+  readonly elsewhere?: boolean;
   refreshSharing?(registration: Registration): Promise<PageInfo['sharing']>;
   rememberTitle?(page: string, title: string, registration: Registration): Promise<void>;
   recover?(): Promise<boolean>;
@@ -642,7 +644,7 @@ export class Live implements PageBinding {
   #refreshWorkFacts() {
     if (this.#closed || this.#error || !this.canWork() || pageHidden()) return;
     // The network entry refuses this read: only the machine's own browser asks for it (#8762).
-    if (this.mount.protocol === 'https:') return;
+    if (this.sessionOwner?.elsewhere) return;
     if (this.#workFactsRequest) {
       this.#workFactsDirty = true;
       return;
