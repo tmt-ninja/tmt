@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          ref: b6b701315a31107b030b1db9ccab1519582aef81
+          ref: 885328f5f4f818a8bc94b1287e03bc0897bda17f
       - uses: ./.github/actions/setup-tooling
       - uses: ./.github/actions/install-chromium-deps
       - name: Install app and browser
