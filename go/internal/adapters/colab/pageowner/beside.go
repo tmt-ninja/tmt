@@ -29,8 +29,9 @@ type Beside interface {
 	Threads(ctx context.Context, p *colabpage.Page) ([]colabpage.Thread, error)
 	// Say stores one comment, and its thread if it opens one, or nothing. In the
 	// same transaction it returns ErrDenied to a guest who may not write now,
-	// ErrStale if the comment or its number is not the next one, ErrNoThread if
-	// the thread is missing and ErrFull at a limit.
+	// ErrStale if the comment or its number is not the next one or a new comment
+	// has the ID of any other on the page, a deleted one too, ErrNoThread if the
+	// thread is missing and ErrFull at a limit.
 	Say(ctx context.Context, p *colabpage.Page, said colabpage.Said) error
 }
 
