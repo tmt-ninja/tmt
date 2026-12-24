@@ -13,6 +13,7 @@ import (
 	"log"
 	"maps"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -85,12 +86,18 @@ func (s *sharer) at(base string) {
 
 func startShare(t *testing.T, dir string) *runningShare {
 	t.Helper()
+	return startShareOn(t, dir, func(l net.Listener) net.Listener { return l })
+}
+
+func startShareOn(t *testing.T, dir string, listener func(net.Listener) net.Listener) *runningShare {
+	t.Helper()
 	exe, err := os.Executable()
 	must(t, err)
 	app, err := testApp()
 	must(t, err)
 	h, err := OpenShare(t.Context(), dir, exe, 0, app)
 	must(t, err)
+	h.listener = listener(h.listener)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	time.AfterFunc(0, func() { done <- h.Run(ctx) })

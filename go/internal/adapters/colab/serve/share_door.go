@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -176,18 +177,18 @@ func (h *ShareService) guest(w http.ResponseWriter, r *http.Request, rest string
 		if a.Edit {
 			right = "edit"
 		}
-		respond(w, http.StatusOK, object{"right": right})
+		if err = h.through(w, r, a.ID, func() { respond(w, http.StatusOK, object{"right": right}) }); err != nil {
+			h.failed(w, err)
+		}
 		return
 	}
 	data, err := h.guestFile(r.Context(), page, file)
 	if err == nil {
-		_, err = h.stillOpen(r.Context(), a.ID) // it may have ended meanwhile
+		err = h.through(w, r, a.ID, func() { sendFile(w, data) }) // it may have ended meanwhile
 	}
 	if err != nil {
 		h.failed(w, err)
-		return
 	}
-	sendFile(w, data)
 }
 
 func (h *ShareService) stillOpen(ctx context.Context, id string) (pagestore.Address, error) {
@@ -345,7 +346,33 @@ func (h *ShareService) mcpRequest(w http.ResponseWriter, r *http.Request, rest s
 			delete(h.mcp, a.ID)
 		}
 	}()
-	pagemcp.Serve(w, r, h.visit(a), h.Version)
+	out := &heldAnswer{ResponseWriter: w, status: http.StatusOK}
+	pagemcp.Serve(out, r, h.visit(a), h.Version)
+	if err = h.through(w, r, a.ID, out.send); errors.Is(err, pageops.ErrEnded) {
+		h.refuse(w, http.StatusNotFound, shareEnded)
+	} else if err != nil {
+		h.failed(w, err)
+	}
+}
+
+// heldAnswer keeps an answer until it may go out.
+type heldAnswer struct {
+	http.ResponseWriter
+	status int
+	body   []byte
+}
+
+func (a *heldAnswer) WriteHeader(status int) { a.status = status }
+
+func (a *heldAnswer) Write(b []byte) (int, error) {
+	a.body = append(a.body, b...)
+	return len(b), nil
+}
+
+func (a *heldAnswer) send() {
+	a.Header().Set("Content-Length", strconv.Itoa(len(a.body)))
+	a.ResponseWriter.WriteHeader(a.status)
+	_, _ = a.ResponseWriter.Write(a.body)
 }
 
 // isOwner checks the key of whoever shares.
@@ -360,6 +387,7 @@ func sendFile(w http.ResponseWriter, data []byte) {
 	header := w.Header()
 	header.Set("Content-Type", "application/octet-stream")
 	header.Set("Content-Disposition", "attachment")
+	header.Set("Content-Length", strconv.Itoa(len(data)))
 	header.Set("Cache-Control", "no-store")
 	header.Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(data)

@@ -129,7 +129,8 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   it; files of no page are removed at the next start. The page ID is new and chosen by
   whoever shares. The same request again is no error. An ID that another page has, or a removed one had, is `SHARE_EXISTS`.
 - **To stop sharing** they end every address, read the page and its files, store them at home, and then remove the page here. Nobody writes
-  once the addresses are ended. If reading or storing fails, the page is still here, closed, and they can do it again.
+  once the addresses are ended, and once an end is answered the service has written its last byte through that address. What the
+  network had by then may still arrive. If reading or storing fails, the page is still here, closed, and they can do it again.
 - Limits are those of [blocks](colab-v1.md#limits), with 8 MiB for a file and 256 MiB for one request.
 - **A Colab that shares** keeps the workspaces with their keys, and its shared pages with their addresses, in `colab/shares.json` (0600). Its
   panel asks with signed [management requests](colab-v1.md) that name the local page and no revision; `tmt colab share` asks the same operations

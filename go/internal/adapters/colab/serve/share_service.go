@@ -32,7 +32,8 @@ type ShareService struct {
 	mcp      map[string]int
 	mcpGate  sync.Mutex
 	publish  sync.Mutex
-	turns    sync.Map // one MCP writer's edits at a time, by address
+	turns    sync.Map         // one MCP writer's edits at a time, by address
+	answers  map[*answer]bool // on their way through an address. The hub's lock guards it
 	ctx      context.Context
 	end      context.CancelFunc
 	// Version is what an MCP client hears of the service.
@@ -63,7 +64,7 @@ func OpenShare(ctx context.Context, dir, exe string, port int, app *App) (_ *Sha
 	if err != nil {
 		return nil, err
 	}
-	h := &ShareService{Server: s, requests: make(chan struct{}, shareRequests), opening: make(chan struct{}, shareOpening), uploads: make(chan struct{}, uploads), mcp: map[string]int{}}
+	h := &ShareService{Server: s, requests: make(chan struct{}, shareRequests), opening: make(chan struct{}, shareOpening), uploads: make(chan struct{}, uploads), mcp: map[string]int{}, answers: map[*answer]bool{}}
 	h.ctx, h.end = context.WithCancel(context.Background())
 	defer func() {
 		if err != nil {
@@ -154,9 +155,52 @@ func (h *ShareService) Close() error {
 	return errors.Join(h.listener.Close(), h.release())
 }
 
+// answer is one that is being written to whoever has an address.
+type answer struct {
+	address string
+	cut     func()
+	written chan struct{}
+}
+
+// through writes an answer to whoever has an address, unless it has ended. The
+// error then says so, and nothing is written.
+func (h *ShareService) through(w http.ResponseWriter, r *http.Request, address string, write func()) error {
+	limits := http.NewResponseController(w)
+	a := &answer{address: address, cut: func() { _ = limits.SetWriteDeadline(time.Unix(1, 0)) }, written: make(chan struct{})}
+	h.hub.Lock()
+	// An end takes the hub's lock, and either finds this answer or is found here.
+	_, err := h.stillOpen(r.Context(), address)
+	if err == nil {
+		h.answers[a] = true
+	}
+	h.hub.Unlock()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		h.hub.Lock()
+		delete(h.answers, a)
+		h.hub.Unlock()
+		close(a.written)
+	}()
+	write()
+	_ = limits.Flush() // or the rest is written when the request is over
+	return nil
+}
+
 // endAddresses ends one address, or all of a page. Once it returns, nothing more
-// comes through them, and none of their connections is open.
+// is stored or written through them.
 func (h *ShareService) endAddresses(ctx context.Context, id, page string) error {
+	last, err := h.closeAddresses(ctx, id, page)
+	for _, written := range last {
+		written()
+	}
+	return err
+}
+
+// closeAddresses ends them and cuts off what is being written. The caller waits
+// for the last writes without a lock, as their writers need the hub.
+func (h *ShareService) closeAddresses(ctx context.Context, id, page string) (last []func(), err error) {
 	s := h.Server
 	s.writer.Lock()
 	defer s.writer.Unlock()
@@ -164,13 +208,20 @@ func (h *ShareService) endAddresses(ctx context.Context, id, page string) error 
 	defer s.hub.Unlock()
 	ended, err := h.addresses().EndAddresses(ctx, id, page, uint64(time.Now().UnixMilli()))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for g := range s.guests {
 		if slices.Contains(ended, g.who.member) {
 			g.end()
 			s.owner.Pages.EndGuest(g.who.page, g.who.member)
+			last = append(last, g.lastFrame)
 		}
 	}
-	return nil
+	for a := range h.answers {
+		if slices.Contains(ended, a.address) {
+			a.cut()
+			last = append(last, func() { <-a.written })
+		}
+	}
+	return last, nil
 }
