@@ -21,7 +21,8 @@
     "At least one launch actually stops and resumes."
   ],
   "symptom": [
-    "The terminal freezes at ^Z or after fg, or the store stays locked."
+    "The terminal freezes at ^Z or after fg, or the store stays locked.",
+    "On macOS alpha.946, the first of three executable runs after the Bash timing fix timed out on launch 13 of 120 (batch 20261225-033112-16770). Within 10 seconds the test could not confirm the line was read, the program exited successfully and Bash had the terminal back. Which step stalled is unresolved. Both subsequent runs passed. Keep the private world with --keep if this recurs."
   ],
   "control": "An uninterrupted launch reads its line and returns to Bash.",
   "proof": {
@@ -29,7 +30,7 @@
       "5.0.0-alpha.941 on macOS, ls failed while the launcher was stopped"
     ],
     "passes_on": [
-      "5.0.0-alpha.946 on macOS, 120 stops and resumes in one complete run. An earlier exit timeout is unresolved. Linux untested."
+      "5.0.0-alpha.946 on macOS, two complete runs of 120 stops and resumes each. Linux untested."
     ],
     "by": "qa-codex-core"
   },
