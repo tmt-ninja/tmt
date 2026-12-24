@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { type BrowserContext, expect, test, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { freePort, run } from './harness/ask.js';
 import type { AcceptanceWorld } from './harness/world.js';
@@ -39,7 +39,37 @@ const shown = (page: Page) =>
 const redoKey = process.platform === 'darwin' ? 'Meta+Shift+z' : 'Control+Shift+z';
 const undoKey = process.platform === 'darwin' ? 'Meta+z' : 'Control+z';
 
-// One paste of any size that a page holds (#9118) is saved whole or not at all, also when the
+/** What a browser's tabs send goes through here. The next large change is broken in its middle: `end`
+ * ends the connection, and `hold` keeps the second half back. It resolves once that has happened. */
+async function breaks(context: BrowserContext) {
+  let cut: 'end' | 'hold' | undefined;
+  let reached = () => {};
+  await context.routeWebSocket(/\/sync/, (tab) => {
+    const server = tab.connectToServer();
+    let held = false;
+    tab.onMessage((message) => {
+      const frame = JSON.parse(String(message)) as Record<string, unknown>;
+      // The paste, and not the Enter before it.
+      if (cut && frame.type === 'page-change' && String(message).length > 20_000) {
+        const parts = (frame.count as number | undefined) ?? 1;
+        if (((frame.index as number | undefined) ?? 0) >= Math.floor(parts / 2)) {
+          if (cut === 'end') void tab.close();
+          held = true;
+          cut = undefined;
+          reached();
+        }
+      }
+      if (!held) server.send(message);
+    });
+    server.onMessage((message) => tab.send(message));
+  });
+  return (how: 'end' | 'hold') => {
+    cut = how;
+    return new Promise<void>((resolve) => (reached = resolve));
+  };
+}
+
+// One paste of any size (#9118) and number of paragraphs (#9122) that a page holds is saved whole or not at all, also when the
 // connection or the page ends in the middle of it, while another person types.
 for (const [kb, count] of [
   [50, 10],
@@ -47,8 +77,11 @@ for (const [kb, count] of [
   [120, 24],
   [600, 120],
   [3900, 195],
+  [60, 257],
+  [200, 1000],
+  [400, 2000],
 ] as const)
-  test(`a paste of ${kb} KB is saved whole through a cut and a reload`, async () => {
+  test(`a paste of ${kb} KB in ${count} paragraphs is saved whole through a cut and a reload`, async () => {
     test.setTimeout(240_000);
     await withWorld(
       async (world) => {
@@ -82,32 +115,7 @@ for (const [kb, count] of [
             .map(({ text }) => text?.s ?? '');
         };
 
-        // What Anna's tab sends goes through here. A cut keeps the second half of a change back.
-        let cut: 'end' | 'hold' | undefined;
-        let reached = () => {};
-        await anna.context.routeWebSocket(/\/sync/, (tab) => {
-          const server = tab.connectToServer();
-          let held = false;
-          tab.onMessage((message) => {
-            const frame = JSON.parse(String(message)) as Record<string, unknown>;
-            // The paste, and not the Enter before it.
-            if (cut && frame.type === 'page-change' && String(message).length > 20_000) {
-              const parts = (frame.count as number | undefined) ?? 1;
-              if (((frame.index as number | undefined) ?? 0) >= Math.floor(parts / 2)) {
-                if (cut === 'end') void tab.close();
-                held = true;
-                cut = undefined;
-                reached();
-              }
-            }
-            if (!held) server.send(message);
-          });
-          server.onMessage((message) => tab.send(message));
-        });
-        const half = (how: typeof cut) => {
-          cut = how;
-          return new Promise<void>((resolve) => (reached = resolve));
-        };
+        const half = await breaks(anna.context);
 
         const url = new URL(made.path, `${door.address}/`).href;
         const [page, other] = [await anna.context.newPage(), await bert.context.newPage()];
@@ -170,32 +178,44 @@ for (const [kb, count] of [
         await page.keyboard.press(undoKey);
         await everyone(0, 'Bert one');
 
-        // The page is loaded again in the middle: nothing of the paste, never a half.
-        const holds = half('hold');
-        let asked = '';
-        page.on('dialog', (dialog) => {
-          asked = dialog.type();
-          void dialog.accept();
-        });
-        await paste();
-        await holds;
-        await types(' two');
-        await page.reload();
-        expect(asked).toBe('beforeunload');
-        await everyone(0, 'Bert one two');
+        // What was undone counts for the page's 2,048 blocks. The test of many paragraphs below loads
+        // the page again in the middle of 2,000.
+        const blocks = count * 2 < 2048;
+        let said = 'Bert one';
+        if (blocks) {
+          // The page is loaded again in the middle: nothing of the paste, never a half.
+          const holds = half('hold');
+          let asked = '';
+          page.on('dialog', (dialog) => {
+            asked = dialog.type();
+            void dialog.accept();
+          });
+          await paste();
+          await holds;
+          await types(' two');
+          await page.reload();
+          expect(asked).toBe('beforeunload');
+          await everyone(0, 'Bert one two');
+          said = 'Bert one two';
+        }
 
-        // And the same paste, with nothing in its way. What was undone counts for the page's 4 MiB,
-        // so the largest has no room now: it is refused with the reason, and the page goes on.
-        const again = kb * 2 < 4096;
+        // And the same paste, with nothing in its way. What was undone counts for the page's 4 MiB
+        // and its 2,048 blocks, so the largest has no room now: it is refused with the reason, and
+        // the page goes on.
+        const again = kb * 2 < 4096 && blocks;
         await paste();
         if (!again)
-          await expect(page.getByText(/the page is full\. A page holds 4 MB/)).toBeVisible({
-            timeout: 30_000,
-          });
+          await expect(
+            page.getByText(
+              blocks
+                ? /the page is full\. A page holds 4 MB/
+                : /Nothing was pasted\. It makes 2,000 blocks and the page has room for \d+\./,
+            ),
+          ).toBeVisible({ timeout: 30_000 });
         await types(' three');
-        await everyone(again ? count : 0, 'Bert one two three');
+        await everyone(again ? count : 0, `${said} three`);
         await page.reload();
-        await everyone(again ? count : 0, 'Bert one two three');
+        await everyone(again ? count : 0, `${said} three`);
       },
       undefined,
       { pageStore: true },
@@ -294,9 +314,9 @@ for (const [name, pageStore, most] of [
   });
 
 // A paragraph with a mark is two operations, and a batch takes 256 (#9118): with the page store there is
-// no limit to meet, and without it the paste is refused before the page changes.
+// no limit to meet, and without it the paste goes in as plain text in one block, if one holds it.
 for (const pageStore of [true, false])
-  test(`130 and 200 paragraphs with marks, page store ${pageStore ? 'on' : 'off'}`, async () => {
+  test(`130, 200 and 300 paragraphs with marks, page store ${pageStore ? 'on' : 'off'}`, async () => {
     test.setTimeout(120_000);
     await withWorld(
       async (world) => {
@@ -323,36 +343,38 @@ for (const pageStore of [true, false])
               deleted === undefined && text?.marks.length === 1 && text.marks[0]!.mark === 'bold',
           ).length;
         };
-        for (const count of [130, 200]) {
+        for (const count of [130, 200, 300]) {
           await block.click();
           await page.keyboard.press('End');
-          await page.evaluate(
-            (text) => {
-              const data = new DataTransfer();
-              data.setData('text/plain', text);
-              document.activeElement!.dispatchEvent(
-                new ClipboardEvent('paste', {
-                  clipboardData: data,
-                  bubbles: true,
-                  cancelable: true,
-                }),
-              );
-            },
-            Array.from({ length: count }, (_, n) => ` Part ${n} has a **bold** word`).join('\n\n'),
-          );
+          const parts = Array.from({ length: count }, (_, n) => ` Part ${n} has a **bold** word`);
+          await page.evaluate((text) => {
+            const data = new DataTransfer();
+            data.setData('text/plain', text);
+            document.activeElement!.dispatchEvent(
+              new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+            );
+          }, parts.join('\n\n'));
           if (pageStore) {
             await expect(page.locator('[data-block-id]')).toHaveCount(count);
             await expect.poll(stored).toBe(count);
-            await page.keyboard.press(undoKey);
-            await expect(block).toHaveText('Anna');
-          } else
+          } else {
             await expect(
               page.getByText(
-                new RegExp(
-                  `^Nothing was pasted. It has ${count * 2} blocks and formats and one change here can take 256`,
-                ),
+                `That paste went in as plain text in one block. This page cannot make ${count} blocks`,
               ),
             ).toBeVisible();
+            const all = `Anna${parts.join('\n\n')}`;
+            await expect
+              .poll(() => {
+                const { blocks } = json('page', 'read', made.pageId) as {
+                  blocks: Record<string, { text?: { s: string } }>;
+                };
+                return Object.values(blocks).some(({ text }) => text?.s === all);
+              })
+              .toBe(true);
+          }
+          await page.keyboard.press(undoKey);
+          await expect(block).toHaveText('Anna');
           await expect(page.locator('[data-block-id]')).toHaveCount(1);
           await expect.poll(stored).toBe(0);
         }
@@ -367,3 +389,143 @@ for (const pageStore of [true, false])
       { pageStore },
     );
   });
+
+// Many paragraphs in one paste (#9122), between two others, as plain text and as a web page's HTML.
+for (const kind of ['plain text', 'HTML'] as const)
+  test(`201, 257, 1,000 and 2,000 paragraphs of ${kind} become blocks in order`, async () => {
+    test.setTimeout(240_000);
+    await withWorld(
+      async (world) => {
+        const door = await startDoor(world, await freePort());
+        const anna = await pairBrowser(world, 'many-anna');
+        const json = (...args: string[]) =>
+          JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
+        const page = await anna.context.newPage();
+        watch(world, page, 'Anna');
+        const half = await breaks(anna.context);
+        page.on('dialog', (dialog) => void dialog.accept());
+        for (const count of [201, 257, 1000, 2000]) {
+          const made = json('page', 'create', '--title', `Many ${count}`, '--no-open') as {
+            pageId: string;
+            path: string;
+          };
+          for (const text of ['First', 'Last'])
+            json('block', 'insert', made.pageId, '--type', 'paragraph', '--text', text);
+          await page.goto(new URL(made.path, `${door.address}/`).href);
+          const blocks = page.locator('[data-block-id]');
+          await expect(blocks).toHaveText(['First', 'Last']);
+          const parts = Array.from({ length: count }, (_, n) => `Part ${n} of the text.`);
+          const paste = async (texts: string[]) => {
+            await blocks.first().click();
+            await page.keyboard.press('End');
+            await page.evaluate(
+              ([plain, html]) => {
+                const data = new DataTransfer();
+                data.setData('text/plain', plain!);
+                if (html) data.setData('text/html', html);
+                document.activeElement!.dispatchEvent(
+                  new ClipboardEvent('paste', {
+                    clipboardData: data,
+                    bubbles: true,
+                    cancelable: true,
+                  }),
+                );
+              },
+              [
+                texts.join('\n\n'),
+                kind === 'HTML' ? texts.map((text) => `<p>${text}</p>`).join('') : '',
+              ],
+            );
+          };
+          const stored = () =>
+            (
+              json('block', 'ls', made.pageId) as { blocks: { text?: { s?: string } }[] }
+            ).blocks.map(({ text }) => text?.s ?? '');
+          // What the page has no room for changes nothing, and says the numbers.
+          await paste(Array.from({ length: 2100 }, (_, n) => `Too many ${n}`));
+          await expect(
+            page.getByText(
+              /^Nothing was pasted\. It makes 2,100 blocks and the page has room for 2,047\./,
+            ),
+          ).toBeVisible();
+          await expect(blocks).toHaveText(['First', 'Last']);
+
+          // The page is loaded again in the middle: nothing of the paste, never a part.
+          const holds = half('hold');
+          await paste(parts);
+          await holds;
+          await page.reload();
+          await expect(blocks).toHaveText(['First', 'Last']);
+          expect(stored()).toEqual(['First', 'Last']);
+
+          await paste(parts);
+          const all = [`First${parts[0]}`, ...parts.slice(1), 'Last'];
+          await expect.poll(() => shown(page), { timeout: 60_000 }).toEqual(all);
+          await expect.poll(stored, { timeout: 60_000 }).toEqual(all);
+          // The caret is at the end of the paste, and one Undo each takes the word and the paste.
+          await page.keyboard.type(' More');
+          all[count - 1] += ' More';
+          await expect.poll(stored, { timeout: 20_000 }).toEqual(all);
+          await page.keyboard.press(undoKey);
+          await page.keyboard.press(undoKey);
+          await expect(blocks).toHaveText(['First', 'Last'], { timeout: 60_000 });
+          await expect.poll(stored, { timeout: 60_000 }).toEqual(['First', 'Last']);
+        }
+      },
+      undefined,
+      { pageStore: true },
+    );
+  });
+
+// Text without a line break that is longer than a block holds (#9122).
+test('one paragraph of 200 KB goes on in the next ones, and one Undo takes it back', async () => {
+  test.setTimeout(120_000);
+  await withWorld(
+    async (world) => {
+      const door = await startDoor(world, await freePort());
+      const anna = await pairBrowser(world, 'long-paragraph');
+      const json = (...args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
+      const made = json('page', 'create', '--title', 'Long', '--no-open') as {
+        pageId: string;
+        path: string;
+      };
+      json('block', 'insert', made.pageId, '--type', 'paragraph', '--text', 'Anna');
+      const page = await anna.context.newPage();
+      await page.goto(new URL(made.path, `${door.address}/`).href);
+      const block = page.locator('[data-block-id]').first();
+      await expect(block).toHaveText('Anna');
+      const stored = () => {
+        const { blocks } = json('page', 'read', made.pageId) as {
+          blocks: Record<string, { pos: string; deleted?: number; text?: { s: string } }>;
+        };
+        return Object.values(blocks)
+          .filter(({ deleted }) => deleted === undefined)
+          .sort((a, b) => (a.pos < b.pos ? -1 : 1))
+          .map(({ text }) => text!.s);
+      };
+      const text = Array.from({ length: 9000 }, (_, n) => ` Sentence ${n} is here.`).join('');
+      await block.click();
+      await page.keyboard.press('End');
+      await page.evaluate((text) => {
+        const data = new DataTransfer();
+        data.setData('text/plain', text);
+        document.activeElement!.dispatchEvent(
+          new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+        );
+      }, text);
+      await expect.poll(() => stored().join('')).toBe(`Anna${text}`);
+      expect(stored().length).toBe(4);
+      for (const part of stored().slice(0, -1)) expect(part).toMatch(/ is here\. $/);
+
+      await page.keyboard.press(undoKey);
+      await expect.poll(stored).toEqual(['Anna']);
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+z' : 'Control+Shift+z');
+      await expect.poll(() => stored().join('')).toBe(`Anna${text}`);
+      await page.reload();
+      await expect(page.locator('[data-block-id]')).toHaveCount(4);
+    },
+    undefined,
+    { pageStore: true },
+  );
+});

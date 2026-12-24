@@ -1979,22 +1979,50 @@ test('a paste of paragraphs or of a web page makes blocks, and one ⌘Z takes th
     .toEqual(['Heading | ## and ###']);
   await expect.poll(() => page.evaluate(() => window.serveText('e'))).toBe('Block | Use');
 
-  // Past the bound, the paste goes in as plain text, and the page says why.
+  // More blocks than the page has room for: nothing is pasted, and the page says the numbers (#9122).
   const large = await mountFixture(page);
   await large.locator('[data-block-id="e"]').click();
-  await paste('e', {
-    'text/plain': Array.from({ length: 201 }, (_, index) => `Line ${index}`).join('\n\n'),
+  const lines = (length: number) => ({
+    'text/plain': Array.from({ length }, (_, index) => `Line ${index}`).join('\n\n'),
   });
+  await paste('e', lines(2100));
   await expect(
-    page.getByRole('status').filter({ hasText: text.blockEdit.pasteTooLarge(200) }),
+    page.getByRole('status').filter({ hasText: 'Nothing was pasted. It makes 2,100 blocks' }),
   ).toBeVisible();
+  await expect(large.locator('[data-block-id="e"] [contenteditable="true"]')).toHaveText('');
   expect(await page.evaluate(() => window.sent.some((op) => op.op === 'insert'))).toBe(false);
+  // What fits is one block for each paragraph.
+  await paste('e', lines(201));
+  await expect
+    .poll(() => page.evaluate(() => window.sent.filter((op) => op.op === 'insert').length))
+    .toBe(200);
 
-  // One paragraph past a block's text limit: nothing is pasted, and the page says why, instead of
-  // a batch the serve refuses.
+  // One paragraph past a block's text limit goes on in the next one, as text and as HTML (#9122).
+  // Code stays whole: nothing is pasted, and the page says why, instead of a batch the serve
+  // refuses.
+  const sentence = 'One more sentence. ';
+  const words = sentence.repeat(4000).trim();
+  const pastes: Record<string, string>[] = [
+    { 'text/plain': words },
+    { 'text/html': `<p>${words}</p>` },
+  ];
+  for (const data of pastes) {
+    const long = await mountFixture(page);
+    await long.locator('[data-block-id="e"]').click();
+    await paste('e', data);
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          window.sent.flatMap((op) =>
+            op.op === 'text' && 'set' in op ? [op.set] : op.op === 'insert' ? [op.text] : [],
+          ),
+        ),
+      )
+      .toEqual([sentence.repeat(3449), words.slice(sentence.length * 3449)]);
+  }
   const long = await mountFixture(page);
   await long.locator('[data-block-id="e"]').click();
-  await paste('e', { 'text/plain': 'x'.repeat(70 * 1024) });
+  await paste('e', { 'text/html': `<pre>${'x'.repeat(70 * 1024)}</pre>` });
   await expect(
     page.getByRole('status').filter({ hasText: text.blockEdit.pasteTooLong(64) }),
   ).toBeVisible();

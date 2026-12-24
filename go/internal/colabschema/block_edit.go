@@ -56,6 +56,16 @@ func between(a, b string) string {
 	return midpoint(a, b)
 }
 func place(blocks fieldsMap, id, parent string, op fieldsMap) string {
+	from, next, ok := neighbours(blocks, id, parent, op)
+	if !ok {
+		return ""
+	}
+	return between(from, next)
+}
+
+// neighbours are the positions that an operation puts a block between, each
+// empty at an open end. It is false when after names no child of the parent.
+func neighbours(blocks fieldsMap, id, parent string, op fieldsMap) (string, string, bool) {
 	type sibling struct{ pos, id string }
 	order := func(a, b sibling) int { return cmp.Or(cmp.Compare(a.pos, b.pos), cmp.Compare(a.id, b.id)) }
 	at := func(k string) sibling { return sibling{stringOf(obj(blocks[k])["pos"]), k} }
@@ -64,7 +74,7 @@ func place(blocks fieldsMap, id, parent string, op fieldsMap) string {
 	if found && after != nil {
 		from = at(stringOf(after))
 		if from.id == id || blocks[from.id] == nil || obj(blocks[from.id])["parent"] != parent {
-			return ""
+			return "", "", false
 		}
 	}
 	var next, last sibling
@@ -83,7 +93,55 @@ func place(blocks fieldsMap, id, parent string, op fieldsMap) string {
 	if !found {
 		from, next = last, sibling{}
 	}
-	return between(from.pos, next.pos)
+	return from.pos, next.pos, true
+}
+
+// spreadRun gives positions to the blocks that ops, from the first on, insert
+// one after another. Placed one by one between two neighbours, each would
+// halve what the one before it left, and a position would pass maxPosBytes
+// after some 380 of them. It is nil when there is no such run: at an open end
+// positions count up and stay short.
+func spreadRun(blocks fieldsMap, ops []any) map[string]string {
+	first := obj(ops[0])
+	id, parent := stringOf(first["id"]), cmp.Or(stringOf(first["parent"]), blockRoot)
+	if first["op"] != "insert" {
+		return nil
+	}
+	run := []string{id}
+	for _, value := range ops[1:] {
+		op := obj(value)
+		if op["op"] == "move" || op["op"] == "table" {
+			break
+		}
+		if op["op"] != "insert" {
+			continue // it moves nothing
+		}
+		if op["after"] != run[len(run)-1] || cmp.Or(stringOf(op["parent"]), blockRoot) != parent {
+			break
+		}
+		run = append(run, stringOf(op["id"]))
+	}
+	if len(run) == 1 {
+		return nil
+	}
+	from, next, ok := neighbours(blocks, id, parent, first)
+	if !ok || next <= from {
+		return nil
+	}
+	places := make(map[string]string, len(run))
+	var spread func(ids []string, from, next string)
+	spread = func(ids []string, from, next string) {
+		if len(ids) == 0 {
+			return
+		}
+		middle := len(ids) / 2
+		pos := between(from, next)
+		places[ids[middle]] = pos
+		spread(ids[:middle], from, pos)
+		spread(ids[middle+1:], pos, next)
+	}
+	spread(run, from, next)
+	return places
 }
 func plain(s string) fieldsMap { return fieldsMap{"s": s, "marks": []any{}} }
 
@@ -480,6 +538,7 @@ func changeBlocks(base, body, attr fieldsMap, work *batchWork, receipt *BlockRec
 	blocks := maps.Clone(base)
 	persistTopicCodes(blocks)
 	open := openTexts{}
+	var places map[string]string
 	for i, raw := range ops {
 		op := obj(raw)
 		taken, err := open.edit(blocks, op, i, work, receipt)
@@ -490,8 +549,11 @@ func changeBlocks(base, body, attr fieldsMap, work *batchWork, receipt *BlockRec
 					return nil, refuseOp(at+1, obj(ops[at]), err)
 				}
 			}
+			if op["op"] == "insert" && places[stringOf(op["id"])] == "" {
+				places = spreadRun(blocks, ops[i:])
+			}
 			if err = work.op(blocks, op); err == nil {
-				err = applyBlockOp(blocks, op, attr, work, receipt)
+				err = applyBlockOp(blocks, op, places, attr, work, receipt)
 			}
 		}
 		if err != nil {
@@ -506,7 +568,8 @@ func changeBlocks(base, body, attr fieldsMap, work *batchWork, receipt *BlockRec
 }
 
 // applyBlockOp applies one operation of a batch to blocks in place.
-func applyBlockOp(blocks, op, attr fieldsMap, work *batchWork, receipt *BlockReceipt) error {
+// An inserted block takes its position from places when it is there.
+func applyBlockOp(blocks, op fieldsMap, places map[string]string, attr fieldsMap, work *batchWork, receipt *BlockReceipt) error {
 	id, ok := generatedProjectionID(op["id"])
 	if !ok {
 		return refuse("its id is missing or not a block ID")
@@ -530,7 +593,10 @@ func applyBlockOp(blocks, op, attr fieldsMap, work *batchWork, receipt *BlockRec
 		if parent != blockRoot && blocks[parent] == nil {
 			return notFound(parent)
 		}
-		pos := place(blocks, id, parent, op)
+		pos := places[id]
+		if pos == "" || op["op"] != "insert" {
+			pos = place(blocks, id, parent, op)
+		}
 		if pos == "" && has(op, "after") {
 			return &BlockRefused{Code: "COLAB_BLOCK_BAD_AFTER", Reason: fmt.Sprintf("after names %q, which is not a child of the block's parent", stringOf(op["after"]))}
 		}

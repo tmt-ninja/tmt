@@ -83,7 +83,7 @@ import {
   textElement,
 } from './block-caret.js';
 import { copiedBlocks, cutBlocks, lostBlocks } from './block-copy.js';
-import { insertPasted, PASTE_BLOCKS, pasted, type PastedBlock } from './block-paste.js';
+import { insertPasted, pasted, plainText, type PastedBlock } from './block-paste.js';
 import type { TextRange } from './block-text-editor.js';
 import { applyOps } from './block-apply.js';
 import { MARKDOWN_CLOSERS, typedMarkdown } from './block-markdown.js';
@@ -91,6 +91,7 @@ import { textMerge } from '@tmt/colab-client';
 import {
   BLOCK_CELL_BYTES,
   BLOCK_TEXT_BYTES,
+  BLOCKS,
   RETYPE_TYPES,
   type RichText,
   autolinkBefore,
@@ -1946,10 +1947,27 @@ export function useBlockEditing(
     [format],
   );
 
+  /** Why a paste of `count` blocks cannot go in, or nothing. `here` of them go into blocks that are
+   * there. What was deleted lately counts, as the serve counts it. */
+  const pasteRefused = useCallback(
+    (tree: BlockTree, count: number, here: number, tooBig: TooLarge | undefined) => {
+      const room = here + Math.max(0, BLOCKS - [...tree.records()].length);
+      if (count > room)
+        return strings.blockEdit.pasteTooMany(count, room, history.current.canRedo());
+      return tooBig && strings.blockEdit.pasteTooBig(tooBig);
+    },
+    [],
+  );
+
   /** A paste that makes blocks (#6742): one gesture with the typing not sent yet. One block's worth
    * goes into the focused block as typing does; more splits it, focused at the end of the paste. */
   const pasteInto = useCallback(
-    async (current: BlockTextSync, range: TextRange, blocks: readonly PastedBlock[]) => {
+    async (
+      current: BlockTextSync,
+      range: TextRange,
+      blocks: readonly PastedBlock[],
+      plain = '',
+    ): Promise<void> => {
       // It waits for the change before it, which takes long on a bad connection.
       const turn = ready();
       askBeforeLeaving(turn);
@@ -2004,8 +2022,28 @@ export function useBlockEditing(
         ids,
       );
       const tooBig = over?.(ops);
-      if (tooBig) {
-        noticeRef.current(strings.blockEdit.pasteTooBig(tooBig));
+      if (tooBig?.store && plain) {
+        // A page outside the page store takes less at once: what fits goes in as one block.
+        const set = plainText(
+          scalars.slice(0, range.from).join('') + plain + scalars.slice(range.to).join(''),
+        );
+        const whole: BlockOp = {
+          op: 'text',
+          id: current.id,
+          set,
+          base: current.base,
+          overlap: 'both',
+        };
+        if (byteLength(set) <= BLOCK_TEXT_BYTES && !over?.([whole])) {
+          noticeRef.current(strings.blockEdit.pasteAsText(blocks.length));
+          return pasteInto(current, range, [
+            { type: 'paragraph', text: plainText(plain), marks: [] },
+          ]);
+        }
+      }
+      const refused = pasteRefused(before, blocks.length, 1, tooBig);
+      if (refused) {
+        noticeRef.current(refused);
         if (current.pending) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
         return;
       }
@@ -2031,7 +2069,7 @@ export function useBlockEditing(
         }
       }
     },
-    [edit, open, out, flush, over, turnFocused, typedOps, ready],
+    [edit, open, out, flush, over, pasteRefused, turnFocused, typedOps, ready],
   );
   /** What this person may paste: a guest sets no topic and no assignee, so those stay behind. */
   const pastable = useCallback(
@@ -2046,7 +2084,7 @@ export function useBlockEditing(
     [guest],
   );
   /** Text or HTML pasted into the focused block: blocks when it holds structure, else the editor's
-   * own paste. A paste too large to make blocks of goes in as plain text, with a notice. */
+   * own paste. */
   const pasteStructure = useCallback(
     (id: string, html: string, plain: string, text: string, range: TextRange): boolean => {
       const current = sync.current;
@@ -2054,13 +2092,13 @@ export function useBlockEditing(
       // A table cell keeps the editor's own paste.
       if (current?.id !== id || current.cell || !block || !isBlockType(block.type)) return false;
       if (block.text === undefined) return false;
-      const result = pasted(block.type, html, plain);
-      // A paste that would take a block's text past its limit pastes nothing and says so (#6742):
+      // A paste that would take code or a table cell past its limit pastes nothing and says so (#6742):
       // the serve would refuse the batch, and the person would see their text not saved.
       const scalars = [...text];
       const head = scalars.slice(0, range.from).join('');
       const tail = scalars.slice(range.to).join('');
-      const parts = result && 'blocks' in result ? result.blocks.map((one) => one.text) : [plain];
+      const result = pasted(block.type, html, plain, { before: head, after: tail });
+      const parts = result?.blocks.map((one) => one.text) ?? [plain];
       const texts = parts.map(
         (part, at) => (at === 0 ? head : '') + part + (at === parts.length - 1 ? tail : ''),
       );
@@ -2069,12 +2107,8 @@ export function useBlockEditing(
         return true;
       }
       if (!result) return false;
-      if ('tooLarge' in result) {
-        noticeRef.current(strings.blockEdit.pasteTooLarge(PASTE_BLOCKS));
-        return false;
-      }
       current.typed(text);
-      void pasteInto(current, range, pastable(result.blocks));
+      void pasteInto(current, range, pastable(result.blocks), plain);
       return true;
     },
     [pasteInto, pastable],
@@ -2971,10 +3005,6 @@ export function useBlockEditing(
       if (event.type === 'paste') {
         const plain = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
         const result = pasted('paragraph', event.clipboardData.getData('text/html'), plain);
-        if (result && 'tooLarge' in result) {
-          noticeRef.current(strings.blockEdit.pasteTooMany(PASTE_BLOCKS));
-          return true;
-        }
         const blocks = result?.blocks ?? [{ type: 'paragraph' as const, text: plain, marks: [] }];
         if (!result && !plain) return false;
         if (blocks.some(({ text }) => byteLength(text) > BLOCK_TEXT_BYTES)) {
@@ -2984,12 +3014,26 @@ export function useBlockEditing(
         // Several selected blocks are replaced, as letters are. One is where the keys are, also
         // after a cut: the paste goes in after it.
         const replaced = ids.length > 1;
-        const made = insertPasted(tree, replaced ? ids[0] : ids.at(-1), pastable(blocks), () =>
-          crypto.randomUUID(),
-        );
-        const ops = [...made.ops, ...(replaced ? deleteBlocks(tree, ids) : [])];
-        const tooBig = over?.(ops);
-        if (tooBig) noticeRef.current(strings.blockEdit.pasteTooBig(tooBig));
+        const make = (blocks: readonly PastedBlock[]) => {
+          const made = insertPasted(tree, replaced ? ids[0] : ids.at(-1), blocks, () =>
+            crypto.randomUUID(),
+          );
+          const ops = [...made.ops, ...(replaced ? deleteBlocks(tree, ids) : [])];
+          return { ...made, ops, tooBig: over?.(ops) };
+        };
+        let made = make(pastable(blocks));
+        const text = plainText(plain);
+        if (made.tooBig?.store && text && byteLength(text) <= BLOCK_TEXT_BYTES) {
+          // As in a block: a page outside the page store takes what fits as one block.
+          const whole = make([{ type: 'paragraph', text, marks: [] }]);
+          if (!whole.tooBig) {
+            made = whole;
+            noticeRef.current(strings.blockEdit.pasteAsText(blocks.length));
+          }
+        }
+        const { ops } = made;
+        const refused = pasteRefused(tree, made.ids.length, 0, made.tooBig);
+        if (refused) noticeRef.current(refused);
         // The next paste goes on after this one.
         else if (gesture(ops)) setSelection(selectBlock(made.ids.at(-1)!));
         return true;
@@ -3019,7 +3063,7 @@ export function useBlockEditing(
       }
       return true;
     },
-    [chosen, gesture, deleteIds, guestRefused, pastable, over],
+    [chosen, gesture, deleteIds, guestRefused, pastable, pasteRefused, over],
   );
   const openBlockMenu = useCallback(
     (id: string) => {

@@ -3949,7 +3949,14 @@ which have the bounds of one batch together. The page store is off by default. O
 with files, a tab's batch has to fit in one UTF-8 JSON sync frame of 64 KiB and 256 ops, including the
 base text, replacement, identifiers and any mark operations. Before it shows a paste, a split or an Undo
 that cannot go out, or a paste that the page has no room for, the tab refuses it with its size or number
-of ops, what fits and what works.
+of ops, what fits and what works. A paste makes one block for each paragraph, list item or heading, as
+many as the page has room for; one that is longer than a block goes on in the next paragraph, after its
+last sentence end, else white space, before the limit; deleted blocks count, as they do for the serve. On a page without the page
+store, one that cannot go out as blocks goes in as plain text in one block, if a block holds it, with a
+notice.
+
+Blocks that a batch inserts one after another between two siblings share the room between them, so their
+`pos` stays short however many they are.
 
 A batch of `tmt colab block` is one signed update while that may hold it (256 KiB). A larger one is
 written in several, all in one transaction, and so is what the page store writes back. The page is valid

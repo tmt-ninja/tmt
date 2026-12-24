@@ -1,13 +1,17 @@
 import { linkHref } from '@tmt/browser-ui/blocks';
-import { autolinks, keepsProp, richType, type Mark, validMarkValue } from './blocks.js';
+import {
+  autolinks,
+  BLOCK_TEXT_BYTES,
+  keepsProp,
+  richType,
+  type Mark,
+  validMarkValue,
+} from './blocks.js';
 import type { BlockOp, BlockType } from './block-model.js';
 import { insertBlock, MAX_INDENT } from './block-ops.js';
 import type { BlockTree } from './block-tree.js';
 import { parseMarkdown, type Block, type Inline } from './markdown.js';
 import { inlineMarkdown } from './block-markdown.js';
-
-/** How many blocks one paste may make; a larger paste goes in as plain text (#6742). */
-export const PASTE_BLOCKS = 200;
 
 /** One block a paste makes: its type, text, marks (code-point offsets) and props. */
 export interface PastedBlock {
@@ -20,9 +24,9 @@ export interface PastedBlock {
   props?: Record<string, unknown>;
 }
 
-/** What a paste into a text block does: blocks to make, plain text because it was too large, or
- * the editor's own paste (one paragraph of text, a link, or nothing structured). */
-export type Paste = { blocks: PastedBlock[] } | { tooLarge: true } | undefined;
+/** The blocks that a paste into a text block makes, however many they are, or none: the editor's
+ * own paste (one paragraph of text, a link, or nothing structured). */
+export type Paste = { blocks: PastedBlock[] } | undefined;
 
 const HEADINGS: Record<string, number> = { H1: 2, H2: 2, H3: 3, H4: 3, H5: 3, H6: 3 };
 const BLOCK_TAGS = new Set(['P', 'DIV', 'LI', 'PRE', 'BLOCKQUOTE', 'SECTION', 'ARTICLE', 'TR']);
@@ -100,6 +104,9 @@ const clean = (text: string) =>
     })
     .join('');
 
+/** Pasted plain text as a block holds it. */
+export const plainText = (text: string) => clean(text.replace(/\r\n?/g, '\n'));
+
 /**
  * What pasting `html` or `text` into a block of `into`'s type makes (#6742). HTML is parsed into an
  * inert document (nothing in it loads or runs): headings, list items, paragraphs and preformatted
@@ -108,19 +115,24 @@ const clean = (text: string) =>
  * (an image, a frame) is dropped. Plain text splits into paragraphs at blank lines; a single line
  * feed stays inside its block, and its inline Markdown becomes marks (#7218). Bare http(s) URLs in
  * the text become links (#7202). A plain block (code, a diagram's source), or one paragraph of plain
- * text with no URL, is left to the editor's own paste.
+ * text with no URL, is left to the editor's own paste. Text longer than a block holds goes on in
+ * the next paragraph (`split`); `beside` is what stays before and after the paste in its block.
  */
-export function pasted(into: BlockType, html: string, text: string): Paste {
+export function pasted(
+  into: BlockType,
+  html: string,
+  text: string,
+  beside: { before: string; after: string } = { before: '', after: '' },
+): Paste {
   if (!richType(into)) return undefined;
   if (!html.trim() && !text.trim()) return undefined;
   const found = html.trim() ? fromHtml(html) : fromText(text);
-  if (found && found.length > PASTE_BLOCKS) return { tooLarge: true };
   const plain = !html.trim();
-  const source = clean(text.replace(/\r\n?/g, '\n'));
+  const source = plainText(text);
   // Plain text's inline Markdown converts once: a list's items through the list parser, other
   // text through the blocks' own rule (`fromText`, and the one paragraph here).
   const one: PastedBlock = { type: 'paragraph', text: source, marks: [] };
-  const blocks = (found ?? [plain ? markdowned(one) : one]).map(linked);
+  const blocks = split((found ?? [plain ? markdowned(one) : one]).map(linked), beside);
   // One plain paragraph is the editor's own paste: it keeps today's caret and undo. Text whose
   // Markdown escapes were taken out is not that paragraph any more.
   const [first] = blocks;
@@ -133,6 +145,87 @@ export function pasted(into: BlockType, html: string, text: string): Paste {
   )
     return undefined;
   return { blocks };
+}
+
+/** The bytes of a code point in UTF-8. */
+const bytesOf = (char: string) => {
+  const code = char.codePointAt(0)!;
+  return code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+};
+const size = (chars: readonly string[]) => chars.reduce((sum, char) => sum + bytesOf(char), 0);
+const SENTENCE_END = /[.!?…。！？]/u;
+const CLOSER = /["'”’»)\]」』）】]/u;
+/** What belongs to the character before it. */
+const JOINED = /\p{M}|\u200d/u;
+
+/** How many of `chars` go into a block with room for `room` bytes: up to the last sentence end or
+ * line feed, else the last white space, else as many as fit; none when a `shared` block has no room for
+ * a whole word. */
+function cut(chars: readonly string[], room: number, shared: boolean): number {
+  let bytes = 0;
+  let fits = 0;
+  let sentence = 0;
+  let space = 0;
+  let ended = false;
+  for (; fits < chars.length; fits++) {
+    const char = chars[fits]!;
+    bytes += bytesOf(char);
+    if (bytes > room) break;
+    if (/\s/u.test(char)) {
+      space = fits + 1;
+      if (ended || char === '\n') sentence = space;
+    } else if (/[。！？]/u.test(char)) sentence = fits + 1;
+    else if (CLOSER.test(char) && sentence === fits) sentence = fits + 1;
+    ended = SENTENCE_END.test(char) || (ended && (CLOSER.test(char) || /\s/u.test(char)));
+  }
+  if (sentence || space || shared) return sentence || space;
+  let at = fits;
+  while (at > 0 && (JOINED.test(chars[at] ?? '') || chars[at - 1] === '\u200d')) at--;
+  return at || fits;
+}
+
+/** `blocks` with each text that a block cannot hold going on in paragraphs after it, every
+ * character kept. Code stays whole: the paste of a longer one is refused. */
+function split(
+  blocks: readonly PastedBlock[],
+  { before, after }: { before: string; after: string },
+): PastedBlock[] {
+  const head = size([...before]);
+  const tail = size([...after]);
+  return blocks.flatMap((block, index) => {
+    if (block.type === 'code') return [block];
+    const chars = [...block.text];
+    const parts: PastedBlock[] = [];
+    let from = 0;
+    let left = size(chars);
+    for (;;) {
+      const room = BLOCK_TEXT_BYTES - (index === 0 && !parts.length ? head : 0);
+      const last = left <= room - (index === blocks.length - 1 ? tail : 0);
+      if (last && !parts.length) return [block];
+      const rest = chars.slice(from);
+      // A whole rest that only the text after the paste does not fit beside leaves one part more.
+      const count = last ? rest.length : cut(rest, room, !index && !parts.length && head > 0);
+      const to = from + count;
+      parts.push({
+        ...(parts.length ? { type: 'paragraph' as const } : block),
+        text: rest.slice(0, count).join(''),
+        marks: block.marks.flatMap((mark) =>
+          mark.from < to && mark.to > from
+            ? [
+                {
+                  ...mark,
+                  from: Math.max(mark.from, from) - from,
+                  to: Math.min(mark.to, to) - from,
+                },
+              ]
+            : [],
+        ),
+      });
+      if (last) return parts;
+      left -= size(rest.slice(0, count));
+      from = to;
+    }
+  });
 }
 
 /** A block of plain text with its inline Markdown as marks, except in code (#7218). */
@@ -154,9 +247,10 @@ function linked(block: PastedBlock): PastedBlock {
 }
 
 function fromText(text: string): PastedBlock[] | undefined {
-  const source = clean(text.replace(/\r\n?/g, '\n'));
+  const source = plainText(text);
   const markdown = parseMarkdown(source, globalThis.location?.origin ?? '', {
     thematicBreaks: false,
+    document: true,
   });
   if (markdown.some((block) => block.kind === 'list')) {
     const list = fromMarkdownLists(markdown);
@@ -198,7 +292,6 @@ function fromMarkdownLists(tree: Block[]): PastedBlock[] | undefined {
   };
   const list = (block: Extract<Block, { kind: 'list' }>, indent: number): boolean => {
     for (const item of block.items) {
-      if (out.length > PASTE_BLOCKS) return true;
       const [head, ...rest] = item.blocks;
       if (head?.kind !== 'paragraph') return false;
       const value = paragraph(head.children);
@@ -213,7 +306,6 @@ function fromMarkdownLists(tree: Block[]): PastedBlock[] | undefined {
     return true;
   };
   for (const block of tree) {
-    if (out.length > PASTE_BLOCKS) break;
     if (block.kind === 'list') {
       if (!list(block, 0)) return undefined;
     } else if (block.kind === 'paragraph') {
@@ -263,7 +355,6 @@ function fromHtml(html: string): PastedBlock[] | undefined {
   };
   type Drawn = Pick<Mark, 'mark' | 'value'>;
   const inline = (node: Node, marks: readonly Drawn[], href: string | undefined) => {
-    if (blocks.length > PASTE_BLOCKS) return;
     if (node.nodeType === Node.TEXT_NODE) {
       open ??= { type: 'paragraph', text: '', marks: [] };
       const value = clean(node.textContent ?? '').replace(/[\s ]+/g, (space) =>

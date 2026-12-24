@@ -206,6 +206,38 @@ IDs are never reused. A removed case leaves a gap.
   450 KB is taken, and the last one is refused with the limit and what to do. The page never stops. In
   step 7 nothing is pasted, a notice says the size, what fits and what to do, and all typed words are saved.
 
+### QA-069 Paste a document of many paragraphs
+
+- **Kind:** functional
+- **Severity:** high
+- **Covers:** #9122. More than 200 paragraphs went in as one block of plain text, or not at all.
+- **Setup:** `tmt colab settings page-store on`, except in step 8.
+- **Steps:**
+  1. Make text of 200, 257, 1,000, 2,000 and 2,100 short numbered rows, each twice: as plain text with an
+     empty line between the rows, and as HTML with one `<p>` for each row. Make a Markdown list of 1,000
+     items too.
+  2. For each up to 2,000 rows, on a new page with two blocks: put the caret at the end of the first
+     block and paste. Read the page with `tmt colab block ls`. Load it again. Then type a word.
+  3. On another new page paste the same text, press Undo once and Redo once, with `block ls` and a reload
+     after each.
+  4. Paste the 2,000 rows on a new page and load it again before the paste is saved. Leave when the
+     browser asks.
+  5. Paste the 2,100 rows below a sentence.
+  6. Paste the 2,000 rows, press Undo, and paste them again. Then press Redo.
+  7. Paste one paragraph of 200 KB without a line break: sentences, and Chinese sentences without spaces.
+     Press Undo once.
+  8. In a space with the page store off, paste the 200 rows and then the 257 and the 1,000 rows, each on
+     a page of its own.
+- **Expected:** Each row or item is a block of its own, once and in its order, between the two blocks, in
+  the browser, in `block ls` and after loading. The typed word is at the end of the paste. One Undo takes
+  the whole paste and leaves the first block as it was. The page answers again within seconds. After step 4
+  all rows are there or none. In step 5 nothing changes, the sentence stays, and a notice says how many
+  blocks the paste makes and how many fit. In step 6 the second paste changes nothing; the notice also says
+  that what was undone counts for seven days and that Redo brings it back, which it does. After step 7 the
+  text is in several paragraphs, each cut after a sentence, with no letter lost, and one Undo takes all of
+  them. In step 8 the 200 rows are blocks, and the others are one block of plain text with a notice that
+  says why.
+
 ### QA-027 Type for a long time without a pause
 
 - **Kind:** functional
