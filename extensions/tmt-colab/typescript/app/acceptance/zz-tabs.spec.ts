@@ -1,0 +1,211 @@
+// @ts-nocheck: a measurement on a throwaway branch, never to merge (#9038).
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from '@playwright/test';
+import { buildTabWorld } from './harness/tab-world.js';
+import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
+
+// The time of a tab switch, first visit and return, on five kinds of page (#9038).
+// PANEL: `closed` or `comments`, the side panel. SCROLL: leave each page 1,500 px down, and time until the
+// return shows that place again. TABS: 2, 4 or 8. CPU: the slowdown of the page's main thread. ROUNDS: samples of each switch.
+test.afterEach(disposeActiveWorlds);
+const out = process.env.SPEED_DIR!;
+const [TABS, CPU, ROUNDS] = [process.env.TABS, process.env.CPU, process.env.ROUNDS].map(Number);
+const PANEL = process.env.PANEL || 'closed';
+const SCROLL = process.env.SCROLL === 'true';
+const FEW = process.env.FEW_COMMENTS === 'true';
+const save = (name, value) => writeFileSync(join(out, name), typeof value === 'string' ? value : JSON.stringify(value));
+
+async function watch(page) {
+  await page.addInitScript(({ panel, place }) => {
+    if (window === top && panel !== 'closed') sessionStorage.setItem('tmt:colab:side-panel', panel);
+    const log = { shots: [], long: [], click: 0, html: 0 };
+    window.speed = log;
+    if (window !== top) {
+      // The HTML page's own frame says when its document is there, on the clock all frames share.
+      const look = () => {
+        if (document.querySelector('#measured')) log.html = performance.timeOrigin + performance.now();
+        else requestAnimationFrame(look);
+      };
+      return void requestAnimationFrame(look);
+    }
+    new PerformanceObserver((list) => list.getEntries().forEach((e) => log.long.push([e.startTime, e.duration]))).observe({ type: 'longtask' });
+    addEventListener('pointerdown', (event) => (log.click = event.timeStamp), true);
+    let last = '';
+    const read = () => {
+      const all = (what) => document.querySelectorAll(what).length;
+      const shot = {
+        tab: document.querySelector('[data-document-tab][aria-selected="true"]')?.getAttribute('data-document-tab') ?? '',
+        first: document.querySelector('[data-block-id]')?.textContent?.slice(0, 12) ?? '',
+        blocks: all('[data-block-id]'),
+        frames: all('iframe'),
+        busy: all('.tmt-block-mockup-frame[aria-busy]'),
+        cards: all('.tmt-thread-card'),
+        ...(place ? { scroll: Math.round(scrollY) } : {}),
+        pictures: [...document.images].filter((one) => one.complete && one.naturalWidth > 0).length,
+      };
+      const key = JSON.stringify(shot);
+      if (key !== last) log.shots.push({ t: performance.now(), ...shot });
+      last = key;
+      requestAnimationFrame(read);
+    };
+    requestAnimationFrame(read);
+  }, { panel: PANEL, place: SCROLL });
+}
+
+const startTrace = (cdp) =>
+  cdp.send('Tracing.start', {
+    transferMode: 'ReturnAsStream',
+    traceConfig: { includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-v8.cpu_profiler', 'blink.user_timing', 'loading', 'latencyInfo'] },
+  });
+async function stopTrace(cdp) {
+  const done = new Promise((resolve) => cdp.once('Tracing.tracingComplete', resolve));
+  await cdp.send('Tracing.end');
+  const { stream: handle } = await done;
+  const parts = [];
+  for (;;) {
+    const { data, base64Encoded, eof } = await cdp.send('IO.read', { handle, size: 1 << 20 });
+    parts.push(base64Encoded ? Buffer.from(data, 'base64') : Buffer.from(data));
+    if (eof) break;
+  }
+  await cdp.send('IO.close', { handle });
+  return Buffer.concat(parts);
+}
+
+const at = (values, part) => {
+  const sorted = values.filter((one) => one !== null).sort((a, b) => a - b);
+  return sorted.length ? Math.round(sorted[Math.max(0, Math.ceil(sorted.length * part) - 1)]) : '-';
+};
+function table(results) {
+  const rows = [`| Tabs | CPU | Panel | Page | Visit | n | Tab marked | First content | Last change | Longest task | Tasks over 50 ms, sum |${SCROLL ? ' Place back | Place back, count | Ends at the place, count |' : ''}`, `| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |${SCROLL ? ' --- | --- | --- |' : ''}`];
+  for (const name of ['Text', 'Comments', 'Pictures', 'Mockups', 'HTML', 'Small1', 'Small2', 'Small3'])
+    for (const visit of ['first', 'return']) {
+      const own = results.filter((one) => one.name === name && one.visit === visit && !one.traced);
+      if (!own.length) continue;
+      const cell = (key) => `${at(own.map((one) => one[key]), 0.5)} / ${at(own.map((one) => one[key]), 0.95)}`;
+      rows.push(`| ${TABS} | ${CPU}x | ${PANEL} | ${name} | ${visit} | ${own.length} | ${['marked', 'content', 'last', 'longest', 'busy'].map(cell).join(' | ')} |${
+        !SCROLL ? '' : visit === 'first' ? ' - | - | - |' : ` ${cell('place')} | ${own.filter((one) => one.place !== null).length} | ${own.filter((one) => Math.abs(one.end - one.left) <= 2).length} |`
+      }`);
+    }
+  return rows.join('\n') + '\n';
+}
+
+test('tab switches', async () => {
+  test.setTimeout(110 * 60_000);
+  mkdirSync(out, { recursive: true });
+  await withWorld(async (world) => {
+    const { door, owner, pages } = await buildTabWorld(world, { fewComments: FEW });
+    save('pages.json', pages);
+    const kinds = ['Text', 'Comments', 'Pictures', 'Mockups', 'HTML'];
+    const windows = {
+      2: kinds.map((name) => ['Small1', name]),
+      4: [['Small1', 'Text', 'Comments', 'Pictures'], ['Small1', 'Mockups', 'HTML', 'Small2']],
+      8: [['Small1', ...kinds, 'Small2', 'Small3']],
+    }[TABS];
+    const results = [];
+    const failures = [];
+    // Round 0 is traced and not counted.
+    for (let round = 0; round <= ROUNDS; round++) {
+      for (const row of windows) {
+        const page = await owner.context.newPage();
+        const ended = [];
+        page.on('crash', () => ended.push('crashed'));
+        page.on('close', () => ended.push('closed'));
+        page.on('pageerror', (error) => ended.push(`page error: ${String(error).slice(0, 300)}`));
+        let now = '';
+        try {
+          await page.setViewportSize({ width: 1920, height: 1000 });
+          await watch(page);
+          const cdp = await owner.context.newCDPSession(page);
+          const url = new URL(pages[row[0]].path, door.origin);
+          url.searchParams.set('tabs', ['-', ...row.slice(1).map((name) => pages[name].id)].join(','));
+          await page.goto(url.href);
+          await expect(page.locator('[data-block-id]').first()).toContainText(`${row[0]} 0`, { timeout: 60_000 });
+          await expect(page.locator('[data-document-tab]')).toHaveCount(TABS, { timeout: 60_000 });
+          await page.waitForTimeout(2000);
+          await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU });
+          const others = row.slice(1);
+          const left = {};
+          /** Leaves the page away from its top, where the next visit should find it. */
+          const leave = async (name) => {
+            if (!SCROLL) return;
+            await page.evaluate(() => scrollTo({ top: 1500, behavior: 'instant' }));
+            await page.waitForTimeout(700);
+            left[name] = await page.evaluate(() => Math.round(scrollY));
+            expect(left[name]).toBeGreaterThan(300);
+          };
+          await leave(row[0]);
+          for (const [visit, name] of [...others.map((one) => ['first', one]), ['return', row[0]], ...others.map((one) => ['return', one])]) {
+            const traced = round === 0;
+            now = `${name}, ${visit}`;
+            const id = pages[name].id;
+            await page.evaluate(() => (window.speed.shots.length = window.speed.long.length = 0));
+            if (traced) await startTrace(cdp);
+            await page.locator(`[data-document-tab="${id}"]`).click({ timeout: 60_000 });
+            // No expect between the press and the quiet page: each failed look of an expect draws up a
+            // snapshot of the whole page on the thread that is measured.
+            let html = null;
+            if (name === 'HTML') {
+              // The document is in one of the page's frames; only one that came after the press counts.
+              const pressed = await page.evaluate(() => performance.timeOrigin + window.speed.click);
+              for (const until = Date.now() + 60_000; ; await page.waitForTimeout(100)) {
+                const stamps = await Promise.all(page.frames().slice(1).map((frame) => frame.evaluate(() => window.speed?.html ?? 0).catch(() => 0)));
+                html = Math.max(0, ...stamps);
+                if (html > pressed) break;
+                if (Date.now() > until) throw new Error('The HTML document did not come within 60 s');
+              }
+            } else
+              await page.waitForFunction(
+                ({ id, start }) => window.speed.shots.some((shot) => shot.t >= window.speed.click && shot.tab === id && shot.first.startsWith(start)),
+                { id, start: `${name} 0` },
+                { timeout: 60_000, polling: 100 },
+              );
+            // Quiet: nothing counted here changed and no long task ended for a second.
+            await page.waitForFunction(() => {
+              const { shots, long, click } = window.speed;
+              const end = Math.max(click, shots.at(-1)?.t ?? 0, ...long.map(([from, took]) => from + took));
+              return performance.now() - end > 1000;
+            }, undefined, { timeout: 60_000, polling: 100 });
+            if (traced) writeFileSync(join(out, `trace-${row.length}tabs-${CPU}x-${PANEL}${SCROLL ? '-scroll' : ''}-${name}-${visit}.json`), await stopTrace(cdp));
+            const log = await page.evaluate(() => ({ ...window.speed, origin: performance.timeOrigin }));
+            const since = (t) => Math.round(t - log.click);
+            const shots = log.shots.map((shot) => ({ ...shot, t: since(shot.t) }));
+            const long = log.long.map(([t, took]) => [since(t), Math.round(took)]).filter(([t, took]) => t + took > 0);
+            const first = name === 'HTML' ? since(html - log.origin) : (shots.find((shot) => shot.t >= 0 && shot.tab === id && shot.first.startsWith(`${name} 0`))?.t ?? null);
+            results.push({
+              round, tabs: TABS, cpu: CPU, panel: PANEL, name, visit, traced,
+              marked: shots.find((shot) => shot.t >= 0 && shot.tab === id)?.t ?? null,
+              content: first,
+              last: Math.max(shots.at(-1)?.t ?? 0, first ?? 0),
+              ...(SCROLL && visit === 'return'
+                ? {
+                    left: left[name],
+                    end: shots.at(-1)?.scroll,
+                    place: shots.find((shot) => shot.t >= (first ?? Infinity) && Math.abs(shot.scroll - left[name]) <= 2)?.t ?? null,
+                  }
+                : {}),
+              longest: Math.max(0, ...long.map(([, took]) => took)),
+              busy: long.reduce((sum, [, took]) => sum + took, 0),
+              shots, long,
+            });
+            await leave(name);
+          }
+          if (round === 0) await page.screenshot({ path: join(out, `end-${row.at(-1)}.png`) });
+        } catch (error) {
+          console.log('FAILED', round, row.join(','), 'at', now, JSON.stringify(ended), String(error).slice(0, 3000));
+          failures.push({ round, row, at: now, ended: [...ended], error: String(error).slice(0, 3000) });
+          await page.screenshot({ path: join(out, `failed-${failures.length}.png`) }).catch(() => {});
+        }
+        save('results.json', { results, failures });
+        await page.close();
+      }
+      if (round % 5 === 0) console.log('ROUND', round, new Date().toISOString());
+    }
+    const summary = table(results);
+    save('summary.md', summary);
+    console.log(summary);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Milliseconds, median / 95%. Windows that failed: ${failures.length}\n\n${summary}`);
+    expect(failures).toEqual([]);
+    expect(results.filter((one) => one.marked === null || one.content === null)).toEqual([]);
+  });
+});
