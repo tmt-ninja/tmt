@@ -103,6 +103,24 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** The new block appears within a second, and the page never says that it is reconnecting.
   The comment and the message are sent the first time.
 
+### QA-055 Make pages and add blocks at the same moment
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Start Colab in a private store. Make eight pages at the same moment:
+     `for n in 1 2 3 4 5 6 7 8; do tmt colab page create --title "P$n" & done; wait`
+  2. Add eight paragraphs to one page at the same moment, with `tmt colab block insert`.
+  3. Stop Colab and do both again.
+- **Expected:** Every command succeeds. There are eight new pages each time, and each paragraph is on
+  the page once.
+- **Reproduce:** On a version without the fix, step 1 refuses seven of eight with `COLAB_DENIED`, step
+  2 some with `COLAB_STALE_BASE`, and step 3 most with "Colab is not running".
+- **Verify:** Three rounds out of three as expected.
+- **Automated by:** `TestCommandsAtTheSameMomentAllSucceed` in `go/internal/colabcmd`. It fails on
+  commit `fa24af41e2`.
+- **Origin:** #8997
+
 ### QA-008 Create a design system
 
 - **Kind:** performance

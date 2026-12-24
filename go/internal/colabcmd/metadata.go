@@ -31,9 +31,12 @@ func (c *command) structured(ctx context.Context, id, revision, kind, action str
 	// A block batch addresses blocks by ID and carries no revision, so a page
 	// that moved before its commit is prepared again from a fresh read, as
 	// the native owner does. Only that confirmed refusal is retried.
-	for attempt := 0; attempt == 0 || kind == "blocks" && revision == "" && errors.Is(err, serve.ErrStaleBase) && attempt <= saveRetries; attempt++ {
+	for start := time.Now(); ; {
 		operation = newID()
 		out, err = c.structuredOnce(ctx, id, operation, revision, kind, action, body, &blocksReceipt, &release)
+		if kind != "blocks" || revision != "" || !errors.Is(err, serve.ErrStaleBase) || time.Since(start) > serve.WriteWait || serve.Pause(ctx) != nil {
+			break
+		}
 	}
 	if err != nil {
 		return err
@@ -43,9 +46,6 @@ func (c *command) structured(ctx context.Context, id, revision, kind, action str
 	}
 	return c.structuredReceipt(id, operation, out, blocksReceipt, receipt)
 }
-
-// saveRetries is how many more times a refused block batch is prepared.
-const saveRetries = 3
 
 func (c *command) structuredOnce(ctx context.Context, id, operation, revision, kind, action string, body object, blocksReceipt **colabschema.BlockReceipt, release *[]string) (*colabstore.Outcome, error) {
 	return serve.EditAs(ctx, c.root, c.exe, id, operation, func() string { return c.editor(kind) }, func(v *page.View) (colabdecoder.ContentEdit, error) {

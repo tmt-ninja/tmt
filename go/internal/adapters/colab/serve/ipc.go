@@ -222,7 +222,8 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 	if err != nil {
 		return nil, err
 	}
-	if m.Revision != catalog.Revision && !(m.Operation == "page.create" && m.Revision == "0" && catalog.Revision == "1") {
+	// A new page depends on nothing that another command changed meanwhile (#8997).
+	if m.Revision != catalog.Revision && m.Operation != "page.create" {
 		return nil, colabstore.ErrConflict
 	}
 	if m.Operation == "agent.create" {
