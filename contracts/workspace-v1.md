@@ -297,6 +297,9 @@ shell is 4 seconds old. "Nobody has typed" is read from the access time of the t
 when it first shows its prompt, and that looks the same as text of a person. So input in its first 4 seconds is not seen, and a
 shell whose start files take longer counts as used: its member starts in a new tab. Linux moves the access time at most every 8 seconds, so there up to 12 seconds can stay unseen.
 
+Rex starts the shell of a pane that a person opened through `login` on macOS. The shell is then the one program below `login`.
+A shell inside another shell does not count: somebody started it.
+
 A binding of an earlier server run does not hold its pane once the recorded server, shell, agent and launcher have provably ended,
 each by process number and start time. One that cannot be read counts as running, and the start is refused with `NAME_ALREADY_ACTIVE`.
 

@@ -48,3 +48,30 @@ func TestOtherInTerminal(t *testing.T) {
 		t.Errorf("a table that ps did not finish answered %q", other)
 	}
 }
+
+// Only login hands its pane to the one program that it started.
+func TestLoginShell(t *testing.T) {
+	const others = "    1     0 /sbin/launchd\n  200     1 -zsh\n  201   200 zsh\n"
+	for name, test := range map[string]struct {
+		table string
+		want  int
+	}{
+		"login and its shell":        {others + "  100     1 /usr/bin/login\n  101   100 -zsh\n", 101},
+		"a job below that shell":     {others + "  100     1 login\n  101   100 -zsh\n  102   101 vim\n", 101},
+		"a shell that somebody left": {others + "  100     1 -zsh\n  101   100 zsh\n", 0},
+		"login before its shell":     {others + "  100     1 /usr/bin/login\n", 0},
+		"login with two programs":    {others + "  100     1 /usr/bin/login\n  101   100 -zsh\n  102   100 sh\n", 0},
+		"the pane is gone":           {others, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			observer := Observer{Process: ancestryRunner(func(ports.ProcessSpec) ports.Bounded { return ports.Bounded{Stdout: []byte(test.table)} })}
+			if shell, err := observer.LoginShell(t.Context(), 100); err != nil || shell != test.want {
+				t.Errorf("shell = %d, %v; want %d", shell, err, test.want)
+			}
+		})
+	}
+	broken := Observer{Process: ancestryRunner(func(ports.ProcessSpec) ports.Bounded { return ports.Bounded{ExitCode: 1} })}
+	if shell, err := broken.LoginShell(t.Context(), 100); err == nil {
+		t.Errorf("a table that ps did not finish answered %d", shell)
+	}
+}

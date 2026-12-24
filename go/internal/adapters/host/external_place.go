@@ -68,7 +68,26 @@ func (r ExternalLayoutReader) unusedShell(ctx context.Context, socket, serverID,
 		return none, ErrPaneInUse
 	}
 	shell := runtime.Incarnation{PID: int(row.PID), Start: *row.Incarnation}
-	if !core.ShellCommand(row.Command) || !sys.TerminalUnused(ctx, shell.PID) {
+	if !core.ShellCommand(row.Command) {
+		return shell, ErrPaneInUse
+	}
+	if sys.TerminalUnused(ctx, shell.PID) {
+		return shell, nil
+	}
+	// Rex starts the shell of a pane that a person opened through login.
+	observer := runtime.Observer{Process: r.driver.runner}
+	below, err := observer.LoginShell(ctx, shell.PID)
+	if err != nil {
+		return none, err
+	}
+	if below != 0 {
+		observed, err := observer.Observe(ctx, below)
+		if err != nil || !observed.Incarnation.Valid() {
+			return none, ErrPaneInUse
+		}
+		shell = observed.Incarnation
+	}
+	if !sys.TerminalUnused(ctx, shell.PID) {
 		return shell, ErrPaneInUse
 	}
 	return shell, nil

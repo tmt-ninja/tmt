@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
@@ -55,7 +57,10 @@ func withRexTeam(t *testing.T, body func(t *testing.T, r rexTeam)) {
 		// Rex runs the login shell of the account, whichever that is. A server
 		// run in the foreground does not name itself in its panes, and TMT would
 		// then look for the user's own server.
-		path := "PATH='" + w.paneEnv + "'; REX_SERVER='" + w.rex + "'; export PATH REX_SERVER; unset TMUX TMUX_PANE\n"
+		// login(1), which starts the shell of a block that a person opens, sets
+		// HOME to that of the account. ZDOTDIR keeps such a shell off the user's
+		// own start files and history, and these bring HOME back.
+		path := "PATH='" + w.paneEnv + "'; REX_SERVER='" + w.rex + "'; HOME='" + userHome + "'; HISTFILE=; export PATH REX_SERVER HOME HISTFILE; unset TMUX TMUX_PANE\n"
 		for path, body := range map[string]string{filepath.Join(short, "init.lua"): "",
 			filepath.Join(userHome, ".profile"): path, filepath.Join(userHome, ".zprofile"): path} {
 			if err := os.WriteFile(path, []byte(body), 0600); err != nil {
@@ -71,7 +76,7 @@ func withRexTeam(t *testing.T, body func(t *testing.T, r rexTeam)) {
 			t.Helper()
 			server = exec.Command(rex, "server", "run", "--listen", w.rex, "--state-dir", filepath.Join(short, "state"),
 				"--config", filepath.Join(short, "init.lua"))
-			server.Env = append(w.env(restoreRun{outside: true}), "TERM=xterm-256color")
+			server.Env = append(w.env(restoreRun{outside: true}), "TERM=xterm-256color", "ZDOTDIR="+userHome)
 			if err := clitest.Start(server); err != nil {
 				t.Fatal(err)
 			}
@@ -200,6 +205,30 @@ func TestWorkspaceSavedInTmuxOpensInRex(t *testing.T) {
 			t.Fatalf("Rex did not save its members: the second open is of %+v", second.From)
 		}
 
+		// Rex starts the shell of a block that a person opens in another way than
+		// that of a block TMT opened: through login on macOS.
+		block := regexp.MustCompile(`block:[0-9a-f-]+`)
+		r.client("new", "by-hand", "--cwd", r.root)
+		hand := string(block.Find(r.client("block", "ls", "-s", "by-hand", "--json")))
+		if hand == "" {
+			t.Fatal("the block opened by hand has no ID")
+		}
+		enter := func(line string) {
+			r.client("send", "-b", hand, line)
+			r.client("send-key", "-b", hand, "enter")
+		}
+		// The user's own agent must never start here.
+		finds := filepath.Join(r.root, "by-hand-finds")
+		enter(`printf '%s|%s' "$HOME" "$(command -v claude)" > ` + core.CommandWord(finds+".new") + " && mv " + core.CommandWord(finds+".new") + " " + core.CommandWord(finds))
+		r.waitFor(10*time.Second, "the block opened by hand to show what it finds", func() bool { _, err := os.Stat(finds); return err == nil })
+		if got, err := os.ReadFile(finds); err != nil || string(got) != filepath.Join(r.root, "home")+"|"+r.claude {
+			t.Fatalf("the block opened by hand finds %q (%v), not the stand-in", got, err)
+		}
+		enter(core.CommandWord(r.rt.executable) + " run --save by-hand claude")
+		r.waitFor(20*time.Second, "the saved conversation of the member started by hand", func() bool {
+			return strings.Contains(string(r.run(restoreRun{outside: true}, "workspace", "show", "--socket", strings.TrimPrefix(r.rex, "unix://")).Stdout), `resume remembered session ("by-hand")`)
+		})
+
 		// A restart ends every agent and keeps every pane. One plain restore
 		// brings all of them back, each where it was.
 		places := memberPlaces(t, r.restoreWorld)
@@ -220,7 +249,7 @@ func TestWorkspaceSavedInTmuxOpensInRex(t *testing.T) {
 				t.Errorf("%s's pane:\n%s", pane.Name, r.client("capture", "-b", rexBlock(pane.Native), "--trim"))
 			}
 		}
-		if res.ExitCode != 0 || back.From.Host != "rex" || started != scaleMembers {
+		if res.ExitCode != 0 || back.From.Host != "rex" || started != scaleMembers+1 {
 			t.Fatalf("restore after a restart: exit %d, %d started: %s%s", res.ExitCode, started, res.Stdout, res.Stderr)
 		}
 		if got := memberPlaces(t, r.restoreWorld); !maps.Equal(got, places) {
@@ -370,7 +399,7 @@ func memberPlaces(t *testing.T, w *restoreWorld) map[string]string {
 			places[row.Name] = *row.Pane
 		}
 	}
-	if len(places) != scaleMembers {
+	if len(places) < scaleMembers {
 		t.Fatalf("%d members have a pane: %s", len(places), res.Stdout)
 	}
 	return places
