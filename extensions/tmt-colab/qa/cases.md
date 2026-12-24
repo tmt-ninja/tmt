@@ -468,6 +468,25 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** Every draft matches the sentence exactly. Focus stays in Chat as the comments
   settle. Each typing interval has at most two long tasks over 50 ms.
 
+### QA-056 Keep a page open while Colab is upgraded
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page on two devices. On one, type in a paragraph for a minute, with short pauses, and
+     leave a Chat draft. On the other, open a comment and type in it without sending.
+  2. Upgrade Colab with `tmt upgrade` while both pages stay open. Type on during the upgrade.
+  3. Wait until `tmt colab ls` names no difference between the installed and the running release.
+- **Expected:** Colab moves to the new release by itself within about ten seconds. Neither page shows
+  "Preview stopped" or needs a reload, and both show every letter that was typed, once. The Chat
+  draft and the open comment are kept.
+- **Reproduce:** On a version without the fix, type in a page for 45 seconds, then restart
+  `tmt colab serve`. The page ends with "Preview stopped". With little typing it does not happen.
+- **Verify:** 3 upgrades out of 3 as expected.
+- **Automated by:** "a page with many changes stays open over a restart and keeps every typed text"
+  in `acceptance/connection-reconnect.spec.ts`. It restarts the serve and does not upgrade it.
+- **Origin:** #8716
+
 ## Sharing
 
 ### QA-039 Keep working when another owner tab enables a link
