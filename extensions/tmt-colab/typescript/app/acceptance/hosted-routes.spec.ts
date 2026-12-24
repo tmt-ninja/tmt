@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { capturePath } from '../e2e/captures.js';
-import { pairBrowser, startDoor } from './harness/browser.js';
+import { pairBrowser, startDoor, type PairedBrowser } from './harness/browser.js';
 import { freePort, run } from './harness/ask.js';
 import { awaitCreation } from './harness/design-system.js';
 import { withWorld } from './harness/with-world.js';
@@ -176,11 +176,24 @@ test('a short Colab page and a new Design system start below the hosted pill (#7
   });
 });
 
+/** A paired browser and how many signed calls its pages made; the pairing itself opened one Session. */
+async function pairCounted(world: AcceptanceWorld, name: string) {
+  const browser = await pairBrowser(world, name);
+  let calls = 1;
+  browser.context.on('request', (request) => {
+    if (request.method() === 'POST' && /\/(append|subscribe|ack)$/.test(request.url())) calls += 1;
+  });
+  return { browser, calls: () => calls };
+}
+
 test('every remaining hosted route starts below the pill, and a centred notice keeps its offset (#7305)', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
-    const owner = await pairBrowser(world, 'head-row-routes');
+    // About 40 page loads: one browser would spend the 120 signed calls that a device has in a
+    // minute (#9063), so the phone width has a browser of its own.
+    const desk = await pairCounted(world, 'head-row-routes');
+    const hand = await pairCounted(world, 'head-row-phone');
     const create = (title: string, extra: string[] = []) =>
       JSON.parse(
         run(world, world.binaries.colab, [
@@ -219,67 +232,73 @@ test('every remaining hosted route starts below the pill, and a centred notice k
         '--json',
       ]),
     ) as { pageId: string; path: string };
-    const page = await owner.context.newPage();
-    const go = (path: string) => page.goto(new URL(path, door.origin).href);
-    const title = page.locator('.page-mobile-title h1');
-    const heading = (name: string, level = 2) =>
-      page.getByRole('heading', { level, name, exact: true });
-    // A head's other lines: the page's meta line, or the machine and access lines of a Remote
-    // section. They share the head row's start.
-    // The meta line's first item's content: the line itself starts one hidden dot early (#7305).
-    const meta = page.locator(
-      '.page-mobile-title .page-meta-line > .page-meta-item:first-child > .page-meta-separator + *',
-    );
-    const identity = page.locator('#remote-section-identity');
-    const routes: {
-      name: string;
-      path: string;
-      first: Locator;
-      lines?: Locator;
-      /** The body under the head, which keeps the column's start. */
-      body?: Locator;
-    }[] = [
-      { name: 'block', path: block.path, first: title, lines: meta },
-      { name: 'long', path: long.path, first: title, lines: meta },
-      { name: 'html', path: html.path, first: title, lines: meta },
-      // The bar no longer names these pages, so their own title is the page's h1.
-      { name: 'settings', path: '/colab/settings', first: heading('Settings', 1) },
-      { name: 'templates', path: '/colab/templates', first: heading('Templates', 1) },
-      {
-        name: 'dashboard',
-        path: dashboard.path,
-        first: heading('Team reference', 1),
-        // Its loading state has the same title and another body, which the read replaces (#8563).
-        body: page.locator('.shell-page > .shell-glance'),
-      },
-      // The TUI docs: the article's title is the head row, past the docs nav (#7305).
-      {
-        name: 'tui',
-        path: '/design/ds/tui',
-        first: heading('TMT TUI design system', 1),
-        body: page.locator('.docs-article > .docs-lead'),
-      },
-      { name: 'my-remotes', path: '/remote/', first: heading('My Remotes') },
-      { name: 'members', path: '/remote/members', first: heading('People'), lines: identity },
-      {
-        name: 'my-devices',
-        path: '/remote/my-devices',
-        first: heading('My devices'),
-        lines: identity,
-      },
-      {
-        name: 'remote-settings',
-        path: '/remote/settings',
-        first: heading('Settings'),
-        lines: identity,
-      },
-      {
-        name: 'tmt-settings',
-        path: '/settings/',
-        first: page.getByRole('navigation', { name: 'TMT settings', exact: true }),
-      },
-    ];
+    const views = async (browser: PairedBrowser) => {
+      const page = await browser.context.newPage();
+      const go = (path: string) => page.goto(new URL(path, door.origin).href);
+      const title = page.locator('.page-mobile-title h1');
+      const heading = (name: string, level = 2) =>
+        page.getByRole('heading', { level, name, exact: true });
+      // A head's other lines: the page's meta line, or the machine and access lines of a Remote
+      // section. They share the head row's start.
+      // The meta line's first item's content: the line itself starts one hidden dot early (#7305).
+      const meta = page.locator(
+        '.page-mobile-title .page-meta-line > .page-meta-item:first-child > .page-meta-separator + *',
+      );
+      const identity = page.locator('#remote-section-identity');
+      const routes: {
+        name: string;
+        path: string;
+        first: Locator;
+        lines?: Locator;
+        /** The body under the head, which keeps the column's start. */
+        body?: Locator;
+      }[] = [
+        { name: 'block', path: block.path, first: title, lines: meta },
+        { name: 'long', path: long.path, first: title, lines: meta },
+        { name: 'html', path: html.path, first: title, lines: meta },
+        // The bar no longer names these pages, so their own title is the page's h1.
+        { name: 'settings', path: '/colab/settings', first: heading('Settings', 1) },
+        { name: 'templates', path: '/colab/templates', first: heading('Templates', 1) },
+        {
+          name: 'dashboard',
+          path: dashboard.path,
+          first: heading('Team reference', 1),
+          // Its loading state has the same title and another body, which the read replaces (#8563).
+          body: page.locator('.shell-page > .shell-glance'),
+        },
+        // The TUI docs: the article's title is the head row, past the docs nav (#7305).
+        {
+          name: 'tui',
+          path: '/design/ds/tui',
+          first: heading('TMT TUI design system', 1),
+          body: page.locator('.docs-article > .docs-lead'),
+        },
+        { name: 'my-remotes', path: '/remote/', first: heading('My Remotes') },
+        { name: 'members', path: '/remote/members', first: heading('People'), lines: identity },
+        {
+          name: 'my-devices',
+          path: '/remote/my-devices',
+          first: heading('My devices'),
+          lines: identity,
+        },
+        {
+          name: 'remote-settings',
+          path: '/remote/settings',
+          first: heading('Settings'),
+          lines: identity,
+        },
+        {
+          name: 'tmt-settings',
+          path: '/settings/',
+          first: page.getByRole('navigation', { name: 'TMT settings', exact: true }),
+        },
+      ];
+      return { page, go, routes };
+    };
+    const wide = await views(desk.browser);
+    const narrow = await views(hand.browser);
     for (const width of [1440, 901, 390]) {
+      const { page, go, routes } = width === 390 ? narrow : wide;
       await page.setViewportSize({ width, height: 900 });
       const phone = width <= 900;
       const barHeight = phone ? 56 : 62;
@@ -356,7 +375,8 @@ test('every remaining hosted route starts below the pill, and a centred notice k
     await test.step('pending Work has its final head row and missing Design keeps the bar offset', async () => {
       // The paired space opens on its first page list read, so the
       // list's hold starts after it; it comes last, so no later step loads after a held read.
-      const views: {
+      const { page } = wide;
+      const waiting: {
         name: string;
         path: string;
         state: (tab: Page) => Locator;
@@ -379,8 +399,8 @@ test('every remaining hosted route starts below the pill, and a centred notice k
           pass: 1,
         },
       ];
-      for (const { name, path, state, hold, pass = 0, fresh } of views) {
-        const tab = fresh ? await owner.context.newPage() : page;
+      for (const { name, path, state, hold, pass = 0, fresh } of waiting) {
+        const tab = fresh ? await desk.browser.context.newPage() : page;
         await tab.setViewportSize({ width: 1440, height: 900 });
         let release = () => {};
         if (hold) {
@@ -407,6 +427,11 @@ test('every remaining hosted route starts below the pill, and a centred notice k
         if (fresh) await tab.close();
       }
     });
+    for (const { browser, calls } of [desk, hand]) {
+      console.log(`#9063 ${browser.name}: ${calls()} signed calls of 120 a minute`);
+      // Say it here, before a page is refused and only its missing content is reported.
+      expect(calls(), `${browser.name} needs a second browser`).toBeLessThanOrEqual(100);
+    }
   });
 });
 
