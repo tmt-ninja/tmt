@@ -215,6 +215,8 @@ test.describe('share by link', () => {
     expect(await shareCalls(page)).toHaveLength(10);
     await stop();
     await expect(links(page).getByText('Sharing has stopped.')).toBeVisible();
+    // An earlier share of the page did not end with it.
+    await expect(links(page).getByRole('status')).toContainText('An earlier link of this page');
   });
 
   test('changes nothing while the workspace is away, and offers a stop again', async ({ page }) => {

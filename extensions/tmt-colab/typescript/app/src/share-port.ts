@@ -49,6 +49,8 @@ export interface ShareHome {
   readonly saved?: string;
   /** The comments, if they did not fit beside the text. */
   readonly comments?: readonly string[];
+  /** An earlier share of the page, left by the owner, did not end: its service does not answer. */
+  readonly unconfirmed?: boolean;
 }
 /** The serve refused, so nothing changed. Any other failure leaves the result open. */
 export class ShareRefused extends Error {

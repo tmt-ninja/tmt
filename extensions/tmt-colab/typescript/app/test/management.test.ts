@@ -811,6 +811,8 @@ it('shares a page, and tells a refusal from no answer', async () => {
     // It was stopped here with --keep-local before, and has ended at its service now.
     more = { share: view, earlier: true };
     expect(await shares.stop(v.page)).toEqual({ view, saved: undefined });
+    more = { share: view, unconfirmed: true };
+    expect(await shares.stop(v.page)).toEqual({ view, unconfirmed: true });
     more = { url: 'https://elsewhere.example/#x' };
     await expect(shares.copy(v.page, address)).rejects.toThrow();
 

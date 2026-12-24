@@ -260,6 +260,7 @@ const sharePort: SharePort = {
     shareState = { ...shareState, shared: null };
     return {
       view: shareState,
+      ...(shares === 'stop-slow' && { unconfirmed: true }),
       ...(shares === 'none' && {
         saved: '55555555-5555-4555-8555-555555555555',
         comments: ['66666666-6666-4666-8666-666666666666'],

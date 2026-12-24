@@ -160,6 +160,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
               ))}
             </>
           )}
+          {stopped.unconfirmed && ` ${text.share.earlierOpen}`}
         </p>
       )}
       {view && !shared && view.unavailable && <p>{text.share.blocksOnly}</p>}
@@ -316,9 +317,9 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
               busy={busy}
               run={() =>
                 void run(async () => {
-                  const done = await stopSharing(port, pageId);
-                  setStopped({ saved: done.saved, comments: done.comments });
-                  return done.view;
+                  const { view: next, ...home } = await stopSharing(port, pageId);
+                  setStopped(home);
+                  return next;
                 })
               }
               keep={() => setAsking(undefined)}

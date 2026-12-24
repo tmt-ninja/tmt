@@ -567,13 +567,13 @@ export class ManagementClient implements ManagementPort {
     end: async (page, address) =>
       shareView((await this.share(page, 'share.end', { address })).share),
     stop: async (page) => {
-      const { share, saved, comments } = await this.share(page, 'share.stop', {});
+      const { share, saved, comments, unconfirmed } = await this.share(page, 'share.stop', {});
       if (saved !== undefined) generatedId(saved);
       if (comments !== undefined) {
         requireValue(Array.isArray(comments) && comments.length > 0);
         comments.forEach((id: string) => generatedId(id));
       }
-      return { view: shareView(share), saved, comments };
+      return { view: shareView(share), saved, comments, unconfirmed };
     },
   };
   constructor(
@@ -812,7 +812,9 @@ export class ManagementClient implements ManagementPort {
       exactKeys(answer, [
         'operationId',
         ...keys,
-        ...['saved', 'comments', 'address', 'earlier'].filter((key) => key in answer),
+        ...['saved', 'comments', 'address', 'earlier', 'unconfirmed'].filter(
+          (key) => key in answer,
+        ),
       ]);
       return answer;
     } catch (error) {

@@ -80,6 +80,8 @@ export const text = {
     stop: 'Stop sharing',
     stopping: 'Stopping…',
     stopped: 'Sharing has stopped. The shared text is in this page again.',
+    earlierOpen:
+      'An earlier link of this page may still open. When its service runs, end it with tmt colab share stop PAGE.',
     stoppedNew:
       'Sharing has stopped. The shared text could not go into this page, so it is in a new one.',
     openSaved: 'Open that page',
