@@ -28,6 +28,10 @@ func (s *Store) Say(ctx context.Context, p *colabpage.Page, c colabpage.Said) er
 				return colabpage.ErrStale
 			}
 		} else {
+			// Deleted rows still own their IDs. Check before creating a thread.
+			if len(t.query("SELECT 1 FROM comments WHERE id=?", c.ID)) != 0 {
+				return colabpage.ErrStale
+			}
 			if c.Opens != nil && len(t.query("INSERT OR IGNORE INTO threads VALUES(?,?,?,?,?) RETURNING id", id, c.Thread.Writer, c.At, t.encode(c.Opens), c.Name)) != 1 {
 				return colabpage.ErrStale
 			}
