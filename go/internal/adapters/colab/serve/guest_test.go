@@ -55,6 +55,7 @@ type guestTab struct {
 	number   uint64
 	revision uint64
 	pending  map[string][]json.RawMessage
+	heard    func([]byte) // each message, before a test looks for one
 }
 
 func (f *fixture) dialGuest(t *testing.T, d colabstore.DeviceContext) (*websocket.Conn, int) {
@@ -104,6 +105,9 @@ func (g *guestTab) read() (string, json.RawMessage, error) {
 		part, _ := colabmodel.Binary(f.Bytes, chunkSize)
 		raw = append(raw, part...)
 		if f.Index+1 == f.Count {
+			if g.heard != nil {
+				g.heard(append([]byte(f.Type+" "), raw...))
+			}
 			return f.Type, raw, nil
 		}
 	}

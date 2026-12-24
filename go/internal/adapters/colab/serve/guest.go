@@ -53,7 +53,7 @@ type visitor struct {
 	member string // whom the page store checks with each change
 	device string
 	name   string // empty at a share service, where each comment brings one
-	signer string // the member whose writer signs their comments
+	signer string // the member whose writer signs their comments, and who they are
 	view   bool   // may only read
 	// check asks again whether they may do this now.
 	check func(context.Context, colabstore.MemberOperation) error
@@ -351,7 +351,7 @@ func (p *guestPeer) join(ctx context.Context, f guestFrame) error {
 	var joined pageowner.Joined
 	if p.who.view {
 		sub, joined = owner.WatchGuest(p.who.member)
-	} else if sub, joined, err = owner.JoinGuest(ctx, p.who.member, p.who.device, p.who.name, f.Writer, f.Fresh, uint64(now.UnixMilli())); err != nil {
+	} else if sub, joined, err = owner.JoinGuest(ctx, p.who.member, p.who.device, p.who.signer, p.who.name, f.Writer, f.Fresh, uint64(now.UnixMilli())); err != nil {
 		return err
 	}
 	p.page, p.sub = owner, sub

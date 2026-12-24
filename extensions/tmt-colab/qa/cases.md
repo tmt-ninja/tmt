@@ -560,6 +560,24 @@ IDs are never reused. A removed case leaves a gap.
   in `go/internal/invoke`.
 - **Origin:** #9075
 
+### QA-066 Undo a deleted block as a visitor without a name
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Share a page and open its edit link in two browser profiles, Sam and Kim. Give no name.
+  2. As Sam, delete a paragraph and press Undo. Delete it again and press Ctrl+Z (Cmd+Z on a Mac).
+  3. As Sam, delete it once more. As Kim, press Undo several times.
+  4. Repeat with a to-do, and with the same name for both on a comment.
+- **Expected:** In step 2 the block comes back each time, for both. In step 3 it stays deleted: Kim
+  cannot bring back what Sam deleted. The page never says "Only the page's owner can change that".
+- **Reproduce:** On a version without the fix, each Undo in step 2 is refused with that sentence.
+- **Verify:** 3 rounds out of 3, in light and dark.
+- **Automated by:** "a visitor without a name takes back what they deleted, and nobody else can" in
+  `share/share-page.spec.ts`; `TestOnlyWhoDeletedABlockAtALinkBringsItBack` in
+  `go/internal/adapters/colab/serve`, which also sends Kim's restore by hand.
+- **Origin:** #9138
+
 ### QA-032 Type in Chat while comments are being resolved
 
 - **Kind:** performance

@@ -94,7 +94,8 @@ of a guest follow as they are, with these differences:
 
 - A `comment` also has `name`: what the person calls themself, 1 to 64 characters on one line, without space around it.
 - In `threads`, a thread and a comment that this `person` made through this address have `own:true`. Only such a comment can be
-  changed or deleted. Nobody gets the `person` of somebody else. This separates people who hold one address. It is a convenience, no
+  changed or deleted. In the same way only this `person` restores a block that they deleted through this address, whatever they
+  call themself. Nobody gets the `person` of somebody else, but whoever copies a browser's storage can act as its person. This separates people who hold one address. It is a convenience, no
   protection: the service believes whoever holds the address.
 - An address to view joins with an empty `writer`. The connection ends if it sends a change or a comment.
 - At most 16 connections of one address and 64 in all are open. One more is closed with the
