@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objects"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/session"
 	wire "github.com/tmt-ninja/tmt/go/internal/extobjects"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
@@ -103,6 +104,135 @@ func TestAReadOutlastsAHeldSessionLock(t *testing.T) {
 	want(t, bytes.Equal(r.Body.Bytes(), data), true)
 }
 
+// #7859: a reload opens a new session, and the write that records it can hold
+// the session lock for longer than one check waits.
+func TestAGrantOutlastsAHeldSessionLock(t *testing.T) {
+	p := running(t)
+	sessions, binding := p.browserSession()
+	device, err := wire.ParseUuid4(binding.DeviceID)
+	check(t, err)
+	unsettled := make(chan struct{}, 1)
+	p.tab(&OwnerBinding{DeviceID: device, GrantRevision: 1, Current: func() (bool, error) {
+		ok, err := sessions.Current(context.Background(), binding)
+		if err != nil {
+			select {
+			case unsettled <- struct{}{}:
+			default:
+			}
+		}
+		return ok, err
+	}})
+	b := begin(5, []byte("picture"))
+	p.upload(b, []byte("picture"))
+	held, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		_, err := sessions.WhileIdle(context.Background(), time.Now().Add(time.Second), func() (bool, error) {
+			close(held)
+			// The lock is let go only after one whole check gave up on it.
+			<-unsettled
+			return true, nil
+		})
+		done <- err
+	}()
+	<-held
+	p.ok(grantOf(b))
+	check(t, <-done)
+}
+
+func grantOf(b wire.BeginInput) wire.MintReadInput {
+	return wire.MintReadInput{Object: wire.Retained{Namespace: b.Namespace, OpaqueKey: b.OpaqueKey, PayloadSHA256: b.PayloadSHA256, PayloadBytes: b.PayloadBytes, Policy: b.Policy}}
+}
+
+// Every check of a grant waits for an answer. Only a yes lets it go on.
+func TestAnUnsettledGrantWaitsAndARefusalEndsIt(t *testing.T) {
+	s := scriptedTab(t)
+	data := []byte("picture")
+	b := begin(5, data)
+	s.script(func(int32) error { return nil })
+	s.upload(b, data)
+	s.script(func(int32) error { return nil })
+	s.ok(grantOf(b))
+	checks := s.checks.Load()
+	want(t, checks > 1, true)
+	for step := int32(1); step <= checks; step++ {
+		s.script(func(n int32) error {
+			if n == step || n == step+1 {
+				return errBusy
+			}
+			return nil
+		})
+		s.ok(grantOf(b))
+		want(t, s.checks.Load(), checks+2)
+
+		s.script(func(n int32) error {
+			if n == step {
+				return errBusy
+			}
+			if n > step {
+				return errRefused
+			}
+			return nil
+		})
+		s.mu.Lock()
+		grants := len(s.permits)
+		s.mu.Unlock()
+		r := s.request(grantOf(b), nil)
+		want(t, r.Failure != nil && r.Success == nil, true)
+		want(t, s.checks.Load(), step+1)
+		s.mu.Lock()
+		want(t, len(s.permits), grants)
+		s.mu.Unlock()
+	}
+
+	// Nothing else waits: any other request is refused as before.
+	s.script(func(int32) error { return errBusy })
+	s.fails(begin(6, data), wire.CodeUnavailable)
+	want(t, s.checks.Load(), int32(1))
+}
+
+// Waiting ends well before the extension gives up on the request, which would
+// end the channel for everybody.
+func TestAGrantThatNeverSettlesIsUnavailable(t *testing.T) {
+	f := fresh(t, objects.ContractQuotas())
+	f.bounds.settle = 300 * time.Millisecond
+	s := &scripted{peer: f.pair("alpha")}
+	s.script(func(int32) error { return errBusy })
+	s.scriptTab()
+	b := begin(5, []byte("picture"))
+	began := time.Now()
+	s.fails(grantOf(b), wire.CodeUnavailable)
+	want(t, time.Since(began) < f.bounds.request/2, true)
+	want(t, s.checks.Load() > 1, true)
+	// The channel still answers.
+	s.script(func(int32) error { return nil })
+	s.upload(b, []byte("picture"))
+	s.ok(grantOf(b))
+}
+
+// Eight grants share two workers. Each one's time runs from its arrival, so
+// those that waited in the queue ask once and give their place up.
+func TestWaitingGrantsDoNotAddUpInTheQueue(t *testing.T) {
+	f := fresh(t, objects.ContractQuotas())
+	f.bounds.settle = 500 * time.Millisecond
+	s := &scripted{peer: f.pair("alpha")}
+	s.script(func(int32) error { return errBusy })
+	s.scriptTab()
+	b := begin(5, []byte("picture"))
+	const grants = 8
+	for range grants {
+		s.send(grantOf(b))
+	}
+	for range grants {
+		want(t, s.next().(*wire.ResultFrame).Failure, failure(wire.CodeUnavailable))
+	}
+	// Checks, not a clock: two workers ask every 50 ms for 500 ms, and the other
+	// six ask once. Were the times added up, all eight would ask for 500 ms.
+	// The room above 28 is for grants that arrive late on a busy host.
+	if n := s.checks.Load(); n > 48 {
+		t.Fatalf("%d checks: the waits added up", n)
+	}
+}
+
 // scripted is a tab whose session answers each check by its number since the
 // last reset: nil is yes, errRefused is no, and any other error cannot tell.
 type scripted struct {
@@ -116,6 +246,11 @@ var errRefused, errBusy = errors.New("refused"), errors.New("busy")
 func scriptedTab(t *testing.T) *scripted {
 	s := &scripted{peer: running(t)}
 	s.script(func(int32) error { return nil })
+	s.scriptTab()
+	return s
+}
+
+func (s *scripted) scriptTab() {
 	s.tab(&OwnerBinding{DeviceID: uuid(), GrantRevision: 1, Current: func() (bool, error) {
 		switch err := (*s.answer.Load())(s.checks.Add(1)); err {
 		case nil:
@@ -126,7 +261,6 @@ func scriptedTab(t *testing.T) *scripted {
 			return false, err
 		}
 	}})
-	return s
 }
 
 func (s *scripted) script(f func(int32) error) {
@@ -337,7 +471,11 @@ func TestAnExtensionThatCannotTellIsAskedAgain(t *testing.T) {
 
 // Storing the grant is the last check of a mint.
 func TestAMintIsNotStoredWhenItsLastCheckCannotTell(t *testing.T) {
-	s := scriptedTab(t)
+	f := fresh(t, objects.ContractQuotas())
+	f.bounds.settle = 100 * time.Millisecond
+	s := &scripted{peer: f.pair("alpha")}
+	s.script(func(int32) error { return nil })
+	s.scriptTab()
 	s.minted()
 	data := []byte("picture")
 	b := begin(5, data)
@@ -348,13 +486,14 @@ func TestAMintIsNotStoredWhenItsLastCheckCannotTell(t *testing.T) {
 	last, before := s.checks.Load(), stored()
 	for _, answer := range []error{errBusy, errRefused} {
 		s.script(func(n int32) error {
-			if n == last {
+			if n >= last {
 				return answer
 			}
 			return nil
 		})
 		s.fails(mint, wire.CodeUnavailable)
-		want(t, s.checks.Load(), last)
+		// A session that never answers is asked again; a refusal is final.
+		want(t, s.checks.Load() > last, answer == errBusy)
 		want(t, stored(), before)
 	}
 }

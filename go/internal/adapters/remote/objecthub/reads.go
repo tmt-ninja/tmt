@@ -38,12 +38,12 @@ func (p *permit) standing() wire.Code {
 }
 
 func (s *Service) insert(e *exchange, m wire.MintedRead) bool {
-	p := &permit{e.channel, e.principal, m, *e.payload, time.Now().Add(30 * time.Second)}
 	// Issues nothing it could not check: the caller answers unavailable, and
 	// the reader asks for a new grant.
-	if p.standing() != 0 {
+	if e.fence() != 0 {
 		return false
 	}
+	p := &permit{e.channel, e.principal, m, *e.payload, time.Now().Add(30 * time.Second)}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
