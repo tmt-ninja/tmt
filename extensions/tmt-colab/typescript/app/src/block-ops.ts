@@ -84,19 +84,42 @@ export function moveBlock(tree: BlockTree, id: string, parent: Parent, index: nu
   return [{ op: 'move', id, parent, after: afterAt(tree, parent, target, id) }];
 }
 
-/** ⌥⇧↑ / ⌥⇧↓: one place up or down among its siblings; past the first or last it leaves its card,
- * landing just before or after it. At the page's own edge it stays. */
-export function nudgeBlock(tree: BlockTree, id: string, direction: 'up' | 'down'): BlockOp[] {
-  const parent = tree.parentOf(id);
-  if (parent === undefined) throw new Error('That block is not on the page.');
-  const index = tree.indexOf(id);
-  const count = tree.children(parent).length;
-  if (direction === 'up' ? index > 0 : index < count - 1)
-    return moveBlock(tree, id, parent, direction === 'up' ? index - 1 : index + 2);
-  if (parent === PAGE_PARENT) return [];
-  const outer = tree.parentOf(parent)!;
-  const at = tree.indexOf(parent);
-  return moveBlock(tree, id, outer, direction === 'up' ? at : at + 1);
+/** ⌥⇧↑ / ⌥⇧↓ and the menu move the selection one sibling place. The IDs are in reading
+ * order. Cards cannot nest, so the ends either share a parent or meet at the page, where
+ * a selected part of a card travels with the whole card. Topics are runs of page siblings. */
+export function nudgeBlocks(
+  tree: BlockTree,
+  ids: readonly string[],
+  direction: 'up' | 'down',
+): BlockOp[] {
+  const first = ids[0];
+  const last = ids.at(-1);
+  if (first === undefined || last === undefined) return [];
+  const from = tree.parentOf(first);
+  const to = tree.parentOf(last);
+  if (from === undefined || to === undefined) throw new Error('That block is not on the page.');
+  const parent = from === to ? from : PAGE_PARENT;
+  const start = tree.indexOf(from === parent ? first : from);
+  const end = tree.indexOf(to === parent ? last : to);
+  const siblings = tree.children(parent);
+  const up = direction === 'up';
+  const neighbor = siblings[up ? start - 1 : end + 1];
+  let destination = parent;
+  let after: string | null;
+  if (neighbor) {
+    after = up ? (siblings[start - 2]?.id ?? null) : neighbor.id;
+  } else {
+    // At a card's edge the run leaves together. At the page's edge there is no gesture.
+    if (parent === PAGE_PARENT) return [];
+    destination = PAGE_PARENT;
+    after = up ? (tree.children()[tree.indexOf(parent) - 1]?.id ?? null) : parent;
+  }
+  // Insert last to first at the same gap. Undo runs in the opposite order, so each
+  // original predecessor is back in place before its successor follows it.
+  return siblings
+    .slice(start, end + 1)
+    .reverse()
+    .map(({ id }) => ({ op: 'move', id, parent: destination, after }));
 }
 
 /** A block's props for its copy: a question's copy is a new question, asked from its first round
