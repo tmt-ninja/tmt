@@ -125,6 +125,32 @@ func fixture(t *testing.T) storetest.Fixture {
 	}
 }
 
+func TestPageObjectSchema(t *testing.T) {
+	f := fixture(t)
+	s := f.Store.(*Store)
+	if ids, err := s.Pages(t.Context()); err != nil || len(ids) != 0 {
+		t.Fatal(ids, err)
+	}
+	var count int
+	if err := s.db.(*local).db.QueryRow("SELECT count(*) FROM sqlite_schema").Scan(&count); err != nil || count != 0 {
+		t.Fatal("reading an unknown page created schema", count, err)
+	}
+	if err := s.Create(t.Context(), s.id, 1, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	db := f.Reopen().(*Store).db.(*local).db
+	var names string
+	const tables = "SELECT group_concat(name, ',') FROM (SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name)"
+	if err := db.QueryRow(tables).Scan(&names); err != nil || names != "addresses,changes,comments,devices,page,parts,retired,threads,trash,versions,writers" {
+		t.Fatal(names, err)
+	}
+	var column string
+	const index = "SELECT name FROM pragma_index_info('comment_id') WHERE EXISTS (SELECT 1 FROM pragma_index_list('comments') WHERE name='comment_id' AND [unique]=1)"
+	if err := db.QueryRow(index).Scan(&column); err != nil || column != "id" {
+		t.Fatal("missing unique comment ID index", column, err)
+	}
+}
+
 func TestBoundStore(t *testing.T) {
 	ctx := t.Context()
 	const id = "10000000-0000-4000-8000-000000000001"
