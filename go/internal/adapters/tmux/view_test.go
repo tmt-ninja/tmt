@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -77,7 +76,7 @@ func TestViewChangesNothingForAnotherClient(t *testing.T) {
 			master, slave := terminalOf(t, 60, 20)
 			left := make(chan error, 1)
 			go func() {
-				left <- client.View(context.Background(), ports.PaneRef{Server: server.Socket, PaneID: other}, slave, slave, slave)
+				left <- client.View(context.Background(), ports.PaneRef{Server: server.Socket, PaneID: other}, false, slave, slave, slave)
 			}()
 			view := func() string {
 				return strings.TrimSpace(server.Run("list-clients", "-f", "#{m:"+viewPrefix+"*,#{session_name}}", "-F", "#{client_pid} #{client_name} #{pane_id}"))
@@ -128,7 +127,11 @@ func TestViewChangesNothingForAnotherClient(t *testing.T) {
 				if err != nil || pid <= 1 {
 					t.Fatalf("client process %q", row[0])
 				}
-				if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+				viewer, err := os.FindProcess(pid)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := viewer.Kill(); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -145,10 +148,24 @@ func TestViewChangesNothingForAnotherClient(t *testing.T) {
 	}
 
 	_, slave := terminalOf(t, 60, 20)
-	err = client.View(t.Context(), ports.PaneRef{Server: server.Socket, PaneID: hidden}, slave, slave, slave)
+	err = client.View(t.Context(), ports.PaneRef{Server: server.Socket, PaneID: hidden}, false, slave, slave, slave)
 	if !errors.Is(err, ErrViewOtherPane) || sees() != before || strings.TrimSpace(sessions()) != "t" {
 		t.Fatalf("a pane that is not the active one: %v", err)
 	}
+
+	// After a person's yes only the pane changes, and the view still ends alone.
+	seen := make(chan error, 1)
+	viewing, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() {
+		seen <- client.View(viewing, ports.PaneRef{Server: server.Socket, PaneID: hidden}, true, slave, slave, slave)
+	}()
+	eventually(t, "the chosen pane", func() bool {
+		return strings.TrimSpace(server.Run("display-message", "-p", "-t", "=t:", "#{pane_id} #{window_width}x#{window_height}")) == hidden+" 100x29"
+	})
+	stop()
+	<-seen
+	eventually(t, "the view's session to go", func() bool { return strings.TrimSpace(sessions()) == "t" })
 }
 
 func TestViewNeedsATmuxThatLeavesTheSizeAlone(t *testing.T) {

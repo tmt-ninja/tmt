@@ -264,7 +264,7 @@ func (a *boardApp) sendTerminalBytes(data []byte) {
 			t.dismissed = false
 			t.setNotice(id, ptr(noticeNotSent))
 			return
-		case framedEnded, framedStarting:
+		case framedEnded, framedStarting, framedAsks:
 			t.setNotice(id, ptr(noticeNotSent))
 			return
 		}

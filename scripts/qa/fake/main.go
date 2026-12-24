@@ -133,8 +133,12 @@ func main() {
 	}
 	input, _ := os.OpenFile(filepath.Join(a.home, "input", pid), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 
-	if _, err := os.Stat(filepath.Join(a.home, "signin")); err == nil && a.provider { // It never started a conversation, so no hook runs.
-		say("Select login method: 1. Subscription  2. API key   (sign in first)")
+	if question, err := os.ReadFile(filepath.Join(a.home, "signin")); err == nil && a.provider { // It never started a conversation, so no hook runs.
+		if string(question) == "trust" {
+			say("Do you trust the files in this folder? 1. Yes, proceed  2. No, exit") // As Claude Code asks in a new folder.
+		} else {
+			say("Select login method: 1. Subscription  2. API key   (sign in first)")
+		}
 		os.Remove(a.transcript)
 		io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)

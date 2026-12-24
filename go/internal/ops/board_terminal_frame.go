@@ -411,6 +411,8 @@ func (a *boardApp) frameAct(hit frameHit) bool {
 	case hitResume:
 		a.terminal.setNotice(identity, nil)
 		a.frameCall("Resuming…", "terminal.resume", Obj("identityId", identity), terminalActWithin)
+	case hitActivate:
+		a.activateFramed()
 	case hitRelaunch:
 		a.relaunchFramed(hit.relaunch, nil)
 	case hitReset:
@@ -530,7 +532,7 @@ func (a *boardApp) renderMemberFrame(buffer *tui.Buffer) {
 			paintProgramCursor(buffer, screenArea, screen)
 		}
 		paintScrolledMark(buffer, screenArea, screen.Scrolled, look)
-	} else if state.kind != framedEnded && state.kind != framedStarting {
+	} else if state.kind != framedEnded && state.kind != framedStarting && state.kind != framedAsks {
 		text := "Looking for " + name + "'s terminal…"
 		if view != nil {
 			if view.condition.kind == conditionConnecting {
@@ -558,7 +560,7 @@ func (a *boardApp) renderMemberFrame(buffer *tui.Buffer) {
 	case over && hasNotice:
 		notice += " " + streamOver(view.condition) + " ⏎ tries again."
 	case denied:
-		notice = streamOver(view.condition) + "  ·  ⏎ tries again"
+		notice = streamOver(view.condition)
 	case over:
 		notice = streamOver(view.condition) + " ⏎ tries again."
 	case !hasNotice && state.failed != "":
@@ -702,8 +704,9 @@ func (a *boardApp) paintFrameHeader(buffer *tui.Buffer, row tui.Rect, name strin
 	hit := func(h frameHit) *frameHit { return &h }
 	pieces := []framePiece{{"▌", mark, nil}, {" " + name + "  ", plain.WithModifier(tui.ModifierBold), nil}}
 	word, atShell := term.tmuxState()
+	denied := view != nil && view.condition.kind == conditionDenied
 	switch {
-	case view != nil && view.condition.kind == conditionDenied:
+	case denied || frame.kind == framedAsks:
 		pieces = append(pieces, framePiece{"○ not shown", look.role(clistyle.RoleMuted).Patch(bar), nil})
 	case atShell:
 		pieces = append(pieces, framePiece{word, look.role(clistyle.RoleBlocked).Patch(bar), nil})

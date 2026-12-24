@@ -830,7 +830,9 @@ private PTY without `TMUX`. That opens a tmux session of its own over the same w
 (`adapters/tmux/attach.go`, `View`): it changes no window, pane or size that another client sees,
 tmux ends it with its client, also after a crash, and Core's scans leave it out. Closing the frame hangs up only
 that client. A client that the person detaches closes the frame; Core's refusal stays in it, with
-the command that works. The member's state comes from its row: while it is paused, the header
+the command that works. In a split window where another pane is active, `tmt attach` asks and waits; the
+frame shows that question with its own keys (`framedAsks`) and sends the yes. Nothing that Core writes before
+tmux draws reaches the member's screen, and typing kept while connecting never answers the question. The member's state comes from its row: while it is paused, the header
 says to type `fg` and keys still reach the pane.
 
 A row says `ended` for a member with a resumable conversation and no terminal; `z` opens its ended

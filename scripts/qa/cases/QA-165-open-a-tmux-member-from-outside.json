@@ -4,16 +4,20 @@
   "area": "board",
   "severity": "medium",
   "origin": [
-    9084
+    9084,
+    9099
   ],
   "start": [
-    "The board in an ordinary terminal, and a member in tmux whose row says `z open`."
+    "The board in an ordinary terminal, and a member in tmux whose row says `z open`.",
+    "Or the member in a split window whose other pane is active, with a second tmux client of another size."
   ],
   "steps": [
-    "Select it and press z."
+    "Select it and press z.",
+    "There, answer the question with Enter or with the mouse, then end the board with kill -9."
   ],
   "expect": [
-    "Its terminal opens and takes what is typed; or the board says why not and names a command that works."
+    "Its terminal opens and takes what is typed; or the board says why not and names a command that works.",
+    "Before the answer nothing changes for the other client. After it only the active pane does; window and size stay. The board leaves no tmux session behind and the agent works on."
   ],
   "symptom": [
     "Nothing happens, and the keys go somewhere else."
@@ -50,6 +54,22 @@
       "what": "the board is outside tmux",
       "open": [
         9084
+      ]
+    },
+    {
+      "name": "z-in-split-keys",
+      "runs": 3,
+      "what": "a split window, keyboard alone",
+      "open": [
+        9099
+      ]
+    },
+    {
+      "name": "z-in-split-mouse",
+      "runs": 3,
+      "what": "a split window, answered by mouse",
+      "open": [
+        9099
       ]
     }
   ],

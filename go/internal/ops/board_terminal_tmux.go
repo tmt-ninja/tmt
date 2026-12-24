@@ -1,5 +1,10 @@
 package ops
 
+import (
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
+)
+
 // A tmux member fills the board like a built-in one, but Core has no stream of
 // it: the board runs `tmt attach` on a terminal of its own, which shows the pane
 // without a change for the other tmux clients. Closing the frame ends that client and nothing else.
@@ -52,4 +57,24 @@ func (l *TerminalLink) Left(refusal string) BoardEvent {
 			a.closeMemberFrame()
 		}
 	}}
+}
+
+// Asks is the question of `tmt attach` in a split window.
+func (l *TerminalLink) Asks() BoardEvent { return l.event(streamEvent{kind: "asks"}) }
+
+// activateFramed is the person's yes: the member's pane becomes the active one.
+func (a *boardApp) activateFramed() {
+	open := a.terminal.open
+	if open == nil || open.view.condition.kind != conditionAsks {
+		return
+	}
+	if open.stream.InputAt(open.attempt, []byte(ptyprotocol.ActivateYes)) {
+		a.terminal.setNotice(open.identity, nil)
+		open.view.condition = condition{kind: conditionConnecting, attempt: 1}
+	}
+}
+
+func (a *boardApp) activateWords(name string) (question, elsewhere string) {
+	return name + " is not the active pane of its tmux window. To show it here, that pane becomes the active one for everybody who looks at this window.",
+		"or in a terminal: " + flavor.Binary + " focus -- " + ShellWord(name)
 }

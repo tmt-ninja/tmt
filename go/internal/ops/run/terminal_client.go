@@ -19,6 +19,8 @@ const (
 	clientCols, clientRows = 80, 24
 	// clientEnds is how long a client whose terminal closed may take to leave.
 	clientEnds = time.Second
+	// clientSays is more than Core writes before tmux draws.
+	clientSays = 16 << 10
 )
 
 // serveClient runs argv on a private terminal and shows it. The
@@ -71,18 +73,32 @@ func serveClient(ctx context.Context, argv []string, link *ops.TerminalLink, del
 	}()
 
 	link.Snapshot(ptyprotocol.Size{Cols: clientCols, Rows: clientRows}, nil)
-	var first strings.Builder
-	chunk := make([]byte, ptyprotocol.MaxOutput)
+	var said strings.Builder
+	chunk, tmux, asked := make([]byte, ptyprotocol.MaxOutput), false, false
 	for {
 		n, err := master.Read(chunk)
-		if n > 0 {
-			if first.Len() < 4096 {
-				first.Write(chunk[:n])
+		if event, ok := func() (ops.BoardEvent, bool) {
+			if tmux {
+				link.Output(chunk[:n])
+				return link.Show(), true
 			}
-			link.Output(chunk[:n])
-			if !deliver(link.Show()) {
-				break
+			// Core's own words are said by the frame, never drawn as the member's.
+			said.Write(chunk[:n])
+			text := said.String()
+			if at := clientDraws.FindStringIndex(text); at != nil || len(text) > clientSays {
+				if tmux = true; at != nil {
+					text = text[at[0]:]
+				}
+				link.Output([]byte(text))
+				return link.Show(), true
 			}
+			if !asked && strings.HasSuffix(text, ptyprotocol.ActivateQuestion) {
+				asked = true
+				return link.Asks(), true
+			}
+			return ops.BoardEvent{}, false
+		}(); n > 0 && ok && !deliver(event) {
+			break
 		}
 		if err != nil {
 			break
@@ -98,11 +114,14 @@ func serveClient(ctx context.Context, argv []string, link *ops.TerminalLink, del
 	if ctx.Err() != nil || err == nil {
 		return ""
 	}
-	if text := refusalOf(first.String()); text != "" {
+	if text := refusalOf(said.String()); text != "" {
 		return text
 	}
 	return refused
 }
+
+// clientDraws is the first terminal control of tmux. Core only styles its words.
+var clientDraws = regexp.MustCompile(`\x1b(?:[^\[]|\[[0-9;]*[^0-9;m])`)
 
 var clientStyle = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 

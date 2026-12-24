@@ -86,7 +86,7 @@ Closing this terminal leaves it running; `tmt ls`, `talk`, `reply`, `check`,
 refuses and never falls back. `tmt attach <name-or-UUID>` enters a built-in
 member's terminal; plain `tmt focus <name-or-UUID>` does the same. Outside tmux, both also
 show a tmux member. `attach` only looks: other clients keep their window, pane and size, and it
-refuses when another pane of that window is the active one. `focus` goes there, as
+asks once before another pane of a split window becomes the active one for everybody. `focus` goes there, as
 `tmux attach` does. Inside another tmux server they name the command that works. It requires a
 terminal and refuses JSON. Attachment first paints the current screen (no
 scrollback), then follows live output. Ctrl-\

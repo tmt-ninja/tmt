@@ -41,7 +41,9 @@ func (c Client) Attach(ctx context.Context, pane ports.PaneRef, in, out, diagnos
 // View shows a pane in this terminal and changes nothing that another client
 // sees: the view has a session of its own with its own current window, does not
 // take part in the window's size, and ends with its client, however that ends.
-func (c Client) View(ctx context.Context, pane ports.PaneRef, in, out, diagnostics *os.File) error {
+// Only with activate, which a person agreed to, does the pane become the active
+// one of its window; without it such a pane is ErrViewOtherPane.
+func (c Client) View(ctx context.Context, pane ports.PaneRef, activate bool, in, out, diagnostics *os.File) error {
 	if !validPane(pane.PaneID) {
 		return errAttachTarget
 	}
@@ -57,17 +59,22 @@ func (c Client) View(ctx context.Context, pane ports.PaneRef, in, out, diagnosti
 	if tooOldForView(row[3]) {
 		return ErrViewOldTmux
 	}
-	if row[2] != "1" {
+	if row[2] != "1" && !activate {
 		return ErrViewOtherPane
 	}
 	name := viewPrefix + strings.ToLower(rand.Text())
 	target := "=" + name + ":"
-	return c.interactive(ctx, pane, in, out, diagnostics,
+	words := []string{
 		"new-session", "-t", row[0], "-s", name, "-f", "ignore-size", ";",
 		"set-option", "-t", target, "destroy-unattached", "on", ";",
 		"set-option", "-t", target, "detach-on-destroy", "on", ";",
 		"set-option", "-t", target, "status", "off", ";",
-		"select-window", "-t", target+row[1])
+		"select-window", "-t", target + row[1],
+	}
+	if row[2] != "1" {
+		words = append(words, ";", "select-pane", "-Z", "-t", pane.PaneID)
+	}
+	return c.interactive(ctx, pane, in, out, diagnostics, words...)
 }
 
 var tmuxVersion = regexp.MustCompile(`^(?:next-)?(\d+)\.(\d+)`)

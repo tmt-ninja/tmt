@@ -81,6 +81,8 @@ const (
 	conditionLost
 	// conditionDenied: Core would not show a tmux member here, and says why.
 	conditionDenied
+	// conditionAsks: `tmt attach` waits for the person's yes.
+	conditionAsks
 )
 
 // condition is what the open stream is doing.
@@ -113,6 +115,7 @@ const (
 	hitMenu
 	hitResume
 	hitRelaunch
+	hitActivate
 	hitColab
 	hitMember
 	hitChecklist
@@ -408,7 +411,7 @@ func (t *terminalTab) modes() vt100.Modes {
 
 // streamEvent is what the stream reader reports.
 type streamEvent struct {
-	kind     string // connecting, screen, exited, evicted, refused, lost, denied, input-not-sent, input-unconfirmed
+	kind     string // connecting, screen, exited, evicted, refused, lost, denied, asks, input-not-sent, input-unconfirmed
 	attempt  uint32
 	screen   *programScreen
 	exit     ptyprotocol.Exit
@@ -457,9 +460,9 @@ func (t *terminalTab) apply(epoch uint64, event streamEvent) bool {
 		}
 		open.view.condition = condition{kind: conditionLost, lost: event.lost}
 	case "denied":
-		// What is on the screen is Core's own message.
-		open.view.screen = nil
 		open.view.condition = condition{kind: conditionDenied, lost: event.lost}
+	case "asks":
+		open.view.condition = condition{kind: conditionAsks}
 	case "input-not-sent":
 		notice := noticeNotSent
 		return t.setNotice(identity, &notice)

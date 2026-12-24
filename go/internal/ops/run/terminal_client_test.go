@@ -56,7 +56,7 @@ func TestClientTakesInputAndLeavesWithTheFrame(t *testing.T) {
 	defer cancel()
 	seen, left := make(chan struct{}, 64), make(chan string, 1)
 	go func() {
-		left <- serveClient(ctx, []string{"/bin/sh", "-c", "stty -echo; echo ready; read word; echo got-$word; sleep 60"}, link,
+		left <- serveClient(ctx, []string{"/bin/sh", "-c", "stty -echo; printf '\\033[?1hready\\n'; read word; echo got-$word; sleep 60"}, link,
 			func(ops.BoardEvent) bool { seen <- struct{}{}; return ctx.Err() == nil })
 	}()
 	has := func(text string) {
@@ -87,4 +87,44 @@ func TestClientTakesInputAndLeavesWithTheFrame(t *testing.T) {
 	if text := waitText(t, left); text != "" {
 		t.Fatalf("closing the frame says %q", text)
 	}
+}
+
+func TestClientAsksBeforeItDraws(t *testing.T) {
+	link := ops.NewTerminalLink(8)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	seen, left := make(chan struct{}, 64), make(chan string, 1)
+	script := "stty -echo; printf 'worker is not the active pane\\n" + ptyprotocol.ActivateQuestion + "'; read word; printf '\\033[?1h'; echo said-$word; read end"
+	go func() {
+		left <- serveClient(ctx, []string{"/bin/sh", "-c", script}, link, func(ops.BoardEvent) bool { seen <- struct{}{}; return true })
+	}()
+	next := func() {
+		t.Helper()
+		select {
+		case <-seen:
+		case <-time.After(10 * time.Second):
+			t.Fatal("nothing was shown")
+		}
+	}
+	line := func() string {
+		cells, _ := link.Line(0)
+		var text strings.Builder
+		for _, cell := range cells {
+			text.WriteString(cell.Text)
+		}
+		return strings.TrimSpace(text.String())
+	}
+	next()
+	if text := line(); text != "" {
+		t.Fatalf("the question is drawn as the member's screen: %q", text)
+	}
+	link.Input([]byte(ptyprotocol.ActivateYes))
+	for range 8 {
+		if next(); line() == "said-y" {
+			link.Input([]byte("\n"))
+			waitText(t, left)
+			return
+		}
+	}
+	t.Fatalf("after the answer the screen says %q", line())
 }
