@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 type restoreLiveSession struct {
@@ -24,13 +25,25 @@ type restoreSessionPlan struct {
 	recorded   SnapshotSession
 	action     string
 	name       string
+	session    string // the live session to complete
 	seedWindow string
 	bootstrap  *uint64
 	links      []restoreLink
 }
 
-// restoreUnfinished marks a session whose restore has not completed.
+// restoreUnfinished starts the mark of a session whose restore has not
+// completed. The saved session it stands for follows, so the next restore
+// completes it instead of opening another one beside it.
 const restoreUnfinished = "unfinished"
+
+func unfinishedFrom(server SnapshotServer, id string) string {
+	return restoreUnfinished + " " + restoredFrom(server, id)
+}
+
+// bootstrapMark names the placeholder pane of a session under construction.
+func bootstrapMark(server SnapshotServer, id string) string {
+	return "bootstrap " + restoredFrom(server, id)
+}
 
 // restoredFrom names a session or pane by the server it was saved on. It stays
 // the same in every snapshot of that server, so a later restore recognises
@@ -50,7 +63,7 @@ func openSession(snapshot Snapshot, session SnapshotSession, live []restoreLiveS
 	marker := restoredFrom(snapshot.Server, session.ID)
 	return slices.ContainsFunc(live, func(row restoreLiveSession) bool {
 		return row.marker == marker || sameServer && row.id == session.ID ||
-			row.name == session.Name && row.marker != "" && row.marker != restoreUnfinished
+			row.name == session.Name && row.marker != "" && !strings.HasPrefix(row.marker, restoreUnfinished)
 	})
 }
 
@@ -75,8 +88,14 @@ func planRestoreSessions(snapshot Snapshot, live []restoreLiveSession, sameServe
 			result = append(result, item)
 			continue
 		}
+		unfinished := slices.IndexFunc(live, func(row restoreLiveSession) bool {
+			return row.marker == unfinishedFrom(snapshot.Server, session.ID)
+		})
 		found, exists := byName[session.Name]
-		if found.freshWindow != nil {
+		if unfinished >= 0 {
+			item.action, item.name, item.session = "complete", live[unfinished].name, live[unfinished].id
+			found = restoreLiveSession{}
+		} else if found.freshWindow != nil {
 			item.action = "merge"
 		} else {
 			item.action = "create"

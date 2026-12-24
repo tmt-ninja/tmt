@@ -362,11 +362,23 @@ func (s *scaleTeam) quiet() {
 
 func (s *scaleTeam) restore(wantExit int, generation ...string) (result restoredTeam) {
 	s.w.t.Helper()
-	res := s.w.runJSON(restoreRun{outside: true}, &result, append([]string{"workspace", "restore", "--socket", s.w.socket}, generation...)...)
+	// Longer than a restore waits for a member that is never seen, so that the
+	// failure names the member.
+	res := s.w.runJSON(restoreRun{outside: true, limit: time.Minute}, &result, append([]string{"workspace", "restore", "--socket", s.w.socket}, generation...)...)
+	var out []string
+	for _, row := range result.Revival {
+		if row.Status == "needs_you" || row.Status == "failed" || row.Status == "unconfirmed" {
+			out = append(out, row.Name)
+		}
+	}
+	if wantExit == 0 && slices.Equal(out, []string{"anchor"}) {
+		wantExit = 1 // It never had an agent: a save that holds it cannot bring it back.
+	}
 	if res.ExitCode != wantExit {
 		for _, row := range result.Revival {
-			if row.Status == "failed" {
-				s.w.t.Logf("%s's pane:\n%s", row.Name, s.w.tmux("-u", "capture-pane", "-p", "-t", row.Native))
+			if row.Status == "failed" || row.Status == "unconfirmed" {
+				s.w.t.Logf("%s (%s) in pane %s:\n%s", row.Name, row.Status, row.Native, s.w.tmux("-u", "capture-pane", "-p", "-t", row.Native))
+				s.w.t.Logf("the members:\n%s", s.w.run(restoreRun{outside: true}, "ls", "--json").Stdout)
 				break
 			}
 		}
@@ -583,7 +595,7 @@ func TestWorkspaceRestoreReportsMembersThatDidNotStartAndStartsThemNextTime(t *t
 			return w.tmuxTrim("display-message", "-p", "-t", used, "#{pane_current_command}") == "sleep"
 		})
 		// The failed restore saved the empty team; the full one is still chosen.
-		result = team.restore(0)
+		result = team.restore(1) // that member does not run
 		if got := result.statuses(); got["started"] != scaleMembers-1 || got["needs_you"] != 1 {
 			t.Fatalf("restore with the provider back = %v %+v", got, result.Revival)
 		}

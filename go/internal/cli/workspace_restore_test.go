@@ -246,6 +246,9 @@ func (r *workspaceRestoreFixtureRunner) Run(ctx context.Context, spec ports.Proc
 		words := strings.Fields(args[len(args)-2])
 		args = nil
 		for _, word := range words {
+			if word == ";" {
+				break // The first command of a call says what it is for.
+			}
 			decoded, err := strconv.Unquote(word)
 			if err != nil {
 				return result, nil
