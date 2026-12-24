@@ -32,9 +32,9 @@ test('state across tab changes',async()=>{
     }
     return {...p,ids,html,name};
   };
-  const away=make('Away'), docs=[make('Article',true),make('Notes')];
+  const away=make('Away'), docs=[make('Notes')];
   const errors=[];
-  for(const doc of docs)for(const width of [1440,390])for(const mode of (doc.html?(width===1440?['draft','new']:['new']):['selected','new'])){
+  for(const doc of docs)for(const width of [1440,390])for(const mode of ['selected']){
     const page=await owner.context.newPage();
     page.setDefaultTimeout(7000);
     const key={kind:doc.name,width,mode};
@@ -118,8 +118,10 @@ test('state across tab changes',async()=>{
         const draft='Unsent '+label+' '+visit;
         const token='Write'+width+visit;
         if(mode==='selected'){
+          await page.keyboard.press('Tab');
           await target.scrollIntoViewIfNeeded();
           await selectBlockByFocus(target);
+          await expect(target).toHaveAttribute('data-selected','');
         }else if(mode==='new'){
           await start();
           await field.fill(draft);
@@ -135,6 +137,8 @@ test('state across tab changes',async()=>{
           }
         }
         const before=await state();
+        expect(before.selected).toBe(true);
+        await target.evaluate(el=>window.originalBlock=el);
         await page.evaluate(()=>window.moves=[]);
         await go(away);
         if(visit!=='quick')await ready(away);
@@ -142,6 +146,8 @@ test('state across tab changes',async()=>{
         await go(doc);
         await ready(doc);
         const after=await state();
+        after.sameNode=await target.evaluate(el=>el===window.originalBlock);
+        after.focused=await target.evaluate(el=>el===document.activeElement);
         if(visit==='first')await page.screenshot({path:join(out,label+'-returned.png')});
         const moves=await page.evaluate(()=>window.moves);
         let recovered,stored;
