@@ -517,6 +517,33 @@ test.describe('guest page', () => {
       await expect(page.locator('.discussion-quote q')).toHaveText('The new');
     });
 
+  // The browser tells of a selection up to a frame after the key (#9168).
+  test('comments on all the words when Tab comes right after the last key', async ({ page }) => {
+    await page.addInitScript(() => {
+      let hold = false;
+      addEventListener('hold', () => (hold = true));
+      addEventListener(
+        'selectionchange',
+        (event) => hold && event.stopImmediatePropagation(),
+        true,
+      );
+    });
+    await guest(page);
+    await block(page, INTRO)
+      .getByText('The new sign-up')
+      .click({ position: { x: 4, y: 8 } });
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Shift+ArrowRight');
+    const annotate = page.getByTestId('selection-ask').getByRole('button');
+    await expect(annotate).toBeVisible();
+    await page.evaluate(() => dispatchEvent(new Event('hold')));
+    for (let n = 1; n < 7; n++) await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('Tab');
+    await expect(annotate).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.annotation-quote')).toHaveText('The new');
+  });
+
   test('a comment that was not sent stays in its field', async ({ page }) => {
     await guest(page, 'comments');
     await page.getByRole('button', { name: 'Comments (1)' }).click();
