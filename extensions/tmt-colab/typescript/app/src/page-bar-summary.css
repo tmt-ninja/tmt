@@ -49,7 +49,7 @@
   .tmt-ui-topbar-title-chips:has(.page-bar-summary) {
     display: flex;
   }
-  .tmt-ui-topbar-title-chips:has(.page-bar-summary) > :not(.page-bar-summary),
+  .tmt-ui-topbar-title-chips > :not(.page-bar-summary),
   .page-bar-labels {
     display: none;
   }

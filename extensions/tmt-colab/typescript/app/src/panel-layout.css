@@ -62,12 +62,12 @@
   ) {
   /* Not a scroller any more, so no scroll offset from the list it held can clip the window's top. */
   overflow: clip;
+  --colab-annotation-sent: 1;
 }
-.discussion-region[data-panel='comments']:has(
-    > .discussion-annotation > .annotation-new:not([hidden]) [data-testid='comment-echo']
-  )
-  > :not(.discussion-annotation) {
-  display: none;
+@container style(--colab-annotation-sent: 1) {
+  .discussion-region[data-panel='comments'] > :not(.discussion-annotation) {
+    display: none;
+  }
 }
 .discussion-annotation:has(> .annotation-new:not([hidden]) [data-testid='comment-echo']) {
   flex: 1;
@@ -76,7 +76,8 @@
   padding: 0 var(--tmt-ui-space-l);
   border-bottom: 0;
 }
-.discussion-annotation:has(> .annotation-new:not([hidden]) [data-testid='comment-echo']) > * {
+.discussion-annotation:has(> .annotation-new:not([hidden]) [data-testid='comment-echo'])
+  > .annotation-new {
   flex: 1;
   min-height: 0;
 }

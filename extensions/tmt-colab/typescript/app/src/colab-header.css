@@ -401,7 +401,7 @@ button.colab-work-number:focus-visible {
   :is(.tmt-ui-topbar-lead, .tmt-ui-topbar-controls) {
   pointer-events: none;
 }
-.tmt-ui-topbar:has(.colab-document-tabs) :is(.tmt-ui-topbar-status, .tmt-ui-topbar-actions) > * {
+.tmt-ui-topbar :is(.tmt-ui-topbar-status, .tmt-ui-topbar-actions) > * {
   pointer-events: auto;
 }
 /* A phone's title too: only the name takes the pointer, not the room kept for it. */

@@ -148,7 +148,9 @@ button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(
 .tmt-block:has(> .tmt-block-insert[data-sheet]) {
   z-index: 21;
 }
-.tmt-block:has(> .tmt-block-insert[data-sheet]) > :not(.tmt-block-insert, .tmt-block-handle) {
+/* Named by an attribute, not by `:has()`: one `:has()` rule that ends in "any child" makes every
+   element that comes or goes restyle the whole page (#9038). */
+.tmt-block[data-sheet-open] > :not(.tmt-block-insert, .tmt-block-handle) {
   position: relative;
   z-index: 2;
 }

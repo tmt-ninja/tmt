@@ -1015,6 +1015,10 @@ const BlockRow = memo(function BlockRow({
       data-block-file-failure={JSON.stringify(rest.uploads?.get(block.id)?.diagnostic)}
       data-deleted-draft={rest.drafts?.has(block.id) || undefined}
       data-topic={topic}
+      data-sheet-open={
+        (matchMediaNarrow() && (rest.menu?.id === block.id || rest.blockMenu?.id === block.id)) ||
+        undefined
+      }
       label={blockLabel(block)}
       kind={KIND[block.type]}
       level={block.type === 'heading' ? headingLevel(block) : undefined}
@@ -1321,6 +1325,7 @@ function clickedAt(
 
 /** The page's phone width, where its blocks have no gutter (the stage's 8px inset). */
 const NARROW = '(max-width: 640px)';
+const matchMediaNarrow = () => typeof matchMedia === 'function' && matchMedia(NARROW).matches;
 /** What fits a tall window at the smallest block, and how many blocks each later step adds. */
 const [FIRST, STEP] = [24, 40];
 /** The first screen is drawn first, then the rest in short steps (#9038). A page left further down
