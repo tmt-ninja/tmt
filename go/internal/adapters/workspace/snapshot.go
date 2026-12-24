@@ -22,6 +22,9 @@ type Snapshot struct {
 	Sessions     []SnapshotSession `json:"sessions"`
 	Windows      []SnapshotWindow  `json:"windows"`
 	Panes        []SnapshotPane    `json:"panes"`
+	// Listed says that the release which wrote this also keeps the list of owed
+	// members. An older release ignores it.
+	Listed bool `json:"listed,omitzero"`
 }
 
 type SnapshotServer struct {
@@ -63,6 +66,8 @@ type SnapshotPane struct {
 	Cwd      string            `json:"cwd"`
 	Identity *SnapshotIdentity `json:"identity"`
 	Command  *SnapshotCommand  `json:"command"`
+	// StandsFor is the saved pane that a restore opened this one for.
+	StandsFor string `json:"standsFor,omitzero"`
 }
 
 type SnapshotIdentity struct {
@@ -77,6 +82,8 @@ type SnapshotIdentity struct {
 	// Unverified says what the pane could not prove when this member was saved
 	// from the record alone. A release that does not know it ignores it.
 	Unverified *string `json:"unverified,omitempty"`
+	// Ended says that the member's agent had ended before this save.
+	Ended bool `json:"ended,omitzero"`
 }
 
 type SnapshotCommand struct {
@@ -194,9 +201,13 @@ func (d *snapshotDecoder) identity(value jsontext.Value) SnapshotIdentity {
 	if reason, found := obj["unverified"]; found {
 		unverified = snapshotNullable(reason, d.text)
 	}
+	ended := false
+	if value, found := obj["ended"]; found {
+		ended = d.boolean(value)
+	}
 	return SnapshotIdentity{
-		Unverified: unverified,
-		ID:         d.text(obj["id"]), Name: d.text(obj["name"]), Lifetime: d.text(obj["lifetime"]), Binding: d.text(obj["binding"]),
+		Unverified: unverified, Ended: ended,
+		ID: d.text(obj["id"]), Name: d.text(obj["name"]), Lifetime: d.text(obj["lifetime"]), Binding: d.text(obj["binding"]),
 		Harness: snapshotNullable(obj["harness"], d.text), Session: snapshotNullable(obj["session"], d.text),
 		Mode: snapshotNullable(obj["mode"], d.text), Channel: snapshotNullable(obj["channel"], d.boolean),
 	}
@@ -276,11 +287,18 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		}),
 		Panes: snapshotList(&d, doc["panes"], func(value jsontext.Value) SnapshotPane {
 			obj := d.object(value)
-			return SnapshotPane{ID: d.text(obj["id"]), Window: d.text(obj["window"]), Index: d.number(obj["index"]),
+			standsFor := ""
+			if value, found := obj["standsFor"]; found {
+				standsFor = d.text(value)
+			}
+			return SnapshotPane{StandsFor: standsFor, ID: d.text(obj["id"]), Window: d.text(obj["window"]), Index: d.number(obj["index"]),
 				Left: d.number(obj["left"]), Top: d.number(obj["top"]), Width: d.number(obj["width"]), Height: d.number(obj["height"]),
 				Cwd: d.text(obj["cwd"]), Identity: snapshotNullable(obj["identity"], d.identity),
 				Command: snapshotNullable(obj["command"], d.command)}
 		}),
+	}
+	if value, found := doc["listed"]; found {
+		snapshot.Listed = d.boolean(value)
 	}
 	if d.invalid || !snapshot.consistent() {
 		return Snapshot{}, errSnapshot

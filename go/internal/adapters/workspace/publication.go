@@ -46,16 +46,21 @@ func PublishRecorded(root home.Root, snapshot Snapshot) (bool, error) {
 
 func (store *publicationStore) commitCapture(snapshot Snapshot, previous *Document, catalogue *Catalogue) (bool, error) {
 	socket := snapshot.Server.Socket
+	snapshot.Listed = true
 	body, err := EncodeSnapshot(snapshot)
 	if err != nil {
 		return false, err
 	}
 	if previous != nil {
 		sameCapture := previous.Snapshot
-		sameCapture.CapturedAtMs = snapshot.CapturedAtMs
+		sameCapture.CapturedAtMs, sameCapture.Listed = snapshot.CapturedAtMs, true
 		old, err := EncodeSnapshot(sameCapture)
-		if err != nil || bytes.Equal(old, body) {
+		if err != nil {
 			return false, err
+		}
+		if bytes.Equal(old, body) {
+			repairOwed(store, catalogue, tmuxOwed(socket))
+			return false, nil
 		}
 	}
 	if catalogue != nil {
@@ -74,18 +79,33 @@ func (store *publicationStore) commitCapture(snapshot Snapshot, previous *Docume
 			if err != nil {
 				return false, err
 			}
-			catalogue.append(entry)
+			catalogue.appendJudged(entry, false)
 		}
 	}
 	entry, err := store.retain(body, snapshot.CapturedAtMs, len(snapshot.Panes), snapshot.agentCount())
 	if err != nil {
 		return false, err
 	}
-	catalogue.append(entry)
-	return store.commitGeneration(catalogue, body, func(name string) (string, error) {
+	owed, _, _ := loadOwed(store.directory, catalogue, tmuxOwed(socket))
+	catalogue.appendJudged(entry, owed.misses(snapshot))
+	published, err := store.commitGeneration(catalogue, body, func(name string) (string, error) {
 		document, err := acquireSnapshot(store.directory, socket, name)
 		return document.Digest, err
 	})
+	if published {
+		// The generation is safe. When the list cannot follow, the next reader
+		// takes the generation in.
+		owed.take(snapshot, entry.ID)
+		_ = store.writeOwed(owed.wire(tmuxOwed(socket)))
+	}
+	return published, err
+}
+
+// repairOwed writes a list that an earlier save could not write.
+func repairOwed[S savedCapture[S]](store *publicationStore, catalogue *Catalogue, codec owedCodec[S]) {
+	if list, stale, _ := loadOwed(store.directory, catalogue, codec); stale && list.generation != "" {
+		_ = store.writeOwed(list.wire(codec))
+	}
 }
 
 // keepNamesWithin bounds the wait for another writer of the same store.
@@ -141,8 +161,17 @@ func KeepRecordedNames(ctx context.Context, root home.Root, socket string) error
 	if err != nil {
 		return err
 	}
+	owed, _, _ := loadOwed(store.directory, catalogue, tmuxOwed(socket))
 	if !catalogue.follow(document.Generation.ID, entry) {
 		return nil
+	}
+	// Their bindings say that nobody took them out.
+	if owed.add(document.Snapshot, func(member SnapshotIdentity) bool {
+		return member.Unverified != nil && *member.Unverified == paneUnnamed
+	}) {
+		if err := store.writeOwed(owed.wire(tmuxOwed(socket))); err != nil {
+			return err
+		}
 	}
 	if err := store.commitCatalogue(catalogue); err != nil {
 		return err
@@ -332,19 +361,8 @@ func (s *publicationStore) commitGeneration(catalogue *Catalogue, body []byte, r
 	return true, nil
 }
 
-func (c *Catalogue) append(entry Generation) {
-	var previous Generation
-	if len(c.Entries) != 0 {
-		previous = c.Entries[len(c.Entries)-1]
-	}
-	if c.Protected != nil {
-		previous, _ = c.Find(*c.Protected)
-	}
-	shrink := previous.Panes > 0 && entry.Panes <= previous.Panes/2 ||
-		previous.Agents > 0 && entry.Agents <= previous.Agents/2
-	c.appendJudged(entry, shrink)
-}
-
+// appendJudged adds a generation. A shrink lacks a member that is owed; the
+// generation before it stays protected.
 func (c *Catalogue) appendJudged(entry Generation, shrink bool) {
 	if _, exists := c.Find(entry.ID); exists {
 		return

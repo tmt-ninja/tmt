@@ -26,6 +26,7 @@ type restoreSessionPlan struct {
 	action     string
 	name       string
 	session    string // the live session to complete
+	joins      bool   // the live session keeps its own mark
 	seedWindow string
 	bootstrap  *uint64
 	links      []restoreLink
@@ -69,7 +70,9 @@ func openSession(snapshot Snapshot, session SnapshotSession, live []restoreLiveS
 
 // planRestoreSessions allocates names and links after geometry admission. Only
 // windows created by this invocation can become reusable shared windows.
-func planRestoreSessions(snapshot Snapshot, live []restoreLiveSession, sameServer bool) ([]restoreSessionPlan, error) {
+//
+// The rest of a workspace joins the live session of its name, whoever made it.
+func planRestoreSessions(snapshot Snapshot, live []restoreLiveSession, sameServer, rest bool) ([]restoreSessionPlan, error) {
 	result := make([]restoreSessionPlan, 0, len(snapshot.Sessions))
 	created := make(map[string]bool, len(snapshot.Windows))
 	taken := make(map[string]bool)
@@ -83,6 +86,15 @@ func planRestoreSessions(snapshot Snapshot, live []restoreLiveSession, sameServe
 
 	for _, session := range snapshot.Sessions {
 		item := restoreSessionPlan{recorded: session, name: session.Name}
+		if there, exists := byName[session.Name]; rest && exists && there.freshWindow == nil {
+			item.action, item.session, item.joins = "complete", there.id, true
+			for _, link := range session.Windows {
+				item.links = append(item.links, restoreLink{index: link.Index, window: link.Window, create: !created[link.Window]})
+				created[link.Window] = true
+			}
+			result = append(result, item)
+			continue
+		}
 		if openSession(snapshot, session, live, sameServer) {
 			item.action = "skip_existing"
 			result = append(result, item)

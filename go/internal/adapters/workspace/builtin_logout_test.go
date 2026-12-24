@@ -60,7 +60,9 @@ func TestWorkspaceBuiltinLogoutKeepsTheFullBaselineDownToNoMembers(t *testing.T)
 		}
 	}
 	baseline, err := AcquireBuiltin(root, "")
-	want, encodeErr := EncodeBuiltin(members(1, "a", "b", "c", "d"))
+	full := members(1, "a", "b", "c", "d")
+	full.Listed = true
+	want, encodeErr := EncodeBuiltin(full)
 	if err != nil || encodeErr != nil || !baseline.entry.Protected || !bytes.Equal(bytes.TrimSuffix(baseline.bytes, []byte("\n")), want) {
 		t.Fatalf("the baseline after logout = %s (%+v, %v, %v), want all four members", baseline.bytes, baseline.entry, err, encodeErr)
 	}
