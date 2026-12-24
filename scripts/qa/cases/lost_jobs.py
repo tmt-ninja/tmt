@@ -70,14 +70,15 @@ def slept(w):
     at, name = minute(2)
     job(w, 'over-the-sleep', '--at', name)
     job(w, 'each-minute', '--every', '1m')
-    clock(w)
+    w.must('service', 'start')
+    until('the clock', lambda: any(' __clock' in line for line in w.programs().values()))
     if time.time() > at - 5:
         raise NotTested('the setup took too long')
     asleep = list(w.programs())
     signal_all(asleep, signal.SIGSTOP)
     time.sleep(at + 390 - time.time())  # A clock that forgets looks back five minutes.
-    if w.deliveries('over-the-sleep'):
-        raise NotTested('the job ran during the sleep')
+    if json.loads(w.must('tick', 'status', '--json')).get('state') == 'running':
+        raise NotTested('the clock did not sleep')
     woke, before = time.time(), len(w.deliveries('each-minute'))
     signal_all(asleep, signal.SIGCONT)
     time.sleep(100)

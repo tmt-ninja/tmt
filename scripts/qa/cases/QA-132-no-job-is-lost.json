@@ -26,8 +26,13 @@
   ],
   "control": "The clock runs before the change, and at least one of the jobs that are due together runs.",
   "proof": {
-    "fails_on": [],
-    "passes_on": []
+    "fails_on": [
+      "fe22bca6d0 for together (5 of 16 never ran), slept (the job never ran) and stop-start (2 of 45 left no clock), one run each"
+    ],
+    "passes_on": [
+      "380ba07fd9 (#8963) for all three, one run each"
+    ],
+    "by": "core-remote"
   },
   "needs": {
     "platform": [
