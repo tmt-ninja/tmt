@@ -70,8 +70,8 @@ func (w *restartWorld) begin(name, tool, words string) string {
 // idle waits for the member's agent in a pane.
 func (w *restartWorld) idle(name, tool, pane string) {
 	w.t.Helper()
-	if tool == "codex" {
-		w.say(pane, "hello") // Codex reports its session in its first turn.
+	if tool == "codex" || tool == "agy" {
+		w.say(pane, "hello") // They report their session in the first turn.
 	}
 	var member listedMember
 	defer func() {
@@ -98,7 +98,7 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 	bin := t.TempDir()
 	tmt := filepath.Join(bin, flavor.Binary)
 	buildPrivateFixture(t, t.Context(), tmt, "../../cmd/tmt")
-	for _, name := range []string{"claude", "codex"} {
+	for _, name := range []string{"claude", "codex", "agy", "pi"} {
 		buildPrivateFixture(t, t.Context(), filepath.Join(bin, name), "../../test/fixtures/fakeagent")
 	}
 	tmuxtest.TraceWrapper(t, bin)
@@ -180,6 +180,20 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 		w.done(w.restart("worker", "--driver", "codex"))
 		w.gave(4, "codex", "-s", "read-only", "-a", "untrusted")
 	})
+	for tool, words := range map[string][]string{"agy": {"--mode", "plan", "--sandbox"}, "pi": {"--tools", "read,grep", "--no-skills"}} {
+		run(tool+" at a restart and a resume", func(t *testing.T, w *restartWorld) {
+			pane := w.begin("worker", tool, strings.Join(words, " "))
+			w.done(w.restart("worker"))
+			w.gave(2, tool, words...)
+			w.idle("worker", tool, pane)
+			w.quit("worker", pane)
+			w.backAtShell(pane)
+			w.say(pane, "clear; "+w.tmt+" resume worker")
+			w.until("the resume", func() bool { return len(w.given()) == 3 })
+			w.idle("worker", tool, pane)
+			w.gave(3, tool, words...)
+		})
+	}
 	run("an option whose value is not kept", func(t *testing.T, w *restartWorld) {
 		const value = "value-that-stays-out-of-the-store"
 		pane := w.begin("worker", "claude", "--permission-mode plan --append-system-prompt "+value)

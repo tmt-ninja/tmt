@@ -208,7 +208,7 @@ func (a *agent) arguments(args []string) {
 		switch arg := args[i]; arg {
 		case "--":
 			a.prompt, i = strings.Join(args[i+1:], " "), len(args)
-		case "--resume":
+		case "--resume", "--conversation", "--session":
 			a.session, a.resumed = next(), true
 		case "resume":
 			a.resumed = true
