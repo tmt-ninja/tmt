@@ -1,0 +1,81 @@
+{
+  "id": "QA-132",
+  "title": "Answer an agent's question on the board",
+  "area": "board",
+  "severity": "high",
+  "origin": [
+    8913,
+    9008,
+    9009
+  ],
+  "start": [
+    "The board is open with one agent selected. A stand-in draws the menus of Claude Code in the agent's terminal; no provider account is used."
+  ],
+  "steps": [
+    "The agent asks for a permission. Go to the form with Enter, take the second option, \"don't ask again\", and press Enter.",
+    "The agent asks the same question once more.",
+    "In another run, type an answer into the form of a question. Meanwhile somebody closes the question in the agent's terminal. Type on, with a `!`, and press Enter."
+  ],
+  "expect": [
+    "The agent gets the option that was selected, once.",
+    "When the question comes back, the board selects what the agent's terminal selects: the first option. An Enter in that moment answers nothing.",
+    "When the form closes while the person types, the text stays, and the rest of the sentence opens no dialog and runs no command."
+  ],
+  "symptom": [
+    "\"Yes, and don't ask again\" is selected although the person never went there, and one Enter gives the permission.",
+    "The answer disappears, and a sentence with `!` opens Run command."
+  ],
+  "control": "The first answer reaches the agent, and the form takes text.",
+  "proof": {
+    "fails_on": [
+      "0a9aadd745 for again, again-tmux, stray, typed"
+    ],
+    "passes_on": [
+      "0a9aadd745 for stray-other"
+    ],
+    "by": "qa-claude-2"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "agent_form.py",
+  "variants": [
+    {
+      "name": "again",
+      "runs": 3,
+      "what": "the same permission question twice, built-in host"
+    },
+    {
+      "name": "again-tmux",
+      "runs": 3,
+      "what": "the same in tmux"
+    },
+    {
+      "name": "stray",
+      "runs": 3,
+      "what": "Enter in the moment when the question comes back"
+    },
+    {
+      "name": "stray-other",
+      "runs": 3,
+      "what": "Enter in the moment when another question appears"
+    },
+    {
+      "name": "typed",
+      "runs": 3,
+      "what": "the question closes while the person types an answer"
+    }
+  ],
+  "automated_by": "Nothing yet; the fixes of #9008 and #9009 bring their own tests"
+}
