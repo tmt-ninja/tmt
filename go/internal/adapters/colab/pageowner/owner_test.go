@@ -949,6 +949,40 @@ func TestAKilledOwnerLosesNothing(t *testing.T) {
 	t.Logf("%d kills, %d letters confirmed, %d of them in deleted blocks", rounds, len(confirmed), strings.Count(deleted, "")-1)
 }
 
+func TestOwnerBuildsForWebAssembly(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	cmd := clitest.FixtureBuild(ctx, ".")
+	cmd.Env = append(cmd.Env, "GOOS=js", "GOARCH=wasm", "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("building pageowner: %v\n%s", err, out)
+	}
+}
+
+func TestPageWithoutWriteBack(t *testing.T) {
+	store, _ := newPage(t, fourBlocks(), "laptop")
+	set := NewSet(store, nil, nil, func(err error) { t.Error(err) })
+	p, err := set.Open(t.Context(), pageID, time.UnixMilli(int64(start)))
+	must(t, err)
+	a := tab{Writer: "a"}
+	sub := joinTab(t, p, "laptop", &a)
+	typeAt(&a, 0, "A")
+	first, _ := a.next()
+	out := send(t, p, sub, &a)
+	if set.IsUnwritten(pageID) {
+		t.Fatal("unexpected write-back")
+	}
+	p, err = open(t.Context(), store, nil, &gate{}, pageID)
+	must(t, err)
+	sub, _, err = p.Join(t.Context(), "laptop", "", "a", false, 1, start)
+	must(t, err)
+	again, err := p.Change(t.Context(), sub, first, attribution(start))
+	must(t, err)
+	if again.Revision != out.Revision || pageText(p) != "AStart." || p.unwritten {
+		t.Fatal("retry after loading", again, pageText(p), p.unwritten)
+	}
+}
+
 // The newest 200 changes can be large ones. Together they are never more than a
 // page can hold, neither in memory nor in the store.
 func TestLargeChangesAreNotAllKept(t *testing.T) {

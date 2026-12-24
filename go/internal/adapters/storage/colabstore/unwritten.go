@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
@@ -16,9 +17,6 @@ import (
 const unwrittenVersion = SchemaVersion + 1
 
 const unwrittenSQL = `CREATE TABLE IF NOT EXISTS unwritten_pages(page TEXT PRIMARY KEY, FOREIGN KEY(page) REFERENCES pages(page)) WITHOUT ROWID`
-
-// ErrBehind reports content here that the page store has not followed yet.
-var ErrBehind = errors.New("the page has newer content in space.db")
 
 // MarkUnwritten says that the page store is about to take a change that is not
 // here. content is the content revision that it followed last.
@@ -33,7 +31,7 @@ func (s *Store) MarkUnwritten(ctx context.Context, key *Keyring, page, content s
 		return err
 	}
 	if now, err := contentRevision(ctx, tx, a); err != nil || now != content {
-		return errors.Join(err, ErrBehind)
+		return errors.Join(err, colabpage.ErrBehind)
 	}
 	if _, err = tx.ExecContext(ctx, unwrittenSQL); err != nil {
 		return err
@@ -56,7 +54,7 @@ func (s *Store) ClearUnwritten(ctx context.Context, key *Keyring, page, content 
 		return err
 	}
 	if now, err := contentRevision(ctx, tx, a); err != nil || now != content {
-		return errors.Join(err, ErrBehind)
+		return errors.Join(err, colabpage.ErrBehind)
 	}
 	if err = setUnwritten(ctx, tx, page, false); err != nil {
 		return err

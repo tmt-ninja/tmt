@@ -72,7 +72,7 @@ func (s *Server) allowGuests(ctx context.Context) error {
 	if s.owner.Pages == nil {
 		return errors.New("a hub needs the page store on")
 	}
-	if err := s.owner.Pages.Guests().AllowGuests(ctx); err != nil {
+	if err := s.owner.Pages.Local.AllowGuests(ctx); err != nil {
 		return err
 	}
 	s.hub.Lock()
@@ -88,7 +88,7 @@ func (s *Server) isHub() bool {
 }
 
 func (s *Server) grantOf(ctx context.Context, member string) (pagestore.Guest, error) {
-	list, err := s.owner.Pages.Guests().Guests(ctx)
+	list, err := s.owner.Pages.Local.Guests(ctx)
 	if err != nil {
 		return pagestore.Guest{}, err
 	}
@@ -134,7 +134,7 @@ func (s *Server) guestRequest(w http.ResponseWriter, r *http.Request, d colabsto
 	}
 	g, err := s.grantOf(r.Context(), d.MemberID)
 	if err == nil {
-		err = s.owner.Pages.Guests().AdmitGuest(r.Context(), g.Member, g.Page, pagestore.GuestDevice{ID: d.ID, Key: key, Revision: d.Revision}, uint64(time.Now().UnixMilli()))
+		err = s.owner.Pages.Local.AdmitGuest(r.Context(), g.Member, g.Page, pagestore.GuestDevice{ID: d.ID, Key: key, Revision: d.Revision}, uint64(time.Now().UnixMilli()))
 	}
 	if err == nil {
 		err = s.admitGuest(r.Context(), d, g.Page, colabstore.MemberRead)
@@ -595,7 +595,7 @@ func (s *Server) removeGuest(ctx context.Context, page, member string) error {
 	defer s.writer.Unlock()
 	s.hub.Lock()
 	defer s.hub.Unlock()
-	if err := s.owner.Pages.Guests().RemoveGuest(ctx, page, member, uint64(time.Now().UnixMilli())); err != nil {
+	if err := s.owner.Pages.Local.RemoveGuest(ctx, page, member, uint64(time.Now().UnixMilli())); err != nil {
 		return err
 	}
 	for g := range s.guests {

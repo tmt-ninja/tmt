@@ -209,7 +209,7 @@ func (s *Server) copyStores(ctx context.Context, folder string) (_ *pagestore.Ke
 	}
 	var key *pagestore.KeyFile
 	if s.owner.Pages != nil {
-		m, file, err := s.owner.Pages.Hold(ctx)
+		m, file, err := s.owner.Pages.Local.Hold(ctx)
 		if err != nil {
 			return nil, err
 		}

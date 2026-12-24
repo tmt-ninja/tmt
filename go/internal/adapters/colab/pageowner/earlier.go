@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 )
 
 // earlierBytes bounds the earlier texts in one answer.
@@ -16,7 +16,7 @@ var earlierBytes = 2 << 20 // tests take less
 type EarlierText struct {
 	Revision uint64        `json:"revision"`
 	At       uint64        `json:"at"`
-	Who      pagestore.Who `json:"who,omitzero"`
+	Who      colabpage.Who `json:"who,omitzero"`
 	Text     any           `json:"text"`
 }
 
@@ -24,7 +24,7 @@ type EarlierText struct {
 type Removed struct {
 	ID    string        `json:"id"`
 	At    uint64        `json:"at"`
-	Who   pagestore.Who `json:"who,omitzero"`
+	Who   colabpage.Who `json:"who,omitzero"`
 	Block object        `json:"block"`
 	Under int           `json:"under"` // how many blocks are under it
 }
@@ -121,9 +121,9 @@ func (p *Page) RemovedBlocks(ctx context.Context, s *Sub, now uint64) ([]Removed
 }
 
 // named is who it was as a reader sees it: nobody without a name.
-func named(w pagestore.Who) pagestore.Who {
+func named(w colabpage.Who) colabpage.Who {
 	if w.Name == "" {
-		return pagestore.Who{}
+		return colabpage.Who{}
 	}
-	return pagestore.Who{Name: w.Name, Agent: w.Agent}
+	return colabpage.Who{Name: w.Name, Agent: w.Agent}
 }

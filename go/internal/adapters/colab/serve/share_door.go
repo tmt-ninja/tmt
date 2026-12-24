@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagemcp"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
@@ -134,7 +136,7 @@ func (h *ShareService) address(ctx context.Context, page, secret, kind string) (
 		return pagestore.Address{}, pageops.ErrEnded
 	}
 	a, err := h.addresses().FindAddress(ctx, page, sha256.Sum256(raw), kind)
-	if errors.Is(err, pagestore.ErrDenied) {
+	if errors.Is(err, colabpage.ErrDenied) {
 		err = pageops.ErrEnded
 	}
 	return a, err
@@ -192,7 +194,7 @@ func (h *ShareService) guest(w http.ResponseWriter, r *http.Request, rest string
 
 func (h *ShareService) stillOpen(ctx context.Context, id string) (pagestore.Address, error) {
 	a, err := h.addresses().OpenAddress(ctx, id)
-	if errors.Is(err, pagestore.ErrDenied) {
+	if errors.Is(err, colabpage.ErrDenied) {
 		err = pageops.ErrEnded
 	}
 	return a, err

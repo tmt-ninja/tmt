@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
@@ -150,7 +151,7 @@ func (v *visit) refused(ctx context.Context, err error) error {
 		return pageops.ErrDisk
 	case errors.Is(err, colabstore.ErrCapacity):
 		return pageops.ErrFull
-	case errors.Is(err, colabstore.ErrDenied), errors.Is(err, pagestore.ErrDenied):
+	case errors.Is(err, colabstore.ErrDenied), errors.Is(err, colabpage.ErrDenied):
 		if _, e := v.h.stillOpen(ctx, v.a.ID); e != nil {
 			return e
 		}

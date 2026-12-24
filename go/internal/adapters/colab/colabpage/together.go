@@ -1,4 +1,4 @@
-package pagestore
+package colabpage
 
 import "sync"
 
@@ -35,4 +35,11 @@ func (g *Together[T]) Do(v *T, work func([]*T)) {
 		}
 	}
 	work(all)
+}
+
+// Waiting counts callers queued for the next turn.
+func (g *Together[T]) Waiting() int {
+	g.queue.Lock()
+	defer g.queue.Unlock()
+	return len(g.waiting)
 }

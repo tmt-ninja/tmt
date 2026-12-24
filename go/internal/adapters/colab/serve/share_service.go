@@ -111,7 +111,7 @@ func (h *ShareService) OpenAddresses(ctx context.Context) (n int, err error) {
 	return n, err
 }
 
-func (h *ShareService) addresses() *pagestore.Store { return h.owner.Pages.Guests() }
+func (h *ShareService) addresses() *pagestore.Store { return h.owner.Pages.Local }
 
 // Run answers until ctx ends, and then finishes what was admitted.
 func (h *ShareService) Run(ctx context.Context) error {

@@ -15,15 +15,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 type object = map[string]any
 
 var (
-	ErrDenied  = pagestore.ErrDenied
+	ErrDenied  = colabpage.ErrDenied
 	ErrTooOld  = errors.New("the change starts from a revision that is no longer kept")
 	ErrInvalid = colabschema.ErrInvalid
 	ErrOther   = errors.New("another change already has this number")
@@ -34,7 +33,7 @@ var (
 
 // What a page keeps of its last changes, for tabs that were away: the newest up
 // to mostBytes, and more while they are recent and small. Nothing older than
-// pagestore.KeptFor stays, so deleted text does not survive in here.
+// colabpage.KeptFor stays, so deleted text does not survive in here.
 const (
 	keepAge = 24 * 60 * 60 * 1000
 	// mostBytes is what a page can hold. Who missed more gets the whole page. The
@@ -50,11 +49,11 @@ type Page struct {
 	// guestFiles: see Set.TakeGuestFiles.
 	guestFiles bool
 	mu         sync.Mutex
-	store      *pagestore.Store
-	page       *pagestore.Page // its Parts are only set while it loads
+	store      Store
+	page       *colabpage.Page // its Parts are only set while it loads
 	now        state
 	subs       map[*Sub]bool
-	shared     pagestore.Together[waiting]
+	shared     colabpage.Together[waiting]
 	space      Space
 	gate       *gate
 
@@ -69,7 +68,7 @@ type Page struct {
 // Space is space.db as a page's owner needs it.
 type Space interface {
 	// MarkUnwritten lists a page there before a change is stored only here. It
-	// fails with colabstore.ErrBehind if the page's content is another one.
+	// fails with colabpage.ErrBehind if the page's content is another one.
 	MarkUnwritten(ctx context.Context, page, content string) error
 	// CatchUp lets the page store follow the page's newest content.
 	CatchUp(ctx context.Context, page string) error
@@ -82,7 +81,7 @@ type state struct {
 	sizes   map[string]int
 	bytes   int
 	changes []kept
-	writers map[string]pagestore.Writer
+	writers map[string]colabpage.Writer
 	trashed bool // a change that is not stored yet moved deleted blocks
 }
 
@@ -119,7 +118,7 @@ func decode(raw []byte, into any) error {
 	return d.Decode(into)
 }
 
-func open(ctx context.Context, store *pagestore.Store, space Space, g *gate, id string) (*Page, error) {
+func open(ctx context.Context, store Store, space Space, g *gate, id string) (*Page, error) {
 	loaded, err := store.Load(ctx, id)
 	if err != nil {
 		return nil, err
@@ -219,7 +218,7 @@ func (p *Page) Edit(ctx context.Context, from *Sub, c colabschema.PageChange, at
 		p.gate.enter()
 		p.shared.Do(w, p.together)
 		p.gate.leave()
-		if !errors.Is(w.err, colabstore.ErrBehind) || try == 3 {
+		if p.space == nil || !errors.Is(w.err, colabpage.ErrBehind) || try == 3 {
 			return w.out, w.receipt, w.err
 		}
 		if err = p.space.CatchUp(ctx, p.page.ID); err != nil {
@@ -235,7 +234,7 @@ func (p *Page) together(all []*waiting) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	next := p.now
-	var steps []*pagestore.Step
+	var steps []*colabpage.Step
 	var stored []*waiting
 	save := func() {
 		if len(steps) == 0 {
@@ -272,6 +271,9 @@ func (p *Page) together(all []*waiting) {
 // ahead makes sure that space.db names this page before a change is stored
 // only here.
 func (p *Page) ahead(ctx context.Context) error {
+	if p.space == nil {
+		return nil
+	}
 	p.last = time.Now()
 	if p.unwritten {
 		return nil
@@ -289,7 +291,7 @@ var errSavedFirst = errors.New("saved first")
 
 // prepare checks one change and makes it on s. It returns no step for a repeat
 // whose first answer was lost.
-func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step, error) {
+func (p *Page) prepare(s state, w *waiting, save func()) (state, *colabpage.Step, error) {
 	if err := w.ctx.Err(); err != nil {
 		return s, nil, err
 	}
@@ -327,7 +329,7 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 			return s, nil, errSavedFirst
 		}
 	}
-	var trash map[string]*pagestore.Trashed
+	var trash map[string]*colabpage.Trashed
 	var err error
 	names, whole := colabschema.DeletedFor(s.PageState, ops, p.page.Left.Blocks, p.page.Left.Held)
 	if !whole && len(names) > 0 {
@@ -348,7 +350,7 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 	if err != nil {
 		return s, nil, err
 	}
-	who := pagestore.Who{Name: w.from.Name, Guest: w.from.Person}
+	who := colabpage.Who{Name: w.from.Name, Guest: w.from.Person}
 	if w.from.Guest != "" {
 		theirs := func(id string) bool { return who.Guest != "" && trash[id].Who.Guest == who.Guest }
 		if err = colabschema.GuestMay(s.PageState, blocks, result, theirs, p.guestFiles); err != nil {
@@ -373,13 +375,13 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 		return s, nil, err
 	}
 	w.receipt = result.Receipt
-	step.Writer, step.Guest, step.From = name, w.from.Guest, pagestore.Writer{Device: w.from.Device, Number: c.Number, Revision: after.revision, Hash: hash}
+	step.Writer, step.Guest, step.From = name, w.from.Guest, colabpage.Writer{Device: w.from.Device, Number: c.Number, Revision: after.revision, Hash: hash}
 	after.writers = maps.Clone(s.writers)
 	after.writers[name] = step.From
 	return after, step, nil
 }
 
-func trashed(rows map[string]*pagestore.Trashed) (object, error) {
+func trashed(rows map[string]*colabpage.Trashed) (object, error) {
 	blocks := object{}
 	for id, row := range rows {
 		var block object
@@ -394,15 +396,15 @@ func trashed(rows map[string]*pagestore.Trashed) (object, error) {
 // maker made a change: a device that typed it, if that is known, and its name.
 type maker struct {
 	device string
-	who    pagestore.Who
+	who    colabpage.Who
 }
 
 // step is what a result stores, and the state after it. The result was made
 // with the rows in trash, which off has as blocks.
-func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult, trash map[string]*pagestore.Trashed, off object, by maker, at uint64) (state, *pagestore.Step, error) {
+func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult, trash map[string]*colabpage.Trashed, off object, by maker, at uint64) (state, *colabpage.Step, error) {
 	next := s
 	next.revision, next.PageState, next.sizes = applied.Revision, r.Page, maps.Clone(s.sizes)
-	step := &pagestore.Step{Parts: map[string][]byte{}, Trash: map[string]*pagestore.Trashed{}}
+	step := &colabpage.Step{Parts: map[string][]byte{}, Trash: map[string]*colabpage.Trashed{}}
 	put := func(id string, value any) error {
 		raw, err := json.Marshal(value)
 		step.Parts[id] = raw
@@ -438,7 +440,7 @@ func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult,
 		}
 		raw, e := json.Marshal(r.Off[id])
 		err = errors.Join(err, e)
-		t := &pagestore.Trashed{HiddenBlock: h, Value: raw, Who: by.who}
+		t := &colabpage.Trashed{HiddenBlock: h, Value: raw, Who: by.who}
 		if old := trash[id]; old != nil && old.HiddenBlock == h { // only its text changed
 			t.Who = old.Who
 		}
@@ -447,7 +449,7 @@ func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult,
 	for _, id := range slices.Sorted(maps.Keys(r.Replaced)) {
 		raw, e := json.Marshal(r.Replaced[id])
 		err = errors.Join(err, e)
-		v := pagestore.Version{ID: id, Value: raw, Who: by.who}
+		v := colabpage.Version{ID: id, Value: raw, Who: by.who}
 		if r.Typed[id] {
 			v.Person = by.device
 		}
@@ -458,7 +460,7 @@ func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult,
 	if err = errors.Join(err, e); err != nil {
 		return s, nil, err
 	}
-	step.Change = pagestore.Change{Revision: applied.Revision, At: at, Value: raw}
+	step.Change = colabpage.Change{Revision: applied.Revision, At: at, Value: raw}
 	next.changes = trim(append(slices.Clip(s.changes), kept{applied, at, len(raw)}), at)
 	step.KeepFrom = applied.Revision
 	if len(next.changes) > 0 {
@@ -475,7 +477,7 @@ func trim(changes []kept, now uint64) []kept {
 	for i := len(changes) - 1; i >= 0; i-- {
 		c := changes[i]
 		size += c.bytes
-		if now > c.at+pagestore.KeptFor || size > mostBytes && i < len(changes)-1 || len(changes)-i > keepChanges && (now > c.at+keepAge || size > keepBytes) {
+		if now > c.at+colabpage.KeptFor || size > mostBytes && i < len(changes)-1 || len(changes)-i > keepChanges && (now > c.at+keepAge || size > keepBytes) {
 			break
 		}
 		from = i
@@ -497,7 +499,7 @@ func (s state) since(revision uint64) (list []colabschema.AppliedChange) {
 	return list
 }
 
-func (p *Page) save(ctx context.Context, steps []*pagestore.Step, next state) error {
+func (p *Page) save(ctx context.Context, steps []*colabpage.Step, next state) error {
 	if err := p.store.Save(ctx, p.page, steps); err != nil {
 		return err
 	}
@@ -611,7 +613,7 @@ func (p *Page) join(ctx context.Context, s *Sub, fresh bool, from, now uint64) (
 			return nil, Joined{}, err
 		}
 		writers := maps.Clone(p.now.writers)
-		last, known = pagestore.Writer{Device: device}, true
+		last, known = colabpage.Writer{Device: device}, true
 		writers[writer] = last
 		p.now.writers = writers
 	}

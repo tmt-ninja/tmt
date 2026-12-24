@@ -10,15 +10,18 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
 // Pages is the page store of a space whose owner runs here.
 type Pages struct {
 	*pageowner.Set
+	Local *pagestore.Store
 	// Writer signs what is written back.
 	Writer Writer
 	// Wrote hears of each write-back, for tabs that still read signed updates.
@@ -140,7 +143,7 @@ func (o *Owner) writeBack(ctx context.Context, page string) error {
 				return content, err
 			}
 			err = o.Store.ClearUnwritten(ctx, o.Key, page, content)
-			if errors.Is(err, colabstore.ErrBehind) {
+			if errors.Is(err, colabpage.ErrBehind) {
 				err = errMoved
 			}
 			return content, err

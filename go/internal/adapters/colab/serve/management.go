@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
@@ -167,7 +168,7 @@ func (s *Server) manageFailed(w http.ResponseWriter, err error) {
 		status, code = 409, "GUEST_TAKEN"
 	case errors.Is(err, errTemplateChanged):
 		status, code = 409, "TEMPLATE_CHANGED"
-	case errors.Is(err, colabstore.ErrDenied), errors.Is(err, pagestore.ErrDenied):
+	case errors.Is(err, colabstore.ErrDenied), errors.Is(err, colabpage.ErrDenied):
 		status, code = 403, "DENIED"
 	case errors.Is(err, colabstore.ErrConflict):
 		status, code = 409, "STALE_HEAD"
