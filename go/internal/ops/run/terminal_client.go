@@ -106,13 +106,21 @@ func serveClient(ctx context.Context, argv []string, link *ops.TerminalLink, del
 		}
 	}
 	_ = master.Close()
-	select {
-	case err = <-left:
-	case <-time.After(clientEnds):
-		_ = command.Process.Kill()
-		err = <-left
+	leave := func() error {
+		select {
+		case err := <-left:
+			return err
+		case <-time.After(clientEnds):
+			_ = command.Process.Kill()
+			return <-left
+		}
 	}
-	if ctx.Err() != nil || err == nil {
+	if ctx.Err() != nil {
+		// The board goes on at once; the client takes its leave alone.
+		go func() { _ = leave() }()
+		return ""
+	}
+	if err = leave(); err == nil {
 		return ""
 	}
 	if text := refusalOf(said.String()); text != "" {

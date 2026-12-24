@@ -2,6 +2,8 @@ package run
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -127,4 +129,34 @@ func TestClientAsksBeforeItDraws(t *testing.T) {
 		}
 	}
 	t.Fatalf("after the answer the screen says %q", line())
+}
+
+// A client that takes its time to leave does not hold the board.
+func TestClosingTheFrameDoesNotWaitForTheClient(t *testing.T) {
+	link := ops.NewTerminalLink(8)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	seen, left := make(chan struct{}, 64), make(chan string, 1)
+	gone := filepath.Join(t.TempDir(), "gone")
+	script := "trap '' HUP; printf '\\033[?1h'; read end; sleep 2; : > '" + gone + "'"
+	go func() {
+		left <- serveClient(ctx, []string{"/bin/sh", "-c", script}, link, func(ops.BoardEvent) bool { seen <- struct{}{}; return true })
+	}()
+	select {
+	case <-seen:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the client never drew")
+	}
+	cancel()
+	waitText(t, left)
+	if _, err := os.Stat(gone); err == nil {
+		t.Fatal("the frame waited for the client")
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(gone); err == nil {
+			return
+		} else if time.Now().After(end) {
+			t.Fatal("the client never left")
+		}
+	}
 }

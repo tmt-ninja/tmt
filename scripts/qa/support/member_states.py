@@ -63,7 +63,10 @@ def enter(w, view, first, state, host):
     elif state == 'stays':
         open(w.home + '/stays', 'w').close()
     elif state == 'paused':
-        os.kill(first['pid'], signal.SIGSTOP)
+        if host == 'tmux':  # As a person does, so that the shell has the terminal and `fg` helps.
+            w.tmux('send-keys', '-t', w.identity('worker')['pane'], 'C-z')
+        else:
+            os.kill(first['pid'], signal.SIGSTOP)
         until('the agent to stand still', lambda: stopped(first))
     elif state in ('gone', 'crashed'):
         os.kill(first['pid'], signal.SIGKILL)

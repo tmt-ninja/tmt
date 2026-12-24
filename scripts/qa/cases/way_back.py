@@ -78,11 +78,26 @@ def by_keys(view):
     return [('z, then Enter', terminal('\r')), ('e, then Restart', edit), ('e, then Restart, again', edit)]
 
 
+def fg(view, open_it):
+    """In tmux a shell has the terminal of a paused agent, and the bar says what to type there."""
+    def way():
+        open_it()
+        if not shows(view, 'type fg', 5):
+            return False
+        view.send('fg\r', 1)
+        return True
+    return way
+
+
 def back(state, hand, host='pty'):
     def case(w):
         view, first = member_in(w, state, host)
         tried = []
-        for what, way in (by_mouse if hand == 'mouse' else by_keys)(view):
+        ways = (by_mouse if hand == 'mouse' else by_keys)(view)
+        if state == 'paused' and host == 'tmux':
+            opened = (lambda: home(view, True) and click(view, '••• Actions') and click(view, 'jump')) if hand == 'mouse' else lambda: view.send('z', 2)
+            ways = [('the terminal, then the word fg', fg(view, opened))]
+        for what, way in ways:
             done = way()
             tried.append(what if done else f'({what}: not there)')
             agent = done and reached('the agent', lambda: alive(w, first), 12)
