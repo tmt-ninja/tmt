@@ -306,7 +306,7 @@ export class Live implements PageBinding {
           this.#answerBindings = bindings;
           this.#bindingsAsked = asked;
           this.#progress = progress;
-          this.#publish();
+          this.#publish(309);
         }
       },
     );
@@ -467,7 +467,7 @@ export class Live implements PageBinding {
             )
               return;
             this.#projection = { ...this.#projection, agentActivity };
-            this.#publish();
+            this.#publish(470);
           },
           messageStateObserved: (operationId, observed) => {
             if (
@@ -483,7 +483,7 @@ export class Live implements PageBinding {
               ...this.#projection,
               messageStates: Object.keys(messageStates).length ? messageStates : undefined,
             };
-            this.#publish();
+            this.#publish(486);
           },
           observationUnavailable: (unavailable) => {
             if (
@@ -497,7 +497,7 @@ export class Live implements PageBinding {
               return;
             if (this.#projection.askUnavailable === unavailable) return;
             this.#projection = { ...this.#projection, askUnavailable: unavailable };
-            this.#publish();
+            this.#publish(500);
           },
           sessionEnded: (error) => {
             if (this.ask === facade && this.registration === registration)
@@ -565,7 +565,7 @@ export class Live implements PageBinding {
         this.#todoNumbers = numbers;
         if (ids.every((id) => numbers[id])) this.#cancelTodoRetries();
         else if (changed && this.canWork()) this.#retryTodoNumbers();
-        this.#publish();
+        this.#publish(568);
       }
     } catch {
       if (!this.#closed && changed && generation === this.#todoGeneration && this.canWork())
@@ -592,7 +592,8 @@ export class Live implements PageBinding {
     };
     attempt(0);
   }
-  #publish() {
+  #publish(line: number) {
+    if(this.#listeners.size) (globalThis as any).__why?.event("live",line);
     this.#listeners.forEach((listener) => listener.publish(this.#view()));
     this.#observeRecovery();
   }
@@ -642,7 +643,7 @@ export class Live implements PageBinding {
         this.#workFactsPending = !facts.known && this.#workFacts?.known === true;
         if (this.#workFactsPending) return;
         this.#workFacts = facts;
-        this.#publish();
+        this.#publish(645);
       })
       .catch(() => {
         if (!this.#closed && !request.signal.aborted && this.#workFacts !== undefined) {
@@ -654,7 +655,7 @@ export class Live implements PageBinding {
             activity: null,
             pulls: this.#workFacts.pulls.map(({ url }) => ({ url, fact: null })),
           };
-          this.#publish();
+          this.#publish(657);
         }
       })
       .finally(() => {
@@ -702,7 +703,7 @@ export class Live implements PageBinding {
       .catch(() => {
         if (!controller.signal.aborted && !this.#closed) {
           this.#projection = { ...this.#projection, askUnavailable: true };
-          this.#publish();
+          this.#publish(705);
         }
       })
       .finally(() => {
@@ -886,7 +887,7 @@ export class Live implements PageBinding {
     } finally {
       if (ready && this.#owns(open)) {
         open.pending = false;
-        if (this.#discussionVerified) this.#publish();
+        if (this.#discussionVerified) this.#publish(889);
         else this.#observeRecovery();
         this.#observe();
         this.#refreshWorkFacts();
@@ -912,7 +913,7 @@ export class Live implements PageBinding {
       agentActivity: this.#projection.agentActivity,
       messageStates: this.#projection.messageStates,
     };
-    this.#publish();
+    this.#publish(915);
   }
   async #publishViews(): Promise<void> {
     try {
@@ -988,7 +989,7 @@ export class Live implements PageBinding {
           };
           this.#threadProjection = { connection, admission, view: this.#projection };
           this.#discussionVerified = true;
-          this.#publish();
+          this.#publish(991);
           void this.#askTodos(asks, value, threads);
           this.#observe();
         } catch (error) {
@@ -1009,7 +1010,7 @@ export class Live implements PageBinding {
     }
     this.#progress = null;
     this.#progressReads.invalidate();
-    this.#publish();
+    this.#publish(1012);
     // Mounted WebSocket close does not carry Remote's signed reason. Read once
     // against the old session before deciding whether to reopen or show eviction.
     const remote = open.remote;
@@ -1079,7 +1080,7 @@ export class Live implements PageBinding {
       this.ask?.close();
       this.ask = undefined;
       this.#pendingView = null;
-      this.#publish();
+      this.#publish(1082);
       this.#connection = null;
       if (this.#diagnostics)
         open.connection?.closeForRecovery(sessionEnded ? 'session-ended' : 'resync');
@@ -1161,7 +1162,7 @@ export class Live implements PageBinding {
     this.#listeners.add(listener);
     if (this.#error) failed(this.#error);
     else {
-      publish(this.#view());
+      (globalThis as any).__why?.event("subscribe",1164); publish(this.#view());
       this.#observe();
     }
     return () => {
@@ -1281,7 +1282,7 @@ export class Live implements PageBinding {
         this.#connection?.admission.ownerDevice(this.registration.deviceId) ?? false,
       ),
     };
-    this.#publish();
+    this.#publish(1284);
   }
   reconnect(): Promise<boolean> {
     if (this.#recovering) return this.#recovering;
@@ -1308,7 +1309,7 @@ export class Live implements PageBinding {
           // exact pending envelopes; replacement itself submits nothing.
           this.#writer = new Writer(this.#writer.key, () => this.#current);
           this.#error = null;
-          this.#publish();
+          this.#publish(1311);
           this.#observe();
           return this.#owns(open) && !this.#error;
         } catch (error) {
@@ -1601,7 +1602,7 @@ export class Live implements PageBinding {
     this.#workFactsRequest?.abort();
     this.#workFactsPending = false;
     this.#workFacts = facts;
-    this.#publish();
+    this.#publish(1604);
   }
   refreshProgress(): void {
     void this.#progressReads.refresh();

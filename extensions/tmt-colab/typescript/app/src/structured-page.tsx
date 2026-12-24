@@ -443,8 +443,9 @@ class ReadingPosition extends Component<ReadingProps, object, ReadingAnchor | nu
  * block draws as static content except the focused text block, which holds the one editor.
  */
 export function StructuredPage(props: StructuredPageProps) {
-  const blockImages = useBlockImageSession(props.imageSource);
+  (globalThis as any).__why?.event("structured"); const blockImages = useBlockImageSession(props.imageSource);
   const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{(globalThis as any).__why?.commit(root.current, StructuredPage);});
   // Compare each incoming projection with what this tab already drew, including its
   // optimistic writes. A local acknowledgement must not look like another edit.
   const previous = useRef({
@@ -2315,6 +2316,7 @@ function Content({
   onKey,
   ...rest
 }: StructuredPageProps & { block: BlockRecord; pointer: Pointer }): ReactNode {
+  (globalThis as any).__why?.content(block.id);
   // Only the block being typed in shows its placeholder: an empty block at rest reads as space. A
   // page that takes no edits draws what it holds: typing that has not landed waits, kept, unshown
   // (#6820).
