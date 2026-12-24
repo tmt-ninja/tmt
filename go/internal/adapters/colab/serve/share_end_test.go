@@ -28,7 +28,8 @@ type stuckWrite struct {
 	begun   chan struct{}
 	over    chan struct{} // the held write has returned
 	cutting chan struct{} // the held write was cut off, and is slow to stop
-	slow    time.Duration
+	// resume lets a write that was cut off return. Without it, that takes 200 ms.
+	resume chan struct{}
 	// answered is set as the service begins to write the answer to an end, and
 	// wroteAfter if the followed connection writes, or still writes, after that.
 	answered   atomic.Bool
@@ -61,7 +62,10 @@ func (c *stuckConn) Write(b []byte) (int, error) {
 			case <-c.cut:
 				// A write that is slow to stop shows an end that does not wait for it.
 				close(c.l.cutting)
-				time.Sleep(c.l.slow)
+				select {
+				case <-c.l.resume:
+				case <-c.l.slow():
+				}
 				if c.l.answered.Load() {
 					c.l.wroteAfter.Store(true)
 				}
@@ -83,6 +87,13 @@ func (c *stuckConn) Write(b []byte) (int, error) {
 	return n, err
 }
 
+func (l *stuckWrite) slow() <-chan time.Time {
+	if l.resume != nil {
+		return nil
+	}
+	return time.After(200 * time.Millisecond)
+}
+
 func (c *stuckConn) SetWriteDeadline(at time.Time) error {
 	if c.held.Load() && !at.IsZero() && at.Before(time.Now()) {
 		c.once.Do(func() { close(c.cut) })
@@ -97,7 +108,7 @@ func (c *stuckConn) Close() error {
 
 func startStuck(t *testing.T, mark string) (*runningShare, *stuckWrite) {
 	t.Helper()
-	l := &stuckWrite{mark: []byte(mark), begun: make(chan struct{}), release: make(chan struct{}), over: make(chan struct{}), cutting: make(chan struct{}), slow: 200 * time.Millisecond}
+	l := &stuckWrite{mark: []byte(mark), begun: make(chan struct{}), release: make(chan struct{}), over: make(chan struct{}), cutting: make(chan struct{})}
 	s := startShareOn(t, newShareFolder(t), func(in net.Listener) net.Listener { l.Listener = in; return l })
 	s.sharePlan()
 	return s, l
@@ -105,11 +116,37 @@ func startStuck(t *testing.T, mark string) (*runningShare, *stuckWrite) {
 
 func (l *stuckWrite) wait(t *testing.T, until chan struct{}) {
 	t.Helper()
+	soon(t, until)
+}
+
+// soon receives what has to come, and does not wait for ever.
+func soon[T any](t *testing.T, from <-chan T) (v T) {
+	t.Helper()
 	select {
-	case <-until:
+	case v = <-from:
 	case <-time.After(receiveWait):
-		t.Fatal("the write did not begin or end")
+		t.Fatal("it did not come in time")
 	}
+	return v
+}
+
+// startEnd asks for an end, and gives the status of its answer, or 0 without one.
+func (s *sharer) startEnd(t *testing.T, path string) <-chan int {
+	t.Helper()
+	r, err := http.NewRequestWithContext(t.Context(), "DELETE", s.base+"/owner/"+path, nil)
+	must(t, err)
+	r.Header.Set("Authorization", "Bearer "+s.ownerKey)
+	status := make(chan int, 1)
+	go func() {
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			status <- 0
+			return
+		}
+		resp.Body.Close()
+		status <- resp.StatusCode
+	}()
+	return status
 }
 
 func (s *sharer) askFile(t *testing.T) *http.Request {
@@ -168,7 +205,7 @@ func TestAnEndLeavesNoAnswerOnItsWay(t *testing.T) {
 					t.Fatal("the answer to the end was not seen")
 				}
 				close(l.release)
-				if got := <-whole; got == ended {
+				if got := soon(t, whole); got == ended {
 					t.Error("the whole answer arrived:", got)
 				}
 				l.wait(t, l.over)
@@ -262,7 +299,8 @@ func TestEndsThatMeetWaitForTheSameWrite(t *testing.T) {
 						link, mark = viewLink, `"page-changed"`
 					}
 					s, l := startStuck(t, mark)
-					l.slow = 400 * time.Millisecond
+					l.resume = make(chan struct{})
+					resume := sync.OnceFunc(func() { close(l.resume) })
 					// Stopping waits 5 s for a connection that asked nothing yet.
 					defer http.DefaultClient.CloseIdleConnections()
 					if held == "a frame" {
@@ -286,25 +324,46 @@ func TestEndsThatMeetWaitForTheSameWrite(t *testing.T) {
 						l.wait(t, l.begun)
 						defer func() {
 							// A client that has nothing of the answer yet asks again.
-							if code := <-got; code != 0 && code != 401 {
+							if code := soon(t, got); code != 0 && code != 401 {
 								t.Error("the file arrived:", code)
 							}
 						}()
 					}
-					codes := make(chan int, 2)
-					end := func(whole bool) {
-						path := "/owner/addresses/" + id(link)
+					defer resume()
+					ask := func(whole bool) <-chan int {
 						if whole {
-							path = "/owner/pages/" + id(sharedPageID) + "/addresses"
+							return s.startEnd(t, "pages/"+id(sharedPageID)+"/addresses")
 						}
-						code, _ := s.ask("DELETE", path, s.ownerKey, nil, nil)
-						codes <- code
+						return s.startEnd(t, "addresses/"+id(link))
 					}
-					go end(first)
+					answers := []<-chan int{ask(first)}
 					l.wait(t, l.cutting) // the first is stored, and waits
-					go end(second)
-					for range 2 {
-						if code := <-codes; code != 204 {
+					answers = append(answers, ask(second))
+					// The same two ends once more, here, where it can be seen what each
+					// waits for while the write is held.
+					waited := make(chan struct{}, 2)
+					for _, whole := range []bool{first, second} {
+						address, page := id(link), ""
+						if whole {
+							address, page = "", id(sharedPageID)
+						}
+						last, err := s.closeAddresses(t.Context(), address, page)
+						must(t, err)
+						if len(last) != 1 {
+							t.Fatal("an end waits for so many writes:", len(last))
+						}
+						go func() { last[0](); waited <- struct{}{} }()
+					}
+					select {
+					case <-waited:
+						t.Error("an end did not wait for the write")
+					case <-time.After(50 * time.Millisecond):
+					}
+					resume()
+					soon(t, waited)
+					soon(t, waited)
+					for _, answer := range answers {
+						if code := soon(t, answer); code != 204 {
 							t.Error(code)
 						}
 					}
@@ -350,23 +409,18 @@ func TestAnEndThatWasStoredLastsWithoutItsAnswer(t *testing.T) {
 	s := &sharer{t: t, dir: newShareFolder(t)}
 	kill, said := s.startKilled("__share-end-unanswered")
 	s.sharePlan()
-	r, err := http.NewRequestWithContext(t.Context(), "DELETE", s.base+"/owner/addresses/"+id(editLink), nil)
-	must(t, err)
-	r.Header.Set("Authorization", "Bearer "+s.ownerKey)
-	answered := make(chan bool, 1)
+	answer := s.startEnd(t, "addresses/"+id(editLink))
+	marker := make(chan string, 1)
 	go func() {
-		resp, err := http.DefaultClient.Do(r)
-		if err == nil {
-			resp.Body.Close()
-		}
-		answered <- err == nil
+		line, _ := said.ReadString('\n')
+		marker <- line
 	}()
-	if line, err := said.ReadString('\n'); err != nil || line != "held\n" {
-		t.Fatal(line, err)
+	if line := soon(t, marker); line != "held\n" {
+		t.Fatal(line)
 	}
 	kill()
-	if <-answered {
-		t.Fatal("the end was answered")
+	if code := soon(t, answer); code != 0 {
+		t.Fatal("the end was answered:", code)
 	}
 	defer s.killedShare()()
 	for link, want := range map[int]int{editLink: 401, viewLink: 200} {
