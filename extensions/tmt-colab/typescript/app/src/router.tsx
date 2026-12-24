@@ -954,7 +954,7 @@ function useFailedPageTabs(pageId: string | undefined) {
   const location = useRouterState({ select: (state) => state.location });
   const listed = useSyncExternalStore(onRememberedPages, () => rememberedPages(transport, space));
   const documents = useDocumentTabs(pageId, location.pathname, location.search, listed);
-  const unread = listed === undefined && (documents?.tabs.length ?? 0) > 1;
+  const unread = listed === undefined && (documents?.tabs.length ?? 0) > 0;
   useEffect(() => {
     if (unread)
       transport.spaceHome?.().then(
@@ -2186,7 +2186,7 @@ function OpenPage({
   // the icon is the row's tile and the status sits on the meta line; the bar holds only the pill
   // until the heading scrolls away.
   const pageHead = !design && !embedded && view.pageType !== 'shell';
-  useOpenPageTitle(snapshot.id, view.title || snapshot.title || text.unknownPageTitle);
+  useOpenPageTitle(snapshot.id, view.title || snapshot.title || text.unknownPageTitle, view.icon);
   const selectionLayer = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!design) return;

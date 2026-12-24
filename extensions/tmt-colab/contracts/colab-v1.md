@@ -6575,7 +6575,9 @@ entry. Work and the page list show the same tabs (#8723): there `-<page UUID>` i
 left, whose place the next page they open takes. A page link Colab copies or hands to page content
 never carries it. Only the page on screen is opened: an inactive tab is a title from the owner's list and holds no connection. A mounted address
 outside the app has no tabs. The window draws one tab bar beside its pages, never inside one: a page that
-opens, loads or leaves neither adds a bar nor moves a tab (#8815).
+opens, loads or leaves neither adds a bar nor moves a tab (#8815). It shows for one open page too, and
+its "+" opens a chosen page in a tab of its own, or refuses in words when the 4096 characters are full
+(#8814).
 
 ### Browser settings reference (#4710)
 

@@ -378,10 +378,59 @@ button.colab-work-number:focus-visible {
     white-space: nowrap;
   }
 }
+/* A place the bar keeps takes no pointer from the page under it (#8814); what stands in it does. */
+.tmt-ui-shell
+  .tmt-ui-shell-bar
+  .tmt-ui-topbar:has(.colab-document-tabs)
+  :is(.tmt-ui-topbar-lead, .tmt-ui-topbar-controls) {
+  pointer-events: none;
+}
+.tmt-ui-topbar:has(.colab-document-tabs) :is(.tmt-ui-topbar-status, .tmt-ui-topbar-actions) > * {
+  pointer-events: auto;
+}
+/* A phone's title too: only the name takes the pointer, not the room kept for it. */
+.colab-topbar-identity[data-tabs] > :is(h1, .colab-topbar-label) {
+  pointer-events: none;
+}
+.colab-topbar-identity[data-tabs] > :is(h1, .colab-topbar-label) > * {
+  pointer-events: auto;
+}
+/* The status fills the place kept for it, as high as the bar and from its end, so a word that comes or
+   goes does not move its box. */
+.tmt-ui-topbar:has(.colab-document-tabs) :is(.tmt-ui-topbar-controls, .tmt-ui-topbar-status) {
+  align-self: stretch;
+}
+.tmt-ui-topbar:has(.colab-document-tabs) .tmt-ui-topbar-status {
+  flex: 1;
+  justify-content: flex-end;
+}
 @media (max-width: 900px) {
   .tmt-ui-topbar-lead:has(> .colab-document-tabs) {
     flex: none;
     width: 64px;
+  }
+  /* A page passes under the bare bar: its name, once it stands there, has the pill's own surface and size. */
+  .colab-topbar-identity[data-tabs][data-block-title]:not([data-title-away])
+    .tmt-ui-topbar-title-current {
+    box-sizing: border-box;
+    padding-inline: var(--tmt-ui-space-s);
+    border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+    border-radius: var(--tmt-ui-radius-pill);
+    background: var(--tmt-ui-surface-sheet);
+    font-size: var(--tmt-ui-rail-item-size);
+    line-height: calc(var(--tmt-ui-control-size) - 2 * var(--tmt-ui-rule-width));
+  }
+}
+/* The narrowest phones: the pill shows its mark alone, so the page's name has room beside the tabs.
+   The word stays the button's name for a screen reader. */
+@media (max-width: 360px) {
+  .tmt-ui-topbar:has(.colab-document-tabs) .tmt-ui-shell-open-module {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 .colab-topbar-icon {

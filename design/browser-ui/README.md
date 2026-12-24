@@ -1246,7 +1246,8 @@ state, a React component.
   row's last place and keeps it when another tab is chosen (#8815).
   Inactive tabs reveal their close button on hover or focus. A narrow strip draws one count button.
   Both its sheet and the overflow list offer individual close buttons and, when the
-  host supplies `onCloseOthers`, Close others. The host owns the open pages and their attention.
+  host supplies `onCloseOthers`, Close others. The only tab has no close button while its page is
+  on screen. With `add`, a "+" ends the row and starts the sheet (#8814). The host owns the open pages and their attention.
 - **Work home parts** (`work.css`, #6474): their stylesheet is `@tmt/browser-ui/work.css`. Work home and design-system frames
   declaring a Work display part load the same rules. The React display parts are exported by
   `@tmt/browser-ui/work-display`. Every work

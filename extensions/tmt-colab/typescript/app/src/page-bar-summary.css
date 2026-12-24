@@ -79,6 +79,12 @@
     display: none;
   }
 }
+/* The page's own head row has its icon; beside a phone's tabs button the name takes the room (#8814). */
+@media (max-width: 900px) {
+  .colab-topbar-identity[data-tabs] .page-icon-bar {
+    display: none;
+  }
+}
 .page-bar-summary:has(.page-bar-status) {
   flex: none;
 }
@@ -166,4 +172,26 @@ button.page-bar-status {
 }
 .workspace > .page-mobile-title {
   margin-top: var(--colab-bar-subrow-room, 0px);
+}
+/* The state at the bar's right end (#8814). A phone keeps its dot and count; the word is still read. */
+.page-state-chip {
+  max-width: calc(100% - var(--tmt-ui-space-xs));
+  min-width: 0;
+}
+.page-state-chip .page-bar-status-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 640px) {
+  .page-state-chip .page-bar-status-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .page-state-chip .page-bar-status-progress > :not(.page-bar-status-count) {
+    display: none;
+  }
 }

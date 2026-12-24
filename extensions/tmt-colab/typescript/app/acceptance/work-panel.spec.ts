@@ -556,10 +556,11 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
     const browser = await pairBrowser(world, 'work-fields-owner');
     const page = await openPage(door, browser, created);
     // The page's heading carries the number (#6611). At rest a wide bar leaves the title and its
-    // number to the heading (#6997, Ben's D3); they join the menu pill once the heading scrolls under it.
+    // number to the heading (#6997, Ben's D3); the page's tab names it and, once the heading scrolls
+    // under the bar, its state stands at the bar's other end (#8814).
     await expect(page.getByRole('heading').locator('.colab-work-number')).toHaveText('COLAB-1');
-    await expect(page.getByRole('banner').locator('.tmt-ui-shell-pill-ticket')).toHaveCount(0);
-    // Scrolled under the bar, the heading hands the bar its number; the heading keeps it. This page
+    await expect(page.getByRole('banner').locator('.page-state-chip')).toHaveCount(0);
+    // Scrolled under the bar, the heading hands the bar the page's state; it keeps its number. This page
     // is short, so a wide window 200px tall makes it scroll.
     // The blocks and the related pages arrive after the heading. Until both are there, the end of
     // the page is too near the top for the heading to leave the window (#8189).
@@ -570,8 +571,8 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
     const size = page.viewportSize()!;
     await page.setViewportSize({ width: size.width, height: 200 });
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-    await expect(page.getByRole('banner').locator('.tmt-ui-shell-pill-ticket'))
-      .toHaveText('COLAB-1')
+    await expect(page.getByRole('banner').locator('.page-state-chip'))
+      .toBeVisible()
       .catch(async (error: Error) => {
         // Says whether the page was too short, moved back, or missed the scroll (#8189).
         const state = await page.evaluate(() => ({
@@ -586,7 +587,7 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
     await expect(page.getByRole('heading').locator('.colab-work-number')).toHaveText('COLAB-1');
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.setViewportSize(size);
-    await expect(page.getByRole('banner').locator('.tmt-ui-shell-pill-ticket')).toHaveCount(0);
+    await expect(page.getByRole('banner').locator('.page-state-chip')).toHaveCount(0);
     // The page metadata names the project; More still opens the editable picker.
     await expect(page.locator('.page-mobile-title:visible .page-meta-label')).toHaveText('#Colab');
     await page.getByRole('button', { name: 'More', exact: true }).click();

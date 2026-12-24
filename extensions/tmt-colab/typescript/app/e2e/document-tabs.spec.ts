@@ -5,7 +5,7 @@ import { reviewScreenshot } from './captures.js';
 // Document tabs (#7522): the address owns the set, a tab opens behind the current page, and only
 // the page on screen holds a connection.
 const fixture = '/test/document-tabs-browser.tsx';
-const id = (n: number) => `c010000${n}-1111-4111-8111-000000000001`;
+const id = (n: number) => `c01${String(n).padStart(5, '0')}-1111-4111-8111-000000000001`;
 const [gui, chat, core, release] = [1, 2, 3, 4].map(id) as [string, string, string, string];
 const at = (page: string, tabs?: string) => `/colab/pages/${page}${tabs ? `?tabs=${tabs}` : ''}`;
 
@@ -41,7 +41,11 @@ for (const theme of ['light', 'dark'] as const)
     await page.emulateMedia({ colorScheme: theme });
     await mount(page, at(gui));
     await expect(body(page, 'GUI squad board')).toBeVisible();
-    await expect(tabs(page)).toHaveCount(0);
+    // One page has its tab too (#8814), with nothing to close; no second title stands beside it.
+    await expect(tabs(page)).toHaveText([/GUI squad board/]);
+    await expect(tab(page, 'GUI squad board').getByRole('button')).toHaveCount(0);
+    await expect(page.locator('#tabs-fixture .tmt-ui-topbar-title-current')).toBeHidden();
+    await reviewScreenshot(page, `8814-one-tab-1440-${theme}.png`);
 
     // The team tree's row action opens a tab behind this page; nothing connects to it.
     const menu = await openModuleNavigation(page);
@@ -97,10 +101,10 @@ for (const theme of ['light', 'dark'] as const)
     while (!(await here(page)).startsWith('/colab/pages/')) await page.goBack();
     await expect(tabs(page)).toHaveCount(2);
 
-    // Closing the current tab shows its neighbour; the last page alone has no strip.
+    // Closing the current tab shows its neighbour, the last one, which stays.
     await tab(page, 'GUI squad board').getByRole('button', { name: 'Close GUI' }).click();
     await expect(body(page, 'Core decisions')).toBeVisible();
-    await expect(tabs(page)).toHaveCount(0);
+    await expect(tabs(page)).toHaveText([/Core decisions/]);
     await expect.poll(() => here(page)).toBe(at(core));
   });
 
@@ -292,6 +296,22 @@ test('a page that cannot open keeps the other tabs in reach (#8723)', async ({ p
   await expect.poll(() => here(page)).toBe(at(core, `${gui},${id(0)},-`));
 });
 
+test('a page that cannot open keeps its own tab when it is the only one (#8814)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page.evaluate(
+    async ({ app, url }) => (await import(app)).mountHostApp(url, undefined, true),
+    { app: '/test/spa-links-browser.tsx', url: at(id(0)) },
+  );
+  await expect(page.locator('main').getByRole('heading', { level: 2 })).toBeVisible();
+  await expect(tabs(page)).toHaveText(['Unknown page']);
+  await expect(tabs(page)).toHaveAttribute('aria-selected', 'true');
+  await expect(tabs(page).getByRole('button')).toHaveCount(0);
+  await reviewScreenshot(page, '8814-one-tab-failed-1440-light.png');
+});
+
 test('the address of a deleted page keeps the other tabs in reach (#8723)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mount(page, `/colab/p/${id(0).slice(0, 8)}?tabs=${gui},-,${core}`);
@@ -344,7 +364,7 @@ test('a pasted address restores the tabs and drops a malformed set', async ({ pa
   expect((await connections(page)).opened).toEqual(['Core decisions']);
   await mount(page, at(core, `${gui},../settings`));
   await expect(body(page, 'Core decisions')).toBeVisible();
-  await expect(tabs(page)).toHaveCount(0);
+  await expect(tabs(page)).toHaveText([/Core decisions/]);
 });
 
 for (const theme of ['light', 'dark'] as const)
@@ -399,7 +419,8 @@ for (const theme of ['light', 'dark'] as const)
     const starts = await sheet
       .locator('.tmt-ui-document-tab-title')
       .evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().left)));
-    expect(starts).toHaveLength(3);
+    // The three pages, after the row that opens another.
+    expect(starts).toHaveLength(4);
     expect(new Set(starts).size).toBe(1);
     await reviewScreenshot(page, `7522-tabs-390-open-${theme}.png`);
     // The heading row is one line of text: the app's plain-button padding does not reach it.
@@ -415,4 +436,102 @@ for (const theme of ['light', 'dark'] as const)
     await expect
       .poll(async () => (await connections(page)).live)
       .toEqual(['Chat panel follow-ups']);
+  });
+
+/** The search that "+" opens. */
+const picker = (page: Page) => page.getByRole('dialog', { name: 'Open a page in a new tab' });
+const plus = (page: Page) => page.getByRole('button', { name: 'Open a page in a new tab' });
+for (const theme of ['light', 'dark'] as const)
+  test(`"+" opens a page in a new tab and shows it (#8814) (${theme})`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    await mount(page, at(gui));
+    await expect(body(page, 'GUI squad board')).toBeVisible();
+    await expect(plus(page)).toHaveAttribute('title', 'Open a page in a new tab');
+    // By keyboard: Escape gives the focus back.
+    await plus(page).focus();
+    await page.keyboard.press('Enter');
+    await expect(picker(page)).toBeVisible();
+    // The page on screen is not offered.
+    await expect(picker(page).getByRole('option', { name: /GUI squad board/ })).toHaveCount(0);
+    await reviewScreenshot(page, `8814-plus-1440-${theme}.png`);
+    await page.keyboard.press('Escape');
+    await expect(picker(page)).toHaveCount(0);
+    await expect(plus(page)).toBeFocused();
+    // By mouse: the chosen page gets a tab after the others and is on screen.
+    await plus(page).click();
+    await picker(page)
+      .getByRole('option', { name: /Core decisions/ })
+      .click();
+    await expect(body(page, 'Core decisions')).toBeVisible();
+    await expect(tabs(page)).toHaveText([/GUI squad board/, /Core decisions/]);
+    await expect.poll(() => here(page)).toBe(at(core, `${gui},-`));
+    // A page that is open already is shown, not opened twice.
+    await plus(page).click();
+    await picker(page)
+      .getByRole('option', { name: /GUI squad board/ })
+      .click();
+    await expect(body(page, 'GUI squad board')).toBeVisible();
+    await expect(tabs(page)).toHaveCount(2);
+  });
+
+test('"+" says when the window holds no more tabs (#8814)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // 110 pages the list does not know fill the address.
+  const others = Array.from({ length: 110 }, (_, n) => id(1000 + n));
+  await mount(page, at(gui, ['-', ...others].join(',')));
+  await expect(body(page, 'GUI squad board')).toBeVisible();
+  const before = await here(page);
+  await plus(page).click();
+  await picker(page)
+    .getByRole('option', { name: /Core decisions/ })
+    .click();
+  await expect(picker(page).getByRole('status')).toHaveText(
+    'No more tabs fit in this window. Close a tab and try again.',
+  );
+  expect(await here(page)).toBe(before);
+});
+
+test('"+" on the page list keeps the tabs and shows the page (#8814)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, list(core));
+  await expect(tabs(page)).toHaveText([/Core decisions/]);
+  // A lone tab beside the list can close: the list is the way in.
+  await tab(page, 'Core decisions').hover();
+  await expect(tab(page, 'Core decisions').getByRole('button', { name: /^Close/ })).toBeVisible();
+  await plus(page).click();
+  await picker(page)
+    .getByRole('option', { name: /Release plan/ })
+    .click();
+  await expect(body(page, 'Release plan')).toBeVisible();
+  await expect.poll(() => here(page)).toBe(at(release, `${core},-`));
+});
+
+for (const theme of ['light', 'dark'] as const)
+  test(`a phone has the button for one page, and "+" first in its sheet (#8814) (${theme})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: theme });
+    await mount(page, at(gui));
+    await expect(body(page, 'GUI squad board')).toBeVisible();
+    const count = page.getByRole('button', { name: '1 tab', exact: true });
+    await expect(count).toBeInViewport({ ratio: 1 });
+    await reviewScreenshot(page, `8814-one-tab-390-${theme}.png`);
+    await count.click();
+    const sheet = page.getByRole('dialog', { name: '1 tab' });
+    await expect(sheet.getByRole('listitem').first()).toHaveText('Open a page in a new tab');
+    await reviewScreenshot(page, `8814-one-tab-390-open-${theme}.png`);
+    await plus(page).click();
+    await expect(sheet).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(picker(page)).toHaveCount(0);
+    await expect(count).toBeFocused();
+    await count.click();
+    await plus(page).click();
+    await picker(page)
+      .getByRole('option', { name: /Core decisions/ })
+      .click();
+    await expect(body(page, 'Core decisions')).toBeVisible();
+    await expect(page.getByRole('button', { name: '2 tabs' })).toBeVisible();
   });
