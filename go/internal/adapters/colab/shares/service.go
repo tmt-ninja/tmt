@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"slices"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -137,6 +138,12 @@ func (w Workspace) list(ctx context.Context) ([]listed, error) {
 		return nil, ErrUnreachable
 	}
 	return answer.Pages, nil
+}
+
+// Has reports whether the service has a page.
+func (w Workspace) Has(ctx context.Context, p Page) (bool, error) {
+	pages, err := w.list(ctx)
+	return slices.ContainsFunc(pages, func(x listed) bool { return x.Page == p.Remote }), err
 }
 
 // Addresses lists the addresses of a page that are open now.

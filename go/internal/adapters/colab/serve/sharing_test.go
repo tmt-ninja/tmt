@@ -232,6 +232,76 @@ func TestAPageGoesToTheServiceAndComesBackIntoTheSamePage(t *testing.T) {
 	must(t, f.try(t, object{"op": "insert", "id": id(32), "type": "paragraph", "text": "Yes."}))
 }
 
+func TestAPageWhoseServiceIsGoneOpensAgain(t *testing.T) {
+	keep, confirmed := object{"keepLocal": true}, object{"keepLocal": true, "confirmed": true}
+	for name, gone := range map[string]func(*fakeShare){
+		"no answer":      nil,
+		"another folder": func(h *fakeShare) { h.fail = func(string, string) int { return 401 } },
+		"no such page":   func(h *fakeShare) { clear(h.pages) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, h := sharingFixture(t)
+			f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+			if got := f.guestAction(t, 101, "share.stop", confirmed, 409); got["code"] != "COLAB_SHARE_STILL_THERE" {
+				t.Fatal(got)
+			}
+			if gone != nil {
+				h.Lock()
+				gone(h)
+				h.Unlock()
+				if got := f.guestAction(t, 102, "share.stop", object{}, 409); got["code"] != "COLAB_SHARE_LOST" {
+					t.Fatal(got)
+				}
+			} else {
+				_, err := shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error { w.List[0].Address = "http://127.0.0.1:1"; return nil })
+				must(t, err)
+				f.guestAction(t, 102, "share.stop", object{}, 503)
+			}
+			if got := f.guestAction(t, 103, "share.stop", keep, 409); got["code"] != "COLAB_CONFIRMATION_REQUIRED" {
+				t.Fatal(got)
+			}
+			if err := f.try(t, object{"op": "insert", "id": id(32), "type": "paragraph", "text": "No."}); err != pageowner.ErrShared {
+				t.Fatal(err)
+			}
+			if got := f.guestAction(t, 104, "share.stop", confirmed, 200); got["share"].(object)["shared"] != nil {
+				t.Fatal(got)
+			}
+			must(t, f.try(t, object{"op": "insert", "id": id(32), "type": "paragraph", "text": "Mine."}))
+			if text(f.blocks(t)[id(typedBlock)]) != "Start." {
+				t.Fatal(f.blocks(t))
+			}
+		})
+	}
+	t.Run("text at home already", func(t *testing.T) {
+		f, h := sharingFixture(t)
+		f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+		h.Lock()
+		h.fail = func(method, path string) int {
+			if method == "DELETE" && !strings.HasSuffix(path, "/addresses") {
+				return 500
+			}
+			return 0
+		}
+		h.Unlock()
+		f.guestAction(t, 101, "share.stop", object{}, 409)
+		h.Lock()
+		h.fail = func(string, string) int { return 401 }
+		h.Unlock()
+		if got := f.guestAction(t, 102, "share.stop", keep, 200); got["share"].(object)["shared"] != nil {
+			t.Fatal(got)
+		}
+	})
+	// A service that has trouble may still have the page.
+	f, h := sharingFixture(t)
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	h.Lock()
+	h.fail = func(string, string) int { return 507 }
+	h.Unlock()
+	if got := f.guestAction(t, 101, "share.stop", confirmed, 409); got["code"] != "COLAB_SHARE_REFUSED" {
+		t.Fatal(got)
+	}
+}
+
 func TestAnOpenTabCannotTypeIntoASharedPage(t *testing.T) {
 	f, _ := sharingFixture(t)
 	tab := f.openTab(t, f.dial(t, 4), id(4))

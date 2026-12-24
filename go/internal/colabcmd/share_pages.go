@@ -22,7 +22,7 @@ func init() {
 		"share address PAGE [--view] [--mcp NAME] [--json]",
 		"share url PAGE ADDRESS [--json]",
 		"share end PAGE ADDRESS [--json]",
-		"share stop PAGE [--json]",
+		"share stop PAGE [--keep-local [--yes]] [--json]",
 		"share workspace ls [--json]",
 		"share workspace add NAME ADDRESS --key-file FILE|- [--json]",
 		"share workspace remove NAME [--json]",
@@ -90,7 +90,7 @@ func (c *command) askSharing(ctx context.Context, id, operation string, payload 
 func (c *command) sharePage(ctx context.Context, verb string, args []string) error {
 	var words []string
 	var workspace, name string
-	var yes, view, mcp bool
+	var yes, view, mcp, keep bool
 	command := "share " + verb
 	for ; len(args) > 0; args = args[1:] {
 		flag, value, joined := strings.Cut(args[0], "=")
@@ -105,7 +105,10 @@ func (c *command) sharePage(ctx context.Context, verb string, args []string) err
 		case !strings.HasPrefix(flag, "-"):
 			words = append(words, args[0])
 			continue
-		case flag == "--yes" && !joined && verb == "start":
+		case flag == "--keep-local" && !joined && verb == "stop":
+			keep = true
+			continue
+		case flag == "--yes" && !joined && (verb == "start" || verb == "stop"):
 			yes = true
 			continue
 		case flag == "--view" && !joined && verb == "address":
@@ -126,7 +129,7 @@ func (c *command) sharePage(ctx context.Context, verb string, args []string) err
 	if verb == "url" || verb == "end" {
 		want = 2
 	}
-	if len(words) != want {
+	if len(words) != want || verb == "stop" && yes && !keep {
 		return errInputInvalid
 	}
 	if err := c.personOnly(command); err != nil {
@@ -174,13 +177,42 @@ func (c *command) sharePage(ctx context.Context, verb string, args []string) err
 		}
 		return c.say(object{"pageId": id, "ended": address, "share": out.Share.Shared}, "Ended. Nobody can open %s any more.", address)
 	}
-	if out, err = c.askSharing(ctx, id, "share.stop", object{}); err != nil {
+	if keep {
+		var done bool
+		if out, done, err = c.keepLocal(ctx, id, words[0], yes); err != nil || !done {
+			return err
+		}
+	} else if out, err = c.askSharing(ctx, id, "share.stop", object{}); err != nil {
 		return err
 	}
 	if out.Saved != "" {
 		return c.say(object{"pageId": id, "stopped": true, "saved": out.Saved}, "The page is no longer shared. Its text did not fit into the page here, so it is in a new page: %s", out.Saved)
 	}
+	if keep {
+		return c.say(object{"pageId": id, "stopped": true, "keptLocal": true}, "The page is no longer shared, and is open again here.")
+	}
 	return c.say(object{"pageId": id, "stopped": true}, "The page is no longer shared, and its text is here again.")
+}
+
+// keepLocal gives up the shared text of a page whose service is gone. It is not
+// done when the person says no.
+func (c *command) keepLocal(ctx context.Context, id, selector string, yes bool) (out sharing, done bool, err error) {
+	out, err = c.askSharing(ctx, id, "share.stop", object{"keepLocal": true, "confirmed": yes})
+	if refused := (refusal{}); !yes && errors.As(err, &refused) && refused.code == errConfirm.Error() {
+		const what = "The share service of this page is not there any more. This gives up all that was written since the page was shared: the page here opens again with the text from before. If that service comes back, the old addresses may still open what it has."
+		if c.ask == nil {
+			return out, false, says(errConfirm, "Nothing was changed yet. %s To do it, run: tmt colab share stop %s --keep-local --yes", what, shellWord(selector))
+		}
+		if yes, err = c.ask(what + " Give it up? [y/N] "); err != nil {
+			return out, false, err
+		}
+		if !yes {
+			_, err = fmt.Fprintln(c.out, "Nothing was changed.")
+			return out, false, err
+		}
+		out, err = c.askSharing(ctx, id, "share.stop", object{"keepLocal": true, "confirmed": true})
+	}
+	return out, err == nil, err
 }
 
 // address finds one address of the page by its ID, or by the start of it.

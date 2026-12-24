@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,6 +39,8 @@ type sharingAsk struct {
 	Client    string `json:"client,omitempty"`
 	Name      string `json:"name,omitempty"`
 	Address   string `json:"address,omitempty"`
+	KeepLocal bool   `json:"keepLocal,omitempty"`
+	Confirmed bool   `json:"confirmed,omitempty"` // what KeepLocal gives up was said
 }
 
 func (s *Server) sharingCommand(ctx context.Context, body []byte) (any, error) {
@@ -74,7 +77,12 @@ func (s *Server) applySharing(ctx context.Context, operation, id string, payload
 		return out, sharingRefusal(err)
 	case "share.stop":
 		var saved string
-		if saved, err = s.stopSharing(ctx, id); saved != "" {
+		if in.KeepLocal {
+			saved, err = s.giveUpShared(ctx, id, in.Confirmed)
+		} else {
+			saved, err = s.stopSharing(ctx, id)
+		}
+		if saved != "" {
 			out["saved"] = saved
 		}
 	}
@@ -87,8 +95,10 @@ func (s *Server) applySharing(ctx context.Context, operation, id string, payload
 
 func (in sharingAsk) fits(operation string) bool {
 	switch operation {
-	case "share.read", "share.stop":
+	case "share.read":
 		return in == sharingAsk{}
+	case "share.stop":
+		return in == sharingAsk{KeepLocal: in.KeepLocal, Confirmed: in.Confirmed} && (in.KeepLocal || !in.Confirmed)
 	case "share.start":
 		return in == sharingAsk{Workspace: in.Workspace} // none is the default one
 	case "share.copy", "share.end":
@@ -117,6 +127,9 @@ func sharingRefusal(err error) error {
 		}
 	}
 	if errors.As(err, &refused) {
+		if lost(refused) {
+			return codedError{409, "COLAB_SHARE_LOST", err}
+		}
 		return codedError{409, "COLAB_SHARE_REFUSED", err}
 	}
 	return err
@@ -125,6 +138,8 @@ func sharingRefusal(err error) error {
 var (
 	errFileMissing = codedError{409, "COLAB_SHARE_FILE_MISSING", colabstore.ErrInvalid}
 	errBlocksOnly  = codedError{409, "COLAB_SHARE_BLOCKS_ONLY", colabstore.ErrInvalid}
+	errStillThere  = codedError{409, "COLAB_SHARE_STILL_THERE", colabstore.ErrInvalid}
+	errUnconfirmed = codedError{409, "COLAB_CONFIRMATION_REQUIRED", colabstore.ErrInvalid}
 )
 
 // outgoing is what of a page goes to the service: what the page shows, and
@@ -429,6 +444,33 @@ func (s *Server) stopSharing(ctx context.Context, id string) (saved string, err 
 	}
 	if err = w.Drop(ctx, p); err != nil {
 		return "", err
+	}
+	return p.Saved, s.back(ctx, id)
+}
+
+// lost reports that a service does not have the page: it says so, or it is
+// another one, with another key.
+func lost(r *shares.Refused) bool {
+	return r.Status == http.StatusNotFound || r.Status == http.StatusUnauthorized
+}
+
+// giveUpShared ends the sharing without the shared text, so that a page whose
+// service is gone does not stay closed. A service that has the page gives it
+// back instead. Text that is home already is not given up.
+func (s *Server) giveUpShared(ctx context.Context, id string, confirmed bool) (saved string, err error) {
+	p, w, err := s.sharedPage(id)
+	if err != nil {
+		return "", err
+	}
+	there, err := w.Has(ctx, p)
+	var refused *shares.Refused
+	switch {
+	case there:
+		return "", errStillThere
+	case err != nil && !errors.Is(err, shares.ErrUnreachable) && !(errors.As(err, &refused) && lost(refused)):
+		return "", err
+	case !confirmed && p.State != shares.AtHome:
+		return "", errUnconfirmed
 	}
 	return p.Saved, s.back(ctx, id)
 }

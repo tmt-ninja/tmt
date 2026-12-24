@@ -183,4 +183,30 @@ func TestTwoBrowsersAndAnAgentWriteThroughAKillAndThePageComesHome(t *testing.T)
 		t.Fatal(list)
 	}
 	f.command(t, object{"op": "insert", "id": id(35), "type": "paragraph", "text": "Mine again."})
+
+	// Shared again, it is a new page there: the old addresses stay ended.
+	again := f.guestAction(t, 120, "share.start", object{"workspace": "home"}, 200)["share"].(object)["shared"].(object)["addresses"].([]any)
+	if len(again) != 1 || again[0].(object)["id"] == browser {
+		t.Fatal(again)
+	}
+	mcp(t, agentURL, "read_page", object{}, 404)
+	url := f.guestAction(t, 121, "share.copy", object{"address": again[0].(object)["id"]}, 200)["url"].(string)
+	page, key, _ := strings.Cut(strings.TrimPrefix(url, s.base+"/"), "#")
+	if page == remote {
+		t.Fatal(page)
+	}
+	if code, raw := s.ask("GET", "/api/guest/"+page+"/files/"+shown, key, nil, nil); code != 200 || !bytes.Equal(raw, picture) {
+		t.Fatal(code)
+	}
+	if code, _ := s.ask("GET", "/api/guest/"+remote+"/files/"+shown, secret, nil, nil); code != 401 {
+		t.Fatal(code)
+	}
+	third := s.opens(page, key, kim, 81)
+	third.send(typed("Again. "))
+	third.changed()
+	f.guestAction(t, 122, "share.stop", object{}, 200)
+	blocks = f.blocks(t)
+	if len(blocks) != 6 || text(blocks[id(typedBlock)]) != "Again. Sam. Start." || text(blocks[id(35)]) != "Mine again." {
+		t.Fatal(blocks)
+	}
 }
