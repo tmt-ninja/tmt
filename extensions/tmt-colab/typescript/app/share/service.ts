@@ -2,6 +2,8 @@ import { type Browser, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer, request, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -68,6 +70,53 @@ export class Service {
     });
     if (!answer.ok) throw new Error(`${method} ${route}: ${answer.status} ${await answer.text()}`);
     return answer.status === 204 ? undefined : answer.json();
+  }
+}
+/** The way from Colab to a service, which can take as long as the test wants: a large page on a busy
+ * computer. While it is held, a page neither goes out nor comes home; all else passes. */
+export class Way {
+  base = '';
+  #server?: Server;
+  #free = Promise.resolve();
+  #release = () => {};
+
+  async open(service: Service) {
+    this.#server = createServer((ask, answer) => {
+      const pass = () => {
+        const { hostname, port } = new URL(service.base);
+        const on = request(
+          {
+            hostname,
+            port,
+            path: ask.url,
+            method: ask.method,
+            headers: { ...ask.headers, host: `${hostname}:${port}` },
+          },
+          (said) => {
+            answer.writeHead(said.statusCode!, said.headers);
+            said.pipe(answer);
+          },
+        );
+        on.on('error', () => answer.destroy());
+        ask.pipe(on);
+      };
+      const whole = /^\/owner\/pages\/[^/]+$/.test(ask.url!) && ask.method !== 'DELETE';
+      void (whole ? this.#free : Promise.resolve()).then(pass);
+    });
+    this.#server.listen(0, '127.0.0.1');
+    await once(this.#server, 'listening');
+    this.base = `http://127.0.0.1:${(this.#server.address() as AddressInfo).port}`;
+  }
+  hold() {
+    this.#free = new Promise((resolve) => (this.#release = resolve));
+  }
+  release() {
+    this.#release();
+  }
+  close() {
+    this.release();
+    this.#server?.closeAllConnections();
+    this.#server?.close();
   }
 }
 export const block = (page: Page, id: string) => page.locator(`[data-block-id="${id}"]`);
