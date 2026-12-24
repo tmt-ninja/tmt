@@ -484,8 +484,12 @@ this first discovery slice. CLI fixtures suppress automatic browser opens.
   global-file-only.
 - `config set --global theme.base` uses the CLI style's base registry (excluding board-only
   `auto`); the config adapter changes only `theme.base`, preserving opaque keys and token overrides.
-  A malformed theme container refuses the write. Token writes remain file-only; `config rm` still
-  clears local runtime overrides only.
+  A malformed theme container refuses the write. Token writes remain file-only. `config rm`
+  clears local overrides only; with `--global` it removes one global key and validates nothing else,
+  so that an invalid file can be repaired key by key.
+- `go/internal/cli/config_catalog.go` owns the words, groups and offered values of every setting
+  beside `settingFields`, which owns paths, defaults and limits. The board and the browser read them
+  from the [settings catalog](../../../../contracts/extension-api.md#settings-catalog).
 - `go/internal/cli/config.go` validates the global `theme` object as presentation.
   `config show` reports `themeError` and still succeeds so Ops can read the
   remaining settings. Global configuration rejects the board-only `auto` base.

@@ -6,10 +6,13 @@ The rules of the skill entry (`{{binary}} learn --skill`) still apply.
 ## Configuration
 
 Use `{{binary}} config show --json` to inspect resolved settings and file paths.
+`{{binary}} config ls` lists every setting in plain words: what it does, its value and its default.
 Human `config show` also labels actual value source, accepted values and whether
 each key is CLI-editable locally/globally or global-file-only. The three
 `defaults.timeout`, `defaults.pollInterval` and `defaults.captureLines` keys
 are global-file-only and cannot be changed by `config set` or `config rm`.
+`{{binary}} config rm <key> --global` sets one global setting back to its default; without
+`--global`, `config rm` clears only local overrides.
 `config set` supports `preambleMode`, `preambleEvery`, and
 `pasteEnterDelayMs`; without `--global` it writes a local override. Numeric writes require decimal digits only: no suffixes,
 fractions, signs, or whitespace. Zero disables preamble injection or removes
@@ -27,7 +30,7 @@ detection can take an extra second. It does not prove the input buffer is empty.
 
 `{{binary}} config set exchange.retentionDays 90 --global` sets the duration for new
 requests, from 1 through 3650 integer days (the agent's answers keep their own 7 days).
-Local overrides and local `config rm` are not supported for this global-only key.
+This global-only key has no local override.
 Changing it never extends existing data or changes the reply acceptance window
 or observer timeout. Results remain available without reading current configuration.
 
@@ -57,8 +60,8 @@ identity (1 to 64 characters, not a pane target); without it the OS login name i
 used. Surfaces that send as the person resolve it with the `user.identity` API
 operation, which creates and marks that identity. A name an agent already holds is
 never taken over: the identity becomes `<name>-user`. Changing the name starts a
-new identity; the old one keeps its history. The key is global-only and has no
-`config rm`.
+new identity; the old one keeps its history. The key is global-only. `config rm user.name --global`
+goes back to the login name; like a change, only the person can do it.
 
 On a badge refresh, TMT prefixes the conditional fragment
 `#{?@tmt.badge, [#{@tmt.badge}],}` to the pane's inherited
