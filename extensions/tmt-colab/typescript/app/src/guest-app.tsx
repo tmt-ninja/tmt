@@ -23,6 +23,7 @@ import {
   BusyMark,
 } from '@tmt/browser-ui/react';
 import { MessagesSquare } from 'lucide-react';
+import { AnnotateRight } from './annotate-right.js';
 import type { PageAsk } from './ask-panel.js';
 import type { BlockImageSource } from './block-images.js';
 import { sharedBlockDraftStore } from './block-drafts.js';
@@ -288,36 +289,36 @@ function Page() {
                   button.focus();
                 }}
               >
-                <LiveStructuredPage
-                  guest
-                  pageId={page.id}
-                  blocks={page.blocks}
-                  seq={page.seq}
-                  binding={held || !edits ? undefined : session.binding}
-                  held={held && edits}
-                  blockDrafts={unsent.blocks.store}
-                  annotations={annotations}
-                  onOpenAnnotation={(id) => show({ thread: id })}
-                  onAnnotateBlock={
-                    edits
-                      ? (_text, block) => show({ anchor: { block: block.dataset.blockId! } })
-                      : undefined
-                  }
-                  imageSource={session.images}
-                  onDownloadFile={download.request}
-                  mountMockup={mountMockup}
-                  onLink={(href, newTab) =>
-                    links.request(
-                      {
-                        type: 'colab.render.link',
-                        renderId: crypto.randomUUID(),
-                        href,
-                        newTab,
-                      },
-                      true,
-                    )
-                  }
-                />
+                <AnnotateRight.Provider value={edits}>
+                  <LiveStructuredPage
+                    guest
+                    pageId={page.id}
+                    blocks={page.blocks}
+                    seq={page.seq}
+                    binding={held || !edits ? undefined : session.binding}
+                    held={held && edits}
+                    blockDrafts={unsent.blocks.store}
+                    annotations={annotations}
+                    onOpenAnnotation={(id) => show({ thread: id })}
+                    onAnnotateBlock={(_text, block) =>
+                      show({ anchor: { block: block.dataset.blockId! } })
+                    }
+                    imageSource={session.images}
+                    onDownloadFile={download.request}
+                    mountMockup={mountMockup}
+                    onLink={(href, newTab) =>
+                      links.request(
+                        {
+                          type: 'colab.render.link',
+                          renderId: crypto.randomUUID(),
+                          href,
+                          newTab,
+                        },
+                        true,
+                      )
+                    }
+                  />
+                </AnnotateRight.Provider>
               </div>
             </div>
           </div>

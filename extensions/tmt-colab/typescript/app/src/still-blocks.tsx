@@ -1,3 +1,4 @@
+import { AnnotateRight } from './annotate-right.js';
 import { lazy, memo, useMemo, useRef, type ComponentProps } from 'react';
 import type { LiveStructuredPage } from './structured-page-live.js';
 
@@ -61,12 +62,17 @@ export function StillBlocks(props: BlocksProps) {
   );
   const blocks: BlocksProps = { ...props };
   // A handler that is absent stays absent: the blocks offer the action only where there is one.
-  for (const name of HANDLERS) if (props[name]) Object.assign(blocks, { [name]: handlers[name] });
+  // Annotating comes and goes while the page loads, and its controls read that on their own.
+  for (const name of HANDLERS)
+    if (props[name] || name === 'onAnnotateBlock')
+      Object.assign(blocks, { [name]: handlers[name] });
   return (
-    <Blocks
-      blocks={blocks}
-      draftSession={props.blockDrafts?.ownerDraftSession?.()}
-      draftOwner={props.blockDrafts?.recoveryOwner?.()}
-    />
+    <AnnotateRight.Provider value={!!props.onAnnotateBlock}>
+      <Blocks
+        blocks={blocks}
+        draftSession={props.blockDrafts?.ownerDraftSession?.()}
+        draftOwner={props.blockDrafts?.recoveryOwner?.()}
+      />
+    </AnnotateRight.Provider>
   );
 }

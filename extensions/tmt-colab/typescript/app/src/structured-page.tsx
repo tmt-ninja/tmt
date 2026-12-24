@@ -1,3 +1,4 @@
+import { AnnotateRight } from './annotate-right.js';
 import { markBlockArrival } from './reply-block-references.js';
 import {
   FRAME_MARKER_GAP,
@@ -217,7 +218,8 @@ export interface StructuredPageProps {
   onLockedChange?(block: string, locked: string): void;
   /** Counted sections by heading block ID (#6619): a mark before each heading and its count. */
   sections?: ReadonlyMap<string, SectionSummary>;
-  /** `whole` when no text in the block was selected: the block itself is annotated. */
+  /** `whole` when no text in the block was selected: the block itself is annotated. Offered while
+   * the page has the `AnnotateRight`. */
   onAnnotateBlock?(text: string | undefined, block: HTMLElement, whole: boolean): void;
   annotations?: ReadonlyMap<string, readonly StructuredAnnotation[]>;
   onOpenAnnotation?(id: string): void;
@@ -642,7 +644,7 @@ export function StructuredPage(props: StructuredPageProps) {
   };
   const narrow = useNarrow();
   return (
-    <CommentTooltips offered={!!props.onAnnotateBlock}>
+    <CommentTooltips>
       {!!props.recoveryProblems?.length && (
         <aside className="deleted-draft-notice">
           <BrowserNotice
@@ -803,7 +805,8 @@ const CommentTooltipHost = createContext<HTMLElement | null>(null);
 
 /** Where the comment buttons draw their tooltips: one element after the blocks, outside their text.
  * Its arrival draws the buttons that wait for it, and no block. */
-function CommentTooltips({ offered, children }: { offered: boolean; children: ReactNode }) {
+function CommentTooltips({ children }: { children: ReactNode }) {
+  const offered = useContext(AnnotateRight);
   const [host, setHost] = useState<HTMLElement | null>(null);
   return (
     <CommentTooltipHost.Provider value={host}>
@@ -1064,7 +1067,7 @@ function Blocks({
             ))}
         </div>
       )}
-      {rest.onAnnotateBlock && !rest.drafts?.has(block.id) && (
+      {!rest.drafts?.has(block.id) && (
         <BlockCommentAction
           shown={!drag && pointer.hovered === block.id}
           activate={() => rest.onAction?.('comment', block.id)}
@@ -1142,7 +1145,6 @@ function Blocks({
           block={block}
           active={rest.blockMenu.active}
           list={rest.blockMenu.list}
-          canComment={!!rest.onAnnotateBlock}
           canCopy={!!rest.canCopyBlockLink?.(block.id)}
           hasEarlier={rest.hasEarlier}
           guest={rest.guest ? guestMay(tree, block.id) : undefined}
@@ -1171,8 +1173,9 @@ function Blocks({
 }
 
 function BlockCommentAction({ shown, activate }: { shown: boolean; activate(): void }) {
+  const offered = useContext(AnnotateRight);
   const tooltipHost = useContext(CommentTooltipHost);
-  if (!tooltipHost) return null;
+  if (!offered || !tooltipHost) return null;
   return (
     <span className="structured-comment-action" data-shown={shown || undefined}>
       <BrowserIconAction
@@ -1322,7 +1325,6 @@ function ActionsPopover({
   block,
   active,
   list,
-  canComment,
   canCopy,
   hasEarlier,
   guest,
@@ -1334,7 +1336,6 @@ function ActionsPopover({
   active?: string;
   /** Turn into's own list is open (#6742). */
   list?: 'turn-into';
-  canComment: boolean;
   canCopy: boolean;
   hasEarlier?: boolean;
   guest?: GuestMay;
@@ -1342,6 +1343,7 @@ function ActionsPopover({
   onHoverAction?(action: string): void;
   onClose?(): void;
 }) {
+  const canComment = useContext(AnnotateRight);
   const sheet = typeof matchMedia === 'function' && matchMedia(NARROW).matches;
   const popup = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => revealMenuRow(popup.current), [active, list]);

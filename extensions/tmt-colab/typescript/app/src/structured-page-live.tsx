@@ -9,7 +9,16 @@ import {
   type DraftRecoveryIssue,
 } from './block-drafts.js';
 import { text as strings } from './strings.js';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { AnnotateRight } from './annotate-right.js';
 import type { AttachmentInput, StoredAttachment } from './attachment-service.js';
 import { uploadBlockFile, type BlockFiles } from './block-uploads.js';
 import type { BlockImageSource } from './block-images.js';
@@ -36,6 +45,15 @@ type BlockWrite = NonNullable<PageBinding['blocks']>;
 interface DraftOfferScope {
   recovery: BlockDraftSession;
   ownerRoot?: string;
+}
+
+/** Keeps the right for the editing's keys, without drawing the page for it. */
+function ReadAnnotateRight({ into }: { into: { current: boolean } }) {
+  const right = useContext(AnnotateRight);
+  useLayoutEffect(() => {
+    into.current = right;
+  }, [into, right]);
+  return null;
 }
 
 function sameDraftOffer(
@@ -287,6 +305,7 @@ export function LiveStructuredPage({
     },
     [write, held, pageFiles, offer],
   );
+  const canComment = useRef(false);
   const listed = useRef(0);
   listed.current = imageSource?.descriptors.length ?? 0;
   const files = useMemo<BlockFiles | undefined>(
@@ -372,7 +391,7 @@ export function LiveStructuredPage({
     binding?.blocksFit?.bind(binding),
     !write && held,
     !editable,
-    !!onAnnotateBlock,
+    canComment,
     onCopyBlockLink,
     binding?.texts,
     !!earlier,
@@ -621,6 +640,7 @@ export function LiveStructuredPage({
   );
   return (
     <>
+      <ReadAnnotateRight into={canComment} />
       {page}
       {earlier && earlierBlock && (
         <EarlierTextDialog block={earlierBlock} source={earlier} onClose={closeEarlier} />

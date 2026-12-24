@@ -555,7 +555,8 @@ export function useBlockEditing(
   /** The page takes no edits now (archived, ended): it is drawn as it holds, without this tab's
    * batches on their way, which land or fail once it takes edits again (#6820). */
   blocked = false,
-  canComment = false,
+  /** Whether the block menu offers Comment now, asked when a key moves through it. */
+  canComment?: { readonly current: boolean },
   copyBlockLink?: (id: string) => void,
   /** The exact text of the blocks, on a page of the page store (#8101). */
   texts?: OrderedTexts,
@@ -2741,7 +2742,7 @@ export function useBlockEditing(
               blockMenuActions(
                 treeRef.current.get(menuOn.id),
                 menuOn.list,
-                canComment,
+                canComment?.current,
                 canCopyBlockLink(menuOn.id),
                 hasEarlier,
                 guest ? guestMay(treeRef.current, menuOn.id) : undefined,
