@@ -205,6 +205,23 @@ IDs are never reused. A removed case leaves a gap.
   the next paragraph. Keyboard focus stays visible, and the paragraph returns to its original
   position when the answer closes.
 
+### QA-052 Answer a question that is the first thing on a page
+
+- **Kind:** functional
+- **Severity:** critical
+- **Steps:**
+  1. Create an HTML page with `--layout column` whose first content is a question, with a paragraph
+     after it. Create a second page that starts with a group of two questions.
+  2. Open each page at 1440 px and at 390 px.
+  3. Choose an answer and send it.
+- **Expected:** The card is at the top of the page and complete, the paragraph starts below it, and
+  the answer can be sent.
+- **Reproduce:** On a version without the fix the page shows no question at all.
+- **Verify:** Both pages as expected at both widths.
+- **Automated by:** "a question or a group that is the first thing on a column page is shown and
+  answered" in `questions.spec.ts`. It fails at both widths on commit `1a1f1758a0`.
+- **Origin:** #8950
+
 ### QA-040 Answer a question without an agent
 
 - **Kind:** functional
