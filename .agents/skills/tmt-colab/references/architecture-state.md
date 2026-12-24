@@ -44,6 +44,7 @@ persistence remain proposals in the [storage design](../../../../extensions/tmt-
 | `go/internal/adapters/colab/pagemcp`                                              | The MCP tools of a shared page over `pageops.Visit`. Stores nothing.         |
 | `go/internal/adapters/colab/shares`                                               | What this Colab shares, with keys and addresses; client of the service.      |
 | `go/internal/adapters/colab/sharepage`                                            | What a share service does with its pages, wherever it runs. Knows no store.  |
+| `go/internal/adapters/colab/sharehost`                                            | Deploys, shuts down and deletes a hosted share service with Wrangler.        |
 | `go/internal/adapters/colab/pagefile`                                             | Seals and measures the files of a page.                                      |
 | [Hosted trial](../../../../extensions/tmt-colab/worker/README.md)                 | `go/cmd/tmt-colab/worker` serves pages over `colabstore/objectstore`.        |
 | `go/internal/adapters/colab/pageowner` and `colabstore/pagestore`                 | The owner of each page and its local sealed store.                           |

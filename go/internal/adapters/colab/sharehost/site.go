@@ -1,0 +1,200 @@
+// Package sharehost puts a Colab share service on Cloudflare, shuts it down and
+// deletes it. It runs a fixed version of Cloudflare's own tool, Wrangler, which
+// alone knows the person's login.
+package sharehost
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+var (
+	ErrHost   = errors.New("a hosted share service is at NAME.SUBDOMAIN.workers.dev")
+	ErrWorker = errors.New("the folder does not hold a built share Worker")
+)
+
+const (
+	configFile  = "wrangler.json"
+	secretFile  = "secrets.json"
+	workerFiles = "worker"
+	appFiles    = "app"
+	bundleBytes = 64 << 20 // the most that Cloudflare takes
+)
+
+// Site is one hosted service as Cloudflare is told of it.
+type Site struct {
+	Host   string
+	Closed bool
+	// Now resets the pages that are open, so that none goes on with what ran before.
+	Now bool
+}
+
+var workersDev = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev$`)
+
+// Host reads the host that a person gives, also as an address.
+func Host(text string) (string, error) {
+	host := strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(text), "https://"), "/")
+	if !workersDev.MatchString(host) {
+		return "", ErrHost
+	}
+	return host, nil
+}
+
+// Worker is the name of the Worker at Cloudflare.
+func (s Site) Worker() string { name, _, _ := strings.Cut(s.Host, "."); return name }
+
+type object = map[string]any
+
+// config is all that Wrangler is told. Nothing of a visit is logged, and the
+// service has one address: no preview of a version is reachable.
+func (s Site) config() object {
+	closed, update := "false", "deferred"
+	if s.Closed {
+		closed = "true"
+	}
+	if s.Now {
+		update = "immediate"
+	}
+	return object{
+		"name":               s.Worker(),
+		"main":               workerFiles + "/worker.mjs",
+		"compatibility_date": "2026-12-01",
+		"workers_dev":        true,
+		"preview_urls":       false,
+		"send_metrics":       false,
+		"upload_source_maps": false,
+		"logpush":            false,
+		"observability": object{
+			"enabled": false,
+			"logs":    object{"enabled": false, "invocation_logs": false},
+			"traces":  object{"enabled": false},
+		},
+		"vars":   object{"HOST": s.Host, "CLOSED": closed},
+		"assets": object{"directory": appFiles, "binding": "ASSETS", "run_worker_first": true, "html_handling": "none"},
+		"durable_objects": object{
+			"bindings":             []object{{"name": "PAGE", "class_name": "Page"}, {"name": "INDEX", "class_name": "Index"}},
+			"code_update_strategy": object{"mode": update},
+		},
+		"migrations": []object{{"tag": "v1", "new_sqlite_classes": []string{"Page", "Index"}}},
+		"ratelimits": []object{{"name": "GATE", "namespace_id": "8980", "simple": object{"limit": 120, "period": 60}}},
+	}
+}
+
+// Bundle puts the built Worker and the browser app into dir, in place of what is
+// there. Cut off, it leaves what was there or nothing, and can be done again.
+func Bundle(dir string, worker fs.FS, app map[string][]byte) error {
+	next := dir + ".new"
+	if err := os.RemoveAll(next); err != nil {
+		return err
+	}
+	defer os.RemoveAll(next)
+	if err := os.MkdirAll(next, 0700); err != nil {
+		return err
+	}
+	left := int64(bundleBytes)
+	if err := copyWorker(filepath.Join(next, workerFiles), worker, &left); err != nil {
+		return err
+	}
+	for _, name := range []string{"worker.mjs", "page.wasm", "wasm_exec.js"} {
+		if info, err := os.Stat(filepath.Join(next, workerFiles, name)); err != nil || !info.Mode().IsRegular() {
+			return errors.Join(ErrWorker, err)
+		}
+	}
+	for name, raw := range app {
+		target := filepath.Join(next, appFiles, filepath.FromSlash(name))
+		if left -= int64(len(raw)); left < 0 || !filepath.IsLocal(filepath.FromSlash(name)) {
+			return ErrWorker
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(target, raw, 0600); err != nil {
+			return err
+		}
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	return os.Rename(next, dir)
+}
+
+// Bundled reports whether dir holds a bundle.
+func Bundled(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, workerFiles, "worker.mjs"))
+	return err == nil
+}
+
+// copyWorker takes the program, and nothing else that the folder may hold.
+func copyWorker(to string, from fs.FS, left *int64) error {
+	return fs.WalkDir(from, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(to, filepath.FromSlash(name))
+		if d.IsDir() {
+			return os.MkdirAll(target, 0700)
+		}
+		if !slices.Contains([]string{".mjs", ".js", ".wasm"}, filepath.Ext(name)) {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return ErrWorker
+		}
+		raw, err := fs.ReadFile(from, name)
+		if err != nil {
+			return err
+		}
+		if *left -= int64(len(raw)); *left < 0 {
+			return ErrWorker
+		}
+		return os.WriteFile(target, raw, 0600)
+	})
+}
+
+// configure writes what Wrangler reads. With a key it writes the hash too, which
+// is all that Cloudflare gets of it, and done takes that away again.
+func (s Site) configure(dir, key string) (done func() error, err error) {
+	raw, err := json.MarshalIndent(s.config(), "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if err = os.WriteFile(filepath.Join(dir, configFile), raw, 0600); err != nil {
+		return nil, err
+	}
+	secret := filepath.Join(dir, secretFile)
+	done = func() error {
+		if err := os.Remove(secret); !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if key == "" {
+		return done, done()
+	}
+	hash := sha256.Sum256([]byte(key))
+	raw, err = json.Marshal(object{"OWNER_SHA256": hex.EncodeToString(hash[:])})
+	if err != nil {
+		return nil, err
+	}
+	return done, os.WriteFile(secret, raw, 0600)
+}
+
+// size is Wrangler's line on what it uploads.
+func size(out []byte) string {
+	for line := range bytes.Lines(out) {
+		if _, rest, ok := strings.Cut(string(line), "Total Upload: "); ok {
+			rest, _, _ = strings.Cut(rest, " / ")
+			return strings.TrimSpace(rest)
+		}
+	}
+	return ""
+}

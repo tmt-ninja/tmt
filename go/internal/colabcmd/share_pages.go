@@ -24,6 +24,10 @@ func init() {
 		"share url PAGE ADDRESS [--json]",
 		"share end PAGE ADDRESS [--json]",
 		"share stop PAGE [--keep-local [--yes]] [--json]",
+		"share hosted deploy NAME --host HOST --worker DIR [--app-dir DIR] [--new-key] [--dry-run] [--json]",
+		"share hosted close NAME [--dry-run] [--json]",
+		"share hosted open NAME [--dry-run] [--json]",
+		"share hosted remove NAME [--json]",
 		"share workspace ls [--json]",
 		"share workspace add NAME ADDRESS --key-file FILE|- [--json]",
 		"share workspace remove NAME [--json]",
@@ -39,6 +43,8 @@ func (c *command) shareService(ctx context.Context, args []string) (known bool, 
 	}
 	verb, args := args[0], args[1:]
 	switch verb {
+	case "hosted":
+		return true, c.hosted(ctx, args)
 	case "workspace":
 		return true, c.shareWorkspace(ctx, args)
 	case "ls", "list":
@@ -101,7 +107,7 @@ func (c *command) askSharing(ctx context.Context, id, operation string, payload 
 	if refused := (refusal{}); errors.As(err, &refused) && refused.code == "COLAB_SHARE_UNREACHABLE" {
 		name, _ := payload["workspace"].(string)
 		if w, found := c.workspaceOf(id, name); found {
-			err = says(err, "The share service of the workspace %s, at %s, does not answer. %s", w.Name, w.Address, unreachable)
+			err = says(err, "The share service of the workspace %s, at %s, does not answer. %s%s", w.Name, w.Address, unconfirmed[operation], unreachable)
 		}
 	}
 	return out, err
@@ -541,6 +547,9 @@ func (c *command) shareWorkspace(ctx context.Context, args []string) error {
 					open = append(open, p.ID)
 				}
 			}
+			if slices.ContainsFunc(w.List, func(x shares.Workspace) bool { return x.Name == name && x.Hosted }) {
+				return errHostedWorkspace
+			}
 			return w.Remove(name)
 		})
 		if err != nil {
@@ -601,6 +610,9 @@ func (c *command) printWorkspaces(list shares.Workspaces, unconfirmed ...string)
 	rows := []object{}
 	for _, w := range list.List {
 		rows = append(rows, object{"name": w.Name, "address": w.Address, "default": w.Name == list.Default})
+		if w.Hosted {
+			rows[len(rows)-1]["hosted"], rows[len(rows)-1]["state"] = true, hostedState(w)
+		}
 	}
 	if c.json {
 		out := object{"workspaces": rows}
@@ -623,6 +635,9 @@ func (c *command) printWorkspaces(list shares.Workspaces, unconfirmed ...string)
 		if row["default"] == true {
 			mark = "  (default)"
 		}
+		if state, _ := row["state"].(string); state != "" {
+			mark += "  (hosted, " + state + ")"
+		}
 		if _, err := fmt.Fprintf(c.out, "%s  %s%s\n", row["name"], row["address"], mark); err != nil {
 			return err
 		}
@@ -636,12 +651,13 @@ func (c *command) printWorkspaces(list shares.Workspaces, unconfirmed ...string)
 
 func workspaceRefusal(err error) error {
 	for cause, text := range map[error]string{
-		shares.ErrName:    "The workspace was not added: its name takes 1 to 40 lowercase letters, digits and hyphens.",
-		shares.ErrAddress: "The workspace was not added: for now a share service runs on this computer only. Give its address with the port, such as http://127.0.0.1:7420.",
-		shares.ErrKey:     "The workspace was not added: this is not the owner key of a share service. Use the key file that the service made at its first start.",
-		shares.ErrTaken:   "The workspace was not added: another one has this name. Choose another name, or remove that one first.",
-		shares.ErrInUse:   "The workspace was not removed: a page is still shared there, and its key is needed to stop that. Stop sharing the page first.",
-		shares.ErrUnknown: "There is no share workspace with this name, so nothing was changed. tmt colab share workspace ls lists them.",
+		errHostedWorkspace: "The workspace was not removed: it runs at Cloudflare, and without its key here nobody could take its pages home or delete it. tmt colab share hosted remove NAME deletes the service and the workspace.",
+		shares.ErrName:     "The workspace was not added: its name takes 1 to 40 lowercase letters, digits and hyphens.",
+		shares.ErrAddress:  "The workspace was not added: for now a share service runs on this computer only. Give its address with the port, such as http://127.0.0.1:7420.",
+		shares.ErrKey:      "The workspace was not added: this is not the owner key of a share service. Use the key file that the service made at its first start.",
+		shares.ErrTaken:    "The workspace was not added: another one has this name. Choose another name, or remove that one first.",
+		shares.ErrInUse:    "The workspace was not removed: a page is still shared there, and its key is needed to stop that. Stop sharing the page first.",
+		shares.ErrUnknown:  "There is no share workspace with this name, so nothing was changed. tmt colab share workspace ls lists them.",
 	} {
 		if errors.Is(err, cause) {
 			return says(errInputInvalid, "%s", text)
