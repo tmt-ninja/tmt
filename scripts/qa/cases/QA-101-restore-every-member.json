@@ -122,18 +122,12 @@
     {
       "name": "busy",
       "runs": 5,
-      "what": "a reboot, and each tmux call takes 0.3 s longer, as on a busy computer (#8948)",
-      "open": [
-        8948
-      ]
+      "what": "a reboot, and each tmux call takes 0.3 s longer, as on a busy computer (#8948)"
     },
     {
       "name": "busier",
       "runs": 5,
-      "what": "the same with 0.6 s",
-      "open": [
-        8948
-      ]
+      "what": "the same with 0.6 s"
     },
     {
       "name": "partial",
@@ -218,10 +212,7 @@
     {
       "name": "interrupted",
       "runs": 5,
-      "what": "Ctrl-C after the layout and before the first start, then a second restore (#8948)",
-      "open": [
-        8948
-      ]
+      "what": "Ctrl-C after the layout and before the first start, then a second restore (#8948)"
     },
     {
       "name": "pruned",

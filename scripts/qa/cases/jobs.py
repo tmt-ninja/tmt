@@ -29,6 +29,11 @@ def more(w, count, seconds):
         return False
 
 
+def extra(runs, regular):
+    """The runs that are not at the job's own minute, which `regular` shows: those that make up for a gap."""
+    return [at for at in runs if 8 < (at - regular) % 60 < 52]
+
+
 def steady(w, since=0):
     """Runs are a minute apart: none twice, none in a burst. The first one after a gap may be early."""
     at = [t for t in ran(w) if t >= since]
@@ -200,6 +205,7 @@ def comes_back(stop):
         if 'clock' in title():
             raise NotTested('control: the title speaks of the clock while it runs: ' + title())
         before, since = len(ran(w)), time.time()
+        regular = ran(w)[-1]
         os.kill(old, stop)
         told = []
         def back():
@@ -211,13 +217,14 @@ def comes_back(stop):
         except Failed:
             raise Failed(f'another clock comes by itself; after 4 minutes: {json.dumps(status())}\n{title()}') from None
         took = round(time.time() - since)
-        w.check(took <= (75 if stop == signal.SIGKILL else 180), 'another clock comes by itself, soon', f'{took} s')
+        # A look every 30 seconds, and no start within a minute of the last one.
+        w.check(took <= (100 if stop == signal.SIGKILL else 180), 'another clock comes by itself, soon', f'{took} s')
         w.check(told, 'meanwhile the title says since when there is none', f'back after {took} s; {title()}')
         until('the title to be calm again', lambda: 'clock' not in title(), 15, Failed)
         w.check(more(w, before + 1, 90), 'the missed job runs')
-        returned = time.time()
         more(w, before + 3, 150)
-        w.check(len([t for t in ran(w)[before:] if t < returned + 40]) == 1, 'and it runs once, not once for each missed minute', [round(t - since) for t in ran(w)[before:]])
+        after = ran(w)[before:]
+        w.check(len(extra(after, regular)) <= 1, 'and it runs once, not once for each missed minute', [round(t - since) for t in after])
         steady(w, since)
     return case
 
