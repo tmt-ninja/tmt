@@ -794,11 +794,13 @@ export class Live implements PageBinding {
           sharing,
           (value) => {
             if (!this.#owns(open)) return;
-            // Blocks are never changed in place, and what draws them can tell which ones moved.
-            const { blocks, ...rest } = value;
+            // Share immutable decoder trees with the connection, including on a
+            // page-store-only publication where neither tree has changed.
+            const { blocks, own, ...rest } = value;
             this.#admitted = {
               ...structuredClone(rest),
-              ...(blocks ? { blocks } : {}),
+              ...(blocks && { blocks: shareTree(blocks) }),
+              ...(own && { own: shareTree(own) }),
               seq: ++this.texts.order,
             };
             this.#refreshWorkFacts();

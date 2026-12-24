@@ -2646,8 +2646,10 @@ it('shares read-only document trees without letting a listener change another vi
   const live = openLive();
   try {
     await live.snapshot();
+    const own = { writer: { threads: {}, messages: {}, intents: {}, replies: {} } };
     connections.at(-1)!.publish({
       ...shows('shared'),
+      own,
       blocks: {
         a: {
           type: 'paragraph',
@@ -2667,6 +2669,9 @@ it('shares read-only document trees without letting a listener change another vi
       );
     const [first, second] = views;
     expect(first).not.toBe(second);
+    expect(first!.own).toBe(own);
+    expect(second!.own).toBe(own);
+    expect(Reflect.set(own.writer.messages, 'injected', {})).toBe(false);
     expect(first!.blocks).toBe(second!.blocks);
     expect(Reflect.set(first!.blocks!.a!.text!, 's', 'changed')).toBe(false);
     expect(second!.blocks!.a).toMatchObject({ text: { s: 'initial' } });
