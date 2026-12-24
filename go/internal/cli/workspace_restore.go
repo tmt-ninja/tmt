@@ -241,6 +241,7 @@ func (app application) restorePrepared(ctx context.Context, root home.Root, inv 
 		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error(), 1)
 	}
 	if !inv.has("layout-only") {
+		prepared.Refuse = refuseSavedCommand
 		prepared.Held = app.heldStarts(ctx, root, inv, workspace.Source{Document: prepared.Document()}.Members(), stderr)
 	}
 	ctx, end, failure := beginRestore(ctx, root)
@@ -342,4 +343,13 @@ func (r *workspaceRestoreReport) settle(write func(document any) (string, error)
 		document.Revival = nil
 	}
 	r.printed = document
+}
+
+// refuseSavedCommand lets a restore start again only what TMT saves for a pane:
+// the command of an extension.
+func refuseSavedCommand(argv []string) string {
+	if len(argv) < 2 || !extensionCompletionName(argv[1]) {
+		return "a workspace starts only extensions again, not another " + flavor.Binary + " command"
+	}
+	return ""
 }

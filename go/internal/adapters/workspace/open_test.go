@@ -60,7 +60,8 @@ func openFixture(t *testing.T) (Source, string) {
 		Windows: []SnapshotWindow{{ID: "@1", Layout: "nonsense"}, {ID: "@2", Layout: "nonsense"}},
 		Panes:   []SnapshotPane{command, board, pane("%1", "@1", 0)},
 	}
-	return Source{Host: "tmux", Document: Document{Snapshot: snapshot}}, folder
+	allow := func([]string) string { return "" }
+	return Source{Host: "tmux", Document: Document{Snapshot: snapshot}, Refuse: allow}, folder
 }
 
 func TestSnapshotOpensInAHostWithoutLayoutsAndOnlyOnce(t *testing.T) {

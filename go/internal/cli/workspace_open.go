@@ -519,7 +519,7 @@ func (app application) openSource(ctx context.Context, root home.Root, inv invoc
 	if err != nil {
 		return bindingFailure("WORKSPACE_RESTORE_UNAVAILABLE", err.Error(), 1)
 	}
-	source.Held = app.heldStarts(ctx, root, inv, source.Members(), stderr)
+	source.Held, source.Refuse = app.heldStarts(ctx, root, inv, source.Members(), stderr), refuseSavedCommand
 	ctx, end, failure := beginRestore(ctx, root)
 	if failure != nil {
 		return failure

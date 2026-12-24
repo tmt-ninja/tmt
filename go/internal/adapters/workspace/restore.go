@@ -121,6 +121,7 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 		revival = prepareRevival(snapshot, records, executable)
 		skipRunningMembers(ctx, revival, records, running)
 		holdMembers(revival, r.Held)
+		holdCommands(revival, r.Refuse)
 		if r.document.Rest && r.document.PlainOf == "" {
 			// A window without anybody to start would only be an empty shell.
 			snapshot, _ = snapshot.only(func(id string) bool {
@@ -646,6 +647,31 @@ func skipRunningMembers(ctx context.Context, rows []preparedRevival, records []P
 		if row := &rows[i]; row.saved.Identity != nil && row.saved.Command == nil && live[row.saved.Identity.ID] {
 			row.argv = nil
 			row.Status, row.Message = "skipped", "skipped (already running)"
+		}
+	}
+}
+
+// RefuseCommand says why the command that a pane was saved with is not started
+// again, "" for one that is.
+type RefuseCommand func(argv []string) string
+
+func (refuse RefuseCommand) reason(pane SnapshotPane) string {
+	if refuse == nil {
+		return "its command cannot be checked"
+	}
+	return refuse(pane.Command.Argv)
+}
+
+// holdCommands leaves out what refuse does not allow, without refuse every one.
+func holdCommands(rows []preparedRevival, refuse RefuseCommand) {
+	for i := range rows {
+		row := &rows[i]
+		if len(row.argv) == 0 || row.saved.Command == nil {
+			continue
+		}
+		if reason := refuse.reason(row.saved); reason != "" {
+			row.argv = nil
+			row.needsYou(reason)
 		}
 	}
 }

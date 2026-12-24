@@ -411,7 +411,9 @@ approved driver or publishes no [launch template](driver-protocol-v1.md#launch-t
   recreated; saved rectangles and layouts are never read, so bad ones cannot fail the open. Nothing is typed
   into [a pane that is there already](#panes-that-outlive-a-restart).
 - **Members** start through ordinary `tmt resume` in their new pane, and TMT commands with their
-  recorded arguments. The folder, name and conversation rules are those of a full restore.
+  recorded arguments. The folder, name and conversation rules are those of a full restore. Every
+  restore starts only extensions again this way, as TMT records nothing else. A pane with another TMT
+  command opens as a shell and is `needs_you`; the plan shows it as `shell`.
 - **A member that runs anywhere stays there** and is `skipped`. The open never stops or moves one.
 - **Opening again adds what is missing.** `restore-opened-<host>.json` in the data directory (private, version 1)
   records which saved pane became which pane on one host server incarnation. A plain pane or

@@ -22,9 +22,10 @@ func TestWorkspacePreviewUsesExactCurrentIdentityAndRememberedSession(t *testing
 	current := PreviewRecord{
 		Identity: core.Identity{ID: "replacement-uuid", Name: "worker", Lifetime: core.Lifetime("saved")},
 	}
+	refuse := RefuseCommand(func([]string) string { return "" })
 	build := func(sessions []string) Preview {
 		t.Helper()
-		preview, err := BuildPreview(document, nil, []PreviewRecord{current}, sessions)
+		preview, err := BuildPreview(document, nil, []PreviewRecord{current}, sessions, refuse)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -64,6 +65,11 @@ func TestWorkspacePreviewUsesExactCurrentIdentityAndRememberedSession(t *testing
 	if action := build(nil).Panes[0].Action; action != "relaunch_command" {
 		t.Fatalf("command action = %s", action)
 	}
+	refuse = nil
+	if action := build(nil).Panes[0].Action; action != "shell" {
+		t.Fatalf("refused command action = %s", action)
+	}
+	refuse = func([]string) string { return "" }
 	document.Snapshot.Windows[0].Layout = tmux38singleplusfloat
 	pane = build(nil).Panes[0]
 	if pane.Action != "floating" || pane.Identity == nil || pane.Resume == nil {
@@ -129,6 +135,32 @@ func TestWorkspaceRevivalLeavesAHeldMemberOut(t *testing.T) {
 	}
 	if rows[1].Status != "started" || len(rows[1].argv) == 0 {
 		t.Fatalf("other = %+v", rows[1])
+	}
+}
+
+func TestWorkspaceRevivalStartsOnlyTheCommandsThatAreNotRefused(t *testing.T) {
+	dir := t.TempDir()
+	var panes []SnapshotPane
+	for i, name := range []string{"board", "run"} {
+		panes = append(panes, SnapshotPane{ID: fmt.Sprintf("%%%d", i+1), Cwd: dir, Command: &SnapshotCommand{Argv: []string{"tmt", name, "x"}}})
+	}
+	refuse := func(argv []string) string {
+		if argv[1] == "run" {
+			return "not this one"
+		}
+		return ""
+	}
+	rows := prepareRevival(Snapshot{Panes: panes}, nil, "/fixture/tmt")
+	holdCommands(rows, refuse)
+	if row := rows[0]; row.Status != "relaunched" || !slices.Equal(row.argv, []string{"/fixture/tmt", "board", "x"}) {
+		t.Fatalf("allowed = %+v", row)
+	}
+	if row := rows[1]; row.argv != nil || row.Message != "needs you (not this one)" {
+		t.Fatalf("refused = %+v", row)
+	}
+	holdCommands(rows, nil)
+	if row := rows[0]; row.argv != nil || row.Status != "needs_you" {
+		t.Fatalf("a restore that checks nothing = %+v", row)
 	}
 }
 
