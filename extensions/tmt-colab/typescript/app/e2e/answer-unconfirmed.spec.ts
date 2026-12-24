@@ -214,7 +214,7 @@ for (const [width, theme] of [
   [390, 'light'],
   [390, 'dark'],
 ] as const) {
-  test(`a question block says its answer is not sent yet, and its confirmation moves nothing, ${width} ${theme}`, async ({
+  test(`a question block says its answer is not sent yet, and nothing moves, ${width} ${theme}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -229,6 +229,11 @@ for (const [width, theme] of [
       '#structured-page-fixture [data-block-id="7a1c2e3f-4b5d-4e6f-8a9b-0c1d2e3f4a5b"]',
     );
     await question.scrollIntoViewIfNeeded();
+    // The two buttons after Send share one row in a wide font too, as on Linux (#8942).
+    await page.addStyleTag({
+      content:
+        '.tmt-block-question-actions > button { font-family: Verdana, "DejaVu Sans", sans-serif }',
+    });
     const box = async () => {
       const { width: wide, height } = (await question.boundingBox())!;
       return { wide, height };
@@ -247,9 +252,7 @@ for (const [width, theme] of [
     const sendingX = await wordsX();
     await expect(question).not.toContainText('✓');
     expect(await page.evaluate(() => window.answers())).toHaveLength(0);
-    // On a phone with a wide font the two buttons after Send take a second row (#8942).
-    if (width === 1440) expect(await box()).toEqual(before);
-    const sent = await box();
+    expect(await box()).toEqual(before);
     if (captureForReview) {
       await page.mouse.move(0, 0);
       await question.screenshot({ path: capturePath(`8921-block-sending-${width}-${theme}.png`) });
@@ -258,7 +261,7 @@ for (const [width, theme] of [
     await expect(status).toContainText('Answered');
     expect(await wordsX()).toBe(sendingX);
     expect(await page.evaluate(() => window.answers())).toHaveLength(1);
-    expect(await box()).toEqual(sent);
+    expect(await box()).toEqual(before);
     if (captureForReview)
       await question.screenshot({ path: capturePath(`8921-block-answered-${width}-${theme}.png`) });
   });

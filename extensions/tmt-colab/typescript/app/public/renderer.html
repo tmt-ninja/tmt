@@ -2096,6 +2096,20 @@
             }
             return false;
           }
+          // Whether nothing before the node takes a row in the column of the page's body.
+          function startsColumn(node) {
+            if (node.parentElement !== document.body) return false;
+            for (let prior = node.previousSibling; prior; prior = prior.previousSibling) {
+              if (prior.nodeType === 3 && prior.data.trim()) return false;
+              if (
+                prior.nodeType === 1 &&
+                prior.getClientRects().length &&
+                !/^(absolute|fixed)$/.test(getComputedStyle(prior).position)
+              )
+                return false;
+            }
+            return true;
+          }
           function resolveSlots() {
             if (stopped || !slotRequestId) return;
             // Requests are in layer order, not document order. A question spacer written
@@ -2186,6 +2200,11 @@
                 const panelHeight = `${slot.height}px`;
                 if (panel.style.minHeight !== panelHeight) panel.style.minHeight = panelHeight;
                 panel.style.display = 'block';
+                // The frame stylesheet pulls a spacer over the row gap above it. The first
+                // content of the page has no gap above it, and would start above the page (#8950).
+                if (startsColumn(panel))
+                  panel.style.setProperty('margin-block-start', '0px', 'important');
+                else panel.style.removeProperty('margin-block-start');
                 prepared.push({ slot, marker, panel, target });
                 continue;
               }

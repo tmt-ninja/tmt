@@ -1190,6 +1190,11 @@ a.tmt-block-mention:focus-visible {
   .tmt-block-question-choices {
     flex-direction: column;
   }
+  /* Follow up has no box of its own: with less padding it stays beside Change answer in a wide
+     font too, so Send adds no row (#8942). */
+  .tmt-block-question-actions > [data-variant='ghost'] {
+    padding-inline: var(--tmt-ui-space-xs);
+  }
 }
 .tmt-block-images {
   --tmt-block-image-height: 180px;
