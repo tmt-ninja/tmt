@@ -909,6 +909,30 @@ func TestSourceOperationsOnBlocksPageNameBlockCommands(t *testing.T) {
 	}
 }
 
+// #8988: a plain read of a page without HTML source printed nothing and
+// succeeded, so the page looked empty.
+func TestAPlainReadOfAPageWithoutSourceNamesTheCommand(t *testing.T) {
+	c, run := testLocalCommand(t)
+	blocks := run("page", "create", "--title", "Tracker", "--no-open")["pageId"].(string)
+	run("block", "insert", blocks, "--type", "paragraph", "--text", "hello")
+	dashboard := run("dashboard", "create", "--title", "Reading list")["pageId"].(string)
+	c.stdin = strings.NewReader("<p>Source</p>")
+	html := run("page", "create", "--html", "--layout", "column", "--reason", "Review", "--title", "Source", "--file", "-", "--no-open")["pageId"].(string)
+	var out strings.Builder
+	c.out, c.json = &out, false
+	for id, next := range map[string]string{
+		blocks:    "`tmt colab page read " + blocks + " --json`",
+		dashboard: "`tmt colab dashboard read " + dashboard + " --json`",
+	} {
+		if err := c.local(t.Context(), []string{"page", "read", id}); !errors.Is(err, errInputInvalid) || !strings.Contains(err.Error(), next) || out.Len() != 0 {
+			t.Fatalf("%v, printed %q", err, out.String())
+		}
+	}
+	if err := c.local(t.Context(), []string{"page", "read", html}); err != nil || out.String() != "<p>Source</p>" {
+		t.Fatalf("%v, printed %q", err, out.String())
+	}
+}
+
 func TestDeletedCardHidesItsChildrenAndABadBatchIsNamed(t *testing.T) {
 	var out bytes.Buffer
 	exe, err := os.Executable()
