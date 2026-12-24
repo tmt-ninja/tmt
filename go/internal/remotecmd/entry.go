@@ -116,18 +116,14 @@ func rememberEntry(ctx context.Context, store *remotestore.Store, b door.Network
 	return store.RememberEntry(ctx, string(raw))
 }
 
-// rememberedEntry is nil when there was none, or when its record does not read:
-// it serves a message only and must not keep Remote from starting.
-func rememberedEntry(ctx context.Context, store *remotestore.Store) (*door.NetworkBinding, error) {
-	raw, err := store.RememberedEntry(ctx)
-	if err != nil {
-		return nil, err
-	}
+// rememberedEntry reads the record of the last entry. It is nil when there was
+// none, or when the record does not read.
+func rememberedEntry(raw string) *door.NetworkBinding {
 	var b door.NetworkBinding
 	if raw == "" || json.Unmarshal([]byte(raw), &b) != nil || b.Listen == "" {
-		return nil, nil
+		return nil
 	}
-	return &b, nil
+	return &b
 }
 
 // serveCommand is the whole command that opens the entry b again.

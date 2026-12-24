@@ -1634,7 +1634,9 @@ The snapshot carries this binding, with the paths of a certificate and key and n
 launcher that does not know it stops nothing. A device that waits for its four words and the sessions
 of that entry also defer the restart. Nothing else opens the entry again: after `stop`, `off` or a
 reboot Remote starts with the loopback entry only, and `stop`, `off` and the next start print the whole
-`tmt remote serve` command. That record of the last binding serves this message only.
+`tmt remote serve` command. That record of the last binding serves this message only:
+a write or a read of it that fails ends no start. `stop` and a reboot keep it; `off` prints the command and then
+removes it, so that a person who turned Remote off is not told at every later start. `off --json` prints and removes nothing.
 
 After confirmed lease/socket cleanup, one replacement worker starts on the exact old endpoint,
 with the same home/key/grants and trusted mounts, and a fresh window/sessions/cookies. There is

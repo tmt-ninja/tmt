@@ -117,48 +117,71 @@ func openPrivateDatabase(ctx context.Context, dir *os.File, directory, leaf stri
 
 // StoppedPort reads only an existing store while holding its existing lease.
 // An absent root, database, old schema or empty door_port reports no port.
-func StoppedPort(ctx context.Context, dataRoot string) (uint16, bool, error) {
+func StoppedPort(ctx context.Context, dataRoot string) (port uint16, known bool, err error) {
+	err = withStopped(ctx, dataRoot, true, func(db *sql.DB) (err error) {
+		count, err := migrationCount(ctx, db)
+		if err != nil || count < portSchema {
+			return err
+		}
+		port, known, err = rememberedPort(ctx, db)
+		return err
+	})
+	return port, known, err
+}
+
+// TakeEntry returns what RememberEntry kept and forgets it, while no Remote
+// serves; empty is none. It creates and migrates nothing.
+func TakeEntry(ctx context.Context, dataRoot string) (binding string, err error) {
+	err = withStopped(ctx, dataRoot, false, func(db *sql.DB) error {
+		err := db.QueryRowContext(ctx, "DELETE FROM network_entry RETURNING binding").Scan(&binding)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return binding, err
+}
+
+// withStopped opens an existing store under its existing lease. run is not
+// called when there is no store.
+func withStopped(ctx context.Context, dataRoot string, readOnly bool, run func(*sql.DB) error) error {
 	dir, directory, err := openRemoteDirectory(dataRoot, false)
 	if err != nil || dir == nil {
-		return 0, false, err
+		return err
 	}
 	defer dir.Close()
 	lease, err := takeServeLease(dir, false)
 	if errors.Is(err, fs.ErrNotExist) {
 		file, err := openPrivateFile(dir, storeLeaf, os.O_RDONLY)
 		if errors.Is(err, fs.ErrNotExist) {
-			return 0, false, nil
+			return nil
 		}
 		if err != nil {
-			return 0, false, err
+			return err
 		}
 		file.Close()
-		return 0, false, errNoLease
+		return errNoLease
 	}
 	if err != nil {
-		return 0, false, err
+		return err
 	}
 	defer lease.Close()
 	file, err := openPrivateFile(dir, storeLeaf, os.O_RDONLY)
 	if errors.Is(err, fs.ErrNotExist) {
-		return 0, false, nil
+		return nil
 	}
 	if err != nil {
-		return 0, false, err
+		return err
 	}
 	if err := file.Close(); err != nil {
-		return 0, false, err
+		return err
 	}
-	db, err := openRemoteSQLite(ctx, directory, storeLeaf, true)
+	db, err := openRemoteSQLite(ctx, directory, storeLeaf, readOnly)
 	if err != nil {
-		return 0, false, err
+		return err
 	}
 	defer db.Close()
-	count, err := migrationCount(ctx, db)
-	if err != nil || count < portSchema {
-		return 0, false, err
-	}
-	return rememberedPort(ctx, db)
+	return run(db)
 }
 
 func (s *Store) RememberedPort(ctx context.Context) (uint16, bool, error) {

@@ -173,8 +173,9 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 					return err
 				}
 				restart.NetworkSessions = network.sessions
-			} else if lastEntry, err = rememberedEntry(ctx, store); err != nil {
-				return err
+			} else if raw, err := store.RememberedEntry(ctx); err == nil {
+				// The record serves a message only and never ends a start.
+				lastEntry = rememberedEntry(raw)
 			}
 			server, err := control.Bind(store, control.Config{
 				Origin: origin, Prefix: prefix, Invites: invites, Pairing: pair, Sessions: sessions,
@@ -208,7 +209,7 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 						return err
 					}
 					if err := rememberEntry(ctx, store, restart.Network); err != nil {
-						return err
+						warn("after a stop, Remote cannot tell how this network entry was opened: keep the command that you ran")
 					}
 					ready.NetworkAddress = network.door.Origin + prefix
 				}

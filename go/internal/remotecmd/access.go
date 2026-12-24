@@ -61,7 +61,6 @@ func (c command) turnOff(ctx context.Context) error {
 			return err
 		}
 	}
-	entry := openEntry(ctx, c.client)
 	stopped, err := c.client.Stop(ctx)
 	if err == nil && stopped {
 		deadline, cancel := context.WithTimeout(ctx, control.StopWait)
@@ -84,5 +83,10 @@ func (c command) turnOff(ctx context.Context) error {
 	if _, err = fmt.Fprintln(c.out, "Turn it on again in a terminal: tmt remote on"); err != nil {
 		return err
 	}
-	return reopenStep(c.out, entry)
+	// A person who turned Remote off is told once, not at every later start.
+	raw, err := remotestore.TakeEntry(ctx, c.root)
+	if err != nil {
+		return nil // the record serves this message only
+	}
+	return reopenStep(c.out, rememberedEntry(raw))
 }

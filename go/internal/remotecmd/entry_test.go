@@ -2,6 +2,7 @@ package remotecmd
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
@@ -242,7 +243,41 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 		conn.Close()
 		t.Fatal("the port of the entry is open")
 	}
+	// Turned off, a person is told once more and not at every later start.
+	if got := w.run(true, "off", "--json"); strings.Contains(got, backend) {
+		t.Fatalf("off --json = %s", got)
+	}
+	if got := w.run(true, "off"); !strings.Contains(got, reopen) {
+		t.Fatalf("off = %s", got)
+	}
+	if got := w.run(true, "off"); strings.Contains(got, "network entry") {
+		t.Fatalf("off again = %s", got)
+	}
+	if err := remotestore.SetAccess(state, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.run(true, "serve", "--background"); strings.Contains(got, "network entry") {
+		t.Fatalf("a start after off = %s", got)
+	}
 	w.run(true, "stop", "--json")
+
+	// A record that can be neither written nor read ends no start.
+	db, err := sql.Open("sqlite", filepath.Join(state, "remote", "remote.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "DROP TABLE network_entry; CREATE VIEW network_entry AS SELECT 1 AS other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.run(true, "serve", "--background", "--listen", backend, "--public-origin", entryOrigin, "--tls", "proxy", "--proxy-peers", "127.0.0.1/32"); !strings.Contains(got, "Network entry ready at "+entryOrigin) {
+		t.Fatalf("a start that cannot write the record = %s", got)
+	}
+	w.run(true, "stop", "--json")
+	w.run(true, "serve", "--background")
+	w.run(true, "off")
 	for _, host := range []string{loopback, backend} {
 		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 			conn, err := net.DialTimeout("tcp4", host, time.Second)
