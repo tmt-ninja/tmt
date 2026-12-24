@@ -85,7 +85,9 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	// before any state is read.
 	var external *host.ExternalFocusCaller
 	if selected := inv.options["host"]; !builtin {
-		external = app.launchCaller(ctx, root)
+		if external, failure = app.launchCaller(ctx, root); failure != nil {
+			return fail(failure)
+		}
 		if selected == "tmux" && (external != nil || app.callerOutsideAnyHost(root)) ||
 			selected != "" && selected != "tmux" && (external == nil || external.Server.Host != selected) {
 			return fail(externalHostRefused(selected))

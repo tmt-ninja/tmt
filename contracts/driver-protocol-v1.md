@@ -99,6 +99,14 @@ driver that runs past its operation's deadline.
 
 Requests are at most 1 MiB.
 
+**Asked again for a start:** `tmt run` and `tmt resume` cannot do without the
+caller's pane. To find it, they ask any driver's `caller`, `server` and
+`snapshot` again when it was late or answered `failed`, for at most 5 seconds in
+all. Each call keeps its own deadline. Every other answer stands, also
+`{"pane": null}`. These three operations only read, so a driver must allow them to
+be repeated. After 5 seconds nothing is launched: the refusal is `PANE_NOT_FOUND`
+and gives the command to run again.
+
 **Member names:** members are camelCase. Both sides ignore members they don't
 know. A protocol-1 addition is therefore optional by construction; a new
 required member needs protocol 2.
