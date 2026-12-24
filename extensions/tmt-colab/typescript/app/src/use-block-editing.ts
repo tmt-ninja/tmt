@@ -2609,17 +2609,22 @@ export function useBlockEditing(
           focus: drawnAs(tree, restored[restored.length - 1]!),
         });
       }
-      // Selected blocks this step takes away (a paste, a copy) hand the selection to the one before
-      // them, so the keys stay on the page.
+      // Blocks this step takes away (a paste, a copy, a new paragraph) hand the selection or the
+      // caret to the one before them, so the keys stay on the page.
       const gone = new Set(ops.filter((op) => op.op === 'delete').map((op) => op.id));
-      if (!restored.length && !sync.current && gone.size) {
+      const caret = sync.current && gone.has(sync.current.id);
+      if (!restored.length && (!sync.current || caret) && gone.size) {
         const order = tree.flat().map((block) => block.id);
         const first = order.findIndex((id) => gone.has(id));
         const near =
           order.slice(0, Math.max(first, 0)).at(-1) ??
           order.find((id) => ![...gone].some((one) => tree.within(id, one)));
         const next = near === undefined ? undefined : selectBlock(drawnAs(tree, near));
-        setSelection((now) => (now && gone.has(now.focus) ? next : now));
+        if (caret) {
+          sync.current = undefined;
+          setEditing(undefined);
+        }
+        setSelection((now) => (caret || (now && gone.has(now.focus)) ? next : now));
       }
       void out(undefined, ops);
     },

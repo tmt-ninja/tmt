@@ -434,6 +434,36 @@ test.describe('with the clipboard', () => {
     await expect.poll(() => drawn(page)).toEqual(before);
   });
 
+  test('redo goes on after undo took away the paragraph with the caret', async ({ page }) => {
+    await mount(page);
+    const before = await drawn(page);
+    const again = async () => {
+      const made = await drawn(page);
+      expect(made.length).toBeGreaterThan(before.length);
+      await press(page, 'ControlOrMeta+z');
+      await expect.poll(() => drawn(page)).toEqual(before);
+      expect(await at(page)).toEqual(['short']);
+      await press(page, 'ControlOrMeta+Shift+z');
+      await expect.poll(() => drawn(page)).toEqual(made);
+      await press(page, 'ControlOrMeta+z');
+      await expect.poll(() => drawn(page)).toEqual(before);
+    };
+    await block(page, 'short').click();
+    await press(page, 'End');
+    await press(page, 'Enter');
+    await expect.poll(async () => (await drawn(page)).length).toBe(before.length + 1);
+    await again();
+    // Two blocks on the clipboard, pasted at the caret.
+    await block(page, 'short').click();
+    await press(page, 'Shift+ArrowUp');
+    await press(page, 'ControlOrMeta+c');
+    await block(page, 'short').click();
+    await press(page, 'End');
+    await press(page, 'ControlOrMeta+v');
+    await expect.poll(async () => (await drawn(page)).length).toBeGreaterThan(before.length);
+    await again();
+  });
+
   test('a callout comes back with its settings, and one that is made up does not', async ({
     page,
   }) => {
