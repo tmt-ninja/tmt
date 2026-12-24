@@ -31,7 +31,7 @@ func withIdentityStoreError(ctx context.Context, root home.Root, store ports.Sto
 	}
 	opened, err := storage.Open(ctx, root)
 	if err != nil {
-		return unavailable(err)
+		return updateFailure(err, unavailable(err))
 	}
 	defer func() {
 		if err := opened.Close(); err != nil {
@@ -61,7 +61,19 @@ func storageAccessFailure(root home.Root, err error, effect string, fallback *ou
 	if storage.IsNotWritable(err) {
 		return identityStorageNotWritable(root, effect)
 	}
-	return fallback
+	return updateFailure(err, fallback)
+}
+
+// updateFailure says it when a store did not open because of its version. The
+// code and the exit status stay those of the command.
+func updateFailure(err error, fallback *output.Failure) *output.Failure {
+	message, ok := storage.UpdateProblem(err)
+	if !ok {
+		return fallback
+	}
+	failure := *fallback
+	failure.Message = message
+	return &failure
 }
 
 func identityOperationFailure() *output.Failure {

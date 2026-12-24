@@ -455,6 +455,27 @@ this first discovery slice. CLI fixtures suppress automatic browser opens.
   binaries and the rollback release open the old name through the link (default open flags, no
   `NOFOLLOW`) and SQLite places the journals under `tmt.db`. Removing the link belongs to the
   later alias decision.
+- **A copy before a schema change (#9090).** `storage.Open` is the only way in that migrates. The first
+  program that opens an older store takes the lock `tmt.db.migrate.lock` for the whole chain, so nobody
+  copies a store between two versions; the others wait up to a minute and then find it busy. Inside the
+  first step's transaction, before it changes anything, `schemacopy` (shared with Colab's `space.db`)
+  writes `tmt.db.pre-v<N>.bak`, N being the version it holds: read through a second SQLite connection,
+  so the log is in it, into a 0600 partial file that is synced and renamed. After the last step the new
+  copy and the newest other one stay. Without the copy nothing migrates (`CopyError`): the disk must have
+  room for the store, its log and 64 MB, and the message names the reason and the next step. 500 MB take
+  1 to 3 seconds, and writers wait meanwhile. A hook never copies or migrates: its openers refuse an
+  older store. `tmt upgrade` makes the step itself, in `__native-compact-database`, the child that also
+  the upgrade of an older release starts with the new program. `tmt storage` lists the copies. They hold
+  everything the store holds, so they never go into a report or an export.
+- **Going back to the version before.** A store that a newer version updated is refused
+  (`NewerStoreError`) with the store's version, `tmt upgrade`, and the newest copy this version opens.
+  There is no command for the way back. By hand, in the data folder that `tmt storage` names:
+  1. Stop every TMT program: end the agents, then `tmt service stop`, boards, `tmt remote` and Colab.
+     A program of the newer version that opens the store updates it again.
+  2. Move `tmt.db`, `tmt.db-wal` and `tmt.db-shm` away together. A `-wal` that stays would be applied
+     to the older file and damage it.
+  3. Copy `tmt.db.pre-v<N>.bak` to `tmt.db`, with mode 0600, and use the older version.
+     Everything written since the copy is lost: messages, members, sessions and settings kept in the store.
 - **Free pages and compaction (#5036).** A store created with `auto_vacuum=NONE` keeps every page
   it ever used; deletes only grow the free list. `storage::compaction` owns the fix. The one-time
   switch to `INCREMENTAL` needs a full `VACUUM`, so it runs only in `tmt upgrade`, after the rename
@@ -470,7 +491,7 @@ this first discovery slice. CLI fixtures suppress automatic browser opens.
   freed pages return to the filesystem while agents run, at most 256 KiB per transaction.
   `tmt storage` reports each local store read-only: `stat` sizes, the Core database's page
   counts through a read-only connection (read as immutable when no `-wal` exists, so no sidecar
-  is created), notes under `<data root>/notes` (bounded walk) and Colab `colab/space.db` with its
+  is created) and copies, notes under `<data root>/notes` (bounded walk) and Colab `colab/space.db` with its
   `space.db.pre-v<N>.bak` copies; a missing store is `present: false`, and a pending compaction
   names `tmt upgrade`.
 

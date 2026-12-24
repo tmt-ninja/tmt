@@ -71,7 +71,7 @@ func (app application) check(ctx context.Context, root home.Root, inv invocation
 	if app.store == nil {
 		store, err := storage.Open(ctx, root)
 		if err != nil {
-			return &output.Failure{Code: "IDENTITY_ERROR", Message: "Could not open identity storage.", Status: 1}
+			return updateFailure(err, bindingFailure("IDENTITY_ERROR", "Could not open identity storage.", 1))
 		}
 		app.store = store
 		defer func() {

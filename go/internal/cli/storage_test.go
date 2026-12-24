@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -201,6 +203,42 @@ func TestStorageCompactionReportMatchesReadOnlyNative(t *testing.T) {
 				t.Fatalf("storage left extra files: %v, %v", entries, err)
 			}
 		})
+	}
+}
+
+// An upgrade runs this step with the new program, so the person learns there
+// that the store could not be copied, and the store stays as it was.
+func TestNativeCompactDatabaseReportsAStoreItCannotUpdate(t *testing.T) {
+	world := t.TempDir()
+	env := installProviderFixture(t, world)
+	env["TMT_GO_HOME"] = filepath.Join(world, "go-state")
+	for key, value := range env {
+		t.Setenv(key, value)
+	}
+	root := storagetest.Seed(t, env[home.EnvHome])
+	change := func(statement string) {
+		t.Helper()
+		db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: root.Database}).String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.ExecContext(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change("DELETE FROM _migrations WHERE version=(SELECT MAX(version) FROM _migrations)")
+	blocker := filepath.Join(root.Dir, fmt.Sprintf("%s.pre-v%d.bak.partial", filepath.Base(root.Database), storage.SchemaVersion-1))
+	if err := os.MkdirAll(filepath.Join(blocker, "in-the-way"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	report := string(runSetupFixtureCommand(t, world, env, "", 1, "__native-compact-database", "--json"))
+	if !strings.Contains(report, "could not save a copy of "+home.DatabaseName) || !strings.Contains(report, "Nothing was changed") {
+		t.Fatalf("report: %s", report)
+	}
+	listed := string(runSetupFixtureCommand(t, world, env, "", 1, "identity", "ls", "--json"))
+	if !strings.Contains(listed, "could not save a copy of "+home.DatabaseName) {
+		t.Fatalf("a command says: %s", listed)
 	}
 }
 

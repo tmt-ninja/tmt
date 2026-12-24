@@ -500,7 +500,7 @@ func TestWorkspaceRestoreOfAnUnusableStoreOpensNothing(t *testing.T) {
 			if res.ExitCode != 1 || json.Unmarshal(res.Stdout, &failure) != nil ||
 				failure.Error.Code != "WORKSPACE_RESTORE_UNAVAILABLE" ||
 				!strings.HasPrefix(failure.Error.Message, "Could not open the TMT store: ") ||
-				!strings.Contains(failure.Error.Message, "is newer than supported version") ||
+				!strings.Contains(failure.Error.Message, "A newer ") ||
 				!strings.HasSuffix(failure.Error.Message, ". Nothing was restored.") {
 				t.Fatalf("restore exit=%d stdout=%q stderr=%q", res.ExitCode, res.Stdout, res.Stderr)
 			}
