@@ -1,0 +1,60 @@
+{
+  "id": "QA-188",
+  "title": "Ctrl-Z during startup gives the shell back and fg continues the member",
+  "area": "commands",
+  "severity": "high",
+  "origin": [
+    8858,
+    9014,
+    9040
+  ],
+  "start": [
+    "A private tmux pane with interactive Bash job control and a program that reads one line. Linux exercises the kernel freeze. macOS exercises the hang after fg."
+  ],
+  "steps": [
+    "Time an uninterrupted launch. Across 120 launches press Ctrl-Z once, varying the delay from zero to that startup time.",
+    "When stopped, list members from another terminal and type fg. Give the program its line."
+  ],
+  "expect": [
+    "Within ten seconds Bash gets the terminal back or the program continues to run.",
+    "Listing members while stopped works. After fg the program reads its line and exits, then the shell returns.",
+    "At least one launch actually stops and resumes."
+  ],
+  "symptom": [
+    "The terminal freezes at ^Z or after fg, or the store stays locked."
+  ],
+  "control": "An uninterrupted launch reads its line and returns to Bash.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.941 on macOS, ls failed while the launcher was stopped"
+    ],
+    "passes_on": [
+      "5.0.0-alpha.946 on macOS, 120 stops and resumes in one complete run. An earlier exit timeout is unresolved. Linux untested."
+    ],
+    "by": "qa-codex-core"
+  },
+  "needs": {
+    "platform": [
+      "linux",
+      "macos"
+    ],
+    "tools": [
+      "bash",
+      "tmux",
+      "python3",
+      "git",
+      "go"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 900,
+  "run": "suspend_start.py",
+  "variants": [
+    {
+      "name": "startup",
+      "what": "120 launches with one Ctrl-Z at different points",
+      "runs": 1
+    }
+  ],
+  "automated_by": "TestContinueSuspendedChildren and TestRunSuspendedHoldsNoStorageMatchesNative cover helpers and a stop after startup. Neither exercises a published launcher during startup."
+}

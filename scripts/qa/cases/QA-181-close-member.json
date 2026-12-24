@@ -1,0 +1,65 @@
+{
+  "id": "QA-181",
+  "title": "Stop closes the terminal it opened even after the agent reports its own end",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    9096
+  ],
+  "start": [
+    "A saved Claude stand-in in a terminal opened by TMT, plus a separate user pane."
+  ],
+  "steps": [
+    "Wait for the session hook and send a normal turn.",
+    "Run tmt stop worker --close and inspect the terminal and the saved member."
+  ],
+  "expect": [
+    "The agent runs its end hook and exits. Stop succeeds and reports the pane closed.",
+    "The exact terminal disappears. The unrelated pane and saved conversation remain."
+  ],
+  "symptom": [
+    "The agent stops but the command exits 1 and leaves the terminal open."
+  ],
+  "control": "The member completes a turn and the exact terminal is present before stop.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.941 and 5.0.0-alpha.946, built-in and tmux on macOS"
+    ],
+    "passes_on": [],
+    "by": "qa-codex-core"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "close_member.py",
+  "variants": [
+    {
+      "name": "built-in",
+      "what": "Built-in host",
+      "runs": 3,
+      "open": [
+        9096
+      ]
+    },
+    {
+      "name": "tmux",
+      "what": "tmux host",
+      "runs": 3,
+      "open": [
+        9096
+      ]
+    }
+  ],
+  "automated_by": "No CI test runs this scenario against published binaries."
+}
