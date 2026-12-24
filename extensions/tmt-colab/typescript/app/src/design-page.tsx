@@ -1,5 +1,5 @@
 import { useCallback, useContext, useMemo, useRef } from 'react';
-import type { DesignSystemEntry, DesignTreeNode } from './design-system-pages.js';
+import type { DesignSystemEntry, DesignTreeNode } from './design-system-changes.js';
 import { ensureBuiltInDiscussion, findBuiltInDiscussion } from './design-built-in.js';
 import type { PageRouting } from './page-routing.js';
 import type { PageTransport } from './transport.js';

@@ -11,15 +11,15 @@ import {
 import type { ShellMenu } from '@tmt/browser-ui/shell';
 import { BrowserAction, BrowserMenu, BrowserTabs } from '@tmt/browser-ui/react';
 import type { PageTransport } from './transport.js';
+import { pageDesignSystems } from './design-system-pages.js';
 import {
   draftSource,
   listDesignSystems,
-  pageDesignSystems,
   pinDesignTree,
   publishNext,
   type DesignSystemEntry,
   type DesignTreeNode,
-} from './design-system-pages.js';
+} from './design-system-changes.js';
 import { DesignSystemDialog } from './design-system-ui.js';
 import { DesignLibraryDialog } from './design-library-dialog.js';
 import { DesignHeader } from './design-header.js';

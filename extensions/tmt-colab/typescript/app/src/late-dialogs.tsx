@@ -1,6 +1,7 @@
 import { useEffect, useState, type ComponentType } from 'react';
 import { BrowserAction, BrowserDialog } from '@tmt/browser-ui/react';
 import { text } from './strings.js';
+import { whenIdle } from './when-idle.js';
 
 // Only their code is late. Their styles stay in first paint, imported where these modules used to be
 // (`home.tsx`, `router.tsx`, `page-projects.tsx`, `templates-page.tsx`): a stylesheet that arrives later
@@ -28,13 +29,7 @@ export function useIdleDialogs(wanted: boolean): void {
   useEffect(() => {
     if (!wanted || loaded) return;
     // A failure here is silent: the click that needs the dialog says so.
-    const load = () => void loadDialogs().catch(() => {});
-    if (typeof requestIdleCallback !== 'function') {
-      const timer = setTimeout(load, 1000);
-      return () => clearTimeout(timer);
-    }
-    const idle = requestIdleCallback(load, { timeout: 3000 });
-    return () => cancelIdleCallback(idle);
+    return whenIdle(loadDialogs);
   }, [wanted]);
 }
 

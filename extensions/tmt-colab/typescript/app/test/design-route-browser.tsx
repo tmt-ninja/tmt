@@ -6,15 +6,12 @@ import { startShellHost } from '@tmt/browser-ui/shell-host';
 import { createAppRouter } from '../src/router.js';
 import { ShellHostSlot } from '../src/colab-shell.js';
 import { hostInShell } from '../src/entry.js';
+import { DESIGN_PROJECT, readBlock, writeBlock, writePin } from '../src/design-system-pages.js';
 import {
   componentPageSource,
   createDesignSystem,
-  DESIGN_PROJECT,
-  readBlock,
   rootPageSource,
-  writeBlock,
-  writePin,
-} from '../src/design-system-pages.js';
+} from '../src/design-system-changes.js';
 import { ManagementError, type NewPageRequest } from '../src/management.js';
 import type { SubpageBatchBody } from '../src/save.js';
 import type { PageBinding, PageTransport, PageView } from '../src/transport.js';

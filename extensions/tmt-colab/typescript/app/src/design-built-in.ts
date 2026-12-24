@@ -3,14 +3,16 @@ import {
   BUILT_IN_SYSTEM,
   blockHtml,
   isDesignSystemPage,
-  markDesignPages,
-  newRoot,
   readBlock,
   withPage,
   writePin,
+} from './design-system-pages.js';
+import {
+  markDesignPages,
+  newRoot,
   type DesignSystemEntry,
   type DesignTreeNode,
-} from './design-system-pages.js';
+} from './design-system-changes.js';
 import { runPageOperation } from './page-operations.js';
 import type { PageTransport } from './transport.js';
 

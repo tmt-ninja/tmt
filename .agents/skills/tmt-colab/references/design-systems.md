@@ -9,8 +9,11 @@ a mockup block's stages render in scopes as tall as their content (#7244).
 [Go page check](../../../../go/internal/adapters/colab/pagecheck/design.go) validate
 design components against the same rules. The [catalog and vector tests](../../../../go/internal/adapters/colab/pagecheck/design_test.go)
 check the Go implementation against `finding-texts.json` and `design-component-check-v1.json`.
-`design-system-pages.ts` and
-`design-system-ui.tsx` own creating and presenting those page trees.
+`design-system-pages.ts` reads and compiles those page trees for a page;
+`design-system-changes.ts` and `design-system-ui.tsx` own creating, publishing and
+presenting them, and load with the Design route. `design-frame.ts` holds the styles
+and script a frame draws a system with, as a late chunk: keep both out of the
+modules the first paint imports, which `verify-runtime.mjs` caps.
 
 [The Go CLI](../../../../go/internal/colabcmd/design.go) implements read-only
 `tmt colab design` queries. The built-in GUI
