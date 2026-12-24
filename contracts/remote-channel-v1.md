@@ -567,8 +567,9 @@ a same-key re-pair has a new identity and inherits no terminal result.
 Maintenance runs even without new requests: the door's existing 100 ms event loop runs session maintenance at most once per
 `limits::SESSION_MAINTENANCE_INTERVAL` (one second). Request paths still check session expiry
 themselves. Explicit end, revoke, grant expiry/revision change, eviction and stop remain immediate.
-Maintenance prunes persisted
-session rows only when an old run or expired end notice needs removal.
+Maintenance prunes only
+expired end notices from the persisted session rows. The two entries keep their live sessions in one store, so neither
+removes a row of the other; the rows of an earlier run go when Remote starts.
 
 The SDK's `transportUrl(session, mountedWebSocketUrl)` adds exactly `?tmt-session=<sessionId>`
 to a mounted WebSocket URL. This value is a non-secret identifier, never a credential: Remote

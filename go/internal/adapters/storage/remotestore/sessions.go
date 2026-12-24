@@ -199,9 +199,11 @@ func (s *Store) EndedReason(ctx context.Context, client, session, window string)
 	return code.String, &value, true, nil
 }
 
-// PruneSessions drops rows from other windows and end notices past their
-// retention. It takes no write lock when nothing is stale.
-func (s *Store) PruneSessions(ctx context.Context, window string, now uint64) error {
+// PruneSessions drops end notices past their retention. Each entry of a run has
+// a window of its own in this store, so a row of another window can be live;
+// ForgetSessions drops those of an earlier run. It takes no
+// write lock when nothing is stale.
+func (s *Store) PruneSessions(ctx context.Context, now uint64) error {
 	ctx, cancel := context.WithTimeout(ctx, AuthorityWait)
 	defer cancel()
 	cutoff := int64(0)
@@ -209,14 +211,24 @@ func (s *Store) PruneSessions(ctx context.Context, window string, now uint64) er
 		cutoff = int64(now - notice)
 	}
 	var stale bool
-	if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sessions WHERE window_id!=?1 OR ended_at_ms<=?2)",
-		window, cutoff).Scan(&stale); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sessions WHERE ended_at_ms<=?1)", cutoff).Scan(&stale); err != nil {
 		return remoteprotocol.StateUnavailable(err)
 	}
 	if !stale {
 		return nil
 	}
-	if _, err := s.db.ExecContext(ctx, "DELETE FROM sessions WHERE window_id!=?1 OR ended_at_ms<=?2", window, cutoff); err != nil {
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM sessions WHERE ended_at_ms<=?1", cutoff); err != nil {
+		return remoteprotocol.StateUnavailable(err)
+	}
+	return nil
+}
+
+// ForgetSessions drops the sessions of the runs before this one. Call it before
+// the first entry of a run opens.
+func (s *Store) ForgetSessions(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, AuthorityWait)
+	defer cancel()
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM sessions"); err != nil {
 		return remoteprotocol.StateUnavailable(err)
 	}
 	return nil

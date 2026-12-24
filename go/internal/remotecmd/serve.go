@@ -101,6 +101,9 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 				return err
 			}
 			defer listener.Close()
+			if err := store.ForgetSessions(ctx); err != nil {
+				return err
+			}
 			var network *networkEntry
 			if opts.network.Listen != "" {
 				if network, err = openNetworkEntry(admission, opts.network, root, store, machine, key, limit); err != nil {

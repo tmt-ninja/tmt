@@ -145,7 +145,8 @@ func TestSequenceAdmissionNeedsTheLiveSessionAndRevision(t *testing.T) {
 	if code, _, _, _ := store.EndedReason(ctx, grant.ClientID, session, window); code != "REMOTE_SESSION_EVICTED" {
 		t.Fatalf("end reason after second end = %q", code)
 	}
-	// End notices outlive cleanup only briefly; rows of other windows go at once.
+	// End notices outlive cleanup only briefly. The other entry of this run has a
+	// window of its own, and its live session stays.
 	other, otherWindow := remoteprotocol.NewID(), remoteprotocol.NewID()
 	if err := store.StartSession(ctx, grant, other, otherWindow, now); err != nil {
 		t.Fatal(err)
@@ -159,21 +160,27 @@ func TestSequenceAdmissionNeedsTheLiveSessionAndRevision(t *testing.T) {
 	if code, limit, _, err := store.EndedReason(ctx, grant.ClientID, session, window); err != nil || code != "REMOTE_SESSION_EVICTED" || limit == nil || *limit != 2 {
 		t.Fatalf("window stop changed eviction = %q %v %v", code, limit, err)
 	}
-	if err := store.PruneSessions(ctx, window, now); err != nil {
+	if err := store.PruneSessions(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, ended, _ := store.EndedReason(ctx, grant.ClientID, session, window); !ended {
 		t.Fatal("a fresh end notice was pruned")
 	}
-	var rows int
-	if err := store.db.QueryRow("SELECT COUNT(*) FROM sessions").Scan(&rows); err != nil || rows != 1 {
-		t.Fatalf("sessions after pruning another window = %d, %v", rows, err)
+	if err := store.ConsumeSequence(ctx, grant.ClientID, other, otherWindow, 1, now); err != nil {
+		t.Fatal("the live session of the other window:", err)
 	}
-	if err := store.PruneSessions(ctx, window, now+uint64(sessionEndNotice.Milliseconds())); err != nil {
+	if err := store.PruneSessions(ctx, now+uint64(sessionEndNotice.Milliseconds())); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, ended, _ := store.EndedReason(ctx, grant.ClientID, session, window); ended {
 		t.Fatal("an end notice outlived its retention")
+	}
+	// The next run starts without the sessions of this one.
+	if err := store.ForgetSessions(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code := remoteCode(store.ConsumeSequence(ctx, grant.ClientID, other, otherWindow, 2, now)); code != "REMOTE_CLOSED" {
+		t.Fatalf("a session of an earlier run = %q", code)
 	}
 }
 

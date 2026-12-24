@@ -21,8 +21,8 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/session"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
-	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -191,23 +191,30 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 	device.transport = front
 	// Each request has a session of its own, so that a refusal is about the
 	// operation and not about a sequence that was used before.
-	// The door has one second to write a reply, so a host that stands still can
-	// lose one. Only such a request without any answer is sent again.
+	answer := func(session, operation, input string) string {
+		t.Helper()
+		reply, err := device.signed(ctx, session, operation, jsontext.Value(input))
+		if err != nil {
+			t.Fatalf("%s got no signed answer: status %d, %v; %v", operation, got.status, got.err, err)
+		}
+		return string(reply.Payload)
+	}
 	ask := func(operation, input string) string {
 		t.Helper()
-		for attempt := 1; ; attempt++ {
-			session, err := device.open(ctx)
-			if err == nil {
-				var reply remoteprotocol.Envelope
-				if reply, err = device.signed(ctx, session, operation, jsontext.Value(input)); err == nil {
-					return string(reply.Payload)
-				}
-			}
-			if got.err == nil || attempt == 3 {
-				t.Fatalf("%s got no signed answer: status %d, %v; %v", operation, got.status, got.err, err)
-			}
-			t.Logf("%s is sent again: %v", operation, got.err)
+		session, err := device.open(ctx)
+		if err != nil {
+			t.Fatalf("open: status %d, %v; %v", got.status, got.err, err)
 		}
+		return answer(session, operation, input)
+	}
+	// The other entry cleans up its own sessions in the same store meanwhile.
+	kept, err := device.open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * session.MaintenanceInterval)
+	if got := answer(kept, "network.status", `{}`); !strings.Contains(got, `"memberId"`) {
+		t.Fatalf("a session of two seconds = %s", got)
 	}
 	if got := ask("network.status", `{}`); !strings.Contains(got, `"memberId"`) {
 		t.Fatalf("network.status = %s", got)

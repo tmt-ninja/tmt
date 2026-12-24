@@ -729,7 +729,7 @@ func (s *Sessions) Maintain(ctx context.Context) error {
 	if err := s.cfg.Store.CancelInvalidHolds(ctx, now); err != nil {
 		return err
 	}
-	return s.cfg.Store.PruneSessions(ctx, s.cfg.WindowID, now)
+	return s.cfg.Store.PruneSessions(ctx, now)
 }
 
 // Shutdown ends every session with the stop reason and refuses later opens.
