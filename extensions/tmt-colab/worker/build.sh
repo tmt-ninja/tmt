@@ -18,7 +18,15 @@ for name in policy rendererPolicy; do
   grep "^const $name = " "$policies"
 done > "$out/worker.mjs"
 cat worker.mjs >> "$out/worker.mjs"
-cp bridge.mjs limits.mjs tabs.mjs files.mjs "$out/"
+# The Go runtime and compiled module exist only in the output directory.
+# Import them there so the source tree needs no generated files.
+{
+  echo "import './wasm_exec.js';"
+  echo "import module from './page.wasm';"
+  echo
+  cat bridge.mjs
+} > "$out/bridge.mjs"
+cp limits.mjs tabs.mjs files.mjs "$out/"
 cd ../../../go
 cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$out/"
 GOOS=js GOARCH=wasm go build -trimpath -ldflags='-s -w' -o "$out/page.wasm" ./cmd/tmt-colab/worker
