@@ -50,6 +50,7 @@ import type {
 import { SessionEndedError, SessionEvictedError, type RemoteClient } from './ask-remote.js';
 import { classify, ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
 import { Admission } from './admission.js';
+import type { KeptPage, KeptPages } from './kept-pages.js';
 import { blockFrameFits, Connection, SAVE_REPLY_MS, type RetainedFold } from './connection.js';
 import { PageChannel } from './page-channel.js';
 import { Writer, type OwnCompaction } from './writer.js';
@@ -138,6 +139,21 @@ export function sameDescriptors(
   return canonical(shown) === canonical(expected);
 }
 
+// Only JSON trees from the admitted document and its discussion are shared. Mark
+// every node ourselves, since a shallow freeze alone says nothing about its children.
+const immutable = new WeakSet<object>();
+function shareTree<T>(value: T): T {
+  const pending: unknown[] = [value];
+  while (pending.length) {
+    const node = pending.pop();
+    if (!node || typeof node !== 'object' || immutable.has(node)) continue;
+    Object.freeze(node);
+    immutable.add(node);
+    for (const child of Object.values(node)) pending.push(child);
+  }
+  return value;
+}
+
 export class Live implements PageBinding {
   /** The exact page cuts associated with recent displayed metadata fences. */
   #metadataCuts = new Map<string, string>();
@@ -177,6 +193,15 @@ export class Live implements PageBinding {
     this.#retainedFold?.fold.close();
     this.#retainedFold = null;
   }
+  /** A page that is left while it is live and whole keeps its state for the way back, and so does
+   * one that is waiting for its connection to come back: only a lost connection retains a fold. */
+  #left(): KeptPage | undefined {
+    if (!this.kept || (this.#error && !this.#retainedFold) || !this.texts.idle) return;
+    const state = this.#connection?.leave() ?? this.#retainedFold;
+    if (!state) return;
+    this.#retainedFold = null;
+    return { state, texts: this.texts.hold(), asks: this.#verifiedAsks };
+  }
   #opening: LiveOpen | null = null;
   #attempts = 0;
   #ownerDevice = false;
@@ -210,10 +235,16 @@ export class Live implements PageBinding {
     remote: RemoteClient | null = null,
     private sessionOwner?: LiveSessionOwner,
     before?: Pick<Live, 'texts'>,
+    /** The state of pages this window left; going back to one reads only what changed (#8815). */
+    private readonly kept?: KeptPages,
   ) {
+    const left = kept?.take(page.pageId);
+    this.#retainedFold = left?.state ?? null;
+    if (left) this.#verifiedAsks = left.asks;
     // What is typed in this tab goes on where it was, and so does the order of what it shows: a
     // save the binding before still waits for ends in the same order.
-    this.texts = (before?.texts ?? new PageChannel()).hold();
+    this.texts = (before?.texts ?? left?.texts ?? new PageChannel()).hold();
+    left?.texts.close();
     this.#diagnostics = !!(sessionOwner && registration.remoteSession && registration.issuer);
     if (sessionOwner && registration.remoteSession && registration.issuer) {
       this.blockDrafts = ownerBlockDraftStore(bootstrap.space, registration.deviceId, () => {
@@ -479,22 +510,31 @@ export class Live implements PageBinding {
   #attachmentsReady(): boolean {
     return !this.#closed && !this.#error && !this.#opening?.pending && this.#discussionVerified;
   }
-  /** Each listener receives its own detached copy, so none can change what another sees. */
+  /** Share immutable document trees. Each listener still owns the remaining mutable fields. */
   #view(): PageView {
     const current =
       this.#projection.source === this.#progressSource &&
       canonical({ work: this.#projection.work, state: this.#projection.state }) ===
         this.#progressKey;
-    const view = structuredClone({
-      ...this.#projection,
-      attachmentsReady: this.#attachmentsReady() && !!this.#connection?.active,
-      workFacts: this.#workFacts,
-      todoNumbers: this.#todoNumbers,
-      progress: current ? this.#progress : null,
-    });
-    if (this.#answerBindings)
-      bindAnswers(view.threads ?? [], this.#answerBindings, this.#bindingsAsked);
-    return view;
+    const { blocks, own, threads, ...rest } = this.#projection;
+    return {
+      ...structuredClone({
+        ...rest,
+        attachmentsReady: this.#attachmentsReady() && !!this.#connection?.active,
+        workFacts: this.#workFacts,
+        todoNumbers: this.#todoNumbers,
+        progress: current ? this.#progress : null,
+      }),
+      ...(blocks && { blocks: shareTree(blocks) }),
+      ...(own && { own: shareTree(own) }),
+      ...(threads && {
+        threads: shareTree(
+          this.#answerBindings
+            ? bindAnswers(threads, this.#answerBindings, this.#bindingsAsked)
+            : threads,
+        ),
+      }),
+    };
   }
   #todoIds(value: PageView) {
     return Object.entries(value.blocks ?? {})
@@ -750,11 +790,13 @@ export class Live implements PageBinding {
           sharing,
           (value) => {
             if (!this.#owns(open)) return;
-            // Blocks are never changed in place, and what draws them can tell which ones moved.
-            const { blocks, ...rest } = value;
+            // Share immutable decoder trees with the connection, including on a
+            // page-store-only publication where neither tree has changed.
+            const { blocks, own, ...rest } = value;
             this.#admitted = {
               ...structuredClone(rest),
-              ...(blocks ? { blocks } : {}),
+              ...(blocks && { blocks: shareTree(blocks) }),
+              ...(own && { own: shareTree(own) }),
               seq: ++this.texts.order,
             };
             this.#refreshWorkFacts();
@@ -817,12 +859,14 @@ export class Live implements PageBinding {
         resume = this.#retainedFold;
         this.#retainedFold = null;
       } else this.#discardFold();
+      // From here on the connection owns the kept state: it closes it, retains it or, when the
+      // reader leaves again, hands it on.
       let c: Connection;
       try {
         c = connect(a, resume);
         await c.ready;
       } catch (error) {
-        if (resume && this.#retainedFold !== resume) resume.fold.close();
+        if (!open.connection) resume?.fold.close();
         if (!resume || !(error instanceof ResumeRejected)) throw error;
         requireValue(this.#owns(open));
         c = connect(await admission());
@@ -1866,6 +1910,11 @@ export class Live implements PageBinding {
   close() {
     if (this.#closed) return;
     this.#closed = true;
+    // What was typed or sent just before is still on its way: the connection stays for its answer,
+    // out of sight, and a return waits for it.
+    const last = this.kept && !this.#error && this.#connection?.busy ? this.#connection : undefined;
+    const left = last ? undefined : this.#left();
+    if (left) this.kept!.keep(this.page.pageId, left);
     this.#discardFold();
     this.#workFactsRequest?.abort();
     clearTimeout(this.#workFactsTimer);
@@ -1879,8 +1928,19 @@ export class Live implements PageBinding {
     this.#pendingView = null;
     this.#admitted = { source: '', title: '' };
     this.#writer.close();
-    this.#connection?.close();
-    this.texts.close();
     this.#listeners.clear();
+    const end = () => {
+      this.#connection?.close();
+      this.texts.close();
+    };
+    if (!last) return end();
+    this.kept!.leaving(
+      this.page.pageId,
+      last.settled().then(() => {
+        const left = this.#left();
+        end();
+        return left;
+      }),
+    );
   }
 }

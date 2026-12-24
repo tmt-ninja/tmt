@@ -1,3 +1,4 @@
+import type { BaselineInput } from './baseline.js';
 import { BLOCKS } from './blocks.js';
 import { id as blockId, object } from './closed.js';
 import { exactKeys, generatedId, requireValue } from '@tmt/colab-client';
@@ -11,6 +12,8 @@ import {
   WORK_FIELD_KEYS,
   validateProjection,
   validateOwn,
+  type AdmittedUpdate,
+  type FoldPrefix,
   type FoldCommand,
   type FoldResult,
 } from './fold-protocol.js';
@@ -74,8 +77,11 @@ export class Fold {
     reject(error: Error): void;
     writers: Set<string>;
     commit: boolean;
-    budgetMs: number;
+    /** One time budget for each step of the command, and how many steps are done. */
+    budgets: readonly number[];
+    done: number;
     blockBase?: number;
+    baseline?: Pick<BaselineInput, 'title' | 'source'>;
   } | null = null;
   #started = false;
   #writers = new Set<string>();
@@ -94,11 +100,25 @@ export class Fold {
         if (!this.#started && object(event.data).started === true) {
           exactKeys(event.data, ['started']);
           this.#started = true;
-          if (this.#pending) this.#limit(this.#pending.budgetMs);
+          if (this.#pending) this.#limit(this.#pending.budgets[0]!);
+          return;
+        }
+        if (Object.hasOwn(object(event.data), 'step')) {
+          exactKeys(event.data, ['id', 'step']);
+          const pending = this.#pending;
+          requireValue(
+            this.#started &&
+              pending !== null &&
+              event.data.id === pending.id &&
+              event.data.step === pending.done + 1 &&
+              pending.done + 1 < pending.budgets.length,
+          );
+          this.#limit(pending.budgets[++pending.done]!);
           return;
         }
         exactKeys(event.data, [
           'id',
+          ...(this.#pending?.baseline ? ['baseline'] : []),
           'source',
           'title',
           'update',
@@ -130,6 +150,17 @@ export class Fold {
         const value = event.data as unknown as FoldResult & { id: number; error?: string };
         if (!this.#pending || value.id !== this.#pending.id || value.error)
           throw new Error('Rejected decoder output');
+        requireValue(this.#pending.done === this.#pending.budgets.length - 1);
+        // Check the intermediate decoded baseline against the signed source, even
+        // when later updates have changed both fields in the final projection.
+        if (this.#pending.baseline) {
+          const proof = event.data.baseline;
+          exactKeys(proof, ['source', 'title']);
+          requireValue(
+            proof.source === this.#pending.baseline.source &&
+              proof.title === this.#pending.baseline.title,
+          );
+        }
         if (Object.hasOwn(event.data as object, 'blockPatch')) {
           const { blockPatch } = event.data;
           exactKeys(blockPatch, ['base', 'changes']);
@@ -240,7 +271,11 @@ export class Fold {
       }
     };
   }
-  run(input: FoldCommand, incremental = false): Promise<FoldResult> {
+  run(
+    input: FoldCommand,
+    incremental = false,
+    opening?: { baseline: BaselineInput | null; checkpoints: readonly AdmittedUpdate[] },
+  ): Promise<FoldResult> {
     const base = incremental ? this.#blocks?.id : undefined;
     const command =
       input.type === 'apply' && base !== undefined ? { ...input, blockBase: base } : input;
@@ -265,6 +300,45 @@ export class Fold {
     )
       return Promise.reject(new Error('Decoder baseline capacity'));
     const writers = new Set(this.#writers);
+    let prefix: FoldPrefix | undefined;
+    const budgets: number[] = [];
+    const baseline = opening?.baseline;
+    if (opening) {
+      if (command.type !== 'apply' || incremental || opening.checkpoints.length > 256)
+        return Promise.reject(new Error('Invalid decoder opening'));
+      const bytes =
+        inputBytes(command) +
+        (baseline?.update.length ?? 0) +
+        opening.checkpoints.reduce((n, v) => n + v.update.length, 0);
+      if (
+        bytes > STATE_BYTES ||
+        (baseline && (baseline.sourceDigest.length !== 32 || baseline.commitment.length !== 32))
+      )
+        return Promise.reject(new Error('Decoder opening capacity'));
+      prefix = {
+        baseline: baseline
+          ? {
+              type: 'baseline',
+              update: baseline.update,
+              title: baseline.title,
+              commitment: baseline.commitment,
+              sourceDigest: baseline.sourceDigest,
+            }
+          : undefined,
+        checkpoints: opening.checkpoints.map(({ namespace, writer, update }) => {
+          if (namespace === 'own') {
+            generatedId(writer);
+            writers.add(writer);
+          }
+          return { type: 'checkpoint', update, writer: namespace === 'own' ? writer : undefined };
+        }),
+      };
+      // Each unpublished step still projects and bounds the entire state, and tells when it is
+      // done: a decoder that stops is ended within the budget of the step it stopped in.
+      if (prefix.baseline) budgets.push(decodeBudgetMs(prefix.baseline));
+      for (const checkpoint of prefix.checkpoints) budgets.push(decodeBudgetMs(checkpoint));
+    }
+    budgets.push(decodeBudgetMs(command));
     for (const writer of command.type === 'prepare-own' ||
     command.type === 'encode-own' ||
     command.type === 'own-conflict'
@@ -287,7 +361,9 @@ export class Fold {
         resolve,
         reject,
         writers,
-        budgetMs: decodeBudgetMs(command),
+        budgets,
+        done: 0,
+        ...(baseline ? { baseline: { source: baseline.source, title: baseline.title } } : {}),
         ...(command.type === 'apply' && command.blockBase !== undefined
           ? { blockBase: command.blockBase }
           : {}),
@@ -297,9 +373,9 @@ export class Fold {
           command.type !== 'encode-own' &&
           command.type !== 'own-conflict',
       };
-      this.#limit(this.#started ? this.#pending.budgetMs : START_MS);
+      this.#limit(this.#started ? budgets[0]! : START_MS);
       try {
-        this.#worker.postMessage({ id, command });
+        this.#worker.postMessage({ id, command, ...(prefix ? { prefix } : {}) });
       } catch {
         this.#close('Decoder unavailable: post failed');
       }

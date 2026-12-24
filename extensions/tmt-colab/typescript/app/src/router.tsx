@@ -2999,8 +2999,8 @@ function OpenPage({
     [frameOutline],
   );
   const hasHtmlOutline = htmlHeadings.length >= 3;
-  // A phone's outline is a bar above the sheet: its space is there before the frame names the
-  // headings, so the page does not move down when they arrive (#9003).
+  // A phone's outline is a bar above the page: its space is there before the frame names the
+  // headings, so the page does not move down when they arrive (#9003, #9038).
   const outlineComing = useMemo(
     () => view.pageType !== 'blocks' && (view.source.match(/<h[23][\s>]/giu)?.length ?? 0) >= 3,
     [view.pageType, view.source],
@@ -4544,7 +4544,7 @@ function OpenPage({
               />
             </div>
           )}
-          {!design && sheet && outlineComing && !frameOutline && (
+          {!design && outlineComing && !frameOutline && (
             <div className="html-outline-space" aria-hidden />
           )}
           {!embedded && view.pageType !== 'blocks' && (

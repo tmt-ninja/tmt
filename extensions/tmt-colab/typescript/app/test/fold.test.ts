@@ -204,6 +204,82 @@ it('gives a command 1 s more per MiB of input before terminating a stalled decod
   expect(worker.terminate).toHaveBeenCalledOnce();
   vi.useRealTimers();
 });
+it('gives each step of an opening its own time, and ends the decoder in the step that stalls', async () => {
+  vi.useFakeTimers();
+  try {
+    const update = new Uint8Array(1024 * 1024);
+    const digest = new Uint8Array(32);
+    const open = (started = true) => {
+      const worker = stalledWorker();
+      const fold = new Fold(worker as unknown as Worker);
+      const pending = fold.run({ type: 'apply', updates: [update] }, false, {
+        baseline: { source: '', title: '', update, sourceDigest: digest, commitment: digest },
+        checkpoints: Array.from({ length: 20 }, (_, i) => ({
+          namespace: 'content' as const,
+          writer: String(i),
+          update: new Uint8Array(1),
+        })),
+      });
+      const rejection = expect(pending).rejects.toThrow('time budget');
+      const { id } = worker.postMessage.mock.calls[0]![0];
+      const say = (data: unknown) => worker.onmessage?.({ data });
+      if (started) say({ started: true });
+      return { worker, rejection, id, say };
+    };
+
+    // Silent from the start: the baseline's 2 s and 1 s for its MiB, not the sum of all steps.
+    const silent = open();
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(silent.worker.terminate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(silent.worker.terminate).toHaveBeenCalledOnce();
+    await silent.rejection;
+
+    // Steps that each stay within their time may together take longer than any one of them.
+    const slow = open();
+    for (let step = 1; step <= 21; step++) {
+      await vi.advanceTimersByTimeAsync(1900);
+      slow.say({ id: slow.id, step });
+    }
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(slow.worker.terminate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(slow.worker.terminate).toHaveBeenCalledOnce();
+    await slow.rejection;
+
+    // Only the next step of the pending command counts.
+    for (const steps of [
+      [2],
+      [1, 1],
+      [0],
+      [1, 3],
+      ['1'],
+      Array.from({ length: 22 }, (_, i) => i + 1),
+    ]) {
+      const wrong = open();
+      steps.slice(0, -1).forEach((step) => wrong.say({ id: wrong.id, step }));
+      expect(wrong.worker.terminate).not.toHaveBeenCalled();
+      wrong.say({ id: wrong.id, step: steps.at(-1) });
+      expect(wrong.worker.terminate).toHaveBeenCalledOnce();
+      await wrong.rejection;
+    }
+    for (const data of [
+      { id: 99, step: 1 },
+      { id: 1, step: 1, more: true },
+    ]) {
+      const wrong = open();
+      wrong.say(data);
+      expect(wrong.worker.terminate).toHaveBeenCalledOnce();
+      await wrong.rejection;
+    }
+    const early = open(false);
+    early.say({ id: early.id, step: 1 });
+    expect(early.worker.terminate).toHaveBeenCalledOnce();
+    await early.rejection;
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it('permits only one in-flight decoder and clears it on route cleanup', async () => {
   const worker = { postMessage: vi.fn(), terminate: vi.fn(), onerror: null, onmessage: null };
   const fold = new Fold(worker as unknown as Worker);
@@ -404,6 +480,86 @@ it('admits only complete canonical creation preferences without inferring missin
     expect(() => validateProjection({ source: '', title: '', creationRecipient: bad })).toThrow();
   }
 });
+it('checks the signed baseline separately from the single final answer after checkpoints', async () => {
+  const vector = JSON.parse(
+    readFileSync(new URL('../../../contracts/vectors/baseline-v1.json', import.meta.url), 'utf8'),
+  )[0];
+  const decode = (value: string) => new Uint8Array(Buffer.from(value, 'base64url'));
+  const baseline = {
+    source: vector.source,
+    title: vector.title,
+    update: decode(vector.update),
+    sourceDigest: decode(vector.sourceDigest),
+    commitment: decode(vector.commitment),
+  };
+  const writer = '40000000-0000-4000-8000-000000000001';
+  const opening = {
+    baseline,
+    checkpoints: [
+      { namespace: 'content' as const, writer, update: pageUpdate('changed', baseline.update) },
+      { namespace: 'own' as const, writer, update: new Uint8Array([0, 0]) },
+    ],
+  };
+  vi.resetModules();
+  const surface = {
+    onmessage: null as unknown as (event: { data: unknown }) => Promise<void>,
+    postMessage: vi.fn(),
+  };
+  vi.stubGlobal('self', surface);
+  try {
+    await import('../src/fold.worker.js');
+    surface.postMessage.mockClear();
+    const worker = stalledWorker();
+    const fold = new Fold(worker as unknown as Worker);
+    const pending = fold.run({ type: 'apply', updates: [] }, false, opening);
+    expect(worker.postMessage).toHaveBeenCalledOnce();
+    const data = worker.postMessage.mock.calls[0]![0];
+    expect(data.prefix.baseline).not.toHaveProperty('source');
+    await surface.onmessage({ data });
+    const steps = surface.postMessage.mock.calls.map(([message]) => message);
+    const reply = steps.pop();
+    expect(steps).toEqual([1, 2, 3].map((step) => ({ id: data.id, step })));
+    worker.onmessage!({ data: { started: true } });
+    for (const step of steps) worker.onmessage!({ data: step });
+    expect(reply.baseline).toEqual({ source: vector.source, title: vector.title });
+    worker.onmessage!({ data: reply });
+    await expect(pending).resolves.toMatchObject({
+      source: 'changed',
+      own: { [writer]: { threads: {} } },
+    });
+    for (const proof of [
+      undefined,
+      { ...reply.baseline, source: 'wrong' },
+      { ...reply.baseline, title: 'wrong' },
+    ]) {
+      const bad = stalledWorker();
+      const other = new Fold(bad as unknown as Worker);
+      const rejected = other.run({ type: 'apply', updates: [] }, false, opening);
+      bad.onmessage!({ data: { started: true } });
+      for (const step of steps) bad.onmessage!({ data: step });
+      expect(bad.terminate).not.toHaveBeenCalled();
+      bad.onmessage!({ data: { ...reply, baseline: proof } });
+      await expect(rejected).rejects.toThrow('Decoder failed or exceeded its time budget');
+      await expect(other.run({ type: 'apply', updates: [] })).rejects.toThrow('invalid output');
+      expect(bad.terminate).toHaveBeenCalledOnce();
+    }
+    // An answer before all steps are done is not the answer.
+    const skipped = stalledWorker();
+    const early = new Fold(skipped as unknown as Worker).run(
+      { type: 'apply', updates: [] },
+      false,
+      opening,
+    );
+    skipped.onmessage!({ data: { started: true } });
+    skipped.onmessage!({ data: reply });
+    await expect(early).rejects.toThrow('Decoder failed');
+    expect(skipped.terminate).toHaveBeenCalledOnce();
+    fold.close();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('the actual Worker preserves both independent baseline encodings through source edits and a rename', async () => {
   const vectors = JSON.parse(
     readFileSync(new URL('../../../contracts/vectors/baseline-v1.json', import.meta.url), 'utf8'),
