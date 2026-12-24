@@ -34,7 +34,7 @@ func (s *memberService) relaunch(kind ptyprotocol.RelaunchKind, program []string
 		if state.shell {
 			return refuse("the shell is still running; exit it first")
 		}
-		return refuse("the program is still running; exit it first")
+		return refuse(programStillRunning)
 	}
 	if len(program) == 0 || program[0] == "" {
 		return refuse("a relaunch needs a program")
@@ -56,6 +56,36 @@ func (s *memberService) relaunch(kind ptyprotocol.RelaunchKind, program []string
 	}
 	s.startOutput()
 	return ptyprotocol.ControlReply{Tag: ptyprotocol.ReplyApplied, Applied: true}
+}
+
+// shellProcess is the shell this supervisor started on its kept terminal and
+// still runs, or zero. The member's own state keeps naming its last program.
+func (s *memberService) shellProcess() uint32 {
+	if child := s.member.child; s.state.shell && s.state.ended == nil && s.state.replaced == nil && !child.reaped() {
+		return uint32(child.pid)
+	}
+	return 0
+}
+
+// shellPublication is the one rule by which the shell of a kept terminal
+// becomes its member's program: the publication names the shell this
+// supervisor started and still runs, replaces exactly the current binding,
+// and is for the same member. The service loop decides it at the write, so
+// an ended shell, or one replaced since the caller looked, is refused.
+func (s *memberService) shellPublication(request ptyprotocol.Control) bool {
+	state, shell := &s.state, s.shellProcess()
+	return request.Tag == ptyprotocol.ControlPublishIf && shell != 0 && request.PanePID == shell &&
+		state.key != "" && request.ExpectedKey != nil && *request.ExpectedKey == state.key &&
+		sameMarkedMember(state.marker, request.Marker)
+}
+
+func sameMarkedMember(current, next string) bool {
+	old, err := terminalMarker(&current)
+	if err != nil || old == nil {
+		return false
+	}
+	fresh, err := terminalMarker(&next)
+	return err == nil && fresh != nil && fresh.IdentityID == old.IdentityID && fresh.ServerID == old.ServerID
 }
 
 func (m *memberProcess) reopenChild(size ptyprotocol.Size, program []string) error {

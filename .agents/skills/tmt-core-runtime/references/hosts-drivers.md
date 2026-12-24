@@ -381,20 +381,29 @@ built-in member through `pty` and `sendNowChannel` without requiring tmux.
   `paused`, `ended` (tag and `i32`), `shell` and `relaunching`, which older supervisors omit. `pane_pid`
   stays the process the binding's marker belongs to, so with no member program running
   (`ended`, or a shell) `host::pty` reports the pane with an unknown incarnation, without
-  the supervisor/pane pair check, and the binding stays Active; `caller` finds no member
-  process there. `Relaunch { kind, program }` (`0x2c`) reopens the slave by its device path
+  the supervisor/pane pair check, and the binding stays Active. After an end, `caller` finds
+  no member process there. For a shell, `caller` asks `ShellProcess` (`0x35`, `Features` bit 1)
+  which process it is, before and after it reads the start times, and proves that the caller
+  is below it and it is the supervisor's child. That says who sits in the member's terminal,
+  not that its agent runs: hooks and approvals refuse it, and an older supervisor that cannot
+  name its shell is `ErrShellUnreported`. `Relaunch { kind, program }` (`0x2c`) reopens the slave by its device path
   (a kept descriptor would hide the end of output, and macOS revokes a controlling
   terminal's descriptors when its session leader exits), restores the starting termios and
   starts `program` with `spawn_on_terminal` and the original child environment; it is
   refused while a program runs. A `resume`/`new` child becomes the member process and its
   marker is dropped for the launcher to publish again; a `shell` changes neither.
+  One publication makes that shell the member's program, so that `tmt resume`, `run` and
+  `this` work in it: a `PublishIf` that names the child this supervisor started as a shell
+  and has not reaped, with no relaunch pending, whose expected key is the current binding
+  key and whose marker is for the same identity and server. The service loop decides it at
+  the write. Any other one changes nothing, and older supervisors refuse them all.
   `Close` (`0x2d`) ends the supervisor: SIGHUP then SIGCONT to a running program's groups,
   SIGKILL after 2 s, `Exited`, then socket and lock removal. `Capabilities` bits 1 and 2
   grant relaunch and close; Core sends neither without its bit, and a supervisor without
   them still ends with its program. Core's `terminal.relaunch` builds the program: the
   re-entry argv of `tmt resume [--new] -- <id>` (`pty::relaunch_arguments`, kept equal to
   `run_command::pty` by a test), awaited on the Relaunch connection like `start_member`, or
-  `$SHELL -l`. The relaunched launcher's own `tmt resume` preflight passes because it
+  `invoke.LoginShell` with `-l`, the one choice for every built-in shell. The relaunched launcher's own `tmt resume` preflight passes because it
   checks the recorded agent process, which is gone; the old binding then reads
   `EndpointLost` (a new pane PID in the same pane) and is replaced as for a resume in a new
   pane. Until the launcher publishes, `State` says `relaunching`, and every reader except the

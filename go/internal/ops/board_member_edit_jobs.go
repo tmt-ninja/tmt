@@ -352,7 +352,9 @@ func applyEdit(core *Core, plan *editPlan, config *Config, preset *launchPreset,
 			lines = editFailed(lines, "Runtime settings", err)
 			return stop()
 		}
-		if _, err := runtime.send(core); err != nil {
+		_, held, err := runtime.attempt(core)
+		plan.held = held // Its question follows over the terminal.
+		if err != nil {
 			lines = append(lines, "✕ Not restarted · "+err.Message)
 			return stop()
 		}
@@ -390,6 +392,17 @@ func (a *boardApp) applyMemberEdit(plan *editPlan) {
 				if err != nil {
 					owner.notice, owner.stage = &err.Message, memberStageForm
 					a.hiddenMemberNotice()
+					return
+				}
+				if plan.held != nil {
+					// The question stands over the terminal that it is about.
+					a.newMember = nil
+					a.refreshWanted = true
+					a.openMemberFrame(plan.runtime.identity)
+					a.askRestart(*plan.runtime, plan.held)
+					if strings.Contains(message, "✕") || strings.Contains(message, "? ") {
+						a.say(message)
+					}
 					return
 				}
 				if plan.runtime != nil && !strings.Contains(message, "✕") && !strings.Contains(message, "? ") {

@@ -44,10 +44,10 @@ type fakeAgentRecord struct {
 }
 
 type listedMember struct {
-	Name, Pane, RunningDriver string
-	Session                   struct{ Activity struct{ State string } }
-	Resume                    struct{ Driver, Session, Model string }
-	Operation                 *struct{ ID, Kind, State, Driver, From, Model, Effort, Reason string }
+	ID, Name, Pane, RunningDriver string
+	Session                       struct{ Activity struct{ State string } }
+	Resume                        struct{ Driver, Session, Model string }
+	Operation                     *struct{ ID, Kind, State, Driver, From, Model, Effort, Reason string }
 }
 
 func newRestartWorld(t *testing.T, tmt, bin string) *restartWorld {
@@ -478,7 +478,10 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 	run("another agent in the record is never stopped", func(t *testing.T, w *restartWorld) {
 		w.start("worker", "claude")
 		w.beforeStop("UPDATE bindings SET runtime_start_identity = 'another process'")
-		member := w.restart("worker")
+		if status, refusal := w.detached("restart", "worker"); status != 1 || !strings.Contains(refusal, "nothing was stopped") {
+			t.Fatalf("a restart that fails at once: %d %s", status, refusal)
+		}
+		member := w.member("worker")
 		if member.Operation.State != "failed" || member.Operation.Reason != "The agent changed before the stop, so nothing was stopped." || len(w.ended()) != 0 {
 			t.Fatalf("operation %+v, ended %+v", member.Operation, w.ended())
 		}

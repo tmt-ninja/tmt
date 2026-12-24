@@ -479,13 +479,20 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	}
 	app.providers = providers
 	var member *pty.MemberCallerEvidence
-	if inv.options["host"] == "pty" && len(inv.operands) >= 1 {
+	if len(inv.operands) >= 1 {
 		var failure *output.Failure
-		member, failure = app.ptyLaunchCaller(ctx, root)
+		member, failure = app.launchMember(ctx, root, inv.options["host"], inv.operands[0])
 		if failure != nil {
 			return publish(stdout, stderr, failure, false)
 		}
-		if member == nil {
+		if member == nil && inv.options["host"] == "" {
+			if failure := app.anotherMembersTerminal(ctx, root, inv, false); failure != nil {
+				return publish(stdout, stderr, failure, false)
+			}
+		}
+		if member != nil {
+			inv.options["host"] = "pty"
+		} else if inv.options["host"] == "pty" {
 			if failure := announcePTYProfile(ctx, root, inv, stderr); failure != nil {
 				return publish(stdout, stderr, failure, false)
 			}

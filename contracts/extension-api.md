@@ -170,6 +170,7 @@ remain independent of storage access.
 | `terminal.stream`                                                  | `identityId` (canonical UUID)                                                                                                                                                 | `identityId`, `host`, `socket`, `pane`, `paused`: where a built-in-host member's terminal stream is (see [below](#terminal-stream))                                                                                                                                                    |
 | `terminal.resume`                                                  | `identityId` (canonical UUID)                                                                                                                                                 | `identityId`, `resumed`: continues a built-in-host member stopped by job control (see [below](#resume-a-paused-member))                                                                                                                                                                |
 | `terminal.relaunch`                                                | `identityId` (canonical UUID), `kind`: `resume`, `new` or `shell`                                                                                                             | `identityId`, `relaunched`: starts a program on the kept terminal of a built-in-host member whose program ended, or a new terminal when its supervisor is gone (see [below](#relaunch-on-a-kept-terminal))                                                                             |
+| `terminal.reset`                                                   | `identityId` (canonical UUID), `check?`, `silent?`: booleans; `seen?`: strings                                                                                                | `identityId`, `reset`, `silent`, `shell`, `running`: ends what runs in a built-in-host member's terminal and keeps the member (see [below](#reset-a-terminal))                                                                                                                         |
 | `shell.run`                                                        | `identityId`, `command`                                                                                                                                                       | `identityId`, `cwd`, `stdout`, `stderr`, `exitCode`, `signal`, `timedOut`, `truncated` (see [Shell command](#shell-command))                                                                                                                                                           |
 | `terminal.open`                                                    | `identityId` (canonical UUID)                                                                                                                                                 | `identityId`, `terminalId`, `socket`, `pane`, `directory`: opens an extra terminal under a member on any host (see [below](#terminals-under-a-member))                                                                                                                                 |
 | `terminal.run`                                                     | `identityId`, `terminalId`, `command`                                                                                                                                         | `identityId`, `terminalId`, `submitted: true`; confirmed submission, never command completion                                                                                                                                                                                          |
@@ -623,14 +624,16 @@ stopped by job control (Ctrl-Z, `SIGSTOP`), as its supervisor last observed it (
 about 200 ms); a supervisor from before this field reports `false`. Ctrl-Z typed into the
 stream is passed to the terminal like any key. Two keys are present only in their state.
 `ended` is `{code}` or `{signal}`: the member's program ended and nothing runs on its kept
-terminal. `foreground` is `"shell"` while a relaunched login shell runs there.
+terminal. `foreground` is `"shell"` while a login shell runs there: a relaunched one, or the
+shell that an agent started in it has left again.
 
 Core checks the identity's recorded binding against fresh host evidence first, as
 `pane.screen` does, and a read opens no connection, starts or wakes nothing and types
 nothing. Access to the socket is unchanged: it is owner-only and local. Errors use the
 existing envelope with exit 1. `NAME_NOT_FOUND` is an unknown or retired UUID.
 `TERMINAL_STREAM_UNAVAILABLE` is an identity that has no binding, a binding on another
-host, or a member whose supervisor is gone. A member whose program ended keeps its
+host, or a member whose supervisor is gone. `TERMINAL_SILENT` is a supervisor that is there
+and does not answer in time. A member whose program ended keeps its
 terminal and binding, so its stream stays available. `API_UNAVAILABLE` is host evidence that
 could not be read. Callers read `capabilities` first; if `terminal.stream` is absent the
 view is unavailable.
@@ -660,9 +663,14 @@ starts a program there, under the same binding:
   `tmt resume --new -- <id>` run in a new supervisor, with the member's original launch
   environment. Its refusals, session selection and learning are `tmt resume`'s own. The
   answer `{identityId, relaunched}` comes once the launch is admitted.
-- `shell` runs the user's login shell (`$SHELL -l`, else `/bin/sh -l`) in the member's
-  launch directory. It is no agent: `foreground` is `"shell"`, the session stays ended,
-  and delivery is refused with `MEMBER_ENDED`, as for an ended agent.
+- `shell` runs the user's login shell with `-l` in the member's launch directory: `$SHELL`
+  when it names a runnable program, else the shell of the user's account, else `/bin/sh`. It
+  is no agent: `foreground` is `"shell"`, the session stays ended, and delivery is refused
+  with `MEMBER_ENDED`, as for an ended agent. A person can start the member's agent in that
+  shell (`tmt resume`, `tmt run <name> <agent>`, or `tmt this <name>` around one started by
+  hand), only for the member whose terminal it is. `foreground` is absent while that agent
+  runs, and is `"shell"` again when it ended. A start that fails changes nothing.
+  `TERMINAL_SHELL_OLDER` refuses these commands under a supervisor of an older tmt.
 
 Core checks the binding as `terminal.stream` does (`NAME_NOT_FOUND`,
 `TERMINAL_STREAM_UNAVAILABLE`), then the supervisor's capabilities before sending
@@ -673,6 +681,47 @@ is still running; exit it first"). A launcher that ends before admitting its lau
 as a resume refusal or a missing session, is `TERMINAL_RELAUNCH_FAILED` with its exit and
 its last lines; the terminal is kept. `TERMINAL_RELAUNCH_UNCONFIRMED` means the supervisor
 did not confirm, and a program may have started.
+
+### Reset a terminal
+
+`terminal.reset` takes `{identityId, check?, silent?, seen?}` and ends whatever runs in a
+built-in-host member's terminal, so that a start is possible again. The terminal, the
+member and all that is recorded for it stay. `check: true` ends nothing. The answer is
+`{identityId, reset, silent, shell, running, seen?}`: `running` names the programs that an
+end ends, or ended, by their file names, and also what a shell started outside its
+terminal, which no end reaches; `shell` says that a shell runs there; `silent` that the
+supervisor does not answer. `reset` is `true` once nothing runs, also when nothing ran.
+Only a person's own terminal, or the board there, may end something; an agent, or a caller
+in doubt, gets `HUMAN_REQUIRED` with the command for the person.
+
+A yes counts only for what the person saw. `check` answers `seen`, opaque names of the
+supervisor, the program in the terminal and what that program started, and the end takes
+them back. When one runs that is not in `seen`, nothing ends and the answer is
+`TERMINAL_CHANGED`: check and ask again. Fewer is no change. An end without `seen` is
+`API_INPUT_INVALID`.
+
+Core sends signals only to the supervisor's own child and its terminal's jobs, each proven
+by process number and start time: a hangup, then a kill for one that stays. When the
+supervisor does not answer, nothing ends without `silent: true` (`TERMINAL_SILENT`); with
+it Core ends the proven supervisor too, and the next start opens a new terminal. One that
+answers after all keeps its terminal, and only what runs in it ends. A computer too busy
+to tell which processes run there is not a silent supervisor: after 10 s the answer is
+`TERMINAL_RESET_UNCONFIRMED`, and nothing was ended.
+
+`check` and `silent` together are `API_INPUT_INVALID`. `TERMINAL_RESET_REFUSED` is another
+start under way, or a caller inside that terminal. Otherwise `TERMINAL_RESET_UNCONFIRMED`
+means that something may still run there. The binding is checked as for `terminal.stream`.
+
+By command, `tmt restart <name>` and `tmt resume <name>` end an idle shell on that
+terminal by themselves. Idle means: in the foreground and without any child, also none in
+the background, paused or on another terminal. Otherwise the command names what runs and
+asks a person on their own terminal, and asks again when something else runs there by the
+time of the yes. An agent, a script and `--json` are refused, with `TERMINAL_BUSY` or, for
+a silent supervisor, `TERMINAL_SILENT`, and with the command for the person; no option
+says yes for them. When it cannot be read what runs there, everybody gets
+`TERMINAL_UNREADABLE` and nothing ends. A suspended agent gets TERM, then goes on, and
+gets TERM once more when it still runs after 1 s. A restart that fails within about 2 s
+answers `RESTART_FAILED` with the reason; later progress is the member's `operation`.
 
 ### Relaunch after the terminal is gone
 
@@ -829,7 +878,7 @@ membership. A kept result owns its own terminal UUID.
 ### Terminals under a member
 
 A member on any host (built-in, tmux or Herdr) may own up to 8 extra terminals, each a
-login shell (`$SHELL -l`, else `/bin/sh -l`) in the member's launch directory with its own
+login shell (chosen as for `terminal.relaunch`) in the member's launch directory with its own
 TMT supervisor and stream. On every host the terminal is that supervisor, never a tmux or
 Herdr pane: opening one creates or changes nothing on the host. The launch directory is the
 current directory of the member's owner process (below), else `$HOME`; no directory is

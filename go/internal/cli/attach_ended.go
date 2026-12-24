@@ -128,7 +128,7 @@ func openFailure(ctx context.Context, root home.Root, entry bindingEntry, err er
 	switch {
 	case pty.TerminalSilent(err):
 		failure.Message = silentText(string(entry.identity.Name), *entry.binding) + " No pane input occurred."
-		failure.Suggestion = "Try again with: " + flavor.Binary + " attach -- " + name
+		failure.Suggestion = "Try again. If it stays like this, this asks to end it and starts the member again: " + flavor.Binary + " restart -- " + name
 	case pty.TerminalStarting(err):
 		failure.Message = fmt.Sprintf("%s did not finish starting in its terminal within 1 minute. No pane input occurred.", entry.identity.Name)
 		failure.Suggestion = "Look at its screen with: " + flavor.Binary + " check -- " + name

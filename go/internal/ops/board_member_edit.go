@@ -106,6 +106,8 @@ type editPlan struct {
 		after   string
 	}
 	hiddenAfter *bool
+	// held is what keeps the restart from the terminal until the person says yes.
+	held *terminalCheck
 }
 
 func (p *editPlan) empty() bool {

@@ -833,7 +833,8 @@ func recordForegroundExit(ctx context.Context, store ports.Store, binding core.B
 		expected := binding
 		codexLifecycle := driver == core.DriverCodex
 		agyLifecycle := driver == core.DriverAgy
-		if session.PlainProgram == nil && (codexLifecycle || agyLifecycle || session.ProviderSessionID == nil) {
+		claudeLifecycle := driver == core.DriverClaude
+		if session.PlainProgram == nil && (codexLifecycle || agyLifecycle || claudeLifecycle || session.ProviderSessionID == nil) {
 			current, err := repo.FindByIdentity(binding.IdentityID)
 			if err != nil {
 				return err
@@ -854,12 +855,12 @@ func recordForegroundExit(ctx context.Context, store ports.Store, binding core.B
 					runningTransition = true
 				}
 				// SessionEnd leaves the exact provider process attached until Wait reaps it.
-				codexEnded := codexLifecycle && observed.RuntimeState == "unknown" && transition == "ended"
-				if runningTransition && observed.RuntimeState == "running" || codexEnded {
+				hookEnded := (codexLifecycle || claudeLifecycle) && observed.RuntimeState == "unknown" && transition == "ended"
+				if runningTransition && observed.RuntimeState == "running" || hookEnded {
 					enriched := binding
 					enriched.Session.ProviderSessionID = observed.ProviderSessionID
 					enriched.Session.LastTransition = observed.LastTransition
-					if codexLifecycle {
+					if codexLifecycle || hookEnded {
 						enriched.Session.RuntimeState = observed.RuntimeState
 						if observed.StartRefusal == nil {
 							enriched.Session.StartRefusal = nil

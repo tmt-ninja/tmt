@@ -14,6 +14,7 @@ import (
 const (
 	opsTerminalStream = "terminal.stream"
 	opsTerminalResume = "terminal.resume"
+	opsTerminalSilent = "TERMINAL_SILENT"
 )
 
 type opsTerminalResource struct {
@@ -72,6 +73,9 @@ func (s *requestSession) respondOpsTerminalMember(ctx context.Context, request R
 		}
 	}
 	state, err := pty.ReadTerminalState(ctx, s.root, *identity, *binding)
+	if pty.TerminalSilent(err) {
+		return nil, &Fault{Code: opsTerminalSilent, Message: "The terminal of " + string(identity.Name) + " does not answer."}
+	}
 	if err != nil {
 		return nil, opsTerminalUnavailable()
 	}
@@ -92,8 +96,16 @@ func opsTerminalStreamDocument(identity core.Identity, binding core.Binding, sta
 			out.Ended = &opsTerminalExit{Code: &state.Ended.Value}
 		}
 	}
-	if state.Shell {
+	if state.Shell || state.Ended == nil && agentEndedInShell(binding) {
 		out.Foreground = "shell"
 	}
 	return out
+}
+
+// agentEndedInShell: the member's agent ran in a shell of its terminal and has
+// ended, so that shell has the terminal again. An agent that its own launcher
+// runs takes the terminal's program with it when it ends.
+func agentEndedInShell(binding core.Binding) bool {
+	session := binding.Session
+	return session.RuntimeState == "ended" && session.LaunchOwner != nil && session.LaunchOwner.PID != binding.PanePID
 }

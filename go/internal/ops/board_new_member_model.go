@@ -357,7 +357,8 @@ func (d *memberDraft) plain() bool { return d.text(slotTool) == plainTool }
 func (d *memberDraft) plainArgv() ([]string, string) {
 	typed := d.text(slotCommand)
 	if strings.TrimSpace(typed) == "" {
-		return []string{d.shell}, ""
+		// As a login shell, with the start files every other terminal reads.
+		return []string{d.shell, "-l"}, ""
 	}
 	argv, ok := shellWords(typed)
 	if !ok || len(argv) == 0 {

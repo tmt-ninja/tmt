@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -151,6 +152,8 @@ func (a *boardApp) shortcut(is func(*Action) bool) string {
 type restartRequest struct {
 	identity, driver, model, effort string
 	fresh, whenIdle, cancel         bool
+	// agreed is what the person saw in the terminal and said yes to end.
+	agreed *terminalCheck
 }
 
 func (r restartRequest) args() []string {
@@ -174,12 +177,35 @@ func (r restartRequest) args() []string {
 
 // send answers the id of the recorded operation.
 func (r restartRequest) send(core *Core) (string, *SquadError) {
+	if r.agreed != nil {
+		if _, err := core.APIWithin("terminal.reset", r.agreed.input(r.identity), terminalResetWithin); err != nil {
+			return "", err
+		}
+		// The yes does not count for an agent that somebody started since.
+		if ended, err := stillEnded(core, r.identity); err != nil || !ended {
+			return "", cmp.Or(err, newError("SQUAD_EDIT_CONFLICT", "Something else was started in the terminal meanwhile; it was left alone."))
+		}
+	}
 	answer, err := core.JSONWithOperands(r.args(), []string{r.identity})
 	if err == nil && Path(answer, "identity", "id") != r.identity {
 		err = newError("SQUAD_CORE_INVALID", "Core's restart answer named another member.")
 	}
 	id, _ := Str(Path(answer, "operation", "id"))
 	return id, err
+}
+
+// attempt is send that also reads what holds the terminal, when only a
+// person's yes frees it.
+func (r restartRequest) attempt(core *Core) (id string, held *terminalCheck, err *SquadError) {
+	if id, err = r.send(core); !holdsTerminal(err) {
+		return id, nil, err
+	}
+	if held, unread := checkTerminal(core, r.identity); unread != nil {
+		return "", nil, unread
+	} else if !held.ended {
+		return "", held, nil
+	}
+	return "", nil, err
 }
 
 // again repeats a recorded restart.
@@ -205,16 +231,62 @@ func (a *boardApp) operationChoices(identity string) []boardMenuEntry {
 	return nil
 }
 
+// startChoices are the Actions that start or restart the member's agent, and
+// the way out of its terminal. Edit has the restart of an agent that runs.
+func (a *boardApp) startChoices(target OpsTarget) []boardMenuEntry {
+	agent, ok := a.references.agents[target.Identity]
+	if !ok || a.references.err != nil || readMemberConflict(agent.parameters) != nil {
+		return nil
+	}
+	var choices []boardMenuEntry
+	add := func(label string, item rowAction) {
+		item.target = target
+		choices = append(choices, boardMenuEntry{label: label, rowAction: &item})
+	}
+	o := a.operationOf(target.Identity)
+	free := o == nil || o.state == "done" || o.state == "failed"
+	if tool := agent.lastTool(); free && tool != "" && tool != plainTool {
+		if a.agentGone(target, agent.parameters) {
+			add("Resume", rowAction{restart: &restartRequest{identity: target.Identity, driver: tool}})
+			add("New conversation", rowAction{restart: &restartRequest{identity: target.Identity, driver: tool, fresh: true}})
+		} else {
+			add("Restart…", rowAction{edit: true})
+		}
+	}
+	if Path(agent.parameters, "location", "host") == builtInHost {
+		add("Reset terminal…", rowAction{reset: true})
+	}
+	return choices
+}
+
+// agentGone: the member's agent ended, and its terminal is closed or shows a
+// shell or its last screen.
+func (a *boardApp) agentGone(target OpsTarget, observed any) bool {
+	if Path(observed, "presence") == "offline" {
+		return true
+	}
+	row := a.snapshot().Roster.memberTargetRow(target)
+	return row != nil && row.Activity != nil && !a.activityStale() &&
+		(row.Activity.Activity.Phase == PhaseEnded || row.Activity.Activity.Phase == PhaseShell)
+}
+
 func (a *boardApp) runOperationChoice(item *rowAction) {
 	request := *item.restart
-	if o := a.operationOf(request.identity); o == nil || o.id != item.operation {
+	if o := a.operationOf(request.identity); item.operation != "" && (o == nil || o.id != item.operation) {
 		a.say("Nothing changed: the restart has moved on since this menu opened. Open Actions again.")
 		return
 	}
 	a.submit("", func(core *Core) func(a *boardApp) {
-		_, err := request.send(core)
+		_, held, err := request.attempt(core)
 		return func(a *boardApp) {
-			if err != nil {
+			switch {
+			case held != nil && !a.isFramed() && !a.modalOpen():
+				// The question stands over the terminal that it is about.
+				a.openMemberFrame(request.identity)
+				a.askRestart(request, held)
+			case held != nil:
+				a.say(a.heldText(request.identity, held) + " Nothing was ended.")
+			case err != nil:
 				a.say(err.Message)
 			}
 			a.refreshWanted = true

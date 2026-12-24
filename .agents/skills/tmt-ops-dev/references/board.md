@@ -116,7 +116,8 @@ settings and remembered drivers through the public `resume --show`; the last obs
 is separate. Same-tool unchanged values are not sent, and a tool change starts from that
 tool's own defaults. `board_restart_batch.go` restarts several members of a squad in the
 Resume offline dialog's layout, and closes on confirm. A working member waits for its turn
-to end; Actions offers Restart now and Cancel restart. The `switch-tool` action (`S` on a
+to end; Actions offers Restart now and Cancel restart. A member's Actions also has Restart…,
+which opens Edit, or Resume and New conversation for an agent that ended (`startChoices`). The `switch-tool` action (`S` on a
 member) opens the same form on AI tool; squad `S` remains Show squad.
 
 Measure's Observed values control and named action reuse the existing full
@@ -758,7 +759,12 @@ lines cover the first two rows; scrolling up moves them to the end, so every row
 and New are `tmt restart`, the same request as Edit and Actions; Core is asked just before it
 whether the program still is ended, so an agent that another viewer started is never replaced, and
 without an answer nothing starts and the reason shows. The Session menu's Restart sends it
-`--when-idle` for a running agent. A refusal shows in these lines. A shell is `terminal.relaunch`,
+`--when-idle` for a running agent. A refusal shows in these lines. Over a shell the header has Resume and New too. When Core
+answers `TERMINAL_BUSY` or `TERMINAL_SILENT`, one question (`frameAsk`) names what runs. A yes
+sends `terminal.reset`, which Core takes only from a person, and then the same restart.
+Reset terminal…, in the Session menu and in Actions, asks Core's `terminal.reset` what it would
+end, names it in the same question, and then ends it. A terminal that does not answer says so
+in the header, with the same Reset. A shell is `terminal.relaunch`,
 and Continue
 `terminal.resume`. `frameAct` has an action for every `frameHitKind`; a test asks it for each. The
 stream stays open after `Exited`, and Core's answer that a program runs again makes the same view
@@ -768,9 +774,10 @@ last screen, dimmed, under a line that says why; `⏎` asks Core again and recon
 
 `paint` lays the cells with the program's own colours (`foreign::style`): a bigger screen is cut
 at the edge (a wide character that would straddle it is left out), a smaller one leaves the rest
-blank. The program's cursor goes to the terminal's real cursor (`Frame::caret`, recorded as
-`tab::Caret`); when the program hides it `App::park_hidden_caret` moves it there after the draw,
-still hidden, so an input method draws uncommitted text at the program's input. A left drag over
+blank. The terminal's real cursor stands at the program's cursor cell after every paint, shown or
+hidden as the program has it (`BoardSession.Cursor`, `boardOutput.finish`), so an input method
+draws uncommitted text at the program's input. A board field, dialog or menu that takes the keys
+has it instead. A left drag over
 the screen selects its text and copies it with the chat's Copy, unless the program asked for the
 mouse.
 

@@ -18,6 +18,9 @@ const (
 	terminalUnavailableForMS = 60_000
 	terminalListWithin       = 3 * time.Second
 	terminalActWithin        = 10 * time.Second
+	// terminalStreamWithin is past the 3 s that Core gives a silent supervisor,
+	// so that Core's answer about it arrives.
+	terminalStreamWithin = 6 * time.Second
 )
 
 type terminalTaskKind int

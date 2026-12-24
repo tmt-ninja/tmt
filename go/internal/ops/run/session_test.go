@@ -40,7 +40,7 @@ func TestBoardRowDiffMatchesFullFrame(t *testing.T) {
 }
 
 func TestBoardSpinnerOutputKeepsCaretAndDiffBase(t *testing.T) {
-	o := boardOutput{previous: tui.EmptyBuffer(tui.NewRect(0, 0, 30, 10)), caret: &tui.Position{X: 7, Y: 4}}
+	o := boardOutput{previous: tui.EmptyBuffer(tui.NewRect(0, 0, 30, 10)), caret: &ops.Caret{Position: tui.Position{X: 7, Y: 4}, Shown: true}}
 	u := tui.CellUpdate{X: 2, Y: 3, Cell: *o.previous.At(2, 3)}
 	u.Cell.Symbol = "⠹"
 	text := o.spinner(u)
@@ -49,6 +49,31 @@ func TestBoardSpinnerOutputKeepsCaretAndDiffBase(t *testing.T) {
 	}
 	if diff := tui.Diff(o.previous, tui.EmptyBuffer(o.previous.Area)); len(diff) != 1 || diff[0].Cell.Symbol != " " {
 		t.Fatal("next ordinary repaint would leave old spinner ink")
+	}
+}
+
+// A program that hides its cursor still has the real one at its cell, after an
+// ordinary paint and after a spinner's: input methods draw there (#5590).
+func TestBoardOutputMovesAHiddenCursor(t *testing.T) {
+	o := boardOutput{previous: tui.EmptyBuffer(tui.NewRect(0, 0, 30, 10))}
+	finish := func(at *ops.Caret) string { var text strings.Builder; return o.finish(&text, at) }
+	at := &ops.Caret{Position: tui.Position{X: 7, Y: 4}}
+	if text := finish(at); text != "\x1b[5;8H\x1b[?25l" {
+		t.Fatalf("hidden: %q", text)
+	}
+	if text := finish(&ops.Caret{Position: tui.Position{X: 7, Y: 4}}); text != "" {
+		t.Fatalf("nothing changed: %q", text)
+	}
+	u := tui.CellUpdate{X: 2, Y: 3, Cell: *o.previous.At(2, 3)}
+	u.Cell.Symbol = "⠹"
+	if text := o.spinner(u); !strings.HasSuffix(text, "\x1b[5;8H\x1b[?25l") {
+		t.Fatalf("spinner: %q", text)
+	}
+	if text := finish(&ops.Caret{Position: at.Position, Shown: true}); text != "\x1b[5;8H\x1b[?25h" {
+		t.Fatalf("shown: %q", text)
+	}
+	if text := finish(nil); text != "\x1b[?25l" {
+		t.Fatalf("gone: %q", text)
 	}
 }
 

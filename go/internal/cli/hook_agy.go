@@ -447,7 +447,7 @@ func (app application) observeAgyCaller(ctx context.Context, root home.Root, all
 		return agyCaller{callerClaim: claim}, probe, failure
 	}
 	member, err := pty.ObserveMemberCaller(ctx, root, id, socket, os.Getpid())
-	if err != nil || member == nil || member.Relaunching || member.Marker == nil && !allowUnmarked {
+	if err != nil || member == nil || member.Relaunching || member.Shell || member.Marker == nil && !allowUnmarked {
 		return agyCaller{}, core.EndpointProbe{}, callerPaneMissing()
 	}
 	claim, probe, failure := agyPTYCallerProbe(ctx, root, pty.PaneEvidence{

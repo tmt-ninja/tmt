@@ -514,7 +514,7 @@ func verifiedCaller(tx ports.StoreTx, claim callerClaim, probe core.EndpointProb
 		return nil, err
 	}
 	state, pane := core.EvaluateBinding(*identity, binding, probe)
-	if state != core.BindingActive || pane == nil || binding.PaneIncarnation != nil && pane.Incarnation == nil {
+	if state != core.BindingActive || pane == nil || binding.PaneIncarnation != nil && pane.Incarnation == nil && !pane.Kept {
 		return nil, nil
 	}
 	return identity, nil

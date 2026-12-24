@@ -800,7 +800,7 @@ func verifyNamedPTYTemporaryRun(t *testing.T, goBinary, executable string, lost,
 		launch = append(launch, "--save")
 	}
 	if occupied {
-		nested := append(launch, "--", "Member", "/bin/sh", "-c", ": > \"$1\"", "fixture", filepath.Join(world, "unexpected-launch"))
+		nested := append(launch, "--", "Member", "/bin/sh", "-c", ": > \"$1\"", "fixture", filepath.Join(world, "nested-launch"))
 		const occupiedProgram = `work=$1
 shift
 IFS= read -r gate || exit 2
@@ -900,13 +900,13 @@ printf '%s\n' "$?" > "$work/nested.status.tmp" && /bin/mv "$work/nested.status.t
 	}
 	member := entry
 	if occupied {
-		checkNestedPTYOccupiedRefusal(t, ctx, root, world, evidence)
+		checkNestedPTYRunOpensItsOwnTerminal(t, ctx, root, world, evidence)
 		if current := readCaller(); !reflect.DeepEqual(current, entry) {
 			t.Fatalf("occupied destination row changed: before=%+v after=%+v", entry, current)
 		}
 		member = readPrivatePTYEntry(t, ctx, store)
-		if member.binding != nil {
-			t.Fatalf("refused temporary name acquired a binding: %+v", member.binding)
+		if member.binding != nil && member.binding.PaneID == pane {
+			t.Fatalf("the named member took this terminal: %+v", member.binding)
 		}
 	}
 	lifetime := core.LifetimeTemporary
@@ -945,7 +945,9 @@ printf '%s\n' "$?" > "$work/nested.status.tmp" && /bin/mv "$work/nested.status.t
 	}
 }
 
-func checkNestedPTYOccupiedRefusal(t *testing.T, ctx context.Context, root home.Root, world string, before pty.PaneEvidence) {
+// A run that names another member inside a member's terminal starts it in a
+// terminal of its own, and leaves this one alone (#9080).
+func checkNestedPTYRunOpensItsOwnTerminal(t *testing.T, ctx context.Context, root home.Root, world string, before pty.PaneEvidence) {
 	t.Helper()
 	if outcome, err := pty.DeliverPane(ctx, root, before, "bind", 0); err != nil || outcome != ports.DeliveryDelivered {
 		t.Fatalf("invoke private occupied PTY run: %v, %v", outcome, err)
@@ -966,11 +968,11 @@ func checkNestedPTYOccupiedRefusal(t *testing.T, ctx context.Context, root home.
 		}
 		return string(data)
 	}
-	if status, stdout, stderr := read("nested.status"), read("nested.stdout"), read("nested.stderr"); status != "5\n" || stdout != "" || stderr != "error: Pane is already bound to another name\n" {
-		t.Fatalf("occupied refusal: status=%q stdout=%q stderr=%q", status, stdout, stderr)
+	if status, stdout, stderr := read("nested.status"), read("nested.stdout"), read("nested.stderr"); status != "0\n" || stdout != "" || !strings.Contains(stderr, "The requested command ended during startup (exit status 0)") {
+		t.Fatalf("nested run: status=%q stdout=%q stderr=%q", status, stdout, stderr)
 	}
-	if _, err := os.Lstat(filepath.Join(world, "unexpected-launch")); !os.IsNotExist(err) {
-		t.Fatalf("refused command started the fixture child: %v", err)
+	if _, err := os.Lstat(filepath.Join(world, "nested-launch")); err != nil {
+		t.Fatalf("the named member did not start: %v", err)
 	}
 	if after, err := pty.ObservePane(ctx, root, before.PaneID); err != nil || !reflect.DeepEqual(after, before) {
 		t.Fatalf("occupied pane evidence changed: before=%+v after=%+v err=%v", before, after, err)

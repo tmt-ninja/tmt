@@ -133,6 +133,13 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 		if selection.renameAuto && b.ptyCaller != nil {
 			// Native name on the built-in host: the caller's member pane
 			// binds through its supervisor's publication.
+			if owner := b.renamedHere(ctx, name); owner != "" {
+				renamed := b.rename(ctx, string(owner), rawName, enabled)
+				if failure, failed := renamed.(*output.Failure); failed && failure != nil || !selection.save {
+					return renamed
+				}
+				// --save goes on under the new name.
+			}
 			entry, failure := b.bindPTY(ctx, b.root, *b.ptyCaller, selection)
 			if failure != nil {
 				return failure
@@ -173,6 +180,37 @@ func (b bindingCLI) bindCommand(ctx context.Context, inv invocation) output.Repo
 		report.badge.enabled = &enabled
 		return report
 	})
+}
+
+// renamedHere is the member that a new name in its own built-in terminal
+// renames: the terminal proves which one, and nobody has the name yet.
+func (b bindingCLI) renamedHere(ctx context.Context, name core.ValidatedName) core.IdentityID {
+	marker := b.ptyCaller.Marker
+	if marker == nil {
+		return ""
+	}
+	var owner core.IdentityID
+	if err := b.store.Read(ctx, func(tx ports.StoreTx) error {
+		taken, err := core.ResolveIdentity(tx.Identities(), string(name.DisplayName()))
+		if err != nil || taken != nil {
+			return err
+		}
+		entry, err := readBindingEntry(tx, string(marker.IdentityID), b.targets)
+		if err == nil && entry.identity != nil && entry.binding != nil && sameMarkedBinding(*entry.binding, *entry.identity, *marker) {
+			owner = entry.identity.ID
+		}
+		return err
+	}); err != nil {
+		return ""
+	}
+	return owner
+}
+
+// sameMarkedBinding: the terminal's marker names this binding of this member.
+// The name is no part of it, for a rename does not reach the marker.
+func sameMarkedBinding(binding core.Binding, identity core.Identity, marker core.BindingMarker) bool {
+	marker.Name, marker.CanonicalName = identity.Name, identity.CanonicalName
+	return reflect.DeepEqual(binding.Marker(identity), marker)
 }
 
 // externalBoundReport is native's Bound presentation on an approved

@@ -194,7 +194,9 @@ every stop, handoff and launch makes its own checks.
 
 `tmt restart <identity> [--driver <driver>] [--model <model>] [--effort <effort>] [--new]
 [--when-idle] [--json]` records a restart and answers `{"identity": {"id", "name"},
-"operation"}` before anything is stopped. With `--when-idle` a member is never replaced
+"operation"}`, the operation as recorded, once the old agent has gone or after about 2 s. A
+restart that fails within that time answers `RESTART_FAILED` with the reason. What
+runs in a built-in terminal's shell is [asked about first](extension-api.md#reset-a-terminal). With `--when-idle` a member is never replaced
 inside a turn: one that starts a turn while it is `queued` goes back to `waiting`. `--cancel` removes one that is `waiting`; any other
 state refuses with `OPERATION_NOT_WAITING`. A second restart of a member that is already
 being replaced refuses with `OPERATION_CONFLICT`. When a hook changes the member's record
