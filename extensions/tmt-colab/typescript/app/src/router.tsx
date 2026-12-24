@@ -2593,6 +2593,14 @@ function OpenPage({
   // The recorded creator's name, else the name its agent row gives it.
   const ownerName = diagramCreator?.label ?? ownerActivity?.name;
   const ownerBusy = ownerActivity?.state === 'working' ? text.ownerBusy(ownerName) : undefined;
+  const diagramTellLabel = text.diagram.tell(diagramCreator?.label);
+  const diagramTell = useMemo(
+    () =>
+      pageAgentSendAvailable
+        ? { label: diagramTellLabel, ...(ownerBusy && { blocked: ownerBusy }) }
+        : undefined,
+    [pageAgentSendAvailable, diagramTellLabel, ownerBusy],
+  );
   const pageAgentSendBlocked = !pageAgentSendAvailable
     ? text.tidy.unavailable
     : ownerBusy
@@ -4619,6 +4627,7 @@ function OpenPage({
                       facts={{
                         annotatable: canSelect,
                         annotations: blockAnchors,
+                        diagramTell,
                         imageSource,
                         pageViewSource,
                         questionPage: {
@@ -4657,22 +4666,16 @@ function OpenPage({
                         );
                         if (thread) openReferenced.current(thread.ref, { revealInPage: false });
                       }}
-                      diagramTellLabel={text.diagram.tell(diagramCreator?.label)}
-                      diagramTellBlocked={ownerBusy}
-                      onTellDiagram={
-                        pageAgentSendAvailable
-                          ? (id, report, trigger) => {
-                              const block = trigger.closest<HTMLElement>('[data-block-id]');
-                              if (block?.dataset.blockId !== id) return;
-                              blockQuote.current = null;
-                              if (!selectBlock(undefined, block, block.getBoundingClientRect()))
-                                return;
-                              if (currentSelector.current)
-                                wholeBlocks.current.add(JSON.stringify(currentSelector.current));
-                              annotate(report);
-                            }
-                          : undefined
-                      }
+                      onTellDiagram={(id, report, trigger) => {
+                        if (!pageAgentSendAvailable) return;
+                        const block = trigger.closest<HTMLElement>('[data-block-id]');
+                        if (block?.dataset.blockId !== id) return;
+                        blockQuote.current = null;
+                        if (!selectBlock(undefined, block, block.getBoundingClientRect())) return;
+                        if (currentSelector.current)
+                          wholeBlocks.current.add(JSON.stringify(currentSelector.current));
+                        annotate(report);
+                      }}
                       onAnnotateBlock={(value, block, whole) => {
                         if (!canSelect) return;
                         blockQuote.current = null;
