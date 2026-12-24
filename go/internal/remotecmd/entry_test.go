@@ -1,13 +1,18 @@
 package remotecmd
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"encoding/pem"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -220,6 +225,27 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 	if got := w.run(true, "restart"); !strings.Contains(got, "Its network entry is open again at "+entryOrigin) {
 		t.Fatalf("restart = %s", got)
 	}
+	// A device that replaced its key has no use of the old one, also after one more restart.
+	old, err := json.Marshal(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before deviceFile
+	if err := json.Unmarshal(old, &before); err != nil {
+		t.Fatal(err)
+	}
+	if err := login(ctx, old, save, "", "", log, log, front); err != nil {
+		t.Fatal("rotate on the network entry:", err)
+	}
+	w.run(true, "restart", "--json")
+	device = file.Current
+	device.transport, before.Current.transport = front, front
+	if _, err := before.Current.open(ctx); err == nil || device.Client == before.Current.Client {
+		t.Fatalf("the replaced key opened a session (%v)", err)
+	}
+	if got := ask("network.status", `{}`); !strings.Contains(got, `"memberId"`) {
+		t.Fatalf("network.status with the new key = %s", got)
+	}
 	w.run(true, "members", "remove-machine", device.Client, "--json")
 	if _, err := device.open(ctx); err == nil {
 		t.Fatal("a revoked device opened a session")
@@ -261,17 +287,28 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 	}
 	w.run(true, "stop", "--json")
 
+	// A record that cannot be shown safely is none, and ends no start.
+	change := func(query string, args ...any) {
+		t.Helper()
+		db, err := sql.Open("sqlite", filepath.Join(state, "remote", "remote.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, record := range badRecords(t) {
+		change("INSERT INTO network_entry VALUES (1, ?) ON CONFLICT(singleton) DO UPDATE SET binding=excluded.binding", record)
+		if got := w.run(true, "serve", "--background"); !strings.Contains(got, "Door ready") || strings.Contains(got, "network entry") {
+			t.Fatalf("a start with a record of %s = %s", name, got)
+		}
+		w.run(true, "stop", "--json")
+	}
+
 	// A record that can be neither written nor read ends no start.
-	db, err := sql.Open("sqlite", filepath.Join(state, "remote", "remote.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, "DROP TABLE network_entry; CREATE VIEW network_entry AS SELECT 1 AS other"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
+	change("DROP TABLE network_entry; CREATE VIEW network_entry AS SELECT 1 AS other")
 	if got := w.run(true, "serve", "--background", "--listen", backend, "--public-origin", entryOrigin, "--tls", "proxy", "--proxy-peers", "127.0.0.1/32"); !strings.Contains(got, "Network entry ready at "+entryOrigin) {
 		t.Fatalf("a start that cannot write the record = %s", got)
 	}
@@ -293,6 +330,116 @@ func TestExecutableServesTwoSeparateEntries(t *testing.T) {
 	if err := remotestore.ConfirmStop(ctx, state); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// badRecords are records of an entry in valid JSON that no serve would have written.
+func badRecords(t *testing.T) map[string]string {
+	t.Helper()
+	records := map[string]string{}
+	for name, change := range map[string]func(*door.NetworkBinding){
+		"control characters in the origin": func(b *door.NetworkBinding) { b.PublicOrigin = "https://desk.tail.ts.net\x1b]0;x\a" },
+		"a command in the origin":          func(b *door.NetworkBinding) { b.PublicOrigin = "https://desk.tail.ts.net; echo x" },
+		"a port that is no number":         func(b *door.NetworkBinding) { b.PublicOrigin = "https://desk.tail.ts.net:$(x)" },
+		"a listener that is no address":    func(b *door.NetworkBinding) { b.Listen = "127.0.0.1:port" },
+		"control characters in the peers":  func(b *door.NetworkBinding) { b.ProxyPeers = "127.0.0.1/32\r" },
+		"another way of TLS":               func(b *door.NetworkBinding) { b.TLS = "none" },
+		"control characters in a path":     func(b *door.NetworkBinding) { b.TLS, b.ProxyPeers, b.Cert, b.Key = "direct", "", "/a\nb", "/k" },
+		"a hidden character in a path":     func(b *door.NetworkBinding) { b.TLS, b.ProxyPeers, b.Cert, b.Key = "direct", "", "/a\u202eb", "/k" },
+		"too many peers":                   func(b *door.NetworkBinding) { b.ProxyPeers += strings.Repeat(",127.0.0.1/32", 400) },
+	} {
+		b := door.NetworkBinding{Listen: "127.0.0.1:18762", PublicOrigin: "https://desk.tail.ts.net:8443", TLS: "proxy", ProxyPeers: "127.0.0.1/32"}
+		if raw, err := json.Marshal(b); err != nil || rememberedEntry(string(raw)) == nil {
+			t.Fatalf("a good record counts as none: %s, %v", raw, err)
+		}
+		change(&b)
+		raw, err := json.Marshal(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		records[name] = string(raw)
+	}
+	return records
+}
+
+func TestARecordThatServeWouldNotTakeIsNone(t *testing.T) {
+	for name, record := range badRecords(t) {
+		if got := rememberedEntry(record); got != nil {
+			t.Errorf("%s: %+v", name, *got)
+		}
+	}
+}
+
+// A restart that comes from another folder finds the certificate again, although
+// the person gave its path from the folder where Remote was started.
+func TestARestartFromAnotherFolderKeepsADirectCertificate(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	root, err := os.MkdirTemp("/tmp", "direct-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	if err := os.WriteFile(filepath.Join(root, "core"), []byte(coreFixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	other := httptest.NewUnstartedServer(nil)
+	other.StartTLS()
+	cert, roots := other.TLS.Certificates[0], other.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+	other.Close()
+	key, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, block := range map[string]*pem.Block{"cert.pem": {Type: "CERTIFICATE", Bytes: cert.Certificate[0]}, "key.pem": {Type: "PRIVATE KEY", Bytes: key}} {
+		if err := os.WriteFile(filepath.Join(root, name), pem.EncodeToMemory(block), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := accessWorld{t: t, ctx: ctx, exe: buildRemote(t, ctx), root: root}
+	defer func() {
+		c := exec.CommandContext(context.WithoutCancel(ctx), w.exe, "stop", "--json")
+		w.configure(c)
+		if err := clitest.Run(c); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	}()
+	free, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listen := free.Addr().String()
+	if err := free.Close(); err != nil {
+		t.Fatal(err)
+	}
+	answers := func() {
+		t.Helper()
+		transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp4", listen)
+		}}
+		defer transport.CloseIdleConnections()
+		res, err := (&http.Client{Transport: transport, Timeout: 10 * time.Second}).Get("https://example.com/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusNotFound {
+			t.Fatalf("the entry answers %d", res.StatusCode)
+		}
+	}
+	w.run(true, "serve", "--background", "--listen", listen, "--public-origin", "https://example.com", "--tls", "direct", "--tls-cert", "cert.pem", "--tls-key", "key.pem")
+	answers()
+	c := exec.CommandContext(ctx, w.exe, "restart", "--json")
+	w.configure(c)
+	c.Dir = t.TempDir()
+	var out bytes.Buffer
+	c.Stdout, c.Stderr = &out, &out
+	if err := clitest.Run(c); err != nil {
+		t.Fatalf("restart: %v %s", err, out.String())
+	}
+	if got := checkDocument(t, strings.TrimSpace(out.String())); got.text("outcome") != "restarted" || got.text("networkOrigin") != "https://example.com" {
+		t.Fatalf("restart = %v", got)
+	}
+	answers()
 }
 
 func TestOnlyAnEntryBehindAProxyCarriesColab(t *testing.T) {

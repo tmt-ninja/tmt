@@ -34,7 +34,9 @@ with its own listener, origin, window, sessions and routes. The two share the st
 machine key only: a grant, cookie or session of one entry is refused on the other, and the
 loopback rules do not change. The process starts only when both listeners are bound, and a
 network listener that fails later ends the process. To opt in, use `tmt remote serve --listen <ip:port> --public-origin <https-origin>`
-with one TLS mode. The origin is a single canonical HTTPS origin with no path,
+with one TLS mode. An explicit `serve` may take each of these options from its environment variable instead
+(`TMT_REMOTE_LISTEN` and so on); nothing else that starts Remote does.
+The origin is a single canonical HTTPS origin with no path,
 credentials, query, fragment or explicit default port.
 
 - `--tls direct --tls-cert <path> --tls-key <path>` requires TLS 1.3. Protect the
@@ -105,13 +107,15 @@ answers or upgrades, also for mounts added after startup. Colab stays on the loo
 build with the `networkcolab` tag, which no release step may name, adds the owner's mount for the
 browser proof and the security review of #8762:
 
-- It serves `/colab/…`, a redirect from `/` to it, the redirect `/p/<id>`, `/sdk/shell.js` and `<prefix>/x/colab/`. The home, Remote,
+- It serves `/colab/…`, a redirect from `/` to it, which is public and shows nothing, the redirect `/p/<id>`,
+  `/sdk/shell.js` and `<prefix>/x/colab/`. The home, Remote,
   settings, Digest and reader routes, the owner reads and diagnostics stay 404.
 - All but the mount carry no authority. Every request to the mount, including assets, file reads and
   the WebSocket, needs a live session of a remote owner: role `owner`, kind person, a `browser`, and
   `confirmed:true`. All others get 404 before Colab hears of the request. Headers of a proxy never count.
 - The shell read lists the Colab module for such a browser, and no module for any other owner.
-- Both entries share the object hub. A file read is bound to the session that asked for it.
+- Both entries share the object hub. A file read is bound to the session that asked for it. After a removal no
+  further part of a file is read; a part that is already being written may finish.
 - The mount needs `--tls proxy`. With `--tls direct`, which has no WebSocket upgrade, Colab stays closed as in a released
   build.
 - No Core operation becomes available, so no request from the network adds, changes or runs a job.
@@ -1633,11 +1637,13 @@ as by ordinary stop. Normal pairing/approval cancellation remains unchanged.
 A restart keeps the network entry of the run it replaces, with the same listener, origin, TLS mode and
 proxy peers, and names its origin in `networkOrigin` and in the human result, also after an upgrade.
 The snapshot carries this binding, with the paths of a certificate and key and never their content; a
-launcher that does not know it stops nothing. A device that waits for its four words and the sessions
-of that entry also defer the restart. Nothing else opens the entry again: after `stop`, `off` or a
+launcher that does not know it stops nothing. A device that waits for its four words and work in
+a session of that entry also defer the restart; a session that is only open does not, on either entry.
+Nothing else opens the entry again: after `stop`, `off` or a
 reboot Remote starts with the loopback entry only, and `stop`, `off` and the next start print the whole
 `tmt remote serve` command. That record of the last binding serves this message only:
-a write or a read of it that fails ends no start. `stop` and a reboot keep it; `off` prints the command and then
+a write or a read of it that fails ends no start, and one that `serve` would not take as its options, or that is longer
+than 2048 bytes, counts as none. `stop` and a reboot keep it; `off` prints the command and then
 removes it, so that a person who turned Remote off is not told at every later start. `off --json` prints and removes nothing.
 
 After confirmed lease/socket cleanup, one replacement worker starts on the exact old endpoint,

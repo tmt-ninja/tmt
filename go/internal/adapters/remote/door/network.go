@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
@@ -26,25 +27,59 @@ type NetworkBinding struct {
 
 const PreAuthSlots = 8
 
-func (b NetworkBinding) bind() (*Door, error) {
-	invalid := func(why string) error {
-		return remoteprotocol.NewError("REMOTE_BINDING_INVALID", "Remote did not start: "+why)
-	}
-	addr, err := netip.ParseAddrPort(b.Listen)
-	if err != nil || addr.Addr().Zone() != "" {
-		return nil, invalid("--listen needs an IP address and a port, for example --listen 127.0.0.1:8443.")
+func invalidBinding(why string) error {
+	return remoteprotocol.NewError("REMOTE_BINDING_INVALID", "Remote did not start: "+why)
+}
+
+// Check reports whether the options make one binding. It opens nothing. A binding
+// that passes can be shown to a person as a command.
+func (b NetworkBinding) Check() error {
+	_, _, err := b.parse()
+	return err
+}
+
+func (b NetworkBinding) parse() (listen netip.AddrPort, peers []netip.Prefix, err error) {
+	listen, err = netip.ParseAddrPort(b.Listen)
+	if err != nil || listen.Addr().Zone() != "" {
+		return listen, nil, invalidBinding("--listen needs an IP address and a port, for example --listen 127.0.0.1:8443.")
 	}
 	if !remoteprotocol.NetworkOrigin(b.PublicOrigin) {
-		return nil, invalid("--public-origin needs the exact HTTPS address that browsers open, without a path, for example --public-origin https://desk.example.")
+		return listen, nil, invalidBinding("--public-origin needs the exact HTTPS address that browsers open, without a path, for example --public-origin https://desk.example.")
 	}
-	d := &Door{Origin: b.PublicOrigin, host: strings.TrimPrefix(b.PublicOrigin, "https://"), budget: &budget{}, preAuth: make(chan struct{}, PreAuthSlots)}
 	switch b.TLS {
 	case "direct":
 		if b.ProxyPeers != "" || b.Cert == "" || b.Key == "" {
-			return nil, invalid("--tls direct needs --tls-cert <path> and --tls-key <path>, and no --proxy-peers.")
+			return listen, nil, invalidBinding("--tls direct needs --tls-cert <path> and --tls-key <path>, and no --proxy-peers.")
 		}
-		badKey := invalid("the file of --tls-key is not a readable private key that belongs only to you. If it is the right file, run chmod 600 on it.")
-		badCert := invalid("the file of --tls-cert is not a readable certificate that belongs to the private key.")
+		if strings.ContainsFunc(b.Cert+b.Key, func(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf) }) {
+			return listen, nil, invalidBinding("the paths of --tls-cert and --tls-key hold a character that a terminal does not show. Rename the file or its folder.")
+		}
+	case "proxy":
+		if b.Cert != "" || b.Key != "" {
+			return listen, nil, invalidBinding("--tls proxy takes no --tls-cert and no --tls-key, because the proxy holds the certificate.")
+		}
+		for _, raw := range strings.Split(b.ProxyPeers, ",") {
+			peer, err := netip.ParsePrefix(raw)
+			if err != nil || peer.Masked() != peer || peer.Addr().Is4In6() {
+				return listen, nil, invalidBinding("--tls proxy needs the addresses of the proxy, for example --proxy-peers 127.0.0.1/32.")
+			}
+			peers = append(peers, peer)
+		}
+	default:
+		return listen, nil, invalidBinding("say who ends TLS: --tls proxy --proxy-peers <cidrs>, or --tls direct --tls-cert <path> --tls-key <path>.")
+	}
+	return listen, peers, nil
+}
+
+func (b NetworkBinding) bind() (*Door, error) {
+	addr, peers, err := b.parse()
+	if err != nil {
+		return nil, err
+	}
+	d := &Door{Origin: b.PublicOrigin, host: strings.TrimPrefix(b.PublicOrigin, "https://"), budget: &budget{}, preAuth: make(chan struct{}, PreAuthSlots), peers: peers}
+	if b.TLS == "direct" {
+		badKey := invalidBinding("the file of --tls-key is not a readable private key that belongs only to you. If it is the right file, run chmod 600 on it.")
+		badCert := invalidBinding("the file of --tls-cert is not a readable certificate that belongs to the private key.")
 		load := func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 			file, err := os.Open(b.Key)
 			if err != nil {
@@ -83,19 +118,6 @@ func (b NetworkBinding) bind() (*Door, error) {
 			return nil, err
 		}
 		d.tlsConfig = &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: load, SessionTicketsDisabled: true}
-	case "proxy":
-		if b.Cert != "" || b.Key != "" {
-			return nil, invalid("--tls proxy takes no --tls-cert and no --tls-key, because the proxy holds the certificate.")
-		}
-		for _, raw := range strings.Split(b.ProxyPeers, ",") {
-			peer, err := netip.ParsePrefix(raw)
-			if err != nil || peer.Masked() != peer || peer.Addr().Is4In6() {
-				return nil, invalid("--tls proxy needs the addresses of the proxy, for example --proxy-peers 127.0.0.1/32.")
-			}
-			d.peers = append(d.peers, peer)
-		}
-	default:
-		return nil, invalid("say who ends TLS: --tls proxy --proxy-peers <cidrs>, or --tls direct --tls-cert <path> --tls-key <path>.")
 	}
 	d.listener, err = net.ListenTCP("tcp", net.TCPAddrFromAddrPort(addr))
 	if err != nil {

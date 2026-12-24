@@ -3,6 +3,7 @@ package remotecmd
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -108,19 +109,26 @@ func (n *networkEntry) kept() (door.NetworkBinding, error) {
 	return b, nil
 }
 
+// entryRecordBytes bounds the record of an entry. A background start hands it to
+// its launcher together with the readiness, in one frame of 4096 bytes.
+const entryRecordBytes = 2048
+
 func rememberEntry(ctx context.Context, store *remotestore.Store, b door.NetworkBinding) error {
 	raw, err := json.Marshal(b)
 	if err != nil {
 		return err
 	}
+	if rememberedEntry(string(raw)) == nil {
+		return errors.New("the options of the network entry are too long to keep")
+	}
 	return store.RememberEntry(ctx, string(raw))
 }
 
-// rememberedEntry reads the record of the last entry. It is nil when there was
-// none, or when the record does not read.
+// rememberedEntry reads the record of the last entry. A record that serve would
+// not take as its options, or that is too long, counts as none.
 func rememberedEntry(raw string) *door.NetworkBinding {
 	var b door.NetworkBinding
-	if raw == "" || json.Unmarshal([]byte(raw), &b) != nil || b.Listen == "" {
+	if raw == "" || len(raw) > entryRecordBytes || json.Unmarshal([]byte(raw), &b) != nil || b.Check() != nil {
 		return nil
 	}
 	return &b
@@ -156,7 +164,7 @@ func reopenStep(out io.Writer, b *door.NetworkBinding) error {
 func openEntry(ctx context.Context, client control.Client) *door.NetworkBinding {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if s, err := client.RestartSnapshot(ctx); err == nil && s != nil {
+	if s, err := client.RestartSnapshot(ctx); err == nil && s != nil && s.Network != nil && s.Network.Check() == nil {
 		return s.Network
 	}
 	return nil

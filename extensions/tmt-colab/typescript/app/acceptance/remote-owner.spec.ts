@@ -113,7 +113,7 @@ test('the owner works on a page from another machine, until the device is remove
       const network = ['--listen', backend, '--public-origin', ORIGIN];
       network.push('--tls', 'proxy', '--proxy-peers', '127.0.0.1/32');
       const port = await freePort();
-      const door = await startDoor(world, port, network);
+      let door = await startDoor(world, port, network);
       const prefix = new URL(door.address).pathname;
 
       const colab = (...args: string[]) =>
@@ -187,7 +187,7 @@ test('the owner works on a page from another machine, until the device is remove
       const edited = 'paragraph: Ship it. Today.';
       await door.colab.stop();
       await door.remote.stop();
-      await startDoor(world, port, network);
+      door = await startDoor(world, port, network);
       await page.reload();
       await expect(block).toHaveAccessibleName(edited, { timeout: 30_000 });
       await expect(page.getByRole('img', { name: 'A dot' })).toHaveJSProperty('naturalWidth', 1);
@@ -222,6 +222,27 @@ test('the owner works on a page from another machine, until the device is remove
       await page.reload();
       await expect(page.locator('[data-block-id]')).toHaveCount(0);
       expect(stored()).toBe('Ship it. Today.');
+
+      // The owner works on with a new key in another browser. After one more start of Remote the
+      // old key, which is still in the first browser, signs in no more.
+      const fresh = await elsewhere(world, proxy);
+      await enroll(world, fresh, 'New laptop', true);
+      await door.colab.stop();
+      await door.remote.stop();
+      await startDoor(world, port, network);
+      const signIn = page.waitForResponse((response) =>
+        response.url().endsWith(`${prefix}/append`),
+      );
+      await page.goto(`${ORIGIN}${created.path}`);
+      expect((await signIn).status()).not.toBe(200);
+      expect(await status(page, `${mount}api/pages`)).toBe(404);
+      await expect(page.locator('[data-block-id]')).toHaveCount(0);
+      const renewedPage = await fresh.newPage();
+      await renewedPage.goto(`${ORIGIN}${created.path}`);
+      await expect(renewedPage.locator(`[data-block-id="${paragraph}"]`)).toHaveAccessibleName(
+        edited,
+        { timeout: 30_000 },
+      );
 
       // A new invitation is how a browser gets a new key. The removed one stays without access.
       const again = await enroll(world, context, 'Laptop again', true);

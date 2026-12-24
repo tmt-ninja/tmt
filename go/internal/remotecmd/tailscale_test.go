@@ -32,6 +32,11 @@ func TestTailscaleSteps(t *testing.T) {
 			strings.Index(text, "  tailscale version\n") > strings.Index(text, "  tailscale serve")) {
 			t.Errorf("%s: the version does not come first:\n%s", name, text)
 		}
+		// The command that takes it back belongs to later, after the invitation.
+		if text := out.String(); tc.want != nil && (!strings.Contains(text, "with whom you shared this machine") ||
+			strings.Index(text, "members invite") > strings.Index(text, "So later, when the entry is closed")) {
+			t.Errorf("%s: who can reach it, or when to end it, is not said:\n%s", name, text)
+		}
 		for _, line := range tc.want {
 			if !strings.Contains(out.String(), line) {
 				t.Errorf("%s: %q is not in\n%s", name, line, out.String())
