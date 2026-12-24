@@ -1324,6 +1324,8 @@ const page = createRoute({
   // the page takes its place as soon as it is.
   pendingComponent: PageFrame,
   pendingMs: SLOW_OPEN_MS,
+  // Said, as the router otherwise holds the frame for half a second.
+  pendingMinMs: 0,
   onEnter: () => markOpen(openMarks.page, openMarks.start),
   // A loaded page owns a live connection that closes when the reader leaves it. The router must not
   // keep the match, or entering the page again shows that closed snapshot as Live while it reloads.
