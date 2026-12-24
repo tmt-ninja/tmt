@@ -33,13 +33,13 @@ async function watch(page) {
       return void requestAnimationFrame(look);
     }
     const labels=new WeakMap();
-    window.zz=(f,i)=>labels.set(f,names[i-1]);
+    window.zz=(i,...fs)=>fs.forEach((f,k)=>labels.set(f,names[i-1][k]));
     const detail=x=>x===null?'null':typeof x==='string'?'string '+x.length:Array.isArray(x)?'array '+x.length:x instanceof Element?x.tagName:typeof x==='object'?Object.keys(x).slice(0,4).join(','):String(x).slice(0,20);
     const diff=(a,b)=>Object.keys({...a,...b}).filter(k=>!Object.is(a?.[k],b?.[k]));
     let calls=0, first='', events=[];
     const event=(key,value)=>{if(window.contentCounts) events.push([key,value])};
     window.__why={
-      label(f,name){if(typeof f==='function')labels.set(f,name)},
+      open(f,id,changed){labels.set(f,'OpenPage');event('open',[id,changed])},
       event,
       view(id,a,b){event('view',[id,diff(a,b)])},
       content(id){

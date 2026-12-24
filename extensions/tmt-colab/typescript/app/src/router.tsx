@@ -2035,7 +2035,7 @@ function OpenPage({
   // immediately, before the subscription runs, or every arriving block looks edited (#9038).
   const [shown, setShown] = useState(() => ({ snapshot, view: snapshotView(snapshot) }));
   const current = shown.snapshot === snapshot ? shown : { snapshot, view: snapshotView(snapshot) };
-  (globalThis as any).__why?.event("open",[snapshot.id,current!==shown]); if (current !== shown) setShown(current);
+  (globalThis as any).__why?.open(OpenPage,snapshot.id,current!==shown); if (current !== shown) setShown(current);
   const { view } = current;
   const viewBinding = current.snapshot.binding;
   /** Rename from the title row (#6709): the reason it was not saved, or nothing once it was. */
