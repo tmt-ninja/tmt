@@ -72,6 +72,7 @@ export function PageHeaderActions({
   files,
   canExport,
   canManage,
+  elsewhere = false,
   readOnly = false,
   canFiles,
   canProjects,
@@ -97,6 +98,8 @@ export function PageHeaderActions({
   files: number;
   canExport: boolean;
   canManage: boolean;
+  /** A browser on another machine (#8762): what only the machine's own browser does is left out. */
+  elsewhere?: boolean;
   canFiles: boolean;
   /** The viewer can set the page's projects (the picker is beside the title). */
   canProjects: boolean;
@@ -149,6 +152,8 @@ export function PageHeaderActions({
             { key: 'template-remove', label: text.templates.remove, leadingIcon: <X /> },
           ]
         : [];
+  const offered = (item: BrowserMenuItem) =>
+    !elsewhere || !['share', 'manage', 'agents', 'creator'].includes(item.key);
   const legacyItems: BrowserMenuItem[] = [
     ...waiting,
     {
@@ -317,14 +322,16 @@ export function PageHeaderActions({
         { key: 'about', label: text.aboutPage, leadingIcon: <Info /> },
       ],
     },
-  ].filter((group) => group.items.length > 0);
+  ]
+    .map((group) => ({ ...group, items: group.items.filter(offered) }))
+    .filter((group) => group.items.length > 0);
   const groupedItems = groups.flatMap((group, groupIndex) =>
     group.items.map((item, index) =>
       index === 0 ? { ...item, heading: group.heading, separated: groupIndex > 0 } : item,
     ),
   );
   const more = {
-    items: sharedBar ? groupedItems : legacyItems,
+    items: sharedBar ? groupedItems : legacyItems.filter(offered),
     onSelect: (key: string) => {
       if (key === 'needs-you') setAttentionOpen(true);
       else if (key === 'share') onSelect('manage');

@@ -1,11 +1,12 @@
 import { ThreadSendFailureProvider } from './comment-send-failures.js';
 import type { ComposerConnectionPresentation } from './router.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
-import { Fragment, useCallback, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { ConversationWindow } from './components/conversation-window.js';
 import { conversationRecordKey } from './conversation-record-key.js';
 import { text } from './strings.js';
 import { AnnotationInput, type QuickChatSend } from './annotation-input.js';
+import { AgentsOffered } from './agent-directory.js';
 import { AskPanel, type AskBinding, type PageAsk } from './ask-panel.js';
 import type {
   ComposerActivation,
@@ -118,6 +119,7 @@ function ChatContents({
   close(): void;
   escape?(): void;
 }) {
+  const agentsOffered = useContext(AgentsOffered);
   const chats = useMemo(() => threads.filter(isChatThread), [threads]);
   const own = chats.find((thread) => thread.ref.writer === discussion?.deviceId);
   const legacy = useMemo(() => asks.filter((ask) => !ask.thread), [asks]);
@@ -412,7 +414,7 @@ function ChatContents({
               <span aria-hidden="true">○</span>
               <h3>{text.chatEmpty}</h3>
               {!archived && !blocked && !!discussion && !recoveryRequired && (
-                <p>{text.chatEmptyHint}</p>
+                <p>{agentsOffered ? text.chatEmptyHint : text.chatEmptyHintComment}</p>
               )}
             </div>
           )}

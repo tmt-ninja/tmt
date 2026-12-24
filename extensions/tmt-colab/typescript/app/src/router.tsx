@@ -258,7 +258,7 @@ import {
   type BrowserSideRailItem,
 } from '@tmt/browser-ui/side-rail';
 import { AgentStatusPanel } from './agent-status-panel.js';
-import { AgentPresentation, useAgentPresentation } from './agent-directory.js';
+import { AgentPresentation, AgentsOffered, useAgentPresentation } from './agent-directory.js';
 import { ChatPanel } from './chat-panel.js';
 import { useTerminalSends } from './terminal-send-card.js';
 import { AttachmentDropPanel, AttachmentDropRegion } from './attachment-drop.js';
@@ -1501,7 +1501,9 @@ function Shell() {
           <main className={isPage ? 'page-main' : undefined}>
             <OpeningFrame.Provider value={setOpening}>
               <LastPageTools.Provider value={lastPageTools}>
-                <Outlet />
+                <AgentsOffered.Provider value={!transport.elsewhere}>
+                  <Outlet />
+                </AgentsOffered.Provider>
               </LastPageTools.Provider>
             </OpeningFrame.Provider>
           </main>
@@ -4842,10 +4844,12 @@ function OpenPage({
               access={`${archived ? '○ ' : `${text[snapshot.sharing]} · `}${accessLabel}`}
               canExport={!!snapshot.binding && !liveError && !archived}
               canManage={!!transport.management}
+              elsewhere={transport.elsewhere}
               canFiles={!!snapshot.binding?.files}
               canProjects={!!transport.management}
               canArchive={!!transport.management && !archived && !liveError}
               canMove={
+                !!transport.management &&
                 !!snapshot.binding?.work &&
                 !!snapshot.binding.canWork?.() &&
                 !archived &&
@@ -4854,12 +4858,13 @@ function OpenPage({
               canAddSubpage={
                 !design &&
                 !hierarchy.hasSubpages &&
+                !!transport.management &&
                 !!snapshot.binding?.work &&
                 !!snapshot.binding.canWork?.() &&
                 !archived &&
                 !liveError
               }
-              canSetTeam={canRename && view.pageType !== 'shell'}
+              canSetTeam={!!transport.management && canRename && view.pageType !== 'shell'}
               canSetPageState={
                 !design &&
                 !!snapshot.binding?.canWork?.() &&
@@ -4878,6 +4883,7 @@ function OpenPage({
               creatorLabel={creatorName(view)}
               showSource={view.pageType !== 'blocks'}
               onConvert={
+                !transport.elsewhere &&
                 snapshot.binding?.canMetadata?.() &&
                 state === 'ready' &&
                 !archived &&
@@ -4888,6 +4894,7 @@ function OpenPage({
                   : undefined
               }
               onRevert={
+                !transport.elsewhere &&
                 snapshot.binding?.canMetadata?.() &&
                 state === 'ready' &&
                 !archived &&

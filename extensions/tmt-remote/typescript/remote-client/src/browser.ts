@@ -722,6 +722,36 @@ function showState(
 /** Called by the fragment-erasing bootstrap after the page DOM is ready. */
 let pairingAttempt: AbortController | undefined;
 const manualPairingText = new WeakMap<HTMLElement, string>();
+/** The name that a network device starts with: the owner finds a lost phone in a list by it. */
+export function deviceNameSuggestion(agent: string): string {
+  const known = ['iPhone', 'iPad', 'Android', 'Mac', 'Windows', 'Linux'];
+  return known.find((name) => agent.includes(name)) ?? 'Browser';
+}
+
+/** The way on from a paired network page (#8762). Only an entry that lists Colab for this browser
+ * has one: every other address there answers nothing a person can read. */
+async function networkWayIn(address: string, status: HTMLElement, signal: AbortSignal) {
+  const url = new URL(address);
+  url.pathname = `${url.pathname.replace(/\/$/, '')}/x/-/shell`;
+  try {
+    const response = await fetch(url, { cache: 'no-store', redirect: 'error', signal });
+    if (!response.ok) return;
+    const answer = (await response.json()) as { modules?: { extension?: unknown }[] };
+    if (!answer.modules?.some((module) => module.extension === 'colab')) return;
+  } catch {
+    // The pairing stands without this link; the invitation's page then ends as before.
+    return;
+  }
+  if (signal.aborted) return;
+  const entry = element('entry-link');
+  const link = entry.querySelector<HTMLAnchorElement>('a')!;
+  link.href = '/colab/';
+  link.textContent = 'Open Work';
+  entry.hidden = false;
+  if (document.activeElement === status || document.activeElement === element('comparison'))
+    link.focus({ preventScroll: true });
+}
+
 export async function pairingPage(link: string): Promise<void> {
   pairingAttempt?.abort();
   const lifetime = new AbortController();
@@ -752,7 +782,8 @@ export async function pairingPage(link: string): Promise<void> {
   button.disabled = true;
   form.hidden = true;
   try {
-    if (await existingPairing(lifetime.signal)) {
+    const existing = await existingPairing(lifetime.signal);
+    if (existing) {
       active(lifetime.signal);
       if (network) {
         showState(
@@ -760,6 +791,7 @@ export async function pairingPage(link: string): Promise<void> {
           'paired',
           'This browser is already paired and signed in, so the invitation was not used. To use it for another person, open it in another browser profile.',
         );
+        await networkWayIn(existing.paired.address, status, lifetime.signal);
         return;
       }
       showState(status, 'paired', 'This browser is already paired.');
@@ -784,6 +816,9 @@ export async function pairingPage(link: string): Promise<void> {
   }
   // Enrollment may prepare a name while the manual offer loads.
   // The action stays disabled until the offer and its submit listener are ready.
+  const named = element('name') as HTMLInputElement;
+  if (network && named.value === named.defaultValue)
+    named.value = deviceNameSuggestion(navigator.userAgent);
   form.hidden = false;
   let parsed: ReturnType<typeof parseLink>;
   try {
@@ -1000,7 +1035,7 @@ async function ceremony(
   }
   signal.throwIfAborted();
   showState(status, 'paired', 'This browser is paired. You can close this page.');
-  if (descriptor.binding === 'network-https') return;
+  if (descriptor.binding === 'network-https') return networkWayIn(result.address, status, signal);
   element('entry-link').hidden = false;
   if (document.activeElement === comparison || document.activeElement === status)
     element('entry-link').querySelector<HTMLAnchorElement>('a')!.focus({ preventScroll: true });

@@ -11556,6 +11556,12 @@ function card(title, answer, load) {
 		status: `Waiting for ${title} to start. Trying again…`,
 		link: void 0
 	};
+	if (location.protocol === "https:") return {
+		retry: false,
+		text: `This browser is not paired with this machine. To open ${title} here, run tmt remote members invite Phone --role owner --confirm on the machine, then open the link that it prints in this browser.`,
+		link: void 0,
+		status: void 0
+	};
 	return {
 		retry: false,
 		text: `Pair this browser with Remote to open ${title}. On the machine that runs Remote, run tmt remote pair.`,
@@ -12949,6 +12955,41 @@ function showState(status, state, text) {
 /** Called by the fragment-erasing bootstrap after the page DOM is ready. */
 var pairingAttempt;
 var manualPairingText = /* @__PURE__ */ new WeakMap();
+/** The name that a network device starts with: the owner finds a lost phone in a list by it. */
+function deviceNameSuggestion(agent) {
+	return [
+		"iPhone",
+		"iPad",
+		"Android",
+		"Mac",
+		"Windows",
+		"Linux"
+	].find((name) => agent.includes(name)) ?? "Browser";
+}
+/** The way on from a paired network page (#8762). Only an entry that lists Colab for this browser
+* has one: every other address there answers nothing a person can read. */
+async function networkWayIn(address, status, signal) {
+	const url = new URL(address);
+	url.pathname = `${url.pathname.replace(/\/$/, "")}/x/-/shell`;
+	try {
+		const response = await fetch(url, {
+			cache: "no-store",
+			redirect: "error",
+			signal
+		});
+		if (!response.ok) return;
+		if (!(await response.json()).modules?.some((module) => module.extension === "colab")) return;
+	} catch {
+		return;
+	}
+	if (signal.aborted) return;
+	const entry = element("entry-link");
+	const link = entry.querySelector("a");
+	link.href = "/colab/";
+	link.textContent = "Open Work";
+	entry.hidden = false;
+	if (document.activeElement === status || document.activeElement === element("comparison")) link.focus({ preventScroll: true });
+}
 async function pairingPage(link) {
 	pairingAttempt?.abort();
 	const lifetime = new AbortController();
@@ -12975,10 +13016,12 @@ async function pairingPage(link) {
 	button.disabled = true;
 	form.hidden = true;
 	try {
-		if (await existingPairing(lifetime.signal)) {
+		const existing = await existingPairing(lifetime.signal);
+		if (existing) {
 			active(lifetime.signal);
 			if (network) {
 				showState(status, "paired", "This browser is already paired and signed in, so the invitation was not used. To use it for another person, open it in another browser profile.");
+				await networkWayIn(existing.paired.address, status, lifetime.signal);
 				return;
 			}
 			showState(status, "paired", "This browser is already paired.");
@@ -12992,6 +13035,8 @@ async function pairingPage(link) {
 			return;
 		}
 	}
+	const named = element("name");
+	if (network && named.value === named.defaultValue) named.value = deviceNameSuggestion(navigator.userAgent);
 	form.hidden = false;
 	let parsed;
 	try {
@@ -13163,7 +13208,7 @@ async function ceremony({ descriptor, code, secret }, name, status, signal) {
 	}
 	signal.throwIfAborted();
 	showState(status, "paired", "This browser is paired. You can close this page.");
-	if (descriptor.binding === "network-https") return;
+	if (descriptor.binding === "network-https") return networkWayIn(result.address, status, signal);
 	element("entry-link").hidden = false;
 	if (document.activeElement === comparison || document.activeElement === status) element("entry-link").querySelector("a").focus({ preventScroll: true });
 }
@@ -13180,4 +13225,4 @@ function transportUrl(session, value) {
 	return url.href;
 }
 //#endregion
-export { ClientError, RefusalError, RemoteRegistryError, ReopenSessionError, certifyKey, landingPage, management, members, operations, pairingPage, remoteRegistry, reopenSession, shellApp, transportUrl };
+export { ClientError, RefusalError, RemoteRegistryError, ReopenSessionError, certifyKey, deviceNameSuggestion, landingPage, management, members, operations, pairingPage, remoteRegistry, reopenSession, shellApp, transportUrl };

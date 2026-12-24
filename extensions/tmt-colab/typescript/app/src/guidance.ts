@@ -38,7 +38,7 @@ async function start() {
         command.className = 'tmt-ui-command';
         const code = document.createElement('code');
         code.className = 'tmt-ui-command-text';
-        code.textContent = 'tmt remote pair';
+        code.textContent = text.pairCommand;
         command.append(code);
         guidance.append(command);
       }

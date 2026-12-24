@@ -117,7 +117,7 @@ function DeviceKeyBody({ error }: { error: DeviceKeyError }) {
       <p>{text.deviceKeysRemove}</p>
       <BrowserCommand text={`tmt remote members remove-machine ${error.deviceId}`} />
       <p>{text.deviceKeysPairAgain}</p>
-      <BrowserCommand text="tmt remote pair" />
+      <BrowserCommand text={text.pairCommand} />
     </>
   );
 }
