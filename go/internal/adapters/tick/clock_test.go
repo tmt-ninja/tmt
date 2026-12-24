@@ -20,19 +20,27 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
+// The heartbeat reads the clock while a minute's work waits on it.
 type scriptedClock struct {
+	mu        sync.Mutex
 	at        clockReading
 	steps     []clockReading
 	waitLimit int
 	waits     int
 }
 
-func (c *scriptedClock) now() clockReading { return c.at }
+func (c *scriptedClock) now() clockReading {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.at
+}
 
 func (c *scriptedClock) wait(ctx context.Context, until time.Duration) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.waits++
 	if c.waitLimit > 0 && c.waits > c.waitLimit {
 		return errors.New("scripted clock exhausted")
@@ -352,11 +360,11 @@ func TestClockAdmitsScheduledSlotAndReleasesOnCancellation(t *testing.T) {
 		if !valid || input.SlotMs != 60_000 || input.JobID != job.ID {
 			t.Fatalf("scheduled command %+v, valid %v", input, valid)
 		}
-		status, err := Status(root, clock.at.wallMs)
+		status, err := Status(root, clock.now().wallMs)
 		if err != nil || status.State != "running" || status.Holder == nil || status.Holder.PID != uint32(os.Getpid()) {
 			t.Fatalf("child ran without the owned clock: %+v, %v", status, err)
 		}
-		service := storage.NewRequestService(store, fixedClockMs(clock.at.wallMs))
+		service := storage.NewRequestService(store, fixedClockMs(clock.now().wallMs))
 		view, failure := orchestration.RunJob(ctx, service, input, core.Originator{Kind: core.OriginatorUnknown}, nil, 1, nil)
 		if failure != nil || view.Created == nil || !*view.Created {
 			t.Fatalf("job admission %+v, %v", view, failure)
@@ -376,11 +384,11 @@ func TestClockAdmitsScheduledSlotAndReleasesOnCancellation(t *testing.T) {
 		reports[1].WorkspaceCapture.State != "not_started" {
 		t.Fatalf("clock result %v, %v, %d calls, reports %+v", ok, err, calls, reports)
 	}
-	stopped, err := Status(root, clock.at.wallMs)
+	stopped, err := Status(root, clock.now().wallMs)
 	if err != nil || stopped.State != "stopped" || stopped.Holder != nil {
 		t.Fatalf("closed clock %+v, %v", stopped, err)
 	}
-	page, err := store.ReadJobs(t.Context(), core.OrchJobQuery{JobID: &job.ID, Limit: 1, NowMs: clock.at.wallMs})
+	page, err := store.ReadJobs(t.Context(), core.OrchJobQuery{JobID: &job.ID, Limit: 1, NowMs: clock.now().wallMs})
 	runs := page.RecentRuns[job.ID]
 	if err != nil || len(runs) != 1 || runs[0].SlotMs != 60_000 ||
 		runs[0].Receipt.OperationID != core.OrchJobOperationID(*job, 60_000) ||
@@ -406,7 +414,7 @@ func TestClockKeepsAFailedStartUntilTheJobRuns(t *testing.T) {
 				t.Fatal(err)
 			}
 			input, _ := orchestration.DecodeJobRun(request.Input)
-			view, failure := orchestration.RunJob(ctx, storage.NewRequestService(store, fixedClockMs(clock.at.wallMs)), input,
+			view, failure := orchestration.RunJob(ctx, storage.NewRequestService(store, fixedClockMs(clock.now().wallMs)), input,
 				core.Originator{Kind: core.OriginatorUnknown}, nil, 1, nil)
 			if failure != nil {
 				return ports.Bounded{ExitCode: 1, Stdout: []byte(`{"error":{"code":"` + failure.Code + `","message":"` + failure.Message + `"}}`)}, nil
