@@ -31,10 +31,10 @@ import { projectTone } from './projects.js';
 import './page-projects.css';
 import './page-bar-summary.css';
 
-/** The same computed state words and tone for the page meta and the shell pill. */
+/** The same computed state words and tone for the page meta and the shell pill. None before the
+ * first read ends: a status not read yet is not an unknown one (#9155). */
 export function pageStatusIdentity(facts?: WorkFactView) {
-  const state = facts?.state ?? 'unknown';
-  return { label: computedLabel(state, facts), tone: computedTone(state) };
+  return facts && { label: computedLabel(facts.state, facts), tone: computedTone(facts.state) };
 }
 
 /** The labels the bar names before a count; the page header's picker names them all. */
@@ -139,13 +139,13 @@ export function PageBarSummary({
   labels: readonly string[];
 }) {
   const manualState = !facts && manual ? (manual.blocked ? 'blocked' : manual.state) : undefined;
-  const state = manualState === undefined ? (facts?.state ?? 'unknown') : manualState;
+  const state = manualState === undefined ? (facts?.state ?? 'checking') : manualState;
   const computed = pageStatusIdentity(facts);
   // The same word as the page's own status chip just under the bar; a reader's manual state in the
   // task words.
   const label =
     manualState === undefined
-      ? computed.label
+      ? (computed?.label ?? text.workBand.checkingStatus)
       : manualState === 'blocked'
         ? computedLabel('blocked')
         : text.workBand.taskState[manualState];
@@ -198,13 +198,13 @@ export function PageBarSummary({
   const viewerSubpages = !inMeta && !status && !sheet ? subpages : undefined;
   if (!status && !viewerSubpages && shown.length === 0 && !labelPicker) return attribution ?? null;
   const shownState = inMeta ? (
-    label
+    <span className="page-meta-state-label">{label}</span>
   ) : (
     <StateMark
       label={label}
       tone={
         manualState === undefined
-          ? computed.tone
+          ? (computed?.tone ?? 'muted')
           : computedTone(manualState === 'in-progress' ? 'working' : state)
       }
       progress={progress}
@@ -215,7 +215,7 @@ export function PageBarSummary({
     <button
       type="button"
       className={stateClass}
-      title={label}
+      title={state === 'checking' ? undefined : label}
       data-state={state}
       aria-label={named}
       aria-description={described}

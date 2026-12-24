@@ -31,3 +31,9 @@ for (const [state, reason] of [
     expect(host.querySelector('.page-status-headline')?.textContent).toContain(reason);
   });
 }
+
+test('a status not read yet is being checked, never unknown (#9155)', () => {
+  const host = document.createElement('div');
+  host.innerHTML = renderToStaticMarkup(createElement(PageStatusDetails, {}));
+  expect(host.querySelector('.page-status-headline')?.textContent).toBe('Checking…');
+});
