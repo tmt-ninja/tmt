@@ -4,13 +4,17 @@ package cli
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 // What cannot be read may be a program at work: a start never takes such a
@@ -35,5 +39,43 @@ func TestATerminalThatCannotBeReadIsNotFree(t *testing.T) {
 				t.Fatalf("failure %+v", failure)
 			}
 		})
+	}
+}
+
+// A new agent that fails at once is the operation's to tell; the command fails
+// only for an old agent that stays.
+func TestOnlyAnOldAgentThatStaysRefusesARestart(t *testing.T) {
+	store, err := storage.Open(t.Context(), storagetest.Seed(t, filepath.Join(t.TempDir(), "state")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	self, err := (runtime.Observer{Process: process.Runner{}}).Observe(t.Context(), os.Getpid())
+	if err != nil || !self.Incarnation.Valid() {
+		t.Fatalf("own process: %+v, %v", self, err)
+	}
+	stays := &core.ProcessIncarnation{PID: uint64(os.Getpid()), StartIdentity: self.Incarnation.Start}
+	gone := &core.ProcessIncarnation{PID: uint64(os.Getpid()), StartIdentity: "ps-v1:Sat Jan 01 00:00:00 2000"}
+	app := application{store: store}
+	operation := core.MemberOperation{ID: "d092a9fe-c775-455d-9217-135450d5061a", Kind: core.MemberRestart, State: core.OperationFailed,
+		Driver: core.DriverClaude, From: core.DriverClaude, Reason: "It failed.", RequestedAtMs: 1789000000000, SinceMs: 1789000000000}
+	id := core.IdentityID("60000000-0000-4000-8000-000000000010")
+	if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+		if err := tx.Identities().Insert(core.Identity{ID: id, Name: "worker", CanonicalName: "worker"}, 1000); err != nil {
+			return err
+		}
+		return writeOperation(tx, id, &operation)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		old  *core.ProcessIncarnation
+		want string
+	}{{"stays", stays, "It failed."}, {"gone", gone, ""}, {"none", nil, ""}} {
+		operation.Runtime = tc.old
+		if got := app.refusedRestart(t.Context(), id, operation); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

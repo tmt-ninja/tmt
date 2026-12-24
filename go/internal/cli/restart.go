@@ -289,11 +289,13 @@ func (app application) refusedRestart(ctx context.Context, id core.IdentityID, o
 		}); err != nil || current == nil || current.ID != operation.ID {
 			return ""
 		}
-		if current.State == core.OperationFailed {
-			return current.Reason
-		}
-		if current.Finished() || !processAlive(ctx, operation.Runtime) {
+		// The new agent can fail just as fast, so a failure alone does not say
+		// that the old one stays.
+		if !processAlive(ctx, operation.Runtime) {
 			return ""
+		}
+		if current.Finished() {
+			return current.Reason
 		}
 	}
 	return ""
