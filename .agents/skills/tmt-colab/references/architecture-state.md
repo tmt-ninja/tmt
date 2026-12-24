@@ -40,6 +40,7 @@ persistence remain proposals in the [storage design](../../../../extensions/tmt-
 | `go/internal/colabmodel` and `go/internal/colabschema`                            | Pure codecs, crypto, schema and shared vector checks.                        |
 | `go/internal/colabcmd` and `go/internal/adapters/colab/serve`                     | CLI, app assets, owner-only socket, sync and owner transitions.              |
 | `go/internal/adapters/storage/colabstore` and `go/internal/adapters/colabdecoder` | SQLite store and isolated Yjs operations.                                    |
+| `go/internal/adapters/colab/pageops`                                              | The operations on blocks that every way in uses. Stores nothing.             |
 | `go/internal/adapters/colab/pageowner` and `colabstore/pagestore`                 | The owner of each page and its sealed store. Off; only tests turn it on.     |
 | `extensions/tmt-colab/typescript/colab-client`                                    | WebCrypto primitives tested against the shared vectors.                      |
 | `extensions/tmt-colab/typescript/app`                                             | Trusted parent chrome, renderer, fold Worker, writer, Ask and browser tests. |

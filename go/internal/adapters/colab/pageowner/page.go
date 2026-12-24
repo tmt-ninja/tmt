@@ -180,6 +180,7 @@ type waiting struct {
 	at          uint64
 	raw         []byte
 	out         colabschema.AppliedChange
+	receipt     colabschema.BlockReceipt
 	err         error
 }
 
@@ -188,13 +189,21 @@ type waiting struct {
 // that still stands, so nothing a writer sent before it came back can arrive
 // afterwards. attribution is the one of a structured edit, with the time.
 func (p *Page) Change(ctx context.Context, from *Sub, c colabschema.PageChange, attribution object) (colabschema.AppliedChange, error) {
+	out, _, err := p.Edit(ctx, from, c, attribution)
+	return out, err
+}
+
+// Edit is Change for a writer that has to hear what its edits of blocks did:
+// the blocks they made, and the text that was not taken. Nobody else gets the
+// receipt and it is not stored, so a repeat of a change has an empty one.
+func (p *Page) Edit(ctx context.Context, from *Sub, c colabschema.PageChange, attribution object) (colabschema.AppliedChange, colabschema.BlockReceipt, error) {
 	at, err := strconv.ParseUint(number(attribution["timeMs"]), 10, 63)
 	if err != nil {
-		return colabschema.AppliedChange{}, ErrInvalid
+		return colabschema.AppliedChange{}, colabschema.BlockReceipt{}, ErrInvalid
 	}
 	raw, err := json.Marshal(c)
 	if err != nil {
-		return colabschema.AppliedChange{}, err
+		return colabschema.AppliedChange{}, colabschema.BlockReceipt{}, err
 	}
 	for try := 0; ; try++ {
 		w := &waiting{ctx: ctx, from: from, change: c, attribution: attribution, at: at, raw: raw}
@@ -202,10 +211,10 @@ func (p *Page) Change(ctx context.Context, from *Sub, c colabschema.PageChange, 
 		p.shared.Do(w, p.together)
 		p.gate.leave()
 		if !errors.Is(w.err, colabstore.ErrBehind) || try == 3 {
-			return w.out, w.err
+			return w.out, w.receipt, w.err
 		}
 		if err = p.space.CatchUp(ctx, p.page.ID); err != nil {
-			return colabschema.AppliedChange{}, err
+			return colabschema.AppliedChange{}, colabschema.BlockReceipt{}, err
 		}
 	}
 }
@@ -232,7 +241,7 @@ func (p *Page) together(all []*waiting) {
 			if w.err = err; err == nil {
 				p.tell(w.out)
 			} else {
-				w.out = colabschema.AppliedChange{}
+				w.out, w.receipt = colabschema.AppliedChange{}, colabschema.BlockReceipt{}
 			}
 		}
 		next, steps, stored = p.now, nil, nil
@@ -352,6 +361,7 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 	if err = colabschema.WithinPageLimits(count, size); err != nil {
 		return s, nil, err
 	}
+	w.receipt = result.Receipt
 	step.Writer, step.Guest, step.From = name, who.Guest, pagestore.Writer{Device: w.from.Device, Number: c.Number, Revision: after.revision, Hash: hash}
 	after.writers = maps.Clone(s.writers)
 	after.writers[name] = step.From

@@ -202,3 +202,32 @@ func TestAGuestLearnsOfAFileWhenABlockShowsIt(t *testing.T) {
 		t.Fatal("told twice", got)
 	}
 }
+
+// Only who made an edit hears what became of it.
+func TestAnEditAnswersWhatWasNotTaken(t *testing.T) {
+	g := withGuest(t, object{blockID(1): paragraph("a", "one two")})
+	must(t, g.change(g.owner, blockOps(object{"op": "text", "id": blockID(1), "base": "one two", "set": "one 2"})))
+	made := blockID(9)
+	_, revision := g.page.View()
+	c := colabschema.PageChange{Number: 1, Base: revision, Ops: []colabschema.PageOp{
+		blockOps(object{"op": "insert", "id": made, "type": "paragraph", "text": "New"}),
+		// It was written on the text before the owner's change, at the same place.
+		blockOps(object{"op": "text", "id": blockID(1), "base": "one two", "set": "one three"}),
+	}}
+	out, receipt, err := g.page.Edit(t.Context(), g.guest, c, attr(start))
+	must(t, err)
+	if len(receipt.Ops) != 2 || receipt.Ops[0]["id"] != made || receipt.Ops[1]["id"] != blockID(1) {
+		t.Fatal(receipt.Ops)
+	}
+	if len(receipt.Dropped) == 0 || receipt.Dropped[0]["id"] != blockID(1) || receipt.Dropped[0]["text"] == "" {
+		t.Fatal(receipt.Dropped)
+	}
+	if raw, err := json.Marshal(out); err != nil || strings.Contains(string(raw), "roppedHunks") {
+		t.Fatal(string(raw), err)
+	}
+	// A repeat stores nothing again and has no receipt.
+	again, receipt, err := g.page.Edit(t.Context(), g.guest, c, attr(start))
+	if err != nil || again.Revision != out.Revision || len(receipt.Ops)+len(receipt.Dropped) != 0 {
+		t.Fatal(again, receipt, err)
+	}
+}

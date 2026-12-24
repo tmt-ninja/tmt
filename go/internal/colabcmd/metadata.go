@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -54,7 +55,7 @@ func (c *command) structuredOnce(ctx context.Context, id, operation, revision, k
 		if kind == "blocks" {
 			*blocksReceipt = &colabschema.BlockReceipt{}
 			blocks, _ := v.Content["blocks"].(object)
-			if err := resolveBlockOps(id, blocks, body["ops"].([]any)); err != nil {
+			if err := pageops.ResolveOps(id, blocks, body["ops"].([]any)); err != nil {
 				return colabdecoder.ContentEdit{}, err
 			}
 			attachments, _ := body["attachments"].(object)

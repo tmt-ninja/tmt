@@ -1,7 +1,6 @@
 package colabcmd
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -14,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -45,37 +45,33 @@ func propertySummary(p colabschema.BlockProperty) string {
 	return p.Name + " (" + kind + ")"
 }
 
-func blockExample(spec colabschema.BlockSpec) object {
+// exampleCommand inserts the example of a block type.
+func exampleCommand(spec colabschema.BlockSpec) string {
 	cmd := "tmt colab block insert PAGE --type " + spec.Name
-	example := object{}
 	if spec.ExampleProps != "" {
-		example["props"] = json.RawMessage(spec.ExampleProps)
 		cmd += " --props '" + spec.ExampleProps + "'"
 	}
-	if spec.ExampleText != "" {
-		example["text"] = spec.ExampleText
-		if strings.Contains(spec.ExampleText, "\n") {
-			cmd += " --text $'" + strings.ReplaceAll(spec.ExampleText, "\n", `\n`) + "'"
-		} else {
-			cmd += " --text '" + spec.ExampleText + "'"
-		}
+	if strings.Contains(spec.ExampleText, "\n") {
+		cmd += " --text $'" + strings.ReplaceAll(spec.ExampleText, "\n", `\n`) + "'"
+	} else if spec.ExampleText != "" {
+		cmd += " --text '" + spec.ExampleText + "'"
 	}
-	example["command"] = cmd + " --json"
-	return example
+	return cmd + " --json"
 }
 
 // block types is local reference material, available before Core or a
 // Colab store has been installed.
 func (c *command) blockTypes() error {
-	var types []object
-	var text strings.Builder
-	for i, spec := range colabschema.BlockCatalog() {
-		example := blockExample(spec)
-		if c.json {
-			types = append(types, object{"type": spec.Name, "purpose": spec.Purpose, "hasText": spec.HasText,
-				"richText": spec.RichText, "retypeable": colabschema.Retypeable(spec.Name), "props": spec.Props, "example": example})
-			continue
+	catalog := colabschema.BlockCatalog()
+	if c.json {
+		types := pageops.Types()
+		for i, spec := range catalog {
+			types[i]["example"].(object)["command"] = exampleCommand(spec)
 		}
+		return c.print(object{"types": types})
+	}
+	var text strings.Builder
+	for i, spec := range catalog {
 		if i != 0 {
 			text.WriteByte('\n')
 		}
@@ -93,10 +89,7 @@ func (c *command) blockTypes() error {
 			}
 			fmt.Fprintf(&text, "  props: %s\n", strings.Join(props, ", "))
 		}
-		fmt.Fprintf(&text, "  example: %s\n", example["command"])
-	}
-	if c.json {
-		return c.print(object{"types": types})
+		fmt.Fprintf(&text, "  example: %s\n", exampleCommand(spec))
 	}
 	_, err := fmt.Fprint(c.out, text.String())
 	return err
@@ -120,41 +113,7 @@ func (c *command) blockOps(verb string, args []string) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return inlineWrites(ops, markdown), nil
-}
-
-// inlineWrites asks every op that writes text to link the bare URLs it
-// writes and read the Markdown it writes, unless it says so itself: a
-// block's text, a replace or set, and a table's new or set cells.
-func inlineWrites(ops []any, markdown bool) []any {
-	for _, raw := range ops {
-		op, ok := raw.(object)
-		if !ok {
-			continue
-		}
-		writes := false
-		switch op["op"] {
-		case "insert":
-			_, writes = op["text"]
-		case "text":
-			_, replace := op["replace"]
-			_, set := op["set"]
-			writes = replace || set
-		case "table":
-			_, cells := op["cells"]
-			writes = op["action"] == "add-row" && cells || op["action"] == "set-cell"
-		}
-		if !writes {
-			continue
-		}
-		if _, ok := op["autolink"]; !ok {
-			op["autolink"] = true
-		}
-		if _, ok := op["markdown"]; !ok && markdown {
-			op["markdown"] = true
-		}
-	}
-	return ops
+	return ops, pageops.Complete(ops, markdown)
 }
 
 func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any, error) {
@@ -186,7 +145,7 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 		if len(args) == 0 {
 			return nil, colabstore.ErrInvalid
 		}
-		if !colabmodel.ValidGeneratedID(args[0]) && !isReference(args[0]) {
+		if !colabmodel.ValidGeneratedID(args[0]) && !pageops.IsReference(args[0]) {
 			return nil, noBlock(args[0])
 		}
 		op["id"] = args[0]
@@ -370,40 +329,6 @@ func (c *command) blockOpList(verb string, args []string, markdown *bool) ([]any
 	return []any{op}, nil
 }
 
-// The verified projection is a tree. Resolve equal sibling positions by ID
-// so a batch and its replay always list the same order.
-func blockTree(blocks object, all bool) []object {
-	children := map[string][]object{}
-	for id, value := range blocks {
-		b := value.(object)
-		if b["deleted"] != nil && !all {
-			continue
-		}
-		row := maps.Clone(b)
-		row["id"] = id
-		if b["deleted"] == nil && colabschema.BlockHidden(blocks, id) {
-			row["hidden"] = true
-		}
-		parent := row["parent"].(string)
-		children[parent] = append(children[parent], row)
-	}
-	rows := []object{}
-	var visit func(string, int)
-	visit = func(parent string, depth int) {
-		siblings := children[parent]
-		slices.SortFunc(siblings, func(a, b object) int {
-			return cmp.Or(cmp.Compare(a["pos"].(string), b["pos"].(string)), cmp.Compare(a["id"].(string), b["id"].(string)))
-		})
-		for _, row := range siblings {
-			row["depth"] = depth
-			rows = append(rows, row)
-			visit(row["id"].(string), depth+1)
-		}
-	}
-	visit("root", 0)
-	return rows
-}
-
 func (c *command) block(ctx context.Context, args []string) error {
 	if len(args) < 2 {
 		return errBlockUsage
@@ -454,7 +379,7 @@ func (c *command) block(ctx context.Context, args []string) error {
 			}
 			if verb == "ls" {
 				meta, _ := v.Content["meta"].(object)
-				rows := blockTree(blocks, all)
+				rows := pageops.List(blocks, all)
 				if topics {
 					codes := colabschema.TopicCodes(blocks)
 					rows = slices.DeleteFunc(rows, func(row object) bool {
@@ -467,7 +392,7 @@ func (c *command) block(ctx context.Context, args []string) error {
 				}
 				return c.print(object{"pageId": id, "title": meta["title"], "revision": v.Revision, "blocks": rows})
 			}
-			key, err := resolveBlock(id, blocks, args[2])
+			key, err := pageops.Resolve(id, blocks, args[2])
 			if err != nil {
 				return err
 			}
@@ -529,22 +454,6 @@ func (c *command) block(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-
-	for _, raw := range ops {
-		op, ok := raw.(object)
-		if !ok {
-			return colabstore.ErrInvalid
-		}
-		if op["op"] == "insert" {
-			if _, exists := op["id"]; !exists {
-				op["id"] = newID()
-			}
-			key, _ := op["id"].(string)
-			if !colabmodel.ValidGeneratedID(key) {
-				return colabstore.ErrInvalid
-			}
-		}
-	}
 	return c.structured(ctx, id, "", "blocks", "block.batch", object{"ops": ops}, object{"blockIds": []string{}})
 }
 
@@ -552,7 +461,7 @@ var errNotStructured = errors.New("COLAB_NOT_STRUCTURED")
 
 // noBlock refuses a word that names no block of the page.
 func noBlock(name string) error {
-	return says(errors.New("COLAB_BLOCK_NOT_FOUND"), "The page has no block %q, so nothing was changed. tmt colab block ls PAGE --json lists the blocks with their IDs.", name)
+	return says(pageops.ErrNoBlock, "The page has no block %q, so nothing was changed. tmt colab block ls PAGE --json lists the blocks with their IDs.", name)
 }
 
 func blockTypeNames() []string {
@@ -561,52 +470,6 @@ func blockTypeNames() []string {
 		names = append(names, spec.Name)
 	}
 	return names
-}
-
-func isReference(value string) bool {
-	return strings.HasPrefix(value, "T-") || strings.HasPrefix(value, "colab://block/")
-}
-func resolveBlock(pageID string, blocks object, value string) (string, error) {
-	if ref, ok := strings.CutPrefix(value, "colab://block/"); ok {
-		page, key, ok := strings.Cut(ref, "/")
-		if !ok || !colabmodel.ValidGeneratedID(key) {
-			return "", colabstore.ErrInvalid
-		}
-		if page != pageID {
-			return "", errors.New("COLAB_BLOCK_NOT_FOUND")
-		}
-		return key, nil
-	}
-	if strings.HasPrefix(value, "T-") {
-		for id, code := range colabschema.TopicCodes(blocks) {
-			if code == value {
-				return id, nil
-			}
-		}
-		return "", errors.New("COLAB_BLOCK_NOT_FOUND")
-	}
-	return value, nil
-}
-
-// Resolve against the same page snapshot used to prepare the signed batch.
-func resolveBlockOps(pageID string, blocks object, ops []any) error {
-	for _, raw := range ops {
-		op := raw.(object)
-		for _, field := range []string{"id", "parent", "after", "row"} {
-			if field == "id" && op["op"] == "insert" || field == "row" && op["action"] == "add-row" {
-				continue
-			}
-			value, _ := op[field].(string)
-			if isReference(value) {
-				key, err := resolveBlock(pageID, blocks, value)
-				if err != nil {
-					return err
-				}
-				op[field] = key
-			}
-		}
-	}
-	return nil
 }
 
 // errInputInvalid is the native CLI's refusal of an argument it can check.
