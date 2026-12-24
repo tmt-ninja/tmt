@@ -215,7 +215,7 @@ export function BrowserDocumentTabs({
       owner.removeEventListener('pointerdown', outside, true);
       owner.removeEventListener('keydown', escape);
     };
-  }, [listOpen, canExpand]);
+  }, [listOpen, canExpand, current]);
   const [focused, setFocused] = useState(current);
   const tabbable = shown.some((tab) => tab.id === focused) ? focused : (current ?? shown[0]?.id);
   const focus = (id: string | undefined) => {
