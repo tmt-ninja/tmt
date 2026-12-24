@@ -1,0 +1,145 @@
+{
+  "id": "QA-139",
+  "title": "The shell in a member's terminal is the person's own, and TMT works in it",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    9080,
+    9084
+  ],
+  "start": [
+    "A squad with one member in the built-in terminal, and .zshrc sets a prompt.",
+    "Its agent ended and the person chose Shell; or a new member \"None · plain shell\"."
+  ],
+  "steps": [
+    "Look at the prompt, and type `tmt whoami`.",
+    "Type `tmt resume`, `tmt resume NAME` or `tmt run NAME claude`; or start an agent by hand and let it run `tmt this NAME`.",
+    "Use the bar over the terminal. Open Actions of a member and choose Restart."
+  ],
+  "expect": [
+    "It is the person's login shell, and it read its start file.",
+    "Each command works in this terminal, without `exit` first: the member works again, with its conversation after a resume; what is typed next and a message arrive once.",
+    "The bar over the shell has a way back to the agent.",
+    "Actions has Restart for this one member, near the top."
+  ],
+  "symptom": [
+    "`sh` without the settings of the person.",
+    "\"Could not verify the caller pane\", and no command that helps.",
+    "No button that leads back to the agent."
+  ],
+  "control": "The shell after an ended agent reads .zshrc, and `tmt whoami` works in a plain-shell member.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.940 (e473817152), all but the ones below"
+    ],
+    "passes_on": [
+      "the same for start-files, whoami-new, this-new"
+    ],
+    "by": "qa-claude, 3 runs of each"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "shells.py",
+  "variants": [
+    {
+      "name": "start-files",
+      "runs": 3,
+      "what": "the shell after an ended agent"
+    },
+    {
+      "name": "start-files-new",
+      "runs": 3,
+      "what": "a new member without an agent",
+      "open": [
+        9080
+      ]
+    },
+    {
+      "name": "whoami",
+      "runs": 3,
+      "what": "after an ended agent",
+      "open": [
+        9080
+      ]
+    },
+    {
+      "name": "whoami-new",
+      "runs": 3,
+      "what": "a new member without an agent"
+    },
+    {
+      "name": "resume",
+      "runs": 3,
+      "what": "`tmt resume`",
+      "open": [
+        9080
+      ]
+    },
+    {
+      "name": "resume-name",
+      "runs": 3,
+      "what": "`tmt resume NAME`",
+      "open": [
+        9080
+      ]
+    },
+    {
+      "name": "run",
+      "runs": 3,
+      "what": "`tmt run NAME claude` after an ended agent",
+      "open": [
+        9080
+      ]
+    },
+    {
+      "name": "run-new",
+      "runs": 3,
+      "what": "the same in a new member without an agent",
+      "open": [
+        9080
+      ]
+    },
+    {
+      "name": "this",
+      "runs": 3,
+      "what": "an agent started by hand after an ended agent",
+      "open": [
+        9080
+      ]
+    },
+    {
+      "name": "this-new",
+      "runs": 3,
+      "what": "the same in a new member without an agent"
+    },
+    {
+      "name": "bar",
+      "runs": 3,
+      "what": "the way back on the bar",
+      "open": [
+        9080
+      ]
+    },
+    {
+      "name": "restart-one",
+      "runs": 3,
+      "what": "Restart in the Actions of one member",
+      "open": [
+        9080
+      ]
+    }
+  ],
+  "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: a real Claude, and a board without SHELL"
+}
