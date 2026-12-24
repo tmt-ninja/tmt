@@ -1064,7 +1064,7 @@ export function mount(
   window.extraFiles = 0;
   window.downloads = [];
   window.mentionReads = 0;
-  const gate = new Promise<void>((resolve) => {
+  const mentionGate = new Promise<void>((resolve) => {
     window.releaseMentionAgents = resolve;
   });
   const mentionAgents = {
@@ -1072,9 +1072,9 @@ export function mount(
       async destinations() {
         window.mentionReads++;
         if (!options.holdMentionAgents) return presentedAgents;
-        await gate;
+        await mentionGate;
         return [
-          { ...destination(), agent: fixtureId(8), agentName: 'new-agent' },
+          { ...destination(), agent: fixtureId(8), agentName: 'new-agent-gui' },
           ...presentedAgents,
         ];
       },

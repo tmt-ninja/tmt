@@ -139,8 +139,8 @@ modules in `extensions/tmt-colab/typescript/app/src` and `go/internal/colabschem
   activity can reuse its rows for three seconds after checking admission. Recheck, Ask admission,
   changed operations and disconnect diagnosis request fresh rows. A replacement Session starts
   empty. The block mention menu reads ahead on the first text caret. While that read is pending
-  it can show the admitted page's display names. Each typed query keeps the same agent rows for
-  drawing and Enter, even if the directory answers in between.
+  it can show the admitted page's display names. Late matches follow the displayed rows without
+  changing the selection. Drawing and Enter use the same list.
 - **Reading asks.** `pageAsks`/`readAskViews` run per admitted writer; other writers' asks
   verify with `Objects.ownSigningKey`, a display-only key captured from an authenticated,
   cut-admitted own envelope (revoked history stays inert and grants no authority). Slow

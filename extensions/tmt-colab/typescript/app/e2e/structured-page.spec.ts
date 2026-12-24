@@ -7026,13 +7026,18 @@ async function atMenu(
   return { item, editor, menu: page.getByRole('listbox', { name: '@ mention' }) };
 }
 
-test('a late agent list leaves every @ row and the Enter choice in place', async ({ page }) => {
+async function heldMentionPage(page: Page) {
   await page.goto(fixturePage);
   await page.evaluate(async () => {
     const path = '/test/structured-page-browser.tsx';
     (await import(path)).mount('spec', { holdMentionAgents: true });
   });
-  const item = page.locator('#structured-page-fixture [data-block-id="l2"]');
+  return page.locator('#structured-page-fixture');
+}
+
+test('a late agent list leaves every @ row and the Enter choice in place', async ({ page }) => {
+  const host = await heldMentionPage(page);
+  const item = host.locator('[data-block-id="l2"]');
   await expect(item).toBeVisible();
   expect(await page.evaluate(() => window.mentionReads)).toBe(0);
   await item.getByText('滑過或選取是淡色底。').click();
@@ -7051,21 +7056,54 @@ test('a late agent list leaves every @ row and the Enter choice in place', async
         options.map((row) => [row.textContent, row.getBoundingClientRect().y]),
       );
   const before = await rows();
-  await page.evaluate(async () => {
-    window.releaseMentionAgents();
-    await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-    );
-  });
-  expect(await rows()).toEqual(before);
+  await page.evaluate(() => window.releaseMentionAgents());
+  await expect(menu.getByRole('option').last()).toHaveText('@new-agent-gui');
+  expect((await rows()).slice(0, -1)).toEqual(before);
   await expect(marked).toHaveText('@tmt-gui-lead');
   await editor.press('Enter');
   await expect
     .poll(() => page.evaluate(() => window.serveMarks('l2')))
     .toEqual([expect.objectContaining({ mark: 'agent', value: 'tmt-gui-lead' })]);
   await editor.pressSequentially('@');
-  await expect(marked).toHaveText('@new-agent');
+  await expect(marked).toHaveText('@new-agent-gui');
   expect(await page.evaluate(() => window.mentionReads)).toBe(1);
+});
+
+test('a late matching agent is selectable without retyping the @ query', async ({ page }) => {
+  const { editor, menu } = await atMenu(page, await heldMentionPage(page));
+  await editor.pressSequentially('new-agent-gui');
+  await expect(menu.getByText(text.blockMention.empty)).toBeVisible();
+  await page.evaluate(() => window.releaseMentionAgents());
+  await expect(menu.getByRole('option', { selected: true })).toHaveText('@new-agent-gui');
+  await editor.press('Enter');
+  await expect
+    .poll(() => page.evaluate(() => window.serveMarks('l2')))
+    .toEqual([expect.objectContaining({ mark: 'agent', value: 'new-agent-gui' })]);
+});
+
+test('a late agent in an upward @ menu leaves the first row in place and is reachable by End', async ({
+  page,
+}) => {
+  const host = await heldMentionPage(page);
+  await host.locator('[data-block-id="l2"]').evaluate(async (node) => {
+    await document.fonts.ready;
+    window.scrollBy({
+      top: node.getBoundingClientRect().bottom - (innerHeight - 40),
+      behavior: 'instant',
+    });
+  });
+  const { editor, menu } = await atMenu(page, host);
+  await expect(menu).toHaveAttribute('data-placement', 'above');
+  await editor.pressSequentially('gui');
+  const marked = menu.getByRole('option', { selected: true });
+  await expect(marked).toHaveText('@tmt-gui-lead');
+  const before = await marked.boundingBox();
+  await page.evaluate(() => window.releaseMentionAgents());
+  await expect(menu.getByRole('option').last()).toHaveText('@new-agent-gui');
+  expect(await marked.boundingBox()).toEqual(before);
+  await editor.press('End');
+  await expect(marked).toHaveText('@new-agent-gui');
+  await expect(marked).toBeInViewport();
 });
 
 test('@ opens another page by keyboard and marks its block with the page', async ({ page }) => {
