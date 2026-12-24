@@ -87,17 +87,26 @@
     {
       "name": "failed-start-same-pane",
       "runs": 3,
-      "what": "the provider fails once; resume in the same pane"
+      "what": "the provider fails once; resume in the same pane",
+      "open": [
+        8902
+      ]
     },
     {
       "name": "failed-start-other-pane",
       "runs": 3,
-      "what": "the same, in another pane"
+      "what": "the same, in another pane",
+      "open": [
+        8902
+      ]
     },
     {
       "name": "failed-start-move",
       "runs": 3,
-      "what": "the provider fails once, during a move"
+      "what": "the provider fails once, during a move",
+      "open": [
+        8902
+      ]
     }
   ],
   "automated_by": "go/internal/cli tests cover the steps; none restarts three times and types"

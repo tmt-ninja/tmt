@@ -32,7 +32,8 @@
       "de3d112967 for sentence and sentence-t"
     ],
     "passes_on": [
-      "de3d112967 for switch"
+      "de3d112967 for switch",
+      "c530663a1a (#8958) for sentence, sentence-x, sentence-bang"
     ],
     "by": "qa-claude; no build is known to fail switch here"
   },
@@ -60,7 +61,10 @@
     {
       "name": "sentence",
       "runs": 3,
-      "what": "type a sentence at once after the click"
+      "what": "type a sentence at once after the click",
+      "open": [
+        8932
+      ]
     },
     {
       "name": "sentence-x",
@@ -70,7 +74,23 @@
     {
       "name": "sentence-t",
       "runs": 3,
-      "what": "a sentence that starts with the key of a terminal; open in #8932 by decision"
+      "what": "a sentence that starts with the key of a terminal; open in #8932 by decision",
+      "open": [
+        8932
+      ]
+    },
+    {
+      "name": "sentence-bang",
+      "runs": 3,
+      "what": "a sentence that begins with !, Enter at typing speed",
+      "open": [
+        8932
+      ]
+    },
+    {
+      "name": "command",
+      "runs": 3,
+      "what": "! and a command, Enter once the form can be read: it runs (decided in #8932)"
     }
   ],
   "automated_by": "A scene test of #7786 covers the click"
