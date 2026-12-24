@@ -1,3 +1,16 @@
+//#region src/device-name.ts
+/** The name that a network device starts with: the owner finds a lost phone in a list by it. */
+function deviceNameSuggestion(agent) {
+	return [
+		"iPhone",
+		"iPad",
+		"Android",
+		"Mac",
+		"Windows",
+		"Linux"
+	].find((name) => agent.includes(name)) ?? "Browser";
+}
+//#endregion
 //#region src/remote-state.ts
 /** A display observation only; pairing and sending permissions never imply a role. */
 function remoteRole(role) {
@@ -1805,7 +1818,6 @@ function mountShell(root, view, select, layerHost) {
 	openModule.className = "tmt-ui-shell-open-module";
 	const openMachine = document.createElement("span");
 	openMachine.className = "tmt-ui-shell-brand-machine";
-	openMachine.style.maxWidth = "8ch";
 	openMachine.hidden = true;
 	const openDot = document.createElement("span");
 	openDot.className = "tmt-ui-shell-open-dot";
@@ -2386,6 +2398,7 @@ function mountShell(root, view, select, layerHost) {
 		machine.hidden = !machineName;
 		openMachine.textContent = machine.textContent;
 		openMachine.hidden = !machineName || !next.rail.elsewhere;
+		if (!openMachine.hidden) openMachine.style.maxWidth = "8ch";
 		syncPairing();
 		const key = JSON.stringify([next, next.menu?.groups.map((group) => Boolean(group.reorder))], (_key, value) => value instanceof Element ? value.outerHTML : value instanceof Node ? value.textContent : value);
 		if (key === shown) return;
@@ -13002,17 +13015,6 @@ function showState(status, state, text) {
 /** Called by the fragment-erasing bootstrap after the page DOM is ready. */
 var pairingAttempt;
 var manualPairingText = /* @__PURE__ */ new WeakMap();
-/** The name that a network device starts with: the owner finds a lost phone in a list by it. */
-function deviceNameSuggestion(agent) {
-	return [
-		"iPhone",
-		"iPad",
-		"Android",
-		"Mac",
-		"Windows",
-		"Linux"
-	].find((name) => agent.includes(name)) ?? "Browser";
-}
 /** The way on from a paired network page (#8762). Only an entry that lists Colab for this browser
 * has one: every other address there answers nothing a person can read. */
 async function networkWayIn(address, status, signal) {
@@ -13286,4 +13288,4 @@ function transportUrl(session, value) {
 	return url.href;
 }
 //#endregion
-export { ClientError, RefusalError, RemoteRegistryError, ReopenSessionError, certifyKey, deviceNameSuggestion, landingPage, management, members, operations, pairingPage, remoteRegistry, reopenSession, shellApp, transportUrl };
+export { ClientError, RefusalError, RemoteRegistryError, ReopenSessionError, certifyKey, landingPage, management, members, operations, pairingPage, remoteRegistry, reopenSession, shellApp, transportUrl };

@@ -1,3 +1,4 @@
+import { deviceNameSuggestion } from './device-name.js';
 import { pairingGuidance } from './remote-state.js';
 import { readDevice, writeDevice } from './browser-store.js';
 import { remoteRegistryPage, type RemoteRegistryPage } from './remote-registry-page.js';
@@ -722,12 +723,6 @@ function showState(
 /** Called by the fragment-erasing bootstrap after the page DOM is ready. */
 let pairingAttempt: AbortController | undefined;
 const manualPairingText = new WeakMap<HTMLElement, string>();
-/** The name that a network device starts with: the owner finds a lost phone in a list by it. */
-export function deviceNameSuggestion(agent: string): string {
-  const known = ['iPhone', 'iPad', 'Android', 'Mac', 'Windows', 'Linux'];
-  return known.find((name) => agent.includes(name)) ?? 'Browser';
-}
-
 /** The way on from a paired network page (#8762). Only an entry that lists Colab for this browser
  * has one: every other address there answers nothing a person can read. */
 async function networkWayIn(

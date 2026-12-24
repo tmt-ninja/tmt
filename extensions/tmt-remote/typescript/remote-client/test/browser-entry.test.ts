@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test, vi } from 'vite-plus/test';
-import { deviceNameSuggestion, landingPage, pairingPage, reopenSession } from '../src/browser.js';
+import { landingPage, pairingPage, reopenSession } from '../src/browser.js';
+import { deviceNameSuggestion } from '../src/device-name.js';
 import { Door, paired } from './door.js';
 import { DeviceKey, openSession } from '../src/device.js';
 import { RefusalError } from '../src/operations.js';

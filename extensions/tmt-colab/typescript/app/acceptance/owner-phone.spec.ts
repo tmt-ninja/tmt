@@ -100,11 +100,11 @@ async function phone(world: AcceptanceWorld) {
 /** Pair as the owner does it: the four words are compared on the machine. */
 async function pair(world: AcceptanceWorld, context: BrowserContext): Promise<Page> {
   const { remote } = world.binaries;
-  const invite = json(
-    world,
-    remote,
-    ...['members', 'invite', 'Phone', '--role', 'owner', '--confirm'],
-  ) as { inviteId: string; url: string };
+  const member = ['Phone', '--role', 'owner', '--confirm'];
+  const invite = json(world, remote, 'members', 'invite', ...member) as {
+    inviteId: string;
+    url: string;
+  };
   const page = await context.newPage();
   await page.goto(invite.url);
   await page.getByRole('button', { name: 'Pair', exact: true }).tap();
@@ -197,11 +197,10 @@ test('the owner pairs a phone, and it offers what a phone may do', async () => {
       const { members } = json(world, remote, 'members') as {
         members: { memberId: string }[];
       };
-      const { machines } = json(
-        world,
-        remote,
-        ...['members', 'machines', members[0]!.memberId],
-      ) as { machines: { clientId: string }[] };
+      const owner = members[0]!.memberId;
+      const { machines } = json(world, remote, 'members', 'machines', owner) as {
+        machines: { clientId: string }[];
+      };
       json(world, remote, 'members', 'remove-machine', machines[0]!.clientId);
       for (const open of [page, list]) {
         await open.bringToFront();
