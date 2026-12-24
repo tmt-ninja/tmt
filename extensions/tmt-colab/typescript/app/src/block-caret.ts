@@ -26,6 +26,24 @@ export function textElement(host: Element, text: string): Element | undefined {
 
 export type Direction = 'up' | 'down' | 'left' | 'right';
 
+const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/u;
+const LETTER = /\p{L}/u;
+
+/** Where ← or → leaves a text at scalar `at`: `left` for the block before it, `right` for the one
+ * after, or nothing inside the text. Hebrew and Arabic start at the right, so there → goes back. */
+export function wayOut(
+  text: string,
+  at: number,
+  key: 'left' | 'right',
+): 'left' | 'right' | undefined {
+  const letters = [...text];
+  if (!letters.length) return key;
+  const rtl = (all: string[]) => RTL.test(all.find((one) => LETTER.test(one)) ?? '');
+  if (at === 0 && key === (rtl(letters) ? 'right' : 'left')) return 'left';
+  if (at === letters.length && key === (rtl(letters.reverse()) ? 'left' : 'right')) return 'right';
+  return undefined;
+}
+
 interface Line {
   top: number;
   bottom: number;

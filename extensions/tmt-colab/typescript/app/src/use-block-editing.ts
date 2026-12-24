@@ -77,6 +77,7 @@ import {
   placeCaret,
   revealCaret,
   type Stop,
+  wayOut,
   stops,
   textElement,
 } from './block-caret.js';
@@ -503,6 +504,15 @@ function carried(before: string, after: string, at: number): { at: number; text:
  * sent yet. They wait for the text op on its way, so each batch starts from what the page shows.
  */
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+
+/** From something over the page: a picture's viewer (its events come here through React, not the
+ * document) or a mockup in full screen. The page behind it takes no key and no clipboard. The
+ * browser sends a cut to where the text selection was, so the focus is asked too. */
+const overPage = ({ currentTarget, target }: { currentTarget: Element; target: EventTarget }) =>
+  !currentTarget.contains(target as Node) ||
+  [target as Element, document.activeElement].some((at) =>
+    at?.closest('[role="dialog"], [role="alertdialog"]'),
+  );
 
 /** Undo or redo from the keyboard, with the platform's command key: ⌘Z and ⌘⇧Z (or ⌘Y) on macOS,
  * Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) elsewhere. Ctrl+Y on macOS stays the text field's own. */
@@ -1400,8 +1410,9 @@ export function useBlockEditing(
       if (far && event.shiftKey) return false;
       if (!event.shiftKey && range.from !== range.to) return false;
       const upright = direction === 'up' || direction === 'down';
-      const back = direction === 'left' || direction === 'up';
-      if ((far || !upright) && at !== (back ? 0 : [...text].length)) return false;
+      const way = upright ? direction : wayOut(text, at, direction);
+      if (!way) return false;
+      if (far && upright && at !== (direction === 'up' ? 0 : [...text].length)) return false;
       const { id, cell } = current;
       const kept = column.current;
       const x =
@@ -1415,8 +1426,7 @@ export function useBlockEditing(
         if (line !== undefined) return false;
         const block = cell?.table ?? id;
         const ids = drawnBlocks(page, treeRef.current).map((one) => one.dataset.blockId!);
-        const next =
-          ids[ids.indexOf(block) + (direction === 'up' || direction === 'left' ? -1 : 1)];
+        const next = ids[ids.indexOf(block) + (way === 'up' || way === 'left' ? -1 : 1)];
         if (!cell && !next) return false;
         selectInstead({ anchor: block, focus: cell ? block : next! });
         return true;
@@ -1428,9 +1438,9 @@ export function useBlockEditing(
         return true;
       }
       const from = cell ? { id: cell.table, row: id, column: cell.column } : { id };
-      const next = nextStop(stops(page, treeRef.current), from, direction, x);
+      const next = nextStop(stops(page, treeRef.current), from, way, x);
       if (!next) return false;
-      enter(next, direction, x);
+      enter(next, way, x);
       return true;
     },
     [enter, selectInstead],
@@ -2827,7 +2837,7 @@ export function useBlockEditing(
   const chosen = useCallback(
     (event: { currentTarget: Element; target: EventTarget }) => {
       const own = event.target;
-      if (!selection || sync.current) return [];
+      if (!selection || sync.current || overPage(event)) return [];
       if (
         own instanceof Element &&
         own.closest('input, textarea, select, [contenteditable="true"]')
@@ -2961,6 +2971,7 @@ export function useBlockEditing(
   /** A key on the page outside a block's editor; true when taken. */
   const pageKey = useCallback(
     (event: KeyboardEvent): boolean => {
+      if (!blockMenu && overPage(event)) return false;
       // Form fields own their keys before any page command can act on the selected block.
       // The block text editor retains its own block-aware key handling.
       const target = event.target;
