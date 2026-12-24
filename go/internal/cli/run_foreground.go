@@ -649,17 +649,14 @@ const (
 // an npm launcher owner proves a foreground behind it, so a Claude, Codex or
 // Agy foreground, fresh or resumed, is admitted as the exact owned child
 // (spawned pid and start identity), never identified by its process name
-// (an exec-style wrapper keeps another name). A resumed Agy is owned this
-// way on tmux only.
+// (an exec-style wrapper keeps another name).
 func ownedChildIsForeground(intent hookLaunchIntent, leased, npm bool) bool {
 	if leased || npm {
 		return false
 	}
 	switch intent.Driver {
-	case core.DriverClaude, core.DriverCodex:
+	case core.DriverClaude, core.DriverCodex, core.DriverAgy:
 		return true
-	case core.DriverAgy:
-		return intent.Resume == nil || intent.Expected.Server.Host == "tmux"
 	}
 	return false
 }

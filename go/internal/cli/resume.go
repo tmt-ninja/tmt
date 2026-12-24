@@ -906,8 +906,8 @@ func exactResumePlan(ctx context.Context, root home.Root, inv invocation, snapsh
 		dir = options.folder.path
 	}
 	if session.Driver == core.DriverAgy {
-		if inv.options["host"] == "pty" || inv.has("move") || inv.has("driver") {
-			return runPlan{}, resumeConflict()
+		if failure := (moveTarget{builtin: inv.options["host"] == "pty"}).builtinDriverRefusal(session.Driver); failure != nil {
+			return runPlan{}, failure
 		}
 		model, effort := resumeSettings(inv, snapshot, "agy")
 		if effort != "" {
