@@ -56,6 +56,43 @@ func TestLinesThatScrollOffAreKeptUpToTheLimitUnderOneNumber(t *testing.T) {
 	}
 }
 
+// A smaller window keeps the lines at the cursor, which a program that does
+// not draw again never writes twice; the oldest lines move into the history.
+func TestASmallerScreenKeepsTheNewestLines(t *testing.T) {
+	parser := New(6, 10)
+	screen := parser.Screen()
+	screen.KeepHistory(10)
+	parser.Feed(numbered(1, 8))
+	parser.Feed([]byte("prompt"))
+	check := func(contents string, wantTop, wantRow int) {
+		t.Helper()
+		_, top := screen.History()
+		if row, col := screen.Cursor(); screen.Contents() != contents || top != wantTop || int(row) != wantRow || col != 6 {
+			t.Fatalf("contents %q, top %d, cursor %d,%d", screen.Contents(), top, row, col)
+		}
+	}
+	check("line 4\nline 5\nline 6\nline 7\nline 8\nprompt", 3, 5)
+	screen.Resize(3, 10)
+	check("line 7\nline 8\nprompt", 6, 2)
+	if got := lineText(t, screen, 3) + "," + lineText(t, screen, 5); got != "line 4,line 6" {
+		t.Fatalf("lines = %q", got)
+	}
+	screen.Resize(6, 10)
+	check("line 7\nline 8\nprompt", 6, 2)
+	// Empty rows below the cursor go first.
+	screen.Resize(4, 10)
+	check("line 7\nline 8\nprompt", 6, 2)
+
+	// The alternate screen keeps its cursor line too, and leaves no history.
+	parser.Feed([]byte("\x1b[?1049h\x1b[2J\x1b[1;1Htop\x1b[4;1Hstatus"))
+	screen.Resize(2, 10)
+	if got := screen.Contents(); got != "\nstatus" {
+		t.Fatalf("alternate screen %q", got)
+	}
+	parser.Feed([]byte("\x1b[?1049l"))
+	check("line 8\nprompt", 7, 1)
+}
+
 func TestOnlyTheNormalScreensTopFeedsHistory(t *testing.T) {
 	parser := New(3, 10)
 	screen := parser.Screen()
