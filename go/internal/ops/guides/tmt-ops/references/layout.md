@@ -58,7 +58,8 @@ overlay, reader, pending request, loading view or running command holds the relo
 does a form kept after Esc. Talk drafts and an open terminal (full screen or in its
 panel) are carried over, and what you type meanwhile goes to that terminal. A
 terminal holds the reload only while it has a selection, an open menu, a view that is
-scrolled back or input that is not sent yet. Meanwhile the footer, or a full-screen
+scrolled back or input that is not sent yet. A change to an older version that cannot
+take them waits for the terminal and the drafts. Meanwhile the footer, or a full-screen
 terminal's header, says `reload waiting` and what holds it. For unsent text, `^P`
 offers `Reload now`, which names what would be lost and asks once. After the reload
 the footer says `Board reloaded · tmt-ops X`.

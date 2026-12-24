@@ -139,6 +139,32 @@ func TestAReloadCarriesTalkDrafts(t *testing.T) {
 	reloadsAsProgram(t, b, program)
 }
 
+func TestAChangeToAnOlderVersionHoldsWhatItWouldLose(t *testing.T) {
+	older := func(t *testing.T, a *boardApp) {
+		root, program := launcherInstall(t)
+		a.reload = watchOver(program, t.TempDir(), 1_000)
+		installLauncher(t, filepath.Join(root, "two", "tmt-ops"), "an older version")
+		flipCurrent(t, root, "two")
+	}
+	later := time.Now().Add(time.Minute)
+	h := newHostedTerminal(t, "ready")
+	older(t, h.b.app)
+	if h.b.ReloadDue(later, time.Time{}) || !strings.Contains(h.b.app.reloadWaiting(), "leave the terminal") {
+		t.Fatalf("the open terminal would close: %q", h.b.app.reloadWaiting())
+	}
+	a := sceneBoard(t, boardLooks()[0].look)
+	b := &BoardSession{app: a, layer: "default"}
+	older(t, a)
+	a.composer.drafts = map[draftKey]composerDraft{{sceneMember, sceneMember}: {text: tui.NewEditor("unsent")}}
+	if b.ReloadDue(later, time.Time{}) || !strings.Contains(a.reloadWaiting(), "unsent text") {
+		t.Fatalf("the draft would be lost: %q", a.reloadWaiting())
+	}
+	a.composer.drafts = nil
+	if !b.ReloadDue(later, time.Time{}) || !b.RestartsOlder() {
+		t.Fatal("an idle board changes to the older version, in the terminal's first modes")
+	}
+}
+
 func TestAnUpgradeKeepsADraftItCannotCarryUntilThePersonAgrees(t *testing.T) {
 	a := sceneBoard(t, boardLooks()[0].look)
 	b := &BoardSession{app: a}

@@ -317,7 +317,7 @@ func (a *boardApp) reloadBusy() bool {
 // reloadLoses names what a reload cannot carry: every kept text but the
 // Talk drafts, and those too once they could not be written.
 func (a *boardApp) reloadLoses(held boardHeld) []string {
-	if a.reload.uncarried {
+	if a.reload.uncarried || a.reload.older {
 		return append(held.messages, held.unsent...)
 	}
 	return held.unsent
