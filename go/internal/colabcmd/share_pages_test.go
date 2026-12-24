@@ -5,6 +5,7 @@ package colabcmd
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -57,7 +58,7 @@ func TestAStopGoesOnWhileItIsUnfinished(t *testing.T) {
 		{[]error{nil}, 1, nil},
 		{[]error{unfinished, unfinished, nil}, 3, nil},
 		{[]error{unfinished, full}, 2, full},
-		{[]error{unfinished, unfinished, unfinished, unfinished, unfinished}, 5, unfinished},
+		{slices.Repeat([]error{unfinished}, 10), 10, unfinished},
 	} {
 		asked := 0
 		_, err := stopSharing(func() (sharing, error) { asked++; return sharing{}, c.answers[asked-1] })

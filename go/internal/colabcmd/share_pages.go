@@ -96,7 +96,7 @@ func (c *command) askSharing(ctx context.Context, id, operation string, payload 
 
 // stopSharing goes on where one request ran out of time, as with many files.
 func stopSharing(ask func() (sharing, error)) (out sharing, err error) {
-	for range 5 {
+	for range 10 {
 		out, err = ask()
 		if refused := (refusal{}); !errors.As(err, &refused) || refused.code != "COLAB_SHARE_UNFINISHED" {
 			break

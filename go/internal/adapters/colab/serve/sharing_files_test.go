@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
@@ -69,7 +70,7 @@ func TestVisitorsFilesComeHomeOnce(t *testing.T) {
 	must(t, err)
 	home, err := w.Fetch(t.Context(), p)
 	must(t, err)
-	_, err = f.filesHome(t.Context(), w, &p, id(1), slices.DeleteFunc(slices.Clone(home.Files), func(file shares.File) bool { return file.ID != id(71) }))
+	_, err = f.filesHome(t.Context(), w, p, id(1), slices.DeleteFunc(slices.Clone(home.Files), func(file shares.File) bool { return file.ID != id(71) }), time.Now().Add(time.Minute))
 	must(t, err)
 	cutOff := errors.New("cut off")
 	err = objectchannel.List(t.Context(), withoutList{nativePage{f.Server}, cutOff}, id(1), []objectchannel.File{{ID: id(72), Name: "photo.png", Data: []byte("second")}}, func(objectchannel.Upload, []byte) error { return nil })
@@ -105,6 +106,7 @@ func TestAsManyFilesAsAPageHoldsComeHome(t *testing.T) {
 		h.addThere(t, id(1000+n), id(2000+n), []byte(fmt.Sprint("new ", n)))
 	}
 	// Not over the test's connection, which waits six seconds only.
+	f.filesWithin = time.Hour
 	stopped, err := f.applySharing(t.Context(), "share.stop", id(1), []byte("{}"))
 	must(t, err)
 	saved, _ := stopped["saved"].(string)
@@ -179,6 +181,47 @@ func TestAStopThatTakesTooLongSaysThatItGoesOn(t *testing.T) {
 	}
 	if got := f.pictureIn(t, id(1), id(41)); string(got) != "new" {
 		t.Fatal(string(got))
+	}
+}
+
+func TestAStopPausesBetweenTheStepsOfItsFiles(t *testing.T) {
+	f, attach := withFiles(t)
+	h := sharesWith(t, f)
+	old := attach("plan.png", []byte("old"))
+	f.command(t, object{"op": "insert", "id": id(12), "type": "image", "props": object{"images": []any{object{"src": "colab-attachment:" + old, "alt": "Old"}}}})
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	h.addThere(t, id(12), old, []byte("old"))
+	const added = 40 // sixteen a step
+	for n := range added {
+		h.addThere(t, id(1000+n), id(2000+n), []byte(fmt.Sprint("new ", n)))
+	}
+	f.filesWithin = 0
+	for range 3 {
+		if stopped := f.guestAction(t, 101, "share.stop", object{}, 503); stopped["code"] != "COLAB_SHARE_UNFINISHED" {
+			t.Fatal(stopped)
+		}
+	}
+	if stopped := f.guestAction(t, 102, "share.stop", object{}, 200); stopped["saved"] != nil {
+		t.Fatal(stopped)
+	}
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	here := map[string]bool{}
+	for _, c := range v.AttachmentCandidates() {
+		here[c.Descriptor.AttachmentID] = true
+	}
+	for n := range added {
+		if !here[id(2000+n)] {
+			t.Error("not at home:", n)
+		}
+	}
+	client, _ := f.objects.Current()
+	used, err := client.Usage(t.Context(), id(1), func(context.Context, string) (objectchannel.Policy, error) {
+		return objectchannel.Policy{Space: f.Space()}, nil
+	})
+	must(t, err)
+	if len(here) != added+1 || used.Entries != added+1 {
+		t.Fatal(len(here), used)
 	}
 }
 
