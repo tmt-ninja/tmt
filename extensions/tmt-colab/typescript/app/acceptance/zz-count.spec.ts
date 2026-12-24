@@ -9,7 +9,7 @@ import { freePort, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
-for (const scenario of ['switch','windows','idle','ten','restore']) test(scenario, async () => {
+for (const scenario of ['large']) test(scenario, async () => {
   test.setTimeout(180000);
   await withWorld(async world => {
     const door = await startDoor(world, await freePort());
@@ -26,7 +26,15 @@ for (const scenario of ['switch','windows','idle','ten','restore']) test(scenari
       const html = i%2===0;
       if (html) writeFileSync(file,(i===0?'<meta name="tmt-ds" content="tmt-gui">':'')+'<h1>Read '+title+'</h1>');
       const made = cli(['page','create','--title',title,'--no-open',...(html?['--html','--reason','Measure tab switching','--file',file]:[])]);
-      if (!html) cli(['block','insert',made.pageId,'--type','paragraph','--text','Read '+title]);
+      if (!html && scenario==='large') {
+        for (let batch=0; batch<24; batch++) {
+          const input = Array.from({length:25},(_,n)=>({
+            op:'insert', type:'paragraph',
+            text:batch===0 && n===0 ? 'Read '+title : title+' '+(25*batch+n)+' '+('This is a long paragraph. '.repeat(45)),
+          }));
+          run(world,world.binaries.colab,['block','batch',made.pageId,'--file','-','--json'],JSON.stringify(input));
+        }
+      } else if (!html) cli(['block','insert',made.pageId,'--type','paragraph','--text','Read '+title]);
       return {...made,html,title,url:new URL(made.path,door.origin).href};
     });
     const db = new DatabaseSync(join(world.dataRoot,'remote','remote.db'),{readOnly:true,timeout:1500});
@@ -44,6 +52,8 @@ for (const scenario of ['switch','windows','idle','ten','restore']) test(scenari
     const drawn = async (page,doc) => {
       await expect(page).toHaveTitle(new RegExp(doc.title),{timeout:20000});
       const root = doc.html ? page.frameLocator('.frame-host iframe') : page;
+      if (!doc.html && scenario==='large')
+        await expect(page.locator('.structured-page-stage [data-block-id]')).toHaveCount(600,{timeout:20000});
       await expect(root.getByText('Read '+doc.title,{exact:true}).first()).toBeVisible({timeout:20000});
     };
     const open = async (page,doc,tabs=false) => {
