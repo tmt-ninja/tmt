@@ -13,7 +13,8 @@ the end opens Settings. ↑ on the first row returns to Help.
   message timing, agent instructions, the saved workspace and the background clock. `/`
   finds a setting by what it does. Space turns a switch on or off; Enter lists the values,
   with the default marked, and **Other…** takes your own number. A choice is saved at
-  once; Delete goes back to the default. The lines below the list say what the setting
+  once; Delete goes back to the default. A click on a name only selects it; a click on the
+  value or on the selected row changes it. The lines below the list say what the setting
   does and when a change takes effect. A setting that only the terminal can change shows
   its command; Enter copies it.
 - **Layout** offers Auto, Side and Stack. **Range** sets the [live board range](activity.md#live-board).

@@ -200,7 +200,7 @@ func (a *boardApp) paintCoreRow(buffer *tui.Buffer, line tui.Rect, row coreRow, 
 		a.paintCoreField(buffer, row.setting, value, put)
 		return
 	}
-	p.hits = append(p.hits, coreHit{line, row})
+	p.hits = append(p.hits, coreHit{line, value, row})
 	if !focused {
 		return
 	}
@@ -275,7 +275,7 @@ func (a *boardApp) paintCoreField(buffer *tui.Buffer, setting *coreSetting, valu
 	if setting.kind == "number" && value.Width > width+1 {
 		put(tui.NewRect(field.Right()+1, value.Y, value.Width-width-1, 1), setting.limits(), a.role(clistyle.RoleDim))
 	}
-	p.hits = append(p.hits, coreHit{field, coreRow{kind: coreRowField, setting: setting}})
+	p.hits = append(p.hits, coreHit{field, field, coreRow{kind: coreRowField, setting: setting}})
 }
 
 // coreStatus is the one line that matters most about the focused setting.

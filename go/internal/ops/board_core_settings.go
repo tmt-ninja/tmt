@@ -233,9 +233,10 @@ type coreRow struct {
 	offer   int
 }
 
+// coreHit is a row as drawn. A press in value changes a setting at once.
 type coreHit struct {
-	area tui.Rect
-	row  coreRow
+	area, value tui.Rect
+	row         coreRow
 }
 
 func (a *boardApp) openCoreSettings() {
@@ -779,10 +780,12 @@ func (a *boardApp) coreSettingsMouse(event tui.MouseEvent) {
 			if stop == "" {
 				return
 			}
+			// A press on another setting's name selects it, to read about it.
+			acts := p.selected == stop || stop == advancedRow || hit.value.Contains(at)
 			wasOpen := p.open == stop
 			p.collapse()
 			p.selected = stop
-			if !wasOpen {
+			if acts && !wasOpen {
 				a.chooseCoreSetting()
 			}
 		}

@@ -334,11 +334,29 @@ func TestCoreSettingsMouse(t *testing.T) {
 		}
 		t.Fatalf("no %q to press", text)
 	}
+	// A press on a name selects the setting and shows its explanation.
+	press("Agent names on panes")
+	screenHas(t, a, 100, 40, "Show each agent's name and state on its pane border.")
+	press("Collect replies")
+	screenHas(t, a, 100, 40, "Wait this long after a reply")
+	runJobs(t, a, core)
+	if got := calls(); got != "" || a.coreSettings.open != "" {
+		t.Fatalf("a press on a name ran %q and opened %q", got, a.coreSettings.open)
+	}
+	// A press on the selected row, or on a value, changes the setting.
 	press("Collect replies")
 	press("1 minute")
 	runJobs(t, a, core)
 	if got := calls(); got != "config set notifications.replyBatchWindowMs 60000 --global --json" {
 		t.Fatalf("ran %q", got)
+	}
+	press("Every 3 messages")
+	if got := a.coreSettings.open; got != "preambleEvery" {
+		t.Fatalf("a press on a value opened %q", got)
+	}
+	press("Agent names on panes")
+	if got := a.coreSettings; got.open != "" || got.selected != "ui.paneBadge" {
+		t.Fatalf("open %q, selected %q", got.open, got.selected)
 	}
 	a.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: 0, Row: 20})
 	if a.coreSettings != nil {
