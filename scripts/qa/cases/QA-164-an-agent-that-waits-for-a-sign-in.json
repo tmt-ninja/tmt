@@ -1,0 +1,75 @@
+{
+  "id": "QA-164",
+  "title": "An agent that waits for a sign-in can be stopped, deleted and restarted",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    9084
+  ],
+  "start": [
+    "A new member in the built-in terminal whose agent asks for a sign-in, so it has no conversation yet."
+  ],
+  "steps": [
+    "`tmt stop NAME`.",
+    "`tmt rm NAME --force`.",
+    "Or sign in elsewhere, then `tmt restart NAME`."
+  ],
+  "expect": [
+    "Each command ends the program that TMT started itself, and does what it says."
+  ],
+  "symptom": [
+    "`tmt stop` cannot prove the process, `tmt rm` says to stop it first."
+  ],
+  "control": "An agent with a conversation is stopped by the same commands; QA-144 deletes one.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.941 (907deebff5) for all"
+    ],
+    "passes_on": [
+      "the same for the control, where there is one"
+    ],
+    "by": "qa-claude, 3 runs of each"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 150,
+  "run": "dead_ends.py",
+  "variants": [
+    {
+      "name": "signin-stop",
+      "runs": 3,
+      "what": "`tmt stop`",
+      "open": [
+        9084
+      ]
+    },
+    {
+      "name": "signin-delete",
+      "runs": 3,
+      "what": "`tmt stop`, then `tmt rm`",
+      "open": [
+        9084
+      ]
+    },
+    {
+      "name": "signin-restart",
+      "runs": 3,
+      "what": "`tmt restart` after the sign-in",
+      "open": [
+        9084
+      ]
+    }
+  ],
+  "automated_by": "Go tests cover single steps; this is what a person sees and does on a published version. Not covered here: Herdr, Rex, and a real Claude or Codex"
+}
