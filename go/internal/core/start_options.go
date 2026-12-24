@@ -3,7 +3,7 @@ package core
 import (
 	"encoding/json/v2"
 	"errors"
-	"path/filepath"
+	"path"
 	"strings"
 )
 
@@ -33,7 +33,7 @@ type StartOptions struct {
 
 // Valid reports a record that TMT can have written.
 func (o StartOptions) Valid() bool {
-	if o.Unknown < 0 || o.Folder != "" && !filepath.IsAbs(o.Folder) || strings.ContainsRune(o.Folder, 0) {
+	if o.Unknown < 0 || o.Folder != "" && !path.IsAbs(o.Folder) || strings.ContainsRune(o.Folder, 0) {
 		return false
 	}
 	for _, word := range o.Kept {

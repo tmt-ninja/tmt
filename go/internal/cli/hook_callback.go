@@ -130,6 +130,7 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 type hookRun struct {
 	report       output.Report
 	workspace    *core.ServerEvidence
+	started      core.IdentityID
 	failed       bool
 	turnEnd      bool
 	publication  time.Time
@@ -221,7 +222,7 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 		budget.payload = body
 		report = app.dispatchHook(ctx, root, inv, provider, body, err, launch, ok)
 	}
-	run := hookRun{report: report, workspace: budget.workspace, failed: budget.failed || hookReportFailed(report),
+	run := hookRun{report: report, workspace: budget.workspace, started: budget.started, failed: budget.failed || hookReportFailed(report),
 		turnEnd: hookTurnEnd(provider, body), publication: publication, writeFailure: budget.writeFailure}
 	// Native kills its worker at the work deadline (Reason::BudgetTimeout); a
 	// result that arrives later is discarded for the provider's failure output.

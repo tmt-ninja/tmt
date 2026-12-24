@@ -155,9 +155,26 @@ func learnRunningOptions(ctx context.Context, root home.Root, store ports.Store)
 		if binding.Session.Runtime == nil || binding.Session.RuntimeState == "ended" {
 			continue
 		}
-		if read, err := readRecordedStart(ctx, store, binding.IdentityID, ""); err == nil && read.identity != nil {
-			_ = learnStartOptions(ctx, root, store, &read)
-		}
+		learnOptionsOf(ctx, root, store, binding.IdentityID)
+	}
+}
+
+// learnStartedOptions reads them when a session starts that TMT did not start
+// itself, or through a program that starts the tool, within the hook's time.
+func learnStartedOptions(ctx context.Context, root home.Root, id core.IdentityID, deadline time.Time) {
+	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	defer cancel()
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		return
+	}
+	defer store.Close()
+	learnOptionsOf(ctx, root, store, id)
+}
+
+func learnOptionsOf(ctx context.Context, root home.Root, store ports.Store, id core.IdentityID) {
+	if read, err := readRecordedStart(ctx, store, id, ""); err == nil && read.identity != nil {
+		_ = learnStartOptions(ctx, root, store, &read)
 	}
 }
 

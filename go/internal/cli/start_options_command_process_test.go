@@ -70,8 +70,8 @@ func (w *restartWorld) begin(name, tool, words string) string {
 // idle waits for the member's agent in a pane.
 func (w *restartWorld) idle(name, tool, pane string) {
 	w.t.Helper()
-	if tool == "codex" || tool == "agy" {
-		w.say(pane, "hello") // They report their session in the first turn.
+	if tool != "claude" {
+		w.say(pane, "hello") // Only Claude says that it is idle before its first turn.
 	}
 	var member listedMember
 	defer func() {

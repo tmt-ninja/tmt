@@ -185,6 +185,7 @@ func (app application) commitCallerSession(ctx context.Context, root home.Root, 
 	}
 	app.refreshHookPaneBadge(ctx, root, binding)
 	noteHookWorkspace(ctx, binding.Server)
+	learnOptionsOf(ctx, root, store, binding.IdentityID)
 	return ""
 }
 

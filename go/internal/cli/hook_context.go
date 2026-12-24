@@ -1046,6 +1046,7 @@ func hookStartContextText(ctx context.Context, root home.Root, binding core.Bind
 func hookStartContextTextWithSession(ctx context.Context, root home.Root, binding core.Binding, session string,
 	probe core.EndpointProbe, compacted bool, expected *core.BindingSessionState,
 ) (string, bool) {
+	noteHookStart(ctx, binding.IdentityID)
 	text, current, ok := renderStartText(ctx, root, binding, session, probe, compacted, expected)
 	if !ok {
 		return "", false

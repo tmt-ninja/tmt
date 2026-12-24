@@ -121,6 +121,7 @@ func TestResumeUsesExactSnapshotThroughPrivateBinding(t *testing.T) {
 	change(`INSERT INTO identity_session_preferences
 		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,channel)
 		VALUES(?,'codex','codex','shared',?,1)`, id, session)
+	storagetest.KnowStartOptions(t, db)
 	codexHome := filepath.Join(world, "codex-home")
 	t.Setenv("CODEX_HOME", codexHome)
 	sessions := filepath.Join(codexHome, "sessions", "2026", "01", "02")
@@ -185,6 +186,7 @@ func TestResumeUsesExactSnapshotThroughPrivateBinding(t *testing.T) {
 		t.Fatalf("Codex resume = %+v, %q, %q", launches, out, diagnostic)
 	}
 	change(`UPDATE identity_session_preferences SET remembered_harness='claude',runtime_mode='default' WHERE identity_id=?`, id)
+	storagetest.KnowStartOptions(t, db)
 	if out, diagnostic := run(17, "resume", "--model", "test-model"); out != "" || diagnostic != noPreset ||
 		len(launches) != 2 || launches[1].provider != "claude" ||
 		!slices.Equal(launches[1].command.Args, []string{"--resume", session, "--model", "test-model"}) {
@@ -206,6 +208,14 @@ func TestResumeUsesExactSnapshotThroughPrivateBinding(t *testing.T) {
   },
   "remembered": [
     "claude"
+  ],
+  "startOptions": [
+    {
+      "driver": "claude"
+    },
+    {
+      "driver": "codex"
+    }
   ]
 }
 `

@@ -96,6 +96,7 @@ func testResumeForeground(t *testing.T, replay, refuseNonProvider bool) string {
  VALUES(?,'codex','codex','embedded',?,0)`, identity, session); err != nil {
 		t.Fatal(err)
 	}
+	storagetest.KnowStartOptions(t, db)
 	wrapperRecord := filepath.Join(world, "wrapper-argv")
 	if replay {
 		wrapper := filepath.Join(world, "saved-wrapper")
@@ -485,6 +486,7 @@ func checkPriorBindingCase(t *testing.T, ctx context.Context, executable, bin, a
 	write(`INSERT INTO identity_session_preferences
 		(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,stale_at_ms)
 		VALUES(?,'codex','codex','embedded',?,2000)`, worker.ID, session)
+	storagetest.KnowStartOptions(t, db)
 	if temporary {
 		write("INSERT INTO role_profiles(identity_id,content,updated_at) VALUES(?,'private role','2100')", worker.ID)
 	}

@@ -8,22 +8,19 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // processStartOptions reads the start options of a running agent from its own
 // command line, without the words that TMT adds. It reports false when they
 // cannot be read for certain.
 func processStartOptions(ctx context.Context, root home.Root, driver core.DriverName, agent core.ProcessIncarnation) (core.StartOptions, bool) {
-	if !processAlive(ctx, &agent) {
-		return core.StartOptions{}, false
-	}
-	argv, status := sys.ProcessArgv(int(agent.PID))
-	folder, _ := sys.ProcessCwd(int(agent.PID))
-	// The same process before and after, so the words are its own.
-	if status != sys.ArgsRead || !processAlive(ctx, &agent) {
+	observer := runtime.Observer{Process: process.Runner{}}
+	argv, folder, ok := observer.Arguments(ctx, runtime.Incarnation{PID: int(agent.PID), Start: agent.StartIdentity})
+	if !ok {
 		return core.StartOptions{}, false
 	}
 	return startOptionsOf(root, driver, argv, folder)
