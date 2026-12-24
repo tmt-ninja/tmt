@@ -707,7 +707,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/walk"
           export COLAB_CAPTURE_DIR="$RUNNER_TEMP/walk"
           sha256sum ../../../../go/bin/tmt-colab
-          env -u TMUX -u TMUX_PANE pnpm exec playwright test --config playwright.acceptance.config.ts --project=acceptance --workers=1 --trace off --reporter=list tab-place.spec.ts -g QA-074
+          env -u TMUX -u TMUX_PANE pnpm exec playwright test --config playwright.acceptance.config.ts --project=acceptance --workers=1 --trace off --reporter=list --repeat-each=2 tab-place.spec.ts -g QA-074
       - if: always()
         uses: actions/upload-artifact@v4
         with:
