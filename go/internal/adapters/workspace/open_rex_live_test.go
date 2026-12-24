@@ -16,10 +16,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
@@ -259,7 +260,11 @@ func TestWorkspaceOpensInRexAfterACrashBesideWhatIsInUse(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer func() { _ = syscall.Kill(pid, syscall.SIGKILL) }()
+		survivor, err := os.FindProcess(pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = survivor.Kill() }()
 		r.start()
 		time.Sleep(6 * time.Second) // What a shell reads in its first four seconds counts as its own.
 		for _, name := range typed {
@@ -288,8 +293,8 @@ func TestWorkspaceOpensInRexAfterACrashBesideWhatIsInUse(t *testing.T) {
 		if alive != 1 || res.ExitCode != 1 {
 			t.Fatalf("exit %d, %d members not started, want the one whose agent still runs: %s", res.ExitCode, alive, res.Stdout)
 		}
-		if err := syscall.Kill(pid, 0); err != nil {
-			t.Fatalf("the agent that still ran was ended: %v", err)
+		if seen, err := (runtime.Observer{Process: process.Runner{}}).Observe(r.ctx, pid); err != nil || seen.State != runtime.Alive {
+			t.Fatalf("the agent that still ran was ended: %v, %v", seen, err)
 		}
 		for _, name := range typed {
 			if screen := r.client("capture", "-b", rexBlock(places[name]), "--trim"); !strings.Contains(string(screen), "half a line") || strings.Contains(string(screen), "resume") {
