@@ -22,6 +22,9 @@ const (
 	// killAllowance what the kernel may take after the kill.
 	hangupAllowance = 2 * time.Second
 	killAllowance   = 5 * time.Second
+	// programsBudget bounds the four process reads that tell what runs in a
+	// terminal. A busy computer takes longer than terminalBudget for them.
+	programsBudget = 10 * time.Second
 )
 
 // TerminalPrograms is what runs in a member's built-in terminal.
@@ -57,8 +60,15 @@ func terminalStopper() verifiedstop.Stopper {
 // the terminal it opened are the member's.
 func ReadTerminalPrograms(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) (TerminalPrograms, error) {
 	var programs TerminalPrograms
-	member, state, err := openTerminalState(ctx, root, identity, binding, false, process.Runner{})
+	read, cancel := context.WithTimeout(ctx, programsBudget)
+	defer cancel()
+	member, state, err := openTerminalState(read, root, identity, binding, false, process.Runner{})
+	for terminalUnread(err) && read.Err() == nil {
+		member, state, err = openTerminalState(read, root, identity, binding, false, process.Runner{})
+	}
 	switch {
+	case terminalUnread(err) || err != nil && read.Err() != nil:
+		return programs, ErrHostBusy
 	case TerminalSilent(err):
 		programs.Silent = true
 	case err != nil:
@@ -69,15 +79,19 @@ func ReadTerminalPrograms(ctx context.Context, root home.Root, identity core.Ide
 			return programs, nil
 		}
 	}
-	read, cancel := context.WithTimeout(ctx, terminalBudget)
-	defer cancel()
+	late := func(err error) error {
+		if err != nil && read.Err() != nil {
+			return ErrHostBusy
+		}
+		return err
+	}
 	if err := liveSupervisor(read, binding); err != nil {
-		return programs, err
+		return programs, late(err)
 	}
 	observer := runtime.Observer{Process: process.Runner{}}
 	tree, err := observer.TerminalTree(read, int(binding.Server.PID))
 	if err != nil {
-		return programs, err
+		return programs, late(err)
 	}
 	if !programs.Silent && (len(tree) == 0 || !programs.Kept && uint64(tree[0].PID) != binding.PanePID) {
 		return programs, ErrTerminalUnverified
@@ -85,7 +99,7 @@ func ReadTerminalPrograms(ctx context.Context, root home.Root, identity core.Ide
 	programs.tree, programs.Jobs = tree, runtime.JobNames(tree)
 	programs.Inside = slices.ContainsFunc(tree, func(process runtime.TerminalProcess) bool { return process.PID == os.Getpid() })
 	// The tree hangs from the same supervisor before and after it was read.
-	return programs, liveSupervisor(read, binding)
+	return programs, late(liveSupervisor(read, binding))
 }
 
 func liveSupervisor(ctx context.Context, binding core.Binding) error {
@@ -110,8 +124,8 @@ func liveSupervisor(ctx context.Context, binding core.Binding) error {
 // the member's binding is unchanged.
 func EndTerminalProgram(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, force bool) error {
 	programs, err := ReadTerminalPrograms(ctx, root, identity, binding)
-	if err != nil || programs.Silent {
-		// On a busy host one read can come too late.
+	if err == nil && programs.Silent {
+		// It answered before; on a busy computer one answer can come too late.
 		programs, err = ReadTerminalPrograms(ctx, root, identity, binding)
 	}
 	switch {
@@ -187,14 +201,15 @@ func endLeftBehind(ctx context.Context, stopper verifiedstop.Stopper, tree []run
 
 // EndSilentTerminal ends a terminal whose supervisor does not answer: first
 // the supervisor, then what it left on the terminal. The member's terminal is
-// gone afterwards; its record stays. A supervisor that answers is left alone.
+// gone afterwards; its record stays. One that answers after all keeps its
+// terminal, and only what runs in it ends.
 func EndSilentTerminal(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding) error {
 	programs, err := ReadTerminalPrograms(ctx, root, identity, binding)
 	if err != nil {
 		return err
 	}
 	if !programs.Silent {
-		return ErrTerminalUnverified
+		return EndTerminalProgram(ctx, root, identity, binding, true)
 	}
 	if programs.Inside {
 		return ErrCallerInside

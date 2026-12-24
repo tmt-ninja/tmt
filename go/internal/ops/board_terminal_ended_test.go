@@ -108,7 +108,7 @@ func TestARefusedRestartSaysWhyAndCanBeRepeated(t *testing.T) {
 	h.rested()
 	h.input("\r")
 	runJobs(t, h.b.app, core)
-	h.shows("✕ Not started: No folder is recorded.", "⏎ Resume")
+	h.shows("✕ Not started: No folder is recorded.", "⏎ Resume", "n New conversation")
 	h.rested()
 	h.input("\r")
 	h.shows("◌ Starting worker…")

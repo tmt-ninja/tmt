@@ -56,6 +56,34 @@ func TestAShellOnTheBoardGoesBackToTheAgent(t *testing.T) {
 	}
 }
 
+// Edit asks the same question, over the terminal, and goes on with what was
+// chosen in it.
+func TestARestartFromEditAsksAboutTheShell(t *testing.T) {
+	h := newHostedTerminal(t, "$ ")
+	h.answered(located{kind: locatedStream, term: memberTerm{shell: true}})
+	h.b.app.closeMemberFrame()
+	core := fakeTMT(t, `case "$1" in
+restart) `+shellBusy+` ;;
+ls) printf '%s\n' '{"identities":[{"id":"`+sceneMember+`","name":"worker"}]}' ;;
+*) printf '%s\n' '{"operations":[]}' ;;
+esac`)
+	config, _ := configAt(t, "")
+	h.b.app.newMember = &newMemberForm{shown: true, stage: memberStageLaunching, loaded: &launchLoaded{config: config}, edit: &memberEdit{}}
+	h.b.app.applyMemberEdit(&editPlan{target: editTarget{id: sceneMember, name: "worker", observation: Obj()},
+		runtime: &restartRequest{identity: sceneMember, driver: "codex", model: "two", whenIdle: true}})
+	runJobs(t, h.b.app, core)
+	if h.b.app.newMember != nil || !h.b.app.isFramed() {
+		t.Fatalf("frame %t, Edit %+v", h.b.app.isFramed(), h.b.app.newMember)
+	}
+	h.shows("The terminal is in use", "sleep runs in the shell of the terminal and will", "› Cancel", "End it and resume")
+	h.click("End it and resume")
+	accepted, agreed := coreCalls(t, `,"foreground":"shell"`, restartAccepted)
+	runJobs(t, h.b.app, accepted)
+	if got := agreed(); !strings.Contains(got, "restart --driver=codex --model=two --json -- "+sceneMember) {
+		t.Fatalf("calls %s", got)
+	}
+}
+
 // The question takes the keys, and none of them reaches the shell.
 func TestTheQuestionAboutAShellIsAnsweredWithKeys(t *testing.T) {
 	h := newHostedTerminal(t, "$ ")

@@ -37,6 +37,15 @@ func TerminalStarting(err error) bool {
 	return errors.As(err, &failure) && failure.Reason == startingReason
 }
 
+// ErrHostBusy: the supervisor answered, and this computer took too long to tell
+// which processes run there.
+var ErrHostBusy = errors.New("the computer took too long to read the terminal's processes")
+
+func terminalUnread(err error) bool {
+	var failure *HostFailure
+	return errors.Is(err, ErrHostBusy) || errors.As(err, &failure) && errors.Is(failure.IO, ErrHostBusy)
+}
+
 // TerminalSilent reports that a supervisor did not answer within its time.
 func TerminalSilent(err error) bool {
 	var failure *HostFailure
@@ -73,7 +82,11 @@ func openTerminalState(ctx context.Context, root home.Root, identity core.Identi
 		return nil, TerminalState{}, ErrTerminalUnverified
 	}
 	return inspectMember(ctx, root, binding, runningOnly, func(ctx context.Context, answer ptyprotocol.ControlReply) (core.EndpointProbe, error) {
-		return verifyTerminal(ctx, identity, binding, answer, runner)
+		probe, err := verifyTerminal(ctx, identity, binding, answer, runner)
+		if TerminalSilent(err) {
+			err = &HostFailure{IO: ErrHostBusy} // The supervisor did answer.
+		}
+		return probe, err
 	})
 }
 

@@ -31,7 +31,7 @@ func TestATerminalThatCannotBeReadIsNotFree(t *testing.T) {
 			if free != nil || (failure != nil) != (name == "running") {
 				t.Fatalf("free %t, failure %+v", free != nil, failure)
 			}
-			if failure != nil && (failure.Code != terminalBusy || !strings.Contains(failure.Message, "could not be read. Nothing was ended.")) {
+			if failure != nil && (failure.Code != "TERMINAL_UNREADABLE" || !strings.Contains(failure.Message, "could not be read. Nothing was ended.")) {
 				t.Fatalf("failure %+v", failure)
 			}
 		})

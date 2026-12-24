@@ -373,10 +373,6 @@ func (app application) terminalOccupant(ctx context.Context, root home.Root, ide
 		return nil, nil
 	}
 	programs, err := pty.ReadTerminalPrograms(ctx, root, identity, *binding)
-	if err != nil {
-		// On a busy host one read can come too late.
-		programs, err = pty.ReadTerminalPrograms(ctx, root, identity, *binding)
-	}
 	refuse := func(code, reason string, answer personAnswer) *output.Failure {
 		failure := restartRefusal(code, reason)
 		failure.Suggestion = "Nothing was ended."
@@ -400,7 +396,7 @@ func (app application) terminalOccupant(ctx context.Context, root home.Root, ide
 		return nil, nil // The terminal is gone, and nothing is left in it.
 	case err != nil:
 		// Never go on as if it were free: a program may run there.
-		failure := restartRefusal(terminalBusy, "What runs in the terminal of "+name+" could not be read. Nothing was ended.")
+		failure := restartRefusal("TERMINAL_UNREADABLE", "What runs in the terminal of "+name+" could not be read. Nothing was ended.")
 		failure.Suggestion = "Try again with: " + again
 		return nil, failure
 	case programs.Ended:

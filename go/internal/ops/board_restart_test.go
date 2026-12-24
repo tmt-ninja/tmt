@@ -322,7 +322,8 @@ func TestSwitchToolOpensEditOnTheTool(t *testing.T) {
 	}
 }
 
-// A member's Actions restarts its agent, or starts one that ended (#9080).
+// A member's Actions restarts its agent, or starts one that ended, also after a
+// restart that failed (#9080).
 func TestAMembersActionsStartItsAgent(t *testing.T) {
 	open := func(phase Phase) *boardApp {
 		app := restartCase(t, "restart-rows", boardLooks()[0].look, [2]uint16{160, 40})

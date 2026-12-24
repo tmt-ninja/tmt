@@ -697,17 +697,20 @@ in doubt, gets `HUMAN_REQUIRED` with the command for the person.
 Core sends signals only to the supervisor's own child and its terminal's jobs, each proven
 by process number and start time: a hangup, then a kill for one that stays. When the
 supervisor does not answer, nothing ends without `silent: true` (`TERMINAL_SILENT`); with it
-Core ends the proven supervisor too, and the next start opens a new terminal. `check` and
-`silent` together are `API_INPUT_INVALID`. `TERMINAL_RESET_REFUSED` is another start under
-way, or a caller inside that terminal. `TERMINAL_RESET_UNCONFIRMED` means that something may
-still run there. Otherwise the binding is checked as for `terminal.stream`.
+Core ends the proven supervisor too, and the next start opens a new terminal. One that
+answers after all keeps its terminal, and only what runs in it ends. A computer too busy to
+tell which processes run there is not a silent supervisor: after 10 s the answer is
+`TERMINAL_RESET_UNCONFIRMED`, and nothing was ended. `check` and `silent` together are `API_INPUT_INVALID`. `TERMINAL_RESET_REFUSED` is another start under
+way, or a caller inside that terminal. Otherwise `TERMINAL_RESET_UNCONFIRMED` means that something may
+still run there. The binding is checked as for `terminal.stream`.
 
 By command, `tmt restart <name>` and `tmt resume <name>` end an idle shell on that terminal by
 themselves. Idle means: in the foreground and without any child, also none in the background,
 paused or on another terminal. Otherwise the command names what runs and asks a person on
 their own terminal once. An agent, a script and `--json` are refused, with `TERMINAL_BUSY` or,
 for a silent supervisor, `TERMINAL_SILENT`, and with the command for the person; no option
-says yes for them. A suspended agent gets TERM, then goes on, and gets TERM once more
+says yes for them. When it cannot be read what runs there, everybody gets `TERMINAL_UNREADABLE`
+and nothing ends. A suspended agent gets TERM, then goes on, and gets TERM once more
 when it still runs after 1 s. A restart that fails
 within about 2 s answers `RESTART_FAILED` with the reason; later progress is the member's
 `operation`.

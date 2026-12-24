@@ -3,6 +3,7 @@
 package pty
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -38,6 +39,14 @@ func TestTerminalStateAndResumeUseExactPrivateMember(t *testing.T) {
 	paused, err := ReadTerminalState(t.Context(), root, identity, binding)
 	if err != nil || !paused.Paused {
 		t.Fatalf("member changed after wrong-binding resume: %+v, %v", paused, err)
+	}
+	// The supervisor answers and the process reads come too late: that is a
+	// busy computer, not a silent terminal, which a person may end (#9080).
+	late := causeRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {
+		return ports.Bounded{}, context.DeadlineExceeded
+	})
+	if _, _, err := openTerminalState(t.Context(), root, identity, binding, false, late); !terminalUnread(err) || TerminalSilent(err) {
+		t.Fatalf("a late process read = %v", err)
 	}
 	for range 2 {
 		if err := ResumeTerminal(t.Context(), root, identity, binding); err != nil {

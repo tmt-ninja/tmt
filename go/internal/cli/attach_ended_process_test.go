@@ -221,6 +221,10 @@ func TestAnEndedBuiltInMemberStartsAgainInItsTerminal(t *testing.T) {
 			}
 			return failed && strings.Contains(after, endedQuestion)
 		})
+		// The board offers New conversation on its row for this state (#9080).
+		if state := w.member("worker").Session.Activity.State; state != "ended" {
+			t.Fatalf("after a failed start the member is %q", state)
+		}
 		w.mode("claude-die", false)
 		starts := len(w.starts())
 		w.say(first, "r")

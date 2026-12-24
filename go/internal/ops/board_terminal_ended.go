@@ -178,8 +178,11 @@ func (a *boardApp) relaunchFramed(kind ptyprotocol.RelaunchKind, agreed *frameAs
 	}
 	asked := &frameRestart{identity: identity, sentMS: a.nowMS}
 	t.restart = asked
-	request := restartRequest{identity: identity, fresh: kind == ptyprotocol.RelaunchNew, whenIdle: !ended && !term.shell && agreed == nil,
-		agreed: agreed != nil, silent: agreed != nil && agreed.silent}
+	request := restartRequest{identity: identity, fresh: kind == ptyprotocol.RelaunchNew, whenIdle: !ended && !term.shell}
+	if agreed != nil {
+		request = agreed.restart
+		request.whenIdle, request.agreed, request.silent = false, true, agreed.silent
+	}
 	a.submit("", func(core *Core) func(*boardApp) {
 		// Another viewer may have started it since the last answer, and a
 		// restart would stop that agent. Without an answer nothing starts.
@@ -229,6 +232,8 @@ const lastTurn = "The last turn may be lost. "
 type frameAsk struct {
 	title, text, label string
 	then               frameHit
+	// restart is what goes on after the end, with the choices it was asked with.
+	restart restartRequest
 	// silent: the terminal's own process has to be ended too.
 	silent bool
 }
@@ -251,7 +256,7 @@ func (a *boardApp) askRestart(request restartRequest, busy *SquadError) {
 		label, kind = "End it and start new", ptyprotocol.RelaunchNew
 	}
 	ask := &frameAsk{title: "The terminal is in use", text: strings.TrimSuffix(a.noticeNames(refusalText(busy.Message)), ".") + " and will end.", label: label,
-		then: frameHit{kind: hitRelaunch, relaunch: kind}}
+		then: frameHit{kind: hitRelaunch, relaunch: kind}, restart: request}
 	if busy.Code == terminalSilentCode {
 		ask.title, ask.silent = "No answer", true
 		ask.text = a.noticeNames(refusalText(busy.Message)) + " This ends it and its agent. " + strings.TrimSpace(lastTurn)
@@ -272,7 +277,7 @@ func (a *boardApp) confirmFramed(ask *frameAsk) {
 
 // terminalResetWithin is longer than Core takes to end a program that ignores
 // its hangup.
-const terminalResetWithin = 20 * time.Second
+const terminalResetWithin = 45 * time.Second
 
 // resetFramed asks Core what runs in the framed terminal and names it before
 // anything ends.
@@ -280,7 +285,7 @@ func (a *boardApp) resetFramed() {
 	identity, _ := a.terminal.framedIdentity()
 	name := a.terminalMemberName()
 	a.submit("", func(core *Core) func(*boardApp) {
-		found, err := core.APIWithin("terminal.reset", Obj("identityId", identity, "check", true), terminalActWithin)
+		found, err := core.APIWithin("terminal.reset", Obj("identityId", identity, "check", true), terminalResetWithin)
 		return func(a *boardApp) {
 			if framed, _ := a.terminal.framedIdentity(); framed != identity {
 				return

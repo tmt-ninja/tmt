@@ -81,6 +81,8 @@ func (s *requestSession) respondOpsTerminalReset(ctx context.Context, request Re
 
 func opsResetFault(name string, err error) *Fault {
 	switch {
+	case errors.Is(err, pty.ErrHostBusy):
+		return &Fault{Code: "TERMINAL_RESET_UNCONFIRMED", Message: fmt.Sprintf("This computer is too busy to tell what runs in the terminal of %s; nothing was ended. Try again.", name)}
 	case pty.TerminalSilent(err):
 		return &Fault{Code: opsTerminalSilent, Message: fmt.Sprintf("The terminal of %s does not answer; nothing was ended.", name)}
 	case pty.TerminalStarting(err):
