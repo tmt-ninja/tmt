@@ -9,7 +9,13 @@ import path from 'node:path';
 import net from 'node:net';
 import { syncBuiltinESMExports } from 'node:module';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
-import { captureCliCase, createSandbox, runCli, withSandbox } from '../support/cli-process.js';
+import {
+  captureCliCase,
+  createSandbox,
+  runCli,
+  withSandbox,
+  goFrames,
+} from '../support/cli-process.js';
 
 const roots: string[] = [];
 // A peer never outlives `lifetimeMs`, and a controlled-exit peer also ends with its launcher,
@@ -500,6 +506,21 @@ it('resolves a scenario executable on its declared PATH and preserves access err
     fs.unlinkSync(command);
     await expect(runCli(selected, [])).rejects.toMatchObject({ code: 'ENOENT' });
   });
+});
+
+it('cuts a deep stack in the libraries and keeps the frames that say where TMT stood', () => {
+  const frame = (name: string) => `${name}(0x1)\n\t/private/source.go:1\n`;
+  const dump = [
+    'SIGQUIT: quit\ngoroutine 1 [syscall]:\n',
+    ...Array.from({ length: 40 }, () => frame('modernc.org/sqlite/lib._walTryBeginRead')),
+    frame('database/sql.(*Conn).BeginTx'),
+    frame('github.com/tmt-ninja/tmt/go/internal/adapters/storage.migrationWriter'),
+    frame('github.com/tmt-ninja/tmt/go/internal/cli.run'),
+  ].join('');
+  const frames = goFrames(dump, 32);
+  expect(frames).toHaveLength(32);
+  expect(frames[0]).toBe('g1 modernc.org/sqlite/lib._walTryBeginRead');
+  expect(frames.slice(-2)).toEqual(['g1 adapters/storage.migrationWriter', 'g1 cli.run']);
 });
 
 it('relays a selected CLI signal rather than converting it to an exit code', async () => {
