@@ -49,7 +49,6 @@ import type {
 } from './transport.js';
 import { SessionEndedError, SessionEvictedError, type RemoteClient } from './ask-remote.js';
 import { classify, ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
-import { watchMachine } from './machine-watch.js';
 import { Admission } from './admission.js';
 import { blockFrameFits, Connection, SAVE_REPLY_MS, type RetainedFold } from './connection.js';
 import { PageChannel } from './page-channel.js';
@@ -109,8 +108,9 @@ export interface LiveSession {
 export interface LiveSessionOwner {
   /** This browser is on another machine than the space (#8762). */
   readonly elsewhere?: boolean;
-  /** Settles on any answer of the machine, for a browser that can lose it without notice. */
-  reachable?(signal: AbortSignal): Promise<unknown>;
+  /** For a browser that can lose the machine without notice: runs `lost` each time it gave no
+   * answer. Returns the end of it. */
+  onLost?(lost: () => void): () => void;
   refreshSharing?(registration: Registration): Promise<PageInfo['sharing']>;
   rememberTitle?(page: string, title: string, registration: Registration): Promise<void>;
   recover?(): Promise<boolean>;
@@ -221,14 +221,9 @@ export class Live implements PageBinding {
     // save the binding before still waits for ends in the same order.
     this.texts = (before?.texts ?? new PageChannel()).hold();
     this.#diagnostics = !!(sessionOwner && registration.remoteSession && registration.issuer);
-    const reachable = sessionOwner?.reachable;
-    if (reachable)
-      this.#unwatch = watchMachine(
-        async (signal) => {
-          if (this.#connection?.active) await reachable(signal);
-        },
-        () => this.#connection?.close(new Error(SYNC_DISCONNECTED)),
-      );
+    this.#unwatch = sessionOwner?.onLost?.(() => {
+      if (this.#connection?.active) this.#connection.close(new Error(SYNC_DISCONNECTED));
+    });
     if (sessionOwner && registration.remoteSession && registration.issuer) {
       this.blockDrafts = ownerBlockDraftStore(bootstrap.space, registration.deviceId, () => {
         const connection = this.#connection;

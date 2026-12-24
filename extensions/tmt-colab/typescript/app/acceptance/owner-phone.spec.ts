@@ -151,7 +151,7 @@ test('the owner pairs a phone, and it offers what a phone may do', async () => {
       await expect(pill(page)).toContainText('desk');
       await expect(page.getByRole('button', { name: /^New page/ })).toHaveCount(0);
       await pill(page).tap();
-      const menu = page.locator('.tmt-ui-shell-rail');
+      const menu = page.getByRole('navigation', { name: 'TMT', exact: true });
       await expect(menu.getByRole('link', { name: 'Work', exact: true })).toBeVisible();
       for (const name of ['Home', 'Remote', 'Digest', 'TMT settings', 'Work settings'])
         await expect(menu.getByRole('link', { name, exact: true }), name).toHaveCount(0);
@@ -178,7 +178,13 @@ test('the owner pairs a phone, and it offers what a phone may do', async () => {
       await expect(page.getByText('Write a comment below.')).toBeVisible();
       await expect(page.getByText(/@ to ask/)).toHaveCount(0);
 
-      // Removed on the machine, the open page says so, and a reload shows nothing of it.
+      // Removed on the machine, the phone keeps nothing in sight: not on the open page with its
+      // Chat, and not on a list in another tab that reads nothing by itself.
+      const list = await context.newPage();
+      await list.goto(`${ORIGIN}/colab/`);
+      await expect(list.getByRole('link', { name: 'Trip', exact: false }).first()).toBeVisible({
+        timeout: 30_000,
+      });
       const { remote } = world.binaries;
       const { members } = json(world, remote, 'members', 'list') as {
         members: { memberId: string }[];
@@ -189,12 +195,15 @@ test('the owner pairs a phone, and it offers what a phone may do', async () => {
         ...['members', 'machines', members[0]!.memberId],
       ) as { machines: { clientId: string }[] };
       json(world, remote, 'members', 'remove-machine', machines[0]!.clientId);
-      await expect(page.getByRole('heading', { name: 'This device is not paired' })).toBeVisible({
-        timeout: 30_000,
-      });
-      await page.reload();
-      await expect(page.locator('.tmt-ui-shell-main')).toContainText('is not paired');
-      await expect(page.locator('[data-block-id]')).toHaveCount(0);
+      for (const open of [page, list]) {
+        await open.bringToFront();
+        await expect(open.locator('.tmt-ui-shell-main')).toContainText('is not paired', {
+          timeout: 45_000,
+        });
+        await expect(open.locator('[data-block-id]')).toHaveCount(0);
+        const left = `${await open.title()} ${await open.locator('body').innerText()}`;
+        expect(left).not.toMatch(/Trip|We leave|Chat/);
+      }
     },
     undefined,
     { networkColab: true },
@@ -205,10 +214,12 @@ test('a refused file or a machine that went silent does not leave the phone with
   await withWorld(
     async (world) => {
       const { context, between, path, block, stored } = await phone(world);
-      await (await pair(world, context)).close();
+      const paired = await pair(world, context);
+      await expect(pill(paired)).toContainText('desk', { timeout: 30_000 });
 
       // Safari that was closed and opened again gets the last visit's files refused once.
       const page = await context.newPage();
+      await paired.close();
       const refused: string[] = [];
       await page.route(/\/colab-module\.(js|css)$/, (route) => {
         const file = new URL(route.request().url()).pathname.split('/').pop()!;
