@@ -585,6 +585,7 @@ func TestListedTitleRequiresCurrentVerifiedProgress(t *testing.T) {
 	if _, err := f.owner.FreshKey(t.Context(), id(1)); err != nil {
 		t.Fatal(err)
 	}
+	f.signed(t) // Signed in the background, and that moves the list too.
 	if err := f.owner.Store.RecordDisplay(t.Context(), cached.Pages[0], "stale", []string{id(99)}); !errors.Is(err, colabstore.ErrConflict) {
 		t.Fatal("accepted stale title", err)
 	}
