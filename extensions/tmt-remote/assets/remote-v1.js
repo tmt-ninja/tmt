@@ -11502,6 +11502,25 @@ function retryWhileVisible(attempt, signal) {
 	signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
 	schedule();
 }
+/**
+* Load a module's entry. Safari that was closed and opened again asks for the files of the last
+* visit before the page has its session, and hands the page that refusal as the first answer
+* (#8762). A document keeps a failed import for its address, so the one new try has another
+* fragment, which the machine never sees.
+*/
+async function importEntry(entry) {
+	try {
+		return await import(
+			/* @vite-ignore */
+			entry
+);
+	} catch {
+		return import(
+			/* @vite-ignore */
+			`${entry}#again`
+);
+	}
+}
 /** Entries whose import failed in this document. Chromium keeps a failed module import for its
 * URL, so the same document never loads one again; only a new document can (#6810). */
 var failedEntries = /* @__PURE__ */ new Set();
@@ -11646,10 +11665,7 @@ function waitingCard(title, select, shown) {
 			}
 			let module;
 			try {
-				module = await import(
-					/* @vite-ignore */
-					entry
-);
+				module = await importEntry(entry);
 				loadedEntries.add(entry);
 			} catch {
 				failedEntries.add(entry);
@@ -11694,10 +11710,7 @@ function colabRouteLoad(title, select) {
 		if (!answer && await reopened()) answer = await started?.redescribe();
 		const load = select(answer);
 		if (load?.entry) try {
-			const module = await import(
-				/* @vite-ignore */
-				load.entry
-);
+			const module = await importEntry(load.entry);
 			loadedEntries.add(load.entry);
 			markReload(void 0);
 			return module;
@@ -11852,10 +11865,7 @@ function shellApp() {
 			open: rootSession,
 			forget: (previous) => forgetSession(previous)
 		},
-		load: (entry) => import(
-			/* @vite-ignore */
-			entry
-),
+		load: (entry) => importEntry(entry),
 		container: () => document.body.appendChild(document.createElement("div")),
 		failed: (message) => {
 			status.textContent = message;

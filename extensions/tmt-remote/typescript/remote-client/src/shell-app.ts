@@ -308,6 +308,20 @@ export function retryWhileVisible(attempt: () => Promise<boolean>, signal: Abort
 
 type Select = (answer: ShellAnswer | undefined) => ModuleLoad | undefined;
 
+/**
+ * Load a module's entry. Safari that was closed and opened again asks for the files of the last
+ * visit before the page has its session, and hands the page that refusal as the first answer
+ * (#8762). A document keeps a failed import for its address, so the one new try has another
+ * fragment, which the machine never sees.
+ */
+async function importEntry(entry: string): Promise<unknown> {
+  try {
+    return await import(/* @vite-ignore */ entry);
+  } catch {
+    return import(/* @vite-ignore */ `${entry}#again`);
+  }
+}
+
 /** Entries whose import failed in this document. Chromium keeps a failed module import for its
  * URL, so the same document never loads one again; only a new document can (#6810). */
 const failedEntries = new Set<string>();
@@ -470,7 +484,7 @@ function waitingCard(
         }
         let module: ShellRouteModule;
         try {
-          module = (await import(/* @vite-ignore */ entry)) as ShellRouteModule;
+          module = (await importEntry(entry)) as ShellRouteModule;
           loadedEntries.add(entry);
         } catch {
           failedEntries.add(entry);
@@ -528,7 +542,7 @@ function colabRouteLoad(
     const load = select(answer);
     if (load?.entry)
       try {
-        const module = (await import(/* @vite-ignore */ load.entry)) as ShellRouteModule;
+        const module = (await importEntry(load.entry)) as ShellRouteModule;
         loadedEntries.add(load.entry);
         markReload(undefined);
         return module;
@@ -713,7 +727,7 @@ export function shellApp(): ShellHost | undefined {
   root.append(status);
   search = new RootSearch({
     session: { open: rootSession, forget: (previous) => forgetSession(previous as Session) },
-    load: (entry) => import(/* @vite-ignore */ entry) as Promise<SearchModule>,
+    load: (entry) => importEntry(entry) as Promise<SearchModule>,
     container: () => document.body.appendChild(document.createElement('div')),
     failed: (message) => {
       status.textContent = message;
