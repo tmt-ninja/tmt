@@ -61,7 +61,10 @@
     {
       "name": "sentence",
       "runs": 3,
-      "what": "type a sentence at once after the click"
+      "what": "type a sentence at once after the click",
+      "open": [
+        8932
+      ]
     },
     {
       "name": "sentence-x",
@@ -71,7 +74,10 @@
     {
       "name": "sentence-t",
       "runs": 3,
-      "what": "a sentence that starts with the key of a terminal; open in #8932 by decision"
+      "what": "a sentence that starts with the key of a terminal; open in #8932 by decision",
+      "open": [
+        8932
+      ]
     }
   ],
   "automated_by": "A scene test of #7786 covers the click"

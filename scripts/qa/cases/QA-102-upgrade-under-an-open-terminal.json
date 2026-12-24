@@ -62,12 +62,18 @@
     {
       "name": "during",
       "runs": 5,
-      "what": "keys typed without a stop during five reloads, the terminal in full screen"
+      "what": "keys typed without a stop during five reloads, the terminal in full screen",
+      "open": [
+        8850
+      ]
     },
     {
       "name": "during-panel",
       "runs": 5,
-      "what": "the same in the terminal panel beside the list"
+      "what": "the same in the terminal panel beside the list",
+      "open": [
+        8850
+      ]
     },
     {
       "name": "draft",

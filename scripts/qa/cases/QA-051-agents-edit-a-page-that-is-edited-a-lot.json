@@ -1,0 +1,27 @@
+{
+  "id": "QA-051",
+  "title": "Agents edit a page that a person edits a lot in the browser",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8976,
+    8835
+  ],
+  "start": [
+    "A Colab page of a person who edits it in the browser, on two of their own devices. Once with and once without shared history.",
+    "The page reaches more than 200 changes through ordinary editing, most of them from the browser."
+  ],
+  "steps": [
+    "An agent locks a block, edits it, attaches a subpage and adds a comment.",
+    "The person goes on typing in the browser meanwhile, and edits from the other device."
+  ],
+  "expect": [
+    "Every write of the agent works; nobody has to compact the page by hand.",
+    "The person types on without a stop, and no text of either side is lost.",
+    "If a page is really full, the message names the command that makes room, `tmt colab page compact PAGE`."
+  ],
+  "symptom": [
+    "After a day of work on a page every agent edit is refused: \"can retain at most 200 changes or 4 MiB of recent data. Nothing was written.\""
+  ],
+  "automated_by": "No script yet"
+}

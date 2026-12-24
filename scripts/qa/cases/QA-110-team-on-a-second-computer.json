@@ -50,12 +50,18 @@
     {
       "name": "restore",
       "runs": 3,
-      "what": "one restore"
+      "what": "one restore",
+      "open": [
+        8844
+      ]
     },
     {
       "name": "resume",
       "runs": 3,
-      "what": "each member by hand"
+      "what": "each member by hand",
+      "open": [
+        8844
+      ]
     }
   ],
   "automated_by": "None"
