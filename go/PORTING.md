@@ -5975,7 +5975,9 @@ job-style advisory wake (orch_job_wake.go, liveDriver) is removed.
     at most two minutes, from the start of the layout: native
     `workspace_restore_command.rs:24-27`, Go `layoutBudget`), and a
     revival has 3 s on both. Only a passed deadline says it; a context
-    cancelled for another reason says `server_changed` (go-2's read). The
+    cancelled for another reason says `server_changed` (go-2's read).
+    Since #8948 Go has neither limit nor `timed_out`: each tmux command has
+    its own (contract, "Time and interruption"). The
     session list parses the window index of every listed row as a decimal
     u64, as native `inspect_live` (`:761-769`), not only a fresh
     candidate's (core-codex's read).

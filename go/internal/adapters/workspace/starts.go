@@ -13,7 +13,9 @@ import (
 )
 
 const (
-	// startConfirmWithin bounds waiting for every started member together.
+	// startConfirmWithin is how long nothing may change before the members that
+	// have not been seen yet are given up. Each change begins it again, so a slow
+	// computer that brings them back one by one gets the time it needs (#8948).
 	startConfirmWithin = 30 * time.Second
 	startConfirmPoll   = 200 * time.Millisecond
 	// startSettle is how long an agent has to stay alive before it counts as
@@ -91,16 +93,16 @@ func (m *startedMember) phase(ctx context.Context, observer runtime.Observer, bi
 }
 
 // confirmStarts reads each started member's own record until its agent has
-// stayed alive in its new place, the start has ended, or the time is up. Each
-// change is told once, so a person sees who is waited for.
+// stayed alive in its new place, the start has ended, or nothing has changed
+// for startConfirmWithin. Each change is told once, so a person sees who is
+// waited for. When ctx ends, what is known by then is the result.
 func confirmStarts(ctx context.Context, root home.Root, started []startedMember, tell func(row int, message string)) map[int]startResult {
 	results := make(map[int]startResult, len(started))
 	if len(started) == 0 {
 		return results
 	}
-	ctx, cancel := context.WithTimeout(ctx, startConfirmWithin)
-	defer cancel()
 	started = slices.Clone(started)
+	changed := time.Now()
 	observer := runtime.Observer{Process: process.Runner{}}
 	settle := func(member startedMember, result startResult) {
 		results[member.row] = result
@@ -122,8 +124,12 @@ func confirmStarts(ctx context.Context, root home.Root, started []startedMember,
 			}
 			now, open := time.Now(), started[:0]
 			for _, member := range started {
-				record := current[member.id]
-				switch member.phase(ctx, observer, record.Binding, now) {
+				record, seen, waited := current[member.id], member.since, waiting[member.row]
+				phase := member.phase(ctx, observer, record.Binding, now)
+				if phase == startRuns || phase == startEnded || member.since != seen || (phase == startWaiting) != waited {
+					changed = now
+				}
+				switch phase {
 				case startRuns:
 					settle(member, startResult{Status: "started", Message: "resumed"})
 					continue
@@ -142,7 +148,7 @@ func confirmStarts(ctx context.Context, root home.Root, started []startedMember,
 			}
 			started = open
 		}
-		if len(started) == 0 || !pause(ctx, startConfirmPoll) {
+		if len(started) == 0 || time.Since(changed) >= startConfirmWithin || !pause(ctx, startConfirmPoll) {
 			break
 		}
 	}
