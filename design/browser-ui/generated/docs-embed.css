@@ -2186,6 +2186,10 @@ a.tmt-block-mention:focus-visible {
   .tmt-block-question-choices {
     flex-direction: column;
   }
+  
+  .tmt-block-question-actions > [data-variant='ghost'] {
+    padding-inline: var(--tmt-ui-space-xs);
+  }
 }
 .tmt-block-images {
   --tmt-block-image-height: 180px;

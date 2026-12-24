@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { pageAction } from '../test/page-actions.js';
+import { sheetMarkers } from './sheet-markers.js';
 
 /**
  * Typing in the Source editor of a page with many threads renders the editor and nothing else:
@@ -116,9 +117,7 @@ test('typing in the Source editor renders only the editor', async ({ page }) => 
   await page.goto('/');
   await run(page, 'mount', { statusAgents: true });
   await run(page, 'largePage', { paragraphs: 200, threads: 60 });
-  await expect(
-    page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]'),
-  ).toHaveCount(60);
+  await expect(sheetMarkers(page)).toHaveCount(60);
   await (await pageAction(page, 'Source')).click();
   const area = page.locator('#source-edit:visible');
   await expect(area).toBeVisible();

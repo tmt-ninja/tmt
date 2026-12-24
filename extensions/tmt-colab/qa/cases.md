@@ -219,6 +219,23 @@ IDs are never reused. A removed case leaves a gap.
   the next paragraph. Keyboard focus stays visible, and the paragraph returns to its original
   position when the answer closes.
 
+### QA-052 Answer a question that is the first thing on a page
+
+- **Kind:** functional
+- **Severity:** critical
+- **Steps:**
+  1. Create an HTML page with `--layout column` whose first content is a question, with a paragraph
+     after it. Create a second page that starts with a group of two questions.
+  2. Open each page at 1440 px and at 390 px.
+  3. Choose an answer and send it.
+- **Expected:** The card is at the top of the page and complete, the paragraph starts below it, and
+  the answer can be sent.
+- **Reproduce:** On a version without the fix the page shows no question at all.
+- **Verify:** Both pages as expected at both widths.
+- **Automated by:** "a question or a group that is the first thing on a column page is shown and
+  answered" in `questions.spec.ts`. It fails at both widths on commit `1a1f1758a0`.
+- **Origin:** #8950
+
 ### QA-040 Answer a question without an agent
 
 - **Kind:** functional
@@ -320,6 +337,27 @@ IDs are never reused. A removed case leaves a gap.
 - **Automated by:** "a page whose decoder script arrives after more than two seconds still opens" in
   `typescript/app/e2e/live.spec.ts`; the limits themselves in `typescript/app/test/fold.test.ts`.
 - **Origin:** #8944
+
+### QA-057 Read an HTML page with a design of its own
+
+- **Kind:** visual
+- **Severity:** medium
+- **Steps:**
+  1. Publish three HTML pages without a column layout: one with a colored banner from edge to edge, one
+     with a dark background, one plain white. Give each three headings and three comments.
+  2. Open each at 1440, 980 and 390 px, in the light and the dark theme.
+  3. Hover the outline's strip, choose a heading, pin the outline, open Chat and close it.
+  4. Select text and comment on it. Click a comment marker.
+  5. Repeat on a phone with a page whose words reach its very edge.
+- **Expected:** The page is one sheet with the same space at both sides, round corners and a thin line
+  that shows in both themes; its background reaches every edge. Colab's title and the sheet share one left
+  edge. The outline is at the left, the markers are at the right, each level with its passage. The commented
+  passage is marked in both themes. The sheet does not move or change its width while the page loads, or
+  when a comment arrives. On a phone it has the full width and no marker covers a word.
+- **Reproduce:** the browser tests below fail on a version without the change.
+- **Verify:** look at the captures the browser tests write, all three pages, widths and themes.
+- **Automated by:** `typescript/app/e2e/html-sheet.spec.ts`. The look itself is checked by eye.
+- **Origin:** #9003
 
 ### QA-017 Check About and compact a page
 

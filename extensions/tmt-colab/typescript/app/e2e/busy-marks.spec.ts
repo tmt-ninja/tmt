@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pageAction } from '../test/page-actions.js';
 import { capturePath } from './captures.js';
+import { sheetMarkers } from './sheet-markers.js';
 
 /**
  * Work that used to swap a label or insert a status paragraph now follows the shared busy mark
@@ -187,7 +188,7 @@ test('a dispatching comment stays quiet even after the busy-mark delay', async (
   await mount(page, async () => {
     await run(page, 'conversation', { surface: 'thread', state: 'dispatching' });
   });
-  await page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]').click();
+  await sheetMarkers(page).click();
   const entry = page.getByTestId('comment-thread').getByTestId('comment-entry');
   await expect(entry.getByTestId('ask-state')).toHaveAttribute('data-state', 'dispatching');
   for (const advance of [0, 399, 1, 400]) {

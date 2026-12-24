@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { headerHeight } from './tokens.js';
+import { sheetMarkers } from './sheet-markers.js';
 
 /** The rail is the only column left of the page on a wide screen. */
 
@@ -63,8 +64,9 @@ for (const width of [1440, 390])
       await expect(page.getByText('Page content', { exact: true })).toHaveCount(0);
       await expect(page.locator('.canvas')).toHaveCSS('border-top-width', '0px');
       await expect(page.locator('.canvas')).toHaveCSS('box-shadow', 'none');
-      // Inside the TMT web shell the page fills the whole main column (the menu floats over it,
-      // #7026) and starts under the bar, plus the module menu's tab row on a phone and the page's
+      // Inside the TMT web shell the page has the whole main column (the menu floats over it, #7026):
+      // all of it on a phone, else as a sheet with the same space at both sides and one under it
+      // (#9003). It starts under the bar, plus the module menu's tab row on a phone and the page's
       // status band.
       const rect = await frame.boundingBox();
       const column = (await page.locator('.tmt-ui-shell-main').boundingBox())!;
@@ -76,9 +78,10 @@ for (const width of [1440, 390])
         ),
       );
       expect(lead).toBe(0);
-      expect(rect?.x).toBe(column.x);
-      expect(rect?.x).toBe(0);
-      expect(rect?.width).toBe(column.width);
+      const [side, end] = width <= 640 ? [0, 0] : [72, 16];
+      expect(column.x).toBe(0);
+      expect(rect?.x).toBe(side);
+      expect(rect?.width).toBe(column.width - 2 * side);
       // The shell keeps the page clear of the page tools: the rail's column at the window's end, or
       // the phone's bar along the bottom (#7026).
       const reserve = await page.evaluate(() => {
@@ -87,7 +90,10 @@ for (const width of [1440, 390])
       });
       expect(reserve).toEqual(width <= 760 ? { end: 0, bottom: 72 } : { end: 56, bottom: 0 });
       expect(rect?.width).toBe(
-        (await page.evaluate(() => document.documentElement.clientWidth)) - column.x - reserve.end,
+        (await page.evaluate(() => document.documentElement.clientWidth)) -
+          column.x -
+          2 * side -
+          reserve.end,
       );
       const header = (await bar.boundingBox())!;
       const phoneTitle = page.locator('.page-mobile-title:visible');
@@ -95,14 +101,14 @@ for (const width of [1440, 390])
       expect(rect?.y).toBe(
         titleBlock ? titleBlock.y + titleBlock.height : header.y + header.height + lead,
       );
-      expect(rect?.height).toBeGreaterThanOrEqual(900 - rect!.y);
-      // The frame ends the document: a page taller than the room grows it (window scroll mode), so
+      expect(rect?.height).toBeGreaterThanOrEqual(900 - end - rect!.y);
+      // The frame, with the space under it, ends the document: a page taller than the room grows it (window scroll mode), so
       // the bottom is the frame's, not a fixed 900 that depends on the runner's fonts. The frame
       // reports its height asynchronously, so both sides are measured again until they settle.
       await expect
         .poll(async () => {
           const box = (await frame.boundingBox())!;
-          const bottom = Math.max(900, Math.round(box.y + box.height));
+          const bottom = Math.max(900, Math.round(box.y + box.height + end));
           return (await page.evaluate(() => document.documentElement.scrollHeight)) - bottom;
         })
         .toBe(reserve.bottom);
@@ -221,7 +227,7 @@ for (const width of [1440, 390])
       await page.keyboard.press('Escape');
       await expect(editor).not.toBeVisible();
       await expect(page.getByRole('button', { name: 'More', exact: true })).toBeFocused();
-      expect((await frame.boundingBox())?.width).toBe(column.width);
+      expect((await frame.boundingBox())?.width).toBe(column.width - 2 * side);
     });
   }
 
@@ -350,7 +356,7 @@ for (const width of [1440, 390])
           });
         });
         const frame = page.locator('#ask-page-fixture iframe');
-        const marker = page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]');
+        const marker = sheetMarkers(page);
         await expect(marker).toBeVisible();
         // The page starts under the status band, which stays pinned under the bar: give it room and
         // keep it at the top, so the marker stays clear of both.
@@ -371,7 +377,7 @@ for (const width of [1440, 390])
           const box = await marker.boundingBox();
           return (
             !!box &&
-            page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName === 'IFRAME', {
+            marker.evaluate((node, { x, y }) => document.elementFromPoint(x, y) === node, {
               x: box.x + box.width - 2,
               y: box.y + box.height / 2,
             })

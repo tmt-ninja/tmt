@@ -73,7 +73,9 @@ export function buildRendererBind(dsProseStyle) {
                 (Object.hasOwn(value, 'ds') ? 1 : 0) +
                 (Object.hasOwn(value, 'taskCheckboxes') ? 1 : 0) +
                 (Object.hasOwn(value, 'inlinePreview') ? 1 : 0) +
-                (Object.hasOwn(value, 'mockupFit') ? 1 : 0) ||
+                (Object.hasOwn(value, 'mockupFit') ? 1 : 0) +
+                (Object.hasOwn(value, 'sheet') ? 1 : 0) ||
+            (Object.hasOwn(value, 'sheet') && value.sheet !== true) ||
             (Object.hasOwn(value, 'taskCheckboxes') && value.taskCheckboxes !== true) ||
             (Object.hasOwn(value, 'inlinePreview') && value.inlinePreview !== true) ||
             (Object.hasOwn(value, 'mockupFit') && value.mockupFit !== true) ||
@@ -111,6 +113,7 @@ export function buildRendererBind(dsProseStyle) {
               value.inlinePreview === true,
               value.mockupFit === true,
               !!value.ds,
+              value.sheet === true,
             );
           const acknowledgement =
             '<script>window.__colabRenderStart();delete window.__colabRenderStart;<\\/script>';
