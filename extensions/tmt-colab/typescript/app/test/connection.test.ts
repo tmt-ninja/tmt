@@ -558,31 +558,28 @@ it.each([
   ['with more to come', { more: true }],
   ['as the last one', {}],
   ['and fails', { fails: true }],
-])(
-  'wipes what a catch-up frame opens after the page was left, %s (#9038)',
-  async (_name, how) => {
-    const { connection: first } = await open(false, undefined, { retain: vi.fn() });
-    const opening = Promise.withResolvers<Uint8Array>();
-    provenance.held = { opened: opening.promise, ...how };
-    const connection = new Connection(
-      first.admission,
-      new URL('https://example.test/colab/'),
-      'private',
-      vi.fn(),
-      vi.fn(),
-    );
-    connection.ready.catch(() => {});
-    calls.length = 0;
-    Socket.current.receive({ ...scope, type: 'catchup', streams: [], more: false });
-    await new Promise((resolve) => setTimeout(resolve));
-    connection.close();
-    const late = new Uint8Array([7, 7]);
-    opening.resolve(late);
-    await vi.waitFor(() => expect([...late]).toEqual([0, 0]));
-    expect(calls).not.toContain('fold');
-    first.close();
-  },
-);
+])('wipes what a catch-up frame opens after the page was left, %s (#9038)', async (_name, how) => {
+  const { connection: first } = await open(false, undefined, { retain: vi.fn() });
+  const opening = Promise.withResolvers<Uint8Array>();
+  provenance.held = { opened: opening.promise, ...how };
+  const connection = new Connection(
+    first.admission,
+    new URL('https://example.test/colab/'),
+    'private',
+    vi.fn(),
+    vi.fn(),
+  );
+  connection.ready.catch(() => {});
+  calls.length = 0;
+  Socket.current.receive({ ...scope, type: 'catchup', streams: [], more: false });
+  await new Promise((resolve) => setTimeout(resolve));
+  connection.close();
+  const late = new Uint8Array([7, 7]);
+  opening.resolve(late);
+  await vi.waitFor(() => expect([...late]).toEqual([0, 0]));
+  expect(calls).not.toContain('fold');
+  first.close();
+});
 
 it('is busy until its last work is done, and no longer than it lives (#9038)', async () => {
   const { connection } = await open(false, undefined, { retain: vi.fn() });
