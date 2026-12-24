@@ -16,6 +16,7 @@ import {
   ReopenFailedError,
   type Registration,
 } from '../src/registration.js';
+import { VerifiedAsks } from '../src/ask-records.js';
 import { KeptPages } from '../src/kept-pages.js';
 import { Live, sameDescriptors } from '../src/live.js';
 import { PageChannel } from '../src/page-channel.js';
@@ -537,6 +538,62 @@ it('goes on from the state of a page left before, and leaves its own behind (#88
   second.close();
   expect(leave).not.toHaveBeenCalled();
   expect(kept.take(pageId)).toBeUndefined();
+});
+
+it('a return that is left before it is ready leaves the decoder alive for the next one (#9038)', async () => {
+  connections.length = 0;
+  const pageId = '10000000-0000-4000-8000-000000000001';
+  const close = vi.fn();
+  const state = {
+    objects: { admission: {}, epoch: '1' },
+    fold: { close },
+    baseline: null,
+    bytes: 1,
+  } as unknown as RetainedFold;
+  const kept = new KeptPages();
+  kept.keep(pageId, {
+    state,
+    texts: new PageChannel().hold(),
+    asks: new VerifiedAsks(),
+  });
+  const waiting = Promise.withResolvers<PageView>();
+  const constructed = Promise.withResolvers<void>();
+  connectionPlans.push({
+    ready: waiting.promise,
+    constructed: () => constructed.resolve(),
+    closed: () => waiting.reject(new Error('Page closed')),
+  });
+  const live = new Live(
+    new URL('https://example.test/colab/'),
+    {
+      space: 'space',
+      revision: '1',
+      owner: new Uint8Array(32),
+      pages: [],
+    } as unknown as Bootstrap,
+    { deviceId: 'device' } as Registration,
+    { pageId, epoch: '1', sharing: 'private' } as PageInfo,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    kept,
+  );
+  const opened = live.snapshot().catch((error: Error) => error);
+  await constructed.promise;
+  await Promise.resolve();
+  const connection = connections[0]!;
+  expect(connection.reconnectOptions?.resume).toBe(state);
+  Object.assign(connection, {
+    leave: () => {
+      waiting.reject(new Error('Page closed'));
+      return state;
+    },
+  });
+  live.close();
+  expect(await opened).toBeInstanceOf(Error);
+  expect(close).not.toHaveBeenCalled();
+  expect(kept.take(pageId)?.state).toBe(state);
 });
 
 it.each(['admitted', 'refused', 'unreachable while online'] as const)(

@@ -861,12 +861,14 @@ export class Live implements PageBinding {
         resume = this.#retainedFold;
         this.#retainedFold = null;
       } else this.#discardFold();
+      // From here on the connection owns the kept state: it closes it, retains it or, when the
+      // reader leaves again, hands it on.
       let c: Connection;
       try {
         c = connect(a, resume);
         await c.ready;
       } catch (error) {
-        if (resume && this.#retainedFold !== resume) resume.fold.close();
+        if (!open.connection) resume?.fold.close();
         if (!resume || !(error instanceof ResumeRejected)) throw error;
         requireValue(this.#owns(open));
         c = connect(await admission());
