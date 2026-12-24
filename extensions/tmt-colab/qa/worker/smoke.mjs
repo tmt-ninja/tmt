@@ -221,13 +221,29 @@ try {
   assert.equal((await check(200, path, 'GET', admin)).threads.length, 1);
   assert.equal(await check(200, path + '/files/' + file, 'GET', admin), data.toString());
   await check(204, path + '/addresses/' + mcp.id, 'DELETE', admin);
+  // A new UTC day resumes the stored page and preserves revocations.
+  await start(false, 'tomorrow');
+  assert.equal((await check(200, '/owner/pages', 'GET', admin)).publishing, 'open');
+  const reopened = await tab(server.base, id, other);
+  assert.equal(reopened.joined.page.blocks[block].text.s, 'xTest');
+  assert.equal((await check(200, path, 'GET', admin)).threads[0].comments[0].body, 'Reply');
+  assert.equal(await check(200, guest + '/files/' + file, 'GET', access(other)), data.toString());
+  await check(401, guest, 'GET', access(secret));
+  await check(
+    404,
+    '/mcp/' + id,
+    'POST',
+    { ...access(agent), 'Content-Type': 'application/json' },
+    rpc
+  );
+  reopened.socket.close();
   await start(true);
   await check(503, guest, 'GET', access(secret));
   await check(503, '/mcp/' + id, 'POST', access(agent), rpc);
   assert.equal((await check(200, path, 'GET', admin)).meta.title, 'Test');
   await check(204, path + '/addresses', 'DELETE', admin);
   await check(204, path, 'DELETE', admin);
-  await start(false, 'tomorrow');
+  await start();
   await check(409, path, 'POST', admin, JSON.stringify(page));
   assert.deepEqual((await check(200, '/owner/pages', 'GET', admin)).pages, []);
   console.log('Hosted sharing smoke passed');

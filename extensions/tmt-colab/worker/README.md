@@ -60,9 +60,21 @@ incoming file at once. A live object admits up to 600 guest actions per minute,
 
 `limits.mjs` allocates at most 30,000 admitted operations, 3,000,000 row reads
 and 60,000 row writes per UTC day in batches. A sleeping page keeps its remaining
-allocation. A crash during spending can forfeit that batch. Where a batch will not fit, the service returns `SHARE_DAILY_LIMIT`
-with HTTP 429 and a retry time. Keep the tab open for unsent edits. Owner
-listing, retrieval, ending and removal do not spend these allocations.
+allocation. A crash during spending can forfeit that batch.
+
+### When the daily limit is reached
+
+The workspace stops accepting new publications when it cannot reserve enough
+for another page. An existing page can still use its allocation. When it needs
+more and none is available, HTTP requests receive 429 `SHARE_DAILY_LIMIT` and
+`Retry-After`. A socket refused for the same reason closes with code 1013.
+
+The service keeps confirmed edits, comments and files. An open tab shows the
+last page it received and holds unsent text in memory. Leave the tab open until
+it retries at midnight UTC. Reloading or closing it can lose unsent text.
+A new visitor sees the reset time instead of the page. The owner can still
+list pages, retrieve them and their files, end addresses and remove pages.
+The reset leaves ended addresses closed.
 
 These counters cover page work. Index operations, authentication, rejected
 traffic, assets, cleanup and recovery also consume provider resources. The
