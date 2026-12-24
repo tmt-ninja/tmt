@@ -39,15 +39,25 @@ it('keeps the latest state of each page, however many small ones there are', () 
 
 it('bounds the memory of all kept pages together, and lets go of the one left longest ago', () => {
   const kept = new KeptPages();
-  const [a, b, c, huge] = [state(50 * MIB), state(50 * MIB), state(24 * MIB), state(200 * MIB)];
+  // 600 blocks of long text are 1.25 MiB of updates and were measured at 40 MiB: two fit.
+  const [a, b, c, huge] = [state(1.25 * MIB), state(1.25 * MIB), state(1.25 * MIB), state(5 * MIB)];
   kept.keep('a', a.held);
   kept.keep('b', b.held);
   expect(a.close).not.toHaveBeenCalled();
   kept.keep('c', c.held);
   expect(a.close).toHaveBeenCalledOnce();
+  expect(a.left).toHaveBeenCalledOnce();
   expect(b.close).not.toHaveBeenCalled();
   kept.keep('huge', huge.held);
   for (const one of [b, c, huge]) expect(one.close).toHaveBeenCalledOnce();
+});
+
+it('counts the decoder of each page, so many small pages are bounded too', () => {
+  const kept = new KeptPages();
+  const pages = Array.from({ length: 26 }, () => state());
+  pages.forEach(({ held }, at) => kept.keep(`${at}`, held));
+  expect(pages[0]!.close).toHaveBeenCalledOnce();
+  for (const one of pages.slice(1)) expect(one.close).not.toHaveBeenCalled();
 });
 
 it('drops a page the verified list no longer has, or has under a new key', () => {
