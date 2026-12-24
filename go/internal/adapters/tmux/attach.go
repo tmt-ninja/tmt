@@ -30,8 +30,12 @@ var (
 	// ErrViewOtherPane: another pane of the window is its active one. tmux keeps
 	// one active pane for everybody, so showing this one would change theirs.
 	ErrViewOtherPane = errors.New("the pane is not the active one of its window")
-	// ErrViewOldTmux: before 3.2 a client cannot leave the size to the others.
-	ErrViewOldTmux = errors.New("tmux is older than 3.2")
+	// ErrViewOldTmux: 3.6 is the oldest tmux whose view is tested. Before 3.2 a
+	// client cannot leave the size to the others.
+	ErrViewOldTmux = errors.New("tmux is older than 3.6")
+	// ErrViewKept: the pane's own session was closed under the view, so the view's
+	// session stays. It is the last one that holds the windows.
+	ErrViewKept = errors.New("the session of the view holds the last windows")
 )
 
 // Attach goes to a pane in this terminal as an ordinary client of its session,
@@ -46,7 +50,7 @@ func (c Client) Attach(ctx context.Context, pane ports.PaneRef, in, out, diagnos
 // take part in the window's size, and ends with its client, however that ends.
 // Only with activate, which a person agreed to, does the pane become the active
 // one of its window; without it such a pane is ErrViewOtherPane.
-func (c Client) View(ctx context.Context, pane ports.PaneRef, activate bool, in, out, diagnostics *os.File) error {
+func (c Client) View(ctx context.Context, pane ports.PaneRef, activate bool, in, out, diagnostics *os.File) (err error) {
 	if !validPane(pane.PaneID) {
 		return errAttachTarget
 	}
@@ -65,7 +69,7 @@ func (c Client) View(ctx context.Context, pane ports.PaneRef, activate bool, in,
 	if len(row) != 5 || !workspaceTopologyID(row[0], '$') || !workspaceTopologyID(row[1], '@') || !workspaceTopologyFlag(row[2]) {
 		return errAttachTarget
 	}
-	if olderThan(row[3], 3, 2) {
+	if olderThan(row[3], 3, 6) {
 		return ErrViewOldTmux
 	}
 	if row[2] != "1" && !activate {
@@ -76,7 +80,11 @@ func (c Client) View(ctx context.Context, pane ports.PaneRef, activate bool, in,
 	defer release()
 	c.endLeftViews(ctx, pane.Server)
 	name := viewPrefix + strings.ToLower(rand.Text())
-	defer c.endView(ctx, pane.Server, name)
+	defer func() {
+		if c.endView(ctx, pane.Server, name) {
+			err = ErrViewKept
+		}
+	}()
 	target := "=" + name + ":"
 	words := []string{
 		"new-session", "-t", row[0], "-s", name, "-f", "ignore-size", ";",
@@ -87,7 +95,7 @@ func (c Client) View(ctx context.Context, pane ports.PaneRef, activate bool, in,
 	// Before 3.8 this option can end the whole tmux server: any other client that
 	// leaves while this one does destroys the session under it (tmux #5497).
 	if endsUnattachedSafely(row[3]) {
-		words = append(words, ";", "set-option", "-t", target, "destroy-unattached", "on")
+		words = append(words, ";", "set-option", "-t", target, "destroy-unattached", "keep-last")
 	}
 	if row[2] != "1" {
 		words = append(words, ";", "select-pane", "-Z", "-t", pane.PaneID)
@@ -96,11 +104,16 @@ func (c Client) View(ctx context.Context, pane ports.PaneRef, activate bool, in,
 }
 
 // endView ends a view's session, which is gone already where tmux itself ends
-// it. The panes stay with the session that they belong to.
-func (c Client) endView(ctx context.Context, server, name string) {
+// it. The view shares its windows with the sessions of its group. When it is the
+// last of them its end would end the members in those windows, so it is kept.
+// tmux checks and ends it in one step.
+func (c Client) endView(ctx context.Context, server, name string) (kept bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	_, _ = c.run(ctx, server, 4096, nil, "kill-session", "-t", "="+name)
+	target := "=" + name + ":"
+	left, err := c.run(ctx, server, 4096, nil, "if-shell", "-F", "-t", target, "#{>:#{session_group_size},1}",
+		"kill-session -t '="+name+"'", "display-message -p -t '"+target+"' '#{session_name}'")
+	return err == nil && strings.TrimSpace(left) == name
 }
 
 // endLeftViews ends the views that nobody looks at. Only a view whose process

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -133,17 +134,7 @@ func TestViewChangesNothingForAnotherClient(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "client killed":
-				pid, err := strconv.Atoi(row[0])
-				if err != nil || pid <= 1 {
-					t.Fatalf("client process %q", row[0])
-				}
-				viewer, err := os.FindProcess(pid)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := viewer.Kill(); err != nil {
-					t.Fatal(err)
-				}
+				killed(t, row[0])
 			}
 			select {
 			case <-left:
@@ -165,10 +156,10 @@ func TestViewChangesNothingForAnotherClient(t *testing.T) {
 
 	// After a person's yes only the pane changes, and the view still ends alone.
 	seen := make(chan error, 1)
-	viewing, stop := context.WithCancel(context.Background())
+	looking, stop := context.WithCancel(context.Background())
 	defer stop()
 	go func() {
-		seen <- client.View(viewing, ports.PaneRef{Server: server.Socket, PaneID: hidden}, true, slave, slave, slave)
+		seen <- client.View(looking, ports.PaneRef{Server: server.Socket, PaneID: hidden}, true, slave, slave, slave)
 	}()
 	eventually(t, "the chosen pane", func() bool {
 		return strings.TrimSpace(server.Run("display-message", "-p", "-t", "=t:", "#{pane_id} #{window_width}x#{window_height}")) == hidden+" 100x29"
@@ -178,9 +169,139 @@ func TestViewChangesNothingForAnotherClient(t *testing.T) {
 	eventually(t, "the view's session to go", func() bool { return strings.TrimSpace(sessions()) == "t" })
 }
 
-func TestViewNeedsATmuxThatLeavesTheSizeAlone(t *testing.T) {
-	for version, old := range map[string]bool{"2.9a": true, "3.1c": true, "3.2": false, "3.2a": false, "3.8": false, "next-3.9": false, "4.0": false, "master": false} {
-		if olderThan(version, 3, 2) != old {
+// viewing opens a view of pane and returns its client's terminal and process.
+func viewing(t *testing.T, client Client, server *tmuxtest.Server, pane string) (left chan error, name, pid string, master, slave *os.File) {
+	t.Helper()
+	master, slave = terminalOf(t, 60, 20)
+	left = make(chan error, 1)
+	go func() {
+		left <- client.View(context.Background(), ports.PaneRef{Server: server.Socket, PaneID: pane}, false, slave, slave, slave)
+	}()
+	eventually(t, "the view", func() bool {
+		select {
+		case err := <-left:
+			t.Fatalf("the view ended at once: %v", err)
+		default:
+		}
+		row := strings.Fields(server.Run("list-clients", "-f", "#{m:"+viewPrefix+"*,#{session_name}}", "-F", "#{client_name} #{client_pid}"))
+		if len(row) == 2 {
+			name, pid = row[0], row[1]
+		}
+		return len(row) == 2
+	})
+	return left, name, pid, master, slave
+}
+
+func killed(t *testing.T, pid string) {
+	t.Helper()
+	number, err := strconv.Atoi(pid)
+	if err != nil || number <= 1 {
+		t.Fatalf("client process %q", pid)
+	}
+	client, err := os.FindProcess(number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Kill(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func ended(t *testing.T, left chan error) error {
+	t.Helper()
+	select {
+	case err := <-left:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("the view did not end")
+		return nil
+	}
+}
+
+// Before tmux 3.8 a server can crash when a session is destroyed under a leaving
+// client, so views end here while other clients come and go all the time (#9099).
+func TestNoServerEndsWithAView(t *testing.T) {
+	server := tmuxtest.Start(t)
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TERM", "xterm-256color")
+	client := Client{Path: path, Process: process.Runner{}}
+	before := server.Run("list-panes", "-a", "-F", "#{pid} #{session_name} #{pane_id} #{pane_pid}")
+	pane := strings.Fields(before)[2]
+	ctx, stop := context.WithCancel(context.Background())
+	var others sync.WaitGroup
+	for range 4 {
+		others.Go(func() {
+			for ctx.Err() == nil {
+				_, _ = client.run(ctx, server.Socket, 1<<20, nil, "list-sessions")
+			}
+		})
+	}
+	defer func() { stop(); others.Wait() }()
+	for number := range 40 {
+		left, name, pid, master, slave := viewing(t, client, server, pane)
+		switch number % 3 {
+		case 0:
+			server.Run("detach-client", "-t", name)
+		case 1:
+			_ = slave.Close()
+			_ = master.Close()
+		case 2:
+			killed(t, pid)
+		}
+		if err := ended(t, left); errors.Is(err, ErrViewKept) {
+			t.Fatalf("view %d was kept beside the pane's own session", number)
+		}
+		eventually(t, "only the pane's own session", func() bool {
+			return server.Run("list-panes", "-a", "-F", "#{pid} #{session_name} #{pane_id} #{pane_pid}") == before
+		})
+	}
+}
+
+// The person closes the pane's own session under the view: now the view holds the
+// last windows, and its end must not end the member in them.
+func TestTheLastSessionOfAPaneOutlivesItsView(t *testing.T) {
+	server := tmuxtest.Start(t)
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TERM", "xterm-256color")
+	client := Client{Path: path, Process: process.Runner{}}
+	member := func() string {
+		return strings.TrimSpace(server.Run("list-panes", "-a", "-F", "#{pane_id} #{pane_pid}"))
+	}
+	before := member()
+	pane := strings.Fields(before)[0]
+	for number, end := range []string{"detached", "client killed"} {
+		left, name, pid, _, _ := viewing(t, client, server, pane)
+		if number == 0 {
+			server.Run("kill-session", "-t", "=t")
+		}
+		if end == "detached" {
+			server.Run("detach-client", "-t", name)
+		} else {
+			killed(t, pid)
+		}
+		// Beside a second view the first one's session may go; one of them stays.
+		if err := ended(t, left); number == 0 && !errors.Is(err, ErrViewKept) {
+			t.Fatalf("%s: %v", end, err)
+		}
+		eventually(t, "one session with the member", func() bool {
+			return len(strings.Fields(server.Run("list-sessions", "-F", "#{session_name}"))) == 1 && member() == before
+		})
+		client.endLeftViews(t.Context(), server.Socket)
+		if member() != before {
+			t.Fatalf("%s: the member ended with a left view", end)
+		}
+	}
+}
+
+func TestViewNeedsATmuxThatIsTested(t *testing.T) {
+	for version, old := range map[string]bool{"2.9a": true, "3.2a": true, "3.5a": true, "3.6": false, "3.6a": false, "3.8": false, "3.10": false, "next-3.9": false, "4.0": false, "master": false} {
+		if olderThan(version, 3, 6) != old {
 			t.Errorf("tmux %s: old=%v", version, !old)
 		}
 	}

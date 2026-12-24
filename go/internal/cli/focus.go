@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -173,7 +174,7 @@ func (app application) showFailure(entry bindingEntry, err error) *output.Failur
 	command := newBindingCLI(app.store, app.caller.lookup).reachCommand(name, *entry.binding)
 	message := fmt.Sprintf("tmux could not show %s here, or its client ended early. The member was not stopped.", name)
 	if errors.Is(err, tmux.ErrViewOldTmux) {
-		message = fmt.Sprintf("%s can be shown here without a change for its other clients only by tmux 3.2 or newer. Nothing changed.", name)
+		message = fmt.Sprintf("%s can be shown here without a change for its other clients only by tmux 3.6 or newer. Nothing changed.", name)
 	}
 	failure := bindingFailure("ATTACH_FAILED", message, 1)
 	failure.Suggestion = "Go to it in a terminal with: " + command
@@ -339,6 +340,13 @@ func (app application) focusOrView(ctx context.Context, root home.Root, inv invo
 				return publish(stdout, stderr, report, false)
 			}
 			err = client.View(ctx, pane, true, app.stdin, out, diagnostics)
+		}
+		if errors.Is(err, tmux.ErrViewKept) {
+			// Its end would have ended the member.
+			name := terminal.identity.Name
+			_, _ = fmt.Fprintf(stderr, "The tmux session of %s was closed in the meantime. %s runs on.\n", name, name)
+			_ = clistyle.WriteHint(stderr, outputTerminal(stderr), "go to it with: "+flavor.Binary+" attach -- "+core.CommandWord(string(name)))
+			return 0
 		}
 		if err != nil {
 			return publish(stdout, stderr, app.showFailure(terminal, err), false)
