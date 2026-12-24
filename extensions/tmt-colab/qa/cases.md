@@ -208,12 +208,19 @@ IDs are never reused. A removed case leaves a gap.
      Select the same blocks with Shift+click, and again by dragging the mouse from one text into
      another, also past the edge of the window.
   4. Copy the selection, paste it, undo. Cut it, undo. Type a sentence over it, undo once.
-  5. Repeat step 4 as a guest with a question in the selection.
+  5. Quickly cut the selection, paste it and undo twice without a pause.
+  6. With blocks selected, open a picture and then a mockup in full size. Press the arrows, Delete,
+     copy and cut. Close it.
+  7. In a Hebrew or Arabic paragraph press Left at its end and Right at its start. In an empty
+     paragraph press Option (Ctrl on Windows and Linux) with an arrow.
+  8. Repeat step 4 as a guest with a question in the selection.
 - **Expected:** Each press moves the caret one drawn line or to the next block, near the same
   horizontal place, and it stays in sight, clear of the bars. Closed cards are passed over. While a
   word is composed the arrows belong to the input method. Letters are selected inside one block and
   whole blocks beyond it, with no other text marked. The paste keeps headings, lists, to-dos and
-  marks. One undo brings every replaced or cut block back in its place. A guest's change that would
+  marks. One undo brings every replaced or cut block back in its place; the second quick undo is not
+  lost. The page behind a full-size picture or mockup does not change. In step 7 the caret goes on
+  to the next block or back to the one before. A guest's change that would
   remove the question is refused with the reason and changes nothing.
 
 ### QA-010 Recover from a refused Chat send
