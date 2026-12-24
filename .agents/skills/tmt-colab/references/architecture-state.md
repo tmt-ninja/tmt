@@ -416,7 +416,7 @@ What the reader left on a page is separate from that state and has one owner, `l
 (`left-pages.ts`): the scroll place, an HTML frame's height, the open discussion, and the selected
 blocks or the caret, as ids and places only. It holds the pages that have a tab, in memory. Only a
 press on that tab gives a part back, once; a link, a first opening, Back and Forward do not. Each
-part is noted and taken by the code that owns it, block editing through `use-left-blocks.ts`.
+part is noted and taken by the code that owns it, block editing through `left-blocks.ts`.
 
 One owner per open page decides what happens next: `useConnection` (`use-connection.ts`) wraps
 `ConnectionController` (`connection-controller.ts`), whose state (`connection-model.ts`) is

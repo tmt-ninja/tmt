@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { domRange } from './block-text-editor.js';
 import { leftPages, type LeftPage } from './left-pages.js';
+import { usePageFact } from './page-facts.js';
 import type { useBlockEditing } from './use-block-editing.js';
 
 type Blocks = Pick<
@@ -9,13 +10,20 @@ type Blocks = Pick<
 >;
 
 /** Notes the selected blocks or the caret a page of blocks is left with, and gives them back when
- * its tab shows it again (#9145). Editing itself stays with `useBlockEditing`. */
-export function useLeftBlocks(
-  pageId: string | undefined,
-  blocks: Blocks,
-  editable: boolean,
-  locked: ReadonlySet<string> | undefined,
-) {
+ * its tab shows it again (#9145). Editing itself stays with `useBlockEditing`. A part of its own, as
+ * the caret waits for a fact that must draw no block. */
+export function LeftBlocks({
+  pageId,
+  blocks,
+  editable,
+  locked,
+}: {
+  pageId: string | undefined;
+  blocks: Blocks;
+  editable: boolean;
+  locked: ReadonlySet<string> | undefined;
+}) {
+  const ready = !!usePageFact('locksRead') && editable;
   const latest = useRef(blocks);
   latest.current = blocks;
   /** The caret the person took to the tabs. Anything else that took the focus ended the typing. */
@@ -60,16 +68,17 @@ export function useLeftBlocks(
 
   useEffect(() => {
     const back = waiting.current;
-    if (!back || !editable || !locked) return;
+    if (!back || !ready) return;
     waiting.current = undefined;
     // On a touch screen the caret would raise the keyboard over the page.
     if (matchMedia('(pointer: coarse)').matches) return;
     const block = back.cell?.table ?? back.id;
-    if (locked.has(block)) return;
+    if (locked?.has(block)) return;
     // The focus is where the press on the tab left it, or the person has put it somewhere since.
     const at = document.activeElement;
     if (at && at !== document.body && !at.closest('.tmt-ui-document-tabs')) return;
     if (back.cell) latest.current.focusCell(back.cell.table, back.id, back.cell.column, back.at);
     else latest.current.focus(back.id, back.at);
-  }, [editable, locked]);
+  }, [ready, locked]);
+  return null;
 }
