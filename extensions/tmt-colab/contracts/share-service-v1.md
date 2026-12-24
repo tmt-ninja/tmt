@@ -120,7 +120,7 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
   address. Each further part, `file`, has the ID that the blocks use as its field `name` and the file's name as `filename`. A page is there with all its files or
   not at all. Nobody reaches it before its addresses are stored, all in one step. After a kill between the two, the same request completes
   it; files of no page are removed at the next start. The page ID is new and chosen by
-  whoever shares. The same request again is no error.
+  whoever shares. The same request again is no error. An ID that another page has, or a removed one had, is `SHARE_EXISTS`.
 - **To stop sharing** they end every address, read the page and its files, store them at home, and then remove the page here. Nobody writes
   once the addresses are ended. If reading or storing fails, the page is still here, closed, and they can do it again.
 - Limits are those of [blocks](colab-v1.md#limits), with 8 MiB for a file and 256 MiB for one request.

@@ -549,6 +549,72 @@ func TestPublishingIsAllOrNothingAndCanBeRepeated(t *testing.T) {
 	s.owner("POST", "pages/"+id(8)+"/addresses", givenLink(58, true, "browser", ""), 404)
 }
 
+func TestAnIDOfAnotherPageIsTaken(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	files := map[string][]byte{id(pictureID): picture}
+	plan := func(title string, link givenAddress) object {
+		return object{"title": title, "blocks": planBlocks(t), "addresses": []givenAddress{link}}
+	}
+	post := func(want, page int, p object) {
+		t.Helper()
+		if code, raw := s.post(page, p, files); code != want || want == 409 && string(raw) != `{"code":"SHARE_EXISTS"}` {
+			t.Fatal(code, string(raw))
+		}
+	}
+	first, other := givenLink(editLink, true, "browser", ""), givenLink(viewLink, false, "browser", "")
+	post(204, sharedPageID, plan("Plan", first))
+	tab := s.tabJoined(editLink, sam, 81)
+	tab.send(typed("Typed. "))
+	tab.changed()
+	post(204, sharedPageID, plan("Plan", first)) // the answer was lost
+	post(409, sharedPageID, plan("Else", other))
+	if text := blockText(s.read(200).Blocks, typedBlock); !strings.Contains(text, "Typed. Start.") {
+		t.Fatal(text)
+	}
+
+	// The addresses were refused, so the page has none. It can be completed, and
+	// not become another one.
+	post(409, otherSharedPage, plan("Two", givenLink(editLink, true, "browser", "")))
+	post(409, otherSharedPage, plan("Not two", other))
+	post(204, otherSharedPage, plan("Two", other))
+	if code, _ := s.ask("GET", "/api/guest/"+id(otherSharedPage), linkSecret(viewLink), nil, nil); code != 200 {
+		t.Fatal(code)
+	}
+}
+
+func TestAPageIsSharedAgainAfterItStopped(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	tab := s.tabJoined(editLink, sam, 81)
+	tab.send(typed("First time. "))
+	tab.changed()
+	s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses", nil, 204)
+	home := s.read(200)
+	s.owner("DELETE", "pages/"+id(sharedPageID), nil, 204)
+
+	files := map[string][]byte{id(pictureID): picture}
+	again := object{"title": "Plan", "blocks": home.Blocks, "addresses": []givenAddress{givenLink(59, true, "browser", "")}}
+	if code, raw := s.post(sharedPageID, again, files); code != 409 {
+		t.Fatal(code, string(raw)) // it needs a new ID
+	}
+	if code, raw := s.post(otherSharedPage, again, files); code != 204 {
+		t.Fatal(code, string(raw))
+	}
+	if code, _ := s.ask("GET", "/api/guest/"+id(otherSharedPage), linkSecret(editLink), nil, nil); code != 401 {
+		t.Fatal("an address of the first time opens the second", code)
+	}
+	second := &guestTab{t: t, c: s.dialPage(otherSharedPage), pending: map[string][]json.RawMessage{}}
+	second.put(object{"type": "open", "secret": linkSecret(59), "person": id(sam)})
+	if j := second.joinAs(id(84)); !strings.Contains(blockText(j.Page.Blocks, typedBlock), "First time. Start.") {
+		t.Fatalf("%+v", j.Page)
+	}
+	second.send(typed("Second time. "))
+	second.changed()
+	if code, raw := s.ask("GET", "/api/guest/"+id(otherSharedPage)+"/files/"+id(pictureID), linkSecret(59), nil, nil); code != 200 || !bytes.Equal(raw, picture) {
+		t.Fatal(code)
+	}
+}
+
 func TestTheDoorIsAClosedList(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
 	s.sharePlan()

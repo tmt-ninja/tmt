@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -177,7 +178,7 @@ func (h *ShareService) publishPage(w http.ResponseWriter, r *http.Request, id st
 	if !colabschema.ShowsExactly(given.Blocks, ids) { // also when an ID comes twice
 		return errShareInvalid
 	}
-	known, err := h.hasPage(r.Context(), id)
+	known, err := h.sameAgain(r.Context(), id, content, addresses)
 	if err != nil {
 		return err
 	}
@@ -191,6 +192,58 @@ func (h *ShareService) publishPage(w http.ResponseWriter, r *http.Request, id st
 		}
 	}
 	return h.makeAddresses(r.Context(), hashes, addresses)
+}
+
+// sameAgain reports whether this very request made the page before, perhaps
+// without its addresses. An ID that anything else has or had is taken.
+func (h *ShareService) sameAgain(ctx context.Context, id string, content object, given []pagestore.Address) (bool, error) {
+	catalog, err := h.Catalog(ctx)
+	if err != nil {
+		return false, err
+	}
+	i := slices.IndexFunc(catalog.All, func(p colabstore.PageID) bool { return p.ID == id })
+	if i < 0 {
+		return false, nil
+	}
+	if catalog.All[i].Deleted {
+		return false, errShareExists
+	}
+	all, err := h.addresses().Addresses(ctx)
+	if err != nil {
+		return false, err
+	}
+	had := map[string]bool{}
+	for _, a := range all {
+		if a.Page == id {
+			had[a.ID] = true
+		}
+	}
+	if len(had) > 0 { // people may have changed the page since
+		if slices.ContainsFunc(given, func(a pagestore.Address) bool { return !had[a.ID] }) {
+			return false, errShareExists
+		}
+		return true, nil
+	}
+	v, err := h.owner.Read(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	was, _ := v.Content["meta"].(object)
+	meta := content["meta"].(object)
+	for _, pair := range [][2]any{{was["title"], meta["title"]}, {was["icon"], meta["icon"]}, {v.Content["blocks"], content["blocks"]}} {
+		before, err := json.Marshal(pair[0])
+		if err != nil {
+			return false, err
+		}
+		now, err := json.Marshal(pair[1])
+		if err != nil {
+			return false, err
+		}
+		if !bytes.Equal(before, now) {
+			return false, errShareExists
+		}
+	}
+	return true, nil
 }
 
 func readPublication(form *multipart.Reader) (given givenPage, files []newFile, err error) {
