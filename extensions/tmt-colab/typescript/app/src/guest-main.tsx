@@ -1,7 +1,7 @@
 import type { Root } from 'react-dom/client';
 import { GuestApp } from './guest-app.js';
 import { GuestSession } from './guest-session.js';
-import { text } from './strings.js';
+import { guestText } from './share-strings.js';
 
 const SECRET = /^#([A-Za-z0-9_-]{43})$/;
 /** What this browser remembers of its person, for every shared page. */
@@ -18,7 +18,7 @@ function remembered(key: string, value: string): string {
 /** The app for whoever has an address of a shared page (#8980): `/<page ID>#<secret>`. The secret stays
  * after the #, so that a reload, a bookmark and a copy of the address work. No request carries that part. */
 export function startGuest(root: Root) {
-  document.title = text.guest.tab;
+  document.title = guestText.tab;
   const given = location.hash;
   const page = location.pathname.split('/').pop()!;
   const [, secret] = SECRET.exec(given) ?? [];
@@ -40,7 +40,7 @@ export function startGuest(root: Root) {
   };
   const session = new GuestSession(new URL('./', location.href), link, (state) => {
     if (state.kind === 'ready') localStorage.setItem(NAME, state.name);
-    document.title = (state.kind === 'ready' && state.page.title) || text.guest.tab;
+    document.title = (state.kind === 'ready' && state.page.title) || guestText.tab;
     root.render(<GuestApp state={state} last={page} />);
   });
   session.start();

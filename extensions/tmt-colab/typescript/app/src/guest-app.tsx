@@ -39,6 +39,7 @@ import {
   selectedWords,
   SelectionAnnotation,
 } from './selection-annotation.js';
+import { guestText } from './share-strings.js';
 import { text } from './strings.js';
 import type { StructuredPageProps } from './structured-page.js';
 import { LiveStructuredPage } from './structured-page-live.js';
@@ -127,16 +128,16 @@ function GuestBar({
         <span className="guest-pill-title" title={title}>
           {title}
         </span>
-        {viewing && <span className="guest-pill-note">{text.guest.viewing}</span>}
+        {viewing && <span className="guest-pill-note">{guestText.viewing}</span>}
         {full && !held && (
           <span className="guest-pill-held guest-pill-full" role="alert">
-            {text.guest.disk}
+            {guestText.disk}
           </span>
         )}
         {held && (
-          <span className="guest-pill-held" role="status" title={text.guest.reconnecting}>
+          <span className="guest-pill-held" role="status" title={guestText.reconnecting}>
             <BusyMark />
-            <span>{text.guest.reconnecting}</span>
+            <span>{guestText.reconnecting}</span>
           </span>
         )}
       </div>
@@ -254,7 +255,7 @@ function Page() {
               <BrowserAction
                 type="button"
                 variant="ghost"
-                label={text.guest.comments(count)}
+                label={guestText.comments(count)}
                 visibleLabel={narrow ? (count ? String(count) : '') : undefined}
                 leadingIcon={<MessagesSquare />}
                 onActivate={() => setPanel(!panel)}
@@ -359,11 +360,11 @@ function Ended({ unsent }: { unsent: Unsent }) {
   const blocks = useSyncExternalStore(unsent.blocks.subscribe, unsent.blocks.unsent);
   const left = [...blocks, ...[...unsent.comments.values()].filter((value) => value.trim())];
   return (
-    <NoticeCard state="ended" eyebrow={text.guest.product} title={text.guest.ended}>
-      <p>{text.guest.endedBody}</p>
+    <NoticeCard state="ended" eyebrow={guestText.product} title={guestText.ended}>
+      <p>{guestText.endedBody}</p>
       {left.length > 0 && (
         <div className="guest-unsent">
-          <p>{text.guest.unsent}</p>
+          <p>{guestText.unsent}</p>
           {left.map((value, index) => (
             <pre key={index} tabIndex={0}>
               {value}
@@ -434,40 +435,40 @@ export function GuestApp({
       <GuestBar
         title={
           state.kind === 'opening'
-            ? text.guest.opening
+            ? guestText.opening
             : state.kind === 'ended'
-              ? text.guest.ended
+              ? guestText.ended
               : state.kind === 'no-address'
-                ? text.guest.noAddress
-                : text.guest.openFailed
+                ? guestText.noAddress
+                : guestText.openFailed
         }
       />
       <main>
         {state.kind === 'ended' ? (
           <Ended unsent={unsent} />
         ) : state.kind === 'no-address' ? (
-          <NoticeCard state="inactive" eyebrow={text.guest.product} title={text.guest.noAddress}>
-            <p>{text.guest.noAddressBody}</p>
+          <NoticeCard state="inactive" eyebrow={guestText.product} title={guestText.noAddress}>
+            <p>{guestText.noAddressBody}</p>
           </NoticeCard>
         ) : state.kind === 'opening' ? (
-          <NoticeCard state="opening" eyebrow={text.guest.product} title={text.guest.opening}>
-            <p>{text.guest.openingBody}</p>
+          <NoticeCard state="opening" eyebrow={guestText.product} title={guestText.opening}>
+            <p>{guestText.openingBody}</p>
           </NoticeCard>
         ) : (
           <NoticeCard
             state="blocked"
-            eyebrow={text.guest.product}
-            title={text.guest.openFailed}
+            eyebrow={guestText.product}
+            title={guestText.openFailed}
             actions={
               <BrowserAction
                 type="button"
                 variant="primary"
-                label={text.guest.again}
+                label={guestText.again}
                 onActivate={state.retry}
               />
             }
           >
-            <p>{text.guest.openFailedBody}</p>
+            <p>{guestText.openFailedBody}</p>
           </NoticeCard>
         )}
       </main>
