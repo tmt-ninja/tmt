@@ -584,6 +584,28 @@ it.each([
   },
 );
 
+it('is busy until its last work is done, and no longer than it lives (#9038)', async () => {
+  const { connection } = await open(false, undefined, { retain: vi.fn() });
+  await connection.settled();
+  expect(connection.busy).toBe(false);
+  const work = Promise.withResolvers<void>();
+  const running = connection.run(() => work.promise);
+  expect(connection.busy).toBe(true);
+  let settled = false;
+  const waited = connection.settled().then(() => (settled = true));
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(settled).toBe(false);
+  work.resolve();
+  await running;
+  await waited;
+  expect(connection.busy).toBe(false);
+  // Work that never ends does not outlive the connection.
+  connection.run(() => new Promise<void>(() => {})).catch(() => {});
+  const ended = connection.settled();
+  connection.close(new Error(SYNC_DISCONNECTED));
+  await ended;
+});
+
 function broadcast(chains = true) {
   return {
     ...scope,
