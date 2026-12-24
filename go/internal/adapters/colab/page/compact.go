@@ -101,6 +101,7 @@ func (o *Owner) CleanupDue(ctx context.Context, v *View, w Writer, now uint64) (
 // Compaction is a writer's combined updates, sealed and not yet stored.
 type Compaction struct {
 	Merged  int // how many stored objects it replaces; 0 stores nothing
+	from    string
 	base    *colabstore.PageSnapshot
 	pair    [2]colabstore.Envelope
 	signer  *string
@@ -119,13 +120,23 @@ func (o *Owner) Compact(ctx context.Context, v *View, w Writer, stream string) (
 // CommitCompact stores a prepared compaction. It refuses with ErrConflict
 // when the page changed since, or who may read a collected one.
 func (o *Owner) CommitCompact(ctx context.Context, c *Compaction) error {
-	switch {
-	case c.base == nil:
+	if c.base == nil {
 		return nil
-	case c.collect:
-		return o.Store.CollectedPair(ctx, o.Key, c.base, c.pair)
 	}
-	return o.Store.CheckpointPair(ctx, o.Key, c.base, c.pair, c.signer)
+	var err error
+	if c.collect {
+		err = o.Store.CollectedPair(ctx, o.Key, c.base, c.pair)
+	} else {
+		err = o.Store.CheckpointPair(ctx, o.Key, c.base, c.pair, c.signer)
+	}
+	if err != nil || o.Pages == nil {
+		return err
+	}
+	id := c.base.Authority.Page
+	if to, err := o.Store.PageRevision(ctx, o.Key, id); err == nil {
+		o.Pages.moved(id, c.from, to)
+	}
+	return nil
 }
 
 // PrepareCompact combines one writer's updates. For eligible content it
@@ -214,7 +225,7 @@ func (o *Owner) preparePair(ctx context.Context, v *View, w Writer, stream strin
 			return nil, err
 		}
 	}
-	return &Compaction{count, p, pair, signer, collect}, nil
+	return &Compaction{count, v.Revision, p, pair, signer, collect}, nil
 }
 
 func (o *Owner) checkReplacement(ctx context.Context, v *View, stream string, ns colabstore.Namespace, merged []byte) error {
@@ -321,9 +332,6 @@ func (o *Owner) CombineTails(ctx context.Context, v *View, w Writer, streams []s
 		after, err := o.readStored(ctx, v.snapshot.Authority.Page)
 		if err != nil {
 			return v, err
-		}
-		if o.Pages != nil {
-			o.Pages.moved(v.snapshot.Authority.Page, v.Revision, after.Revision)
 		}
 		v = after
 		each(id, merged, v)
