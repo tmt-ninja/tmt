@@ -4147,11 +4147,19 @@ function OpenPage({
           // Not live: on a phone the bar says so in the title's place (#6795).
           phoneTitle={
             recoveryRequired && !archived ? (
-              <>
-                {/* Beside the machine's name there is room for the short words only (#8762). */}
-                {!transport.elsewhere && <span data-mark>◐</span>}
-                {blockPage && !transport.elsewhere ? text.reconnectingKept : text.reconnecting}
-              </>
+              transport.elsewhere ? (
+                // Beside the machine's name there is room for one line of the short words (#8762).
+                <span
+                  style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                >
+                  {text.reconnecting}
+                </span>
+              ) : (
+                <>
+                  <span data-mark>◐</span>
+                  {blockPage ? text.reconnectingKept : text.reconnecting}
+                </>
+              )
             ) : undefined
           }
           remote={{ deviceName: transport.backendName }}
