@@ -549,12 +549,8 @@ func (w restartWorker) stopLate(ctx context.Context, binder bindingCLI, view *re
 		}
 		waitForTalkTimer(ctx, restartPoll)
 	}
-	if view.binding.Session.LaunchOwner != nil {
-		if err := settleForeground(ctx, w.app.store, *view.binding, ""); err != nil {
-			return bindingFailure("IDENTITY_ERROR", "Could not mark the recorded agent ended; it may have already stopped.", 1)
-		}
-	}
-	return nil
+	ended := *view.binding
+	return w.app.settleStopped(ctx, view.identity, &ended)
 }
 
 // restartStillRuns says that the stop was asked for, and how the member comes

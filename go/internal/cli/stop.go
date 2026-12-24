@@ -156,7 +156,8 @@ type stopAPIFence struct {
 	suspended bool
 }
 
-// stopOnce is a restart's stop: one TERM and never KILL, sent only while may
+// stopOnce is a restart's stop: TERM, once more for an agent that was suspended,
+// and never KILL, sent only while may
 // still allows it under the binding writer.
 type stopOnce struct {
 	may func(tx ports.StoreTx) (bool, error)
