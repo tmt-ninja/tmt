@@ -23,6 +23,7 @@ import { AttachmentReadError } from '../src/attachments.js';
 import { ExportBundle } from '../src/export.js';
 import type { QuoteSelector, ThreadView } from '../src/thread-records.js';
 import type { JsonValue, Projection } from '../src/fold-protocol.js';
+import type { BlockOp } from '../src/block-model.js';
 import type { PageView, PageBinding, PageTransport } from '../src/transport.js';
 import { PageEnvironmentProvider, usePageEnvironment } from '../src/page-environment.js';
 import { createAppRouter } from '../src/router.js';
@@ -416,6 +417,8 @@ export async function mount(
     outlineTopic?: boolean;
     /** Enable the owner’s keyboard block selection without allowing a fixture write. */
     selectOutlineBlocks?: boolean;
+    /** Accept plain paragraph edits and publish them back to the open page. */
+    editOutlineText?: boolean;
     /** Include a list row and a unique late quote for the shared comment-lane measurements. */
     commentMeasureQuote?: string;
     /** The page's sections: fewer than three, or more than the window holds after the first three. */
@@ -1336,6 +1339,15 @@ export async function mount(
       })
     : undefined;
   const binding: PageBinding = {
+    ...(options.editOutlineText && {
+      async blocks(ops: readonly BlockOp[]) {
+        for (const op of ops) {
+          if (op.op !== 'text' || !('set' in op)) throw new Error('Expected paragraph text');
+          editBlock({ id: op.id, text: op.set });
+        }
+        return { seq: current.seq ?? 1, droppedHunks: [] };
+      },
+    }),
     ...(options.selectOutlineBlocks && {
       async blocks() {
         throw new Error('Unexpected block write in the outline selection fixture');
@@ -3334,6 +3346,10 @@ export function changePageCreator(index: number) {
 export function setEditLocks(editLocks: import('../src/edit-locks.js').EditLockRecord[]) {
   current = { ...current, editLocks: structuredClone(editLocks) };
   emit();
+}
+
+export function savedParagraph(id: string) {
+  return current.blocks?.[id]?.text?.s;
 }
 
 /** An agent's committed change to one block's text. */
