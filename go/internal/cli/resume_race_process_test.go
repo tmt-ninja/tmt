@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -32,12 +33,24 @@ func (w *restartWorld) between(event, change string) (drop func()) {
 	}
 }
 
+var endStatus = regexp.MustCompile(`(?m)^status \d`)
+
+// backAtShell waits for the launcher of an ended agent, which still writes.
+func (w *restartWorld) backAtShell(pane string) {
+	w.t.Helper()
+	w.say(pane, "echo shell-$((1+1))")
+	w.shows(pane, "shell-2")
+}
+
 // losesTo resumes worker in pane, which must refuse and name the way to winner.
 func (w *restartWorld) losesTo(pane, winner, text string, starts int) {
 	w.t.Helper()
 	w.say(pane, "clear; "+w.tmt+" resume worker; echo status $?")
-	w.shows(pane, "status ")
-	screen := w.screen(pane)
+	var screen string
+	w.until("answered in "+pane, func() bool {
+		screen = w.screen(pane)
+		return endStatus.MatchString(screen) // not the typed command itself
+	})
 	if !strings.Contains(screen, "status 5") || !strings.Contains(screen, text+winner) ||
 		w.named(screen) != "focus -- worker" || strings.Contains(screen, "was stopped") {
 		w.t.Fatalf("not refused with the way to %s:\n%s", winner, screen)
@@ -52,6 +65,7 @@ func (w *restartWorld) losesTo(pane, winner, text string, starts int) {
 func raceBesideTheOldPane(t *testing.T, w *restartWorld) {
 	first := w.start("worker", "claude")
 	w.quit("worker", first)
+	w.backAtShell(first)
 	second := w.terminal()
 	// This process stands for the launcher in the first pane: it runs, and its
 	// agent is not recorded yet.
@@ -78,6 +92,7 @@ func raceBesideTheOldPane(t *testing.T, w *restartWorld) {
 func raceInTheOldPane(t *testing.T, w *restartWorld) {
 	first := w.start("worker", "claude")
 	w.quit("worker", first)
+	w.backAtShell(first)
 	second := w.terminal()
 	pid := strings.TrimSpace(w.server.Run("display-message", "-p", "-t", second, "#{pane_pid}"))
 	drop := w.between("UPDATE OF last_verified_at ON bindings", fmt.Sprintf(`
@@ -95,6 +110,7 @@ func raceInTheOldPane(t *testing.T, w *restartWorld) {
 func raceNeverStops(t *testing.T, w *restartWorld) {
 	first := w.start("worker", "claude")
 	w.quit("worker", first)
+	w.backAtShell(first)
 	store, err := storage.Open(w.ctx, w.root)
 	if err != nil {
 		t.Fatal(err)
