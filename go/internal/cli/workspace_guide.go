@@ -261,8 +261,25 @@ func (app application) guidedSource(ask guide, root home.Root, inv invocation, s
 	return source, nil
 }
 
+// memberRunning tells who already runs when a restore begins. A pane that went on
+// as a shell does not hold its member (#9137): tmt ls is asked once, for all.
 func (app application) memberRunning(root home.Root) workspace.MemberRunning {
+	var asked bool
+	idle := make(map[core.BindingID]bool)
 	return func(ctx context.Context, identity core.Identity, binding core.Binding) (bool, error) {
-		return app.observeWorkspaceRestoreBinding(ctx, root, identity, binding)
+		holds, err := app.observeWorkspaceRestoreBinding(ctx, root, identity, binding)
+		if !holds || err != nil {
+			return holds, err
+		}
+		if !asked {
+			asked = true
+			rows, err := app.presentMembers(ctx, root)
+			for _, row := range rows {
+				if err == nil && row.presence == "active" && !memberRuns(row) {
+					idle[row.binding.ID] = true
+				}
+			}
+		}
+		return !idle[binding.ID], nil
 	}
 }

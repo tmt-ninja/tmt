@@ -1,6 +1,8 @@
 package workspace
 
 import (
+	"database/sql"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -93,10 +95,64 @@ func TestOneRestoreBringsBackEverybodyWhoIsOwed(t *testing.T) {
 			t.Fatalf("the second restore started %v; running %v; the new session has %d windows", again, team.live(), fresh())
 		}
 
+		// The launch and the agent of two are killed, and of one no agent was ever
+		// recorded, as after a start that failed. Their panes go on as shells (#9137).
+		shells := want[1:3]
+		team.killAgents(shells...)
+		team.edit("UPDATE bindings SET runtime_state='unknown', runtime_pid=NULL, runtime_start_identity=NULL, observed_provider_session_id=NULL, launch_owner_pid=NULL, launch_owner_start_identity=NULL, last_transition=NULL WHERE identity_id=(SELECT id FROM identities WHERE name=?)", shells[1])
+		places := team.live()
+		if started := restore(); !slices.Equal(started, shells) {
+			t.Fatalf("the restore after two agents were killed started %v, want %v", started, shells)
+		}
+		if running := team.live(); len(running) != len(want) || running[shells[0]] != places[shells[0]] || fresh() != 7 {
+			t.Fatalf("the two did not come back in their panes: %v, before %v", running, places)
+		}
+		if again := restore(); len(again) != 0 {
+			t.Fatalf("the restore after that started %v", again)
+		}
+
 		// A person stops one, and its pane goes on as a shell (#9129).
 		w.requireOK(w.run(restoreRun{outside: true, limit: 30 * time.Second}, "stop", want[0]), "stop a member in its open pane")
 		if again := restore(); len(again) != 0 || !withoutAgent() {
 			t.Fatalf("the restore after a stop started %v; the stopped member is named with its way back: %t", again, withoutAgent())
 		}
 	})
+}
+
+// killAgents ends the launches and agents of these members without a farewell.
+func (s *scaleTeam) killAgents(names ...string) {
+	s.w.t.Helper()
+	db, err := sql.Open("sqlite", readOnlyOracleDSN(s.w.database()))
+	if err != nil {
+		s.w.t.Fatal(err)
+	}
+	defer db.Close()
+	for _, name := range names {
+		var owner, agent int
+		if err := db.QueryRowContext(s.w.ctx, `SELECT b.launch_owner_pid, b.runtime_pid FROM bindings b JOIN identities i ON i.id = b.identity_id
+			WHERE i.name = ? AND b.runtime_state = 'running' AND b.server_pid = ?`, name, s.w.serverPID).Scan(&owner, &agent); err != nil {
+			s.w.t.Fatalf("the processes of %s: %v", name, err)
+		}
+		for _, pid := range []int{owner, agent} { // The launch first, or it records the end.
+			program, err := os.FindProcess(pid)
+			if err == nil {
+				err = program.Kill()
+			}
+			if err != nil {
+				s.w.t.Fatalf("end process %d of %s: %v", pid, name, err)
+			}
+		}
+	}
+}
+
+func (s *scaleTeam) edit(statement string, args ...any) {
+	s.w.t.Helper()
+	db, err := sql.Open("sqlite", s.w.database())
+	if err != nil {
+		s.w.t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(s.w.ctx, statement, args...); err != nil {
+		s.w.t.Fatal(err)
+	}
 }
