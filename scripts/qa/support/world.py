@@ -164,6 +164,10 @@ class World:
             return self.tmux('new-session', '-d', '-s', 'team', '-x', '180', '-y', '50', '-P', '-F', '#{pane_id}', command)
         return self.tmux('new-window', '-d', '-t', '=team:', '-P', '-F', '#{pane_id}', command)
 
+    def end_session(self, name='team'):
+        """The person closes one tmux session of the world's own server."""
+        self.tmux('kill-session', '-t', f'={name}')
+
     def type(self, pane, line, enter=True):
         self.tmux('send-keys', '-t', pane, '-l', line)
         if enter:

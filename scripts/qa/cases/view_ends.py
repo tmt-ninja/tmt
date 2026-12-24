@@ -91,7 +91,7 @@ def own_session_closed(w):
     before, over = server(w), busy(w)
     try:
         opened(w, view)
-        w.tmux('kill-session', '-t', '=team')
+        w.end_session()
         view.send('\x07')
         reached('the end of the view', lambda: not viewers(w), 10)
         if not alive(w, first, before, 'the end of the view'):
