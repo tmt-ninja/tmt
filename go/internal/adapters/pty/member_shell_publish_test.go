@@ -4,14 +4,13 @@ package pty
 
 import (
 	"os"
+	"slices"
 	"strconv"
-	"strings"
 	"testing"
-	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func shellMarker(identity, binding string, pane uint32) string {
@@ -26,9 +25,9 @@ func keptShellPID(t *testing.T, client *TerminalConnection) uint32 {
 	if reply.Tag != ptyprotocol.ReplyShellProcess || reply.PanePID == 0 {
 		t.Fatalf("no shell runs: %+v", reply)
 	}
-	parent, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: "/bin/ps", Args: []string{"-o", "ppid=", "-p", strconv.Itoa(int(reply.PanePID))}, Timeout: 5 * time.Second, MaxOut: 1 << 10})
-	if err != nil || strings.TrimSpace(string(parent.Stdout)) != strconv.Itoa(os.Getpid()) {
-		t.Fatalf("the reported shell %d is not this supervisor's child: %q, %v", reply.PanePID, parent.Stdout, err)
+	chain, err := (runtime.Observer{Process: process.Runner{}}).CallerAncestryTo(t.Context(), int(reply.PanePID), os.Getpid())
+	if err != nil || !slices.Equal(chain, []int{int(reply.PanePID), os.Getpid()}) {
+		t.Fatalf("the reported shell %d is not this supervisor's child: %v, %v", reply.PanePID, chain, err)
 	}
 	return reply.PanePID
 }
