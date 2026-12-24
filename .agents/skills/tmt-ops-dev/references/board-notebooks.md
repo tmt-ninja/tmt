@@ -163,7 +163,8 @@ back down (`board_steady.go`, `TestChatMovesOnlyForWhatIsNew`). Four rules keep 
 - A message of this session keeps its card, header and state line from the send to the answer. One
   that Core has not committed yet stays at the end.
 - With "You + agent", messages between agents take the place of the empty row between two shown
-  messages, and none after the last one. Notes and the last text of a turn that others asked for stay out.
+  messages, and none after the last one. Notes and the last text show only for a turn that the viewer
+  asked for, and stand with that turn. A note whose message the page does not hold stays out.
 - A note waits for the read that brings its message. A turn's last text stays until its answer is
   there and then goes in the same frame. Both waits end: after two reads, and after 10 s, or 3 s
   once Core let the text go. Each `working.read` asks for at most one more read of the stream while

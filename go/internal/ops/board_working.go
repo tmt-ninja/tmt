@@ -261,7 +261,9 @@ func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBo
 	}
 	var notes []workingItem
 	for _, item := range s.working.items {
-		if s.leavesOutNote(p.turns, item) || p.paintedNotes[item.id] || batch != nil && !sameOptional(item.batch, batch) || before != (workingBoundary{}) && s.beforeInput[item.id] != before {
+		// Notes with their answer are in the chat because the answer is.
+		out := batch != nil && s.onlyUs && s.leftOut[item.id] || batch == nil && s.leavesOutNote(p.turns, item)
+		if out || p.paintedNotes[item.id] || batch != nil && !sameOptional(item.batch, batch) || before != (workingBoundary{}) && s.beforeInput[item.id] != before {
 			continue
 		}
 		if p.paintedNotes == nil {

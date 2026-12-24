@@ -25,22 +25,24 @@ const (
 type askedTurns struct {
 	// batches is, for each input batch, whether the viewer wrote a part of it.
 	batches map[string]bool
-	// last is that of the newest input; open is whether it has no answer yet.
+	// last is that of the newest input; open is whether it has no answer yet,
+	// and batch is its batch.
 	last, open bool
+	batch      *string
 }
 
 func (s *convSession) askedTurns(page *timelinePage) *askedTurns {
 	viewer := s.context.viewer
-	if !s.onlyUs || viewer == nil || len(page.entries) == 0 {
-		return nil
+	if !s.onlyUs || viewer == nil || len(page.entries) == 0 && len(s.outgoing)+len(s.sent) > 0 {
+		return nil // without a committed message, the turn may be the viewer's
 	}
 	turns := &askedTurns{batches: map[string]bool{}, last: true}
 	for _, entry := range page.entries {
 		switch entry.kind {
 		case timelineInputKind:
 			own := entry.input.sender.identity == nil || *entry.input.sender.identity == *viewer
-			turns.last = own || turns.open && turns.last
-			turns.open = true
+			turns.last = own || turns.open && turns.last && sameOptional(entry.batch, turns.batch)
+			turns.open, turns.batch = true, entry.batch
 			if entry.batch != nil {
 				turns.batches[*entry.batch] = turns.batches[*entry.batch] || own
 			}
@@ -52,8 +54,10 @@ func (s *convSession) askedTurns(page *timelinePage) *askedTurns {
 }
 
 // leavesOutNote is betweenAgents for a note, which also waits for the
-// message that it belongs to. One that was left out does not come back when
-// the viewer's own message joins the turn.
+// message that it belongs to. Only the viewer's own turns have notes: one
+// whose message is not in the page belongs to an older turn or to work that
+// nobody asked for, and would stay below the chat for good. One that was left
+// out does not come back when the viewer's own message joins the turn.
 func (s *convSession) leavesOutNote(turns *askedTurns, note workingItem) bool {
 	if note.batch != nil && s.awaited[*note.batch] > 0 {
 		return true
@@ -61,17 +65,33 @@ func (s *convSession) leavesOutNote(turns *askedTurns, note workingItem) bool {
 	if turns == nil {
 		return false
 	}
-	own, known := turns.last, true
-	if note.batch != nil {
-		own, known = turns.batches[*note.batch]
+	if note.batch == nil {
+		return !turns.open || !turns.last || turns.batch != nil
 	}
+	own, known := turns.batches[*note.batch]
 	if known && !own {
 		if s.leftOut == nil {
 			s.leftOut = map[string]bool{}
 		}
 		s.leftOut[note.id] = true
 	}
-	return s.leftOut[note.id]
+	return !known || s.leftOut[note.id]
+}
+
+// endedWithout: another turn began after these inputs, which have no answer.
+// Their notes stay with them.
+func endedWithout(page *timelinePage, inputs committedBlock) bool {
+	batch, later := page.entries[inputs.start].batch, false
+	if batch == nil {
+		return false
+	}
+	for _, entry := range page.entries[inputs.end:] {
+		if sameOptional(entry.batch, batch) {
+			return false
+		}
+		later = later || entry.kind == timelineInputKind
+	}
+	return later
 }
 
 // leavesOutInput: another agent's message, for a viewer who left those out.

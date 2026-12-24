@@ -473,7 +473,7 @@ func (s *convSession) prepare(a *boardApp, width int) bool {
 		s.stale = true
 	}
 	if s.onlyUs != a.onlyUs {
-		s.onlyUs, s.leftOut, s.stale = a.onlyUs, nil, true
+		s.onlyUs, s.stale = a.onlyUs, true
 		s.giveBack()
 	}
 	look, glyphs, inventory, work := a.look, a.glyphs(), &a.references, a.work.references()

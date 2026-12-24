@@ -788,6 +788,9 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 				}
 				break
 			}
+			if endedWithout(page, block) {
+				s.paintWorking(paint, page.entries[block.start].batch, workingBoundary{})
+			}
 		case committedFinal, committedReply:
 			if entry := page.entries[block.start]; entry.batch != nil {
 				s.paintWorking(paint, entry.batch, workingBoundary{})

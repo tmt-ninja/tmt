@@ -85,8 +85,12 @@ func (f *chatFilm) phase(phase Phase) {
 
 // works is one answer of working.read.
 func (f *chatFilm) works(batch, draft string, tool *workingTool, notes ...string) {
+	var of *string // "" is a note that Core could not tie to a message
+	if batch != "" {
+		of = &batch
+	}
 	for _, note := range notes {
-		f.view.items = append(f.view.items, workingItem{id: note, batch: &batch, text: note + " says what comes next."})
+		f.view.items = append(f.view.items, workingItem{id: note, batch: of, text: note + " says what comes next."})
 	}
 	f.view.draft, f.view.tool = draft, tool
 	view := f.view
@@ -370,6 +374,201 @@ func TestChatReadsOnUntilTheTurnIsSettled(t *testing.T) {
 		}
 		f.shows("note-two", true)
 	})
+}
+
+// Core has a message before the board has its receipt. The history that is
+// read in between waits, so that the message is never there twice, and is read
+// again once the receipt is here.
+func TestChatShowsASentMessageOnce(t *testing.T) {
+	chatFilms(t, func(t *testing.T, size [2]uint16, only bool) {
+		f := newChatFilm(t, size, only, 0)
+		var ticket sendTicket
+		f.step("send", 4, func() { ticket = beginSend(t, f.app, "question-one", frozenNowMS) })
+		f.app.selected.managed, f.app.rowDetails.sentStale = true, true
+		stored := Obj("requestId", "one", "preparedAtMs", Num(frozenNowMS), "text", "question-one", "truncated", false,
+			"messageState", Obj("state", "waiting", "reason", Obj("text", "waiting for delivery")))
+		reads := 0
+		read := func() {
+			for f.draw(); ; f.draw() {
+				if _, due := f.app.selectedJob(); !due {
+					return
+				}
+				if reads++; reads > 20 {
+					t.Fatal("the board reads without a pause")
+				}
+				held := *f.app.selected.requested
+				projection := testProjection(&held, "")
+				if held.sent {
+					projection.sent = []*Object{stored}
+				}
+				if held.pane != nil {
+					projection.pane = &paneObservation{kind: observationObserved, page: held.pane.held}
+				}
+				f.app.selectedDone(held, projection)
+			}
+		}
+		f.step("Core has it", 0, read)
+		if reads == 0 || !f.app.rowDetails.sentStale {
+			t.Errorf("%d reads; the history waits: %t", reads, f.app.rowDetails.sentStale)
+		}
+		f.step("the receipt", 0, func() {
+			f.app.finishedSend(sendCompleted{ticket: &ticket, outcome: sendOutcome{accepted: delivered("one")}, what: "Message", to: "tmt-infra-lead"})
+		})
+		f.step("the history", 0, read)
+		if f.app.rowDetails.sentStale {
+			t.Error("the history was not read again")
+		}
+	})
+}
+
+// With "You + agent", the only updates are those of turns that the viewer
+// asked for, and they stand with their turn. No others stay below the chat.
+func TestChatUpdatesLeaveWithTheirTurn(t *testing.T) {
+	bash := &workingTool{name: "Bash", startedAtMS: oracleNow}
+	other := func(f *chatFilm, batch string) {
+		f.entries = append(f.entries, f.input(batch, batch, timelineOther, "core-1", "do this for "+batch))
+	}
+	mine := func(f *chatFilm, batch string) {
+		f.entries = append(f.entries, f.input(batch, batch, timelineViewer, "Ben", "question-"+batch))
+	}
+	type play struct {
+		name string
+		only bool // from the start
+		run  func(f *chatFilm)
+	}
+	// quiet is a turn whose notes are never there, while it runs and after.
+	quiet := func(f *chatFilm, batch string, notes ...string) {
+		f.t.Helper()
+		f.phase(PhaseWorking)
+		f.refresh(1, func() { f.works(batch, "", bash, notes...) })
+		f.refresh(3, func() { f.works(batch, "", nil) })
+		for _, note := range notes {
+			f.shows(note, false)
+		}
+		f.phase(PhaseIdle)
+		f.refresh(3, func() { f.works(batch, "", nil) })
+		for _, note := range notes {
+			f.shows(note, false)
+		}
+	}
+	for _, p := range []play{
+		{"the turn of another agent", true, func(f *chatFilm) {
+			other(f, "one")
+			quiet(f, "one", "note-a", "note-b", "note-c")
+			f.answer("one", "the answer-one")
+			f.refresh(2, func() { f.works("one", "", nil) })
+			f.shows("note-", false)
+		}},
+		{"a message outside the page", true, func(f *chatFilm) { quiet(f, "gone", "note-a", "note-b") }},
+		{"no batch, after the answer", true, func(f *chatFilm) {
+			mine(f, "one")
+			f.answer("one", "the answer-one")
+			quiet(f, "", "note-a", "note-b")
+		}},
+		{"work that nobody asked for", true, func(f *chatFilm) { quiet(f, "", "note-a", "note-b") }},
+		{"a board opened later", true, func(f *chatFilm) {
+			other(f, "one")
+			f.answer("one", "the answer-one")
+			f.phase(PhaseIdle)
+			f.refresh(3, func() { f.works("", "", nil) })
+			f.view.items = nil
+			f.works("", "", nil, "note-a", "note-b")
+			f.refresh(3, func() { f.works("", "", nil) })
+			f.shows("note-", false)
+		}},
+		{"the filter comes on in the middle", false, func(f *chatFilm) {
+			other(f, "one")
+			f.phase(PhaseWorking)
+			f.refresh(2, func() { f.works("one", "", bash) })
+			f.refresh(1, func() { f.works("one", "", bash, "note-a") })
+			f.shows("note-a", true)
+			f.app.toggleOnlyUs()
+			quiet(f, "one", "note-b")
+			f.shows("note-a", false)
+			f.answer("one", "the answer-one")
+			f.refresh(2, func() { f.works("one", "", nil) })
+			f.shows("note-", false)
+		}},
+		{"the viewer's own turn", true, func(f *chatFilm) {
+			mine(f, "one")
+			f.phase(PhaseWorking)
+			f.refresh(2, func() { f.works("one", "", bash) })
+			f.refresh(1, func() { f.works("one", "", bash, "note-a") })
+			f.shows("note-a", true)
+			f.answer("one", "the answer-one")
+			f.phase(PhaseIdle)
+			f.refresh(2, func() { f.works("one", "", nil) })
+			other(f, "two")
+			quiet(f, "two", "note-b")
+			f.answer("two", "the answer-two")
+			f.refresh(2, func() { f.works("two", "", nil) })
+			f.shows("note-b", false)
+			f.above("question-one", "note-a", "the answer-one")
+		}},
+		{"the viewer joins the turn of another agent", true, func(f *chatFilm) {
+			other(f, "one")
+			quiet(f, "one", "note-a")
+			f.entries = append(f.entries, f.input("joined", "one", timelineViewer, "Ben", "question-one"))
+			f.phase(PhaseWorking)
+			f.refresh(2, func() { f.works("one", "", bash) })
+			f.refresh(1, func() { f.works("one", "", bash, "note-b") })
+			same := func() {
+				f.t.Helper()
+				f.shows("note-a", false)
+				f.shows("note-b", true)
+			}
+			same()
+			// The filter off and on again gives the same chat.
+			f.app.toggleOnlyUs()
+			f.draw()
+			f.shows("note-a", true)
+			f.app.toggleOnlyUs()
+			f.draw()
+			same()
+			f.answer("one", "the answer-one")
+			f.phase(PhaseIdle)
+			f.refresh(2, func() { f.works("one", "", nil) })
+			same()
+			f.above("question-one", "note-b", "the answer-one")
+		}},
+		{"the viewer's own turn, interrupted", true, func(f *chatFilm) {
+			mine(f, "one")
+			f.phase(PhaseWorking)
+			f.refresh(3, func() { f.works("one", "", bash) })
+			f.refresh(1, func() { f.works("one", "", bash, "note-a") })
+			f.phase(PhaseIdle)
+			f.refresh(3, func() { f.works("one", "", nil) })
+			other(f, "two")
+			quiet(f, "two", "note-b")
+			mine(f, "three")
+			f.answer("three", "the answer-three")
+			f.refresh(2, func() { f.works("three", "", nil) })
+			f.above("question-one", "note-a", "question-three", "the answer-three")
+		}},
+	} {
+		for _, size := range [][2]uint16{{160, 44}, {80, 60}} {
+			t.Run(fmt.Sprintf("%s %dx%d", p.name, size[0], size[1]), func(t *testing.T) { p.run(newChatFilm(t, size, p.only, 0)) })
+		}
+	}
+}
+
+// refresh is pass after a change that the board was told of.
+func (f *chatFilm) refresh(seconds int, works func()) {
+	f.t.Helper()
+	f.app.snapshotApplied()
+	f.pass(seconds, works)
+}
+
+// above checks that these texts are on the screen, one below the other.
+func (f *chatFilm) above(texts ...string) {
+	f.t.Helper()
+	for index, text := range texts {
+		row, here := f.rows[text]
+		if !here || index > 0 && row <= f.rows[texts[index-1]] {
+			f.t.Errorf("want %q one below the other:\n%s", texts, strings.Join(f.screen, "\n"))
+			return
+		}
+	}
 }
 
 // Without the header above it, the view holds on to the next one in view. At
