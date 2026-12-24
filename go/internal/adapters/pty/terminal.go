@@ -82,12 +82,26 @@ func openTerminalState(ctx context.Context, root home.Root, identity core.Identi
 		return nil, TerminalState{}, ErrTerminalUnverified
 	}
 	return inspectMember(ctx, root, binding, runningOnly, func(ctx context.Context, answer ptyprotocol.ControlReply) (core.EndpointProbe, error) {
-		probe, err := verifyTerminal(ctx, identity, binding, answer, runner)
-		if TerminalSilent(err) {
+		reads := &timedReads{Process: runner}
+		probe, err := verifyTerminal(ctx, identity, binding, answer, reads)
+		if err != nil && reads.late {
 			err = &HostFailure{IO: ErrHostBusy} // The supervisor did answer.
 		}
 		return probe, err
 	})
+}
+
+// timedReads notes that a process read came too late. The proofs above it
+// answer only "unverified" for that.
+type timedReads struct {
+	ports.Process
+	late bool
+}
+
+func (r *timedReads) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
+	bounded, err := r.Process.Run(ctx, spec)
+	r.late = r.late || errors.Is(err, context.DeadlineExceeded)
+	return bounded, err
 }
 
 // SnapshotMember is native PtyDriver::snapshot (host/pty.rs:545-636) of a
