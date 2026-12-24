@@ -37,7 +37,7 @@ for (const width of [1440, 390])
       await expect(replies.locator('code')).toBeHidden();
       await name.click();
       await expect(name).toHaveAttribute('aria-expanded', 'true');
-      await expect(replies).toContainText('Default 5 seconds · Takes effect: for the next reply.');
+      await expect(replies).toContainText('Default: 5 seconds · Takes effect: for the next reply.');
       await expect(replies.locator('code')).toHaveText(
         'tmt config set notifications.replyBatchWindowMs 5000 --global',
       );
