@@ -49,9 +49,10 @@ async function openAlpha(page: Page) {
   await app(page).getByRole('link', { name: 'Alpha plan' }).click();
   await expect.poll(() => page.evaluate(() => window.pageOpens.length)).toBe(1);
 }
-/** Runs the clock until the frame has given way: at most the 300 ms React holds a waiting screen. */
+/** Runs the clock until the frame has given way: at most the 300 ms React holds a waiting screen,
+ * counted from its drawing just after the clock stood still, so one step more. */
 async function gone(page: Page) {
-  for (let ran = 0; ran < 300 && (await frame(page).count()); ran += 50) {
+  for (let ran = 0; ran <= 300 && (await frame(page).count()); ran += 50) {
     // What was released reaches the screen without the clock.
     await expect(frame(page))
       .toHaveCount(0, { timeout: 200 })
