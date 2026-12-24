@@ -3352,6 +3352,13 @@ export function useBlockEditing(
     pick,
     hover,
     closeMenu,
+    selection,
+    select: setSelection,
+    /** The text the person types in; none while blocks are selected or nothing is. */
+    typingIn: () => {
+      const current = sync.current;
+      return current && { id: current.id, cell: current.cell };
+    },
     selected,
     selectionFocus: selection?.focus,
     selectionStill: selection?.still,
