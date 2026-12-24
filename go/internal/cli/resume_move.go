@@ -131,7 +131,7 @@ func (app application) runResumeMove(ctx context.Context, root home.Root, inv in
 	lost := func(failure *output.Failure) int {
 		if other := bindings.startedInstead(ctx, snapshot.Identity.ID, checked); other != nil {
 			if effect == effectOldStopped {
-				other.Message += " The old agent was stopped."
+				other.Message = "The old agent was stopped. " + other.Message
 			}
 			return app.refuseLaunch(stdout, stderr, other)
 		}

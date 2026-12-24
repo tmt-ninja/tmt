@@ -820,9 +820,6 @@ func (b bindingCLI) reserveBinding(ctx context.Context, selected bindingSelectio
 		if selected.guardedName && current.identity != nil {
 			return bindingNameTaken(selected.name.DisplayName())
 		}
-		if err := b.stillReplaceable(tx, current.binding, selected.moving); err != nil {
-			return err
-		}
 		if !sameBindingEntryForCLI(existing, current) && !sameMovedEntry(existing, current, selected.moving) ||
 			(selected.autoNamed && current.identity != nil) {
 			return bindingUnverified()
@@ -1207,16 +1204,16 @@ func movedBinding(binding *core.Binding, stopped *replacedAgent) bool {
 // replacedAgent is the ended agent whose binding a start takes over.
 type replacedAgent struct {
 	agent core.ProcessIncarnation
-	// starting is the launcher that the check found in that binding and proved
-	// gone, or nil. Any other one belongs to a start that came first.
+	// starting is the launcher that the check found in that binding, or nil: one
+	// that is gone, or the ended agent's own. Any other one came first.
 	starting *core.ProcessIncarnation
 }
 
 // stillReplaceable compares the member's binding with the rows that were
-// checked. A start in the member's own pane keeps the binding and shows only
-// its launch until its agent is recorded. The write that takes the binding over
-// calls this, and a launch in the old binding is refused after that write: of
-// two starts exactly one wins.
+// checked, in the write that takes the binding over. A start in the member's own
+// pane keeps that binding and shows only its launch until its agent is recorded.
+// A launch that commits first is found here, and one that comes later no longer
+// finds its binding: of two starts exactly one wins.
 func (b bindingCLI) stillReplaceable(tx ports.StoreTx, current *core.Binding, moving *replacedAgent) error {
 	if moving == nil || current == nil {
 		return nil
