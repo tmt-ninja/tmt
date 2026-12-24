@@ -5,10 +5,12 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,13 +68,34 @@ func (p person) shows(text string) {
 	p.w.until("showing "+text, func() bool { return strings.Contains(p.w.server.Run("capture-pane", "-p", "-t", p.pane), text) })
 }
 
+// typed numbers the commands of a test, so that the screen of the last command
+// is never read as the answer of the next one.
+var typed atomic.Int64
+
 // answers types a command that asks, and the answer.
 func (p person) answers(command, question, answer string) {
 	p.w.t.Helper()
-	p.w.say(p.pane, "clear; "+flavor.Binary+" "+command)
-	p.shows(question)
-	p.shows("[y/N]")
+	number := typed.Add(1)
+	p.w.say(p.pane, fmt.Sprintf("clear; echo asks:$((%d)).; %s %s", number, flavor.Binary, command))
+	p.w.until("asking "+question, func() bool {
+		screen := p.w.server.Run("capture-pane", "-p", "-t", p.pane)
+		return strings.Contains(screen, fmt.Sprintf("asks:%d.", number)) && strings.Contains(screen, question) && strings.Contains(screen, "[y/N]")
+	})
 	p.w.say(p.pane, answer)
+}
+
+// ran types a command and returns its exit status with the screen it left.
+func (p person) ran(command string) (status, screen string) {
+	p.w.t.Helper()
+	number := typed.Add(1)
+	p.w.say(p.pane, fmt.Sprintf("clear; %s; echo ended:$((%d)):$?.", command, number))
+	p.w.until("ended "+command, func() bool {
+		screen = p.w.server.Run("capture-pane", "-p", "-t", p.pane)
+		_, rest, ended := strings.Cut(screen, fmt.Sprintf("ended:%d:", number))
+		status, _, _ = strings.Cut(rest, ".")
+		return ended
+	})
+	return status, screen
 }
 
 // reset is the board's reset, which Core takes only from a person: it reads
@@ -108,8 +131,8 @@ func (p person) agrees(id any, seen []string) (answer terminalAnswer) {
 func TestAMembersShellStartsItsAgent(t *testing.T) {
 	w := newBuiltInWorld(t, "worker")
 	id := map[string]any{"identityId": w.member("worker").ID}
-	view := w.person().pane
-	other := w.person()
+	viewer, other := w.person(), w.person()
+	view := viewer.pane
 	screen := func() string { return w.server.Run("capture-pane", "-p", "-t", view) }
 	shows := func(text string) {
 		t.Helper()
@@ -120,12 +143,14 @@ func TestAMembersShellStartsItsAgent(t *testing.T) {
 		w.until("started", func() bool { return len(w.starts()) == count })
 	}
 	// answers types one command in the shell and reads what it wrote.
-	answers := func(command string, status string, words ...string) {
+	answers := func(command string, want string, words ...string) {
 		t.Helper()
-		w.say(view, "clear; "+command+"; echo status:$?.")
-		shows("status:" + status + ".")
+		status, text := viewer.ran(command)
+		if status != want {
+			t.Fatalf("%s ended with %s, want %s:\n%s", command, status, want, text)
+		}
 		for _, word := range words {
-			if text := screen(); !strings.Contains(text, word) {
+			if !strings.Contains(text, word) {
 				t.Fatalf("%s does not say %q:\n%s", command, word, text)
 			}
 		}
@@ -344,16 +369,13 @@ func TestAnotherTerminalIsNotTheMember(t *testing.T) {
 	if worker.Foreground != "shell" || worker.Socket == "" {
 		t.Fatalf("no shell in worker's terminal: %+v", worker)
 	}
-	view := w.person().pane
-	screen := func() string { return w.server.Run("capture-pane", "-p", "-t", view) }
+	viewer := w.person()
 	for _, entry := range []string{"TMT_PTY_PANE=" + worker.Pane, "TMT_PTY_SOCKET=" + worker.Socket} {
-		w.say(view, "export '"+entry+"'")
+		w.say(viewer.pane, "export '"+entry+"'")
 	}
-	w.say(view, "unset TMUX TMUX_PANE")
+	w.say(viewer.pane, "unset TMUX TMUX_PANE")
 	for _, command := range []string{"whoami", "resume", "this worker", "unbind"} {
-		w.say(view, "clear; "+flavor.Binary+" "+command+"; echo status:$?.")
-		w.until("answered", func() bool { return strings.Contains(screen(), "status:") && !strings.Contains(screen(), "status:$") })
-		if text := screen(); strings.Contains(text, "status:0.") {
+		if status, text := viewer.ran(flavor.Binary + " " + command); status == "0" {
 			t.Fatalf("tmt %s passed as worker:\n%s", command, text)
 		}
 	}
