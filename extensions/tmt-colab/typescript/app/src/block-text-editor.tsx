@@ -111,7 +111,10 @@ function pointerOffset(root: HTMLElement, text: string, x: number, y: number): n
 }
 /** The DOM selection in `root` as scalar offsets into `text`: where it starts and ends (the caret
  * is `at`, its anchor), or the text's end when there is none. */
-function domRange(root: HTMLElement, text: string): { at: number; from: number; to: number } {
+export function domRange(
+  root: HTMLElement,
+  text: string,
+): { at: number; from: number; to: number } {
   const selection = root.ownerDocument.getSelection();
   const end = [...text].length;
   if (!selection || selection.rangeCount === 0 || !root.contains(selection.anchorNode))

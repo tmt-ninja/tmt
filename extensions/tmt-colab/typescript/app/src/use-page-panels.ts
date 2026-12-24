@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PageHeaderAction } from './page-header-actions.js';
+import { leftPages } from './left-pages.js';
 
 type PagePanel = PageHeaderAction | 'reference';
 const PANEL_KEY = 'tmt:colab:side-panel';
@@ -48,22 +49,34 @@ export function usePagePanels(pageId: string, binding: unknown, embedded: boolea
   const [chatOpened, setChatOpened] = useState(panel === 'chat');
   const [chatActivation, setChatActivation] = useState<ChatActivation>();
   const [activeThread, setActiveThread] = useState<string | null>(null);
+  /** The page `activeThread` is of: another page is drawn once before the effect below runs. */
+  const [threadPage, setThreadPage] = useState(pageId);
   // Comments shows its cards over the last thread's view, which stays mounted and hidden, so a
   // draft, a send in flight or a failed row survives a trip to the list (#7089).
   const [listing, setListing] = useState(panel === 'comments');
   const shown = useRef(panel);
   shown.current = panel;
+  const discussion = useRef({ thread: activeThread, listing });
+  discussion.current = { thread: activeThread, listing };
   useEffect(() => {
     if (panel !== 'chat') setChatActivation(undefined);
   }, [panel]);
   useEffect(() => setChatActivation(undefined), [binding]);
   useEffect(() => {
-    const saved = embedded ? null : windowPanel();
-    setActiveThread(null);
+    // Its tab gives a page back with the discussion it was left with (#9145).
+    const left = embedded ? undefined : leftPages.take(pageId, 'discussion');
+    const saved = left ? 'comments' : embedded ? null : windowPanel();
+    setActiveThread(left?.thread ?? null);
+    setThreadPage(pageId);
     setPanel(saved);
-    setListing(saved === 'comments');
+    setListing(left ? left.listing : saved === 'comments');
     setChatOpened(saved === 'chat');
     setChatActivation(undefined);
+    if (embedded) return;
+    return () =>
+      leftPages.note(pageId, {
+        discussion: shown.current === 'comments' ? discussion.current : undefined,
+      });
   }, [pageId, embedded]);
 
   const actions = useMemo(() => {
@@ -121,5 +134,12 @@ export function usePagePanels(pageId: string, binding: unknown, embedded: boolea
       setActiveThread,
     };
   }, [embedded]);
-  return { panel, chatOpened, chatActivation, activeThread, listing, ...actions };
+  return {
+    panel,
+    chatOpened,
+    chatActivation,
+    activeThread: threadPage === pageId ? activeThread : null,
+    listing,
+    ...actions,
+  };
 }
