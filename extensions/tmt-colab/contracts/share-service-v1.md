@@ -195,6 +195,8 @@ holds except for the following. `extensions/tmt-colab/worker/README.md` has the 
 - **Publishing in pieces.** `PUT /owner/pages/<page ID>/files/<id>` brings the bytes of one file with `X-Content-SHA256` in lowercase hex. Then
   `POST /owner/pages/<page ID>` with JSON `{title[, icon], blocks, addresses, files:[{id, name, bytes, sha256}]}` makes all of it visible at once. Each may be sent
   again. Files whose page never comes go 24 hours after the last one. 409 `SHARE_INCOMPLETE` means that a file did not come.
+- **A visitor's file** comes as bytes too: `PUT /api/guest/<page ID>/files/<id>` with `X-Content-SHA256` and the percent-encoded name in `X-Colab-Name`. `GET /api/guest/<page ID>`
+  says so with `stream:true`.
 - `GET /owner/pages/<page ID>` has `sha256` for each file, and a file that does not match is not taken home.
 - **Its own daily limits** end with 429 `SHARE_DAILY_LIMIT` and `Retry-After` until midnight UTC, before Cloudflare's.
 - **Shut down** (`CLOSED`), it answers guests, uploads and publishing with 503 `SHARE_CLOSED` and closes connections. Reading, ending and removing go on for whoever shares.
