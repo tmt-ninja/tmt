@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
+import { setSuspended } from '../src/page-visibility.js';
 import { AttachmentDraft } from '../src/attachment-draft.js';
 import { uploadBlockFile } from '../src/block-uploads.js';
 import type { Bootstrap, PageInfo } from '../src/bootstrap.js';
@@ -3937,7 +3938,28 @@ it('a burst of admitted page observations coalesces details reads and rejects th
   }
 });
 
-for (const { name, answers, states } of [
+for (const { name, answers, states, changes } of [
+  {
+    name: 'a page that moved during the read is read again',
+    answers: ['moved', { known: true, state: 'discussing' }],
+    states: ['discussing'],
+  },
+  {
+    name: 'a later read keeps the status while the page moves',
+    answers: [{ known: true, state: 'discussing' }, 'moved', { known: true, state: 'working' }],
+    states: ['discussing', 'working'],
+    changes: true,
+  },
+  {
+    name: 'a page that moves during every read keeps the status until a read has it',
+    answers: [
+      { known: true, state: 'discussing' },
+      ...Array<'moved'>(6).fill('moved'),
+      { known: true, state: 'working' },
+    ],
+    states: ['discussing', 'working'],
+    changes: true,
+  },
   {
     name: 'a busy serve\'s "not known" is asked again and never shown',
     answers: [
@@ -3952,14 +3974,20 @@ for (const { name, answers, states } of [
     answers: [{ known: false, state: 'unknown' }],
     states: ['unknown'],
   },
-] as const)
-  it(`the first work facts: ${name} (#9155)`, async () => {
+] as {
+  name: string;
+  answers: ('fail' | 'moved' | { known: boolean; state: string })[];
+  states: string[];
+  changes?: true;
+}[])
+  it(`the work facts: ${name} (#9155, #9224)`, async () => {
     const pageId = '10000000-0000-4000-8000-000000000009';
     let reads = 0;
     vi.stubGlobal('fetch', (input: URL | RequestInfo) => {
       if (!String(input).includes('/api/work-facts')) return new Promise<Response>(() => {});
       const answer = answers[Math.min(reads++, answers.length - 1)]!;
       if (answer === 'fail') return Promise.reject(new Error('offline'));
+      if (answer === 'moved') return Promise.resolve(new Response('', { status: 409 }));
       return Promise.resolve(
         new Response(JSON.stringify({ pageId, ...answer, pulls: [], activity: null, asOfMs: 0 })),
       );
@@ -3984,9 +4012,60 @@ for (const { name, answers, states } of [
     );
     try {
       await vi.waitFor(() => expect(seen.at(-1)).toBe(states[0]), { timeout: 3000 });
+      if (changes) {
+        connections
+          .at(-1)!
+          .publish({ source: 'changed', title: 'Page', state: 'todo', pageState: 'todo' });
+        await vi.waitFor(() => expect(seen.at(-1)).toBe(states.at(-1)), { timeout: 4000 });
+      }
       expect([...new Set(seen.filter((state) => state !== undefined))]).toEqual(states);
     } finally {
       unsubscribe();
       live.close();
     }
   });
+
+it('a page that keeps moving is not read while it is hidden or after it is left (#9224)', async () => {
+  const pageId = '10000000-0000-4000-8000-000000000009';
+  let reads = 0;
+  vi.useFakeTimers();
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
+  vi.stubGlobal('fetch', (input: URL | RequestInfo) => {
+    if (!String(input).includes('/api/work-facts')) return new Promise<Response>(() => {});
+    reads++;
+    return Promise.resolve(new Response('', { status: 409 }));
+  });
+  const live = new Live(
+    new URL('https://example.test/colab/'),
+    {
+      space: 'space',
+      revision: '1',
+      owner: new Uint8Array(32),
+      projects: [],
+      projectPins: { names: [], automatic: true },
+      pages: [],
+    } as Bootstrap,
+    { deviceId: 'device' } as Registration,
+    { pageId, epoch: '1', sharing: 'private' } as PageInfo,
+  );
+  const readsIn = async (ms: number) => {
+    const before = reads;
+    await vi.advanceTimersByTimeAsync(ms);
+    return reads - before;
+  };
+  try {
+    expect(await readsIn(5000)).toBeGreaterThan(4);
+    setSuspended(true);
+    // The read under way ends; no other follows.
+    await readsIn(2000);
+    expect(await readsIn(60_000)).toBe(0);
+    setSuspended(false);
+    expect(await readsIn(5000)).toBeGreaterThan(4);
+    live.close();
+    expect(await readsIn(60_000)).toBe(0);
+  } finally {
+    setSuspended(false);
+    live.close();
+    vi.useRealTimers();
+  }
+});

@@ -22,6 +22,10 @@ export async function watchLayout(page: Page) {
 /** Drain an independent phase after paint. CLS is the largest session, with
  * less than a second between changes and less than five seconds in total. What moved goes to the log. */
 export async function layoutShift(page: Page) {
+  return (await shifts(page)).peak;
+}
+
+async function shifts(page: Page) {
   const { peak, moved } = await page.evaluate(async () => {
     await document.fonts.ready;
     await new Promise<void>((resolve) =>
@@ -35,7 +39,7 @@ export async function layoutShift(page: Page) {
     for (const event of (window as Observed).takeShifts()) {
       if (event.hadRecentInput) continue;
       for (const { node, previousRect: from, currentRect: to } of event.sources) {
-        const name = node instanceof Element ? `${node.tagName}.${node.className}` : node?.nodeName;
+        const name = `${node instanceof Element ? `${node.tagName}.${node.className}` : node?.nodeName} "${node?.textContent?.trim().slice(0, 40) ?? ''}"`;
         moved.push(
           `${name} ${[from.x, from.y, from.width, from.height]} -> ${[to.x, to.y, to.width, to.height]}`,
         );
@@ -50,10 +54,18 @@ export async function layoutShift(page: Page) {
     }
     return { peak, moved };
   });
-  if (peak) console.log(`layout shift ${peak}: ${moved.join('; ')}`);
-  return peak;
+  const what = moved.join('; ');
+  if (peak) console.log(`layout shift ${peak}: ${what}`);
+  return { peak, what };
 }
 
 export async function expectStableLayout(page: Page, phase: string) {
-  expect(await layoutShift(page), phase).toBeLessThanOrEqual(0.05);
+  const { peak, what } = await shifts(page);
+  expect(peak, `${phase}: ${what}`).toBeLessThanOrEqual(0.05);
+}
+
+/** Nothing moved at all; a failure names what did (#9224). */
+export async function expectNoShift(page: Page, phase: string) {
+  const { peak, what } = await shifts(page);
+  expect(peak, `${phase}: ${what}`).toBe(0);
 }

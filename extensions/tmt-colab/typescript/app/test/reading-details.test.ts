@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import {
+  readWorkFacts,
   ReadingDetailsQueue,
   ProgressReads,
   readingDetails,
@@ -326,4 +327,28 @@ it('does not lose an invalidation between a settled read and its completion clea
   await first;
   await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
   reads.close();
+});
+
+it('reads a moved page again, and sends a change of the exclusions once (#9224)', async () => {
+  const pageId = '10000000-0000-4000-8000-000000000009';
+  let answers = [409, 200];
+  let sent = 0;
+  vi.stubGlobal('fetch', () => {
+    sent++;
+    const status = answers.shift()!;
+    const facts = { pageId, known: true, state: 'working', pulls: [], activity: null, asOfMs: 0 };
+    return Promise.resolve(new Response(status === 200 ? JSON.stringify(facts) : '', { status }));
+  });
+  const mount = new URL('https://example.test/colab/');
+  try {
+    expect((await readWorkFacts(mount, pageId)).state).toBe('working');
+    expect(sent).toBe(2);
+    sent = 0;
+    answers = [409, 200];
+    const exclusion = { url: 'https://github.com/a/b/pull/1', ignore: true };
+    await expect(readWorkFacts(mount, pageId, undefined, { exclusion })).rejects.toThrow();
+    expect(sent).toBe(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -269,6 +269,21 @@ IDs are never reused. A removed case leaves a gap.
 - **Reproduce:** On published alpha.764 both unlocked controls passed. In all four locked trials
   the editor lost focus and none of the letters appeared or were saved (#9133).
 
+### QA-076 Read a page's status while an agent changes it
+
+- **Kind:** visual
+- **Severity:** medium
+- **Steps:**
+  1. Open a page of blocks with an open to-do. Note the status word under the title.
+  2. Have an agent lock a paragraph, change it and release the lock at once, ten times in a row.
+     Watch the row under the title.
+  3. Wait ten seconds without another change.
+  4. Repeat at 390 px.
+- **Expected:** The status word never turns into "Status unknown", and the row under the title does
+  not move. After step 3 the word is right without a reload.
+- **Automated by:** `test/live.test.ts` for the status, `acceptance/block-locks.spec.ts` for the
+  movement (#9224).
+
 ### QA-060 Walk and select over blocks with the keys and the mouse
 
 - **Kind:** functional

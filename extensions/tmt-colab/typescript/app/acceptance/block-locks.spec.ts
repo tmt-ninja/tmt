@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
-import { layoutShift, watchLayout } from '../test/layout-shift.js';
+import { expectNoShift, layoutShift, watchLayout } from '../test/layout-shift.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { freePort } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
@@ -126,7 +126,7 @@ test('a person sees where an agent works, from the lock to the change', async ({
         await page.screenshot({ path: info.outputPath(`${step}-${name}.png`) });
       });
     const still = (phase: string) =>
-      each(async ({ page, name }) => expect(await layoutShift(page), `${phase} ${name}`).toBe(0));
+      each(({ page, name }) => expectNoShift(page, `${phase} ${name}`));
 
     // 5: without a lock the change is refused, and the message is the command to run.
     const change = ['block', 'text', id, kept, '--find', 'a reload keeps them'];

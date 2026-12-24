@@ -9,7 +9,8 @@ import {
   type PageState,
 } from './bootstrap.js';
 import { validReadingId } from './reading-link.js';
-import { jsonResponse } from './registration.js';
+import { waitReadmitDelay } from './readmit.js';
+import { AdmissionRefusedError, jsonResponse } from './registration.js';
 
 export const READING_DETAILS_BYTES = 192 * 1024;
 export const READING_DETAILS_PAGES = 20;
@@ -64,7 +65,27 @@ export interface WorkFactOptions {
   blockId?: string;
   exclusion?: { url: string; ignore: boolean };
 }
+/** The serve refused a read because the page changed during it. */
+export const pageMoved = (error: unknown) =>
+  error instanceof AdmissionRefusedError && error.status === 409;
+/** A read that met another change is made again (#9224). A change of the exclusions is sent once. */
 export async function readWorkFacts(
+  mount: URL,
+  pageId: string,
+  signal?: AbortSignal,
+  options?: WorkFactOptions,
+): Promise<WorkFactView> {
+  for (const delay of options?.exclusion ? [] : [100, 250, 500]) {
+    try {
+      return await requestWorkFacts(mount, pageId, signal, options);
+    } catch (error) {
+      if (!pageMoved(error)) throw error;
+    }
+    await waitReadmitDelay(delay, signal ?? new AbortController().signal);
+  }
+  return requestWorkFacts(mount, pageId, signal, options);
+}
+async function requestWorkFacts(
   mount: URL,
   pageId: string,
   signal?: AbortSignal,
