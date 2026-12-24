@@ -252,18 +252,26 @@
 }
 .tmt-settings-value {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 11.5rem;
+  grid-template-columns: minmax(0, 1fr) fit-content(11.5rem);
   grid-template-rows: auto 1fr;
   column-gap: var(--tmt-ui-space-l);
   padding-block: var(--tmt-ui-space-m);
   border-top: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+}
+/* What can change here has a fixed width, so "Saved" and a new value never break a sentence anew. */
+.tmt-settings-value[data-kind='number'] {
+  grid-template-columns: minmax(0, 1fr) 11.5rem;
+}
+.tmt-settings-value[data-kind='switch'] {
+  grid-template-columns: minmax(0, 1fr) 7.5rem;
 }
 .tmt-settings-value[hidden],
 .tmt-settings-value-body[hidden],
 .tmt-settings-value-problem[hidden] {
   display: none;
 }
-.tmt-settings-card > .tmt-ui-card-title + .tmt-settings-value {
+/* The first row that a search leaves has the space of the title, not a line. */
+.tmt-settings-value:nth-child(1 of .tmt-settings-value:not([hidden])) {
   margin-top: var(--tmt-ui-space-s);
   border-top: 0;
 }

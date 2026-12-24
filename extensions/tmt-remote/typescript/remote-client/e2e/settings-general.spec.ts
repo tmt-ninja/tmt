@@ -77,6 +77,7 @@ test('search looks into the folded group and leaves it as it was', async ({ page
   await expect(page.locator('.tmt-settings-value:visible')).toHaveCount(1);
   await expect(row(page, 'experimental.channel')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Messages', exact: true })).toBeHidden();
+  await expect(row(page, 'experimental.channel')).toHaveCSS('border-top-width', '0px');
   await capture(page, 'search-1440-light');
   await search.fill('no such words');
   await expect(page.getByText('No setting matches.')).toBeVisible();
