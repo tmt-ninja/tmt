@@ -23,6 +23,8 @@ const provenance = vi.hoisted(() => ({
   priorOwnerOnly: false,
   cursors: [] as unknown[],
   refusal: undefined as Error | undefined,
+  /** A catch-up whose plaintext opens later. */
+  held: undefined as { opened: Promise<Uint8Array>; more?: boolean; fails?: boolean } | undefined,
 }));
 vi.mock('../src/fold.js', () => ({
   Fold: class {
@@ -41,7 +43,7 @@ vi.mock('../src/fold.js', () => ({
 vi.mock('../src/catchup.js', () => ({
   Catchup: class {
     baselineIdentity = null;
-    updates = [];
+    updates: { update: Uint8Array }[] = [];
     checkpoints = [];
     baseline = provenance.baseline
       ? {
@@ -54,9 +56,17 @@ vi.mock('../src/catchup.js', () => ({
       : null;
     async admitValue() {
       if (provenance.refusal) throw provenance.refusal;
-      return true;
+      if (!provenance.held) return true;
+      const { opened, more, fails } = provenance.held;
+      const update = await opened;
+      this.updates.push({ update });
+      if (fails) throw new Error('Invalid sync value');
+      return !more;
     }
-    close() {}
+    close() {
+      for (const { update } of this.updates) update.fill(0);
+      this.updates = [];
+    }
   },
 }));
 vi.mock('../src/objects.js', async (original) => ({
@@ -124,6 +134,7 @@ afterEach(() => {
   provenance.priorOwnerOnly = false;
   provenance.cursors = [];
   provenance.refusal = undefined;
+  provenance.held = undefined;
   closedFolds.mockClear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -540,6 +551,36 @@ it.each([
     expect(error instanceof ResumeRejected).toBe(fresh);
     // Whatever ended it, the connection closes the decoder it was given.
     expect(closedFolds).toHaveBeenCalledOnce();
+  },
+);
+
+it.each([
+  ['with more to come', { more: true }],
+  ['as the last one', {}],
+  ['and fails', { fails: true }],
+])(
+  'wipes what a catch-up frame opens after the page was left, %s (#9038)',
+  async (_name, how) => {
+    const { connection: first } = await open(false, undefined, { retain: vi.fn() });
+    const opening = Promise.withResolvers<Uint8Array>();
+    provenance.held = { opened: opening.promise, ...how };
+    const connection = new Connection(
+      first.admission,
+      new URL('https://example.test/colab/'),
+      'private',
+      vi.fn(),
+      vi.fn(),
+    );
+    connection.ready.catch(() => {});
+    calls.length = 0;
+    Socket.current.receive({ ...scope, type: 'catchup', streams: [], more: false });
+    await new Promise((resolve) => setTimeout(resolve));
+    connection.close();
+    const late = new Uint8Array([7, 7]);
+    opening.resolve(late);
+    await vi.waitFor(() => expect([...late]).toEqual([0, 0]));
+    expect(calls).not.toContain('fold');
+    first.close();
   },
 );
 

@@ -628,13 +628,16 @@ export class Connection {
         if (!this.#resume || !(error instanceof Error) || classify(error).cause !== 'generic')
           throw error;
         throw new ResumeRejected('Retained state does not fit', { cause: error });
+      } finally {
+        // Closed meanwhile: what was opened since is wiped too.
+        if (this.#stopped) this.#catchup.close();
       }
+      // Left meanwhile, the kept state is no longer this connection's.
+      requireValue(!this.#stopped);
       if (!whole) return;
       if (!this.admission.root) throw new Error(strings.noWraps);
       const updates = this.#catchup.updates;
       try {
-        // Left meanwhile: the kept state is no longer this connection's.
-        requireValue(!this.#stopped);
         const baseline = this.#catchup.baseline;
         const resume = this.#resume;
         if (resume && !this.fold.idle) throw new ResumeRejected('Retained decoder ended');
