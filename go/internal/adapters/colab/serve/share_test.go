@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -765,5 +766,26 @@ func TestABackupOfARunningShareServiceStarts(t *testing.T) {
 	}
 	if _, err = BackupShare(t.Context(), start(t).root, exe, newShareFolder(t)); !errors.Is(err, ErrBackup) {
 		t.Fatal("a normal Colab was copied as a service")
+	}
+}
+
+// fullDisk is a store for files on a disk without room.
+type fullDisk struct{ FileStore }
+
+func (fullDisk) Put(string, []byte) error { return &os.PathError{Op: "write", Err: syscall.ENOSPC} }
+
+func TestAPageWhoseFilesFindNoRoomIsNotPublished(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	whole := object{"title": "Plan", "blocks": planBlocks(t), "addresses": []givenAddress{givenLink(editLink, true, "browser", "")}}
+	files := map[string][]byte{id(pictureID): picture}
+	folder := s.files
+	s.files = fullDisk{folder}
+	if code, raw := s.post(sharedPageID, whole, files); code != 507 || string(raw) != `{"code":"SHARE_DISK"}` {
+		t.Fatal(code, string(raw))
+	}
+	s.read(404)
+	s.files = folder
+	if code, raw := s.post(sharedPageID, whole, files); code != 204 {
+		t.Fatal(code, string(raw))
 	}
 }

@@ -573,6 +573,10 @@ group and socket after stop.
   database would take `colabstore`'s place and file storage the place of Remote's attachment files. Several
   serves on one database would need a lease with a number that grows with each owner, checked by the store
   inside every write transaction, so that a serve that lost the lease cannot write (#8232).
+- A share service is a `serve.Server` with a space of its own and no Remote, devices or agents. `serve/share_service.go`
+  opens and runs it, `share_door.go` and `share_owner.go` are all it answers, `share_store.go` has its folder and files, and
+  `pagestore/addresses.go` its addresses. Its browsers use the connection of Remote's guests (`serve/guest.go`). The command
+  exists only in a build with the tag `colabshare`. The [contract](../../../../extensions/tmt-colab/contracts/share-service-v1.md) has the behavior.
 - **The page store is off until the owner moves all block pages.** Under the serve lock, `serve/page_move.go` backs up the space and publishes one settings marker after verification in either direction. Its rules are in `colabschema` (`delta.go`, `page_change.go`,
   `page_trash.go`), its owner in `pageowner`, its tables and key in `pagestore`; the
   [contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#the-page-store-8101) has the behavior.

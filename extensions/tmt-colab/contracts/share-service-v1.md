@@ -24,7 +24,7 @@ same folder does not start, nor does one that cannot write there, and each says 
 
 - **The folder is as secret as the pages.** It holds every key. All files have mode 0600.
 - **Confirmed means on the disk.** Nobody hears of a change, a comment, an address or its end before it is stored, as
-  [a change](colab-v1.md#a-change) says. When the disk is full or read-only, the write is refused with `SHARE_DISK`, also in `page-refused` and `commented`. A file is written and synced, and so is its folder, before the page that shows it.
+  [a change](colab-v1.md#a-change) says. When the disk is full or read-only, the write is refused with `SHARE_DISK`, also in `page-refused` and `commented`. Until there is room again, a page whose newest text is not yet in both databases cannot be read or joined either; nothing of it is lost. A file is written and synced, and so is its folder, before the page that shows it.
 - **After a stop or a kill** everything confirmed is there, and an ended address stays ended.
 - **A start from a backup or a copy** brings everything back as it was then. An address that was ended later is open again. The start says how
   many addresses are open.
