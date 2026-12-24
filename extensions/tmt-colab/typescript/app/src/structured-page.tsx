@@ -35,6 +35,7 @@ import {
   BrowserNotice,
 } from '@tmt/browser-ui/react';
 import { createPortal, flushSync } from 'react-dom';
+import { unfinishedPage } from './whole-page.js';
 import { seenBlocks, trial } from './zz-trial.js';
 import { isTopic, topicMembers } from './topics.js';
 import { Copy, MessageSquare, Plus, TriangleAlert } from 'lucide-react';
@@ -524,6 +525,7 @@ export function StructuredPage(props: StructuredPageProps) {
     .children(PAGE_PARENT)
     .filter(isTopic)
     .map((block) => block.id);
+  const drawn = useFirstScreen(props);
   const anchor = props.anchorBlock;
   const jumpedToAnchor = useRef(false);
   useEffect(() => {
@@ -536,12 +538,13 @@ export function StructuredPage(props: StructuredPageProps) {
     const target = root.current?.querySelector<HTMLElement>(
       `[data-block-id="${CSS.escape(anchor)}"]`,
     );
+    // It may be one of the blocks still to be drawn; `drawn` brings this back once they are.
     // During a same-tab navigation the anchor can arrive before the new page's blocks.
     if (!target) return;
     jumpedToAnchor.current = true;
     target.scrollIntoView({ block: 'start' });
     markBlockArrival(target);
-  }, [anchor, props.tree]);
+  }, [anchor, props.tree, drawn]);
   const [hovered, setHovered] = useState<string>();
   // The last block the pointer entered: typing hides its handle, and the next move shows it again.
   const entered = useRef<string>(undefined);
@@ -665,7 +668,6 @@ export function StructuredPage(props: StructuredPageProps) {
     props.onAnnotateBlock(record.text?.trim() || undefined, node, true);
   }, []);
   const page = useMemo(() => ({ ...props, onAction: act }), [props, act]);
-  const drawn = useFirstScreen(props);
   const narrow = useNarrow();
   return (
     <>
@@ -1346,10 +1348,12 @@ function useFirstScreen(props: StructuredPageProps): number | undefined {
     const frame = requestAnimationFrame(() => channel.port2.postMessage(0));
     const all = () => flushSync(() => setDrawn(Infinity));
     window.addEventListener('beforeprint', all);
+    const whole = unfinishedPage(all);
     return () => {
       cancelAnimationFrame(frame);
       channel.port1.close();
       window.removeEventListener('beforeprint', all);
+      whole();
     };
   }, [rest, drawn]);
   useEffect(() => {

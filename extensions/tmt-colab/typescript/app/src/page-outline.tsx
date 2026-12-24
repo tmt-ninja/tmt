@@ -1,3 +1,4 @@
+import { drawWholePage } from './whole-page.js';
 import './page-outline.css';
 import { readLayout } from './layout-pass.js';
 import { ChevronDown, List, Pin } from 'lucide-react';
@@ -427,6 +428,7 @@ export function PageOutline({
     );
   function scrollToHeading(index: number, keyboard: boolean) {
     const { id } = headings[index]!;
+    drawWholePage();
     const target = locate(id);
     setCurrent(index);
     if (!target) return;

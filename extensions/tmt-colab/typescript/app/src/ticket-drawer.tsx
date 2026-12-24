@@ -1,3 +1,4 @@
+import { drawWholePage } from './whole-page.js';
 import './ticket-drawer.css';
 import { BrowserDrawer, BrowserIconAction } from '@tmt/browser-ui/react';
 import { ExternalLink } from 'lucide-react';
@@ -205,6 +206,7 @@ function TicketBlocks({
           );
           return;
         }
+        drawWholePage();
         event.currentTarget
           .querySelector(`[data-block-id="${CSS.escape(href.slice(7))}"]`)
           ?.scrollIntoView({ block: 'nearest' });

@@ -1,3 +1,4 @@
+import { drawWholePage } from './whole-page.js';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { ComposerEdit } from './components/message-composer-edit.js';
 import { DraftSession, persistable, type StoredDraft } from './draft-store.js';
@@ -232,6 +233,7 @@ export function useAnnotations({
           ? annotation.selector.block
           : undefined;
       queueMicrotask(() => {
+        if (block) drawWholePage();
         const target =
           block &&
           structuredStage.current?.querySelector<HTMLElement>(

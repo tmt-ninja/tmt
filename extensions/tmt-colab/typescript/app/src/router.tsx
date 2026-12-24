@@ -1,3 +1,4 @@
+import { drawWholePage } from './whole-page.js';
 import { useNeedsYouVersions } from './use-needs-you-versions.js';
 import { readLayout } from './layout-pass.js';
 import { createPortal } from 'react-dom';
@@ -1607,20 +1608,29 @@ function Shell() {
 }
 /** The page route: what only a route can know (its loader data, its search, where the reader came
  * from and the router), handed to the page as props and a `PageRouting`. */
-/** The page whose content is on screen. */
-let shownPage: string | undefined;
+/** The page whose content is on screen, in each app. */
+const shownPages = new WeakMap<object, string>();
+/** The old page's content goes out of sight and out of reach of keys and screen readers, or back. */
+function holdOldPage(main: Element | null | undefined, held: boolean) {
+  main?.toggleAttribute('data-page-opening', held);
+  main?.querySelector(':scope .workspace')?.toggleAttribute('inert', held);
+}
 /** Between the press and the new page the frame around the page stays and the old page's content is
  * out of sight, from the first frame on (#9038). Only an attribute: nothing is drawn for it. */
 function PageOnItsWay() {
   const mark = useRef<HTMLSpanElement>(null);
+  const router = useRouter();
+  // Only while a page is on its way: when that ends in an error, nothing stays held.
   const target = useRouterState({
-    select: ({ location }) => /^\/pages\/([^/?]+)/.exec(location.pathname)?.[1],
+    select: ({ location, status }) =>
+      status === 'pending' ? /^\/pages\/([^/?]+)/.exec(location.pathname)?.[1] : undefined,
   });
   useLayoutEffect(() => {
-    mark.current
-      ?.closest('main')
-      ?.toggleAttribute('data-page-opening', !!target && !!shownPage && target !== shownPage);
-  }, [target]);
+    const main = mark.current?.closest('main');
+    const shown = shownPages.get(router);
+    holdOldPage(main, !!target && !!shown && target !== shown);
+    return () => holdOldPage(main, false);
+  }, [target, router]);
   return (
     <span ref={mark} className="page-on-its-way" aria-hidden="true">
       <BusyMark />
@@ -1628,21 +1638,22 @@ function PageOnItsWay() {
   );
 }
 function useShownPage(id: string, frame: boolean) {
+  const router = useRouter({ warn: false });
   // Before any layout effect of the new content: those measure a page that is in sight.
   useInsertionEffect(() => {
-    if (!frame) return;
-    shownPage = id;
-    document.querySelector('main[data-page-opening]')?.removeAttribute('data-page-opening');
-  }, [id, frame]);
+    if (!frame || !router) return;
+    shownPages.set(router, id);
+    holdOldPage(document.querySelector('main[data-page-opening]'), false);
+  }, [id, frame, router]);
   useEffect(() => {
-    if (!frame || !trial('frame')) return;
+    if (!frame || !router || !trial('frame')) return;
     // The frame is on screen: a page that takes long is waited for inside it.
     page.options.pendingMs = Infinity;
     return () => {
-      shownPage = undefined;
+      shownPages.delete(router);
       page.options.pendingMs = 400;
     };
-  }, [frame]);
+  }, [frame, router]);
 }
 function Page() {
   const router = useRouter();
@@ -4916,6 +4927,7 @@ function OpenPage({
                   if (item.kind === 'reading') readingLayer.jump(item.id, true);
                   else if (item.kind === 'answer') {
                     if (item.blockId) {
+                      drawWholePage();
                       const target = structuredStage.current?.querySelector<HTMLElement>(
                         `[data-block-id="${CSS.escape(item.blockId)}"] .tmt-block-question`,
                       );
@@ -5576,13 +5588,14 @@ function OpenPage({
                                   const block =
                                     thread?.anchor &&
                                     locateBlockAnchor(structuredBlocks, thread.anchor);
-                                  if (block)
+                                  if (block) {
+                                    drawWholePage();
                                     structuredStage.current
                                       ?.querySelector<HTMLElement>(
                                         `[data-block-id="${CSS.escape(block)}"]`,
                                       )
                                       ?.scrollIntoView({ block: 'start' });
-                                  else renderer.current?.scrollAnchor(`${ref.writer}:${ref.id}`);
+                                  } else renderer.current?.scrollAnchor(`${ref.writer}:${ref.id}`);
                                 }}
                                 presentations={view.threadPresentations}
                                 onStatusChange={

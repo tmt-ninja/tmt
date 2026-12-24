@@ -1,3 +1,4 @@
+import { drawWholePage } from './whole-page.js';
 import { createContext, useEffect, useState } from 'react';
 import type { BlockRecord } from './block-model.js';
 import { validMarkValue } from './blocks.js';
@@ -432,6 +433,7 @@ export function projectReplyBlockReferences(
  * drawn earlier may cite a block that has since moved out of view or gone (#7056, #7026). */
 export function revealReplyBlock(scope: ReplyBlockScope, blockId: string) {
   if (!scope.blocks.has(blockId)) return;
+  drawWholePage();
   const node = document.querySelector<HTMLElement>(
     `.structured-page-stage [data-block-id="${CSS.escape(blockId)}"]`,
   );
