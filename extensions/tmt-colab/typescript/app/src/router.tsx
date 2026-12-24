@@ -142,6 +142,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type ReactNode,
   type Ref,
 } from 'react';
@@ -976,6 +977,29 @@ function useFailedPageTabs(pageId: string | undefined) {
   }, [unread, transport, space]);
   return documents;
 }
+/** The page search of a window that shows a route: its result opens in this router. */
+function PageSearch(
+  props: Omit<
+    ComponentProps<typeof QuickSwitcherHost>,
+    'transport' | 'space' | 'navigate' | 'pageHref'
+  >,
+) {
+  const router = useRouter();
+  const { transport, space } = router.options.context as AppContext;
+  return (
+    <QuickSwitcherHost
+      {...props}
+      transport={transport}
+      space={space}
+      navigate={(pageId) => router.navigate({ to: '/pages/$pageId', params: { pageId } })}
+      pageHref={(pageId) =>
+        router.history.createHref(
+          router.buildLocation({ to: '/pages/$pageId', params: { pageId } }).publicHref,
+        )
+      }
+    />
+  );
+}
 const root = createRootRouteWithContext<AppContext>()({
   // The document tabs belong to the window, so every route keeps them (#7522).
   validateSearch: tabSearch,
@@ -1005,16 +1029,24 @@ const root = createRootRouteWithContext<AppContext>()({
       }
     }, []);
     const hostSlot = useContext(ShellHostSlot);
-    const documents = useFailedPageTabs(
-      opening && hostSlot ? pathname.slice('/pages/'.length).split('/')[0] : undefined,
-    );
+    const failedPage =
+      opening && hostSlot ? pathname.slice('/pages/'.length).split('/')[0] : undefined;
+    const documents = useFailedPageTabs(failedPage);
     // Inside the TMT web app the error view keeps the host's header slot, like every other view (#4373).
     const inHost = (view: ReactNode) =>
       hostSlot ? (
         <HostedShell slot={hostSlot} menu={undefined}>
           <DocumentTabsContext.Provider value={documents}>
             <SharedTopBar value={hostSlot.topBarReady()}>
-              <DocumentStrip />
+              {/* "+" stays: a reader stopped here wants another page. */}
+              <PageSearch
+                pageId={failedPage}
+                routeKey={pathname}
+                allowed={failedPage !== undefined}
+                shortcut={false}
+              >
+                <DocumentStrip />
+              </PageSearch>
               {view}
             </SharedTopBar>
           </DocumentTabsContext.Provider>
@@ -1526,7 +1558,6 @@ const blocked = createRoute({
 function Shell() {
   const { transport, space } = root.useRouteContext();
   useIdleDialogs(!!transport.management);
-  const router = useRouter();
   // The header, main and footer follow the screen that is drawn, not the location the router is
   // loading: they switch with the new content, never over the old one (#5911). While a slow page
   // draws its opening frame, that frame is the screen.
@@ -1547,19 +1578,11 @@ function Shell() {
   if (pathname === '/design' || pathname.startsWith('/design/')) return <Outlet />;
   return (
     <RemotePresenceProvider owner={transport.remotePresence}>
-      <QuickSwitcherHost
-        transport={transport}
-        space={space}
+      <PageSearch
         pageId={isPage ? pathname.slice('/pages/'.length) : undefined}
         routeKey={pathname}
         allowed={ownShell || isPage || isWork}
         shortcut={!sharedSearch}
-        navigate={(pageId) => router.navigate({ to: '/pages/$pageId', params: { pageId } })}
-        pageHref={(pageId) =>
-          router.history.createHref(
-            router.buildLocation({ to: '/pages/$pageId', params: { pageId } }).publicHref,
-          )
-        }
       >
         <ColabShell transport={transport} space={space}>
           {/* The list names its own scope; a page draws its own header. */}
@@ -1592,7 +1615,7 @@ function Shell() {
             <footer>{text.adapter}</footer>
           )}
         </ColabShell>
-      </QuickSwitcherHost>
+      </PageSearch>
     </RemotePresenceProvider>
   );
 }

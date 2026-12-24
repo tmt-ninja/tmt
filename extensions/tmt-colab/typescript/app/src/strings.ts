@@ -1642,6 +1642,13 @@ export const text = {
     menu: {
       openTab: 'Open in new tab',
       openPages: 'Open pages',
+      tabOrder: {
+        up: 'Move up',
+        down: 'Move down',
+        actions: (title: string) => `Move ${title}`,
+        moved: (title: string, place: number, count: number) =>
+          `${title}: tab ${place} of ${count}.`,
+      },
       unlistedPage: 'Unknown page',
       row: 'Teams',
       filter: 'Filter teams and agents',

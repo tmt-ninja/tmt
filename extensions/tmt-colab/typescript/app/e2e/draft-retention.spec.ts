@@ -407,6 +407,45 @@ test('Chat and thread reply drafts survive reload; an emptied draft stays gone',
   expect((await call(page, 'proof')).sends).toEqual([]);
 });
 
+test('dragging another tab opens its page and keeps the unsent text of this one (#8819)', async ({
+  page,
+}) => {
+  const [first, second] = [1, 2].map(
+    (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/test/ask-page-browser.html');
+  await mount(page, 'session');
+  // The fixture opens its own address first.
+  await page.evaluate((hash) => {
+    location.hash = hash;
+  }, `/pages/${first}?tabs=-,${second}`);
+  const row = page.locator('[data-document-tab]');
+  const order = () =>
+    row.evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.documentTab));
+  await expect.poll(order).toEqual([first, second]);
+  await panel(page, 'chat');
+  const chat = await annotationInput(page.getByTestId('chat-panel'), 'Agent 1');
+  await chat.fill('Not sent yet.');
+  // At once, before the draft's own delayed write.
+  const [to, from] = [(await row.first().boundingBox())!, (await row.last().boundingBox())!];
+  await page.mouse.move(from.x + 40, from.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 40, to.y + 10, { steps: 4 });
+  await page.mouse.up();
+  await expect(
+    page.frameLocator('#ask-page-fixture iframe').getByText('Another fixture page'),
+  ).toBeVisible();
+  expect(await order()).toEqual([second, first]);
+  await stored(page, 'Not sent yet.');
+  await row.last().click();
+  await expect(await annotationInput(page.getByTestId('chat-panel'), 'Agent 1')).toHaveText(
+    'Not sent yet.',
+    { useInnerText: true },
+  );
+  expect((await call(page, 'proof')).sends).toEqual([]);
+});
+
 test('a draft for a thread that no longer exists is listed, readable and discardable', async ({
   page,
 }) => {

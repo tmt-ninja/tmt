@@ -1244,6 +1244,8 @@ state, a React component.
   is equally wide, 184px down to 144px, from the number of tabs and the row's width alone; a longer
   title ends with an ellipsis. Tabs that do not fit wait behind "+N". One chosen there takes the
   row's last place and keeps it when another tab is chosen (#8815).
+  With `order`, a person drags a tab along the row or moves it by keyboard or a listed row's menu, and
+  the host gets every id in the new order (#8819).
   Inactive tabs reveal their close button on hover or focus. A narrow strip draws one count button.
   Both its sheet and the overflow list offer individual close buttons and, when the
   host supplies `onCloseOthers`, Close others. The only tab has no close button while its page is

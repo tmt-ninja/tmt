@@ -10,6 +10,7 @@ import {
   documentTabsLayout,
   type BrowserDocumentTab,
 } from '../src/document-tabs.js';
+import { orderAfterMove } from '../src/document-tabs-order.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -402,3 +403,142 @@ it.each([1300, 240])(
     root.unmount();
   },
 );
+
+it('a moved tab keeps the row its tabs and the list its order (#8819)', () => {
+  const all = ids(tabs);
+  // p8 is current and drawn at the end of a row of six; p6, p7 and p9 wait.
+  const row = ['p1', 'p2', 'p3', 'p4', 'p5', 'p8'];
+  expect(orderAfterMove(all, row, 'p8', 0)).toEqual([
+    'p8',
+    'p1',
+    'p2',
+    'p3',
+    'p4',
+    'p5',
+    'p6',
+    'p7',
+    'p9',
+  ]);
+  const moved = orderAfterMove(all, row, 'p1', 3);
+  expect(moved).toEqual(['p2', 'p3', 'p4', 'p1', 'p5', 'p8', 'p6', 'p7', 'p9']);
+  const next = moved.map((id) => tabs.find((tab) => tab.id === id)!);
+  expect(ids(documentTabsLayout(next, 'p8', six).shown)).toEqual(moved.slice(0, 6));
+});
+
+it('drags a tab to another place, and by keyboard (#8819)', () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+  host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const onSelect = vi.fn();
+  const onOrder = vi.fn();
+  // jsdom has no pointer capture: a drag keeps the pointer, also over a page's own frame.
+  const capture = vi.fn();
+  HTMLElement.prototype.setPointerCapture = capture;
+  const order = {
+    onOrder,
+    up: 'Move up',
+    down: 'Move down',
+    actions: (title: string) => `Move ${title}`,
+    moved: (title: string, place: number, count: number) => `${title}: ${place} of ${count}`,
+  };
+  const draw = (list: readonly BrowserDocumentTab[]) =>
+    act(() =>
+      root.render(
+        <BrowserDocumentTabs
+          tabs={list}
+          current="p1"
+          label="Open pages"
+          onSelect={onSelect}
+          onClose={vi.fn()}
+          order={order}
+        />,
+      ),
+    );
+  const four = tabs.slice(0, 4);
+  draw(four);
+  const row = () => [...host!.querySelectorAll<HTMLElement>('[role="tab"]')];
+  const names = () => row().map((tab) => tab.dataset.documentTab);
+  const pointer = (target: EventTarget, type: string, clientX: number, pointerType = 'touch') => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX });
+    Object.assign(event, { pointerId: 1, isPrimary: true, pointerType });
+    act(() => void target.dispatchEvent(event));
+  };
+  const step = DOCUMENT_TAB_MAX_WIDTH + 2;
+  const shifts = () => row().map((tab) => tab.style.transform);
+
+  // Less than a drag: the press opens the tab.
+  pointer(row()[1]!, 'pointerdown', 100);
+  pointer(document, 'pointermove', 102);
+  pointer(document, 'pointerup', 102);
+  act(() => row()[1]!.click());
+  expect(onSelect).toHaveBeenCalledWith('p2');
+  onSelect.mockClear();
+  expect(capture).not.toHaveBeenCalled();
+
+  // Two places to the right: those it passes make room, and the click that ends it opens nothing.
+  pointer(row()[0]!, 'pointerdown', 100);
+  pointer(document, 'pointermove', 100 + 2 * step);
+  expect(shifts()).toEqual([
+    `translateX(${2 * step}px)`,
+    `translateX(${-step}px)`,
+    `translateX(${-step}px)`,
+    '',
+  ]);
+  expect(capture).toHaveBeenCalledTimes(1);
+  pointer(document, 'pointerup', 100 + 2 * step);
+  act(() => row()[2]!.click());
+  expect(onOrder).toHaveBeenLastCalledWith(['p2', 'p3', 'p1', 'p4']);
+  expect(onSelect).not.toHaveBeenCalled();
+  // It stands there at once, before the host has the new order, and the move is said.
+  expect(names()).toEqual(['p2', 'p3', 'p1', 'p4']);
+  expect(shifts()).toEqual(['', '', '', '']);
+  expect(host.querySelector('[role="status"]')!.textContent).toBe('Page 1: 3 of 4');
+  draw([four[1]!, four[2]!, four[0]!, four[3]!]);
+  expect(names()).toEqual(['p2', 'p3', 'p1', 'p4']);
+  // The host's word is the last: its old order comes back when the address does.
+  draw(four);
+  expect(names()).toEqual(['p1', 'p2', 'p3', 'p4']);
+
+  // A mouse chooses the tab on its press, once, and goes on to drag it.
+  pointer(row()[1]!, 'pointerdown', 300, 'mouse');
+  expect(onSelect.mock.calls).toEqual([['p2']]);
+  pointer(document, 'pointermove', 300 + step, 'mouse');
+  pointer(document, 'pointerup', 300 + step, 'mouse');
+  act(() => row()[2]!.click());
+  expect(onOrder).toHaveBeenLastCalledWith(['p1', 'p3', 'p2', 'p4']);
+  expect(onSelect).toHaveBeenCalledTimes(1);
+  draw([four[0]!, four[2]!, four[1]!, four[3]!]);
+  draw(four);
+
+  // Escape puts it back.
+  onOrder.mockClear();
+  pointer(row()[3]!, 'pointerdown', 500);
+  pointer(document, 'pointermove', 500 - step);
+  act(() => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+  pointer(document, 'pointerup', 500 - step);
+  expect(onOrder).not.toHaveBeenCalled();
+  expect(names()).toEqual(['p1', 'p2', 'p3', 'p4']);
+
+  // The keyboard moves the focused tab, which keeps the focus; the ends stop it.
+  const press = (key: string) =>
+    act(
+      () =>
+        void document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key, ctrlKey: true, shiftKey: true, bubbles: true }),
+        ),
+    );
+  act(() => row()[0]!.focus());
+  press('ArrowLeft');
+  expect(onOrder).not.toHaveBeenCalled();
+  press('ArrowRight');
+  expect(onOrder).toHaveBeenLastCalledWith(['p2', 'p1', 'p3', 'p4']);
+  expect((document.activeElement as HTMLElement).dataset.documentTab).toBe('p1');
+  act(() => root.unmount());
+});

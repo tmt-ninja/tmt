@@ -1703,7 +1703,7 @@ export async function mount(
           },
         };
       }
-      if (pageId === 'notes')
+      if (pageId === 'notes' || pageId === id(2))
         return {
           id: id(2),
           sharing: 'private',
