@@ -447,13 +447,24 @@ func (p *coreSettings) collapse() {
 	p.open, p.field = "", nil
 }
 
+// resets says whether one key may bring the default back. A setting with a
+// caution, such as the person's own name, asks for the field instead.
+func (s *coreSetting) resets() bool {
+	return s.editable && s.caution == "" && (s.changed || s.problem != "")
+}
+
 // openField starts typing a value in the row below its setting.
 func (p *coreSettings) openField(setting *coreSetting) {
 	text := setting.fieldText()
-	if draft, ok := p.drafts[setting.key]; ok {
+	draft, drafted := p.drafts[setting.key]
+	if drafted {
 		text = draft
 	}
 	editor := tui.NewEditor(text)
+	if setting.kind == "number" && !drafted {
+		// Typing replaces the present number; it does not add digits to it.
+		editor.Key(tui.KeyEvent{Code: tui.KeyCode{Kind: tui.KeySelectAll}, Edit: &tui.EditResult{}}, ^uint16(0), coreFieldLimit)
+	}
 	p.open, p.field, p.problem = setting.key, &editor, ""
 }
 
@@ -699,8 +710,13 @@ func (a *boardApp) coreSettingsKey(key tui.KeyEvent) {
 			return
 		}
 		a.chooseCoreSetting()
-	case (kind == tui.KeyDelete || kind == tui.KeyBackspace) && p.open == "":
-		delete(p.drafts, p.selected)
+	case (kind == tui.KeyDelete || kind == tui.KeyBackspace) && p.open == "" && p.saving == "":
+		setting := p.catalog.setting(p.selected)
+		if _, drafted := p.drafts[p.selected]; drafted {
+			delete(p.drafts, p.selected)
+		} else if setting != nil && setting.resets() {
+			a.saveCoreSetting(setting, coreArgument(setting.fallback))
+		}
 	case key.Code == tui.CharKey('/') && plain && p.open == "":
 		if p.find == nil {
 			editor := tui.NewEditor("")

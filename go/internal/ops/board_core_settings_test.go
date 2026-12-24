@@ -130,8 +130,15 @@ func TestCoreSettingsSaveThroughTmtConfig(t *testing.T) {
 		"an offered value":               {"notifications.replyBatchWindowMs", func(a *boardApp) { pressKey(a, tui.KeyEnter, 0); pressKey(a, tui.KeyHome, 0); offerTo(a, "1 minute") }, "config set notifications.replyBatchWindowMs 60000 --global --json"},
 		"the default is a value to pick": {"notifications.replyBatchWindowMs", func(a *boardApp) { pressKey(a, tui.KeyEnter, 0); offerTo(a, "5 seconds") }, "config rm notifications.replyBatchWindowMs --global --json"},
 		"an own number in its unit":      {"notifications.replyBatchWindowMs", func(a *boardApp) { pressKey(a, tui.KeyEnter, 0); offerTo(a, "Other…"); retype(a, "7.5") }, "config set notifications.replyBatchWindowMs 7500 --global --json"},
-		"an invalid value is repaired":   {"service.mode", func(a *boardApp) { pressKey(a, tui.KeyEnter, 0); offerTo(a, "Only when you start it") }, "config set service.mode manual --global --json"},
-		"a name":                         {"user.name", func(a *boardApp) { pressKey(a, tui.KeyEnter, 0); retype(a, "Ann Lee") }, "config set user.name Ann Lee --global --json"},
+		"typing replaces the old number": {"notifications.replyBatchWindowMs", func(a *boardApp) {
+			pressKey(a, tui.KeyEnter, 0)
+			offerTo(a, "Other…")
+			typeText(a, "7.5")
+			pressKey(a, tui.KeyEnter, 0)
+		}, "config set notifications.replyBatchWindowMs 7500 --global --json"},
+		"Delete returns to the default": {"notifications.replyBatchWindowMs", func(a *boardApp) { pressKey(a, tui.KeyDelete, 0) }, "config rm notifications.replyBatchWindowMs --global --json"},
+		"an invalid value is repaired":  {"service.mode", func(a *boardApp) { pressKey(a, tui.KeyEnter, 0); offerTo(a, "Only when you start it") }, "config set service.mode manual --global --json"},
+		"a name":                        {"user.name", func(a *boardApp) { pressKey(a, tui.KeyEnter, 0); retype(a, "Ann Lee") }, "config set user.name Ann Lee --global --json"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, core, calls := coreSettingsWorld(t, coreSettingsDocument, configWritten)
@@ -243,7 +250,7 @@ func TestCoreSettingsShowWhatOnlyTheTerminalChanges(t *testing.T) {
 	coreFocus(t, a, "experimental.channel")
 	screenHas(t, a, 100, 44, "It changes how agents start, so it is set in the terminal. Run tmt config set", "Enter copy the command")
 	coreFocus(t, a, "timeout")
-	screenHas(t, a, 100, 44, "It can only be changed in the settings file.", "Enter copy the file path")
+	screenHas(t, a, 100, 44, "It can only be changed in the settings file. Its name there is defaults.timeout.", "Enter copy the file path")
 	if calls() != "" {
 		t.Fatalf("a terminal setting was written: %s", calls())
 	}

@@ -102,7 +102,10 @@ func (a *boardApp) paintCoreFind(buffer *tui.Buffer, area tui.Rect) {
 
 // coreColumns is the width of the names; values start behind it.
 func coreColumns(width uint16) uint16 {
-	return min(34, max(20, width*2/5))
+	if width >= 62 {
+		return min(34, max(31, width*2/5)) // the longest name in whole
+	}
+	return max(20, width*2/5)
 }
 
 func (a *boardApp) paintCoreList(buffer *tui.Buffer, area tui.Rect) {
@@ -289,7 +292,7 @@ func (p *coreSettings) coreStatus(setting *coreSetting) (string, clistyle.Role) 
 	case !setting.editable && setting.command != "":
 		return setting.reason + " Run " + setting.command, clistyle.RoleMuted
 	case !setting.editable:
-		return setting.reason + " Change " + setting.filePath + " in " + p.catalog.path, clistyle.RoleMuted
+		return setting.reason + " Its name there is " + setting.filePath + ".", clistyle.RoleMuted
 	case setting.inactive != "":
 		return setting.inactive, clistyle.RoleWaiting
 	case setting.caution != "":
@@ -327,7 +330,11 @@ func (a *boardApp) paintCoreDetail(buffer *tui.Buffer, area tui.Rect) {
 		used += a.paintCoreText(buffer, rest(), "Default "+setting.fallbackLabel+" · Takes effect: "+lowerFirst(setting.applies), clistyle.RoleMuted)
 	}
 	if used < area.Height && status != "" {
-		a.paintCoreText(buffer, rest(), status, role)
+		used += a.paintCoreText(buffer, rest(), status, role)
+	}
+	// The path is shown whole or not at all; Enter copies it either way.
+	if !setting.editable && setting.command == "" && used < area.Height && clistyle.DisplayWidth(p.catalog.path) <= int(area.Width) {
+		a.paintCoreText(buffer, rest(), p.catalog.path, clistyle.RoleMuted)
 	}
 }
 
@@ -368,6 +375,8 @@ func (a *boardApp) paintCoreHints(buffer *tui.Buffer, area tui.Rect) {
 		hints = "↑↓ move · Enter copy the file path · / find · Esc close"
 	case setting.kind == "switch" && setting.problem == "":
 		hints = "↑↓ move · Space turn on or off · / find · Esc close"
+	case setting.resets():
+		hints = "↑↓ move · Enter change · Delete back to default · / find · Esc close"
 	default:
 		hints = "↑↓ move · Enter change · / find · Esc close"
 	}
