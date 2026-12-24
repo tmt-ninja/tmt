@@ -459,14 +459,14 @@ def gate(calm, root, ticket, rounds):
             if over:
                 say(f"not calm yet: the heavy line gets a turn (round {rounds} of {GATE_ROUNDS})")
                 write_json(turn_end, time.time() + turn)
-                rounds, until = rounds + 1, None
+                waiting.close()
+                rounds, waiting, until = rounds + 1, None, None
                 if others_wait(root, ticket):
                     return False, rounds
             turning = time.time() < (read_json(turn_end) or 0) and jobs_wait()
-            if turning and waiting:
-                waiting.close()
-                waiting = None
-            elif not turning and not waiting:
+            if not turning and not waiting:
+                # Ends a turn that nobody uses, so a later job does not start it again.
+                write_json(turn_end, 0)
                 waiting, until = hold_back_heavy(), time.time() + hold
             say(f"host busy, keeping the place: {verdict}")
             time.sleep(poll(GATE_POLL_SECONDS))
