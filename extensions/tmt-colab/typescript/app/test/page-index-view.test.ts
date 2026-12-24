@@ -13,6 +13,7 @@ test('index rows commit with actual update labels, newest first with English tit
     const dispose = await mountPageIndex('few');
     onTestFinished(() => act(dispose));
   });
+  await act(() => vi.dynamicImportSettled());
   const rows = Array.from(
     document.querySelectorAll('#index-fixture .page-list-table [data-page-id]'),
   );
