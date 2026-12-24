@@ -94,8 +94,8 @@ func TestDeleteAnyway(t *testing.T) {
 		}
 		return document
 	}
-	anyway := func(process uint64) map[string]any {
-		return map[string]any{"anyway": map[string]any{"bindingId": binding.ID, "process": process}}
+	anyway := func(process core.ProcessIncarnation) map[string]any {
+		return map[string]any{"anyway": map[string]any{"bindingId": binding.ID, "process": process.PID, "processStart": process.StartIdentity}}
 	}
 
 	// The refusal of an ordinary remove names the agent to ask about.
@@ -104,26 +104,33 @@ func TestDeleteAnyway(t *testing.T) {
 	if refused["code"] != "AGENT_RUNNING" || left["bindingId"] != string(binding.ID) || left["pane"] != pane || left["process"] != float64(program.PID) {
 		t.Fatalf("ordinary remove: %v", refused)
 	}
-	if got := call(agent, "identity.remove", anyway(program.PID)); got["code"] != core.HumanRequired {
+	if got := call(agent, "identity.remove", anyway(*program)); got["code"] != core.HumanRequired {
 		t.Fatalf("an agent deleted: %v", got)
 	}
-	if got := call(agent, "identity.stop", map[string]any{"close": true, "now": true}); got["code"] != core.HumanRequired {
+	other := map[string]any{"bindingId": binding.ID, "host": "tmux", "pane": pane, "process": program.PID, "processStart": "an earlier one"}
+	if got := call(agent, "identity.stop", map[string]any{"close": true, "now": true, "agent": other}); got["code"] != core.HumanRequired {
 		t.Fatalf("an agent stopped at once: %v", got)
 	}
 	look := call(agent, "identity.stop", map[string]any{"close": true, "check": true})
-	if found, _ := look["agent"].(map[string]any); look["outcome"] != "running" || found["process"] != float64(program.PID) {
+	if found, _ := look["agent"].(map[string]any); look["outcome"] != "running" || found["process"] != float64(program.PID) || found["processStart"] != program.StartIdentity {
 		t.Fatalf("look: %v", look)
 	}
-	other := map[string]any{"bindingId": binding.ID, "host": "tmux", "pane": pane, "process": self.PID}
 	if got := call(person, "identity.stop", map[string]any{"close": true, "remove": true, "agent": other}); got["outcome"] != "conflict" {
-		t.Fatalf("a stop for another agent: %v", got)
+		t.Fatalf("a stop for an earlier process with the same number: %v", got)
 	}
-	if got := call(person, "identity.remove", anyway(self.PID)); got["code"] != "IDENTITY_CONFLICT" {
+	if got := call(person, "identity.stop", map[string]any{"close": true, "now": true}); got["code"] != "API_INPUT_INVALID" {
+		t.Fatalf("a yes about no agent: %v", got)
+	}
+	if got := call(person, "identity.remove", anyway(*self)); got["code"] != "IDENTITY_CONFLICT" {
 		t.Fatalf("another agent than the one asked about: %v", got)
+	}
+	earlier := core.ProcessIncarnation{PID: program.PID, StartIdentity: "an earlier one"}
+	if got := call(person, "identity.remove", anyway(earlier)); got["code"] != "IDENTITY_CONFLICT" {
+		t.Fatalf("an earlier process with the same number: %v", got)
 	}
 	operation(&core.MemberOperation{ID: "11111111-1111-4111-8111-111111111111", Kind: core.MemberRestart, State: core.OperationStarting,
 		RequestedAtMs: 1, SinceMs: 1, Worker: self})
-	if got := call(person, "identity.remove", anyway(program.PID)); got["code"] != "MEMBER_STARTING" {
+	if got := call(person, "identity.remove", anyway(*program)); got["code"] != "MEMBER_STARTING" {
 		t.Fatalf("during a restart: %v", got)
 	}
 	operation(nil)
@@ -144,7 +151,7 @@ func TestDeleteAnyway(t *testing.T) {
 		t.Fatalf("question %q", question)
 	}
 
-	removed := call(person, "identity.remove", anyway(program.PID))
+	removed := call(person, "identity.remove", anyway(*program))
 	if left, _ = removed["agent"].(map[string]any); removed["outcome"] != "removed" || left["process"] != float64(program.PID) {
 		t.Fatalf("delete anyway: %v", removed)
 	}

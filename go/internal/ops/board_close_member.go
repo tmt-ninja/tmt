@@ -30,6 +30,7 @@ type closeOutcome struct {
 type closeAgent struct {
 	binding, host, pane string
 	process             uint64
+	start               string // of the process
 }
 
 func readCloseAgent(document any) *closeAgent {
@@ -38,6 +39,7 @@ func readCloseAgent(document any) *closeAgent {
 	agent.host, _ = Str(Path(document, "host"))
 	agent.pane, _ = Str(Path(document, "pane"))
 	agent.process, _ = U64(Path(document, "process"))
+	agent.start, _ = Str(Path(document, "processStart"))
 	if agent.binding == "" {
 		return nil
 	}
@@ -48,6 +50,7 @@ func (g *closeAgent) document() *Object {
 	document := Obj("bindingId", g.binding, "host", g.host, "pane", g.pane)
 	if g.process != 0 {
 		document.Set("process", g.process)
+		document.Set("processStart", g.start)
 	}
 	return document
 }

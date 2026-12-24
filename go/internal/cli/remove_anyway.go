@@ -16,7 +16,7 @@ import (
 func agentOf(binding core.Binding) *api.IdentityAgent {
 	agent := &api.IdentityAgent{BindingID: binding.ID, Host: binding.Server.Host, Pane: binding.PaneID}
 	if binding.Session.Runtime != nil {
-		agent.Process = uint64(binding.Session.Runtime.PID)
+		agent.Process, agent.ProcessStart = uint64(binding.Session.Runtime.PID), binding.Session.Runtime.StartIdentity
 	}
 	return agent
 }
@@ -49,7 +49,7 @@ func (b bindingCLI) removeAnyway(ctx context.Context, identity core.Identity, as
 		if binding, err = tx.Bindings().FindByIdentity(identity.ID); err != nil {
 			return err
 		}
-		if binding == nil || binding.ID != asked.BindingID || agentOf(*binding).Process != asked.Process {
+		if binding == nil || !agentOf(*binding).Same(api.IdentityAgent{BindingID: asked.BindingID, Process: asked.Process, ProcessStart: asked.ProcessStart}) {
 			return bindingFailure("IDENTITY_CONFLICT", fmt.Sprintf("%s got another agent or terminal meanwhile. Nothing was removed.", identity.Name), 5)
 		}
 		starting, err := tx.Bindings().FindStartingLaunch(binding.ID, b.now())
@@ -124,7 +124,7 @@ func (b bindingCLI) askAnyway(ctx context.Context, identity core.Identity, bindi
 	}
 	switch answer {
 	case saidYes:
-		return b.removeAnyway(ctx, identity, api.IdentityAnyway{BindingID: agent.BindingID, Process: agent.Process})
+		return b.removeAnyway(ctx, identity, api.IdentityAnyway{BindingID: agent.BindingID, Process: agent.Process, ProcessStart: agent.ProcessStart})
 	case notAsked:
 		refusal.Suggestion = fmt.Sprintf("The user can decide on their own terminal with: %s rm --force -- %s", flavor.Binary, core.CommandWord(string(identity.Name)))
 	}

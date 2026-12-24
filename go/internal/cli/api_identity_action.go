@@ -59,7 +59,7 @@ func (app application) apiIdentityAction(root home.Root) api.IdentityActionExecu
 		// under this state root, as CLI rm does.
 		binder.root = root
 		if action.Stop {
-			if action.Agent != nil && (binding == nil || agentOf(*binding).BindingID != action.Agent.BindingID || agentOf(*binding).Process != action.Agent.Process) {
+			if action.Agent != nil && (binding == nil || !agentOf(*binding).Same(*action.Agent)) {
 				result.Outcome = "conflict"
 				return result, nil
 			}
@@ -100,7 +100,7 @@ func removeStoppedAPI(ctx context.Context, root home.Root, binder bindingCLI, id
 	}); err != nil {
 		return nil, identityActionUnavailable(nil)
 	}
-	if binding != nil && (asked == nil || binding.ID != asked.ID || agentOf(*binding).Process != agentOf(*asked).Process) {
+	if binding != nil && (asked == nil || !agentOf(*binding).Same(*agentOf(*asked))) {
 		return nil, &api.Fault{Code: "IDENTITY_CONFLICT", Message: fmt.Sprintf("%s got another agent or terminal meanwhile. Nothing was removed.", identity.Name)}
 	}
 	left := result.TerminalsLeft

@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"sync"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -25,9 +26,30 @@ func sameViewer(a, b *string) bool { return a == nil && b == nil || a != nil && 
 type closeRequest struct {
 	identity, expectedName string
 	act                    closeAct
-	agent                  *closeAgent
+	asked                  *askedAgent
 	// end are the programs in the member's shell that the person lets end.
 	end []string
+}
+
+// askedAgent is the agent that a person's delete is for. The first try finds it;
+// Stop it now, chosen while that try still waits, is for the same one.
+type askedAgent struct {
+	mu    sync.Mutex
+	agent *closeAgent
+}
+
+// find returns the known agent, or keeps the one that look finds.
+func (q *askedAgent) find(look func() (*closeAgent, *closeOutcome)) (*closeAgent, *closeOutcome) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.agent != nil {
+		return q.agent, nil
+	}
+	agent, ended := look()
+	if ended == nil {
+		q.agent = agent
+	}
+	return agent, ended
 }
 
 // memberDeletion is a delete that this board carries out, or that was refused.
@@ -39,8 +61,7 @@ type memberDeletion struct {
 	// waits, and both end with the same agent.
 	tries  int
 	dialog closeDialog
-	// agent is the one that the person's delete is for, once it is known.
-	agent *closeAgent
+	asked  *askedAgent
 	// seen is the member's state at the refusal, which leaves the row once the
 	// member is used again.
 	seen string
@@ -147,13 +168,13 @@ func (a *boardApp) closeMemberSubmit(act closeAct) {
 		a.say("The viewer changed; close and reopen this review.")
 		return
 	}
-	request := closeRequest{identity: draft.member.ID, expectedName: draft.member.Name, act: act}
+	request := closeRequest{identity: draft.member.ID, expectedName: draft.member.Name, act: act, asked: &askedAgent{}}
 	if known := a.deletions[request.identity]; known != nil {
-		request.agent = known.agent
+		request.asked = known.asked
 	}
 	if dialog.result != nil {
-		if dialog.result.agent != nil {
-			request.agent = dialog.result.agent
+		if dialog.result.agent != nil { // What the dialog named.
+			request.asked = &askedAgent{agent: dialog.result.agent}
 		}
 		if act == actEnd {
 			request.end = dialog.result.err.Programs
@@ -167,7 +188,7 @@ func (a *boardApp) closeMemberSubmit(act closeAct) {
 		deletion = &memberDeletion{member: *draft.member, dialog: closeDialog{viewer: dialog.viewer}}
 		a.deletions[request.identity] = deletion
 	}
-	deletion.request, deletion.dialog.result = request, nil
+	deletion.request, deletion.asked, deletion.dialog.result = request, request.asked, nil
 	deletion.dialog.now = deletion.dialog.now || act == actStopNow
 	deletion.dialog.closed = deletion.dialog.closed || act == actCloseTerminal
 	deletion.tries++
@@ -184,7 +205,7 @@ func (a *boardApp) closeMemberSubmit(act closeAct) {
 const closeStopWithin = 60 * time.Second
 
 // applyClose asks Core for one try. A stop looks first which agent the member
-// has, and is only for that one. identity.stop with remove stops it and removes
+// has, unless that is known, and is only for that one. identity.stop with remove stops it and removes
 // the member in one call, so a board that closes in between leaves no member
 // that is only stopped. A refusal names the agent that may still run.
 func applyClose(core *Core, request closeRequest) closeOutcome {
@@ -210,38 +231,43 @@ func applyClose(core *Core, request closeRequest) closeOutcome {
 	}
 	invalid := newError("SQUAD_CLOSE_INVALID", "TMT gave no matching answer.")
 
-	operation, input, agent := "identity.stop", target(), request.agent
+	operation, input := "identity.stop", target()
+	agent, ended := request.asked.find(func() (*closeAgent, *closeOutcome) {
+		look := target()
+		look.Set("close", true)
+		look.Set("check", true)
+		value, err := core.API(operation, look)
+		var outcome closeOutcome
+		switch {
+		case err != nil:
+			outcome = refused(err, nil)
+		case changed(value):
+			outcome.kind = "changed"
+		case Path(value, "identityId") != request.identity:
+			outcome = refused(invalid, nil)
+		default:
+			return readCloseAgent(Path(value, "agent")), nil
+		}
+		return nil, &outcome
+	})
+	if ended != nil {
+		return *ended
+	}
 	switch request.act {
 	case actCloseTerminal, actAnyway:
-		anyway := Obj("bindingId", agent.binding, "process", agent.process)
+		anyway := Obj("bindingId", agent.binding, "process", agent.process, "processStart", agent.start)
 		if request.act == actCloseTerminal {
 			anyway.Set("close", true)
 		}
 		operation = "identity.remove"
 		input.Set("anyway", anyway)
 	default:
-		look := target()
-		look.Set("close", true)
-		look.Set("check", true)
-		if agent != nil {
-			look.Set("agent", agent.document())
-		}
-		value, err := core.API(operation, look)
-		if err != nil {
-			return refused(err, nil)
-		}
-		if changed(value) {
-			return closeOutcome{kind: "changed"}
-		}
-		if Path(value, "identityId") != request.identity {
-			return refused(invalid, nil)
-		}
-		agent = readCloseAgent(Path(value, "agent"))
 		input.Set("close", true)
 		input.Set("remove", true)
-		if agent != nil {
-			input.Set("agent", agent.document())
+		if agent == nil {
+			break // Nothing runs; what is left is the remove.
 		}
+		input.Set("agent", agent.document())
 		if request.act == actStopNow {
 			input.Set("now", true)
 		}
@@ -302,8 +328,8 @@ func (a *boardApp) finishedCloseMember(request closeRequest, outcome closeOutcom
 	case deletion.tries > 0:
 		return // The other try decides.
 	}
-	if deletion.agent == nil {
-		deletion.agent = outcome.agent
+	if outcome.kind == "changed" || outcome.err != nil && outcome.err.Code == "MEMBER_STARTING" {
+		deletion.asked = &askedAgent{} // The next try is for the agent it finds then.
 	}
 	deletion.dialog.result, deletion.seen = &outcome, a.memberSeen(request.identity)
 	switch {

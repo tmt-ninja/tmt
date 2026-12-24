@@ -207,7 +207,7 @@ remain independent of storage access.
 | `user.person`                                                      | `{}`                                                                                                                                                                          | `person`: `{identityId, name}` of the configured person, or `null`; never creates or marks (see [below](#the-persons-identity))                                                                                                                                                        |
 | `identity.rename`                                                  | `identityId` (canonical UUID), `expectedName`, `name`                                                                                                                         | `outcome`: `applied`, `conflict` or `not-found`; atomic conditional rename (see below)                                                                                                                                                                                                 |
 | `identity.stop`                                                    | `identityId` (canonical UUID), `expectedName`, `close` (bool), `now?`, `remove?`, `check?` (bool), `end?` (names), `agent?`                                                                       | `outcome`: `stopped`, `already-ended`, `not-running`, `conflict` or `not-found`; with `close`, `pane`: `closed`, `gone` or `kept` (see [below](#verified-stop-and-identity-remove))                                                                                                    |
-| `identity.remove`                                                  | `identityId` (canonical UUID), `expectedName`, `anyway?`: `{bindingId, process?, close?}`                                                                                     | `outcome`: `removed`, `conflict` or `not-found`; refuses `AGENT_RUNNING` (see [below](#verified-stop-and-identity-remove))                                                                                                                                                             |
+| `identity.remove`                                                  | `identityId` (canonical UUID), `expectedName`, `anyway?`: `{bindingId, process?, processStart?, close?}`                                                                                     | `outcome`: `removed`, `conflict` or `not-found`; refuses `AGENT_RUNNING` (see [below](#verified-stop-and-identity-remove))                                                                                                                                                             |
 | `identities.status`                                                | `identityIds` (canonical UUIDs, at most 256)                                                                                                                                  | `identities`: `{id, found}` and, when found, `status`: the `tmt identity status` value or `null`, `canPassthrough` (see [below](#passthrough-dispatch)), `paused`, `ended` and `foreground` as for `terminal.stream`, and `session.activity` as in [lifecycle hooks](#lifecycle-hooks) |
 | `extensions.uses`                                                  | `extension`, `feature`                                                                                                                                                        | `available`, `installed`, `reason`, `hint` for a declared optional use (see [Optional cross-extension uses](#optional-cross-extension-uses))                                                                                                                                           |
 
@@ -1190,7 +1190,8 @@ does and with its result; a caller that goes away in between leaves no half-done
 fail, the fault is the stop's, with the remove's `agent`. A shell in which programs run is refused with
 their names in `programs`; `end` with those names lets them end with the shell (a person only, like `now`).
 `check: true` changes nothing and answers `running` with the recorded `agent`, or `not-running`.
-With that `agent` in a later stop, another binding or process is `conflict`.
+With that `agent` in a later stop, another binding, process or start of the process is `conflict`.
+`now` and `end` need it: a yes is always about one agent.
 `now: true` skips the keys and starts at TERM, with 3 s before KILL; only a person's own
 terminal, or the board there, may ask for it, and anyone else gets `HUMAN_REQUIRED`.
 Allow the whole call at least 60 s: a shorter limit can end Core between two actions. Without a safe
@@ -1235,8 +1236,8 @@ none is recorded and its host does not answer:
 | host answers         | none recorded (a hand-bound pane)      | yes                 |
 | host does not answer | none recorded                          | no: `AGENT_RUNNING` |
 
-That fault carries `agent`: `{bindingId, host, pane, process?}`, what may still run and
-where. A person can then decide: `anyway` with that `bindingId` and `process` removes
+That fault carries `agent`: `{bindingId, host, pane, process?, processStart?}`, what may still run and
+where. A person can then decide: `anyway` with that `bindingId`, `process` and `processStart` removes
 the member without the proof and signals no process. The result repeats `agent`, for it may still run,
 and TMT no longer controls it. `anyway.close: true`, for a built-in member, first ends what runs in its
 terminal through its own supervisor; nothing is removed unless that terminal closed.

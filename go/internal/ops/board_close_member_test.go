@@ -23,7 +23,7 @@ case "$(cat '`+dir+`/answer')" in '{"error"'*) exit 1 ;; esac`)
 			t.Fatal(err)
 		}
 	}
-	write("look", `{"outcome":"running","identityId":"`+sceneMember+`","name":"worker","agent":{"bindingId":"33333333-3333-4333-8333-333333333333","host":"tmux","pane":"%7","process":4242}}`)
+	write("look", `{"outcome":"running","identityId":"`+sceneMember+`","name":"worker","agent":{"bindingId":"33333333-3333-4333-8333-333333333333","host":"tmux","pane":"%7","process":4242,"processStart":"s1"}}`)
 	return core, func(text string) { write("answer", text); write("requests", "") },
 		func() string { raw, _ := os.ReadFile(filepath.Join(dir, "requests")); return string(raw) }
 }
@@ -31,7 +31,7 @@ case "$(cat '`+dir+`/answer')" in '{"error"'*) exit 1 ;; esac`)
 func TestDeletingAMember(t *testing.T) {
 	const id = `"identityId":"` + sceneMember + `","name":"worker"`
 	const removed = `{"outcome":"removed","pane":"closed",` + id + `}`
-	const agent = `"agent":{"bindingId":"33333333-3333-4333-8333-333333333333","host":"tmux","pane":"%7","process":4242}`
+	const agent = `"agent":{"bindingId":"33333333-3333-4333-8333-333333333333","host":"tmux","pane":"%7","process":4242,"processStart":"s1"}`
 	const late = `{"error":{"code":"PROCESS_ERROR","message":"The agent did not end in time.","signalled":true,` + agent + `}}`
 	const unproven = `{"error":{"code":"RUNTIME_CONFLICT","message":"TMT cannot be sure that this is still worker's agent.","signalled":false,` + agent + `}}`
 
@@ -101,7 +101,7 @@ func TestDeletingAMember(t *testing.T) {
 		answer(`{"outcome":"removed",` + id + `,` + agent + `}`)
 		choose(t, app, text, "Delete anyway")
 		runJobs(t, app, core)
-		if sent := requests(); strings.Contains(sent, "identity.stop") || !strings.Contains(sent, `"anyway":{"bindingId":"33333333-3333-4333-8333-333333333333","process":4242}`) {
+		if sent := requests(); strings.Contains(sent, "identity.stop") || !strings.Contains(sent, `"anyway":{"bindingId":"33333333-3333-4333-8333-333333333333","process":4242,"processStart":"s1"}`) {
 			t.Fatalf("requests %s", sent)
 		}
 		if app.notice == nil || app.notice.text != "worker was removed. Its agent may still run in tmux pane %7 (process 4242); TMT no longer controls it." {
@@ -114,7 +114,7 @@ func TestDeletingAMember(t *testing.T) {
 		answer(removed)
 		choose(t, app, text, "Delete and close the terminal")
 		runJobs(t, app, core)
-		if !strings.Contains(requests(), `"process":4242,"close":true}`) || app.notice == nil || app.notice.text != "Deleted worker" {
+		if !strings.Contains(requests(), `"process":4242,"processStart":"s1","close":true}`) || app.notice == nil || app.notice.text != "Deleted worker" {
 			t.Fatalf("requests %s, notice %+v", requests(), app.notice)
 		}
 	})
@@ -152,6 +152,24 @@ func TestDeletingAMember(t *testing.T) {
 		runJobs(t, app, core)
 		if app.notice == nil || app.notice.text != "Deleted worker" {
 			t.Fatalf("notice %+v", app.notice)
+		}
+	})
+	t.Run("at once, while the first try waits, is for the same agent", func(t *testing.T) {
+		app, core, answer, requests, text := begin(t, late)
+		first := app.TakeJobs()
+		app.removeMember()
+		choose(t, app, text, "Stop it now and delete")
+		second := app.TakeJobs()
+		waited := first[0].Run(core)
+		answer(removed)
+		app.Apply(second[0].Run(core))
+		if sent := requests(); len(first) != 1 || len(second) != 1 || strings.Contains(sent, `"check"`) ||
+			!strings.Contains(sent, `"processStart":"s1"},"now":true`) {
+			t.Fatalf("requests %s", sent)
+		}
+		app.Apply(waited)
+		if app.form != nil || app.notice == nil || app.notice.text != "Deleted worker" {
+			t.Fatalf("form %+v, notice %+v", app.form, app.notice)
 		}
 	})
 	t.Run("another agent is another question", func(t *testing.T) {

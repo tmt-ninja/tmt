@@ -39,12 +39,20 @@ type IdentityAgent struct {
 	Host      string         `json:"host"`
 	Pane      string         `json:"pane"`
 	Process   uint64         `json:"process,omitempty"`
+	// ProcessStart tells Process from a later one with the same number.
+	ProcessStart string `json:"processStart,omitempty"`
+}
+
+// Same reports whether two questions are about the same agent.
+func (a IdentityAgent) Same(other IdentityAgent) bool {
+	return a.BindingID == other.BindingID && a.Process == other.Process && a.ProcessStart == other.ProcessStart
 }
 
 // IdentityAnyway names the agent that the person was asked about.
 type IdentityAnyway struct {
-	BindingID core.BindingID `json:"bindingId"`
-	Process   uint64         `json:"process,omitempty"`
+	BindingID    core.BindingID `json:"bindingId"`
+	Process      uint64         `json:"process,omitempty"`
+	ProcessStart string         `json:"processStart,omitempty"`
 	// Close ends what runs in a built-in member's terminal, with the terminal.
 	Close bool `json:"close,omitempty"`
 }
@@ -75,6 +83,9 @@ func (s *requestSession) respondIdentityAction(ctx context.Context, request Requ
 		input.IdentityID, input.ExpectedName = stop.IdentityID, stop.ExpectedName
 		action.Close, action.Now, action.End, action.Remove = *stop.Close, stop.Now, stop.End, stop.Remove
 		action.Check, action.Agent = stop.Check, stop.Agent
+		if (action.Now || len(action.End) != 0) && action.Agent == nil {
+			return nil, invalid() // A yes is always about one agent.
+		}
 	} else if !decodeObject(request.Input, &input) {
 		return nil, invalid()
 	}
