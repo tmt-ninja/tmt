@@ -1842,12 +1842,16 @@ function locateBlockAnchor(
 const pageBlockHref = (routing: PageRouting) => (page: string, block: string) =>
   `${new URL(routing.pageHref(page), window.location.href).href}#block-${block}`;
 
-/** What an opened page shows before its connection publishes. */
+/** What an opened page shows before its connection publishes. What its blocks are drawn from is all
+ * here, so a first publication that says the same draws none of them again (#9109). */
 const snapshotView = (snapshot: PageSnapshot): PageView => ({
   discussionPending: snapshot.discussionPending,
   attachmentsReady: snapshot.attachmentsReady,
   pageType: snapshot.pageType,
   blocks: snapshot.blocks,
+  seq: snapshot.seq,
+  ownerOnlyContent: snapshot.ownerOnlyContent,
+  ownerOnlyWorkBundle: snapshot.ownerOnlyWorkBundle,
   todoNumbers: snapshot.todoNumbers,
   convertedAt: snapshot.convertedAt,
   shell: snapshot.shell,
