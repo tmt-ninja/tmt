@@ -219,15 +219,18 @@ export function LiveStructuredPage({
             if (!result || !stillCurrent()) return;
             const offered = restorable(recovery.page, result.drafts);
             setOfferScope((previous) => {
+              // With nothing to offer there is no offer, and nothing to draw.
               if (!previous || !sameDraftOffer(previous, recovery, ownerRoot))
-                return { recovery, ownerRoot, issues: result.issues };
+                return offered.length || result.issues.length
+                  ? { recovery, ownerRoot, issues: result.issues }
+                  : undefined;
               const known = new Set(previous.issues.map(({ id }) => id));
               const added = result.issues.filter(({ id }) => !known.has(id));
               return added.length || previous.recovery !== recovery
                 ? { recovery, ownerRoot, issues: [...previous.issues, ...added] }
                 : previous;
             });
-            setRestored(offered);
+            setRestored((now) => (now.length || offered.length ? offered : now));
             const key = JSON.stringify(offered.map(({ generation }) => generation).sort());
             const previousOffer = offeredGenerations.current;
             offeredGenerations.current = { recovery, ownerRoot, key };
