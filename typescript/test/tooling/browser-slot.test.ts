@@ -236,6 +236,47 @@ describe('heavy slots', () => {
     expect(await finish(d)).toBe(0);
   });
 
+  it.each([
+    ['--heavy', ['start a', 'start b', 'end a', 'end b']],
+    ['--quick', ['start a', 'end a']],
+  ])('serves %s by rank, and in arrival order within a rank', async (kind, before) => {
+    const job = (name: string, ...rank: string[]) =>
+      start(name, script, [kind, ...rank, '--', ...HELD, name, path.join(root, 'order')]);
+    const holders = [];
+    for (const name of kind === '--heavy' ? ['a', 'b'] : ['a']) {
+      holders.push(job(name));
+      await holders.at(-1)!.saw('started');
+    }
+    // `plain` is the head of the line and already asks for a place when the others come.
+    const plain = job('plain');
+    await plain.saw(`no ${kind.slice(2)} place free`);
+    const second = job('second', '--rank', '2');
+    await second.saw('waiting');
+    const first = job('first', '--rank', '1');
+    await first.saw('waiting');
+    const late = job('late', '--rank', '1');
+    await late.saw('waiting');
+    for (const run of holders) expect(run.out()).not.toContain('stopped');
+    // One place at a time, so that the order of the starts is the order of the line.
+    const keep = kind === '--heavy' ? holders.pop() : undefined;
+    await finish(holders[0]);
+    for (const run of [first, late, second, plain]) {
+      await run.saw('started');
+      expect(await finish(run)).toBe(0);
+    }
+    if (keep) await finish(keep);
+    expect(
+      order()
+        .filter((line) => line.startsWith('start'))
+        .slice(-4)
+    ).toEqual(['start first', 'start late', 'start second', 'start plain']);
+    expect(order()).toEqual(expect.arrayContaining(before));
+    const log = readFileSync(path.join(root, 'heavy', 'jobs.log'), 'utf8')
+      .trim()
+      .split('\n');
+    expect(log.map((line) => JSON.parse(line).rank).filter(Boolean)).toEqual([1, 1, 2]);
+  });
+
   it('frees the place of a killed holder', async () => {
     const a = heavyHeld('a');
     await a.saw('started');
@@ -642,6 +683,26 @@ describe('browser slot', () => {
     expect(existsSync(log) ? readFileSync(log, 'utf8') : '').toBe(
       'displaysleepnow\n'.repeat(times)
     );
+  });
+
+  it('runs a ranked call next, never beside the run that has the slot', async () => {
+    const first = held('a');
+    await first.saw('started');
+    const second = held('b');
+    await second.saw('waiting, 1 ahead');
+    const ranked = slot('c', [...HELD, 'c', path.join(root, 'order')], ['--rank', '1']);
+    await ranked.saw('waiting, 1 ahead; a (pid');
+    const status = start('status', script, ['--status']);
+    expect(await status.exit).toBe(0);
+    expect(status.out()).toContain(`holds: a pid ${first.child.pid}`);
+    expect(status.out()).toContain(`waits: c pid ${ranked.child.pid}`);
+    expect(order()).toEqual(['start a']);
+    await finish(first);
+    await ranked.saw('started');
+    expect(await finish(ranked)).toBe(0);
+    await second.saw('started');
+    expect(await finish(second)).toBe(0);
+    expect(order()).toEqual(['start a', 'end a', 'start c', 'end c', 'start b', 'end b']);
   });
 
   it('keeps first come, first served past a waiter that dies', async () => {
