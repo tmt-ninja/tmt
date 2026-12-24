@@ -47,7 +47,9 @@ func TestAnEndedMemberStartsAgainFromItsViewOnTheBoard(t *testing.T) {
 			t.Fatalf("no signal sent: %q is not this test's own directory (%q)", bin, dir)
 		}
 		// The member's terminal outlives every client. Whatever state the test
-		// left it in, end what runs from this test's own directory.
+		// left it in, end what runs from this test's own directory. A hook
+		// flusher ends by itself and then removes its log, which leave waits
+		// for, so it gets no signal.
 		w.until("ended", func() bool {
 			table, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: "/bin/ps", Args: []string{"-A", "-ww", "-o", "pid=,args="}, Env: w.env, Dir: world, Timeout: 5 * time.Second, MaxOut: 8 << 20})
 			if err != nil || table.ExitCode != 0 {
@@ -58,6 +60,9 @@ func TestAnEndedMemberStartsAgainFromItsViewOnTheBoard(t *testing.T) {
 				id, args, _ := strings.Cut(strings.TrimSpace(line), " ")
 				if pid, err := strconv.Atoi(id); err == nil && pid > 1 && strings.HasPrefix(strings.TrimSpace(args), bin+"/") {
 					left++
+					if strings.HasPrefix(strings.TrimSpace(args), tmt+" __flush ") {
+						continue
+					}
 					_, _ = clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: "/bin/kill", Args: []string{"-TERM", id}, Env: w.env, Dir: world, Timeout: 5 * time.Second, MaxOut: 1 << 10})
 				}
 			}
