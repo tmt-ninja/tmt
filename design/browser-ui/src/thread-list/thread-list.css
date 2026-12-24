@@ -1,12 +1,13 @@
 /* The Comments panel's threads as cards (m3, #7089): the quote under an accent rule, the latest
    message on one line and a quiet meta line; a resolved thread reads quieter. */
 .tmt-thread-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--tmt-ui-space-s);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+/* The gap belongs to the row, so a row's measured height is all the space it takes. */
+.tmt-thread-list-row:not(:last-child) {
+  padding-block-end: var(--tmt-ui-space-s);
 }
 .tmt-thread-card {
   position: relative;

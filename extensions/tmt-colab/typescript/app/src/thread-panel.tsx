@@ -1009,6 +1009,7 @@ export function ThreadPanel({
         items={listed.map((thread) =>
           threadCard(thread, { asks, presentations, ownDevice: binding?.deviceId, blockText }),
         )}
+        initialCurrent={active ?? undefined}
         unseenLabel={text.threadCardNew}
         onOpen={(id) => {
           const thread = listed.find((value) => `${value.ref.writer}:${value.threadId}` === id);
