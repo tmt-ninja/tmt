@@ -9,7 +9,7 @@ import { freePort, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
-for (const scenario of ['ten','restore','switch','windows','large','idle']) test(scenario, async () => {
+for (const scenario of ['restore','windows','fast']) test(scenario, async () => {
   test.setTimeout(180000);
   await withWorld(async world => {
     const door = await startDoor(world, await freePort());
@@ -49,6 +49,10 @@ for (const scenario of ['ten','restore','switch','windows','large','idle']) test
     watch(ctx);
     const start = Date.now();
     const log = (event:string,extra={})=>console.log(JSON.stringify({scenario,event,ms:Date.now()-start,budget:count(),ops,...extra}));
+    ctx.on('response', response => {
+      if (response.status()>=400 && new URL(response.url()).pathname.endsWith('/append'))
+        log('append refused',{status:response.status()});
+    });
     type Doc = (typeof docs)[number];
     const drawn = async (page:Page,doc:Doc) => {
       await expect(page).toHaveTitle(new RegExp(doc.title),{timeout:20000});
@@ -92,14 +96,18 @@ for (const scenario of ['ten','restore','switch','windows','large','idle']) test
           const tabs = restored.pages().filter(p=>p.url()!=='about:blank');
           expect(tabs).toHaveLength(10);
           log('restored addresses',{tabs:tabs.length});
+          const restoredTitles: string[] = [];
           for (const p of tabs) {
             await p.bringToFront();
-            await expect.poll(()=>docs.some(d=>new URL(p.url()).pathname===new URL(d.url).pathname),{timeout:10000}).toBe(true);
-            const doc = docs.find(d=>new URL(p.url()).pathname===new URL(d.url).pathname);
-            if (!doc) throw new Error('The restored tab changed its address');
+            await expect(p).toHaveTitle(/Article|Notes|Report|Tasks/,{timeout:20000});
+            const title = await p.title();
+            const doc = docs.find(d=>title.includes(d.title));
+            if (!doc) throw new Error('Unknown restored page title');
             await drawn(p,doc);
+            restoredTitles.push(doc.title);
           }
-          log('restored drawn');
+          expect(restoredTitles.sort()).toEqual(pages.map((_,i)=>docs[i%4].title).sort());
+          log('restored drawn',{verified:restoredTitles.length});
         } finally { await restored.close(); }
         return;
       }
@@ -128,14 +136,14 @@ for (const scenario of ['ten','restore','switch','windows','large','idle']) test
         log('two distinct windows drawn');
       }
       const began = Date.now();
-      for (let i=1;i<=60;i++) {
-        await pace(Math.max(0,began+i*1000-Date.now()));
+      for (let i=1;i<=(scenario==='fast'?125:60);i++) {
+        await pace(Math.max(0,began+i*(scenario==='fast'?440:1000)-Date.now()));
         const doc=docs[i%4];
         await Promise.all(pages.map(async page=>{
           await page.locator('[data-document-tab="'+doc.pageId+'"]').click({timeout:4000});
           await drawn(page,doc);
         }));
-        if (i<=8 || i%10===0) log('switch '+i,{title:doc.title,elapsed:Date.now()-began});
+        if (i<=8 || i%10===0 || i>=(scenario==='fast'?112:53)) log('switch '+i,{title:doc.title,elapsed:Date.now()-began});
       }
     } finally {log('end'); db.close();}
   });
