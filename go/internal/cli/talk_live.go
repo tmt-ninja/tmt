@@ -476,6 +476,10 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 	if failure := talkObserverState(ctx, plan, report, deadline); failure != nil {
 		return failure
 	}
+	if !plan.passthrough && app.paneInMode(ctx, target) && app.holdDirectNotice(ctx, plan.root, target,
+		core.DirectNotice{RecipientID: target.Identity.ID, RequestID: prepared.RequestID, PaneInMode: true}, app.requestDiagnostics) {
+		return report.heldByScroll(target.Identity.ID)
+	}
 	query := core.ReleasedWakeQuery{RequestID: prepared.RequestID, RecipientID: target.Identity.ID, NoReply: plan.noReply}
 	if !plan.passthrough && !plan.noReply {
 		// Native talk_command.rs reads the recipient's current binding again
@@ -719,6 +723,9 @@ func (app application) sendTalkFrame(ctx context.Context, plan talkPlan, target 
 	if delivered != ports.DeliveryNotStarted {
 		return delivered, nil
 	}
+	if errors.Is(err, tmux.ErrPaneInMode) {
+		return delivered, scrolledTalkRefusal(report)
+	}
 	if blocked := talkPasteRefusal(report, err); blocked != nil {
 		return delivered, blocked
 	}
@@ -893,6 +900,28 @@ func (app application) sendHostTalkFrame(ctx context.Context, plan talkPlan, tar
 		return delivered, blocked
 	}
 	return delivered, hostTalkRefusal(report, target.Identity, binding, "SEND_NOW_UNREACHABLE")
+}
+
+// scrolledTalkRefusal is for a pane whose agent cannot hold a message: its
+// hooks have not reported, or it has no name.
+func scrolledTalkRefusal(report *talkReport) *output.Failure {
+	failure := report.failure("PANE_IN_MODE", "Somebody is scrolling in the tmux pane of "+report.Target+", so nothing was typed.", 1)
+	failure.Suggestion = "Send it again after they leave copy mode (q). " + report.inspection()
+	return failure
+}
+
+// paneInMode reports a verified tmux recipient whose pane somebody scrolls.
+// Without an answer the message goes on: the input checks the pane again.
+func (app application) paneInMode(ctx context.Context, target delivery.PasteTarget) bool {
+	if target.Binding == nil || target.Binding.Server.Host != "tmux" || app.tmux == nil {
+		return false
+	}
+	client, err := app.tmux()
+	if err != nil {
+		return false
+	}
+	scrolled, err := client.PaneInMode(ctx, target.Pane)
+	return err == nil && scrolled
 }
 
 // hostTalkRefusal carries native talk_command.rs wording for a request that

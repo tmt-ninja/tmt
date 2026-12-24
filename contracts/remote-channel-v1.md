@@ -1890,7 +1890,7 @@ with a failure on this side, and `REMOTE_SCOPE_DENIED` has none. `state` is:
 
 - `sent`: Core typed it. `already`: it had reached the agent, and nothing was typed again.
 - `refused`: nothing was typed; `reason` is Core's code (`SEND_NOW_*`, `DELIVERY_AWAITING_APPROVAL`,
-  `DELIVERY_CHANNEL_UNAVAILABLE`).
+  `DELIVERY_CHANNEL_UNAVAILABLE`, `PANE_IN_MODE`).
 - `unconfirmed`: it may have been typed: `DELIVERY_UNCERTAIN`, or the call to Core failed on this
   side after the person was resolved (a timeout, an interruption, an I/O failure or an unreadable
   answer: `REMOTE_CORE_UNAVAILABLE`, `REMOTE_CORE_UNCERTAIN`, `REMOTE_IO`). Read `result` before

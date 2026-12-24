@@ -8,7 +8,8 @@ import (
 )
 
 // HoldDirectNotice makes a checklist item, due now, of a result, a timeout or a
-// no-reply message that would otherwise be typed into the recipient's pane. It
+// no-reply message that would otherwise be typed into the recipient's pane, and
+// of any message while somebody scrolls there. It
 // holds only for a Claude or Codex seat whose hooks have reported in this run.
 // False changes nothing: the caller types the text.
 func (s *RequestService) HoldDirectNotice(ctx context.Context, notice core.DirectNotice) (bool, error) {
@@ -97,7 +98,7 @@ func holdDirectHint(r records, hint core.OriginatorHint, cal digestCalendar, now
 
 func holdDirectAnnouncement(r records, notice core.DirectNotice, cal digestCalendar, now uint64) (bool, error) {
 	attempt, err := r.Requests().FindByID(notice.RequestID)
-	if err != nil || attempt == nil || attempt.Kind != core.RequestKindAnnouncement || attempt.Status != core.AttemptQueued ||
+	if err != nil || attempt == nil || attempt.Kind != core.RequestKindAnnouncement && !notice.PaneInMode || attempt.Status != core.AttemptQueued ||
 		!matchesIdentity(attempt.Recipient, notice.RecipientID) {
 		return false, err
 	}

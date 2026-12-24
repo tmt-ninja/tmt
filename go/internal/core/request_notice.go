@@ -92,6 +92,9 @@ type DirectNotice struct {
 	RecipientID IdentityID
 	RequestID   RequestID
 	Hint        *OriginatorHint
+	// PaneInMode: somebody scrolls in the recipient's pane, so a request that
+	// wants a reply is held too, not only an announcement.
+	PaneInMode bool
 }
 
 type ReplyNoticeAdmission string

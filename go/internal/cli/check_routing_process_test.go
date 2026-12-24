@@ -90,8 +90,13 @@ for word; do
 		*) command=$word ;;
 	esac
 done
+args="$*"
+# TMT types only into a pane without a tmux mode: the typing command is the
+# last word of an if-shell. The trace and the faults name that command.
+typed() { command=$1; count=$(($# - 1)); args="$*"; for last; do :; done; }
+case "$command $args" in if-shell*"#{pane_in_mode}"*) eval "typed $last" ;; esac
 trace() { printf '%s\t%s\n' "$1" "$(printf '%s' "$2" | /usr/bin/tr '\n' ' ')" >> ` + shellWord(trace.path) + `; }
-trace "$command" "$*"
+trace "$command" "$args"
 if [ "$command" = capture-pane ]; then
 	case "${TMT_TEST_CAPTURE_FAULT-}" in
 		exit) exit 97 ;;
@@ -154,8 +159,8 @@ status=$?
 # TMT_TEST_TRANSPORT_FAULT reports a failure after a paste or the submit
 # Enter took effect, like the e2e wrapper's fault-after stages.
 case "$status:$command:${TMT_TEST_TRANSPORT_FAULT-}" in
-	0:paste-buffer:paste) trace fault-after "$*"; exit 98 ;;
-	0:send-keys:submit) if [ "$count" -eq 3 ] && [ "$last" = Enter ]; then trace fault-after "$*"; exit 98; fi ;;
+	0:paste-buffer:paste) trace fault-after "$args"; exit 98 ;;
+	0:send-keys:submit) if [ "$count" -eq 3 ] && [ "$last" = Enter ]; then trace fault-after "$args"; exit 98; fi ;;
 esac
 exit "$status"
 `

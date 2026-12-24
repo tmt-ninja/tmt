@@ -61,7 +61,9 @@ exec ` + shellQuote(real) + ` "$@"
 
 // TraceCommands is each traced call's tmux command name, in order: the
 // first word that is neither an option nor the value of -S, -L, -f, -c or
-// -T. It is typescript/test/e2e/tmux-trace.ts commands().
+// -T. It is typescript/test/e2e/tmux-trace.ts commands(). TMT types only into
+// a pane without a tmux mode, by an if-shell whose last word is the typing
+// command: such a call has that command's name.
 func TraceCommands(data []byte) []string {
 	commands := []string{}
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
@@ -74,6 +76,9 @@ func TraceCommands(data []byte) []string {
 			}
 			if strings.HasPrefix(word, "-") {
 				continue
+			}
+			if _, typed, found := strings.Cut(line, " tmt-pane-in-mode '"); found && word == "if-shell" {
+				word, _, _ = strings.Cut(typed, "'")
 			}
 			commands = append(commands, word)
 			break

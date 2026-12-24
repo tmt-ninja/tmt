@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -61,9 +62,18 @@ func (app application) sendNowAs(ctx context.Context, root home.Root, caller cor
 
 	// Native deliver_released reserves an enrolled Pi binding's receipt
 	// window before the claim; the claim then owns that exact deadline.
-	_, current, err := app.sendNowRecipient(ctx, release.RecipientID)
+	named, current, err := app.sendNowRecipient(ctx, release.RecipientID)
 	if err != nil {
 		return sendNowFailure(err)
+	}
+	if named != nil && current != nil {
+		// The release took the message off the checklist. While somebody
+		// scrolls it goes back there, or nothing would send it afterwards.
+		target := delivery.PasteTarget{Pane: ports.PaneRef{Server: current.Server.Socket, PaneID: current.PaneID}, Binding: current, Identity: *named}
+		if app.paneInMode(ctx, target) && app.holdDirectNotice(ctx, root, target,
+			core.DirectNotice{RecipientID: named.ID, RequestID: id, PaneInMode: true}, app.requestDiagnostics) {
+			return sendNowUntyped(id, "PANE_IN_MODE")
+		}
 	}
 	window := piReceiptWindow(ctx, root, current)
 	query := core.ReleasedWakeQuery{RequestID: id, RecipientID: release.RecipientID, ReceiptDeadlineMs: window}
@@ -225,6 +235,8 @@ func sendNowDeliveryResult(id core.RequestID, delivered ports.DeliveryOutcome, e
 			code = "DELIVERY_AWAITING_APPROVAL"
 		case errors.Is(err, delivery.ErrChannelEvidence):
 			code = "DELIVERY_CHANNEL_UNAVAILABLE"
+		case errors.Is(err, tmux.ErrPaneInMode):
+			code = "PANE_IN_MODE"
 		case errors.As(err, &transport):
 			// Native reports any transport failure as uncertain, including
 			// prepare failures whose retained wake is still unavailable.
@@ -469,6 +481,8 @@ func sendNowUntyped(id core.RequestID, code string) *output.Failure {
 	switch code {
 	case "DELIVERY_AWAITING_APPROVAL":
 		message = "Could not send now: the agent is waiting for approval on its machine"
+	case "PANE_IN_MODE":
+		message = "Could not send now: somebody is scrolling in the tmux pane of the member"
 	case "RECIPIENT_NOT_AGENT":
 		message = "Could not send now: the member runs a plain program, not an AI agent"
 	case "MEMBER_PAUSED":

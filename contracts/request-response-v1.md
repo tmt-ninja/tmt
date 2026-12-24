@@ -537,6 +537,17 @@ Offline recipients with a recorded endpoint produce an
 immediate `queued` result with `offline:true`, without waiting or pasting into a
 shell. Rebinding or coming online never triggers automatic re-wake.
 
+While somebody scrolls in a tmux pane (copy mode, or another mode of tmux), tmux keeps
+the Enter for itself, so Core types nothing there and never ends the mode. The message
+of a recipient that can hold one (a Claude or Codex agent whose hooks have reported) goes
+on its Digest checklist, also without a Digest policy and also when urgent: `talk` returns
+`status:"queued"`, `notification:"held"`, `waitingFor:"pane_in_mode"`, and it is delivered
+as any held message after the person has left. For any other recipient `talk` returns
+`PANE_IN_MODE` (exit 1) and the request stays queued. A mode that begins between the text
+and its Enter is `DELIVERY_UNCERTAIN`; no Enter is sent a second time. `tmt stop` works there
+too: the Escape of its quit command ends copy mode, and while the pane stays scrolled (vi keys,
+or a quit command without Escape) TERM ends the agent's exact process.
+
 Unknown/unverified recipient readiness refuses live input with exit 1,
 `DELIVERY_PREPARATION_FAILED` and `deliveryState:"not_delivered"`. Human and JSON
 error text say the request stays queued, name the recipient's `tmt inbox` pull,
@@ -707,7 +718,8 @@ it needs no wake line because the text itself is the delivery. A reply is refuse
 (`RESPONSE_NOT_REQUIRED`) and its final reads `not_required`. The sender's exchanges,
 request history and `requests.show` list it with `mode: "passthrough"`. Digest never holds
 it (a person's messages are never held) and every delivery guard still applies: an agent
-that is waiting on its user refuses with `DELIVERY_AWAITING_APPROVAL` and nothing is typed.
+that is waiting on its user refuses with `DELIVERY_AWAITING_APPROVAL`, a scrolled tmux pane
+with `PANE_IN_MODE`, and nothing is typed.
 
 The typed text is also the person's answer. When Core settles the delivery as sent (the
 same step that marks the wake `sent`), it stores the original text, before the `!`
@@ -1086,6 +1098,7 @@ Each code has one sentence, owned by Core: the CLI, the API's fault `message` an
 | `DELIVERY_CHANNEL_UNAVAILABLE` | Could not send now: the agent's channel is not available                            |
 | `DELIVERY_UNCERTAIN`           | It may have been sent. Delivery is not confirmed, so do not send it again.          |
 | `RECIPIENT_NOT_AGENT`          | Could not send now: the member runs a plain program, not an AI agent                |
+| `PANE_IN_MODE`                 | Could not send now: somebody is scrolling in the tmux pane of the member            |
 | `MEMBER_PAUSED`                | Could not send now: the member is paused (Ctrl-Z); continue it with terminal.resume |
 | `MEMBER_ENDED`                 | Could not send now: the member's agent ended; start it again with terminal.relaunch |
 

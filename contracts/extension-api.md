@@ -1066,7 +1066,8 @@ sends again. The refusals, in order:
   `truncated`.
 - `FORM_ANSWER_SENT`: an answer was already sent; check the member's terminal.
 - `FORM_DELIVERY_UNSUPPORTED`: the form is not `answerable` for its host or provider
-  version; answer it in the terminal.
+  version; answer it in the terminal. Also when somebody scrolls in the member's tmux
+  pane: nothing was typed and the form stays open, so answer again after they have left.
 - `FORM_DELIVERY_UNCERTAIN`: the keys were sent, or may have been, but the provider did
   not close the form in time. Check the member's terminal and answer there. Do not resend.
 

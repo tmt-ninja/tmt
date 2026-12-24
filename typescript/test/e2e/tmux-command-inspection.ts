@@ -18,4 +18,14 @@ for arg in "${'$'}@"; do
     *) tmux_command="${'$'}arg" ;;
   esac
 done
+# TMT types only into a pane without a tmux mode: the typing command is the last
+# word of an if-shell. The barriers and the trace name that command.
+tmux_typed() {
+  tmux_command="${'$'}1"
+  tmux_command_arg_count=${'$'}((${'$'}# - 1))
+  for tmux_last_arg; do :; done
+}
+case "${'$'}tmux_command ${'$'}*" in
+  if-shell*"#{pane_in_mode}"*) eval "tmux_typed ${'$'}tmux_last_arg" ;;
+esac
 `;

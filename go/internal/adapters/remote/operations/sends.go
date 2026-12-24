@@ -96,7 +96,7 @@ func (o *Operations) sendNowOutcome(id string) sendNowAnswer {
 		return sendNowAnswer{"unconfirmed", code, coded.Message}
 	case code == "REMOTE_CORE_UNAVAILABLE" || code == "REMOTE_CORE_UNCERTAIN" || code == "REMOTE_IO":
 		return sendNowAnswer{state: "unconfirmed", reason: code}
-	case strings.HasPrefix(code, "SEND_NOW_") || code == "DELIVERY_AWAITING_APPROVAL" || code == "DELIVERY_CHANNEL_UNAVAILABLE":
+	case strings.HasPrefix(code, "SEND_NOW_") || code == "DELIVERY_AWAITING_APPROVAL" || code == "DELIVERY_CHANNEL_UNAVAILABLE" || code == "PANE_IN_MODE":
 		return sendNowAnswer{"refused", code, coded.Message}
 	}
 	return sendNowAnswer{state: "unavailable", reason: code}

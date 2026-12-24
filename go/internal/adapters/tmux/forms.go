@@ -3,6 +3,7 @@ package tmux
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 	"unicode"
@@ -14,39 +15,62 @@ const formKeyGap = 50 * time.Millisecond
 
 // SendFormKeys sends the provider's versioned key plan once to an exact pane.
 // The caller must mark the answer sent before using this transport.
+// ErrPaneInMode means that no key was typed.
 func (c Client) SendFormKeys(ctx context.Context, pane ports.PaneRef, keys []ports.KeyStep) error {
-	if !validSocket(pane.Server) || !validPane(pane.PaneID) {
-		return errors.New("invalid tmux form target")
-	}
-	for _, key := range keys {
-		switch key.Key {
-		case "":
-			if key.Literal == "" || strings.ContainsFunc(key.Literal, unicode.IsControl) {
-				return errors.New("invalid tmux form text")
-			}
-		case "Up", "Down", "Tab", "Enter", "Escape":
-			if key.Literal != "" {
-				return errors.New("invalid tmux form key")
-			}
-		default:
-			return errors.New("invalid tmux form key")
+	commands := make([][]string, len(keys))
+	for i, key := range keys {
+		var err error
+		if commands[i], err = keyCommand(pane, key); err != nil {
+			return err
 		}
 	}
-	for i, key := range keys {
+	for i, command := range commands {
 		if i > 0 {
 			if err := waitForSubmit(ctx, formKeyGap); err != nil {
 				return err
 			}
 		}
-		args := []string{"send-keys", "-t", pane.PaneID}
-		if key.Key != "" {
-			args = append(args, key.Key)
-		} else {
-			args = append(args, "-l", "--", tmuxArg(key.Literal))
-		}
-		if _, err := c.run(ctx, pane.Server, sendMaxBytes, nil, args...); err != nil {
+		if err := c.typeInto(ctx, pane, command...); i > 0 && errors.Is(err, ErrPaneInMode) {
+			return fmt.Errorf("only %d of %d keys were typed: the pane went into a tmux mode", i, len(keys))
+		} else if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// SendQuitKey sends one key of a quit command. Its Escape goes to a scrolled
+// pane too: with emacs keys it ends copy mode, and the agent then quits. With
+// vi keys the mode stays, and the next key returns ErrPaneInMode: tmux would
+// take it as a command of its own.
+func (c Client) SendQuitKey(ctx context.Context, pane ports.PaneRef, key ports.KeyStep) error {
+	command, err := keyCommand(pane, key)
+	if err != nil {
+		return err
+	}
+	if key.Key != "Escape" {
+		return c.typeInto(ctx, pane, command...)
+	}
+	_, err = c.run(ctx, pane.Server, sendMaxBytes, nil, command...)
+	return err
+}
+
+func keyCommand(pane ports.PaneRef, key ports.KeyStep) ([]string, error) {
+	if !validSocket(pane.Server) || !validPane(pane.PaneID) {
+		return nil, errors.New("invalid tmux form target")
+	}
+	switch key.Key {
+	case "":
+		if key.Literal == "" || strings.ContainsFunc(key.Literal, unicode.IsControl) {
+			return nil, errors.New("invalid tmux form text")
+		}
+		return []string{"send-keys", "-t", pane.PaneID, "-l", "--", key.Literal}, nil
+	case "Up", "Down", "Tab", "Enter", "Escape":
+		if key.Literal != "" {
+			return nil, errors.New("invalid tmux form key")
+		}
+		return []string{"send-keys", "-t", pane.PaneID, key.Key}, nil
+	default:
+		return nil, errors.New("invalid tmux form key")
+	}
 }

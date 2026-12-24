@@ -21,6 +21,8 @@ const sendMaxBytes = 64 * 1024
 
 // Deliver sends a bracketed paste and then the submit plan. Once paste starts,
 // every failure is uncertain, including a canceled pause before a submit key.
+// ErrPaneInMode with DeliveryNotStarted: nothing was typed, and it can be tried
+// again once the person has left the mode.
 func (c Client) Deliver(ctx context.Context, pane ports.PaneRef, in ports.DeliveryInput) (ports.DeliveryOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.DeliveryNotStarted, err
@@ -66,7 +68,9 @@ func (c Client) Deliver(ctx context.Context, pane ports.PaneRef, in ports.Delive
 		if err := ctx.Err(); err != nil {
 			return ports.DeliveryNotStarted, err
 		}
-		if _, err := c.run(ctx, pane.Server, sendMaxBytes, nil, "send-keys", "-l", "-t", pane.PaneID, "--", text); err != nil {
+		if err := c.typeInto(ctx, pane, "send-keys", "-l", "-t", pane.PaneID, "--", text); errors.Is(err, ErrPaneInMode) {
+			return ports.DeliveryNotStarted, err
+		} else if err != nil {
 			return ports.DeliveryUncertain, delivery.AtStage(delivery.StageLiteral, err)
 		}
 	} else {
@@ -74,8 +78,11 @@ func (c Client) Deliver(ctx context.Context, pane ports.PaneRef, in ports.Delive
 			cleanup()
 			return ports.DeliveryNotStarted, err
 		}
-		if _, err := c.run(ctx, pane.Server, sendMaxBytes, nil, "paste-buffer", "-b", buffer, "-d", "-t", pane.PaneID, "-p"); err != nil {
+		if err := c.typeInto(ctx, pane, "paste-buffer", "-b", buffer, "-d", "-t", pane.PaneID, "-p"); err != nil {
 			cleanup()
+			if errors.Is(err, ErrPaneInMode) {
+				return ports.DeliveryNotStarted, err
+			}
 			return ports.DeliveryUncertain, delivery.AtStage(delivery.StagePaste, err)
 		}
 	}
@@ -93,9 +100,9 @@ func (c Client) Deliver(ctx context.Context, pane ports.PaneRef, in ports.Delive
 		} else if step.Key != "" {
 			args = append(args, "--", step.Key)
 		} else {
-			args = append(args, "-l", "--", tmuxArg(delivery.PaneInputText(step.Literal)))
+			args = append(args, "-l", "--", delivery.PaneInputText(step.Literal))
 		}
-		if _, err := c.run(ctx, pane.Server, sendMaxBytes, nil, args...); err != nil {
+		if err := c.typeInto(ctx, pane, args...); err != nil {
 			stage := delivery.StageSubmit
 			if step.Literal != "" {
 				stage = delivery.StageLiteral

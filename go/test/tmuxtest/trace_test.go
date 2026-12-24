@@ -17,8 +17,10 @@ func TestTraceCommandsNamesEachCall(t *testing.T) {
 		"-u -S /private/tmp/x/s display-message -p -t %1 #{pane_id}\n" +
 		"\n" +
 		"-u -f /dev/null -S /private/tmp/x/s show-options -s -v @tmt_server_id\n" +
+		"-u -S /private/tmp/x/s if-shell -F -t %1 #{pane_in_mode} display-message -p -t %1 tmt-pane-in-mode 'send-keys' '-t' '%1' 'Enter'\n" +
+		"-u -S /private/tmp/x/s if-shell -F #{==:a,a} set-option -p @x y\n" +
 		"-V\n"
-	want := []string{"list-panes", "display-message", "show-options"}
+	want := []string{"list-panes", "display-message", "show-options", "send-keys", "if-shell"}
 	if got := tmuxtest.TraceCommands([]byte(trace)); !reflect.DeepEqual(got, want) {
 		t.Fatalf("commands = %q, want %q", got, want)
 	}
