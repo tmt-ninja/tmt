@@ -13,12 +13,13 @@
   ],
   "steps": [
     "Start the service. Then open a link, call a tool with the MCP client, and share a page.",
-    "Make the folder writable again and start the service."
+    "Make the folder writable again and start the service. Start a second one for the same folder, and one for a folder that other users can read."
   ],
   "expect": [
     "The start fails at once. The message names the folder, says that it cannot be written, and gives the next step.",
     "No page opens as if it could be edited, and nothing is shared. The command names the workspace that does not answer.",
-    "The folder is unchanged by the try. After the repair, the service starts with everything that was confirmed."
+    "The folder is unchanged by the try. After the repair, the service starts with everything that was confirmed.",
+    "The second one and the one with the open folder do not start, and say why. The first one goes on."
   ],
   "symptom": [
     "The service starts, takes the text of people and loses it."

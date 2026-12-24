@@ -14,13 +14,15 @@
   "steps": [
     "End the view link, the edit link and each MCP address, one after another. Use the ended one again: in the open tab, after a reload, by a request made by hand, and from the MCP client.",
     "Stop sharing while the others have the page open and type.",
-    "Stop sharing while the service does not answer."
+    "Stop sharing while the service does not answer.",
+    "Stop sharing, and let the copy to the first computer fail in the middle: end the command, and end the service. Then take the page home again."
   ],
   "expect": [
     "An ended address gets nothing new and cannot write, from the moment that the command or the button says it is done, also in an open tab. The page tells the person that the link ended.",
     "The others go on without a break. A new link works and shows the whole page.",
-    "Stopping first saves the shared page as a new page on the first computer, with the last text that was confirmed, the pictures, and the comments as a plain list at its end. Then no address opens the page any more.",
-    "Without an answer of the service, nothing ends and nothing is saved, and the message says so with the next step."
+    "Stopping ends every address in one step, also while everybody types without a pause. Then one new page is on the first computer, with the last text that was confirmed, the pictures, and the comments as a plain list at its end.",
+    "If the copy fails, the page is still in the service, closed. The command and the button say so and offer to take it home again. After that there is one new page, not two.",
+    "If the service does not answer at the start, nothing ends and nothing is saved, and the message says so with the next step."
   ],
   "symptom": [
     "The owner believes that sharing ended, but an open tab still receives text.",

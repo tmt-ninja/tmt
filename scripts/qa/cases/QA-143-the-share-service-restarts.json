@@ -16,7 +16,7 @@
     "Restart the service in order, with the same folder.",
     "End it with `kill -9` in the middle of the writing, ten times at different moments, and start it after 10 seconds.",
     "End the service, copy the data folder, and start the service from the copy at the same address.",
-    "Make a backup in the documented way while the people and the agent write, and start the service from it."
+    "Make a backup with `tmt colab backup TO --service DIR` while the people and the agent write, and start the service from it."
   ],
   "expect": [
     "Every change in the record is there after the start, once: text, blocks, comments, pictures. With the backup, that is every change confirmed before the backup began, and no change is there in part.",

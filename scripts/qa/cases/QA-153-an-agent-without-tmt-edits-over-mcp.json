@@ -13,7 +13,7 @@
   ],
   "steps": [
     "Connect with the edit address and nothing else: list the tools, read the page, edit, add and delete blocks, and comment, while both people type, also in the same block.",
-    "Connect with the view address and do the same. Connect with an address that lacks its end, and with one that was ended.",
+    "Connect with the view address and do the same. Connect with an address that lacks its end, and with one that was ended. Open more than 16 connections with one address while the others work.",
     "Edit a block with an old revision, send a block of a kind that a guest may not add, send broken arguments, and send the same call twice after a lost answer."
   ],
   "expect": [
@@ -21,6 +21,7 @@
     "The edits and comments appear at both people within 2 seconds, comments with the name of the address. Nothing that people type is lost.",
     "The view address offers only the tools that read, and every edit is refused.",
     "No tool asks for a page or can name another one.",
+    "An address that does not open is answered with 404, and the client does not ask for a sign-in. One address with too many connections does not lock out the others.",
     "Each refusal is a proper MCP answer that says what did not happen, why, and the next step. The connection stays usable.",
     "The same call sent twice changes the page once, or the answer says that it was done already."
   ],
