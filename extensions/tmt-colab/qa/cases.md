@@ -699,6 +699,18 @@ IDs are never reused. A removed case leaves a gap.
   tabs make room and nothing else moves. A tab let go before its page has loaded keeps its new place, and
   the page opens. Escape puts the tab back in its place, and its page stays open. The order stays after a reload.
 
+### QA-061 Leave a page before its text is stored
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open two pages as tabs, on a busy computer or with full browser storage. Type in the first page and
+     press the other tab at once with the mouse. If the page asks about leaving, choose Cancel.
+  2. Repeat with Close, Back, a link in the page and "+". Then repeat step 1 and choose OK.
+  3. Type again and at once drag the open tab to another place.
+- **Expected:** One press asks at most once. Cancel keeps the page and the text; OK opens the other page.
+  A new order of the tabs asks nothing. Text that is stored in time asks nothing either.
+
 ## Page store and backup
 
 ### QA-034 Two people type in one paragraph with the page store on

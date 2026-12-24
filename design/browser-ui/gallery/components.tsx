@@ -41,7 +41,7 @@ export function BrandSection() {
     <Section id="brand">
       <Pair
         title="BrandMark at every size"
-        note="Below 28px the simplified small form renders. Aurora colours appear only here."
+        note="Up to 32px the small drawing renders, without whiskers."
       >
         {() => (
           <div className="gallery-row gallery-row-end">

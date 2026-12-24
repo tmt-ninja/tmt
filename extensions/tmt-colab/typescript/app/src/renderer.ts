@@ -357,6 +357,8 @@ export async function mountRenderer(
     /** The frame is part of a page (a mockup block, #6005): it takes its content's height, with
      * no viewport-high floor. Absent, a page's frame is at least the viewport. */
     fitContent?: boolean;
+    /** The height the page's frame had when it was last shown; it starts there until it measures. */
+    startHeight?: number;
     /** A desktop block preview uses the full iframe width, without a page annotation lane. */
     inlinePreview?: boolean;
     /** The page is a sheet of its own (#9003): no comment lane in the frame, and no markers, which
@@ -657,7 +659,10 @@ export async function mountRenderer(
     // Whether growth counts toward the fallback: false while design-system parts still paint.
     settled = true,
     settleTimer: ReturnType<typeof setTimeout> | undefined,
-    lastHeight = Math.min(MAX_RENDER_HEIGHT, Math.max(floorHeight(), previousHeight ?? 0)),
+    lastHeight = Math.min(
+      MAX_RENDER_HEIGHT,
+      Math.max(floorHeight(), options.startHeight ?? previousHeight ?? 0),
+    ),
     innerScroll = false,
     scrolledAt = -Infinity;
   // The window's place while the frame takes a new width (#8816).

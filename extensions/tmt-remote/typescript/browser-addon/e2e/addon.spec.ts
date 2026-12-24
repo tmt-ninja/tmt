@@ -105,11 +105,20 @@ test('packaged permissions and no-gesture/page-message paths cannot capture or s
     action: { default_icon: manifest.action.default_icon },
   });
   const provenance = JSON.parse(await readFile('dist/icons/source.json', 'utf8'));
-  expect(provenance.source).toBe('design/browser-ui/generated/favicon.svg');
-  const svg = await readFile(
-    new URL('../../../../../design/browser-ui/generated/favicon.svg', import.meta.url),
+  expect(provenance).toEqual(
+    await Promise.all(
+      (
+        [
+          ['addon-icon-small', [16, 24, 32]],
+          ['addon-icon', [48, 128]],
+        ] as const
+      ).map(async ([name, sizes]) => {
+        const source = `design/browser-ui/generated/${name}.svg`;
+        const svg = await readFile(new URL(`../../../../../${source}`, import.meta.url));
+        return { source, sizes, sha256: createHash('sha256').update(svg).digest('hex') };
+      }),
+    ),
   );
-  expect(provenance.sha256).toBe(createHash('sha256').update(svg).digest('hex'));
   const sizes = [16, 24, 32, 48, 128];
   const paths = sizes.map((size) => `icons/icon-${size}.png`);
   for (const path of paths) {

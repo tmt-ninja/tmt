@@ -111,17 +111,23 @@ const directoryStore = (source: DirectorySource) => {
 const noSubscription = () => () => {};
 const loading = () => LOADING;
 
-/** Discovery belongs to the binding. A new binding (Reconnect replaced the Ask facade) has its own
+/** `shown` false: the list is read ahead for later, and its answer draws nothing here.
+ *
+ * Discovery belongs to the binding. A new binding (Reconnect replaced the Ask facade) has its own
  * store, which shows `loading` in the same render, so no list from the old binding can enable an
  * Ask. Composers of one binding share its read (#7087). */
-export function useAgentDirectory(binding: DirectorySource | undefined): {
+export function useAgentDirectory(
+  binding: DirectorySource | undefined,
+  shown = true,
+): {
   directory: AgentDirectory;
   retry(): void;
 } {
   const store = binding ? directoryStore(binding) : undefined;
-  const snapshot = store?.snapshot ?? loading;
-  const directory = useSyncExternalStore(store?.subscribe ?? noSubscription, snapshot, snapshot);
-  useEffect(() => store?.mounted(), [store]);
+  const watched = shown ? store : undefined;
+  const snapshot = watched?.snapshot ?? loading;
+  const directory = useSyncExternalStore(watched?.subscribe ?? noSubscription, snapshot, snapshot);
+  useEffect(() => store?.mounted(), [store, shown]);
   return { directory, retry: () => store?.retry() };
 }
 

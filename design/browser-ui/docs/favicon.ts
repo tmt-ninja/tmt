@@ -1,6 +1,6 @@
 import favicon from '../generated/favicon.svg?raw';
 
-/** All palettes use the blog's selected favicon, with its original dark tile (#5971). */
+/** All palettes use the selected favicon, which follows the browser's scheme (#9072). */
 export function setPaletteBFavicon() {
   let link = document.querySelector<HTMLLinkElement>('link[rel=icon]');
   if (!link) {

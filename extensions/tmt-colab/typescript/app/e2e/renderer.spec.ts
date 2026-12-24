@@ -3062,10 +3062,10 @@ test('the selected highlight is the deepest tint under a solid 2 px accent rule,
     color: 'var(--tmt-ui-color-annotation-rule-selected)',
     thickness: '2px',
     skipInk: 'none',
-    background: 'color-mix(in srgb,var(--tmt-ui-color-annotation-rule-selected) 28%,transparent)',
+    background: 'var(--tmt-ui-surface-annotation-highlight-selected)',
   });
   // Between the pointer's look and the open thread's: the same thickness, so the two do not read
-  // alike by the rule's colour (the accent whole, not at 45 %) and the tint under it (28 against 20 %).
+  // alike by the rule's colour (the accent whole, not at 45 %) and the ground under it (its own against a 20 % tint).
   expect(rules.hover.thickness).toBe(rules.selected.thickness);
   expect(rules.hover.color).not.toBe(rules.selected.color);
   expect(rules.stroke).toBe(tokens.browser.color['annotation-rule-selected'].light.toLowerCase());

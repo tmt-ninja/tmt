@@ -1,6 +1,7 @@
 import { type BlockImage, ImageBlock } from '@tmt/browser-ui/blocks';
 import {
   createContext,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
@@ -13,6 +14,7 @@ import {
 import { BlockImageSession } from './block-image-session.js';
 import { type BlockImageSpec, blockImages } from './block-image-list.js';
 import type { BlockRecord } from './block-model.js';
+import { usePageFact } from './page-facts.js';
 import type { BlockUpload } from './use-block-editing.js';
 import {
   type DocumentImage,
@@ -47,23 +49,38 @@ export function attachmentOf(
 
 export type BlockImageSource = DocumentImageInput;
 
-export const BlockImagesContext = createContext<BlockImageSession | undefined>(undefined);
+const BlockImagesContext = createContext<BlockImageSession | undefined>(undefined);
 
-export function useBlockImageSession(source: BlockImageSource | undefined) {
+function openSession(binding: BlockImageSource['binding'], scope: string | undefined) {
+  if (binding && scope !== 'closed' && scope !== 'blocked')
+    return new BlockImageSession(binding, scope);
+}
+
+function useBlockImageSession(source: BlockImageSource | undefined) {
   const binding = readableBinding(source);
   const scope = binding?.scope?.();
-  const [session, setSession] = useState<BlockImageSession>();
+  const [session, setSession] = useState(() => openSession(binding, scope));
   useLayoutEffect(() => {
-    if (!binding || scope === 'closed' || scope === 'blocked') return;
-    const next = new BlockImageSession(binding, scope);
-    setSession(next);
-    return () => next.close();
+    // The first drawing's own session, unless its effects ran before and closed it.
+    const own = session?.matches(binding, scope) ? session : openSession(binding, scope);
+    setSession(own);
+    return () => own?.close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [binding, scope]);
   const current = session?.matches(binding, scope) ? session : undefined;
   useLayoutEffect(() => {
     current?.sync(source?.descriptors ?? []);
   }, [current, source?.descriptors]);
   return current;
+}
+
+/** The images of the blocks inside: a new session draws the image blocks and no other. */
+export function BlockImages({ children }: { children: ReactNode }) {
+  return (
+    <BlockImagesContext.Provider value={useBlockImageSession(usePageFact('imageSource'))}>
+      {children}
+    </BlockImagesContext.Provider>
+  );
 }
 
 function useBlockImages(
@@ -164,17 +181,16 @@ export function drawnImage(
  * `ImageBlock`, each unreadable one in its error state. */
 export function StructuredImages({
   block,
-  source,
   upload,
   onDownload,
 }: {
   block: BlockRecord;
-  source?: DocumentImageInput;
   /** This tab is adding the block's file (#6202): its tile while it uploads, or failed. */
   upload?: BlockUpload;
   /** Download a file card's file, by its full attachment ID, through the page's confirmed path. */
   onDownload?(attachmentId: string): void;
 }) {
+  const source = usePageFact('imageSource');
   const { images, files, variant, layout, size } = useMemo(() => blockImages(block), [block]);
   const { anchor, found, retry } = useBlockImages(source, images, !!upload || variant === 'file');
   if (upload) {

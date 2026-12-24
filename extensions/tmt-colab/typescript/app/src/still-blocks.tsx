@@ -1,3 +1,4 @@
+import { type PageFacts, PageFactsProvider } from './page-facts.js';
 import { lazy, memo, useMemo, useRef, type ComponentProps } from 'react';
 import type { LiveStructuredPage } from './structured-page-live.js';
 
@@ -29,10 +30,6 @@ const shallow = (a: object, b: object) => {
     keys.every((key) => Object.is(a[key as never], b[key as never]))
   );
 };
-function sameQuestions(a: BlocksProps['questionPage'], b: BlocksProps['questionPage']) {
-  if (!a || !b || !a.metadata || !b.metadata) return a === b || (!!a && !!b && shallow(a, b));
-  return shallow(a.metadata, b.metadata) && shallow(a, { ...b, metadata: a.metadata });
-}
 
 const Blocks = memo(
   function Blocks({ blocks }: { blocks: BlocksProps; draftSession: unknown; draftOwner: unknown }) {
@@ -42,13 +39,13 @@ const Blocks = memo(
     // The blocks read the draft store's session as they draw, so its change draws them too.
     previous.draftSession === next.draftSession &&
     previous.draftOwner === next.draftOwner &&
-    sameQuestions(previous.blocks.questionPage, next.blocks.questionPage) &&
-    shallow(previous.blocks, { ...next.blocks, questionPage: previous.blocks.questionPage }),
+    shallow(previous.blocks, next.blocks),
 );
 
 /** The page's blocks, drawn again only when what they show changes: opening a panel, or typing in
- * one, draws the page around a long document and leaves the document alone (#8816). */
-export function StillBlocks(props: BlocksProps) {
+ * one, draws the page around a long document and leaves the document alone (#8816). What the page
+ * knows beside its blocks goes past them, to the parts that show it (`PageFacts`). */
+export function StillBlocks({ facts, ...props }: BlocksProps & { facts: PageFacts }) {
   const latest = useRef(props);
   latest.current = props;
   const handlers = useMemo(
@@ -64,11 +61,17 @@ export function StillBlocks(props: BlocksProps) {
   const blocks: BlocksProps = { ...props };
   // A handler that is absent stays absent: the blocks offer the action only where there is one.
   for (const name of HANDLERS) if (props[name]) Object.assign(blocks, { [name]: handlers[name] });
+  // The page writes its question facts inline too: the same ones keep their object.
+  const questions = useRef(facts.questionPage);
+  if (!facts.questionPage || !questions.current || !shallow(questions.current, facts.questionPage))
+    questions.current = facts.questionPage;
   return (
-    <Blocks
-      blocks={blocks}
-      draftSession={props.blockDrafts?.ownerDraftSession?.()}
-      draftOwner={props.blockDrafts?.recoveryOwner?.()}
-    />
+    <PageFactsProvider facts={{ ...facts, questionPage: questions.current }}>
+      <Blocks
+        blocks={blocks}
+        draftSession={props.blockDrafts?.ownerDraftSession?.()}
+        draftOwner={props.blockDrafts?.recoveryOwner?.()}
+      />
+    </PageFactsProvider>
   );
 }

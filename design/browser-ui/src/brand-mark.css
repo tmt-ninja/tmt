@@ -1,10 +1,13 @@
-/* The pale ninja keeps the blog's dark tile in every theme and palette (#5971). */
+/* The cat has no tile: its colours follow the theme, and its scarf is one red (#9072). */
 .tmt-brand-mark {
   display: block;
   flex: none;
 }
-.tmt-brand-mark-tile {
-  fill: var(--tmt-ui-brand-mark-tile);
+.tmt-brand-mark-ink {
+  fill: var(--tmt-ui-brand-mark-ink);
+}
+.tmt-brand-mark-detail {
+  fill: var(--tmt-ui-brand-mark-detail);
 }
 .tmt-brand-lockup {
   display: inline-flex;

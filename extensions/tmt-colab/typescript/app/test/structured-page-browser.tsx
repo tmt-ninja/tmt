@@ -14,15 +14,17 @@ import {
 import type { WorkBundleSource } from '@tmt/browser-ui/blocks';
 import type { Mark } from '../src/blocks.js';
 import type { AskBinding } from '../src/ask-panel.js';
+import type { AgentDestination } from '../src/live-ask.js';
 import type { ThreadBinding } from '../src/thread-store.js';
 import type { QuoteSelector, ThreadView } from '../src/thread-records.js';
 import type { ParentPageViewSource } from '../src/parent-page-view.js';
 import { applyOps } from '../src/block-apply.js';
 import { BlockTree } from '../src/block-tree.js';
 import { pageDesignSystems } from '../src/design-system-pages.js';
-import type { PageBinding, PageTransport, PageView } from '../src/transport.js';
+import type { PageBinding, PageTransport } from '../src/transport.js';
 import type { RegisteredQuestion } from '../src/question-registry.js';
 import { destination, id as fixtureId } from './ask-fixtures.js';
+import { PageFactsProvider } from '../src/page-facts.js';
 import { StructuredPage } from '../src/structured-page.js';
 import { resendStale, SaveOutcomeUnknown, SaveRefused } from '../src/save.js';
 import { useBlockEditing } from '../src/use-block-editing.js';
@@ -636,6 +638,13 @@ const RECIPIENT_AGENTS = [
   agent: fixtureId(n as number),
   agentName: agentName as string,
 }));
+/** The agents an @ names, at once as after the page's own read. */
+const mentionAgents = {
+  directory: {
+    destinations: async () =>
+      ['tmt-gui-lead', 'gui-2'].map((agentName) => ({ agentName }) as AgentDestination),
+  },
+};
 const QUESTION_ID = '7a1c2e3f-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
 const QUESTION_ATTRIBUTION = { writerId: '30000000-0000-4000-8000-000000000001', timeMs: 1_000 };
 
@@ -1432,13 +1441,13 @@ export function mount(
       sendStale,
       view.seq,
       content === 'spec' ? files : undefined,
-      ['tmt-gui-lead', 'gui-2'],
+      mentionAgents,
       content === 'spec' ? pages : undefined,
       drafts,
       undefined,
       held,
       blocked,
-      false,
+      undefined,
       options.copyBlockLink
         ? (id) => {
             void navigator.clipboard.writeText(`https://colab.example/p/page#anchor=block-${id}`);
@@ -1450,115 +1459,124 @@ export function mount(
     window.settleEdits = settle;
     return (
       <section ref={subscribe}>
-        <StructuredPage
-          tree={tree}
-          admittedBlocks={view.records}
-          {...(options.commentLane && {
-            onAnnotateBlock: () => undefined,
-            annotations: markers
-              ? new Map([
-                  [
-                    'prose',
-                    [
-                      {
-                        id: 'quote',
-                        ordinal: 1,
-                        open: true,
-                        quote: { exact: '兩邊改到同一段文字', prefix: '', suffix: '' },
+        <PageFactsProvider
+          facts={
+            content === 'spec'
+              ? {
+                  workSource,
+                  pageViewSource,
+                  imageSource: pageImages,
+                  questionPage: {
+                    title: '區塊編輯器',
+                    questions: registry,
+                    // A question with no agent of its own goes to the page's creator.
+                    creator: {
+                      agent: { id: '50000000-0000-4000-8000-000000000004', name: 'gui-2' },
+                      attribution: {
+                        writerId: '30000000-0000-4000-8000-000000000001',
+                        timeMs: 1_000,
                       },
-                    ],
-                  ],
-                  [
-                    'plain-p',
-                    [
-                      { id: 'first', ordinal: 2, open: true },
-                      { id: 'second', ordinal: 3, open: true },
-                    ],
-                  ],
-                ])
-              : undefined,
-          })}
-          hasEarlier={options.earlier}
-          editing={editing}
-          onFocus={focus}
-          onTyped={typed}
-          onKey={key}
-          onFocusCell={focusCell}
-          onCellKey={cellKey}
-          onAddRow={(table) => void addRowTo(table)}
-          onRowAction={rowAction}
-          onColumnAction={columnAction}
-          onPasteUrl={pasteUrl}
-          onSetLink={setLink}
-          onPasteStructure={pasteStructure}
-          onChecked={check}
-          authoring={authoring}
-          onAuthor={author}
-          turning={turning}
-          onTurnIntoQuestion={turnedIntoQuestion}
-          topicAsk={topicAsk}
-          onAnswerTopic={answerTopic}
-          onQuestionEdit={questionEdit}
-          {...(content === 'spec' && {
-            mountMockup,
-            workSource,
-            pageViewSource,
-            imageSource: pageImages,
-            onAttach: (picked: File[], after?: string) => void attach(picked, after),
-            uploads,
-            choosing,
-            onDownloadFile: (id: string) => window.downloads.push(id),
-            blockPageHref: (page: string, block: string) =>
-              `https://colab.example/pages/${page}#block-${block}`,
-            questionPage: {
-              title: '區塊編輯器',
-              questions: registry,
-              // A question with no agent of its own goes to the page's creator.
-              creator: {
-                agent: { id: '50000000-0000-4000-8000-000000000004', name: 'gui-2' },
-                attribution: { writerId: '30000000-0000-4000-8000-000000000001', timeMs: 1_000 },
-              },
-              threads: pendingDiscussion ? undefined : pageThreads,
-              discussionPending: pendingDiscussion,
-              discussion,
-              ...(options.failAsks !== undefined && { ask }),
-              blocked: false,
-              ...(options.recipients && {
-                metadata: {
-                  view: { archived: false, pageType: 'blocks', questions: registry } as PageView,
-                  binding: ownerBinding,
-                },
-              }),
-            },
-          })}
-          onLink={(href, newTab) => window.opened.push({ href, newTab })}
-          menu={menu}
-          onPick={(entry) => void pick(entry)}
-          onHover={hover}
-          onCloseMenu={closeMenu}
-          selected={selected}
-          selectionFocus={selectionFocus}
-          selectionRequest={selectionRequest}
-          onPageKey={pageKey}
-          toast={toast}
-          onFilesRefused={refuseFiles}
-          onUndo={undo}
-          blockMenu={blockMenu}
-          canCopyBlockLink={canCopyBlockLink}
-          onAction={act}
-          onHoverAction={hoverBlockMenu}
-          onCloseBlockMenu={closeBlockMenu}
-          onOpenBlockMenu={openBlockMenu}
-          onInsertAfter={insertAfter}
-          onInsertFirst={insertFirst}
-          onOpenFirstPicker={openFirstPicker}
-          failedFirstText={failedFirstText}
-          readonly={content === 'empty-reader' || blocked}
-          onMove={move}
-          mention={mention}
-          onPickMention={pickMention}
-          onHoverMention={hoverMention}
-        />
+                    },
+                    threads: pendingDiscussion ? undefined : pageThreads,
+                    discussionPending: pendingDiscussion,
+                    discussion,
+                    ...(options.failAsks !== undefined && { ask }),
+                    blocked: false,
+                    ...(options.recipients && { metadata: ownerBinding }),
+                  },
+                }
+              : options.commentLane
+                ? {
+                    annotatable: true,
+                    annotations: markers
+                      ? new Map([
+                          [
+                            'prose',
+                            [
+                              {
+                                id: 'quote',
+                                ordinal: 1,
+                                open: true,
+                                quote: { exact: '兩邊改到同一段文字', prefix: '', suffix: '' },
+                              },
+                            ],
+                          ],
+                          [
+                            'plain-p',
+                            [
+                              { id: 'first', ordinal: 2, open: true },
+                              { id: 'second', ordinal: 3, open: true },
+                            ],
+                          ],
+                        ])
+                      : undefined,
+                  }
+                : {}
+          }
+        >
+          <StructuredPage
+            tree={tree}
+            admittedBlocks={view.records}
+            onAnnotateBlock={options.commentLane ? () => undefined : undefined}
+            hasEarlier={options.earlier}
+            editing={editing}
+            onFocus={focus}
+            onTyped={typed}
+            onKey={key}
+            onFocusCell={focusCell}
+            onCellKey={cellKey}
+            onAddRow={(table) => void addRowTo(table)}
+            onRowAction={rowAction}
+            onColumnAction={columnAction}
+            onPasteUrl={pasteUrl}
+            onSetLink={setLink}
+            onPasteStructure={pasteStructure}
+            onChecked={check}
+            authoring={authoring}
+            onAuthor={author}
+            turning={turning}
+            onTurnIntoQuestion={turnedIntoQuestion}
+            topicAsk={topicAsk}
+            onAnswerTopic={answerTopic}
+            onQuestionEdit={questionEdit}
+            {...(content === 'spec' && {
+              mountMockup,
+              onAttach: (picked: File[], after?: string) => void attach(picked, after),
+              uploads,
+              choosing,
+              onDownloadFile: (id: string) => window.downloads.push(id),
+              blockPageHref: (page: string, block: string) =>
+                `https://colab.example/pages/${page}#block-${block}`,
+            })}
+            onLink={(href, newTab) => window.opened.push({ href, newTab })}
+            menu={menu}
+            onPick={(entry) => void pick(entry)}
+            onHover={hover}
+            onCloseMenu={closeMenu}
+            selected={selected}
+            selectionFocus={selectionFocus}
+            selectionRequest={selectionRequest}
+            onPageKey={pageKey}
+            toast={toast}
+            onFilesRefused={refuseFiles}
+            onUndo={undo}
+            blockMenu={blockMenu}
+            canCopyBlockLink={canCopyBlockLink}
+            onAction={act}
+            onHoverAction={hoverBlockMenu}
+            onCloseBlockMenu={closeBlockMenu}
+            onOpenBlockMenu={openBlockMenu}
+            onInsertAfter={insertAfter}
+            onInsertFirst={insertFirst}
+            onOpenFirstPicker={openFirstPicker}
+            failedFirstText={failedFirstText}
+            readonly={content === 'empty-reader' || blocked}
+            onMove={move}
+            mention={mention}
+            onPickMention={pickMention}
+            onHoverMention={hoverMention}
+          />
+        </PageFactsProvider>
       </section>
     );
   }

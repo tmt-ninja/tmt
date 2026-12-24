@@ -2,7 +2,15 @@ import { gatePageViewSource, watchPageView } from './page-view-source.js';
 import { gateWorkBundleSource, workBundleSource } from './work-bundle-source.js';
 import type { PageRouting } from './page-routing.js';
 import type { MountMockup } from './structured-page.js';
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 import type { ImageDownload } from './image-download.js';
 import { pageMarkup } from './page-markup.js';
 import {
@@ -57,6 +65,10 @@ export interface RendererLayers {
 }
 
 const NO_PLACES: ReadonlyMap<string, SelectionRect> = new Map();
+
+/** How high the frame of each page this window showed was. The page opened again starts at that
+ * height, so the place it was left at is there before its frame has measured itself (#9038). */
+const frameHeights = new Map<string, number>();
 
 /**
  * The page's frame: mounts the renderer for the page and layout, tears it down and mounts it again
@@ -126,7 +138,9 @@ export function usePageRenderer({
   const [anchorPlaces, setAnchorPlaces] = useState<ReadonlyMap<string, SelectionRect>>(NO_PLACES);
   // Until the frame reports what its page paints, the cards keep the app theme.
   const [pageScheme, setPageScheme] = useState<PageScheme>();
-  const [outline, setOutline] = useState<OutlineSnapshot>();
+  const [reported, setReported] = useState<{ page: string; outline: OutlineSnapshot }>();
+  // A page just opened has none yet, never that of the page before it.
+  const outline = reported?.page === snapshot.id ? reported.outline : undefined;
   // A shell item can open the page at one exact element; when it is not there, say so once.
   const [missingAnchor, setMissingAnchor] = useState<string>();
   const revealed = useRef('');
@@ -190,9 +204,15 @@ export function usePageRenderer({
   }, [anchor]);
 
   const { onSlots, onQuestions, onReadings, onEditLocks } = layers;
+  // The window is placed right after this commit, before the effect below has put in the frame.
+  useLayoutEffect(() => {
+    const height = frameHeights.get(snapshot.id);
+    if (height) host.current?.style.setProperty('min-height', `${height}px`);
+  }, [host, snapshot.id]);
   useEffect(() => {
     const controller = new AbortController();
-    setOutline(undefined);
+    const box = host.current;
+    setReported(undefined);
     if (view.pageType === 'shell') {
       host.current?.replaceChildren();
       setState('ready');
@@ -214,6 +234,7 @@ export function usePageRenderer({
     frameSource.current = latestSource.current;
     void mountRenderer(host.current!, latestSource.current, {
       signal: controller.signal,
+      startHeight: frameHeights.get(snapshot.id),
       layout: view.layout,
       sheet: !framedLayout(view.layout),
       onAnchorPlaces: setAnchorPlaces,
@@ -238,7 +259,7 @@ export function usePageRenderer({
       onEditLocks,
       onQuestions,
       onReadings,
-      onOutline: setOutline,
+      onOutline: (outline) => setReported({ page: snapshot.id, outline }),
       // The phone title block scrolls away; it takes viewport room but is not a fixed inset.
       viewportInset: () => toolbarInset(toolbar.current),
       frameLead,
@@ -291,6 +312,8 @@ export function usePageRenderer({
     return () => {
       // Retire messages before replacing the frame, retaining its layout and the
       // parent's frozen selection. Unmount removes the host itself.
+      const height = Number.parseFloat(box?.querySelector('iframe')?.style.height ?? '');
+      if (height) frameHeights.set(snapshot.id, height);
       renderer.current?.release();
       resetPageLinks();
       controller.abort();
@@ -318,6 +341,10 @@ export function usePageRenderer({
     resetPageLinks,
     requestPageLink,
   ]);
+  // The frame holds the height itself from here on.
+  useEffect(() => {
+    host.current?.style.removeProperty('min-height');
+  }, [host, snapshot.id]);
 
   useEffect(() => {
     if (!drafts) return;

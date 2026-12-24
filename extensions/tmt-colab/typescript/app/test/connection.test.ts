@@ -22,6 +22,9 @@ const provenance = vi.hoisted(() => ({
   ownerOnly: true,
   priorOwnerOnly: false,
   cursors: [] as unknown[],
+  refusal: undefined as Error | undefined,
+  /** A catch-up whose plaintext opens later. */
+  held: undefined as { opened: Promise<Uint8Array>; more?: boolean; fails?: boolean } | undefined,
 }));
 vi.mock('../src/fold.js', () => ({
   Fold: class {
@@ -40,7 +43,7 @@ vi.mock('../src/fold.js', () => ({
 vi.mock('../src/catchup.js', () => ({
   Catchup: class {
     baselineIdentity = null;
-    updates = [];
+    updates: { update: Uint8Array }[] = [];
     checkpoints = [];
     baseline = provenance.baseline
       ? {
@@ -52,9 +55,18 @@ vi.mock('../src/catchup.js', () => ({
         }
       : null;
     async admitValue() {
-      return true;
+      if (provenance.refusal) throw provenance.refusal;
+      if (!provenance.held) return true;
+      const { opened, more, fails } = provenance.held;
+      const update = await opened;
+      this.updates.push({ update });
+      if (fails) throw new Error('Invalid sync value');
+      return !more;
     }
-    close() {}
+    close() {
+      for (const { update } of this.updates) update.fill(0);
+      this.updates = [];
+    }
   },
 }));
 vi.mock('../src/objects.js', async (original) => ({
@@ -121,6 +133,8 @@ afterEach(() => {
   provenance.ownerOnly = true;
   provenance.priorOwnerOnly = false;
   provenance.cursors = [];
+  provenance.refusal = undefined;
+  provenance.held = undefined;
   closedFolds.mockClear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -338,6 +352,281 @@ it('reuses an admitted zero-entry fold without worker apply or publication', asy
   } finally {
     replacement.close();
   }
+});
+
+it.each(['whole', 'still working', 'never complete', 'already lost'] as const)(
+  'hands over its state when the reader leaves a page that is %s only if nothing is missing (#8815)',
+  async (when) => {
+    const retain = vi.fn((state: RetainedFold) => state.fold.close());
+    const { connection } =
+      when === 'never complete'
+        ? {
+            connection: new Connection(
+              {
+                ...scope,
+                root: new Uint8Array(32),
+                closeKeys() {},
+                validatePage: vi.fn(),
+                registration: { deviceId: author, syncUrl: 'wss://example.test/colab/sync' },
+              } as unknown as Admission,
+              new URL('https://example.test/colab/'),
+              'private',
+              vi.fn(),
+              vi.fn(),
+              undefined,
+              false,
+              undefined,
+              false,
+              { retain },
+            ),
+          }
+        : await open(false, undefined, { retain });
+    connection.ready.catch(() => {});
+    provenance.cursors = [
+      {
+        streamId: author,
+        namespace: 'content',
+        seq: '4',
+        envelopeHash: encodeBinary(new Uint8Array(32)),
+      },
+    ];
+    let finish = () => {};
+    if (when === 'whole') await connection.run(async () => {});
+    if (when === 'still working')
+      connection.run(() => new Promise<void>((resolve) => (finish = resolve))).catch(() => {});
+    if (when === 'already lost') connection.close(new Error('Decoder unavailable: closed'));
+    closedFolds.mockClear();
+    const state = connection.leave();
+    finish();
+    if (when === 'whole') expect(state?.fold).toBe(connection.fold);
+    else expect(state).toBeNull();
+    // Whoever takes the state closes its decoder; otherwise the connection does, once.
+    expect(closedFolds).toHaveBeenCalledTimes(when === 'whole' || when === 'already lost' ? 0 : 1);
+    expect(retain).not.toHaveBeenCalled();
+    expect(connection.active).toBe(false);
+  },
+);
+
+it('hands on the kept state of a return that is left again before it began (#9038)', async () => {
+  const { connection: first } = await open(false, undefined, { retain: vi.fn() });
+  provenance.cursors = [
+    {
+      streamId: author,
+      namespace: 'content',
+      seq: '4',
+      envelopeHash: encodeBinary(new Uint8Array(32)),
+    },
+  ];
+  await first.run(async () => {});
+  const state = first.leave()!;
+  const again = new Connection(
+    first.admission,
+    new URL('https://example.test/colab/'),
+    'private',
+    vi.fn(),
+    vi.fn(),
+    undefined,
+    false,
+    undefined,
+    false,
+    { resume: state, retain: vi.fn() },
+  );
+  again.ready.catch(() => {});
+  closedFolds.mockClear();
+  expect(again.leave()).toBe(state);
+  expect(closedFolds).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['INVALID', true],
+  ['GAP', true],
+  ['RESYNC_REQUIRED', true],
+  ['STALE_EPOCH', false],
+  ['CAPACITY', false],
+  ['DENIED', false],
+] as const)(
+  'a kept state that ends in %s before its first view is read from the start: %s (#9038)',
+  async (code, fresh) => {
+    const { connection: first } = await open(false, undefined, { retain: vi.fn() });
+    provenance.cursors = [
+      {
+        streamId: author,
+        namespace: 'content',
+        seq: '4',
+        envelopeHash: encodeBinary(new Uint8Array(32)),
+      },
+    ];
+    await first.run(async () => {});
+    const again = new Connection(
+      first.admission,
+      new URL('https://example.test/colab/'),
+      'private',
+      vi.fn(),
+      vi.fn(),
+      undefined,
+      false,
+      undefined,
+      false,
+      { resume: first.leave()!, retain: vi.fn() },
+    );
+    expect(closedFolds).not.toHaveBeenCalled();
+    Socket.current.receive({ ...scope, type: 'error', code });
+    const error = await again.ready.catch((reason: unknown) => reason);
+    if (!fresh) expect(error).toMatchObject({ message: code });
+    expect(error instanceof ResumeRejected).toBe(fresh);
+    // Whatever ended it, the connection closes the decoder it was given.
+    expect(closedFolds).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(['REMOTE_RATE_LIMITED', 'REMOTE_REPLAY', 'Decoder failed or exceeded its time budget'])(
+  'a return that fails with %s is not read again from the start (#9038)',
+  async (message) => {
+    const { connection: first } = await open(false, undefined, { retain: vi.fn() });
+    provenance.cursors = [
+      {
+        streamId: author,
+        namespace: 'content',
+        seq: '4',
+        envelopeHash: encodeBinary(new Uint8Array(32)),
+      },
+    ];
+    await first.run(async () => {});
+    const again = new Connection(
+      first.admission,
+      new URL('https://example.test/colab/'),
+      'private',
+      vi.fn(),
+      vi.fn(),
+      undefined,
+      false,
+      undefined,
+      false,
+      { resume: first.leave()!, retain: vi.fn() },
+    );
+    expect(closedFolds).not.toHaveBeenCalled();
+    again.close(new Error(message));
+    const error = await again.ready.catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ message });
+    expect(error).not.toBeInstanceOf(ResumeRejected);
+  },
+);
+
+it.each([
+  ['Page unavailable', false],
+  ['Access ended', false],
+  ['Invalid sync value', true],
+] as const)(
+  'a catch-up of a kept state that throws "%s" is read from the start: %s (#9038)',
+  async (message, fresh) => {
+    const { connection: first } = await open(false, undefined, { retain: vi.fn() });
+    provenance.cursors = [
+      {
+        streamId: author,
+        namespace: 'content',
+        seq: '4',
+        envelopeHash: encodeBinary(new Uint8Array(32)),
+      },
+    ];
+    await first.run(async () => {});
+    const again = new Connection(
+      first.admission,
+      new URL('https://example.test/colab/'),
+      'private',
+      vi.fn(),
+      vi.fn(),
+      undefined,
+      false,
+      undefined,
+      false,
+      { resume: first.leave()!, retain: vi.fn() },
+    );
+    expect(closedFolds).not.toHaveBeenCalled();
+    const refusal = new Error(message);
+    provenance.refusal = refusal;
+    Socket.current.receive({ ...scope, type: 'catchup', streams: [], more: false });
+    const error = await again.ready.catch((reason: unknown) => reason);
+    if (fresh) expect(error).toMatchObject({ cause: refusal });
+    else expect(error).toBe(refusal);
+    expect(error instanceof ResumeRejected).toBe(fresh);
+    // Whatever ended it, the connection closes the decoder it was given.
+    expect(closedFolds).toHaveBeenCalledOnce();
+  },
+);
+
+it.each([
+  ['with more to come', { more: true }],
+  ['as the last one', {}],
+  ['and fails', { fails: true }],
+])('wipes what a catch-up frame opens after the page was left, %s (#9038)', async (_name, how) => {
+  const { connection: first } = await open(false, undefined, { retain: vi.fn() });
+  const opening = Promise.withResolvers<Uint8Array>();
+  provenance.held = { opened: opening.promise, ...how };
+  const connection = new Connection(
+    first.admission,
+    new URL('https://example.test/colab/'),
+    'private',
+    vi.fn(),
+    vi.fn(),
+  );
+  connection.ready.catch(() => {});
+  calls.length = 0;
+  Socket.current.receive({ ...scope, type: 'catchup', streams: [], more: false });
+  await new Promise((resolve) => setTimeout(resolve));
+  connection.close();
+  const late = new Uint8Array([7, 7]);
+  opening.resolve(late);
+  await vi.waitFor(() => expect([...late]).toEqual([0, 0]));
+  expect(calls).not.toContain('fold');
+  first.close();
+});
+
+it('is busy until its last work is done, and no longer than it lives (#9038)', async () => {
+  const { connection } = await open(false, undefined, { retain: vi.fn() });
+  await connection.settled();
+  expect(connection.busy).toBe(false);
+  const work = Promise.withResolvers<void>();
+  const running = connection.run(() => work.promise);
+  expect(connection.busy).toBe(true);
+  let settled = false;
+  const waited = connection.settled().then(() => (settled = true));
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(settled).toBe(false);
+  work.resolve();
+  await running;
+  await waited;
+  expect(connection.busy).toBe(false);
+  // Work that never ends does not outlive the connection.
+  connection.run(() => new Promise<void>(() => {})).catch(() => {});
+  const ended = connection.settled();
+  connection.close(new Error(SYNC_DISCONNECTED));
+  await ended;
+});
+
+it('leaves a page that others keep changing: it takes in no more than what is here (#9038)', async () => {
+  const { connection, socket } = await open(false, undefined, { retain: vi.fn() });
+  provenance.cursors = [
+    {
+      streamId: author,
+      namespace: 'content',
+      seq: '4',
+      envelopeHash: encodeBinary(new Uint8Array(32)),
+    },
+  ];
+  const mine = Promise.withResolvers<void>();
+  const work = connection.run(() => mine.promise);
+  // Changes of others arrive all the time, before and after this tab's own work is answered.
+  socket.receive(broadcast());
+  socket.receive(broadcast());
+  const settled = connection.settled();
+  mine.resolve();
+  await work;
+  await settled;
+  expect(socket.onmessage).toBeNull();
+  expect(connection.busy).toBe(false);
+  expect(calls.filter((call) => call === 'fold').length).toBeGreaterThanOrEqual(2);
+  // What was applied is whole, so it can be gone on from.
+  expect(connection.leave()?.fold).toBe(connection.fold);
 });
 
 function broadcast(chains = true) {

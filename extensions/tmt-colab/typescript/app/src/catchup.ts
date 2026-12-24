@@ -10,6 +10,8 @@ export class Catchup {
   #membershipMore = false;
   #complete = false;
   #readBytes = 0;
+  /** The size of everything a complete catch-up handed to the decoder. */
+  bytes = 0;
   updates: AdmittedUpdate[] = [];
   checkpoints: AdmittedUpdate[] = [];
   baseline: BaselineInput | null = null;
@@ -165,7 +167,8 @@ export class Catchup {
         this.baselineIdentity = this.#reset.descriptor;
         this.#reset = null;
       }
-      requireValue((this.baseline?.update.length ?? 0) + this.#readBytes <= STATE_BYTES);
+      this.bytes = (this.baseline?.update.length ?? 0) + this.#readBytes;
+      requireValue(this.bytes <= STATE_BYTES);
       this.#complete = true;
     }
     return this.#complete;

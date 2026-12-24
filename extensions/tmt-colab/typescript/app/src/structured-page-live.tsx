@@ -9,22 +9,19 @@ import {
   type DraftRecoveryIssue,
 } from './block-drafts.js';
 import { text as strings } from './strings.js';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { usePageFact } from './page-facts.js';
 import type { AttachmentInput, StoredAttachment } from './attachment-service.js';
 import { uploadBlockFile, type BlockFiles } from './block-uploads.js';
-import type { BlockImageSource } from './block-images.js';
 import type { BlockOp, BlockRecord } from './block-model.js';
 import { blockRecords } from './block-projection.js';
-import type { WorkBundleSource } from '@tmt/browser-ui/blocks';
 import type { BlockEntry } from './blocks.js';
-import type { ParentPageViewSource } from './parent-page-view.js';
-import type { QuestionPage } from './structured-question.js';
+import type { DirectorySource } from './agent-directory.js';
 import type { MountMockup, StructuredPageProps } from './structured-page.js';
 import { StructuredPage } from './structured-page.js';
 import { resendStale, SaveHeld, SaveKept } from './save.js';
 import type { PageBinding } from './transport.js';
 import { heldText, useBlockEditing } from './use-block-editing.js';
-import { useAgentDirectory } from './agent-directory.js';
 import { EarlierTextDialog, RemovedBlocksDialog } from './earlier-content.js';
 import { topicCodes } from './topics.js';
 import type { MentionPages } from './mention-pages.js';
@@ -37,6 +34,24 @@ type BlockWrite = NonNullable<PageBinding['blocks']>;
 interface DraftOfferScope {
   recovery: BlockDraftSession;
   ownerRoot?: string;
+}
+
+/** Keeps what the editing asks for at a key or a drop, without drawing the page for it: whether the
+ * person may annotate, and how many files the page lists. */
+function ReadFacts({
+  annotatable,
+  listed,
+}: {
+  annotatable: { current: boolean };
+  listed: { current: number };
+}) {
+  const right = usePageFact('annotatable') ?? false;
+  const files = usePageFact('imageSource')?.descriptors.length ?? 0;
+  useLayoutEffect(() => {
+    annotatable.current = right;
+    listed.current = files;
+  }, [annotatable, right, listed, files]);
+  return null;
 }
 
 function sameDraftOffer(
@@ -65,7 +80,8 @@ export function LiveStructuredPage({
   pageId,
   blockDrafts,
   blocks,
-  todoNumbers,
+  creator,
+  ask,
   lockedBlocks,
   onLockedChange,
   seq,
@@ -73,23 +89,15 @@ export function LiveStructuredPage({
   held = false,
   onLink,
   references,
-  workSource,
-  pageViewSource,
-  questionPage,
   mountMockup,
-  diagramTellLabel,
-  diagramTellBlocked,
   onTellDiagram,
-  imageSource,
   onDownloadFile,
   onSettle,
   mentionPages,
   blockPageHref,
   onCopyBlockLink,
   onCopyTopicReference,
-  sections,
   onAnnotateBlock,
-  annotations,
   onOpenAnnotation,
   onDrawn,
   removedOpen = false,
@@ -99,7 +107,9 @@ export function LiveStructuredPage({
   pageId?: string;
   blockDrafts?: BlockDraftStore;
   blocks: Readonly<Record<string, BlockEntry>>;
-  todoNumbers?: Readonly<Record<string, string>>;
+  /** The page's creator, and the agents this page can ask, for the @ menu. */
+  creator?: string;
+  ask?: DirectorySource;
   /** Blocks an agent has locked: the lock layer marks their updates (#8722). */
   lockedBlocks?: ReadonlySet<string>;
   onLockedChange?(block: string, locked: string): void;
@@ -113,18 +123,9 @@ export function LiveStructuredPage({
   /** A link in a block was activated: the page's trusted open path (`usePageLinks`) takes it. */
   onLink?(href: string, newTab: boolean): void;
   references?: import('./ticket-links.js').TicketLinks;
-  /** The page's gated owner-data sources (`router`: owner-only content). */
-  workSource?: WorkBundleSource;
-  pageViewSource?: ParentPageViewSource;
-  /** The page's question registry and discussion, for answering question blocks. */
-  questionPage?: QuestionPage;
   /** The router's sandboxed renderer for mockup blocks. */
   mountMockup?: MountMockup;
-  diagramTellLabel?: StructuredPageProps['diagramTellLabel'];
-  diagramTellBlocked?: StructuredPageProps['diagramTellBlocked'];
   onTellDiagram?: StructuredPageProps['onTellDiagram'];
-  /** The page's attachment list and authorized read, for image blocks. */
-  imageSource?: BlockImageSource;
   /** A file card's Download: the page's confirmed download path. */
   onDownloadFile?(attachmentId: string): void;
   /** Give page actions the editor's flush-and-admit barrier. */
@@ -135,9 +136,7 @@ export function LiveStructuredPage({
   blockPageHref?(page: string, block: string): string;
   onCopyBlockLink?(id: string): void;
   onCopyTopicReference?(id: string): void;
-  sections?: StructuredPageProps['sections'];
   onAnnotateBlock?(text: string | undefined, block: HTMLElement, whole: boolean): void;
-  annotations?: import('./structured-page.js').StructuredPageProps['annotations'];
   onOpenAnnotation?(id: string): void;
   /** The page as this tab draws it, its own changes on their way included (#6687): what the page
    * counts its sections from, so a checked to-do shows in the outline at once. */
@@ -158,15 +157,7 @@ export function LiveStructuredPage({
   const records = useMemo(() => blockRecords(blocks).records, [blocks]);
   const codes = useMemo(() => topicCodes(records), [records]);
   // The agents an @ names (#6203): the ones this page can ask, and its creator.
-  const { directory } = useAgentDirectory(questionPage?.ask);
-  const creator = questionPage?.creator?.agent.name;
-  const agents = useMemo(
-    () => [
-      ...(creator ? [creator] : []),
-      ...(directory.state === 'ready' ? directory.agents.map((agent) => agent.agentName) : []),
-    ],
-    [creator, directory],
-  );
+  const agents = { creator, directory: ask };
   const write: BlockWrite | undefined = useMemo(() => binding?.blocks?.bind(binding), [binding]);
   const pageFiles = write ? binding?.files : undefined;
   const editable = !!write || held;
@@ -228,15 +219,18 @@ export function LiveStructuredPage({
             if (!result || !stillCurrent()) return;
             const offered = restorable(recovery.page, result.drafts);
             setOfferScope((previous) => {
+              // With nothing to offer there is no offer, and nothing to draw.
               if (!previous || !sameDraftOffer(previous, recovery, ownerRoot))
-                return { recovery, ownerRoot, issues: result.issues };
+                return offered.length || result.issues.length
+                  ? { recovery, ownerRoot, issues: result.issues }
+                  : undefined;
               const known = new Set(previous.issues.map(({ id }) => id));
               const added = result.issues.filter(({ id }) => !known.has(id));
               return added.length || previous.recovery !== recovery
                 ? { recovery, ownerRoot, issues: [...previous.issues, ...added] }
                 : previous;
             });
-            setRestored(offered);
+            setRestored((now) => (now.length || offered.length ? offered : now));
             const key = JSON.stringify(offered.map(({ generation }) => generation).sort());
             const previousOffer = offeredGenerations.current;
             offeredGenerations.current = { recovery, ownerRoot, key };
@@ -293,8 +287,8 @@ export function LiveStructuredPage({
     },
     [write, held, pageFiles, offer],
   );
+  const canComment = useRef(false);
   const listed = useRef(0);
-  listed.current = imageSource?.descriptors.length ?? 0;
   const files = useMemo<BlockFiles | undefined>(
     () =>
       pageFiles?.addToBlocks
@@ -378,21 +372,30 @@ export function LiveStructuredPage({
     binding?.blocksFit?.bind(binding),
     !write && held,
     !editable,
-    !!onAnnotateBlock,
+    canComment,
     onCopyBlockLink,
     binding?.texts,
     !!earlier,
     guest,
   );
   settled.current = settle;
+  /** The question about leaving while it is open: whoever wants to leave meanwhile shares its answer. */
+  const staying = useRef<Promise<boolean> | undefined>(undefined);
   useBlocker({
     disabled: !editable,
     enableBeforeUnload: () => recovery?.unsafe() ?? false,
-    shouldBlockFn: async () => {
+    shouldBlockFn: ({ current, next }) => {
+      // A new order of the tabs or an open panel changes the address, not the page.
+      if (next.pathname === current.pathname) return false;
       flush();
       if (!recovery?.unsafe()) return false;
-      if (await recovery.waitForStorage()) return false;
-      return recovery.unsafe() && !window.confirm(strings.blockEdit.leaveUnsaved);
+      staying.current ??= recovery
+        .waitForStorage()
+        .then(() => recovery.unsafe() && !window.confirm(strings.blockEdit.leaveUnsaved))
+        .finally(() => {
+          staying.current = undefined;
+        });
+      return staying.current;
     },
   });
   useEffect(() => {
@@ -539,14 +542,11 @@ export function LiveStructuredPage({
       onDraftChange={changeDraft}
       onKeepDraft={keepDraft}
       onDiscardDraft={discardDraft}
-      todoNumbers={todoNumbers}
       lockedBlocks={lockedBlocks}
       onLockedChange={onLockedChange}
-      sections={sections}
       topicCodes={codes}
       onCopyTopicReference={onCopyTopicReference}
       onAnnotateBlock={onAnnotateBlock}
-      annotations={annotations}
       onOpenAnnotation={onOpenAnnotation}
       editing={editing}
       onFocus={focus}
@@ -572,13 +572,7 @@ export function LiveStructuredPage({
       onQuestionEdit={questionEdit}
       onLink={onLink}
       references={references}
-      workSource={workSource}
-      pageViewSource={pageViewSource}
-      questionPage={questionPage}
-      imageSource={imageSource}
       mountMockup={mountMockup}
-      diagramTellLabel={diagramTellLabel}
-      diagramTellBlocked={diagramTellBlocked}
       onTellDiagram={onTellDiagram}
       menu={menu}
       onPick={(entry) => void pick(entry)}
@@ -618,6 +612,7 @@ export function LiveStructuredPage({
   );
   return (
     <>
+      <ReadFacts annotatable={canComment} listed={listed} />
       {page}
       {earlier && earlierBlock && (
         <EarlierTextDialog block={earlierBlock} source={earlier} onClose={closeEarlier} />
