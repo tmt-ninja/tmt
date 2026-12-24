@@ -26,12 +26,12 @@
   "control": "The variants end the same view in another way; QA-165 covers what the view shows.",
   "proof": {
     "fails_on": [
-      "not run yet"
+      "a69b28b118"
     ],
     "passes_on": [
-      "not run yet"
+      "0b7b1f157b"
     ],
-    "by": "tui-claude-19"
+    "by": "qa-claude, macOS: on tmux 3.6a the first version ended the whole server in 3 of 12 runs and 2 more were not tested; the repair passes 18 of 18 on 3.6a and 6 of 6 on 3.8"
   },
   "needs": {
     "platform": [
