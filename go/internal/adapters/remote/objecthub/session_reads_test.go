@@ -497,3 +497,75 @@ func TestAMintIsNotStoredWhenItsLastCheckCannotTell(t *testing.T) {
 		want(t, stored(), before)
 	}
 }
+
+// slowReader stops a response after its first bytes until it is let go.
+type slowReader struct {
+	*httptest.ResponseRecorder
+	first, release chan struct{}
+}
+
+func (slowReader) SetWriteDeadline(time.Time) error { return nil }
+func (s slowReader) Write(b []byte) (int, error) {
+	begins := s.Body.Len() == 0
+	n, err := s.ResponseRecorder.Write(b)
+	if begins {
+		close(s.first)
+		<-s.release
+	}
+	return n, err
+}
+
+// A device that is removed while it reads a file gets no further byte of it.
+func TestRemovingADeviceEndsItsOpenRead(t *testing.T) {
+	for _, removed := range []bool{false, true} {
+		p := running(t)
+		sessions, binding := p.browserSession()
+		device, err := wire.ParseUuid4(binding.DeviceID)
+		check(t, err)
+		p.tab(&OwnerBinding{DeviceID: device, GrantRevision: 1, Current: func() (bool, error) {
+			return sessions.Current(context.Background(), binding)
+		}})
+		// Less than one window, so that the extension is asked only once: the
+		// read ends by the removed session itself.
+		data := bytes.Repeat([]byte("0123456789"), 20000)
+		b := begin(5, data)
+		p.upload(b, data)
+		m := p.ok(grantOf(b)).(wire.MintedRead)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		req := httptest.NewRequestWithContext(ctx, "GET", "/", nil)
+		req.Header.Set("Tmt-Object-Proof", m.Proof.String())
+		w := slowReader{httptest.NewRecorder(), make(chan struct{}), make(chan struct{})}
+		done := make(chan error, 1)
+		go func() { done <- p.ServeRead(w, req, "alpha", m.ID.String()) }()
+		select {
+		case conn := <-p.incoming:
+			_, err := http.ReadRequest(bufio.NewReader(conn))
+			check(t, err)
+			_, err = fmt.Fprint(conn, "HTTP/1.1 204 Status\r\n\r\n")
+			check(t, err)
+			conn.Close()
+		case <-ctx.Done():
+			t.Fatal("the read did not ask the extension")
+		}
+		select {
+		case <-w.first:
+		case <-ctx.Done():
+			t.Fatal("the read did not begin")
+		}
+		if removed {
+			_, err := p.store.Revoke(ctx, binding.DeviceID)
+			check(t, err)
+			sessions.EndDevice(ctx, binding.DeviceID)
+		}
+		close(w.release)
+		err = <-done
+		if !removed {
+			check(t, err)
+			want(t, bytes.Equal(w.Body.Bytes(), data), true)
+			continue
+		}
+		want(t, errors.Is(err, ErrUnavailable), true)
+		want(t, w.Body.Len(), objects.ChunkBytes)
+	}
+}
