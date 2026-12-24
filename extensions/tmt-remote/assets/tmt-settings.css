@@ -271,7 +271,7 @@
   display: none;
 }
 /* The first row that a search leaves has the space of the title, not a line. */
-.tmt-settings-value:nth-child(1 of .tmt-settings-value:not([hidden])) {
+.tmt-settings-value[data-first='true'] {
   margin-top: var(--tmt-ui-space-s);
   border-top: 0;
 }

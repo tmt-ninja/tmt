@@ -283,6 +283,7 @@ export function coreSettingsView(
   const groups = part.rows.map((group) => {
     const id = `tmt-settings-group-${group.id}`;
     const rows = group.settings.map((setting) => new SettingRow(group, setting));
+    if (rows[0]) rows[0].node.dataset.first = 'true';
     if (!group.advanced) {
       const card = settingsCard(group.title, id);
       card.append(...rows.map(({ node }) => node));
@@ -371,6 +372,7 @@ export function coreSettingsView(
       let shown = 0;
       for (const row of rows) {
         row.node.hidden = !row.matches(query);
+        row.node.dataset.first = String(!row.node.hidden && shown === 0);
         if (!row.node.hidden) shown += 1;
       }
       card.hidden = shown === 0;
