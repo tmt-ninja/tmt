@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -174,11 +175,11 @@ func (v restartView) replaced() bool {
 }
 
 // reportsStart: the new agent reports itself as soon as it is ready. Codex
-// does so in its first turn, which only a handoff starts, and there is none
-// before the first conversation; other agents than Claude may report nothing.
+// does so in its first turn, which only a handoff text starts, and a blank
+// start has none; other agents than Claude may report nothing.
 func (v restartView) reportsStart() bool {
 	o := v.operation
-	return o.Driver == core.DriverClaude || o.Driver == core.DriverCodex && (o.Fresh || o.Driver != o.From) && !o.Unstarted
+	return o.Driver == core.DriverClaude || o.Driver == core.DriverCodex && (o.Fresh || o.Driver != o.From) && !o.Blank
 }
 
 // reported: the bound agent itself has reported through its hooks.
@@ -416,6 +417,41 @@ func (app application) checkRestartSource(ctx context.Context, root home.Root, v
 	return failure
 }
 
+// nothingToHandOver: the member has no notes, open requests or conversation of
+// another tool, so a first message would only cost the new agent a turn.
+func (app application) nothingToHandOver(ctx context.Context, root home.Root, view restartView) bool {
+	if notes, err := handoffPrefix(root, view.identity.ID); err != nil && !errors.Is(err, fs.ErrNotExist) || strings.TrimSpace(notes) != "" {
+		return false
+	}
+	requests := app.requests
+	if requests == nil {
+		opened, ok := app.store.(*storage.Storage)
+		if !ok {
+			return false
+		}
+		requests = storage.NewRequestService(opened, wallClock{})
+	}
+	page, err := requests.Inbox(ctx, core.InboxQuery{Recipient: view.identity.ID, Limit: 1})
+	if err != nil || len(page.Items) != 0 {
+		return false
+	}
+	nothing := true
+	err = app.store.Read(ctx, func(tx ports.StoreTx) error {
+		for _, driver := range []core.DriverName{core.DriverAgy, core.DriverClaude, core.DriverCodex, "pi"} {
+			if driver == view.current() {
+				continue
+			}
+			choice, err := tx.Bindings().ReadResumeDriver(view.identity.ID, driver)
+			if err != nil {
+				return err
+			}
+			nothing = nothing && (choice == nil || choice.Selected == nil)
+		}
+		return nil
+	})
+	return err == nil && nothing
+}
+
 func restartBegan(name core.Name) *output.Failure {
 	return restartRefusal("IDENTITY_CONFLICT", fmt.Sprintf("%s has begun its first turn since this restart was asked for. Nothing was stopped.", name))
 }
@@ -486,10 +522,11 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 		operation.Runtime = view.binding.Session.Runtime
 	}
 	if target == current && view.resume.Selected == nil {
-		// There is no conversation to continue.
+		// Nothing to continue. After a tool that never came up, the notes are
+		// what the next agent starts from.
 		operation.Fresh = true
 	}
-	operation.Unstarted = view.resume.Selected == nil && (view.binding == nil || view.beforeConversation())
+	operation.Unstarted = view.beforeConversation() && processAlive(ctx, view.binding.Session.Runtime)
 	if last := view.operation; last != nil && last.State == core.OperationDone && last.Driver == target && !view.reported() {
 		// Its settings are not in the session's own state before its first turn.
 		operation.Model, operation.Effort = cmp.Or(operation.Model, last.Model), cmp.Or(operation.Effort, last.Effort)

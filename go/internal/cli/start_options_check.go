@@ -726,6 +726,9 @@ func (app application) checkRestartOptions(ctx context.Context, root home.Root, 
 	if failure := app.checkRestartSource(ctx, root, view, operation); failure != nil {
 		return nil, failure
 	}
+	if operation.Worker == nil && (operation.Unstarted || view.resume.Selected == nil) {
+		operation.Blank = app.nothingToHandOver(ctx, root, view)
+	}
 	if !operation.Fresh {
 		exact, err := exactConversation(ctx, app.store, &view.resume, operation.Driver)
 		if err != nil {

@@ -49,8 +49,11 @@ type MemberOperation struct {
 	// Fresh starts a new conversation from the member's notes.
 	Fresh bool `json:"fresh,omitempty"`
 	// Unstarted: the old agent had no conversation yet, so it is asked for no
-	// handoff and the new one gets none.
+	// handoff.
 	Unstarted bool `json:"unstarted,omitempty"`
+	// Blank: nor is there anything else to go on from, so the new agent starts
+	// without a first message.
+	Blank bool `json:"blank,omitempty"`
 	// WhenIdle never stops the member inside a turn, however long it queued.
 	WhenIdle bool `json:"whenIdle,omitempty"`
 	// Accepted stands for the start options that a person agreed to miss.

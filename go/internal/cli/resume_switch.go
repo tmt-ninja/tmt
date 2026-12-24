@@ -44,7 +44,7 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 		return fail(failure)
 	}
 	var choice *core.ResumeSnapshot
-	var unstarted bool // a restart of an agent that had no conversation
+	var blank bool     // a restart of a member with nothing to go on from
 	continues := false // the chosen driver's remembered session, not a new one
 	for waited := true; waited; {
 		err := store.Read(ctx, func(tx ports.StoreTx) error {
@@ -57,7 +57,7 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 				return err
 			}
 			operation, err := readOperation(tx, identity.ID)
-			unstarted = operation != nil && operation.ID == inv.options["operation"] && operation.Unstarted
+			blank = operation != nil && operation.ID == inv.options["operation"] && operation.Blank
 			return err
 		})
 		if err != nil {
@@ -146,7 +146,7 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 		}
 		return wrap(failure, switchLaunchEffect(spawned))
 	}
-	return app.launchSwitch(ctx, root, store, target, choice, driver, request, plan, unstarted, closeStore, lost, bound, stdout, stderr)
+	return app.launchSwitch(ctx, root, store, target, choice, driver, request, plan, blank, closeStore, lost, bound, stdout, stderr)
 }
 
 // prepareRecordedSwitch is select_command on D's remembered record
@@ -229,7 +229,7 @@ func switchLaunchUnavailable() *output.Failure {
 // ended: the handoff context as D's initial message, the bind, then
 // switch_driver::activate before the launch.
 func (app application) launchSwitch(ctx context.Context, root home.Root, store ports.Store,
-	target moveTarget, choice *core.ResumeSnapshot, driver core.DriverName, request switchRequest, plan runPlan, unstarted bool, closeStore func() error,
+	target moveTarget, choice *core.ResumeSnapshot, driver core.DriverName, request switchRequest, plan runPlan, blank bool, closeStore func() error,
 	fail func(*output.Failure) int, bound func(*core.Binding), stdout, stderr io.Writer,
 ) int {
 	if choice.Selected != nil && plan.resume != nil {
@@ -283,7 +283,7 @@ func (app application) launchSwitch(ctx context.Context, root home.Root, store p
 		}
 		return nil
 	}
-	if unstarted {
+	if blank {
 		return app.launchPreparedSwitch(ctx, root, store, choice.Identity, plan, closeStore, fail, bind, activate, stdout, stderr)
 	}
 	return app.launchHandoff(ctx, root, store, choice.Identity, driver, plan, closeStore, fail, bind, activate, stdout, stderr)

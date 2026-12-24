@@ -656,6 +656,39 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			}
 		})
 	}
+	// The old agent has nothing to add, but what the member has goes on.
+	run("a sign-in after a switch still starts from what the member has", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		w.mode("codex-login", true)
+		w.quit("worker", pane)
+		w.backAtShell(pane)
+		w.say(pane, w.tmt+" resume --driver codex worker")
+		w.until("codex at the sign-in", func() bool { return len(w.starts()) == 2 })
+		w.mode("codex-login", false)
+		member := w.restart("worker")
+		if starts := w.starts(); member.Operation.State != "done" || member.Pane != pane || member.RunningDriver != "codex" ||
+			len(starts) != 3 || !strings.Contains(starts[2].Prompt, "Continue identity worker") {
+			t.Fatalf("operation %+v, starts %+v\n%s", member.Operation, starts, w.screens())
+		}
+	})
+	run("a sign-in of a member with notes starts from them", func(t *testing.T, w *restartWorld) {
+		pane := w.shell()
+		w.mode("claude-login", true)
+		w.say(pane, w.tmt+" run --save worker claude")
+		w.until("at the sign-in", func() bool { return len(w.starts()) == 1 && w.member("worker").Pane == pane })
+		notes := strings.TrimSpace(w.run(0, "notes", "path", "--identity", "worker"))
+		if err := os.MkdirAll(filepath.Dir(notes), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(notes, []byte("next: the board"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		w.mode("claude-login", false)
+		member := w.restart("worker")
+		if starts := w.starts(); member.Operation.State != "done" || len(starts) != 2 || !strings.Contains(starts[1].Prompt, "Continue identity worker") {
+			t.Fatalf("operation %+v, starts %+v\n%s", member.Operation, starts, w.screens())
+		}
+	})
 	run("a sign-in that finishes just before the stop keeps its agent", func(t *testing.T, w *restartWorld) {
 		pane := w.shell()
 		w.mode("claude-login", true)
