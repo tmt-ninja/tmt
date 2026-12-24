@@ -816,9 +816,10 @@ export async function pairingPage(link: string): Promise<void> {
   }
   // Enrollment may prepare a name while the manual offer loads.
   // The action stays disabled until the offer and its submit listener are ready.
-  const named = element('name') as HTMLInputElement;
-  if (network && named.value === named.defaultValue)
-    named.value = deviceNameSuggestion(navigator.userAgent);
+  if (network) {
+    const name = element('name') as HTMLInputElement;
+    if (name.value === name.defaultValue) name.value = deviceNameSuggestion(navigator.userAgent);
+  }
   form.hidden = false;
   let parsed: ReturnType<typeof parseLink>;
   try {
