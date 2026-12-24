@@ -730,26 +730,37 @@ export function deviceNameSuggestion(agent: string): string {
 
 /** The way on from a paired network page (#8762). Only an entry that lists Colab for this browser
  * has one: every other address there answers nothing a person can read. */
-async function networkWayIn(address: string, status: HTMLElement, signal: AbortSignal) {
+async function networkWayIn(
+  address: string,
+  status: HTMLElement,
+  signal: AbortSignal,
+): Promise<boolean> {
   const url = new URL(address);
   url.pathname = `${url.pathname.replace(/\/$/, '')}/x/-/shell`;
   try {
     const response = await fetch(url, { cache: 'no-store', redirect: 'error', signal });
-    if (!response.ok) return;
+    if (!response.ok) return false;
     const answer = (await response.json()) as { modules?: { extension?: unknown }[] };
-    if (!answer.modules?.some((module) => module.extension === 'colab')) return;
+    if (!answer.modules?.some((module) => module.extension === 'colab')) return false;
   } catch {
     // The pairing stands without this link; the invitation's page then ends as before.
-    return;
+    return false;
   }
-  if (signal.aborted) return;
+  if (signal.aborted) return true;
   const entry = element('entry-link');
   const link = entry.querySelector<HTMLAnchorElement>('a')!;
   link.href = '/colab/';
-  link.textContent = 'Open Work';
+  // The one thing to do here, so it is the page's main button.
+  link.className = 'tmt-ui-action';
+  link.dataset.variant = 'primary';
+  const label = document.createElement('span');
+  label.className = 'tmt-ui-action-label';
+  label.textContent = 'Open Work';
+  link.replaceChildren(label);
   entry.hidden = false;
   if (document.activeElement === status || document.activeElement === element('comparison'))
     link.focus({ preventScroll: true });
+  return true;
 }
 
 export async function pairingPage(link: string): Promise<void> {
@@ -1004,7 +1015,7 @@ async function ceremony(
     status,
     'waiting',
     secret
-      ? 'If the owner requested confirmation, compare these words with them.'
+      ? 'Compare these four words with the ones on the computer that sent the invitation. Confirm there only if they match.'
       : 'Waiting for confirmation in your terminal. Compare these words and confirm only if they match.',
   );
   const result = await pair({
@@ -1035,8 +1046,14 @@ async function ceremony(
     throw new ReopenSessionError('unconfirmed', 'admission-unconfirmed');
   }
   signal.throwIfAborted();
-  showState(status, 'paired', 'This browser is paired. You can close this page.');
-  if (descriptor.binding === 'network-https') return networkWayIn(result.address, status, signal);
+  const done = 'This browser is paired. You can close this page.';
+  if (descriptor.binding === 'network-https') {
+    showState(status, 'paired', 'This browser is paired.');
+    const way = await networkWayIn(result.address, status, signal);
+    if (!way && !signal.aborted) showState(status, 'paired', done);
+    return;
+  }
+  showState(status, 'paired', done);
   element('entry-link').hidden = false;
   if (document.activeElement === comparison || document.activeElement === status)
     element('entry-link').querySelector<HTMLAnchorElement>('a')!.focus({ preventScroll: true });

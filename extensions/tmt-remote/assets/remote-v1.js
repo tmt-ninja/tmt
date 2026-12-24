@@ -12987,18 +12987,24 @@ async function networkWayIn(address, status, signal) {
 			redirect: "error",
 			signal
 		});
-		if (!response.ok) return;
-		if (!(await response.json()).modules?.some((module) => module.extension === "colab")) return;
+		if (!response.ok) return false;
+		if (!(await response.json()).modules?.some((module) => module.extension === "colab")) return false;
 	} catch {
-		return;
+		return false;
 	}
-	if (signal.aborted) return;
+	if (signal.aborted) return true;
 	const entry = element("entry-link");
 	const link = entry.querySelector("a");
 	link.href = "/colab/";
-	link.textContent = "Open Work";
+	link.className = "tmt-ui-action";
+	link.dataset.variant = "primary";
+	const label = document.createElement("span");
+	label.className = "tmt-ui-action-label";
+	label.textContent = "Open Work";
+	link.replaceChildren(label);
 	entry.hidden = false;
 	if (document.activeElement === status || document.activeElement === element("comparison")) link.focus({ preventScroll: true });
+	return true;
 }
 async function pairingPage(link) {
 	pairingAttempt?.abort();
@@ -13189,7 +13195,7 @@ async function ceremony({ descriptor, code, secret }, name, status, signal) {
 	const comparison = element("comparison");
 	comparison.hidden = false;
 	if (document.activeElement === status) comparison.focus({ preventScroll: true });
-	showState(status, "waiting", secret ? "If the owner requested confirmation, compare these words with them." : "Waiting for confirmation in your terminal. Compare these words and confirm only if they match.");
+	showState(status, "waiting", secret ? "Compare these four words with the ones on the computer that sent the invitation. Confirm there only if they match." : "Waiting for confirmation in your terminal. Compare these words and confirm only if they match.");
 	const result = await pair({
 		descriptor,
 		code,
@@ -13219,8 +13225,13 @@ async function ceremony({ descriptor, code, secret }, name, status, signal) {
 		throw new ReopenSessionError("unconfirmed", "admission-unconfirmed");
 	}
 	signal.throwIfAborted();
-	showState(status, "paired", "This browser is paired. You can close this page.");
-	if (descriptor.binding === "network-https") return networkWayIn(result.address, status, signal);
+	const done = "This browser is paired. You can close this page.";
+	if (descriptor.binding === "network-https") {
+		showState(status, "paired", "This browser is paired.");
+		if (!await networkWayIn(result.address, status, signal) && !signal.aborted) showState(status, "paired", done);
+		return;
+	}
+	showState(status, "paired", done);
 	element("entry-link").hidden = false;
 	if (document.activeElement === comparison || document.activeElement === status) element("entry-link").querySelector("a").focus({ preventScroll: true });
 }
