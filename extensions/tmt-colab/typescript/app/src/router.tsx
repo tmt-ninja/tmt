@@ -1819,6 +1819,36 @@ function locateBlockAnchor(
 const pageBlockHref = (routing: PageRouting) => (page: string, block: string) =>
   `${new URL(routing.pageHref(page), window.location.href).href}#block-${block}`;
 
+/** What an opened page shows before its connection publishes. */
+const snapshotView = (snapshot: PageSnapshot): PageView => ({
+  discussionPending: snapshot.discussionPending,
+  attachmentsReady: snapshot.attachmentsReady,
+  pageType: snapshot.pageType,
+  blocks: snapshot.blocks,
+  todoNumbers: snapshot.todoNumbers,
+  convertedAt: snapshot.convertedAt,
+  shell: snapshot.shell,
+  work: snapshot.work,
+  owner: snapshot.owner,
+  priority: snapshot.priority,
+  next: snapshot.next,
+  blocked: snapshot.blocked,
+  archived: snapshot.archived,
+  source: snapshot.source,
+  title: snapshot.title,
+  icon: snapshot.icon,
+  originalAuthor: snapshot.originalAuthor,
+  creator: snapshot.creator,
+  questions: snapshot.questions,
+  creationRecipient: snapshot.creationRecipient,
+  layout: snapshot.layout,
+  layoutReason: snapshot.layoutReason,
+  publisherAgent: snapshot.publisherAgent,
+  ownData: snapshot.ownData ?? false,
+  own: snapshot.own,
+  asks: snapshot.asks,
+  threads: snapshot.threads,
+});
 function OpenPage({
   transport,
   space,
@@ -1978,38 +2008,13 @@ function OpenPage({
   const [pinRequest, setPinRequest] = useState<PagePinRequest>();
   const requestPin = (action: PagePinRequest['action']) =>
     setPinRequest((previous) => ({ id: (previous?.id ?? 0) + 1, action }));
-  // The binding `view` was taken from. For one render after a reopen the page holds the new
-  // binding beside the old one's view, which says nothing about what the new one can read (#7402).
-  const [viewBinding, setViewBinding] = useState(snapshot.binding);
-  const [view, setView] = useState<PageView>({
-    discussionPending: snapshot.discussionPending,
-    attachmentsReady: snapshot.attachmentsReady,
-    pageType: snapshot.pageType,
-    blocks: snapshot.blocks,
-    todoNumbers: snapshot.todoNumbers,
-    convertedAt: snapshot.convertedAt,
-    shell: snapshot.shell,
-    work: snapshot.work,
-    owner: snapshot.owner,
-    priority: snapshot.priority,
-    next: snapshot.next,
-    blocked: snapshot.blocked,
-    archived: snapshot.archived,
-    source: snapshot.source,
-    title: snapshot.title,
-    icon: snapshot.icon,
-    originalAuthor: snapshot.originalAuthor,
-    creator: snapshot.creator,
-    questions: snapshot.questions,
-    creationRecipient: snapshot.creationRecipient,
-    layout: snapshot.layout,
-    layoutReason: snapshot.layoutReason,
-    publisherAgent: snapshot.publisherAgent,
-    ownData: snapshot.ownData ?? false,
-    own: snapshot.own,
-    asks: snapshot.asks,
-    threads: snapshot.threads,
-  });
+  // Keep each view with the snapshot that supplied it. A tab change must draw its own tree
+  // immediately, before the subscription runs, or every arriving block looks edited (#9038).
+  const [shown, setShown] = useState(() => ({ snapshot, view: snapshotView(snapshot) }));
+  const current = shown.snapshot === snapshot ? shown : { snapshot, view: snapshotView(snapshot) };
+  if (current !== shown) setShown(current);
+  const { view } = current;
+  const viewBinding = current.snapshot.binding;
   /** Rename from the title row (#6709): the reason it was not saved, or nothing once it was. */
   async function renamePage(draft: string): Promise<string | undefined> {
     const binding = snapshot.binding;
@@ -2227,31 +2232,8 @@ function OpenPage({
       : undefined;
   useEffect(() => {
     sourceDraft.adoptSnapshot(snapshot);
-    setView({
-      discussionPending: snapshot.discussionPending,
-      attachmentsReady: snapshot.attachmentsReady,
-      pageType: snapshot.pageType,
-      blocks: snapshot.blocks,
-      convertedAt: snapshot.convertedAt,
-      shell: snapshot.shell,
-      work: snapshot.work,
-      archived: snapshot.archived,
-      source: snapshot.source,
-      title: snapshot.title,
-      icon: snapshot.icon,
-      originalAuthor: snapshot.originalAuthor,
-      creator: snapshot.creator,
-      questions: snapshot.questions,
-      creationRecipient: snapshot.creationRecipient,
-      layout: snapshot.layout,
-      layoutReason: snapshot.layoutReason,
-      publisherAgent: snapshot.publisherAgent,
-      ownData: snapshot.ownData ?? false,
-      own: snapshot.own,
-      asks: snapshot.asks,
-      threads: snapshot.threads,
-    });
-    setViewBinding(snapshot.binding);
+    // The first publication shares what it has in common with this page, not with the one before.
+    latest.current = snapshotView(snapshot);
     connectionOwner.reset();
     let firstView = true;
     const unsubscribe = snapshot.binding?.subscribe(
@@ -2268,7 +2250,9 @@ function OpenPage({
           replyObserver.baselineFirstView(next);
         }
         latest.current = next;
-        setView(next);
+        setShown((previous) =>
+          previous.snapshot === snapshot ? { snapshot, view: next } : previous,
+        );
         sourceDraft.adoptUpdate(value.source);
       },
       (error) => connectionOwner.report(error),
