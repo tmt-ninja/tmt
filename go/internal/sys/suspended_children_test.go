@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
@@ -19,13 +20,20 @@ import (
 
 // A Ctrl-Z reaches a child that is still in the starter's group and holds it
 // before its program runs. On macOS the child then leaves the group, so the
-// shell's fg does not reach it. On Linux the parent cannot stop while it waits
-// for the child. Its parent has to continue it.
+// shell's fg does not reach it, and its parent has to continue it. On Linux the
+// parent could not stop while it waits for the child, so the child must not stop.
 func TestContinueSuspendedChildren(t *testing.T) {
 	const helper, lanes = "TMT_GO_SUSPENDED_CHILDREN_HELPER", 4
 	if os.Getenv(helper) == "1" {
 		process.ContinueSuspendedChildren()
 		process.SuspendBetweenWrites()
+		// On Linux a held child once blocked the garbage collector, and with it
+		// every goroutine that could have continued the child.
+		go func() {
+			for ; ; time.Sleep(time.Millisecond) {
+				runtime.GC()
+			}
+		}()
 		// Several at once, so that most stops meet a start.
 		for lane := range lanes {
 			go func() {

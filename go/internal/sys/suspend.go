@@ -40,45 +40,40 @@ func HoldSuspend() (release func()) {
 	}
 }
 
-// CatchSuspend sends each Ctrl-Z to requests from now on. SuspendWhenFree has to
-// answer it. It reports false where this process was started to ignore Ctrl-Z.
-func CatchSuspend(requests chan<- os.Signal) bool {
-	if ignored, err := signalAction(syscall.SIGTSTP, false); err != nil || ignored {
-		return false
+// CatchSuspend catches Ctrl-Z from now on. next waits for one, and SuspendWhenFree
+// has to answer it. CatchSuspend returns nil where this process was started to
+// ignore Ctrl-Z. Nothing else in the process may catch SIGTSTP.
+func CatchSuspend() (next func() bool) {
+	next, err := catchSuspend()
+	if err != nil {
+		return nil
 	}
-	signal.Notify(requests, syscall.SIGTSTP)
-	return true
+	return next
 }
 
 // SuspendWhenFree stops this process as an uncaught Ctrl-Z does, once nothing
 // holds it, and returns after it was continued. No new hold begins meanwhile.
 // Unlike SIGSTOP, the kernel drops this stop when no shell could continue it.
-//
-// It also waits for each program that is being started, and calls ready when
-// nothing is left to wait for. Until then ContinueHeldStarts has to run beside it.
-func SuspendWhenFree(requests chan<- os.Signal, ready func()) {
+func SuspendWhenFree() {
 	suspension.Lock()
 	defer suspension.Unlock()
 	for suspension.held > 0 {
 		suspension.free.Wait()
 	}
-	// Go holds this lock while it starts a program. On Linux the process cannot
-	// stop in that time. A program started below would ignore Ctrl-Z for good.
+	// Go holds this lock while it starts a program. A program that is started
+	// while the default action is set could stop before it runs, or ignore
+	// Ctrl-Z for good.
 	syscall.ForkLock.RLock()
 	defer syscall.ForkLock.RUnlock()
-	ready()
 	continued := make(chan os.Signal, 1)
 	signal.Notify(continued, ContinueSignal)
 	defer signal.Stop(continued)
-	// Go keeps its handler for a signal that was caught once, and then drops it.
-	// Ignore takes the handler away, so that the next Notify installs it again.
-	signal.Ignore(syscall.SIGTSTP)
-	_, err := signalAction(syscall.SIGTSTP, true)
-	defer signal.Notify(requests, syscall.SIGTSTP)
-	if err != nil || syscall.Kill(os.Getpid(), syscall.SIGTSTP) != nil {
+	defer recatchSuspend()
+	if uncatchSuspend() != nil || syscall.Kill(os.Getpid(), syscall.SIGTSTP) != nil {
 		return
 	}
-	// The stop can land on another thread just after kill returns.
+	// The stop can land on another thread after kill returns. One that comes
+	// later still is caught again, and is the next request.
 	select {
 	case <-continued:
 	case <-time.After(50 * time.Millisecond):

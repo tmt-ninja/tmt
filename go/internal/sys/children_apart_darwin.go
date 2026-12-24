@@ -21,7 +21,3 @@ func ContinueChildrenApart() {
 		}
 	}
 }
-
-// ContinueHeldStarts does nothing here: a start that is held does not keep this
-// process from stopping, and ContinueChildrenApart continues it afterwards.
-func ContinueHeldStarts() {}

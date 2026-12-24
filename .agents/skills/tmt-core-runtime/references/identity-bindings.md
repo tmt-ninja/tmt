@@ -889,8 +889,9 @@ or X acknowledgment. There is no Digest timer, polling worker or settings instal
   unchanged, and a spawned provider has normal signal state.
 - On macOS, SIGCONT also continues the direct children that have left the process group
   (`process.ContinueSuspendedChildren`): a Ctrl-Z that meets their start holds them before
-  their program runs, and fg does not reach them. On Linux `tmt` cannot stop while a program
-  is being started, so it first lets each start end (`sys.ContinueHeldStarts`).
+  their program runs, and fg does not reach them. On Linux a child held there would freeze
+  `tmt` for good, so `sys` has its own SIGTSTP handler, which keeps the child from stopping
+  before its program runs. Never use `signal.Notify` for SIGTSTP in `tmt`: it replaces it.
 - Ordinary suspension scenarios wait for descriptor closure before Ctrl-Z: committed Running
   can precede SQLite's exclusive WAL-close lock release. All suspension scenarios require shell
   continuation before submitting the conflict command.
