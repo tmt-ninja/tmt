@@ -313,7 +313,7 @@ func (w *restartWorld) requestFailedLaunch(name, driver string, options ...strin
 	w.t.Helper()
 	args := append(append([]string{"restart"}, options...), "--", name)
 	res, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.tmt, Args: args, Env: w.env, Dir: w.dir, Timeout: 20 * time.Second, MaxOut: 1 << 20})
-	requested := res.ExitCode == 0 && strings.Contains(string(res.Stdout), "Restart requested for "+name+" — see it with: "+flavor.Binary+" ls -- "+name)
+	requested := res.ExitCode == 0 && strings.Contains(string(res.Stdout), "Restart requested for "+name+"; follow it with: "+flavor.Binary+" ls -- "+name)
 	failed := res.ExitCode == 1 && strings.Contains(string(res.Stderr), "Restart of "+name+" failed. "+driver+" ended before it was ready")
 	if err != nil || !requested && !failed || strings.Contains(string(res.Stdout)+string(res.Stderr), "✓") {
 		w.t.Fatalf("%q exit %d (%v): %s%s", args, res.ExitCode, err, res.Stdout, res.Stderr)
@@ -564,7 +564,7 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			t.Fatal(err)
 		}
 		status, text := w.detached("restart", "worker")
-		if status != 1 || !strings.Contains(text, "conversation is missing") || strings.Contains(text, "✓") ||
+		if status != 1 || !strings.Contains(text, "claude has no saved conversation of worker to continue. Nothing was started") || strings.Contains(text, "✓") ||
 			w.member("worker").Operation != nil || len(w.starts()) != 1 {
 			t.Fatalf("restart %d: %s, launches %+v", status, text, w.starts())
 		}
@@ -577,6 +577,45 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			t.Fatalf("fresh start %+v, launches %+v", member, w.starts())
 		}
 	})
+	// Claude saves nothing before the first turn, so its restart could not
+	// continue. It is refused while the agent still runs, and asks it nothing.
+	run("a running agent without a saved conversation is not stopped", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		session := w.starts()[0].Session
+		if err := os.Remove(filepath.Join(w.dir, "claude", "projects", "fake", session+".jsonl")); err != nil {
+			t.Fatal(err)
+		}
+		status, text := w.detached("restart", "--effort", "high", "--", "worker")
+		if member := w.member("worker"); status != 1 || !strings.Contains(text, "claude has no saved conversation of worker to continue. Nothing was stopped") ||
+			member.Operation != nil || member.RunningDriver != "claude" || len(w.records()) != 1 {
+			t.Fatalf("restart %d: %s, member %+v, log %+v", status, text, member, w.records())
+		}
+		next := w.named(text)
+		if next != "restart --effort high --new -- worker" {
+			t.Fatalf("next step %q", next)
+		}
+		w.run(0, strings.Fields(next)...)
+		if member := w.settled("worker", "done", "failed"); member.Operation.State != "done" || member.Pane != pane || member.Resume.Session == session {
+			t.Fatalf("fresh start %+v, operation %+v", member, member.Operation)
+		}
+	})
+	// QA-164: an agent at its sign-in has told of no conversation and answers nothing.
+	for _, tool := range []string{"claude", "codex"} {
+		run(tool+" at its sign-in is replaced without a handoff", func(t *testing.T, w *restartWorld) {
+			pane := w.shell()
+			w.mode(tool+"-login", true)
+			w.say(pane, w.tmt+" run --save worker "+tool)
+			w.until("at the sign-in", func() bool { return len(w.starts()) == 1 && w.member("worker").Pane == pane })
+			w.mode(tool+"-login", false)
+			if text := w.run(0, "restart", "--", "worker"); !strings.Contains(text, "with a new conversation") {
+				t.Errorf("restart said %q", text)
+			}
+			member := w.settled("worker", "done", "failed", "needs_you")
+			if starts := w.starts(); member.Operation.State != "done" || member.Pane != pane || len(starts) != 2 || starts[1].Prompt != "" {
+				t.Fatalf("operation %+v, starts %+v\n%s", member.Operation, starts, w.screens())
+			}
+		})
+	}
 	run("a failed start loses no conversation", func(t *testing.T, w *restartWorld) {
 		w.start("worker", "claude")
 		claude := w.starts()[0].Session

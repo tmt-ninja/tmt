@@ -115,14 +115,17 @@ func (a *boardApp) frameKey(key tui.KeyEvent) bool {
 		return true
 	}
 	if choices, open := a.frameDialog(); open {
+		// A key that belongs to typing the question interrupted changes nothing:
+		// neither the choice nor what it selects.
+		now := a.choosesNow(key)
 		switch kind := key.Code.Kind; {
-		case kind == tui.KeyUp:
+		case kind == tui.KeyUp && now:
 			a.terminal.cursor = (a.terminal.cursor + len(choices) - 1) % len(choices)
-		case kind == tui.KeyDown || kind == tui.KeyTab:
+		case (kind == tui.KeyDown || kind == tui.KeyTab) && now:
 			a.terminal.cursor = (a.terminal.cursor + 1) % len(choices)
-		case kind == tui.KeyEsc && a.choosesNow(key):
+		case kind == tui.KeyEsc && now:
 			a.terminal.dismiss()
-		case kind == tui.KeyEnter && a.choosesNow(key):
+		case kind == tui.KeyEnter && now:
 			a.frameAct(choices[min(a.terminal.cursor, len(choices)-1)].hit)
 		case a.terminal.ask == nil:
 			a.typeInTerminal(tui.Event{Kind: tui.EventKey, Key: key})

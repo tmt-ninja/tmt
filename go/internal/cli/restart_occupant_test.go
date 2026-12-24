@@ -91,7 +91,7 @@ func TestRestartRequestDoesNotClaimCompletion(t *testing.T) {
 			t.Fatal(err)
 		}
 		line := out.String()
-		if !strings.HasPrefix(line, "Restart requested for Test Worker") || !strings.Contains(line, "see it with: "+flavor.Binary+" ls -- 'Test Worker'") ||
+		if !strings.HasPrefix(line, "Restart requested for Test Worker") || !strings.Contains(line, "follow it with: "+flavor.Binary+" ls -- 'Test Worker'") ||
 			strings.Contains(line, "--cancel") != (state == core.OperationWaiting) {
 			t.Fatal(line)
 		}
@@ -110,11 +110,11 @@ func TestRestartRefusesAnUnverifiedFirstLaunch(t *testing.T) {
 	b.Session.Runtime = proofProgram(t, observer)
 	b.Session.LaunchOwner = proofProcess(t, observer, os.Getpid())
 	view := restartView{identity: core.Identity{ID: b.IdentityID, Name: "worker"}, binding: b}
-	op := core.MemberOperation{Runtime: b.Session.Runtime, Fresh: true}
+	op := core.MemberOperation{Kind: core.MemberRestart, Runtime: b.Session.Runtime, Fresh: true}
 	app := application{store: store}
 	// A live launcher and child alone do not prove the binding.
 	f := app.checkRestartSource(t.Context(), root, view, op)
-	if f == nil || f.Code != "RESTART_FAILED" || !strings.Contains(f.Message, flavor.Binary+" ls -- worker") {
+	if f == nil || f.Code != "RESTART_FAILED" || !strings.Contains(f.Suggestion, flavor.Binary+" restart --new -- worker") {
 		t.Fatalf("unverified program: %+v", f)
 	}
 	op.Runtime = b.Session.LaunchOwner
@@ -141,7 +141,7 @@ func TestRestartChecksAnEndedConversationBeforeQueueing(t *testing.T) {
 			if f != nil {
 				t.Fatal(f)
 			}
-		} else if f == nil || f.Status != 1 || f.Reason != "session_missing" || !strings.Contains(f.Message, flavor.Binary+" restart --new -- 'Test Worker'") {
+		} else if f == nil || f.Status != 1 || f.Reason != "session_missing" || !strings.Contains(f.Suggestion, flavor.Binary+" restart --new -- 'Test Worker'") {
 			t.Fatalf("missing conversation: %+v", f)
 		}
 	}

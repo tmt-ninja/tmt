@@ -135,17 +135,14 @@ func TestTheQuestionAboutAShellIsAnsweredWithKeys(t *testing.T) {
 	core, _ := coreCalls(t, `,"foreground":"shell"`, shellBusy)
 	h.b.app.relaunchFramed(ptyprotocol.RelaunchResume, nil)
 	runJobs(t, h.b.app, core)
-	// An Enter that comes with the question answers nothing, on either choice.
-	h.input("\r")
-	h.shows("The terminal is in use", "› Cancel")
-	h.input("\x1b[B")
-	h.input("\r")
-	h.shows("The terminal is in use", "› End it and resume")
+	// Keys that come with the question neither answer it nor move its choice.
+	for _, key := range []string{"\r", "\x1b[B", "\r", "\x1b[A", "\r", "\t", "\r"} {
+		h.input(key)
+		h.shows("The terminal is in use", "› Cancel")
+	}
 	if len(h.b.app.jobs) != 0 {
 		t.Fatal("an early Enter went on")
 	}
-	h.input("\x1b[A")
-	h.shows("› Cancel")
 	h.rested()
 	h.input("x")
 	h.shows("The terminal is in use")

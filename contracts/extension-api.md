@@ -721,9 +721,8 @@ a silent supervisor, `TERMINAL_SILENT`, and with the command for the person; no 
 says yes for them. When it cannot be read what runs there, everybody gets
 `TERMINAL_UNREADABLE` and nothing ends. A suspended agent gets TERM, then goes on, and
 gets TERM once more when it still runs after 1 s. The
-[restart command](identity-status-v1.md#member-operation) reports a failure it observes
-before returning, including a new agent that already exited. Follow the member's
-`operation` for later progress.
+[restart command](identity-status-v1.md#member-operation) answers a failure that it sees
+before it returns; later progress is the member's `operation`.
 
 ### Relaunch after the terminal is gone
 
