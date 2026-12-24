@@ -262,8 +262,11 @@ describe('a tab’s connection to a shared page (#8980)', () => {
     await expect(upload()).rejects.toThrow('128 files');
 
     const before = socket!.sent.length;
-    void files.addToBlocks!([], [{ op: 'delete', id: BLOCK! }]);
+    const shown = files.addToBlocks!([], [{ op: 'delete', id: BLOCK! }]);
     expect(socket!.sent[before]).toMatchObject({ type: 'page-change' });
+    const dropped = expect(shown).rejects.toThrow('Page closed');
+    session.close();
+    await dropped;
   });
 
   it('shows only this browser’s own comments as its own', () => {
