@@ -339,7 +339,9 @@ a.work-row-title:hover {
     var(--tmt-ui-font-display);
   letter-spacing: var(--tmt-ui-type-h1-tracking);
 }
-.workspace:has(> .canvas-structured) > .page-mobile-title .page-title-input {
+.workspace:has(> .canvas-structured)
+  > .page-mobile-title
+  :is(.page-title-input, .page-title-rename) {
   letter-spacing: inherit;
 }
 .workspace:has(> .canvas-structured) > .page-mobile-title .page-meta-line {
