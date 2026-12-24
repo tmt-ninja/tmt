@@ -58,7 +58,8 @@ func (c *changeParts) take(whole json.RawMessage, index, count int, bytes string
 	raw := c.raw
 	c.drop()
 	// As a whole frame is read: no key twice, at any depth.
-	return whole, strict(raw, &whole)
+	err = strict(raw, &whole)
+	return whole, err
 }
 
 func (c *changeParts) drop() {

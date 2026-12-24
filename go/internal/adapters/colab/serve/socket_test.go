@@ -526,6 +526,7 @@ func TestRemoteEventsRotateOnceAndTombstoneUnknownDevices(t *testing.T) {
 	if changed, err := f.owner.FreshKey(t.Context(), id(1)); err != nil || changed {
 		t.Fatal(changed, err)
 	}
+	f.signed(t) // In the background, and it moves the revision of every page.
 	updated, err := f.Catalog(t.Context())
 	must(t, err)
 	if updated.Pages[0].Epoch != "2" || updated.Token == catalog.Token {

@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -155,6 +156,64 @@ func TestRemovingADeviceThatWroteMorePagesThanOneStatementHolds(t *testing.T) {
 	must(t, err)
 	if held := f.holders(t, last); f.epochOf(t, last) != "2" || slices.Contains(held, id(2)) || !slices.Contains(held, id(4)) {
 		t.Fatal("the edit was not stored under a new key", held)
+	}
+}
+
+// The statement follows the removal in the background and moves the revision of
+// every page. Whoever read the page or the list before it is told: an edit that
+// was prepared on the old revision is refused, stores nothing and goes in when
+// it is made again, and the list has another token.
+func TestARemovalSignedLaterLosesNoEditAndNoListChange(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 2)
+	f.register(t, 4)
+	// The worker signs as a writer, so it waits for this lock.
+	sign := sync.OnceFunc(f.writer.Unlock)
+	f.writer.Lock()
+	defer sign()
+	f.removeDevice(t, 2)
+	if changed, err := f.owner.FreshKey(t.Context(), id(1)); err != nil || !changed {
+		t.Fatal(changed, err)
+	}
+	listed, err := f.Catalog(t.Context())
+	must(t, err)
+	if f.unsigned(t) != 1 {
+		t.Fatal("the fixture signed the statement")
+	}
+	edit := func(meanwhile func()) error {
+		_, err := Edit(t.Context(), f.root, f.exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
+			meanwhile()
+			return colabdecoder.ContentEdit{Source: "next"}, nil
+		})
+		return err
+	}
+	holds := func(html string) colabstore.CatalogPage {
+		t.Helper()
+		list, err := f.Catalog(t.Context())
+		must(t, err)
+		view, err := f.owner.Read(t.Context(), id(1))
+		must(t, err)
+		if view.Content["html"] != html || view.Revision != list.Pages[0].Revision || list.Token == listed.Token {
+			t.Fatal("the page or the list is behind", view.Content["html"])
+		}
+		return list.Pages[0]
+	}
+	if err := edit(func() { sign(); f.signed(t) }); !errors.Is(err, ErrStaleBase) {
+		t.Fatal("the edit is not told that the page moved", err)
+	}
+	moved := holds("first")
+	if moved.Revision == listed.Pages[0].Revision || moved.ContentRevision != listed.Pages[0].ContentRevision {
+		t.Fatal("the statement moves the revision and not the content")
+	}
+	must(t, edit(func() {}))
+	holds("next")
+	raw := wire(t, Management{Space: f.Space(), Page: id(1), Revision: listed.Revision, ID: colabmodel.NewGeneratedID(), Operation: "page.archive", Payload: encode([]byte(`{"pageId":"` + id(1) + `"}`))})
+	if _, err := f.Server.manage(t.Context(), raw, ""); !errors.Is(err, colabstore.ErrConflict) {
+		t.Fatal("a request for the old list was taken", err)
+	}
+	if holds("next").Archived {
+		t.Fatal("a refused request changed the page")
 	}
 }
 
