@@ -73,12 +73,12 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
     if (long && document.activeElement === document.body) section.current?.focus();
   }, [long]);
 
-  async function read(signal: AbortSignal) {
+  async function read(signal: AbortSignal, quiet = false) {
     try {
       const next = await port.read(pageId, signal);
       if (!signal.aborted) setView(next);
     } catch {
-      if (!signal.aborted) setError(shareText.unread);
+      if (!signal.aborted && !quiet) setError(shareText.unread);
     }
   }
   useEffect(() => {
@@ -127,15 +127,23 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
   const working = view?.working;
   // Opened while it goes on. A stop asked again waits for the same one and tells where the page went.
   // A start is only watched: asked again just after its end, it would share the page anew.
+  // Otherwise it is read again now and then: a command can share the page, or stop that, meanwhile.
   useEffect(() => {
-    if (!working || busy || error) return;
+    if (!view || busy || error) return;
     if (working === 'stop') {
       setLong(true);
       return void run(stop);
     }
-    const { signal } = life.current!;
-    const timer = setTimeout(() => void read(signal), 1500);
-    return () => clearTimeout(timer);
+    const controller = new AbortController();
+    const look = async () => {
+      await read(controller.signal, !working);
+      if (!controller.signal.aborted) timer = setTimeout(look, 5000);
+    };
+    let timer = setTimeout(look, working ? 1500 : 5000);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
   }, [view, busy, error]); // eslint-disable-line react-hooks/exhaustive-deps
   const again = () => void run(() => port.read(pageId, life.current!.signal));
   const copy = (address: ShareAddress) =>

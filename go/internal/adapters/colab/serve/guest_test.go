@@ -212,6 +212,17 @@ func TestAGuestAndTheOwnerEditOnePage(t *testing.T) {
 	}
 }
 
+// Only a share service says why.
+func TestAGuestWhoFindsNoRoomHearsNothing(t *testing.T) {
+	f := hubFixture(t)
+	noRoomToJoin(t, f.root)
+	g := f.guestTab(t)
+	g.put(object{"type": "page-join", "writer": id(81), "fresh": true})
+	if kind, raw, err := g.read(); err == nil {
+		t.Fatal(kind, string(raw))
+	}
+}
+
 func TestAGuestsCommentReachesThePage(t *testing.T) {
 	f := hubFixture(t)
 	g := f.guestTab(t)

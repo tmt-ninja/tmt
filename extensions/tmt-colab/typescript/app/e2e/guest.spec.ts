@@ -254,6 +254,17 @@ test.describe('share by link', () => {
     }
   });
 
+  test('an open dialog sees that a command stopped the sharing', async ({ page }) => {
+    await shares(page, 'shared');
+    await expect(links(page)).toContainText('Shared in Home.');
+    await page.evaluate(() => (window as unknown as { shareStopped(): void }).shareStopped());
+    await expect(links(page).getByRole('button', { name: 'Share page' })).toBeVisible({
+      timeout: 8000,
+    });
+    await expect(links(page).getByRole('listitem')).toHaveCount(0);
+    await expect(links(page).getByRole('alert')).toHaveCount(0);
+  });
+
   test('changes nothing while the workspace is away, and offers a stop again', async ({ page }) => {
     await shares(page, 'away');
     await expect(links(page)).toContainText('Home does not answer.');

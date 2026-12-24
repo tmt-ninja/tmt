@@ -335,6 +335,30 @@ describe('a tab’s connection to a shared page (#8980)', () => {
     expect([ready().full, stored]).toEqual([false, true]);
   });
 
+  it('says that there is no room to edit, and joins as the same writer once there is', async () => {
+    await start();
+    // Each connection is refused, until the page says so.
+    for (let n = 0; n < 10 && state.kind !== 'failed'; n++) {
+      const socket = Socket.all.at(-1)!;
+      if (!socket.sent.length) {
+        socket.onopen!();
+        socket.hear('page-refused', { code: 'SHARE_DISK' });
+        socket.close();
+      }
+      await vi.advanceTimersByTimeAsync(5_000);
+    }
+    if (state.kind !== 'failed') throw new Error(state.kind);
+    expect(state.full).toBe(true);
+    const refused = Socket.all.length;
+    state.retry();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(Socket.all).toHaveLength(refused + 1);
+    Socket.all.at(-1)!.open();
+    ready();
+    const joins = Socket.all.map(({ sent }) => sent[1]);
+    expect(new Set(joins.map((join) => JSON.stringify(join))).size).toBe(1);
+  });
+
   it('refuses a comment that the serve refuses', async () => {
     await start();
     Socket.all[0]!.open();
@@ -351,6 +375,7 @@ describe('a tab’s connection to a shared page (#8980)', () => {
     await start();
     await vi.advanceTimersByTimeAsync(30_000);
     if (state.kind !== 'failed') throw new Error(state.kind);
+    expect(state.full).toBe(false);
     status = 200;
     state.retry();
     await vi.advanceTimersByTimeAsync(0);

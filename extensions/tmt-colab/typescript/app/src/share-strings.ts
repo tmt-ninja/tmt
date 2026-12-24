@@ -117,6 +117,8 @@ export const guestText = {
   unsent: 'Not sent. Copy anything you want to keep:',
   openFailed: 'The page could not be opened',
   openFailedBody: 'Check your connection, then try again.',
+  openFullBody:
+    'The computer that has this page is full, so it cannot be opened to edit now. Try again later. If this stays, tell the person who shared it.',
   comments: (count: number) => (count ? `Comments (${count})` : 'Comments'),
   commentSend: 'Send comment',
   fileViewOnly: 'This link is only for reading, so the file was not added.',

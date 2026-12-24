@@ -85,7 +85,8 @@ export type GuestState =
   | { kind: 'ended' }
   /** This tab was opened without the secret part of an address. */
   | { kind: 'no-address' }
-  | { kind: 'failed'; retry(): void };
+  /** Without a connection, or while the service has no room for one more who edits. */
+  | { kind: 'failed'; full?: boolean; retry(): void };
 
 type Ready = Extract<GuestState, { kind: 'ready' }>;
 type Unsent = {
@@ -479,7 +480,7 @@ export function GuestApp({
               />
             }
           >
-            <p>{guestText.openFailedBody}</p>
+            <p>{state.full ? guestText.openFullBody : guestText.openFailedBody}</p>
           </NoticeCard>
         )}
       </main>

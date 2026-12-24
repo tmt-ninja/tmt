@@ -179,6 +179,8 @@ export class GuestSession {
   #live = false;
   /** The service refused a comment because its disk is full. */
   #full = false;
+  /** It refused the last connection for that. */
+  #noRoom = false;
   #failures = 0;
   #closed = false;
   #wake?: () => void;
@@ -225,6 +227,7 @@ export class GuestSession {
   async #run(): Promise<void> {
     this.#show();
     while (!this.#closed) {
+      this.#noRoom = false;
       const standing = await this.#standing();
       if (this.#closed) return;
       if (standing === 'ended') {
@@ -238,7 +241,7 @@ export class GuestSession {
       if (!this.#told && this.#failures >= TRIES) {
         await new Promise<void>((resolve) => {
           this.#wake = resolve;
-          this.show({ kind: 'failed', retry: resolve });
+          this.show({ kind: 'failed', full: this.#noRoom, retry: resolve });
         });
         this.#failures = 0;
         this.#show();
@@ -355,6 +358,9 @@ export class GuestSession {
       if (code === undefined) pending?.resolve();
       else pending?.reject(new Error(code));
       this.#show();
+    } else if (type === 'page-refused' && !('number' in (whole as object))) {
+      // Not a change: the page itself. The service ends the connection.
+      this.#noRoom = (whole as { code: string }).code === DISK_FULL;
     } else {
       requireValue(['page-joined', 'page-changed', 'page-refused'].includes(type));
       this.#texts.deliver(type, whole);
