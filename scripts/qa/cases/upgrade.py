@@ -1,5 +1,5 @@
 """QA-102: a new version arrives while a member's terminal is open and a message is not sent yet."""
-import glob, os, sys, termios, time
+import glob, os, shutil, sys, termios, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 from world import Board, Failed, NotTested, Terminal, main, until
 
@@ -96,8 +96,56 @@ def during(panel):
             time.sleep(.5)
         board.send('\x07', .8)
         board.send('q', 1.5)
-        mode = termios.tcgetattr(board.fd)[3]
-        w.check(all(mode & flag for flag in (termios.ICANON, termios.ECHO, termios.ISIG)), 'after q the terminal has its first modes', oct(mode))
+        first_modes(w, board)
+    return case
+
+
+def first_modes(w, board):
+    end = time.time() + 5
+    while time.time() < end and not board.ended:
+        time.sleep(.1)
+    w.check(board.ended, 'q closes the board', board.text()[-900:])
+    if not board.ended:
+        return
+    mode = termios.tcgetattr(board.fd)[3]
+    w.check(all(mode & flag for flag in (termios.ICANON, termios.ECHO, termios.ISIG)), 'after q the terminal has its first modes', oct(mode))
+
+
+def older(state):
+    def case(w):
+        """The board is replaced by an older one, as when a release is taken back. From a script of tui-claude-10 (#9004)."""
+        if not w.old:
+            raise NotTested('needs --old: a folder with an older release')
+        pid, text = recorder(w), 'unsent draft 草稿'
+        w.squad('qa', 'rec')
+        board = Board(w, 'rec')
+        if state == 'terminal':
+            board.zoom('READY recorder')
+            time.sleep(1)
+            board.send('before', .5)
+        if state == 'draft':
+            board.send('\r', .8)
+            board.send(text, .5)
+            board.send('\x1b', .8)
+        shutil.copy(w.old + '/tmt-ops', w.bin + '/tmt-ops.next')
+        os.replace(w.bin + '/tmt-ops.next', w.bin + '/tmt-ops')
+        if state == 'terminal':
+            time.sleep(6)
+            board.send(' after', 1)
+            got = w.received(pid)
+            w.check(got == b'before after' and board.lines()[0].startswith('▌ rec'), 'the terminal stays open and gets every key', f'{got}\n{board.text()[:900]}')
+            board.send('\x07', 1)
+        reloaded, held = noticed(w, board), board.text()
+        if state == 'draft':
+            board.send('\r', 1.5)
+            w.check(text in board.text(), 'the draft is kept', f'reloaded: {reloaded}\n{board.text()[-1500:]}')
+            if not reloaded:
+                w.check('reload waiting' in held and 'message to rec' in held, 'the board says that another version waits, and names the message that holds it (#9010)', held[-900:])
+            board.send('\x1b', .8)
+        else:
+            w.check(reloaded, 'the board changes to the older version', board.text()[-900:])
+        board.send('q', 2)
+        first_modes(w, board)
     return case
 
 
@@ -141,4 +189,6 @@ def attach(w):
 
 
 if __name__ == '__main__':
-    main({'keys': keys, 'during': during(False), 'during-panel': during(True), 'draft': draft, 'attach': attach}, __doc__)
+    main({'keys': keys, 'during': during(False), 'during-panel': during(True),
+          'older-idle': older('idle'), 'older-draft': older('draft'), 'older-terminal': older('terminal'),
+          'draft': draft, 'attach': attach}, __doc__)
