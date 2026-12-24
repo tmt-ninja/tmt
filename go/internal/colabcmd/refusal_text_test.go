@@ -56,6 +56,30 @@ func TestEveryBareCodeHasASentence(t *testing.T) {
 	}
 }
 
+func TestHelpListsEachCommandOnce(t *testing.T) {
+	for _, line := range usages {
+		names := commandWords(line)
+		if len(names) < 2 {
+			continue
+		}
+		group, ok := helpText(names[:1])
+		command := "tmt colab " + strings.Join(names, " ")
+		count := 0
+		for _, row := range strings.Split(group, "\n") {
+			form := strings.TrimSpace(strings.TrimPrefix(row, "Usage: "))
+			if form == command || strings.HasPrefix(form, command+" ") {
+				count++
+			}
+		}
+		if !ok || count != 1 {
+			t.Errorf("%s appears %d times in group help", command, count)
+		}
+		if text, ok := helpText(names); !ok || !strings.Contains(text, "tmt colab "+line) {
+			t.Errorf("missing form %q in %s", line, text)
+		}
+	}
+}
+
 func TestUsageNamesEachCommandForm(t *testing.T) {
 	for _, line := range usages {
 		names := commandWords(line)

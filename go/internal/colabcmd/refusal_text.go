@@ -110,6 +110,11 @@ func (c *command) refusalText(args []string, code string, err error, text string
 		text = strings.TrimPrefix(text, vague.Error()+": ")
 	}
 	args = withoutJSON(args)
+	if len(args) > 1 && args[0] == "page" {
+		if _, words := usageOf(args); words == 1 {
+			return unknownCommand(args, words)
+		}
+	}
 	if c.newSpace(err) {
 		return noPages
 	}
