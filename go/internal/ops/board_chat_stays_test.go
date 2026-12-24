@@ -269,6 +269,12 @@ func TestChatKeepsTwoMessagesForABusyAgent(t *testing.T) {
 // number of them in each second.
 func (f *chatFilm) pass(seconds int, works func()) []int {
 	f.t.Helper()
+	return f.play(seconds, 10, works)
+}
+
+// play is pass with this many frames each second.
+func (f *chatFilm) play(seconds int, frames uint64, works func()) []int {
+	f.t.Helper()
 	call := func(operation string, _ *Object) any {
 		if operation == "capabilities" {
 			return Obj("operations", []any{"responses.timeline"})
@@ -279,7 +285,7 @@ func (f *chatFilm) pass(seconds int, works func()) []int {
 	counts := make([]int, seconds)
 	for second := range counts {
 		works()
-		for range 10 {
+		for range frames {
 			for f.draw(); ; f.draw() {
 				if _, due := f.app.selectedJob(); !due {
 					break
@@ -295,7 +301,7 @@ func (f *chatFilm) pass(seconds int, works func()) []int {
 				}
 				f.app.selectedDone(held, projection)
 			}
-			frozenNowMS += 100
+			frozenNowMS += 1000 / frames
 		}
 	}
 	return counts
@@ -563,8 +569,9 @@ func TestChatHasNothingLiveWhenTheAgentIsIdle(t *testing.T) {
 	idle := func(f *chatFilm) {
 		f.t.Helper()
 		f.phase(PhaseIdle)
-		for _, seconds := range []int{1, 14, 30} {
-			f.refresh(seconds, func() { f.works("", "", nil) })
+		for _, seconds := range []uint64{1, 14, 30} {
+			frozenNowMS += (seconds - 1) * 1000 // nothing is due in between
+			f.refresh(1, func() { f.works("", "", nil) })
 			f.shows("● note", false)
 			// "Update" may only head what came before a later message.
 			last := 0
@@ -654,7 +661,8 @@ func TestChatHasNothingLiveWhenTheAgentIsIdle(t *testing.T) {
 			for _, batch := range []string{"", "elsewhere"} { // neither names a message in the page
 				first, next := "note-x"+batch, "note-y"+batch
 				f.phase(PhaseIdle)
-				f.refresh(30, func() { f.works("", "", nil) })
+				frozenNowMS += 29_000
+				f.refresh(1, func() { f.works("", "", nil) })
 				f.refresh(1, func() { f.works(batch, "", nil, first) })
 				f.refresh(3, func() { f.works("", "", nil) })
 				f.shows(first, false)
@@ -701,11 +709,12 @@ func TestChatHasNothingLiveWhenTheAgentIsIdle(t *testing.T) {
 	}
 }
 
-// refresh is pass after a change that the board was told of.
+// refresh is pass after a change that the board was told of, with few frames:
+// only what is there in the end counts.
 func (f *chatFilm) refresh(seconds int, works func()) {
 	f.t.Helper()
 	f.app.snapshotApplied()
-	f.pass(seconds, works)
+	f.play(seconds, 2, works)
 }
 
 // above checks that these texts are on the screen, one below the other.
