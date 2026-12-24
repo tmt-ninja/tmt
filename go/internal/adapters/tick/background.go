@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"time"
 
@@ -66,7 +67,8 @@ type backgroundWatch struct {
 	needed     func(context.Context) (bool, error)
 	grace      time.Duration
 	idle       time.Duration
-	end        atomic.Bool
+	// end asks the clock to begin no more work. It may still be taken back.
+	end atomic.Bool
 	// idled is set when the clock ends because it has no work.
 	idled atomic.Bool
 	// stop ends the watch and waits for it.
@@ -116,7 +118,7 @@ func (w *backgroundWatch) unneeded() bool {
 // asked reads the record. A record without this clock's token belongs to a
 // removed or replaced home; a damaged one could hide a stop.
 func (w *backgroundWatch) asked() bool {
-	if _, err := os.Stat(w.executable); errors.Is(err, fs.ErrNotExist) {
+	if w.removed() {
 		return true
 	}
 	record, err := ReadService(w.root)
@@ -124,6 +126,35 @@ func (w *backgroundWatch) asked() bool {
 		return errors.Is(err, ErrServiceRecord)
 	}
 	return record.Background != w.token || record.asksToEnd(w.token)
+}
+
+// decide makes the end final, or reports that a start took the stop back. Both
+// change the record under its lock, so a start knows whether the clock stays.
+func (w *backgroundWatch) decide() bool {
+	if _, gone := os.Stat(filepath.Join(w.root.Dir, dirName)); gone != nil {
+		return true // do not bring a removed home back
+	}
+	stays := false
+	_, err := ChangeService(w.root, func(r *ServiceRecord) bool {
+		if r.Background != w.token {
+			return false
+		}
+		if stays = !w.idled.Load() && !r.asksToEnd(w.token) && !w.removed(); stays || r.EndToken == w.token {
+			return false
+		}
+		r.EndToken = w.token
+		return true
+	})
+	if stays && err == nil {
+		w.end.Store(false)
+		return false
+	}
+	return true
+}
+
+func (w *backgroundWatch) removed() bool {
+	_, err := os.Stat(w.executable)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // run sets ending until ctx ends, and calls cancel when work in progress did
@@ -155,7 +186,7 @@ func (w *backgroundWatch) run(ctx context.Context, cancel context.CancelFunc, ev
 		}
 		w.idled.Store(idle)
 		w.end.Store(!asked.IsZero())
-		if !asked.IsZero() && now.Sub(asked) >= w.grace {
+		if !asked.IsZero() && now.Sub(asked) >= w.grace && w.decide() {
 			cancel()
 			return
 		}

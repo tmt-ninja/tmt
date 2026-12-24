@@ -17,7 +17,7 @@
   "expect": [
     "Each job that was due runs once: all 16, and the one whose time passed during the sleep.",
     "The job of each minute runs once for the whole sleep, not once per missed minute.",
-    "After each start a clock runs, and it still runs 3 s later."
+    "After each start a clock runs, and one still runs a second later."
   ],
   "symptom": [
     "Some jobs of a full minute never run, and nothing says so.",
@@ -58,7 +58,7 @@
     {
       "name": "stop-start",
       "runs": 3,
-      "what": "a start 0 to 3 s after a stop, eight times"
+      "what": "45 starts, each at another moment of the first 1.6 s after a stop"
     }
   ],
   "automated_by": "internal/adapters/tick/lost_test.go"

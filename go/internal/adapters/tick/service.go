@@ -229,9 +229,7 @@ func BeginRequestedStart(root home.Root, mode string, now uint64) (bool, error) 
 	if _, err := ReplaceService(root, func(r *ServiceRecord) bool {
 		changed := r.StoppedAtMs != nil || mode == ServiceManual && !r.Kept
 		if r.StoppedAtMs != nil {
-			// The stopped clock may have decided to end already, so it ends for
-			// certain, and the new one begins after it.
-			r.StoppedAtMs, r.JobsFromMs, r.EndToken = nil, &now, r.Background
+			r.StoppedAtMs, r.JobsFromMs = nil, &now
 		}
 		r.Kept = r.Kept || mode == ServiceManual
 		return changed

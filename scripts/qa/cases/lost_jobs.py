@@ -20,6 +20,16 @@ def clock(w):
     until('the clock', lambda: json.loads(w.must('tick', 'status', '--json')).get('state') == 'running')
 
 
+def slow_down(w):
+    """A loaded computer: from now on each command that the clock starts takes some seconds."""
+    program = w.bin + '/tmt'
+    os.rename(program, program + '-real')
+    with open(program + '.next', 'w') as slow:
+        slow.write(f'#!/bin/sh\nsleep {SLOW}\nexec "{program}-real" "$@"\n')
+    os.chmod(program + '.next', 0o755)
+    os.rename(program + '.next', program)
+
+
 def minute(ahead):
     """The start of a later minute, and its name in a daily schedule."""
     at = (int(time.time()) // 60 + ahead) * 60
@@ -35,12 +45,7 @@ def together(w):
     clock(w)
     if time.time() > at - 5:
         raise NotTested('the setup took too long')
-    # A loaded computer: each command that the clock starts takes some seconds.
-    os.rename(w.bin + '/tmt', w.bin + '/tmt-real')
-    with open(w.bin + '/tmt.next', 'w') as slow:
-        slow.write(f'#!/bin/sh\nsleep {SLOW}\nexec "{w.bin}/tmt-real" "$@"\n')
-    os.chmod(w.bin + '/tmt.next', 0o755)
-    os.rename(w.bin + '/tmt.next', w.bin + '/tmt')
+    slow_down(w)
     time.sleep(max(0, at - time.time()))
     until('the first job', lambda: any(w.deliveries(text) for text in texts), 60)
     count = lambda: [len(w.deliveries(text)) for text in texts]
@@ -52,6 +57,14 @@ def together(w):
     w.check(max(count()) == 1, 'none ran twice', count())
 
 
+def signal_all(pids, what):
+    for pid in pids:
+        try:
+            os.kill(pid, what)
+        except ProcessLookupError:
+            pass  # a short command that had just ended
+
+
 def slept(w):
     team(w)
     at, name = minute(2)
@@ -60,15 +73,13 @@ def slept(w):
     clock(w)
     if time.time() > at - 5:
         raise NotTested('the setup took too long')
-    asleep = [pid for pid in w.programs()]
-    for pid in asleep:
-        os.kill(pid, signal.SIGSTOP)
+    asleep = list(w.programs())
+    signal_all(asleep, signal.SIGSTOP)
     time.sleep(at + 390 - time.time())  # A clock that forgets looks back five minutes.
     if w.deliveries('over-the-sleep'):
         raise NotTested('the job ran during the sleep')
     woke, before = time.time(), len(w.deliveries('each-minute'))
-    for pid in asleep:
-        os.kill(pid, signal.SIGCONT)
+    signal_all(asleep, signal.SIGCONT)
     time.sleep(100)
     w.check(len(w.deliveries('over-the-sleep')) == 1, 'the job that was due during the sleep runs once', w.deliveries('over-the-sleep'))
     seen = [round(t - woke) for t in w.deliveries('each-minute')[before:]]
@@ -76,20 +87,23 @@ def slept(w):
 
 
 def stop_start(w):
+    os.remove(w.bin + '/tmt-digest')  # With it a stopped clock works on for 15 s, and the moment is hard to meet.
     team(w)
     job(w, 'after-the-stop', '--every', '1m')
     w.must('service', 'start')
     state = lambda: json.loads(w.must('tick', 'status', '--json')).get('state')
     until('the clock', lambda: state() == 'running')
     lost = []
-    for pause in (0, .3, .6, .9, 1.2, 1.5, 2, 3):
+    for step in range(45):  # A stopped clock decides within a second to end; meet that moment.
+        pause = step * .035
         w.must('service', 'stop')
         time.sleep(pause)
         code, out = w.tmt('service', 'start')
         now = state()
-        time.sleep(3)  # Time for a clock that already decided to end.
-        if code or now != 'running' or state() != 'running':
-            lost.append((pause, code, now, out[:200]))
+        time.sleep(1.3)
+        later = state()
+        if code or (now, later) != ('running', 'running'):
+            lost.append((round(pause, 3), code, now, later, out[:200] if code else ''))
             w.tmt('service', 'start')
             until('the clock', lambda: state() == 'running', 30)
     w.check(not lost, 'a start right after a stop leaves a clock that runs', lost)

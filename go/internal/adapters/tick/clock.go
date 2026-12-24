@@ -70,6 +70,8 @@ type clockWork struct {
 	cleanupUnconfirmed func(error) bool
 	// ending is set for a background clock: no new work starts once it is true.
 	ending func() bool
+	// decide makes that end final, or reports that it was taken back.
+	decide func() bool
 	// missedFrom is where the last clock left off, or 0.
 	missedFrom uint64
 	// idleScan reports whether Ops wants its idle members looked for.
@@ -127,7 +129,7 @@ func (c clockWork) run(ctx context.Context, foreground bool, emit func(MinuteRep
 	}
 	beat := &heartbeat{time: c.time, lease: c.lease, last: first}
 	var previous uint64
-	for ctx.Err() == nil && !c.isEnding() {
+	for ctx.Err() == nil && !(c.isEnding() && (c.decide == nil || c.decide())) {
 		start := c.time.now()
 		if start.wallMs == 0 || !core.ValidJSSafeInteger(start.wallMs) {
 			return false, ErrInvalid

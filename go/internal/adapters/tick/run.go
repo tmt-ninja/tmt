@@ -89,15 +89,14 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 		return false, errors.Join(errClockStorage, err)
 	}
 	closeStore = store.Close
-	var ending func() bool
-	var unneeded func() bool
+	var ending, decide, unneeded func() bool
 	if options.Background {
 		watched, watch, err := beginBackground(ctx, root, store, lease.holder.Token, options.Executable)
 		if err != nil {
 			return false, err
 		}
 		defer watch.stop()
-		ctx, ending, unneeded = watched, watch.end.Load, watch.unneeded
+		ctx, ending, decide, unneeded = watched, watch.end.Load, watch.decide, watch.unneeded
 	}
 	token := lease.holder.Token
 	missedFrom := beginClock(root, ownClockProcess(ctx, token), clock.now().wallMs)
@@ -115,7 +114,7 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 	work := clockWork{
 		time: clock, lease: lease, leaseToken: lease.holder.Token, executable: options.Executable,
 		env: env, runner: runner, extensions: options.Extensions, extensionEnv: extensionEnv, workspaceCapture: options.WorkspaceCapture,
-		cleanupUnconfirmed: cleanupUnconfirmed, ending: ending, missedFrom: missedFrom,
+		cleanupUnconfirmed: cleanupUnconfirmed, ending: ending, decide: decide, missedFrom: missedFrom,
 		idleScan: func() bool {
 			record, err := ReadService(root)
 			return err == nil && slices.Contains(record.Duties, DutyIdleScan)

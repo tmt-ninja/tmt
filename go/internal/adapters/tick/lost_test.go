@@ -145,24 +145,22 @@ func TestAStartRightAfterAStopLeavesAClock(t *testing.T) {
 				}
 				return status.Holder.Token
 			}
-			first := start()
+			start()
 			if err := StopService(root, now()); err != nil {
 				t.Fatal(err)
 			}
 			time.Sleep(pause)
 			second := start()
-			if second == first {
-				t.Fatal("the start relied on the clock that was stopped")
-			}
-			if err := <-clocks; err != nil {
-				t.Fatal(err)
-			}
-			if record, err := ReadService(root); err != nil || record.Background != second || record.asksToEnd(second) {
-				t.Fatalf("record = %+v, %v", record, err)
+			// A clock that decided to end is gone after its next look.
+			time.Sleep(2500 * time.Millisecond)
+			if status, err := Status(root, now()); err != nil || status.State != "running" || status.Holder.Token != second {
+				t.Fatalf("the clock that the start relied on is gone: %+v, %v", status, err)
 			}
 			cancel()
-			if err := <-clocks; err != nil {
-				t.Fatal(err)
+			for range 1 + len(clocks) {
+				if err := <-clocks; err != nil {
+					t.Fatal(err)
+				}
 			}
 		})
 	}
@@ -275,5 +273,47 @@ func TestAStartWaitsForAClockThatGivesUpItsLock(t *testing.T) {
 	}}
 	if err := starter.Request(root, uint64(time.Now().UnixMilli())); err != nil || started != 1 {
 		t.Fatalf("started %d clocks, %v", started, err)
+	}
+}
+
+// The moment between the clock's decision and the release of its lock is short,
+// so this holds it open.
+func TestAStartSeesWhetherTheStoppedClockDecidedToEnd(t *testing.T) {
+	for name, decided := range map[string]bool{"before the decision": false, "after it": true} {
+		t.Run(name, func(t *testing.T) {
+			root := backgroundRoot(t)
+			now := func() uint64 { return uint64(time.Now().UnixMilli()) }
+			lease := holdClock(t, root, "run", now())
+			token := lease.holder.Token
+			if adopted, err := adoptService(root, token); err != nil || !adopted {
+				t.Fatal(adopted, err)
+			}
+			watch := &backgroundWatch{root: root, token: token, executable: fixtureProgram(t)}
+			if err := StopService(root, now()); err != nil {
+				t.Fatal(err)
+			}
+			watch.end.Store(true)
+			if decided {
+				if !watch.decide() {
+					t.Fatal("the clock did not obey the stop")
+				}
+				time.AfterFunc(200*time.Millisecond, func() { _ = lease.Close() })
+			}
+			started := 0
+			starter := Starter{Executable: fixtureProgram(t), Spawn: func(string, []string, []string) error {
+				started++
+				_, err := ChangeService(root, func(r *ServiceRecord) bool { r.Background = token; return true })
+				return err
+			}}
+			if err := starter.Request(root, now()); err != nil {
+				t.Fatal(err)
+			}
+			if decided != (started == 1) {
+				t.Fatalf("started %d clocks", started)
+			}
+			if !decided && (watch.decide() || watch.end.Load()) {
+				t.Fatal("the clock ends although the stop was taken back")
+			}
+		})
 	}
 }

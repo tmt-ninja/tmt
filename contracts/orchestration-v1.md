@@ -760,8 +760,8 @@ Until it passes, the state is `starting`.
 
 **Stop.** `tmt service stop` records the stop first, then asks the background clock to
 end after its current call, at most 20 seconds. The stop stays in force across
-upgrades, until `tmt service start`. A start right after a stop waits until the stopped
-clock is gone, and then starts a new one. It leaves a foreground clock alone. Any program
+upgrades, until `tmt service start`. A start takes the stop back while the clock has not decided to end; after that it
+waits until the clock is gone, and starts a new one. It leaves a foreground clock alone. Any program
 of the same user can run `tmt service start` or `tmt tick run`, so a stop is a
 convention that agents follow, not a protection against them.
 
