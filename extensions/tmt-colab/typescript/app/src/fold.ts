@@ -77,7 +77,9 @@ export class Fold {
     reject(error: Error): void;
     writers: Set<string>;
     commit: boolean;
-    budgetMs: number;
+    /** One time budget for each step of the command, and how many steps are done. */
+    budgets: readonly number[];
+    done: number;
     blockBase?: number;
     baseline?: Pick<BaselineInput, 'title' | 'source'>;
   } | null = null;
@@ -98,7 +100,20 @@ export class Fold {
         if (!this.#started && object(event.data).started === true) {
           exactKeys(event.data, ['started']);
           this.#started = true;
-          if (this.#pending) this.#limit(this.#pending.budgetMs);
+          if (this.#pending) this.#limit(this.#pending.budgets[0]!);
+          return;
+        }
+        if (Object.hasOwn(object(event.data), 'step')) {
+          exactKeys(event.data, ['id', 'step']);
+          const pending = this.#pending;
+          requireValue(
+            this.#started &&
+              pending !== null &&
+              event.data.id === pending.id &&
+              event.data.step === pending.done + 1 &&
+              pending.done + 1 < pending.budgets.length,
+          );
+          this.#limit(pending.budgets[++pending.done]!);
           return;
         }
         exactKeys(event.data, [
@@ -135,6 +150,7 @@ export class Fold {
         const value = event.data as unknown as FoldResult & { id: number; error?: string };
         if (!this.#pending || value.id !== this.#pending.id || value.error)
           throw new Error('Rejected decoder output');
+        requireValue(this.#pending.done === this.#pending.budgets.length - 1);
         // Check the intermediate decoded baseline against the signed source, even
         // when later updates have changed both fields in the final projection.
         if (this.#pending.baseline) {
@@ -285,7 +301,7 @@ export class Fold {
       return Promise.reject(new Error('Decoder baseline capacity'));
     const writers = new Set(this.#writers);
     let prefix: FoldPrefix | undefined;
-    let budgetMs = decodeBudgetMs(command);
+    const budgets: number[] = [];
     const baseline = opening?.baseline;
     if (opening) {
       if (command.type !== 'apply' || incremental || opening.checkpoints.length > 256)
@@ -317,11 +333,12 @@ export class Fold {
           return { type: 'checkpoint', update, writer: namespace === 'own' ? writer : undefined };
         }),
       };
-      // Each unpublished step still projects and bounds the entire state. Keep
-      // the sum of their former time allowances, including the floor per step.
-      if (prefix.baseline) budgetMs += decodeBudgetMs(prefix.baseline);
-      for (const checkpoint of prefix.checkpoints) budgetMs += decodeBudgetMs(checkpoint);
+      // Each unpublished step still projects and bounds the entire state, and tells when it is
+      // done: a decoder that stops is ended within the budget of the step it stopped in.
+      if (prefix.baseline) budgets.push(decodeBudgetMs(prefix.baseline));
+      for (const checkpoint of prefix.checkpoints) budgets.push(decodeBudgetMs(checkpoint));
     }
+    budgets.push(decodeBudgetMs(command));
     for (const writer of command.type === 'prepare-own' ||
     command.type === 'encode-own' ||
     command.type === 'own-conflict'
@@ -344,7 +361,8 @@ export class Fold {
         resolve,
         reject,
         writers,
-        budgetMs,
+        budgets,
+        done: 0,
         ...(baseline ? { baseline: { source: baseline.source, title: baseline.title } } : {}),
         ...(command.type === 'apply' && command.blockBase !== undefined
           ? { blockBase: command.blockBase }
@@ -355,7 +373,7 @@ export class Fold {
           command.type !== 'encode-own' &&
           command.type !== 'own-conflict',
       };
-      this.#limit(this.#started ? this.#pending.budgetMs : START_MS);
+      this.#limit(this.#started ? budgets[0]! : START_MS);
       try {
         this.#worker.postMessage({ id, command, ...(prefix ? { prefix } : {}) });
       } catch {

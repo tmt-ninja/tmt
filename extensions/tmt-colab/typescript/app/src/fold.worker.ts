@@ -466,11 +466,18 @@ self.onmessage = async (
     // All steps keep their checks and state limits. Only the terminal projection
     // crosses the Worker boundary. A rejected step terminates this decoder.
     let baseline;
+    let done = 0;
+    // The parent times each step on its own.
+    const next = () => self.postMessage({ id, step: ++done });
     if (prefix?.baseline) {
       const { source, title } = await step(id, prefix.baseline);
       baseline = { source, title };
+      next();
     }
-    for (const checkpoint of prefix?.checkpoints ?? []) await step(id, checkpoint);
+    for (const checkpoint of prefix?.checkpoints ?? []) {
+      await step(id, checkpoint);
+      next();
+    }
     const result = await step(id, command);
     self.postMessage(baseline ? { ...result, baseline } : result);
   } catch {
