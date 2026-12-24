@@ -212,6 +212,8 @@ export class Connection {
   #baselineUnproven = false;
   readonly objects: Objects;
   readonly fold: Fold;
+  /** Work of this tab, and all work with the frames that came in. */
+  #local = 0;
   #running = 0;
   #resume: RetainedFold | undefined;
   #foldBytes = 0;
@@ -414,12 +416,13 @@ export class Connection {
     return !this.#stopped;
   }
   run<T>(fn: () => Promise<T>): Promise<T> {
-    const result = this.#enqueue(fn);
+    this.#local++;
+    const result = this.#enqueue(fn, () => this.#local--);
     // A local operation may advance the writer or change admission state.
     this.#prepared = this.#tasks;
     return result;
   }
-  #enqueue<T>(fn: () => Promise<T>): Promise<T> {
+  #enqueue<T>(fn: () => Promise<T>, done?: () => void): Promise<T> {
     this.#running++;
     const result = this.#tasks
       .then(async () => {
@@ -428,6 +431,7 @@ export class Connection {
       })
       .finally(() => {
         this.#running--;
+        done?.();
         this.#tell();
       });
     this.#tasks = result.then(
@@ -1119,12 +1123,11 @@ export class Connection {
       );
   }
 
-  /** An answer, a receipt or an update of this live page is still on its way. */
-  get busy(): boolean {
+  /** What this tab changed or asked for is not answered yet. */
+  get #unanswered(): boolean {
     return (
       !this.#stopped &&
-      this.#complete &&
-      (this.#running > 0 ||
+      (this.#local > 0 ||
         this.#receipts.size > 0 ||
         this.#reply !== null ||
         this.#waitingReplies.size > 0 ||
@@ -1132,13 +1135,23 @@ export class Connection {
         this.page?.idle === false)
     );
   }
+  /** This live page cannot be left whole at once. */
+  get busy(): boolean {
+    return !this.#stopped && this.#complete && (this.#running > 0 || this.#unanswered);
+  }
   #waiters: (() => void)[] = [];
   #tell() {
     for (const resolve of this.#waiters.splice(0)) resolve();
   }
-  /** Until nothing is on its way, or the connection ended: an answer that does not come ends it. */
+  /** Until this tab's work is answered, or the connection ended: an answer that does not come ends
+   * it. Then nothing more is taken in, however much others write: the few frames that are here are
+   * applied, and the next connection reads on from there. */
   async settled(): Promise<void> {
-    while (this.busy) await new Promise<void>((resolve) => this.#waiters.push(resolve));
+    while (this.#unanswered) await new Promise<void>((resolve) => this.#waiters.push(resolve));
+    if (this.#stopped) return;
+    this.#socket.onmessage = null;
+    while (!this.#stopped && this.#running > 0)
+      await new Promise<void>((resolve) => this.#waiters.push(resolve));
   }
   /** The reader leaves the page: the connection ends, and its applied state goes to the caller, who
    * closes it. Nothing where the state is not whole, by the same rule as after a lost connection. */

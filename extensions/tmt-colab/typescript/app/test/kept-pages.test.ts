@@ -76,16 +76,50 @@ it('keeps nothing once the session has ended', () => {
   expect(kept.take('b')).toBeUndefined();
 });
 
-it('lets a return wait for a page that is still being left', async () => {
+it('lets a return wait for a page that is still being left, and give up waiting', async () => {
   const kept = new KeptPages();
   const a = state();
-  const answer = Promise.withResolvers<void>();
-  kept.leaving(
-    'a',
-    answer.promise.then(() => kept.keep('a', a.held)),
-  );
-  const taken = kept.left('a').then(() => kept.take('a'));
+  const answer = Promise.withResolvers<KeptPage>();
+  kept.leaving('a', answer.promise);
   await kept.left('b');
-  answer.resolve();
+  const gone = new AbortController();
+  const given = kept.left('a', gone.signal);
+  gone.abort();
+  await given;
+  const taken = kept.left('a').then(() => kept.take('a'));
+  answer.resolve(a.held);
   expect(await taken).toBe(a.held);
+});
+
+it.each(['first', 'second'] as const)(
+  'keeps the state of the later of two leaves when the %s is done first',
+  async (order) => {
+    const kept = new KeptPages();
+    const [early, late] = [state(), state()];
+    const answers = [Promise.withResolvers<KeptPage>(), Promise.withResolvers<KeptPage>()];
+    for (const { promise } of answers) kept.leaving('a', promise);
+    const left = kept.left('a');
+    const finish = [() => answers[0]!.resolve(early.held), () => answers[1]!.resolve(late.held)];
+    if (order === 'second') finish.reverse();
+    for (const one of finish) {
+      one();
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+    await left;
+    expect(kept.take('a')).toBe(late.held);
+    expect(late.close).not.toHaveBeenCalled();
+    expect(early.close).toHaveBeenCalledOnce();
+    expect(early.left).toHaveBeenCalledOnce();
+  },
+);
+
+it('a leave that is kept at once counts before one still on its way', async () => {
+  const kept = new KeptPages();
+  const [early, late] = [state(), state()];
+  const answer = Promise.withResolvers<KeptPage>();
+  kept.leaving('a', answer.promise);
+  kept.keep('a', late.held);
+  answer.resolve(early.held);
+  await vi.waitFor(() => expect(early.close).toHaveBeenCalledOnce());
+  expect(kept.take('a')).toBe(late.held);
 });
