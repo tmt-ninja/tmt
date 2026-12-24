@@ -1,5 +1,5 @@
 """QA-109: a scheduled job goes on after the board closes, the computer restarts and an upgrade."""
-import json, os, re, signal, sys, time
+import json, os, re, shutil, signal, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'support'))
 import first_start
 from world import Failed, NotTested, Terminal, main, until
@@ -171,6 +171,9 @@ def comes_back(stop):
         said = first_start.accept(view, 'clear; tmt setup; echo "setup: $?"', 'setup: ', 60)
         if 'setup: 0' not in said:
             raise NotTested('control: `tmt setup` does not succeed:\n' + said)
+        # Under TMT's test guard the clock does not look into the folders of package managers, where a Mac has its tmux.
+        if not os.path.exists('/usr/bin/tmux'):
+            os.symlink(shutil.which('tmux'), w.home + '/.local/bin/tmux')
         if w.tmt('ops', '--version')[0]:
             w.must('extension', 'install', 'ops', '--yes', timeout=120)
         w.member('worker')
