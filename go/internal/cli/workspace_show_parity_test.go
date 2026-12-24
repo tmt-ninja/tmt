@@ -757,12 +757,13 @@ func TestWorkspaceDocumentsReadNumbersAsJavaScriptDoesLikeNative(t *testing.T) {
 		if badStatus == 0 {
 			t.Fatalf("unsupported index accepted: %q", bad)
 		}
+		// A malformed one is made again from the saved files, and named (#8960).
 		for what, text := range map[string]string{
 			"fractional panes":           index("1", "1.5"),
 			"capturedAtMs past binary64": index("1e400", "1"),
 		} {
-			if status, out := listed(what, text); status != badStatus || out != bad {
-				t.Errorf("%s: ls = %d %q, an unsupported index gives %d %q", what, status, out, badStatus, bad)
+			if status, out := listed(what, text); status != 0 || !strings.Contains(out, digest) || !strings.Contains(out, `"problem":"unreadable"`) {
+				t.Errorf("%s: ls = %d %q", what, status, out)
 			}
 		}
 		w.requireNoTmux()

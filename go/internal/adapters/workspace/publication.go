@@ -303,7 +303,11 @@ func previousDocument[D any](s *publicationStore, legacy func(name string) (D, e
 	if err == nil {
 		previous = &latest
 	}
-	s.damagedLatest = err != nil && !errors.Is(err, fs.ErrNotExist)
+	if s.damagedLatest = err != nil && !errors.Is(err, fs.ErrNotExist); s.damagedLatest {
+		if data, err := readPrivateDocument(s.directory, latestFile, errSnapshot); err == nil && otherVersion(data) {
+			return nil, nil, ErrOtherVersion
+		}
+	}
 	catalogue, err = readCatalogue(s.directory)
 	if errors.Is(err, errCatalogue) {
 		// Also an index that a reader refuses is replaced by one that knows

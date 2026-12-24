@@ -241,7 +241,7 @@ func TestWorkspaceBuiltinProtectedBaselineFollowsIdentityRemoval(t *testing.T) {
 	args := []string{"rm", string(a.ID), "--force", "--json"}
 	invoke(0, args...)
 	check(goPath)
-	// A malformed index stops no later removal: it is kept, and made again.
+	// A malformed index stops no later removal. The next save makes it again.
 	index := filepath.Join(goPath, "generations.json")
 	const damaged = "not a valid generation index"
 	if err := os.WriteFile(index, []byte(damaged), 0600); err != nil {
@@ -252,15 +252,12 @@ func TestWorkspaceBuiltinProtectedBaselineFollowsIdentityRemoval(t *testing.T) {
 	if err := json.Unmarshal(removed, &outcome); err != nil || !outcome.Removed {
 		t.Fatalf("forget failure replaced the removal result: %s (%v)", removed, err)
 	}
-	kept, err := filepath.Glob(index + ".damaged-*")
-	if err != nil || len(kept) != 1 {
-		t.Fatalf("the malformed index was not kept: %q (%v)", kept, err)
+	if data, err := os.ReadFile(index); err != nil || string(data) != damaged {
+		t.Fatalf("the removal changed the index: %s (%v)", data, err)
 	}
-	if data, err := os.ReadFile(kept[0]); err != nil || string(data) != damaged {
-		t.Fatalf("the kept index: %s (%v)", data, err)
-	}
-	if entries, err := workspace.InventoryBuiltin(root); err != nil || len(entries) != 3 || entries[0].Agents != 0 || !entries[0].Protected {
-		t.Fatalf("the index after the removal: %+v (%v)", entries, err)
+	source, err := workspace.AcquireBuiltinSource(root, "", "")
+	if err != nil || len(source.Members()) != 0 {
+		t.Fatalf("a restore still starts %+v (%v)", source.Members(), err)
 	}
 }
 

@@ -171,6 +171,9 @@ func readCatalogue(store *os.File) (*Catalogue, error) {
 		return nil, err
 	}
 	catalogue, err := decodeCatalogue(data)
+	if err != nil && otherVersion(data) {
+		return nil, ErrOtherVersion
+	}
 	if err != nil {
 		return rebuildCatalogue(store)
 	}

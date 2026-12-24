@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -352,6 +353,66 @@ func TestADamagedFileStopsNoLaterSaveOfTheBuiltInHost(t *testing.T) {
 				t.Errorf("damaged = %+v", got)
 			}
 		})
+	}
+}
+
+// Everybody was stopped. An older saved file must not bring one of them back,
+// before or after the save that makes the index new.
+func TestADamagedIndexOfTheBuiltInHostBringsBackNobodyWhoWasStopped(t *testing.T) {
+	w := newOwedWorld(t)
+	index := filepath.Join(w.root.Dir, "workspace", builtinStoreKey, indexFile)
+	members := func() (names []string) {
+		t.Helper()
+		source, err := AcquireBuiltinSource(w.root, "", "")
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, part := range append([]Source{source}, Rest(w.root, source)...) {
+			for _, member := range part.Members() {
+				names = append(names, member.Name)
+			}
+		}
+		return names
+	}
+	w.saveBuiltin(1, "a", "b")
+	if err := ForgetMember(t.Context(), w.root, "a", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(index, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ForgetMember(t.Context(), w.root, "b", 3); err != nil {
+		t.Fatal(err)
+	}
+	if got := members(); len(got) != 0 {
+		t.Errorf("before a save: %q", got)
+	}
+	w.saveBuiltin(4)
+	if got := members(); len(got) != 0 {
+		t.Errorf("after an empty save: %q", got)
+	}
+	w.saveBuiltin(5, "c")
+	if got := members(); !slices.Equal(got, []string{"c"}) {
+		t.Errorf("after a save: %q", got)
+	}
+}
+
+// Files of another version are not damaged: nothing is written beside them.
+func TestFilesOfAnotherVersionAreLeftAlone(t *testing.T) {
+	for _, name := range []string{indexFile, latestFile} {
+		w := newOwedWorld(t)
+		w.save(owedServerA, "a")
+		const newer = `{"version":2,"more":true}`
+		w.write(name, newer)
+		if published, err := PublishRecorded(w.root, owedCapture(9, owedServerA, "a", "b")); published || !errors.Is(err, ErrOtherVersion) {
+			t.Errorf("%s: published %t, %v", name, published, err)
+		}
+		if data, err := os.ReadFile(w.file(name)); err != nil || string(data) != newer {
+			t.Errorf("%s changed: %q, %v", name, data, err)
+		}
 	}
 }
 

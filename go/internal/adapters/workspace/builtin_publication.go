@@ -127,14 +127,14 @@ func (s *publicationStore) builtinPrevious() (latest *BuiltinDocument, catalogue
 }
 
 // builtinBaseline is the protected generation, else the latest; without an
-// index it is the legacy document. A protected one that is damaged gives none:
+// index it is the legacy document. A damaged index or protected one gives none:
 // an older one in its place could bring back a member that was stopped since,
 // and the list of owed members holds everybody.
 func (s *publicationStore) builtinBaseline(latest *BuiltinDocument, catalogue *Catalogue) *BuiltinDocument {
 	if catalogue == nil {
 		return latest
 	}
-	if !s.checkRetained(catalogue) {
+	if !s.checkRetained(catalogue) || catalogue.Rebuilt {
 		return nil
 	}
 	if catalogue.Protected == nil {

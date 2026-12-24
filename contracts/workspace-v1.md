@@ -14,7 +14,7 @@ in one process. An event's failed capture leaves the mark too. A mark makes the 
 capture due at once, one time: a hook or clock that answers it and fails does not put it
 back, so the ordinary period applies again. The 200 ms capture budget bounds observing the host, not reading
 the settings, the lock or the previous snapshot. The directory and documents must be owned by the user and
-private. An index that is a symlink or not private is refused. A file with damaged content is not used, and
+private. A reader refuses an index that is a symlink or not private; the next save replaces it. A file with damaged content is not used, and
 [stops nothing else](#damaged-files).
 
 The existing snapshot codec remains version 1, bounded to 1 MiB and the existing
@@ -53,9 +53,10 @@ One damaged file stops neither a later save nor a restore, and no readable file 
   place from a readable one in the retention, and the protection moves to a readable one.
 - A damaged `latest.json` or `generations.json` is renamed to `<name>.damaged-<digest>` before the save writes a new one.
 - A damaged index is made again from the generations whose bytes match their name, in the order of their time. The list of
-  owed members decides which one is protected; without that list it is the one with the most agents. Without any readable
+  owed members decides which one is protected; on the built-in host a save then uses no baseline. Without that list it is the one with the most agents. Without any readable
   generation the index stays an error for readers, and a save starts a new one.
-- `ls` lists the usable files and names the others in `damaged` (`file`, `problem` as `unreadable` or `missing`, and
+- An index or `latest.json` with another version number is not damaged. Saves and restores refuse it, and nothing is changed.
+- `ls` lists the usable files and names the others in `damaged` (`file`, `problem` as `unreadable`, `missing` or `otherVersion`, and
   `capturedAtMs` and `agents` when the index knows them). A plain restore says when it had to do without the index (`damagedIndexes`). A
   server of which nothing can be read is a part that failed, never "nothing was saved".
 

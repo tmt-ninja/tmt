@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"cmp"
+	json "encoding/json/v2"
 	"errors"
 	"io"
 	"os"
@@ -22,6 +23,17 @@ const indexFile, latestFile = "generations.json", "latest.json"
 const setAsideMark = ".damaged-"
 
 func (g Generation) file() string { return "auto-" + g.ID[2:] + ".json" }
+
+// ErrOtherVersion refuses files that another version of TMT wrote. They are not
+// damaged, so nothing is renamed or written beside them.
+var ErrOtherVersion = errors.New("Another version of TMT wrote these saved workspaces. Nothing was changed; upgrade TMT to use them.")
+
+func otherVersion(data []byte) bool {
+	var document struct {
+		Version *float64 `json:"version"`
+	}
+	return json.Unmarshal(data, &document) == nil && document.Version != nil && *document.Version != 1
+}
 
 // intact says whether the file still holds the bytes that its name promises.
 func (g Generation) intact(store *os.File) bool {
@@ -200,7 +212,7 @@ func storeNames(store *os.File) ([]string, error) {
 // DamagedFile is a file of a saved workspace that TMT keeps and cannot use.
 type DamagedFile struct {
 	File string `json:"file"`
-	// Problem is unreadable or missing.
+	// Problem is unreadable, missing or otherVersion.
 	Problem string `json:"problem"`
 	// CapturedAtMs and Agents are what the index knows about it.
 	CapturedAtMs *uint64 `json:"capturedAtMs,omitempty"`
@@ -252,7 +264,9 @@ func damagedInStore(root home.Root, key, socket string) []DamagedFile {
 		_, err := acquireGeneration(store, socket, catalogue, entry)
 		return err == nil
 	}
-	if indexErr != nil || catalogue != nil && catalogue.Rebuilt {
+	if errors.Is(indexErr, ErrOtherVersion) {
+		add(indexFile, "otherVersion", nil)
+	} else if indexErr != nil || catalogue != nil && catalogue.Rebuilt {
 		add(indexFile, "unreadable", nil)
 	}
 	known := make(map[string]bool)
