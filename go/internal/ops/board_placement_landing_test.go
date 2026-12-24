@@ -2,6 +2,7 @@ package ops
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -26,6 +27,68 @@ func TestChangedRosterKeepsLiftWithoutWriting(t *testing.T) {
 	a.applyMove()
 	if a.moving != m || !sameRoom(m.target, m.source) || a.confirm != nil || len(a.jobs) != 0 {
 		t.Fatal("drop redirected")
+	}
+}
+
+func TestMoveReviewsChangedLinksBeforeWriting(t *testing.T) {
+	for _, which := range []string{"renamed", "joined", "left", "source gone", "replaced lift"} {
+		t.Run(which, func(t *testing.T) {
+			a := linkedScene(t, boardLooks()[0].look)
+			drawSized(a, 144, 36)
+			a.beginMembershipMove()
+			m := a.moving
+			if m == nil {
+				t.Fatal("could not lift member")
+			}
+			target := orchRosterID(4)
+			m.target = &target
+			a.applyMove()
+			drawSized(a, 144, 36)
+			if a.confirm == nil || a.confirm.chooseAlternative == nil {
+				t.Fatal("missing move review")
+			}
+			want := "renamed"
+			switch which {
+			case "renamed":
+				a.snapshot().Rows[squadTarget(target)].Set("name", want)
+				a.rosterSquad(target).Name = want
+			case "joined":
+				a.rosterSquad(target).Members = []string{sceneMember}
+				want = "Leave product"
+			case "left":
+				a.rosterSquad(orchRosterID(3)).Members = nil
+				want = "Also join"
+			case "source gone":
+				a.rosterSquad(sceneRoom).Members = nil
+			case "replaced lift":
+				replacement := *m
+				a.moving = &replacement
+			}
+			pressKey(a, tui.KeyEnter, 0)
+			if len(a.jobs) != 0 || m.applying {
+				t.Fatal("old review authorized a write")
+			}
+			if which == "source gone" || which == "replaced lift" {
+				if a.confirm != nil || a.moving == m || (which == "replaced lift" && a.moving == nil) {
+					t.Fatal("stale lift kept or replacement discarded")
+				}
+				return
+			}
+			screen := screenOf(a, 144, 36)
+			if a.moving != m || a.confirm == nil || !strings.Contains(screen, "Squads changed") || !strings.Contains(screen, want) {
+				t.Fatal(screen)
+			}
+			if which == "left" && strings.Contains(strings.Join(a.confirm.lines, " "), "research") {
+				t.Fatal("old squad still listed")
+			}
+			if which == "joined" && a.confirm.chooseAlternative != nil {
+				t.Fatal("offered to join again")
+			}
+			pressKey(a, tui.KeyEnter, 0)
+			if a.confirm != nil || a.moving != m || len(a.jobs) != 0 {
+				t.Fatal("Enter did not cancel and keep the lift")
+			}
+		})
 	}
 }
 

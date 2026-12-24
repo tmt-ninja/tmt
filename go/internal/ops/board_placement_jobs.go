@@ -359,16 +359,15 @@ func (a *boardApp) movingKey(key tui.KeyEvent) bool {
 // applyMove is moving.rs apply_move: a membership operation to the target group.
 func (a *boardApp) applyMove() {
 	m := a.moving
-	rows := a.rows()
-	name := m.targetName(rows)
 	if sameRoom(m.source, m.target) {
+		name := m.targetName(a.rows())
 		a.moving = nil
 		a.say(m.name + " stays in " + name + ".")
 		return
 	}
 	if m.order != nil {
 		inTargets := false
-		for _, target := range movingTargets(rows) {
+		for _, target := range movingTargets(a.rows()) {
 			inTargets = inTargets || sameRoom(target, m.target)
 		}
 		if !inTargets {
@@ -380,12 +379,11 @@ func (a *boardApp) applyMove() {
 			m.order = nil
 		}
 	}
-	a.reviewMembership(m, name)
+	a.reviewMembership(m)
 }
 
-// Freeze both room revisions, just as the workspace form does. Order changes
-// inside a group never come here. A cross-group drop only changes one link.
-func (a *boardApp) reviewMembership(m *boardMoving, name string) {
+// Review the two rooms and links that will remain after a cross-group drop.
+func (a *boardApp) reviewMembership(m *boardMoving) {
 	member := m.member
 	who := singleLine(m.name)
 	var source, destination *roomTarget
@@ -399,16 +397,27 @@ func (a *boardApp) reviewMembership(m *boardMoving, name string) {
 		a.refreshLift(m, true)
 		return
 	}
-	var stays []string
-	for _, sq := range a.snapshot().Roster.Squads {
-		if (source == nil || sq.RoomID != source.id) && slices.Contains(sq.Members, member) {
-			stays = append(stays, singleLine(sq.Name))
+	name := "Common pool"
+	if destination != nil {
+		name = singleLine(destination.name)
+	}
+	// Only this member's links affect the review, not every room revision.
+	type linkState struct{ id, name string }
+	links := func(app *boardApp) []linkState {
+		var linked []linkState
+		for _, sq := range app.snapshot().Roster.Squads {
+			if (source == nil || sq.RoomID != source.id) && slices.Contains(sq.Members, member) {
+				linked = append(linked, linkState{sq.RoomID, sq.Name})
+			}
 		}
+		return linked
+	}
+	reviewed := links(a)
+	var stays []string
+	for _, sq := range reviewed {
+		stays = append(stays, singleLine(sq.name))
 	}
 	valid := func(app *boardApp) bool {
-		if app.moving != m || m.applying || m.awaitingRoster || app.workspace.Selected == nil || *app.workspace.Selected != memberTarget(m.source, member) {
-			return false
-		}
 		for _, r := range []*roomTarget{source, destination} {
 			if r != nil {
 				if current := app.workspaceRoom(r.id); current == nil || current.name != r.name {
@@ -416,13 +425,27 @@ func (a *boardApp) reviewMembership(m *boardMoving, name string) {
 				}
 			}
 		}
-		return true
+		if source != nil && !slices.Contains(app.rosterSquad(source.id).Members, member) {
+			return false
+		}
+		return slices.Equal(reviewed, links(app))
 	}
 	run := func(op *workspaceOperation) func(*boardApp) {
 		return func(app *boardApp) {
-			if !valid(app) {
+			if app.moving != m || m.applying || m.awaitingRoster {
+				return
+			}
+			if app.workspace.Selected == nil || *app.workspace.Selected != memberTarget(m.source, member) {
 				app.moving = nil
-				app.say("The selection or squad changed. Review the move again.")
+				app.say("Selection changed. Nothing moved.")
+				return
+			}
+			if !valid(app) {
+				app.applyMove()
+				if c := app.confirm; c != nil {
+					c.lines = append([]string{"Squads changed. Check the move."}, c.lines...)
+					c.state.Focus.Index = len(c.dialog().Buttons) - 1
+				}
 				return
 			}
 			m.alsoJoin = op.kind == "assign" && op.source != nil && !op.moveMember
