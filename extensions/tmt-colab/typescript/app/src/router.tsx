@@ -3877,7 +3877,9 @@ function OpenPage({
   const workControls = !design;
   const labelPort = pageHead && !archived && !liveError ? transport.management : undefined;
   const barStatus =
-    !design && showsComputedStatus(archived || liveError ? undefined : snapshot.binding);
+    !design &&
+    !transport.elsewhere &&
+    showsComputedStatus(archived || liveError ? undefined : snapshot.binding);
   // Without a status chip to open, the bar offers the sub-pages alone (#6652): a chip up to the
   // phone width, then the page menu's Sub-pages (N), which opens them as a sheet.
   const viewerSubpages = workControls && !barStatus && hierarchy.hasSubpages;
