@@ -27,9 +27,9 @@ async function stopTrace(cdp) {
 }
 
 import { gzipSync } from 'node:zlib';
-test('first words on both page sizes',async()=>{
+test('first-frame comments or first words on both sizes',async()=>{
   const framesOnly=process.env.FRAMES_ONLY==='yes';
-  test.setTimeout(framesOnly?330000:900000);
+  test.setTimeout(360000);
   await withWorld(async world=>{
     const {door,owner,pages}=await buildTabWorld(world,{large:true});
     if(!framesOnly)for(const size of ['Large','Small'])for(const rate of [4,1]){
@@ -86,7 +86,7 @@ test('first words on both page sizes',async()=>{
       await page.close();
     }
     // Outside all timing samples, put a real marker on the first paragraph.
-    if (!framesOnly && process.env.DETAIL !== 'yes') return;
+    if (!framesOnly) return;
     const seed = await owner.context.newPage();
     await seed.setViewportSize({width:1440,height:900});
     await seed.goto(new URL(pages.Large2.path,door.origin).href);
@@ -102,8 +102,10 @@ test('first words on both page sizes',async()=>{
     await seed.keyboard.press('Escape');
     await expect(composer).toHaveCount(0);
     await seed.close();
+    const failures=[];
     for(const width of [1440,390]){
       const page=await owner.context.newPage();
+      try {
       await page.setViewportSize({width,height:900});
       const cdp=await owner.context.newCDPSession(page);
       const url=new URL(pages.Large1.path,door.origin);
@@ -130,17 +132,23 @@ test('first words on both page sizes',async()=>{
         await expect(target).toBeVisible({timeout:10000});
         await target.evaluate(node=>node.addEventListener('pointerdown',()=>{
           performance.mark('switch-press');
-          let text=false;
+          let text=false, marker=false, state=false;
           const observer=new MutationObserver(()=>{
             const first=document.querySelector('.structured-page-stage [data-block-id]');
             if(!first?.textContent?.includes('Large2 0'))return;
             if(!text){performance.mark('switch-dom');text=true}
-            if(first.querySelector('[data-structured-marker]')){
-              performance.mark('marker-dom');
-              observer.disconnect();
+            const status=document.querySelector('.page-meta-state');
+            if(!state && status && status.dataset.state!=='checking'){
+              performance.mark('status-dom-'+status.dataset.state);
+              state=true;
             }
+            if(!marker && first.querySelector('[data-structured-marker]')){
+              performance.mark('marker-dom');
+              marker=true;
+            }
+            if(marker && state)observer.disconnect();
           });
-          observer.observe(document.body,{childList:true,subtree:true,characterData:true});
+          observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributeFilter:["data-state"]});
         },{capture:true,once:true}));
         await startTrace(cdp);
         try{
@@ -155,7 +163,11 @@ test('first words on both page sizes',async()=>{
           writeFileSync(name+'.json.gz',gzipSync(await stopTrace(cdp)));
         }
       }
-      await page.close();
+      } catch(error){
+        console.error('Marker viewport failed',width,error);
+        failures.push(error);
+      } finally { await page.close(); }
     }
+    if(failures.length)throw new AggregateError(failures,'Marker frame probe failed');
   });
 });
