@@ -1214,7 +1214,7 @@ test('the pill opens the design-system group from the keyboard and closes on Esc
 for (const slow of [false, true])
   test(`a click on a design-system example in selection mode quotes the whole example${slow ? ' on a slow computer (#9049)' : ''}`, async ({
     page,
-  }) => {
+  }, info) => {
     // Every look of a frame at its clock costs a millisecond, so no reading fits in one go.
     if (slow)
       await page.addInitScript(() => {
@@ -1245,6 +1245,7 @@ for (const slow of [false, true])
     await expect.poll(beside(popover)).toBe(true);
     // The anchor is the example's text: its live label and the markup that draws it.
     await expect(popover).toContainText('<acme-button variant="secondary">Draft</acme-button>');
+    await page.screenshot({ path: info.outputPath('annotate-the-example.png') });
     await page.keyboard.type('Make this the outline variant');
     await page.keyboard.press('Enter');
     const anchors = () =>

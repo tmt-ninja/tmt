@@ -864,7 +864,7 @@ test('an answer appears once with its edit and Ask retry actions', async ({ page
 for (const width of [1440, 390])
   test(`a question or a group that is the first thing on a column page is shown and answered, ${width}`, async ({
     page,
-  }) => {
+  }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/');
     await run(page, 'mount', { layout: 'column' });
@@ -890,6 +890,7 @@ for (const width of [1440, 390])
           const next = (await frame.contentFrame().locator('#after-question').boundingBox())!;
           expect(next.y).toBeGreaterThanOrEqual(card.y + card.height);
         }).toPass({ timeout: 10_000 });
+        if (after) await page.screenshot({ path: info.outputPath(`${tag}-first.png`) });
       }
       await page.getByLabel('Keep it', { exact: true }).check();
       await page.getByRole('button', { name: /^Send/ }).first().click();
