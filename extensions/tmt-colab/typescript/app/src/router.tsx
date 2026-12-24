@@ -1133,6 +1133,7 @@ function PageFrame() {
   const row =
     listed.state === 'ready' ? listed.pages.find((page) => page.id === pageId) : undefined;
   const title = row?.title || text.loading;
+  const blocks = row?.pageType === 'blocks';
   useEffect(() => markOpen(openMarks.frame, openMarks.start), []);
   // The outline's place decides the column, so it is held here as on the page itself.
   const workspace = useRef<HTMLDivElement>(null);
@@ -1151,24 +1152,33 @@ function PageFrame() {
         title={title}
         remote={{ deviceName: transport.backendName }}
       />
-      {/* The page's own head, where it stays (#9038): its text comes under it and moves nothing. */}
+      {/* The page's own head, where it stays (#9038): its text comes under it and moves nothing. Only
+          a page of blocks has a place known before its content; of any other page the ring stands
+          alone, and the head comes with the page. */}
       <div className="workspace" ref={workspace}>
-        <MobileWorkTitle
-          title={title}
-          workNumber={row?.workNumber}
-          onSize={nothing}
-          headRow
-          opening
-        />
+        {blocks && (
+          <MobileWorkTitle
+            title={title}
+            workNumber={row.workNumber}
+            onSize={nothing}
+            headRow
+            opening
+          />
+        )}
         <div className="canvas canvas-structured">
-          <div className="structured-layout">
-            <PageOutline
-              headings={[]}
-              locate={() => undefined}
-              collapsedRail={wide}
-              inlinePinFits={pinFits}
-            />
-            <div className="structured-page-stage page-opening" data-shell-content-column>
+          <div className={blocks ? 'structured-layout' : undefined}>
+            {blocks && (
+              <PageOutline
+                headings={[]}
+                locate={() => undefined}
+                collapsedRail={wide}
+                inlinePinFits={pinFits}
+              />
+            )}
+            <div
+              className={blocks ? 'structured-page-stage page-opening' : 'page-opening'}
+              data-shell-content-column={blocks || undefined}
+            >
               <span role="status" aria-label={text.openingPage} className="page-opening-mark">
                 <BusyMark className="tmt-ui-busy-steps" />
               </span>

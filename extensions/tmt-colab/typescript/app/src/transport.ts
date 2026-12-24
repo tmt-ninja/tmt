@@ -77,8 +77,8 @@ export interface PageSummary extends Partial<RetentionInfo> {
   readonly pinned?: boolean;
   /** The owner's display-only summary (comment count, pending-item count, the creator); absent until derived. */
   readonly summary?: PageActivity;
-  /** `shell` for a shell page; absent on an ordinary page and where the list does not say (the
-   * owner list does not carry it yet, so only fixtures fill it). */
+  /** `shell` for a shell page, `blocks` for a page of blocks; absent where the list does not say. The
+   * app admits only `blocks` from the owner list, and no serve sends it yet (#9038). */
   readonly pageType?: Projection['pageType'];
 }
 export interface PageSnapshot extends PageSummary {

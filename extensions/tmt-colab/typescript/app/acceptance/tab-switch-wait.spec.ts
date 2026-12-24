@@ -45,6 +45,13 @@ async function threeTabs(world: AcceptanceWorld) {
     title: 'Article',
   };
 
+  // What a later serve's list says of a page of blocks; of the HTML page it says nothing.
+  await owner.context.route(/\/api\/pages$/, async (route) => {
+    const response = await route.fetch();
+    const list = (await response.json()) as { pages: { pageId: string; pageType?: string }[] };
+    for (const row of list.pages) if (row.pageId !== article.pageId) row.pageType = 'blocks';
+    await route.fulfill({ response, json: list });
+  });
   const page = await owner.context.newPage();
   page.setDefaultTimeout(20_000);
   const url = new URL(plan.path, door.origin);
@@ -58,7 +65,7 @@ async function threeTabs(world: AcceptanceWorld) {
     await page.route(/\/api\/(pages|session)$/, async (route) => {
       held.count++;
       await answered;
-      await route.continue();
+      await route.fallback();
     });
     return held;
   };
@@ -126,8 +133,8 @@ test('what is typed after a tab press stays in the page it was typed in', async 
   });
 });
 
-/** A first visit whose content is slow shows the page's own head and a ring. The head stands where it
- * stays: the text comes under it. */
+/** A first visit whose content is slow shows a ring, and the head of a page of blocks where it stays:
+ * the text comes under it. Of another page the place is not known, so its head comes with it. */
 for (const width of [1440, 390])
   test(`a slow first visit moves nothing when its text comes, ${width}px wide`, async () => {
     test.setTimeout(120_000);
@@ -159,13 +166,15 @@ for (const width of [1440, 390])
             const { left, top } = range.getBoundingClientRect();
             return { left: Math.round(left), top: Math.round(top) };
           }, title);
-        const before = await place();
+        const head = waiting.locator('.page-mobile-title');
+        await expect(head).toHaveCount(title === 'Notes' ? 1 : 0);
+        const before = title === 'Notes' ? await place() : undefined;
         await reviewScreenshot(page, `9038-opening-${title}-${width}.png`);
         held.answer();
         await expect(waiting).toHaveCount(0);
         await expect(page.locator('.page-connection .status-label')).toHaveText('Live');
         await reviewScreenshot(page, `9038-opened-${title}-${width}.png`);
-        expect(await place(), title).toEqual(before);
+        if (before) expect(await place(), title).toEqual(before);
         await page.unrouteAll({ behavior: 'wait' });
       }
     });
