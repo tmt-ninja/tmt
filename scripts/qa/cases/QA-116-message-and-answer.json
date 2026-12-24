@@ -4,22 +4,89 @@
   "area": "messages",
   "severity": "high",
   "origin": [
-    8858
+    8858,
+    8703,
+    8704,
+    8710,
+    9169
   ],
   "start": [
-    "Two members, one of each provider."
+    "Two members, one of each provider.",
+    "For offline runs use one saved, unreachable member."
   ],
   "steps": [
     "Send a message in Talk.",
     "Read the answer in the same place.",
-    "Repeat while the board is on another page."
+    "Repeat while the board is on another page.",
+    "Send to the offline member. Reopen Talk after two short messages, or start the member, press Ctrl-S once and answer immediately."
   ],
   "expect": [
     "The answer appears in the conversation within 2 s after the member gave it.",
-    "The state says sent, waiting or answered, and is right."
+    "The state says sent, waiting or answered, and is right.",
+    "Both lines say queued. Neither short message is marked truncated. No delivered or answered frame offers a retry."
   ],
   "symptom": [
-    "\"Answers are not captured\", or no answer although the member wrote one."
+    "\"Answers are not captured\", or no answer although the member wrote one.",
+    "The second answer appears more than two seconds after the Stop hook."
   ],
-  "automated_by": "No script yet; QA-108 covers delivery"
+  "automated_by": "QA-108 checks delivery outside the board. This case reads the same request on both surfaces.",
+  "control": "The inbox confirms a queued request eligible for Send now, or the live agent receives the message.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.907 with Ops alpha.442 on macOS, queued, reopen, retry (delivered alongside Send now), live and away",
+      "5.0.0-alpha.946 with Ops alpha.468 on macOS, live and away in all three runs each"
+    ],
+    "passes_on": [
+      "5.0.0-alpha.946 with Ops alpha.468 on macOS, queued, reopen and retry three runs each"
+    ],
+    "by": "qa-codex-core"
+  },
+  "needs": {
+    "platform": [
+      "linux",
+      "macos"
+    ],
+    "tools": [
+      "tmux",
+      "python3",
+      "git",
+      "go"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "talk_status.py",
+  "variants": [
+    {
+      "name": "queued",
+      "runs": 3,
+      "what": "Notice and status agree"
+    },
+    {
+      "name": "reopen",
+      "runs": 3,
+      "what": "Two retained messages"
+    },
+    {
+      "name": "retry",
+      "runs": 3,
+      "what": "Send now followed by a reply"
+    },
+    {
+      "name": "live",
+      "runs": 3,
+      "what": "Talk to both providers",
+      "open": [
+        9169
+      ]
+    },
+    {
+      "name": "away",
+      "runs": 3,
+      "what": "Switch to Activity before the answer and return to Agents",
+      "open": [
+        9169
+      ]
+    }
+  ]
 }

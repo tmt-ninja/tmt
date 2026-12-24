@@ -1,0 +1,62 @@
+{
+  "id": "QA-186",
+  "title": "Help gives a way back on a narrow board and describes only current keys",
+  "area": "board",
+  "severity": "medium",
+  "origin": [
+    8707,
+    8713
+  ],
+  "start": [
+    "One selected member on a 40 by 20 board and a 120 by 40 board."
+  ],
+  "steps": [
+    "Open Help, Checklist and Flow at 40 columns. Use Esc on each. Read both Digest usage forms.",
+    "Read Help through the Live board instructions at 120 columns and try 4 on Agents."
+  ],
+  "expect": [
+    "Each narrow view shows its Escape hint and goes back. Digest prints actual line breaks.",
+    "Neither section advertises the removed Rankings key. Key 4 stays on Agents."
+  ],
+  "symptom": [
+    "Exit hints are cut off, a literal backslash-n appears or Help contradicts itself."
+  ],
+  "control": "The member can be selected, the relevant surfaces open and the Digest CLI is available.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.907 with Ops alpha.442, all variants on macOS"
+    ],
+    "passes_on": [
+      "5.0.0-alpha.946 with Ops alpha.468, three runs per variant on macOS"
+    ],
+    "by": "qa-codex-core"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "board_help.py",
+  "variants": [
+    {
+      "name": "compact",
+      "what": "40 columns and Digest usage",
+      "runs": 3
+    },
+    {
+      "name": "keys",
+      "what": "Help navigation and key 4",
+      "runs": 3
+    }
+  ],
+  "automated_by": "No CI test runs this scenario against published binaries."
+}

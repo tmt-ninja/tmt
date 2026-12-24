@@ -1,0 +1,82 @@
+{
+  "id": "QA-185",
+  "title": "Activity, Flow and the Agents page stay usable as the board refreshes",
+  "area": "board",
+  "severity": "medium",
+  "origin": [
+    8702,
+    8705,
+    8706,
+    8709,
+    8711
+  ],
+  "start": [
+    "A private squad with a saved member. Use a cold Activity view, a 40-column Flow view, or two boards for usage."
+  ],
+  "steps": [
+    "Filter Agents and click Activity while typing. On a cold open record the Owner position and click it after loading.",
+    "Send from a long name to qa-person. Open Flow at 40 columns.",
+    "Open Agents before two measured turns. Compare usage with a new board and the rankings command.",
+    "Click Snapshots from Agents and Activity."
+  ],
+  "expect": [
+    "An active filter shows its query and caret. The original Owner click opens Digest owner after loading.",
+    "The route keeps both endpoints and count. Both boards agree with CLI usage. Snapshots opens from both pages."
+  ],
+  "symptom": [
+    "An invisible filter changes results, Jobs takes a click, a route loses its destination, usage stays stale or Snapshots ignores clicks."
+  ],
+  "control": "The relevant member is present. Usage requires two recorded turns and a matching CLI total. The Owner test requires a cold frame.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.907 with Ops alpha.442, all variants on macOS"
+    ],
+    "passes_on": [
+      "5.0.0-alpha.946 with Ops alpha.468, three runs per variant on macOS"
+    ],
+    "by": "qa-codex-core"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "board_activity.py",
+  "variants": [
+    {
+      "name": "filter",
+      "what": "Type across a tab change",
+      "runs": 3
+    },
+    {
+      "name": "owner",
+      "what": "Click the original Owner position",
+      "runs": 3
+    },
+    {
+      "name": "flow",
+      "what": "Read a long route at 40 columns",
+      "runs": 3
+    },
+    {
+      "name": "usage",
+      "what": "Compare the live provider panel on two boards",
+      "runs": 3
+    },
+    {
+      "name": "snapshots",
+      "what": "Click the same header button on both pages",
+      "runs": 3
+    }
+  ],
+  "automated_by": "No CI test runs this scenario against published binaries."
+}

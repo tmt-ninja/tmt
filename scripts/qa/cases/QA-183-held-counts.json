@@ -1,0 +1,61 @@
+{
+  "id": "QA-183",
+  "title": "Digest counts waiting work after a reply",
+  "area": "messages",
+  "severity": "medium",
+  "origin": [
+    8720
+  ],
+  "start": [
+    "Two saved members with stand-in agents and a running clock."
+  ],
+  "steps": [
+    "Hold one low request and answer it from the inbox.",
+    "In a separate run give a normal request a quiet reply and type the next prompt into the sender."
+  ],
+  "expect": [
+    "The answered request leaves the held count.",
+    "The normal quiet reply wakes nobody, counts as zero and accompanies the next typed turn once."
+  ],
+  "symptom": [
+    "The held count includes messages that have already been answered or need no wake-up."
+  ],
+  "control": "An incoming request is held, or the ordinary request is delivered and its receipt is available.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.907 with Ops alpha.442, all variants on macOS"
+    ],
+    "passes_on": [
+      "5.0.0-alpha.946 with Ops alpha.468, three runs per variant on macOS"
+    ],
+    "by": "qa-codex-core"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 120,
+  "run": "held_counts.py",
+  "variants": [
+    {
+      "name": "answered",
+      "what": "Reply before the held request wakes the member.",
+      "runs": 3
+    },
+    {
+      "name": "quiet",
+      "what": "Quiet reply to a normal request.",
+      "runs": 3
+    }
+  ],
+  "automated_by": "No CI test runs this scenario against published binaries."
+}
