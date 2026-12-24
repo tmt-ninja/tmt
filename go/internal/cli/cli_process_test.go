@@ -88,11 +88,9 @@ func runCLIWorlds(t *testing.T, includeNative bool, test func(t *testing.T, w *c
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() {
-				if err := os.RemoveAll(sandbox); err != nil {
-					t.Error(err)
-				}
-			})
+			// A terminal that is just ending may still write; what is left goes
+			// with the run's folder.
+			t.Cleanup(func() { _ = os.RemoveAll(sandbox) })
 			// clitest refuses the default XDG_CONFIG_HOME/tmt root that
 			// cli-process.ts uses as globalDir, so the root is explicit.
 			root := filepath.Join(sandbox, "state")
