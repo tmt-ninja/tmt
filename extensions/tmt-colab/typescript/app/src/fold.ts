@@ -299,7 +299,6 @@ export class Fold {
         (baseline && (baseline.sourceDigest.length !== 32 || baseline.commitment.length !== 32))
       )
         return Promise.reject(new Error('Decoder opening capacity'));
-      budgetMs = DECODE_BASE_MS + Math.floor((bytes * DECODE_MS_PER_MIB) / (1024 * 1024));
       prefix = {
         baseline: baseline
           ? {
@@ -318,6 +317,10 @@ export class Fold {
           return { type: 'checkpoint', update, writer: namespace === 'own' ? writer : undefined };
         }),
       };
+      // Each unpublished step still projects and bounds the entire state. Keep
+      // the sum of their former time allowances, including the floor per step.
+      if (prefix.baseline) budgetMs += decodeBudgetMs(prefix.baseline);
+      for (const checkpoint of prefix.checkpoints) budgetMs += decodeBudgetMs(checkpoint);
     }
     for (const writer of command.type === 'prepare-own' ||
     command.type === 'encode-own' ||
