@@ -170,6 +170,21 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** The heading keeps its final title. The draft keeps its text and recipient until
   Send. After reload there is one message and one reply.
 
+### QA-073 Move selected blocks together with the keyboard
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Open a page with five different paragraphs. Click the second, press Escape and press
+     Shift+Down twice to select the middle three.
+  2. Press Option+Shift+Down (Alt+Shift+Down on Windows or Linux). Undo once.
+  3. Press Option+Shift+Up (Alt+Shift+Up on Windows or Linux). Undo once.
+  4. Repeat in light and dark themes at 1440 and 390 pixels wide.
+- **Expected:** The same three blocks move past the fifth paragraph together in step 2 and
+  before the first in step 3. They stay selected in their original order. Each single Undo
+  restores the five paragraphs to their starting order.
+- **Automated by:** `e2e/block-keys.spec.ts` (#9139).
+
 ### QA-070 Read the selected words while writing a comment
 
 - **Kind:** visual

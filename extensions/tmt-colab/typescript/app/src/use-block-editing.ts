@@ -34,7 +34,7 @@ import {
   joinTarget,
   moveBlock,
   newQuestionProps,
-  nudgeBlock,
+  nudgeBlocks,
   QUESTION_TITLE_POINTS,
   type QuestionEdit,
   questionRefusal,
@@ -2900,7 +2900,7 @@ export function useBlockEditing(
         return;
       }
       if (action === 'move-up' || action === 'move-down') {
-        gesture(nudgeBlock(tree, id, action === 'move-up' ? 'up' : 'down'));
+        gesture(nudgeBlocks(tree, [id], action === 'move-up' ? 'up' : 'down'));
         setSelection(selectBlock(id));
         return;
       }
@@ -3227,7 +3227,9 @@ export function useBlockEditing(
           return true;
         case 'move-up':
         case 'move-down':
-          act(action, at.focus);
+          gesture(
+            nudgeBlocks(tree, selectedIds(tree, at, ids), action === 'move-up' ? 'up' : 'down'),
+          );
           return true;
         case 'duplicate':
           act('duplicate', at.focus);

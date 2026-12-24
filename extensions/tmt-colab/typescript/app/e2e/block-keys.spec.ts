@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { fixturePage } from './ask-fixture.js';
+import { reviewScreenshot } from './captures.js';
 import { servePageRuntime } from './page-runtime.js';
 
 /** Arrow keys over blocks (#9057), with real key presses on a page that has every kind of block. */
@@ -193,10 +194,131 @@ test('a held key walks a page of 200 blocks and the caret stays in sight', async
   expect(await at(page)).toBe('p80');
 });
 
-const drawn = (page: Page) =>
+const drawn = (page: Page, selector = '') =>
   page
-    .locator('[data-block-id]')
+    .locator(`[data-block-id]${selector}`)
     .evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.blockId));
+
+const committedOrder = (page: Page) => page.evaluate(() => window.serveOrder());
+
+for (const width of [1440, 390])
+  for (const colorScheme of ['light', 'dark'] as const)
+    test(`move three selected blocks by one place at ${width} in ${colorScheme} (#9139)`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.emulateMedia({ colorScheme });
+      await mount(page, 'lists');
+      const selected = ['scope', 'links', 'notes'];
+      await block(page, 'scope').click();
+      const before = await committedOrder(page);
+      expect(before.slice(0, 5)).toEqual(['bullets', ...selected, 'todos']);
+      await press(page, 'Escape');
+      await press(page, 'Shift+ArrowDown', 2);
+      expect(await drawn(page, '[data-selected]')).toEqual(selected);
+      await page.mouse.move(1, 1);
+      for (const direction of ['Down', 'Up']) {
+        const moved =
+          direction === 'Down'
+            ? ['bullets', 'todos', ...selected, ...before.slice(5)]
+            : [...selected, 'bullets', ...before.slice(4)];
+        await press(page, `Alt+Shift+Arrow${direction}`);
+        await expect.poll(() => committedOrder(page)).toEqual(moved);
+        expect(await drawn(page)).toEqual(moved);
+        expect(await drawn(page, '[data-selected]')).toEqual(selected);
+        await reviewScreenshot(page, `move-selection-${width}-${colorScheme}-${direction}.png`);
+        await press(page, 'ControlOrMeta+z');
+        await expect.poll(() => committedOrder(page)).toEqual(before);
+        expect(await drawn(page)).toEqual(before);
+        expect(await drawn(page, '[data-selected]')).toEqual(selected);
+      }
+      expect(await page.evaluate(() => window.attempts)).toHaveLength(4);
+    });
+
+test('opening a menu within a selection marks and moves only its own block (#9139)', async ({
+  page,
+}) => {
+  await mount(page, 'lists');
+  await block(page, 'scope').click();
+  await press(page, 'Escape');
+  await press(page, 'Shift+ArrowDown', 2);
+  expect(await drawn(page, '[data-selected]')).toEqual(['scope', 'links', 'notes']);
+  const before = await committedOrder(page);
+  await block(page, 'links').hover();
+  await block(page, 'links').getByRole('button', { name: 'Block actions' }).click();
+  const up = page.getByRole('menuitem', { name: /Move up/ });
+  await expect(up).toBeVisible();
+  expect(await drawn(page, '[data-selected]')).toEqual(['links']);
+  await up.click();
+  await expect
+    .poll(() => committedOrder(page))
+    .toEqual(['bullets', 'links', 'scope', ...before.slice(3)]);
+  expect(await drawn(page, '[data-selected]')).toEqual(['links']);
+});
+
+test('Alt+Shift+Up keeps a backward selection and the page edge takes no Undo step (#9139)', async ({
+  page,
+}) => {
+  await mount(page, 'lists');
+  await block(page, 'notes').click();
+  await press(page, 'Escape');
+  await press(page, 'Shift+ArrowUp', 2);
+  const before = await committedOrder(page);
+  const selected = ['scope', 'links', 'notes'];
+  expect(await drawn(page, '[data-selected]')).toEqual(selected);
+  await press(page, 'Alt+Shift+ArrowUp');
+  await expect
+    .poll(() => committedOrder(page))
+    .toEqual([...selected, 'bullets', ...before.slice(4)]);
+  expect(await drawn(page, '[data-selected]')).toEqual(selected);
+  await press(page, 'Alt+Shift+ArrowUp');
+  expect(await drawn(page, '[data-selected]')).toEqual(selected);
+  await press(page, 'ControlOrMeta+z');
+  await expect.poll(() => committedOrder(page)).toEqual(before);
+  expect(await page.evaluate(() => window.attempts)).toHaveLength(2);
+  await press(page, 'Shift+ArrowDown');
+  expect(await drawn(page, '[data-selected]')).toEqual(['links', 'notes']);
+});
+
+test('a selection reaching out of a card moves the whole card with it (#9139)', async ({
+  page,
+}) => {
+  await mount(page);
+  await block(page, 'inside').click();
+  await press(page, 'Escape');
+  await press(page, 'Shift+ArrowDown');
+  const before = await committedOrder(page);
+  const first = before.indexOf('task');
+  expect(before.slice(first, first + 3)).toEqual(['task', 'card', 'closed']);
+  await press(page, 'Alt+Shift+ArrowUp');
+  await expect
+    .poll(() => committedOrder(page))
+    .toEqual([...before.slice(0, first), 'card', 'closed', 'task', ...before.slice(first + 3)]);
+  await expect(block(page, 'card').locator('[data-block-id="inside"]')).toBeVisible();
+  expect(await drawn(page, '[data-selected]')).toEqual(['inside', 'closed']);
+  await press(page, 'ControlOrMeta+z');
+  await expect.poll(() => committedOrder(page)).toEqual(before);
+});
+
+test('a visitor can move a question with its neighbor and undo once (#9139)', async ({ page }) => {
+  await mount(page, 'keys', { guest: true });
+  await block(page, 'end').click();
+  await press(page, 'Escape');
+  await press(page, 'Shift+ArrowDown');
+  const before = await committedOrder(page);
+  expect(before.slice(-3)).toEqual(['line', 'end', 'ask']);
+  await press(page, 'Alt+Shift+ArrowDown');
+  expect(await page.evaluate(() => window.attempts)).toHaveLength(0);
+  await press(page, 'Alt+Shift+ArrowUp');
+  await expect
+    .poll(() => committedOrder(page))
+    .toEqual([...before.slice(0, -3), 'end', 'ask', 'line']);
+  expect(await drawn(page, '[data-selected]')).toEqual(['end', 'ask']);
+  await press(page, 'ControlOrMeta+z');
+  await expect.poll(() => committedOrder(page)).toEqual(before);
+  expect(await page.evaluate(() => window.attempts)).toHaveLength(2);
+});
+
 const center = async (page: Page, id: string, dx = 40) => {
   const box = (await block(page, id).boundingBox())!;
   return { x: box.x + dx, y: box.y + box.height / 2 };
