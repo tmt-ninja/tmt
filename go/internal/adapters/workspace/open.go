@@ -545,8 +545,9 @@ func WriteOpenReport(root home.Root, hostName string, value any) (string, error)
 	return writeRestoreReport(root, "restore-last-"+hostName+".json", value)
 }
 
-// SelectorSources lists the stores that hold a selector: servers, and whether the built-in store does. A generation names its bytes, so any one of
-// its stores is right; a manual name can mean different snapshots.
+// SelectorSources lists the stores that hold a selector: servers, and whether
+// the built-in store does. A generation names its bytes, so any one of its
+// stores is right; a manual name can mean different snapshots.
 func SelectorSources(root home.Root, selector string) (servers []RecordedServer, builtin bool, err error) {
 	for _, server := range AllServers(root) {
 		if _, err := AcquireSource(root, server.Host, server.Socket, selector, ""); err == nil {
