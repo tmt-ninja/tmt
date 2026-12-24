@@ -78,6 +78,7 @@ export const text = {
     stopBody:
       'Every link ends. The shared text comes back into this page, with the comments as a list at its end.',
     stop: 'Stop sharing',
+    stopping: 'Stopping…',
     stopped: 'Sharing has stopped. The shared text is in this page again.',
     stoppedNew:
       'Sharing has stopped. The shared text could not go into this page, so it is in a new one.',

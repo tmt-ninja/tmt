@@ -27,9 +27,9 @@ const REASONS: Record<string, string> = {
   COLAB_SHARE_DISK: text.share.disk,
 };
 
-/** Goes on where one request ran out of time, as with many files; the command does the same. */
+/** With many files a stop pauses after a while. This goes on with it, as the command does. */
 async function stopSharing(port: SharePort, pageId: string) {
-  for (let left = 4; ; left--)
+  for (let left = 9; ; left--)
     try {
       return await port.stop(pageId);
     } catch (failure) {
@@ -316,7 +316,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
             <Confirm
               title={text.share.stopTitle}
               body={text.share.stopBody}
-              action={text.share.stop}
+              action={busy ? text.share.stopping : text.share.stop}
               busy={busy}
               run={() =>
                 void run(async () => {
