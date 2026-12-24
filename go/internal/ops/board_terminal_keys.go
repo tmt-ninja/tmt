@@ -74,6 +74,16 @@ func newTerminalKeysForm(keys *KeyObservation, slot string, guide bool) *termina
 	return form
 }
 
+// untouched: the form has only what it opened with, so that closing it loses
+// nothing.
+func (f *terminalKeysForm) untouched() bool {
+	opened := newTerminalKeysForm(&KeyObservation{Driver: f.driver, Settings: f.before}, f.slot, f.guide)
+	return !f.waiting && f.page != keysInstructions && !f.jumpChanged && f.prefix == opened.prefix &&
+		f.action == opened.action && f.returnChoice == opened.returnChoice && f.jump == opened.jump &&
+		f.chord.String() == opened.chord.String() && f.custom.String() == opened.custom.String() &&
+		f.command.String() == opened.command.String()
+}
+
 func (f *terminalKeysForm) driverName() string {
 	return map[KeyDriver]string{KeyHosted: "TMT hosted", KeyTmux: "tmux", KeyHerdr: "Herdr"}[f.driver]
 }

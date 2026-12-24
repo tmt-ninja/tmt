@@ -156,7 +156,7 @@ func TestAChangeToAnOlderVersionHoldsWhatItWouldLose(t *testing.T) {
 	b := &BoardSession{app: a, layer: "default"}
 	older(t, a)
 	a.composer.drafts = map[draftKey]composerDraft{{sceneMember, sceneMember}: {text: tui.NewEditor("unsent")}}
-	if b.ReloadDue(later, time.Time{}) || !strings.Contains(a.reloadWaiting(), "unsent text") {
+	if b.ReloadDue(later, time.Time{}) || !strings.Contains(a.reloadWaiting(), "a message to ") {
 		t.Fatalf("the draft would be lost: %q", a.reloadWaiting())
 	}
 	a.composer.drafts = nil
@@ -184,7 +184,7 @@ func TestAnUpgradeKeepsADraftItCannotCarryUntilThePersonAgrees(t *testing.T) {
 		t.Fatal("the reload dropped an unsent draft")
 	}
 	for _, width := range []uint16{80, 120, 200} {
-		if frame := b.Draw(width, 30); !bufferContains(frame, "reload waiting · unsent text · ^P Reload now") {
+		if frame := b.Draw(width, 30); !bufferContains(frame, "reload waiting · a message to worker · ^P Reload now") {
 			t.Fatalf("no way to reload at %d columns:\n%s", width, screenOf(a, width, 30))
 		}
 	}
@@ -223,6 +223,56 @@ func TestAnUpgradeKeepsADraftItCannotCarryUntilThePersonAgrees(t *testing.T) {
 	reloadsAsProgram(t, b, program)
 }
 
+func TestAWelcomeDialogClosedUnchangedHoldsNoReload(t *testing.T) {
+	for name, change := range map[string]string{"unchanged": "", "changed": "x"} {
+		t.Run(name, func(t *testing.T) {
+			a := sceneBoard(t, boardLooks()[0].look)
+			b := &BoardSession{app: a}
+			upgrade, _ := upgradeUnder(t, a)
+			a.driverKeys = &KeyObservation{Driver: KeyHosted, ShowGuide: true,
+				Settings: DriverKeys{Back: &DriverKey{Key: "C-g", Action: KeyAction{Kind: KeyBack}}}}
+			a.editTerminalKey("back", true)
+			if frame := b.Draw(120, 30); !bufferContains(frame, "Welcome · TMT hosted") {
+				t.Fatalf("no Welcome dialog:\n%s", screenOf(a, 120, 30))
+			}
+			if change != "" {
+				a.terminalKeys.state.Focus = tui.Focus{Kind: tui.FocusField}
+				typeText(a, change)
+			}
+			pressKey(a, tui.KeyEsc, 0)
+			if a.terminalKeys != nil {
+				t.Fatal("Esc must close the dialog")
+			}
+			upgrade()
+			due := b.ReloadDue(time.Now().Add(time.Minute), time.Time{})
+			if due != (change == "") {
+				t.Fatalf("reload due %v; waiting %q", due, a.reloadWaiting())
+			}
+			if frame := b.Draw(80, 30); !due && !bufferContains(frame, "reload waiting · a terminal key · ^P Reload now") {
+				t.Fatalf("the bottom line does not name the key:\n%s", screenOf(a, 80, 30))
+			}
+		})
+	}
+}
+
+func TestAHeldReloadNamesOneAndCountsTheRest(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	upgrade, _ := upgradeUnder(t, a)
+	a.cron.draft, a.orch.form = &cronDraft{}, &orchPlanForm{}
+	upgrade()
+	a.reload.poll(time.Now().Add(time.Minute))
+	if got := a.reloadWaiting(); got != "reload waiting · a timer and 1 more · ^P Reload now" {
+		t.Fatal(got)
+	}
+	a.cron.draft, a.orch.form = nil, nil
+	a.reload.uncarried = true
+	a.composer.drafts = map[draftKey]composerDraft{{sceneMember, sceneMember}: {text: tui.NewEditor("x")}}
+	a.snapshot().Roster.Members[sceneMember].Name = strings.Repeat("long", 20)
+	if got := a.reloadWaiting(); !strings.HasSuffix(got, " · ^P Reload now") || len([]rune(got)) > 74 {
+		t.Fatal(got)
+	}
+}
+
 func TestEverythingKeptUnsentHoldsAReload(t *testing.T) {
 	for name, keep := range map[string]func(a *boardApp){
 		"terminal panel": func(a *boardApp) {
@@ -251,7 +301,7 @@ func TestEverythingKeptUnsentHoldsAReload(t *testing.T) {
 		"idle alert":      func(a *boardApp) { a.idleEditor = &idleEditor{} },
 		"timer":           func(a *boardApp) { a.cron.draft = &cronDraft{} },
 		"rule":            func(a *boardApp) { a.orch.form = &orchPlanForm{} },
-		"terminal key":    func(a *boardApp) { a.terminalKeysDraft = &terminalKeysForm{} },
+		"terminal key":    func(a *boardApp) { a.terminalKeysDraft = &terminalKeysForm{prefix: true} },
 		"snapshot name":   func(a *boardApp) { a.recovery = &recoveryController{reopened: true} },
 		"running command": func(a *boardApp) { a.standalone.page = &runPage{kind: runPageRunning} },
 		"command result":  func(a *boardApp) { a.standalone.page = &runPage{kind: runPageFinished} },
