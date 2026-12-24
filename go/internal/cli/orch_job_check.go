@@ -5,7 +5,9 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/check"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
@@ -21,8 +23,10 @@ type checkRuns struct {
 }
 
 func (app application) checkRuns(root home.Root, store *storage.Storage) checkRuns {
-	return checkRuns{app: app, root: root, store: store, service: storage.NewRequestService(store, wallClock{}),
-		runner: evaluatorRunner(root)}
+	runner := evaluatorRunner(root)
+	// A slow end on a loaded computer must not pause the job.
+	runner.Process = process.Runner{ReapWait: tick.ChildReapWait}
+	return checkRuns{app: app, root: root, store: store, service: storage.NewRequestService(store, wallClock{}), runner: runner}
 }
 
 func (c checkRuns) LastSlot(ctx context.Context, jobID string, revision uint64) (*int64, error) {

@@ -31,6 +31,11 @@ type RunOptions struct {
 	Checks           func(*storage.Storage) CheckLane
 }
 
+// ChildReapWait is how long the clock waits for the end of a child that it
+// killed. On a loaded computer the kernel can need many seconds, and the clock
+// keeps its lease meanwhile.
+const ChildReapWait = 20 * time.Second
+
 var errClockStorage = errors.New("Clock storage is unavailable.")
 
 // RunBackground is the whole life of a clock that TMT started by itself. It
@@ -40,6 +45,9 @@ func RunBackground(ctx context.Context, root home.Root, options RunOptions) erro
 	err := endHungClock(ctx, root)
 	if err == nil {
 		_, err = Run(ctx, root, options, func(MinuteReport) error { return nil })
+	}
+	if errors.Is(err, errClockDeclined) {
+		return declineStart(root)
 	}
 	fault := backgroundFault(err, uint64(time.Now().UnixMilli()))
 	if fault == nil {
@@ -55,7 +63,7 @@ func RunBackground(ctx context.Context, root home.Root, options RunOptions) erro
 // Run owns one clock lifetime. Component children finish before storage and
 // the clock lease are closed. Only the foreground caller supplies cancellation.
 func Run(ctx context.Context, root home.Root, options RunOptions, emit func(MinuteReport) error) (bool, error) {
-	return runClock(ctx, root, options, systemClock{start: time.Now()}, process.Runner{},
+	return runClock(ctx, root, options, systemClock{start: time.Now()}, process.Runner{ReapWait: ChildReapWait},
 		func(err error) bool { return errors.Is(err, process.ErrChildCleanupUnconfirmed) }, emit)
 }
 
@@ -104,8 +112,6 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 		Executable: options.Executable, Env: env,
 		Now: func() uint64 { return clock.now().wallMs },
 	}
-	// Verify the immutable token while the clock renews its heartbeat.
-	timerLease := *lease
 	work := clockWork{
 		time: clock, lease: lease, leaseToken: lease.holder.Token, executable: options.Executable,
 		env: env, runner: runner, extensions: options.Extensions, extensionEnv: extensionEnv, workspaceCapture: options.WorkspaceCapture,
@@ -115,7 +121,7 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 			return err == nil && slices.Contains(record.Duties, DutyIdleScan)
 		},
 		timerPass: func(ctx context.Context, now uint64, within func() bool) error {
-			return runTimers(ctx, root, store, now, within, timerLease.Verify, options.SendTimer)
+			return runTimers(ctx, root, store, now, within, lease.Verify, options.SendTimer)
 		},
 		jobPass: func(ctx context.Context, window *Window, runner ports.Process, now uint64, within func() bool) (JobPassReport, error) {
 			bound := jobs
@@ -125,9 +131,7 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 	}
 	if options.Checks != nil {
 		port := func(ctx context.Context) clockJobPort {
-			bound := jobs
-			bound.Lease = &timerLease
-			return clockJobPort{ScheduledJobs: bound, ctx: ctx}
+			return clockJobPort{ScheduledJobs: jobs, ctx: ctx}
 		}
 		checks := checkPass{
 			lane:   options.Checks(store),
@@ -173,7 +177,7 @@ func Failure(err error) (code, message string, status int) {
 	var busy *BusyError
 	switch {
 	case errors.Is(err, errClockChildCleanup):
-		return "TICK_COMPONENT_UNCONFIRMED", errClockChildCleanup.Error(), 1
+		return componentUnconfirmed, errClockChildCleanup.Error(), 1
 	case errors.As(err, &busy):
 		return "TICK_CLOCK_RUNNING", busy.Error(), 5
 	case errors.Is(err, ErrLeaseLost):

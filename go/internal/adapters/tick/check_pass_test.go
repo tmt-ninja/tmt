@@ -169,16 +169,20 @@ func TestAHoldLeavesOneMissedRecord(t *testing.T) {
 		lane, pass := newCheckPass(jobs...)
 		runCheckPass(t, pass, 10*hour, time.Minute)
 		jobs[0].routineHold = true
-		runCheckPass(t, pass, 11*hour, time.Minute)
-		if restarted {
-			pass.seen = nil
+		for at := uint64(10*hour + checkMinute); at <= 12*hour+checkMinute; at += checkMinute {
+			if restarted && at == 11*hour+checkMinute {
+				pass.seen, pass.last = nil, 0
+			}
+			runCheckPass(t, pass, at, time.Minute)
 		}
-		runCheckPass(t, pass, 12*hour+checkMinute, time.Minute)
 		if len(lane.runs) != 1 || len(lane.missed) != 0 {
 			t.Fatalf("during the hold: runs %+v, missed %v", lane.runs, lane.missed)
 		}
-		jobs[0].routineHold = false
 		end := int64(12*hour + 30*checkMinute)
+		for at := uint64(12*hour + 2*checkMinute); at < uint64(end); at += checkMinute {
+			runCheckPass(t, pass, at, time.Minute)
+		}
+		jobs[0].routineHold = false
 		for range 2 {
 			runCheckPass(t, pass, uint64(end), time.Minute)
 		}

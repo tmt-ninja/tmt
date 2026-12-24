@@ -40,11 +40,12 @@ type checkPass struct {
 	// verify proves that this clock still owns the lease and the schema.
 	verify func(context.Context) error
 	seen   map[checkRevision]int64
-	// missed is the time without a clock before this one.
+	// missed is the last time without a pass: no clock ran, or the computer slept.
 	missed missedRange
+	last   int64 // the last pass
 }
 
-// missedRange ends when a clock began; from is 0 without a gap.
+// missedRange ends when the passes began again; from is 0 without a gap.
 type missedRange struct{ from, through int64 }
 
 type checkRevision struct {
@@ -70,6 +71,11 @@ func (d dueCheck) waitingSince() int64 {
 // one that does not fit waits for the next minute.
 func (p *checkPass) run(ctx context.Context, now uint64, remaining func() time.Duration) (CheckPassReport, error) {
 	report := CheckPassReport{Complete: true}
+	if p.last != 0 && int64(now)-p.last > core.OrchJobObservationMs {
+		// A check that the last pass left for later counts too.
+		p.missed = missedRange{from: p.last - core.OrchJobObservationMs, through: int64(now)}
+	}
+	p.last = int64(now)
 	fail := func(err error) error {
 		if errors.Is(err, ErrLeaseLost) || errors.Is(err, errSchemaChanged) {
 			return err
