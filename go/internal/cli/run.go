@@ -510,11 +510,19 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	}
 	// The built-in host checks before it opens a terminal, and once more in it.
 	var options *startOptionsPlan
+	after := ctx
 	builtin := hosts.outside != nil && inv.options["host"] == "" && hosts.outside()
-	if !builtin && !inv.has("dry-run") {
+	if !builtin {
+		// The first look at the store is already part of the start.
+		var started func()
+		ctx, started = waitForStore(ctx, root, inv.operands[0])
+		defer started()
 		options, failure = app.checkRunOptions(ctx, root, inv, typed, member != nil, stderr)
 		if failure != nil {
-			return publish(stdout, stderr, failure, false)
+			return publish(stdout, stderr, calledOff(ctx, failure), false)
+		}
+		if !storage.StillWanted(ctx) {
+			return publish(stdout, stderr, calledOff(ctx, nil), false)
 		}
 		if options != nil && !typed {
 			dir, _ := os.Getwd()
@@ -556,9 +564,6 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 			return publish(stdout, stderr, bindings.slowStart(launchCallerUnverified()), false)
 		}
 	}
-	after := ctx
-	ctx, started := waitForStore(ctx, root, string(plan.binding.name.DisplayName()))
-	defer started()
 	store := app.store
 	if store == nil {
 		opened, err := storage.Open(ctx, root)

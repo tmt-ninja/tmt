@@ -51,7 +51,10 @@ func TestAPatientWriteOutwaitsABusyStore(t *testing.T) {
 		}()
 		return done
 	}
-	waits := write(patient)
+	renewed := storage.WithPatience(ctx, time.Now(), nil)
+	storage.RenewPatience(renewed, time.Now().Add(30*time.Second))
+	storage.RenewPatience(ctx, time.Now()) // has none
+	waits, waitsToo := write(patient), write(renewed)
 	gives := write(storage.WithoutPatience(patient))
 	off := write(storage.WithPatience(ctx, time.Now().Add(30*time.Second), func() bool { return false }))
 	if got := <-gives; !storage.IsBusy(got.err) || got.runs != 0 {
@@ -68,7 +71,9 @@ func TestAPatientWriteOutwaitsABusyStore(t *testing.T) {
 	if _, err := conn.ExecContext(ctx, "ROLLBACK"); err != nil {
 		t.Fatal(err)
 	}
-	if got := <-waits; got.err != nil || got.runs != 1 {
-		t.Errorf("with patience: %+v", got)
+	for _, done := range []<-chan result{waits, waitsToo} {
+		if got := <-done; got.err != nil || got.runs != 1 {
+			t.Errorf("with patience: %+v", got)
+		}
 	}
 }

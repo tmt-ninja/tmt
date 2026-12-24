@@ -122,6 +122,20 @@ func TestALateRecordNeedsTheSameLaunch(t *testing.T) {
 			if err := store.Write(ctx, func(tx ports.StoreTx) error { return tc.since(tx, intent.Expected) }); err != nil {
 				t.Fatal(err)
 			}
+			// Only the start that still has the member records its options.
+			plan := &startOptionsPlan{driver: core.DriverClaude, record: &core.StartOptions{Kept: []string{"--chrome"}}}
+			if err := recordStartOptions(ctx, store, intent.Expected, owner, plan, uint64(now.UnixMilli())); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Read(ctx, func(tx ports.StoreTx) error {
+				record, err := tx.Bindings().ReadStartOptions(id, core.DriverClaude)
+				if (record.Options != nil) != tc.want {
+					t.Errorf("options recorded: %+v; wanted some: %v", record.Options, tc.want)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
 			for _, owner := range []*core.ProcessIncarnation{&owner, nil} {
 				// A newer start of the same pane shows only in the launches.
 				want := tc.want || owner == nil && tc.name == "a newer start in the same pane"

@@ -245,6 +245,27 @@ func TestAMemberKeepsItsStartOptions(t *testing.T) {
 			t.Fatalf("refused with %s", refused)
 		}
 	})
+	run("a member that is taken out during the question", func(t *testing.T, w *restartWorld) {
+		pane := w.begin("worker", "claude", "--append-system-prompt one")
+		w.quit("worker", pane)
+		w.backAtShell(pane)
+		w.say(pane, "clear; "+w.tmt+" run worker")
+		w.shows(pane, "Start it like this? [y/N]")
+		// What a stop, unbind or removal does to a start that has no agent yet.
+		marks, err := filepath.Glob(filepath.Join(w.root.Dir, "starting", "*"))
+		if err != nil || len(marks) != 1 {
+			t.Fatalf("marks of the start: %v, %v", marks, err)
+		}
+		if err := os.Remove(marks[0]); err != nil {
+			t.Fatal(err)
+		}
+		w.say(pane, "y")
+		w.shows(pane, "This member was stopped, unbound")
+		w.backAtShell(pane)
+		if len(w.given()) != 1 {
+			t.Fatalf("it was started: %+v", w.given())
+		}
+	})
 	run("only a person changes them", func(t *testing.T, w *restartWorld) {
 		pane := w.begin("worker", "claude", "--permission-mode plan")
 		w.quit("worker", pane)

@@ -225,7 +225,7 @@ func (app application) launchForeground(ctx context.Context, root home.Root, sto
 	if err := ctx.Err(); err != nil {
 		return refuse(bindingFailure("INTERRUPTED", "Interrupted before launching the agent.", 1))
 	}
-	if err := recordStartOptions(ctx, store, entry.identity.ID, plan.options); err != nil {
+	if err := recordStartOptions(ctx, store, *entry.binding, intent.Owner, plan.options, uint64(wallClock{}.NowMs())); err != nil {
 		return refuse(startOptionsUnavailable())
 	}
 	if failure := stillThisStart(ctx, store, *entry.binding, &intent.Owner, uint64(wallClock{}.NowMs())); failure != nil {

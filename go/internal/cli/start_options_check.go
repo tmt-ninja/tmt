@@ -416,6 +416,7 @@ func (app application) checkStartOptions(ctx context.Context, root home.Root, st
 		if !person || start.unattended || !app.askMissingOptions(name, missing, stderr) {
 			return nil, missingOptionsRefused(name, missing, start.again, person)
 		}
+		personAnswered(ctx)
 	}
 	if compared.lasting() {
 		if err := store.Write(ctx, func(tx ports.StoreTx) error {
@@ -459,12 +460,17 @@ func typedOptionsRefused(name string, missing missingOptions, changed bool) *out
 }
 
 // recordStartOptions writes what this start gives, just before the agent starts.
-func recordStartOptions(ctx context.Context, store ports.Store, id core.IdentityID, plan *startOptionsPlan) error {
+// A start that another one has replaced writes nothing: stillThisStart refuses it.
+func recordStartOptions(ctx context.Context, store ports.Store, binding core.Binding, owner core.ProcessIncarnation, plan *startOptionsPlan, nowMs uint64) error {
 	if plan.record == nil {
 		return nil
 	}
 	return store.Write(ctx, func(tx ports.StoreTx) error {
-		return tx.Bindings().RecordStartOptions(id, plan.driver, *plan.record)
+		owns, err := ownsStart(tx, binding, &owner, nowMs)
+		if err != nil || !owns {
+			return err
+		}
+		return tx.Bindings().RecordStartOptions(binding.IdentityID, plan.driver, *plan.record)
 	})
 }
 
