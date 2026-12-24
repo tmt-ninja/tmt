@@ -16,12 +16,15 @@ import (
 
 // CaptureHook is native workspace::capture_hook for an already admitted
 // provider observation. A tmux store coalesces on the server incarnation and a
-// built-in store on time alone, one attempt per period; neither discovers or
+// built-in store or one of a host with a driver on time alone, one attempt per period; neither discovers or
 // enrolls a server. The caller bounds ctx (native min(deadline, now+budget)).
 func CaptureHook(ctx context.Context, root home.Root, server core.ServerEvidence, nowMs uint64, client tmux.Client) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	builtin := server.Host == builtinStoreKey
-	if !builtin && server.Host != "tmux" || ctx.Err() != nil {
-		return false, ctx.Err()
+	if !builtin && server.Host != "tmux" {
+		return openDriverCapture(ctx, root, server.Host, server.Socket, &nowMs, client.Process)
 	}
 	if builtin {
 		return publishBuiltinGated(ctx, root, func(store *publicationStore, due bool) (bool, error) {

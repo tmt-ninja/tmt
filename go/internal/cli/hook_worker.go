@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -127,7 +128,11 @@ func (app application) captureAfterHook(ctx context.Context, root home.Root, run
 	if run.workspace == nil || !hookCaptureAllowed(time.Until(run.publication)) {
 		return
 	}
-	var client tmux.Client
+	client := tmux.Client{Process: process.Runner{}}
+	budget := workspace.CaptureBudget
+	if run.workspace.Host != "tmux" && run.workspace.Host != "pty" {
+		budget = workspace.DriverCaptureBudget
+	}
 	if run.workspace.Host == "tmux" {
 		if app.tmux == nil {
 			return
@@ -138,7 +143,7 @@ func (app application) captureAfterHook(ctx context.Context, root home.Root, run
 		}
 		client = current
 	}
-	limit := time.Now().Add(workspace.CaptureBudget)
+	limit := time.Now().Add(budget)
 	if run.publication.Before(limit) {
 		limit = run.publication
 	}

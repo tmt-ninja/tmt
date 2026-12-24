@@ -410,7 +410,7 @@ func ForgetMember(ctx context.Context, root home.Root, id core.IdentityID, nowMs
 	var failed []string
 	for _, entry := range entries {
 		key := entry.Name()
-		if key != builtinStoreKey && !validGenerationID("g:"+key) {
+		if !validStoreKey(key) {
 			continue
 		}
 		if err := forgetInStore(ctx, root, key, id, nowMs, nil); err != nil {
@@ -469,7 +469,7 @@ func finishMoves(ctx context.Context, root home.Root, key string) {
 	entries, _ := directory.ReadDir(captureRecordLimit)
 	for _, entry := range entries {
 		other := entry.Name()
-		if other == key || other != builtinStoreKey && !validGenerationID("g:"+other) {
+		if other == key || !validStoreKey(other) {
 			continue
 		}
 		for _, id := range owedSince(root, other).all {

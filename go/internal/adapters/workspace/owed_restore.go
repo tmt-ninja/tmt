@@ -84,7 +84,7 @@ func PlainWindows(root home.Root, first Source, rest []Source) (*Source, *Window
 // leaveOutTakenMembers turns the pane of a member that a person took out after
 // this save into a plain one, and marks who had ended before the last save.
 func (d *Document) leaveOutTakenMembers(root home.Root, socket string) {
-	owed, _ := owedOf(root, digestHex([]byte(socket)), tmuxOwed(socket))
+	owed, _ := owedOf(root, storeKey(socket), tmuxOwed(socket))
 	if owed.generation == "" {
 		return
 	}
@@ -121,16 +121,14 @@ func owedOf[S savedCapture[S]](root home.Root, key string, codec owedCodec[S]) (
 	return list, damaged
 }
 
-// SavedStore reads who a store owes. Host is tmux or pty.
+// SavedStore reads who a store owes.
 func SavedStore(root home.Root, host, socket string) StoreNote {
 	if host == builtinStoreKey {
 		list, damaged := owedOf(root, builtinStoreKey, builtinOwed)
 		return list.note(func(s BuiltinSnapshot) uint64 { return s.CapturedAtMs }, damaged)
 	}
-	if host != "tmux" {
-		return StoreNote{}
-	}
-	list, damaged := owedOf(root, digestHex([]byte(socket)), tmuxOwed(socket))
+	address := ServerAddress(host, socket)
+	list, damaged := owedOf(root, storeKey(address), tmuxOwed(address))
 	return list.note(func(s Snapshot) uint64 { return s.CapturedAtMs }, damaged)
 }
 
@@ -187,7 +185,8 @@ func Rest(root home.Root, first Source) []Source {
 		}
 		return rest
 	}
-	list, _ := owedOf(root, digestHex([]byte(first.Socket)), tmuxOwed(first.Socket))
+	address := ServerAddress(first.Host, first.Socket)
+	list, _ := owedOf(root, storeKey(address), tmuxOwed(address))
 	for _, piece := range list.pieces {
 		saved, some := piece.saved.only(lacking)
 		if !some || piece.doubted {
