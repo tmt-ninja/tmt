@@ -229,7 +229,7 @@ import { framedLayout } from './page-layout.js';
 import type { RenderState } from './renderer.js';
 import { localTime } from './expiry.js';
 import { FAILED_MARK, text } from './strings.js';
-import { SharedNotice, useShared } from './share-section.js';
+import { SharedNotice, useShared } from './shared-notice.js';
 import {
   htmlOutlineStripFits,
   pinnedOutlineFits,

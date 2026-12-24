@@ -1,0 +1,61 @@
+import { BrowserAction, BrowserShellNotice } from '@tmt/browser-ui/react';
+import { useEffect, useState } from 'react';
+import type { SharePort, ShareView } from './share-port.js';
+import { text } from './strings.js';
+
+/** How the page here is shared, read when it opens and when `settled` comes back. While it is, the page
+ * here is read-only: the shared one goes on in another place. */
+export function useShared(port: SharePort | undefined, pageId: string, settled: boolean) {
+  const [read, setRead] = useState<{ page: string; shared: ShareView['shared'] }>();
+  useEffect(() => {
+    if (!port || !settled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const read = () =>
+      void port.read(pageId, signal).then(
+        ({ shared }) => !signal.aborted && setRead({ page: pageId, shared }),
+        () => {},
+      );
+    read();
+    // It can be shared from the command line too: whoever comes back from there sees it.
+    addEventListener('focus', read, { signal });
+    return () => controller.abort();
+  }, [port, pageId, settled]);
+  return read?.page === pageId ? (read.shared ?? undefined) : undefined;
+}
+
+/** Above the page here, while the shared one goes on. */
+export function SharedNotice({
+  port,
+  pageId,
+  shared,
+}: {
+  port: SharePort;
+  pageId: string;
+  shared: NonNullable<ShareView['shared']>;
+}) {
+  const [failed, setFailed] = useState(false);
+  const links = shared.addresses.filter(({ client }) => client === 'browser');
+  const link = links.find(({ right }) => right === 'edit') ?? links[0];
+  return (
+    <BrowserShellNotice>
+      <div className="page-shared">
+        <span role="status">{failed ? text.share.unknownOpen : text.share.local}</span>
+        {link && (
+          <BrowserAction
+            type="button"
+            variant="text"
+            label={text.share.openShared}
+            onActivate={() => {
+              setFailed(false);
+              void port.copy(pageId, link.id).then(
+                (url) => window.open(url, '_blank', 'noopener,noreferrer'),
+                () => setFailed(true),
+              );
+            }}
+          />
+        )}
+      </div>
+    </BrowserShellNotice>
+  );
+}
