@@ -601,6 +601,17 @@ it('draws a remembered menu geometry only when every part of it is well formed (
     expect(rememberedMenu(stored, 'colab')).toBeUndefined();
 });
 
+it('offers a browser on another machine only what its entry serves', () => {
+  const away = 'https://desk.tail-example.ts.net';
+  const rail = shellRail(answer, { origin: away, href: `${away}/colab/` });
+  expect(rail.elsewhere).toBe(true);
+  expect(rail.bottom).toEqual([]);
+  const ids = rail.main.map((item) => item.id);
+  expect(ids).toEqual(expect.arrayContaining(['colab', 'design']));
+  for (const id of ['home', 'remote', 'digest']) expect(ids).not.toContain(id);
+  expect(shellRail(answer, { origin, href: `${origin}/` }).elsewhere).toBeUndefined();
+});
+
 it('passes machineName from the shell answer onto the rail model for the pill menu header', () => {
   expect(
     shellRail({ ...answer, machineName: 'ben-macbook' }, { origin, href: `${origin}/` })

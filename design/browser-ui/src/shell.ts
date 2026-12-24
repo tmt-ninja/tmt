@@ -182,6 +182,8 @@ export interface ShellView {
     paired?: boolean;
     machineName?: string;
     homeOwner?: string;
+    /** This browser is on another machine than Remote: the pill names the machine. */
+    elsewhere?: boolean;
   };
   menu?: ShellMenu;
 }
@@ -382,8 +384,12 @@ export function shellRail(
       ? undefined
       : primaries.find((module) => module.homePage === home)?.extension;
   const atHome = home !== undefined && place.href.split(/[?#]/)[0] === home;
+  // Remote serves plain HTTP to its own machine only. Its network entry has no Home, Remote, Digest
+  // or TMT settings, so a browser there is offered none of them (#8762).
+  const elsewhere = place.origin.startsWith('https:');
+  const offered = elsewhere ? modules.filter((module) => !HOST_SERVED.has(module.id)) : modules;
   const main: ShellItem[] = [
-    ...(!homeOwner
+    ...(!homeOwner && !elsewhere
       ? [
           {
             id: 'home',
@@ -395,7 +401,7 @@ export function shellRail(
           },
         ]
       : []),
-    ...modules.map((module) => ({
+    ...offered.map((module) => ({
       id: module.id,
       label: module.label,
       icon: module.icon,
@@ -405,20 +411,23 @@ export function shellRail(
       ...(module.available ? {} : { disabled: true, note: unavailable }),
     })),
   ];
-  const bottom: ShellItem[] = [
-    {
-      id: 'settings',
-      label: 'TMT settings',
-      icon: 'settings',
-      href: `${place.origin}/settings/`,
-      current: settings,
-    },
-  ];
+  const bottom: ShellItem[] = elsewhere
+    ? []
+    : [
+        {
+          id: 'settings',
+          label: 'TMT settings',
+          icon: 'settings',
+          href: `${place.origin}/settings/`,
+          current: settings,
+        },
+      ];
   return {
     main,
     bottom,
     paired: answer !== undefined,
     ...(homeOwner ? { homeOwner } : {}),
+    ...(elsewhere ? { elsewhere } : {}),
     ...(answer?.machineName ? { machineName: answer.machineName } : {}),
   };
 }
@@ -639,9 +648,12 @@ export function mountShell(
   openWord.textContent = 'tmt · ';
   const openModule = document.createElement('span');
   openModule.className = 'tmt-ui-shell-open-module';
+  const openMachine = document.createElement('span');
+  openMachine.className = 'tmt-ui-shell-open-machine';
+  openMachine.hidden = true;
   const openDot = document.createElement('span');
   openDot.className = 'tmt-ui-shell-open-dot';
-  open.append(openMark, openWord, openModule, icon(document, 'chevron-down'), openDot);
+  open.append(openMark, openWord, openModule, openMachine, icon(document, 'chevron-down'), openDot);
   // The menu's head: the TMT mark and wordmark, and its close button.
   const brand = document.createElement('div');
   brand.className = 'tmt-ui-shell-brand';
@@ -723,7 +735,8 @@ export function mountShell(
   const syncPairing = () => {
     const paired = latest.rail.paired === true || remote?.kind === 'confirmed';
     pairing.toggleAttribute('data-paired', paired);
-    pairing.href = remoteHref();
+    if (latest.rail.elsewhere) pairing.removeAttribute('href');
+    else pairing.href = remoteHref();
     const live = remote?.kind === 'confirmed' ? remote.liveSessions : 0;
     pairingText.textContent = `${paired ? 'Paired' : 'Not paired'}${
       live ? ` · ${live} live ${live === 1 ? 'session' : 'sessions'}` : ''
@@ -733,6 +746,7 @@ export function mountShell(
   };
   pairing.onclick = (event) => {
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!pairing.hasAttribute('href')) return;
     setOpen(false);
     if (select?.('remote', pairing.getAttribute('href')!)) event.preventDefault();
   };
@@ -1401,6 +1415,8 @@ export function mountShell(
     const machineName = next.rail.machineName?.trim();
     machine.textContent = machineName ? `· ${machineName}` : '';
     machine.hidden = !machineName;
+    openMachine.textContent = machine.textContent;
+    openMachine.hidden = !machineName || !next.rail.elsewhere;
     syncPairing();
     // Callback identity is not view state, but adding/removing a reorder affordance is.
     const key = JSON.stringify(

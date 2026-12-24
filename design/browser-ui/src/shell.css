@@ -220,6 +220,17 @@
   color: var(--tmt-ui-color-secondary);
   white-space: pre;
 }
+/* On another machine than Remote the pill always names the machine it shows. */
+.tmt-ui-shell-open-machine {
+  max-width: 12ch;
+  overflow: hidden;
+  color: var(--tmt-ui-color-secondary);
+  line-height: normal;
+  text-overflow: ellipsis;
+}
+.tmt-ui-shell-open-machine[hidden] {
+  display: none;
+}
 .tmt-ui-shell-open > .tmt-ui-shell-icon {
   width: var(--tmt-ui-space-m);
   height: var(--tmt-ui-space-m);

@@ -1624,15 +1624,17 @@ function shellRail(answer, place, host) {
 	const home = claimedHome(answer);
 	const homeOwner = home === void 0 ? void 0 : primaries.find((module) => module.homePage === home)?.extension;
 	const atHome = home !== void 0 && place.href.split(/[?#]/)[0] === home;
+	const elsewhere = place.origin.startsWith("https:");
+	const offered = elsewhere ? modules.filter((module) => !HOST_SERVED.has(module.id)) : modules;
 	return {
-		main: [...!homeOwner ? [{
+		main: [...!homeOwner && !elsewhere ? [{
 			id: "home",
 			label: "Home",
 			icon: "house",
 			href: `${place.origin}/`,
 			count: total ? shellCount(total) : void 0,
 			current: path === "/" && !active
-		}] : [], ...modules.map((module) => ({
+		}] : [], ...offered.map((module) => ({
 			id: module.id,
 			label: module.label,
 			icon: module.icon,
@@ -1644,7 +1646,7 @@ function shellRail(answer, place, host) {
 				note: unavailable
 			}
 		}))],
-		bottom: [{
+		bottom: elsewhere ? [] : [{
 			id: "settings",
 			label: "TMT settings",
 			icon: "settings",
@@ -1653,6 +1655,7 @@ function shellRail(answer, place, host) {
 		}],
 		paired: answer !== void 0,
 		...homeOwner ? { homeOwner } : {},
+		...elsewhere ? { elsewhere } : {},
 		...answer?.machineName ? { machineName: answer.machineName } : {}
 	};
 }
@@ -1794,9 +1797,12 @@ function mountShell(root, view, select, layerHost) {
 	openWord.textContent = "tmt · ";
 	const openModule = document.createElement("span");
 	openModule.className = "tmt-ui-shell-open-module";
+	const openMachine = document.createElement("span");
+	openMachine.className = "tmt-ui-shell-open-machine";
+	openMachine.hidden = true;
 	const openDot = document.createElement("span");
 	openDot.className = "tmt-ui-shell-open-dot";
-	open.append(openMark, openWord, openModule, icon(document, "chevron-down"), openDot);
+	open.append(openMark, openWord, openModule, openMachine, icon(document, "chevron-down"), openDot);
 	const brand = document.createElement("div");
 	brand.className = "tmt-ui-shell-brand";
 	brand.innerHTML = brandMarkSvg({ size: 28 });
@@ -1873,7 +1879,8 @@ function mountShell(root, view, select, layerHost) {
 	const syncPairing = () => {
 		const paired = latest.rail.paired === true || remote?.kind === "confirmed";
 		pairing.toggleAttribute("data-paired", paired);
-		pairing.href = remoteHref();
+		if (latest.rail.elsewhere) pairing.removeAttribute("href");
+		else pairing.href = remoteHref();
 		const live = remote?.kind === "confirmed" ? remote.liveSessions : 0;
 		pairingText.textContent = `${paired ? "Paired" : "Not paired"}${live ? ` · ${live} live ${live === 1 ? "session" : "sessions"}` : ""}`;
 		openDot.toggleAttribute("data-paired", paired);
@@ -1881,6 +1888,7 @@ function mountShell(root, view, select, layerHost) {
 	};
 	pairing.onclick = (event) => {
 		if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		if (!pairing.hasAttribute("href")) return;
 		setOpen(false);
 		if (select?.("remote", pairing.getAttribute("href"))) event.preventDefault();
 	};
@@ -2369,6 +2377,8 @@ function mountShell(root, view, select, layerHost) {
 		const machineName = next.rail.machineName?.trim();
 		machine.textContent = machineName ? `· ${machineName}` : "";
 		machine.hidden = !machineName;
+		openMachine.textContent = machine.textContent;
+		openMachine.hidden = !machineName || !next.rail.elsewhere;
 		syncPairing();
 		const key = JSON.stringify([next, next.menu?.groups.map((group) => Boolean(group.reorder))], (_key, value) => value instanceof Element ? value.outerHTML : value instanceof Node ? value.textContent : value);
 		if (key === shown) return;
