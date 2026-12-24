@@ -124,6 +124,25 @@ that does not open is 404, as an MCP client takes 401 for the start of a sign-in
 - **To stop sharing** they end every address, read the page and its files, store them at home, and then remove the page here. Nobody writes
   once the addresses are ended. If reading or storing fails, the page is still here, closed, and they can do it again.
 - Limits are those of [blocks](colab-v1.md#limits), with 8 MiB for a file and 256 MiB for one request.
+- **A Colab that shares** keeps the workspaces with their keys, and its shared pages with their addresses, in `colab/shares.json` (0600). Its
+  panel asks with signed [management requests](colab-v1.md) that name the local page and no revision; `tmt colab share` asks the same operations
+  over the local socket. An agent gets `share ls` only. Each answers `{operationId, share}`:
+
+  | Operation       | Payload                   | More in the answer                                                     |
+  | --------------- | ------------------------- | ---------------------------------------------------------------------- |
+  | `share.read`    | `{}`                      |                                                                        |
+  | `share.start`   | `{workspace}`             |                                                                        |
+  | `share.address` | `{right, client[, name]}` |                                                                        |
+  | `share.end`     | `{address}`               |                                                                        |
+  | `share.copy`    | `{address}`               | `url` instead of `share`; no other answer has it                       |
+  | `share.stop`    | `{}`                      | `saved`, a new page, if the text did not fit into the one it came from |
+
+  `share` is `{shared, workspaces[, goes][, unavailable]}`. `shared` is null or `{workspace, reachable, addresses:[{id, right, client[, name]}]}`;
+  `goes` is what sharing would copy, `{pictures, files, bytes, missing}`. With a name in `missing` nothing is shared.
+
+- **The local page takes no change while it is shared.** An edit, archiving and deleting are refused with `COLAB_SHARED`. The text comes back as one
+  change of the same page, followed by a list of the comments made meanwhile.
+- After a 503 `COLAB_SHARE_UNREACHABLE` it is not known what the service did, and the same request can be made again.
 
 ### Errors
 
