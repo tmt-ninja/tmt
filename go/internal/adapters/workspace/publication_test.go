@@ -12,7 +12,23 @@ import (
 
 func TestWorkspacePublicationPreservesProtectedGenerationAcrossRepeatedShrink(t *testing.T) {
 	root, socket, store := namedFixture(t)
-	legacy := append(snapshotFixture(t, socket, 100, 4), '\n')
+	// Its members can be started, so they are owed.
+	startable := func(at, count int) Snapshot {
+		t.Helper()
+		snapshot, err := DecodeSnapshot(snapshotFixture(t, socket, at, count))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range snapshot.Panes {
+			snapshot.Panes[i].Command = nil
+		}
+		return snapshot
+	}
+	legacy, err := EncodeSnapshot(startable(100, 4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy = append(legacy, '\n')
 	latest := filepath.Join(store, "latest.json")
 	if err := os.WriteFile(latest, legacy, 0600); err != nil {
 		t.Fatal(err)
@@ -21,10 +37,7 @@ func TestWorkspacePublicationPreservesProtectedGenerationAcrossRepeatedShrink(t 
 	original := "g:" + digestHex(legacy)
 	publish := func(at, count int) Snapshot {
 		t.Helper()
-		snapshot, err := DecodeSnapshot(snapshotFixture(t, socket, at, count))
-		if err != nil {
-			t.Fatal(err)
-		}
+		snapshot := startable(at, count)
 		// A name difference is real topology, including when wall time regresses.
 		snapshot.Windows[0].Name += string(rune('a' + at%26))
 		published, err := PublishRecorded(root, snapshot)

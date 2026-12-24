@@ -200,7 +200,7 @@ func TestManualRefreshAdoptsBindingsWhileHelpIsOpen(t *testing.T) {
 	typeText(app, "?")
 	board.Draw(100, 24)
 	board.Apply(job.Run(core))
-	if board.Refresh() != nil || !bufferContains(board.Draw(100, 24), "show effective scoped bindings") {
+	if board.Refresh() != nil || !bufferContains(board.Draw(100, 24), "show the keys that work here") {
 		t.Fatal("missing refreshed help")
 	}
 	pressKey(app, tui.KeyEsc, 0)

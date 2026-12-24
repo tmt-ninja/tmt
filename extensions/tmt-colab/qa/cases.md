@@ -170,6 +170,20 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** The heading keeps its final title. The draft keeps its text and recipient until
   Send. After reload there is one message and one reply.
 
+### QA-059 Undo beside another person's typing
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page of blocks in two tabs. Give one paragraph a link and a bold word.
+  2. In the first tab type inside a word before the link. In the second tab type at the start of
+     the same paragraph. Undo in the first tab, then redo.
+  3. In the first tab type a few new words. In the second tab type in the middle of them. Undo in
+     the first tab.
+  4. Reload both tabs.
+- **Expected:** The link and the bold stay on the words they were on. In step 3 the first tab's
+  words go and the second tab's stay. Both tabs show the same after the reload.
+
 ### QA-027 Type for a long time without a pause
 
 - **Kind:** functional
@@ -490,6 +504,24 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** The notice appears once. About keeps the same recovery date after dismissal.
   The original content and both edits survive, and the page stays editable.
 
+### QA-063 Go on reading pages after one page took too long
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Keep the computer busy, for example with a large build, and open Colab with several pages.
+  2. Open a long page, so that reading it passes its time limit.
+  3. When the computer is calm again, open the other pages, edit one and reload it.
+- **Expected:** The other pages open and save without a restart of Colab. The long page opens too
+  when the computer has time for it. No process of an earlier read is left over.
+- **Reproduce:** The gap is short, so give the clean-up of a stopped read no time: set `cleanup` in
+  `go/internal/invoke/run.go` to 0, let one read pass its deadline, then send 50 more. Without the
+  fix all 50 are refused with "Colab decoder cleanup is unconfirmed"; with it all 50 are answered.
+- **Automated by:** `TestAChildThatEndsLateBlocksOnlyUntilThen` in
+  `go/internal/adapters/colabdecoder` and `TestAChildThatEndsAfterTheCleanupBudgetIsStillReaped`
+  in `go/internal/invoke`.
+- **Origin:** #9075
+
 ### QA-032 Type in Chat while comments are being resolved
 
 - **Kind:** performance
@@ -595,6 +627,19 @@ IDs are never reused. A removed case leaves a gap.
   opens in its own tab and shows at once. A page that is open already is shown, not opened twice. Escape
   returns to "+". Once a page's heading has scrolled away, its state and to-do count show at the right
   end of the bar, and no tab moves.
+
+### QA-046 Put open tabs in another order
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. On a wide window, open eight pages in tabs. Drag the first tab two places to the right. Drag another
+     one and press Escape before you let go. Click a tab without moving the pointer.
+  2. Focus a tab and press Ctrl+Shift+Right, then Ctrl+Shift+Left. Reload. Open another tab, then go Back.
+  3. On a phone, open the tabs button and use Move up and Move down in a row's menu.
+- **Expected:** With a mouse, the press opens the tab, as in a browser, and the drag moves it. The other
+  tabs make room and nothing else moves. A tab let go before its page has loaded keeps its new place, and
+  the page opens. Escape puts the tab back in its place, and its page stays open. The order stays after a reload.
 
 ## Page store and backup
 

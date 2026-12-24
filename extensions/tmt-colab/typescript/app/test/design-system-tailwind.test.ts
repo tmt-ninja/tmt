@@ -5,6 +5,7 @@ import {
   type DesignSystemBundle,
   type DesignSystemSource,
 } from '../src/design-system.js';
+import { pageMarkup } from '../src/page-markup.js';
 
 function fakeDomParser(): typeof DOMParser {
   return class {
@@ -123,7 +124,7 @@ const sampleSource: DesignSystemSource = {
 
 it('fast-paths script-free pages with zero DS tags to tokens-only CSS and zero runtime chunks (#8043)', async () => {
   const ds = await loadDesignSystem(
-    '<meta name="tmt-ds" content="acme"><div class="hero">Plain HTML</div>',
+    pageMarkup('<meta name="tmt-ds" content="acme"><div class="hero">Plain HTML</div>'),
     sampleSource,
   );
   expect(ds?.script).toBe('');
@@ -135,7 +136,7 @@ it('fast-paths script-free pages with zero DS tags to tokens-only CSS and zero r
 
 it('tree-shakes DS components to the requires closure on script-free pages and keeps all on scripted pages (#8043)', async () => {
   const ds = await loadDesignSystem(
-    '<meta name="tmt-ds" content="acme"><acme-card>Hello</acme-card>',
+    pageMarkup('<meta name="tmt-ds" content="acme"><acme-card>Hello</acme-card>'),
     sampleSource,
   );
   expect(ds?.script).toContain('"acme-card"');
@@ -148,7 +149,7 @@ it('tree-shakes DS components to the requires closure on script-free pages and k
   expect(ds?.runtimeChunks).toEqual(['base', 'react']);
 
   const scripted = await loadDesignSystem(
-    '<meta name="tmt-ds" content="acme"><div onclick="noop()">Hi</div>',
+    pageMarkup('<meta name="tmt-ds" content="acme"><div onclick="noop()">Hi</div>'),
     sampleSource,
   );
   expect(scripted?.script).toContain('"acme-card"');

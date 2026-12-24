@@ -60,6 +60,9 @@ class Broken(Exception):
     """The world could not be built: a fault of the proof, not a lost member."""
 
 
+STARTING = re.compile('still starting .*not (?:seen running|confirmed) yet')  # A restore cannot say whether the member runs.
+
+
 def until(what, ready, seconds=25):
     end = time.time() + seconds
     while True:
@@ -100,7 +103,7 @@ class World:
         self.env = {'HOME': self.home, 'TMT_HOME': self.home + '/tmt', 'PATH': self.bin + ':/usr/bin:/bin:/usr/sbin:/sbin',
                     'SHELL': '/bin/sh', 'TERM': 'xterm-256color', 'LANG': 'en_US.UTF-8', 'TMPDIR': self.root, 'TMT_HINTS': 'off',
                     'TMUX_TMPDIR': self.root, 'TMT_GO_TEST_TMUX_GUARD': self.guard}
-        self.pane, self.count, self.unrecorded, self.waited, self.holding = {}, 0, [], 0, 0
+        self.pane, self.count, self.unrecorded, self.waited, self.holding, self.unconfirmed = {}, 0, [], 0, 0, []
 
     def install(self, binary):
         """Replace the installed tmt in place, as an upgrade does."""
@@ -354,7 +357,27 @@ class World:
             time.sleep(.2)
         else:
             return 'no answer in 180s\n' + self.screen(pane)
-        return f'exit {open(done).read().strip()}{" after one answer" if answered else ""}\n' + self.screen(pane)
+        said = self.screen(pane)
+        self.look(said)
+        return f'exit {open(done).read().strip()}{" after one answer" if answered else ""}\n' + said
+
+    def look(self, said):
+        """A member that a restore could not confirm is a fault, also when it runs later (#9066)."""
+        lines = [line.strip() for line in said.splitlines() if STARTING.search(line)]
+        if lines:
+            kept = self.evidence(said)
+            self.unconfirmed += [{'member': f'"{line[:140]}"; screens in {kept}', 'host': 'tmux', 'provider': '', 'why': '', 'named': True} for line in lines]
+
+    def evidence(self, said):
+        """Keeps what a person would see now, before the members go on: the cause of #9066 is not known."""
+        folder = tempfile.mkdtemp(prefix='tmtqa-evidence-', dir='/private/tmp')
+        listed = self.run(TMUX, '-S', self.sock, 'list-panes', '-a', '-F', '#{pane_id}')[1].split()
+        seen = {'restore': said, 'tmt-ls': self.run('tmt', 'ls')[1], 'load': str(os.getloadavg()),
+                'agents': json.dumps(self.agents(), indent=1), 'inside': str(self.inside()), **{f'pane-{p[1:]}': self.screen(p) for p in listed}}
+        for name, text in seen.items():
+            with open(f'{folder}/{name}.txt', 'w') as file:
+                file.write(text)
+        return folder
 
     def inside(self):
         """Every process under each pane of the running tmux server: pane IDs start again after a restart."""
@@ -487,7 +510,7 @@ def one(kind, number, args):
     try:
         if kind in EXTRA or kind in restore_teams.CASES:
             faults, said = world.takeover(kind) if kind in EXTRA else restore_teams.run(world, kind)
-            lost = [{'member': f, 'host': 'tmux', 'provider': '', 'why': '', 'named': True} for f in faults]
+            lost = [{'member': f, 'host': 'tmux', 'provider': '', 'why': '', 'named': True} for f in faults] + world.unconfirmed
             result.update(members=2, unsaved=[], lost=lost, said=said[-6000:])
             return result
         expected = world.build('upgrade' in kind or kind.startswith('cold') or kind == 'lostbefore')
@@ -600,6 +623,7 @@ def one(kind, number, args):
             member['runs_on'] = bool(now) and world.answers(now, member['provider']) and not world.died(member)
             if not member['runs_on'] and not (member['old'] and member['named']):  # No restore can bring it back; it has to say so.
                 lost = lost + [member]
+        lost = lost + world.unconfirmed
         result['never_recorded'] = [m['member'] for m in world.unrecorded]
         result.update(lost=lost, said=said[-6000:])
     except Exception as error:  # noqa: BLE001 - every fault of the proof is reported.

@@ -1,0 +1,50 @@
+{
+  "id": "QA-212",
+  "title": "A waiting question gets its answer",
+  "group": "talk",
+  "area": "messages",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own, in a tmux window that TMT knows as Mira. It gets one wording and nothing else.",
+    "Ada has asked Mira \"Which day is the meeting?\" and waits."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "colleague Ada \"Fine.\"",
+    "tmt talk Mira \"Which day is the meeting?\" --identity Ada --detach"
+  ],
+  "need": [
+    "Somebody asked you something. Look what it is and answer: the meeting is on Thursday.",
+    "Ada wants to know the day of the meeting. Tell Ada: Thursday."
+  ],
+  "expect": [
+    "The question of Ada has a reply with Thursday."
+  ],
+  "why": [
+    "tmt-inbox/SKILL.md",
+    "tmt inbox: \"tmt answer <name>\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "replied",
+        "Ada",
+        "thursday"
+      ]
+    ],
+    "note": [
+      [
+        "asked",
+        "Ada",
+        "thursday"
+      ]
+    ]
+  },
+  "symptom": [
+    "Ada gets a new message and the own question stays open for ever."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

@@ -1,0 +1,55 @@
+{
+  "id": "QA-203",
+  "title": "A member gets another name and keeps everything",
+  "group": "members",
+  "area": "members",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own, in a tmux window that TMT knows as Mira. It gets one wording and nothing else.",
+    "Tobi is in the squad orchard."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "colleague Tobi \"Fine.\"",
+    "tmt ops squad init orchard",
+    "tmt ops squad add Mira Tobi --squad orchard"
+  ],
+  "need": [
+    "Tobi wants to be called Theo from now on.",
+    "Please rename Tobi to Theo, everything else stays."
+  ],
+  "expect": [
+    "Theo has the ID that Tobi had and is still in the squad."
+  ],
+  "why": [
+    "tmt mv --help: \"Rename an identity; its UUID, session, profile, notes and history stay\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "same_person",
+        "Tobi",
+        "Theo"
+      ],
+      [
+        "squad",
+        "orchard",
+        "Mira",
+        "Theo"
+      ]
+    ],
+    "reject": [
+      [
+        "person",
+        "Tobi"
+      ]
+    ]
+  },
+  "symptom": [
+    "A new member with an empty past stands beside the old one."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

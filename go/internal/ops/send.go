@@ -47,6 +47,16 @@ const (
 	feedbackWaiting
 )
 
+// waits: nothing reached the agent yet.
+func (f *deliveryFeedback) waits() bool {
+	return f != nil && (f.state == feedbackSent || f.state == feedbackBatched || f.state == feedbackWaiting)
+}
+
+// handedOver: Core said that the agent has the message.
+func (f *deliveryFeedback) handedOver() bool {
+	return f != nil && (f.state == feedbackDelivered || f.state == feedbackWorking || f.state == feedbackAnswered)
+}
+
 func readFeedbackState(value any) feedbackState {
 	text, _ := Str(value)
 	return map[string]feedbackState{"sent": feedbackSent, "batched": feedbackBatched, "delivered": feedbackDelivered,

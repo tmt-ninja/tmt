@@ -3,7 +3,7 @@
 Each case gets a private World of restore_proof.py and returns (faults, what TMT said); no fault is right.
 The rule behind all of them: after a restart, one plain restore brings back every member that was saved
 and was not taken out on purpose, once, on the host where it was last."""
-import glob, json, os, re, time
+import glob, json, os, re, sqlite3, time
 
 WAIT = 25
 
@@ -159,7 +159,9 @@ def answered(w, asked):
                 w.type(pane, '')
                 waiting.discard(pane)
         time.sleep(.05)
-    return '\n'.join(w.screen(pane) for pane, _ in asked)
+    said = '\n'.join(w.screen(pane) for pane, _ in asked)
+    w.look(said)
+    return said
 
 
 def together(w):
@@ -206,6 +208,38 @@ def interrupted(w):
     return faults, f'started before the interrupt: {reached}\n{first}\n===== typed again\n{said}'
 
 
+def locked(w):
+    """The store takes no write for 4.5 s while the members start: longer than one start waits (#9066)."""
+    members = team(w, *((f'T{n}', 'tmux') for n in range(1, 17)))
+    w.kill_all()
+    asked = [ask(w, 0)]
+    pane, end = asked[0][0], time.time() + 40
+    while time.time() < end and not w.agents():
+        if 'Which one?' in (w.screen(pane).rstrip().splitlines() or [''])[-1]:
+            w.type(pane, '')
+        time.sleep(.05)
+    store = sqlite3.connect(w.home + '/tmt/tmt.db', isolation_level=None, timeout=10)
+    try:
+        store.execute('BEGIN IMMEDIATE')
+        early = len(w.agents())
+        time.sleep(4.5)
+        store.execute('ROLLBACK')
+    finally:
+        store.close()
+    if early == len(members):
+        raise RuntimeError('not tested: the lock came too late, everybody runs')
+    said = answered(w, asked)
+    faults = judge(w, members)
+
+    def unrecorded():
+        rows = dict(w.query('SELECT i.name, b.runtime_pid FROM identities i JOIN bindings b ON b.identity_id = i.id'))
+        return [name for name, m in members.items() if rows.get(name) not in [agent['pid'] for agent in running(w, m)]]
+    settled(w, lambda: not unrecorded(), 20)
+    if unrecorded():
+        faults.append(f'they run, but TMT does not know it: {unrecorded()}')
+    return faults, f'{early} agents ran when the lock began\n{said}\n{w.run("tmt", "ls")[1]}'
+
+
 def pruned(w):
     """New members and many saves come before the restore, in the same hour; the old team must still be there."""
     members = team(w, ('Old1', 'tmux'), ('Old2', 'tmux'))
@@ -237,17 +271,17 @@ def unknown(w):
 
 
 def midreboot(w):
-    """A restore on a busy computer stops in the middle, the part that runs is saved, and then the whole computer restarts."""
-    members = team(w, *((f'T{n}', 'tmux') for n in range(1, 7)), *((f'P{n}', 'pty') for n in range(1, 3)))
+    """Codex cannot start during the restore, as in the middle of its update. The person works on with the others, and then
+    the whole computer restarts. Codex is well again by then."""
+    members = team(w, *((f'T{n}', 'tmux') for n in (1, 2, 3, 4, 5, 7)), *((f'P{n}', 'pty') for n in (1, 3)))
     w.kill_all()
-    w.slow(.4)
+    os.rename(w.bin + '/codex', w.bin + '/codex.away')
     first = w.restore()
-    w.slow(0)
-    time.sleep(4)
+    os.rename(w.bin + '/codex.away', w.bin + '/codex')
     ran = [name for name, m in members.items() if running(w, m)]
-    if not 4 <= sum(name[0] == 'T' for name in ran) < 6:  # More than half, so that the part counts as a whole team.
+    if sorted(ran) != ['P1', 'P3', 'T1', 'T3', 'T5', 'T7']:  # Four of six in tmux: the part counts as a whole team.
         raise RuntimeError(f'not tested: the first restore started {ran}')
-    for name in ran:  # The person works on with the ones that run, and starts one more.
+    for name in ran:
         pane = (w.member(name) or {}).get('pane')
         if members[name]['host'] == 'tmux' and pane:
             w.type(pane, 'hello')
@@ -257,7 +291,10 @@ def midreboot(w):
     before = saved(w)
     w.kill_all()
     said = w.restore()
-    return judge(w, members), f'ran before the reboot: {ran}\n{first}\n{before}\n===== after the reboot\n{said}'
+    faults = judge(w, members)
+    if first.startswith('exit 0'):
+        faults.append('the first restore ends with exit 0 although T2 and T4 do not run')
+    return faults, f'ran before the reboot: {ran}\n{first}\n{before}\n===== after the reboot\n{said}'
 
 
 def by_hand(w, faults, said):
@@ -279,5 +316,5 @@ def run(w, kind):
 
 CASES = {'partial': partial, 'newteam': newteam, 'unboundtmux': unbound('tmux'), 'unboundpty': unbound('pty'), 'moved': moved,
          'badlatest': damaged('latest'), 'badoldest': damaged('oldest'), 'badnewest': damaged('newest'), 'badindex': damaged('index'),
-         'together': together, 'interrupted': interrupted,
+         'together': together, 'interrupted': interrupted, 'locked': locked,
          'pruned': pruned, 'unknown': unknown, 'midreboot': midreboot}

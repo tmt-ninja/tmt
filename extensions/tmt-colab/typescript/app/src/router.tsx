@@ -141,6 +141,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type ReactNode,
   type Ref,
 } from 'react';
@@ -872,6 +873,29 @@ function useFailedPageTabs(pageId: string | undefined) {
   }, [unread, transport, space]);
   return documents;
 }
+/** The page search of a window that shows a route: its result opens in this router. */
+function PageSearch(
+  props: Omit<
+    ComponentProps<typeof QuickSwitcherHost>,
+    'transport' | 'space' | 'navigate' | 'pageHref'
+  >,
+) {
+  const router = useRouter();
+  const { transport, space } = router.options.context as AppContext;
+  return (
+    <QuickSwitcherHost
+      {...props}
+      transport={transport}
+      space={space}
+      navigate={(pageId) => router.navigate({ to: '/pages/$pageId', params: { pageId } })}
+      pageHref={(pageId) =>
+        router.history.createHref(
+          router.buildLocation({ to: '/pages/$pageId', params: { pageId } }).publicHref,
+        )
+      }
+    />
+  );
+}
 const root = createRootRouteWithContext<AppContext>()({
   // The document tabs belong to the window, so every route keeps them (#7522).
   validateSearch: tabSearch,
@@ -901,16 +925,24 @@ const root = createRootRouteWithContext<AppContext>()({
       }
     }, []);
     const hostSlot = useContext(ShellHostSlot);
-    const documents = useFailedPageTabs(
-      opening && hostSlot ? pathname.slice('/pages/'.length).split('/')[0] : undefined,
-    );
+    const failedPage =
+      opening && hostSlot ? pathname.slice('/pages/'.length).split('/')[0] : undefined;
+    const documents = useFailedPageTabs(failedPage);
     // Inside the TMT web app the error view keeps the host's header slot, like every other view (#4373).
     const inHost = (view: ReactNode) =>
       hostSlot ? (
         <HostedShell slot={hostSlot} menu={undefined}>
           <DocumentTabsContext.Provider value={documents}>
             <SharedTopBar value={hostSlot.topBarReady()}>
-              <DocumentStrip />
+              {/* "+" stays: a reader stopped here wants another page. */}
+              <PageSearch
+                pageId={failedPage}
+                routeKey={pathname}
+                allowed={failedPage !== undefined}
+                shortcut={false}
+              >
+                <DocumentStrip />
+              </PageSearch>
               {view}
             </SharedTopBar>
           </DocumentTabsContext.Provider>
@@ -1422,7 +1454,6 @@ const blocked = createRoute({
 function Shell() {
   const { transport, space } = root.useRouteContext();
   useIdleDialogs(!!transport.management);
-  const router = useRouter();
   // The header, main and footer follow the screen that is drawn, not the location the router is
   // loading: they switch with the new content, never over the old one (#5911). While a slow page
   // draws its opening frame, that frame is the screen.
@@ -1443,19 +1474,11 @@ function Shell() {
   if (pathname === '/design' || pathname.startsWith('/design/')) return <Outlet />;
   return (
     <RemotePresenceProvider owner={transport.remotePresence}>
-      <QuickSwitcherHost
-        transport={transport}
-        space={space}
+      <PageSearch
         pageId={isPage ? pathname.slice('/pages/'.length) : undefined}
         routeKey={pathname}
         allowed={ownShell || isPage || isWork}
         shortcut={!sharedSearch}
-        navigate={(pageId) => router.navigate({ to: '/pages/$pageId', params: { pageId } })}
-        pageHref={(pageId) =>
-          router.history.createHref(
-            router.buildLocation({ to: '/pages/$pageId', params: { pageId } }).publicHref,
-          )
-        }
       >
         <ColabShell transport={transport} space={space}>
           {/* The list names its own scope; a page draws its own header. */}
@@ -1488,7 +1511,7 @@ function Shell() {
             <footer>{text.adapter}</footer>
           )}
         </ColabShell>
-      </QuickSwitcherHost>
+      </PageSearch>
     </RemotePresenceProvider>
   );
 }
@@ -1715,6 +1738,36 @@ function locateBlockAnchor(
 const pageBlockHref = (routing: PageRouting) => (page: string, block: string) =>
   `${new URL(routing.pageHref(page), window.location.href).href}#block-${block}`;
 
+/** What an opened page shows before its connection publishes. */
+const snapshotView = (snapshot: PageSnapshot): PageView => ({
+  discussionPending: snapshot.discussionPending,
+  attachmentsReady: snapshot.attachmentsReady,
+  pageType: snapshot.pageType,
+  blocks: snapshot.blocks,
+  todoNumbers: snapshot.todoNumbers,
+  convertedAt: snapshot.convertedAt,
+  shell: snapshot.shell,
+  work: snapshot.work,
+  owner: snapshot.owner,
+  priority: snapshot.priority,
+  next: snapshot.next,
+  blocked: snapshot.blocked,
+  archived: snapshot.archived,
+  source: snapshot.source,
+  title: snapshot.title,
+  icon: snapshot.icon,
+  originalAuthor: snapshot.originalAuthor,
+  creator: snapshot.creator,
+  questions: snapshot.questions,
+  creationRecipient: snapshot.creationRecipient,
+  layout: snapshot.layout,
+  layoutReason: snapshot.layoutReason,
+  publisherAgent: snapshot.publisherAgent,
+  ownData: snapshot.ownData ?? false,
+  own: snapshot.own,
+  asks: snapshot.asks,
+  threads: snapshot.threads,
+});
 function OpenPage({
   transport,
   space,
@@ -1874,38 +1927,13 @@ function OpenPage({
   const [pinRequest, setPinRequest] = useState<PagePinRequest>();
   const requestPin = (action: PagePinRequest['action']) =>
     setPinRequest((previous) => ({ id: (previous?.id ?? 0) + 1, action }));
-  // The binding `view` was taken from. For one render after a reopen the page holds the new
-  // binding beside the old one's view, which says nothing about what the new one can read (#7402).
-  const [viewBinding, setViewBinding] = useState(snapshot.binding);
-  const [view, setView] = useState<PageView>({
-    discussionPending: snapshot.discussionPending,
-    attachmentsReady: snapshot.attachmentsReady,
-    pageType: snapshot.pageType,
-    blocks: snapshot.blocks,
-    todoNumbers: snapshot.todoNumbers,
-    convertedAt: snapshot.convertedAt,
-    shell: snapshot.shell,
-    work: snapshot.work,
-    owner: snapshot.owner,
-    priority: snapshot.priority,
-    next: snapshot.next,
-    blocked: snapshot.blocked,
-    archived: snapshot.archived,
-    source: snapshot.source,
-    title: snapshot.title,
-    icon: snapshot.icon,
-    originalAuthor: snapshot.originalAuthor,
-    creator: snapshot.creator,
-    questions: snapshot.questions,
-    creationRecipient: snapshot.creationRecipient,
-    layout: snapshot.layout,
-    layoutReason: snapshot.layoutReason,
-    publisherAgent: snapshot.publisherAgent,
-    ownData: snapshot.ownData ?? false,
-    own: snapshot.own,
-    asks: snapshot.asks,
-    threads: snapshot.threads,
-  });
+  // Keep each view with the snapshot that supplied it. A tab change must draw its own tree
+  // immediately, before the subscription runs, or every arriving block looks edited (#9038).
+  const [shown, setShown] = useState(() => ({ snapshot, view: snapshotView(snapshot) }));
+  const current = shown.snapshot === snapshot ? shown : { snapshot, view: snapshotView(snapshot) };
+  if (current !== shown) setShown(current);
+  const { view } = current;
+  const viewBinding = current.snapshot.binding;
   /** Rename from the title row (#6709): the reason it was not saved, or nothing once it was. */
   async function renamePage(draft: string): Promise<string | undefined> {
     const binding = snapshot.binding;
@@ -2123,31 +2151,8 @@ function OpenPage({
       : undefined;
   useEffect(() => {
     sourceDraft.adoptSnapshot(snapshot);
-    setView({
-      discussionPending: snapshot.discussionPending,
-      attachmentsReady: snapshot.attachmentsReady,
-      pageType: snapshot.pageType,
-      blocks: snapshot.blocks,
-      convertedAt: snapshot.convertedAt,
-      shell: snapshot.shell,
-      work: snapshot.work,
-      archived: snapshot.archived,
-      source: snapshot.source,
-      title: snapshot.title,
-      icon: snapshot.icon,
-      originalAuthor: snapshot.originalAuthor,
-      creator: snapshot.creator,
-      questions: snapshot.questions,
-      creationRecipient: snapshot.creationRecipient,
-      layout: snapshot.layout,
-      layoutReason: snapshot.layoutReason,
-      publisherAgent: snapshot.publisherAgent,
-      ownData: snapshot.ownData ?? false,
-      own: snapshot.own,
-      asks: snapshot.asks,
-      threads: snapshot.threads,
-    });
-    setViewBinding(snapshot.binding);
+    // The first publication shares what it has in common with this page, not with the one before.
+    latest.current = snapshotView(snapshot);
     connectionOwner.reset();
     let firstView = true;
     const unsubscribe = snapshot.binding?.subscribe(
@@ -2164,7 +2169,9 @@ function OpenPage({
           replyObserver.baselineFirstView(next);
         }
         latest.current = next;
-        setView(next);
+        setShown((previous) =>
+          previous.snapshot === snapshot ? { snapshot, view: next } : previous,
+        );
         sourceDraft.adoptUpdate(value.source);
       },
       (error) => connectionOwner.report(error),

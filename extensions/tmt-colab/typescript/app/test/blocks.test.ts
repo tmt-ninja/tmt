@@ -22,6 +22,18 @@ it.each(vectors.autolink)('autolinks: $name', ({ text, links, ...rest }) => {
   expect(autolinks(text, marks)).toEqual(links);
 });
 
+it('counts scalars across skipped tokens, marked links and mixed closing brackets', () => {
+  const before = '😀prefixhttps://no.test\u0085[http://a/🦉] ';
+  const link = 'https://b/(子)[🎨]';
+  const text = before + '("' + link + '])!\u3000https://c';
+  const from = [...before].length + 2;
+  const to = from + [...link].length;
+  expect(autolinks(text, [{ mark: 'code', from: 24, to: 25 }])).toEqual([
+    { from, to, value: link },
+    { from: to + 4, to: to + 13, value: 'https://c' },
+  ]);
+});
+
 // Inline Markdown a writer converts (#7218), the same cases the native `RichText::markdown` runs.
 it.each(vectors.markdown)('markdown: $name', (vector) => {
   const { text, expect: expected } = vector;

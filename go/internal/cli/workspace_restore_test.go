@@ -63,8 +63,10 @@ func TestWorkspaceRestorePreflightRequiresExactShrinkConsentWithoutHostEffects(t
 		Sessions: []workspace.SnapshotSession{{ID: "$1", Name: "work",
 			Windows: []workspace.SnapshotLink{{Index: 0, Window: "@1", Active: true}}}},
 		Panes: []workspace.SnapshotPane{
-			{ID: "%1", Window: "@1", Cwd: root.Dir, Width: 39, Height: 24},
-			{ID: "%2", Window: "@1", Cwd: root.Dir, Left: 40, Width: 40, Height: 24},
+			{ID: "%1", Window: "@1", Cwd: root.Dir, Width: 39, Height: 24,
+				Identity: &workspace.SnapshotIdentity{ID: "stays", Name: "stays", Lifetime: "saved", Binding: "one"}},
+			{ID: "%2", Window: "@1", Cwd: root.Dir, Left: 40, Width: 40, Height: 24,
+				Identity: &workspace.SnapshotIdentity{ID: "lost", Name: "lost", Lifetime: "saved", Binding: "two"}},
 		},
 	}
 	large := legacy("80x24,0,0{39x24,0,0,1,40x24,40,0,2}")
@@ -103,7 +105,7 @@ func TestWorkspaceRestorePreflightRequiresExactShrinkConsentWithoutHostEffects(t
 	if refused != nil {
 		t.Fatalf("pinned shrink refused = %+v", refused)
 	}
-	if panes, agents := prepared.Counts(); panes != 1 || agents != 0 {
+	if panes, agents := prepared.Counts(); panes != 1 || agents != 1 {
 		t.Fatalf("wrong admitted snapshot: %d panes, %d agents", panes, agents)
 	}
 	if _, err := os.Lstat(socket); !os.IsNotExist(err) {

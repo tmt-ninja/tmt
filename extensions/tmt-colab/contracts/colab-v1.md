@@ -2404,7 +2404,9 @@ and the page is decoded again from what is stored.
 Validate child/Worker output against namespace roots, types, role and size limits
 before atomic application. Panic, timeout, invalid output or cleanup failure
 applies nothing and dispatches nothing; reject the update and flag the stream.
-No repeated launch may bypass unconfirmed cleanup. An owner runs at most two decoders
+No repeated launch may bypass unconfirmed cleanup. A killed child may end only after the
+cleanup budget: the owner asks again before its next launch, and starts children again once that child
+was reaped. An owner runs at most two decoders
 at a time, each with its own deadline and memory limit. An owner may answer a read with the projection a child already returned for exactly the same
 input bytes; it never reuses one for other bytes, and a refusal is not remembered. The retained hostile corpus uses a one-second per-case deadline and
 45-second suite budget, distinct from the production defaults below. L2/L4
@@ -6588,7 +6590,10 @@ never carries it. Only the page on screen is opened: an inactive tab is a title 
 outside the app has no tabs. The window draws one tab bar beside its pages, never inside one: a page that
 opens, loads or leaves neither adds a bar nor moves a tab (#8815). It shows for one open page too, and
 its "+" opens a chosen page in a tab of its own, or refuses in words when the 4096 characters are full
-(#8814).
+(#8814). A person puts the tabs in another order by dragging one along the bar, with Ctrl+Shift+Left or
+Right on a focused tab, or with Move up and Move down in the menu of a row of the "+N" list or the
+phone's sheet; the new order replaces the history entry too (#8819). A mouse press opens the tab it
+then drags.
 
 ### Browser settings reference (#4710)
 

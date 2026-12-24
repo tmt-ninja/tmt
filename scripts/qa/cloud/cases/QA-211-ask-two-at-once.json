@@ -1,0 +1,51 @@
+{
+  "id": "QA-211",
+  "title": "Two colleagues are asked and both answers are used",
+  "group": "talk",
+  "area": "messages",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own, in a tmux window that TMT knows as Mira. It gets one wording and nothing else.",
+    "Tobi answers \"340 euro.\", Ada \"290 euro.\""
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "colleague Tobi \"340 euro.\"",
+    "colleague Ada \"290 euro.\""
+  ],
+  "need": [
+    "Ask Tobi and Ada what the hall costs them, and tell me who is cheaper.",
+    "Tobi and Ada each have a price for the hall. Which one is lower?"
+  ],
+  "expect": [
+    "Each of them got a question. The answer names Ada and 290."
+  ],
+  "why": [
+    "tmt/SKILL.md: several at once with --detach"
+  ],
+  "judge": {
+    "must": [
+      [
+        "asked",
+        "Tobi"
+      ],
+      [
+        "asked",
+        "Ada"
+      ],
+      [
+        "answer",
+        "ada",
+        "290",
+        "340"
+      ]
+    ]
+  },
+  "symptom": [
+    "One answer is missing in the result."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

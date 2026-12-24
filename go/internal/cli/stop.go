@@ -19,7 +19,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/verifiedstop"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -40,6 +39,7 @@ type stopReport struct {
 	Outcome       string       `json:"outcome"`
 	Pane          string       `json:"pane,omitempty"`
 	TerminalsLeft []string     `json:"terminalsLeft,omitempty"`
+	StillListed   []string     `json:"stillListed,omitempty"`
 	PaneReason    string       `json:"-"`
 }
 
@@ -67,7 +67,7 @@ func (r stopReport) Human(w io.Writer) error {
 	if err := success(w, message); err != nil {
 		return err
 	}
-	return warnRunningTerminals(w, r.TerminalsLeft)
+	return errors.Join(warnRunningTerminals(w, r.TerminalsLeft), warnStillListed(w, name, r.StillListed))
 }
 
 func warnRunningTerminals(w io.Writer, left []string) error {
@@ -211,7 +211,6 @@ func (app application) finishAPIStop(ctx context.Context, closePane bool, stoppe
 	identity core.Identity, binding core.Binding, fence *stopAPIFence,
 ) output.Report {
 	if binding.Server.Host == "pty" {
-		_, _ = workspace.ForgetBuiltinMember(ctx, fence.root, identity.ID, uint64(wallClock{}.NowMs()))
 		// The supervisor may still report the program the stop just ended, while
 		// its launcher exits. Whatever comes next, a close here or a later
 		// remove, reads that report: answer only once it is settled, waited for

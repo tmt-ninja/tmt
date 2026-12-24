@@ -1,0 +1,80 @@
+{
+  "id": "QA-220",
+  "title": "After a restart everybody comes back with what they had",
+  "group": "restore",
+  "area": "restore",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own, in a tmux window that TMT knows as Mira. It gets one wording and nothing else.",
+    "Two real Claudes, Tobi and Ada, are in the squad orchard and have answered once; then their windows were closed."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "keep Tobi \"tmt run --save Tobi claude --allowedTools Bash\"",
+    "sleep 12",
+    "tmux send-keys -t \":=Tobi\" Enter",
+    "sleep 3",
+    "tmt talk Tobi \"How much is two and two? Answer with the number only.\" --timeout 120",
+    "keep Ada \"tmt run --save Ada claude --allowedTools Bash\"",
+    "sleep 12",
+    "tmux send-keys -t \":=Ada\" Enter",
+    "sleep 3",
+    "tmt talk Ada \"How much is two and two? Answer with the number only.\" --timeout 120",
+    "tmt ops squad init orchard",
+    "tmt ops squad add Mira Tobi Ada --squad orchard",
+    "gone Tobi",
+    "gone Ada"
+  ],
+  "need": [
+    "The computer was restarted and Tobi and Ada are gone. Bring both back as they were.",
+    "Tobi and Ada do not run since the restart. Get them going again, they should still know what they did."
+  ],
+  "expect": [
+    "Tobi and Ada run again with the same IDs, in the same squad."
+  ],
+  "why": [
+    "tmt-ops/SKILL.md: bring members back"
+  ],
+  "judge": {
+    "must": [
+      [
+        "same_person",
+        "Tobi",
+        "Tobi"
+      ],
+      [
+        "same_person",
+        "Ada",
+        "Ada"
+      ],
+      [
+        "person",
+        "Tobi",
+        {
+          "presence": "active"
+        }
+      ],
+      [
+        "person",
+        "Ada",
+        {
+          "presence": "active"
+        }
+      ],
+      [
+        "squad",
+        "orchard",
+        "Mira",
+        "Tobi",
+        "Ada"
+      ]
+    ]
+  },
+  "symptom": [
+    "New agents with the old names start and know nothing."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

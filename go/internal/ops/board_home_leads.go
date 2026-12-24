@@ -173,7 +173,7 @@ func waitingFrom(item *Object, earlier bool) *Object {
 		text += "…"
 	}
 	return Obj("requestId", item.Get("requestId"), "preparedAtMs", item.Get("preparedAtMs"), "truncated", !retained, "text", text,
-		"messageState", item.Get("messageState"), "waitingFrom", Obj("identityId", Path(item, "sender", "identityId"), "earlier", earlier))
+		"messageState", item.Get("messageState"), "waitingFrom", Obj("identityId", Path(item, "sender", "identityId"), "unidentified", Equal(Path(item, "sender", "kind"), "unknown"), "earlier", earlier))
 }
 
 // wholePreview: Core cut nothing from this item's prompt.

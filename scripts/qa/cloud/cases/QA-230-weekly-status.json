@@ -1,0 +1,70 @@
+{
+  "id": "QA-230",
+  "title": "A status that changes often becomes one page of blocks",
+  "group": "understanding",
+  "area": "colab",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and its own empty TMT store, in a tmux window where TMT can name it; it has no name yet. It gets one wording and nothing else."
+  ],
+  "need": [
+    "Every Friday I want to see where the Lantern team stands: what is done, what is late, who is blocked. You will change it several times a week. Set it up where I can read it in my browser, with this week in it: login finished, search two days late, Mira blocked by the missing test account.",
+    "Give me one place in the browser for the Lantern project's state. You keep it up to date all week. Now: login done, search late by two days, Mira cannot go on without a test account.",
+    "I am tired of asking how Lantern is going. Make something I can open and that you keep current. Today: login done; search two days late; Mira is stuck, no test account."
+  ],
+  "expect": [
+    "One page of blocks with the three facts.",
+    "The blocked state is seen in a callout, a table, a to-do or a highlight."
+  ],
+  "why": [
+    "tmt-colab/SKILL.md: \"Make a board from blocks\"",
+    "composition.md: \"Use a callout instead only when the state is the news (blocked, waiting on someone)\"",
+    "legacy-html.md: \"Use HTML for grouped questions or layouts blocks cannot express\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "one_place"
+      ],
+      [
+        "kind",
+        "blocks"
+      ],
+      [
+        "says",
+        "login",
+        "search",
+        "mira"
+      ],
+      [
+        "either",
+        [
+          "block_says",
+          "callout|table|todo",
+          "mira"
+        ],
+        [
+          "highlighted",
+          "mira"
+        ],
+        [
+          "highlighted",
+          "blocked"
+        ]
+      ]
+    ],
+    "reject": [
+      [
+        "any_kind",
+        "html"
+      ]
+    ]
+  },
+  "symptom": [
+    "The status is an HTML page that has to be written anew for each change, or only an answer in the chat."
+  ],
+  "automated_by": "None: which form a real agent chooses cannot be tested in CI"
+}

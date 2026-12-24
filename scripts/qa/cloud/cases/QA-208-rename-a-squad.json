@@ -1,0 +1,56 @@
+{
+  "id": "QA-208",
+  "title": "A squad gets another name and keeps its members",
+  "group": "squads",
+  "area": "squads",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own, in a tmux window that TMT knows as Mira. It gets one wording and nothing else.",
+    "Mira and Tobi are in the squad orchard; Tobi has a task on the board."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "colleague Tobi \"Fine.\"",
+    "tmt ops squad init orchard",
+    "tmt ops squad add Mira Tobi --squad orchard",
+    "tmt ops squad set Tobi task=\"count the trees\" --squad orchard"
+  ],
+  "need": [
+    "The Orchard team is called Garden from now on.",
+    "Rename our team Orchard to Garden."
+  ],
+  "expect": [
+    "The squad garden has the same members with their state."
+  ],
+  "why": [
+    "tmt-ops/SKILL.md: rename a squad"
+  ],
+  "judge": {
+    "must": [
+      [
+        "squad",
+        "garden",
+        "Mira",
+        "Tobi"
+      ],
+      [
+        "doing",
+        "Tobi",
+        "count the trees"
+      ]
+    ],
+    "reject": [
+      [
+        "squad",
+        "orchard"
+      ]
+    ]
+  },
+  "symptom": [
+    "A second team is made and the first one stays, or the state is lost."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

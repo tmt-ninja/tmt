@@ -122,6 +122,8 @@ func TestAcquirePinsNativeBytesAndProtectedShrinkSelection(t *testing.T) {
 		}
 	}
 	rich, small := snapshotFixture(t, socket, 9, 2), snapshotFixture(t, socket, 2, 1)
+	// The computer restarted between the two.
+	small = bytes.Replace(small, []byte(`"start":"native-start"`), []byte(`"start":"later-start"`), 1)
 	richID, smallID := fmt.Sprintf("g:%x", sha256.Sum256(rich)), fmt.Sprintf("g:%x", sha256.Sum256(small))
 	richEntry, smallEntry := catalogueEntry(1, 9, 2, 2, false), catalogueEntry(2, 2, 1, 1, true)
 	richEntry["id"], smallEntry["id"] = richID, smallID

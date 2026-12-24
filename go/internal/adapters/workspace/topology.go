@@ -121,6 +121,9 @@ func observeTopologySnapshot(ctx context.Context, root home.Root, topology tmux.
 	for i := range snapshot.Panes {
 		pane := &snapshot.Panes[i]
 		row := panes[pane.ID]
+		if mark := row.StandsFor; len(mark) <= 256 {
+			pane.StandsFor = mark
+		}
 		pane.Identity = snapshotIdentity(topology.Server, row.Pane, starts[int(row.Pane.PID)], bindings)
 		if pane.Identity == nil {
 			pane.Identity = unverifiedIdentity(topology.Server, row.Pane, starts[int(row.Pane.PID)], byPane[pane.ID], bindings)
@@ -134,8 +137,60 @@ func observeTopologySnapshot(ctx context.Context, root home.Root, topology tmux.
 			}
 		}
 	}
+	if err := snapshot.keepOwed(ctx, root, topology.Server, panes); err != nil {
+		return Snapshot{}, err
+	}
 	snapshot.CapturedAtMs = uint64(time.Now().UnixMilli())
 	return snapshot, ctx.Err()
+}
+
+// keepOwed saves an owed member in the pane that a restore opened for it, also
+// when it does not run there yet. A half restored team so stays one workspace.
+// The pane belongs to whoever uses it now: another member, or any program that
+// is not the pane's own idle shell.
+func (s *Snapshot) keepOwed(ctx context.Context, root home.Root, server core.ServerEvidence, rows map[string]tmux.WorkspaceTopologyRow) error {
+	if !slices.ContainsFunc(s.Panes, func(pane SnapshotPane) bool { return pane.Identity == nil && rows[pane.ID].StandsFor != "" }) {
+		return nil
+	}
+	store, err := openSocketStore(root, server.Socket)
+	if err != nil {
+		return nil // Without a list nobody is known to be owed.
+	}
+	defer store.Close()
+	list, err := readOwed(store, tmuxOwed(server.Socket))
+	if err != nil {
+		return nil
+	}
+	present := make(map[string]bool)
+	for _, pane := range s.Panes {
+		if pane.Identity != nil {
+			present[pane.Identity.ID] = true
+		}
+	}
+	bound, err := storage.ReadWorkspaceBound(ctx, root)
+	if err != nil {
+		return err
+	}
+	for _, row := range bound {
+		if row.Binding.Server != server && row.Binding.Server.Host != "tmux" {
+			present[string(row.Identity.ID)] = true // It moved to another host.
+		}
+	}
+	for i := range s.Panes {
+		pane := &s.Panes[i]
+		row := rows[pane.ID]
+		if pane.Identity != nil || pane.Command != nil || row.StandsFor == "" {
+			continue
+		}
+		member := savedInPane(list, row.StandsFor, restoredFrom(s.Server, pane.ID))
+		if member == nil || present[member.ID] || !sys.TerminalForeground(row.TTY, int(row.Pane.PID)) {
+			continue
+		}
+		present[member.ID] = true
+		member.Ended, member.Unverified = true, nil
+		pane.Identity = member
+	}
+	return nil
 }
 
 func snapshotIdentity(server core.ServerEvidence, evidence core.PaneObservation, start runtime.Incarnation, bindings map[core.BindingID]storage.WorkspaceIdentity) *SnapshotIdentity {
@@ -201,7 +256,7 @@ func unverifiedIdentity(server core.ServerEvidence, evidence core.PaneObservatio
 func snapshotRecordedIdentity(record storage.WorkspaceIdentity) SnapshotIdentity {
 	identity := SnapshotIdentity{
 		ID: string(record.Identity.ID), Name: string(record.Identity.Name), Lifetime: string(record.Identity.Lifetime),
-		Binding: string(record.Binding.ID), Channel: record.Channel,
+		Binding: string(record.Binding.ID), Channel: record.Channel, Ended: record.Binding.Session.RuntimeState == "ended",
 	}
 	if remembered := record.Remembered; remembered != nil {
 		harness, mode := string(remembered.Driver), string(remembered.Mode)

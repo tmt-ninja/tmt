@@ -790,6 +790,10 @@ func (a *boardApp) paintAgentIntro(b *tui.Buffer, area tui.Rect, target OpsTarge
 	task, _ := Str(Path(a.snapshot().Rows[target], "task"))
 	task = singleLine(strings.TrimSpace(task))
 	if task == "" {
+		// It stands for the transcript's own line about the same thing.
+		if a.conversation.active != nil {
+			b.SetString(area.X, area.Y, strings.Repeat(" ", int(area.Width)), tui.NewStyle())
+		}
 		put(13, 4, "No messages here yet", muted)
 	} else {
 		for i, line := range noteWrap(task, int(w)-13) {

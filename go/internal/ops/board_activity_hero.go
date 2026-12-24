@@ -335,7 +335,7 @@ func (a *boardApp) paintTalkHeat(b *tui.Buffer, r tui.Rect) {
 	a.orch.addHit(head, orchControl{kind: controlDispatch, command: "pairs"})
 	group, pairs, _ := a.hotPairs()
 	if len(pairs) == 0 {
-		a.deckText(b, r, "  No talks in the last hour. Cells fill up here when agents talk.", clistyle.RoleMuted)
+		a.paintNoPairs(b, r, "No talks", "No talks in the last hour. Cells fill up here when agents talk.")
 		return
 	}
 	volume := map[int]uint64{}

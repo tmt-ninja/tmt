@@ -177,32 +177,88 @@ export function merge(
   local: string,
   overlap: Overlap = 'remote',
 ): Merged {
+  const { text, dropped } = join(base, remote, local, overlap);
+  return { text, dropped };
+}
+
+/**
+ * `merge` for a step that takes a person's own edit back or makes it again: a deletion that another
+ * writer typed inside still takes every character of `base` that writer left, and keeps theirs.
+ * `placed` holds where each character of `local` is in the text, or nothing for one that is not.
+ */
+export function mergeOwn(
+  base: string,
+  remote: string,
+  local: string,
+): { text: string; placed: (number | undefined)[] } {
+  const { text, placed } = join(base, remote, local, 'own');
+  return { text, placed };
+}
+
+function join(base: string, remote: string, local: string, overlap: Overlap | 'own') {
   const baseUnits = Array.from(base);
   const remoteHunks = hunks(baseUnits, Array.from(remote));
   const localHunks = hunks(baseUnits, Array.from(local));
-  const accepted: [Hunk, number][] = remoteHunks.map((hunk) => [hunk, 0]);
+  /** What the text is made of; `own` is the local hunk whose text a part brings. */
+  const accepted: { hunk: Hunk; own?: Hunk }[] = remoteHunks.map((hunk) => ({ hunk }));
   const dropped: Dropped[] = [];
   for (const hunk of localHunks) {
     if (remoteHunks.some((other) => same(other, hunk))) continue;
     const over = remoteHunks.filter((other) => conflicts(other, hunk));
     if (over.length === 0) {
-      accepted.push([hunk, 1]);
-    } else if (overlap === 'both' && hunk.text !== '') {
+      accepted.push({ hunk, own: hunk });
+      continue;
+    }
+    if (overlap === 'own') {
+      let from = hunk.from;
+      for (const other of [...over, { from: hunk.to, to: hunk.to }]) {
+        const to = Math.min(other.from, hunk.to);
+        if (from < to) accepted.push({ hunk: { from, to, text: '' }, own: hunk });
+        from = Math.max(from, other.to);
+      }
+    }
+    if (overlap !== 'remote' && hunk.text !== '') {
       // The typed text lands after the page's own text where it overlapped.
       const at = Math.max(...over.map((other) => other.to));
-      accepted.push([{ from: at, to: at, text: hunk.text }, 1]);
+      accepted.push({ hunk: { from: at, to: at, text: hunk.text }, own: hunk });
       if (hunk.from < hunk.to) dropped.push({ from: hunk.from, to: hunk.to, text: '' });
     } else {
       dropped.push({ ...hunk });
     }
   }
-  accepted.sort(([x, xs], [y, ys]) => x.from - y.from || x.to - y.to || xs - ys);
+  accepted.sort(
+    ({ hunk: x, own: xs }, { hunk: y, own: ys }) =>
+      x.from - y.from || x.to - y.to || Number(!!xs) - Number(!!ys),
+  );
   let text = '';
+  let length = 0;
   let cursor = 0;
-  for (const [hunk] of accepted) {
-    text += baseUnits.slice(cursor, hunk.from).join('') + hunk.text;
+  /** Where the characters of `base`, and the text of a local hunk, are in the result. */
+  const kept: (number | undefined)[] = [];
+  const brought = new Map<Hunk, number>();
+  const keep = (to: number) => {
+    for (; cursor < to; cursor++) {
+      kept[cursor] = length++;
+      text += baseUnits[cursor]!;
+    }
+  };
+  for (const { hunk, own } of accepted) {
+    keep(hunk.from);
+    if (own && hunk.text) brought.set(own, length);
+    text += hunk.text;
+    length += Array.from(hunk.text).length;
     cursor = hunk.to;
   }
-  text += baseUnits.slice(cursor).join('');
-  return { text, dropped };
+  keep(baseUnits.length);
+  const placed: (number | undefined)[] = [];
+  let at = 0;
+  for (const hunk of [...localHunks, { from: baseUnits.length, to: baseUnits.length, text: '' }]) {
+    for (; at < hunk.from; at++) placed.push(kept[at]);
+    const start = brought.get(hunk);
+    Array.from(hunk.text).forEach((_, index) =>
+      placed.push(start === undefined ? undefined : start + index),
+    );
+    at = hunk.to;
+  }
+  return { text, dropped, placed };
 }

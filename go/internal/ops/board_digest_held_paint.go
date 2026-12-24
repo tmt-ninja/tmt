@@ -48,9 +48,25 @@ func (a *boardApp) heldHoverHint() string {
 		if m.nextSendAtMS != nil {
 			text += " · batch due " + a.heldTime(*m.nextSendAtMS)
 		}
+		if !a.heldOffline(cell.target) && m.delivery.state == "unknown" {
+			text += " · delivery unknown: " + a.heldUnknown(m.delivery)
+		}
 		return text
 	}
 	return ""
+}
+
+// heldUnknown is why nobody can say when the held messages go out.
+func (a *boardApp) heldUnknown(d digestDelivery) string {
+	if d.reason != "no_tick" {
+		return "missing data"
+	}
+	if status, _, ok := a.labels.digest(); ok && status.tick != nil && status.tick.lastAtMS != nil {
+		at := *status.tick.lastAtMS
+		a.clock.since(a.nowMS, at, 60000)
+		return fmt.Sprintf("no Digest tick for %d min", satSub64(a.nowMS, at)/60000)
+	}
+	return "no Digest tick recorded"
 }
 
 func heldInterval(ms uint64) string {
@@ -140,16 +156,7 @@ func (a *boardApp) heldPolicy(p *heldPanel) (string, string, clistyle.Role) {
 		}
 		return policy, fmt.Sprintf(" ! Late: failing for %s, limit %s. %s.", duration, heldLimit(d.limit), d.explanation()), role
 	case d.state == "unknown":
-		why := "missing data"
-		if d.reason == "no_tick" {
-			why = "no Digest tick recorded"
-			if status.tick != nil && status.tick.lastAtMS != nil {
-				at := *status.tick.lastAtMS
-				a.clock.since(a.nowMS, at, 60000)
-				why = fmt.Sprintf("no Digest tick for %d min", satSub64(a.nowMS, at)/60000)
-			}
-		}
-		return policy, " ? Delivery unknown: " + why + ".", role
+		return policy, " " + mark + " Delivery unknown: " + a.heldUnknown(d) + ".", role
 	}
 	return policy, "", role
 }

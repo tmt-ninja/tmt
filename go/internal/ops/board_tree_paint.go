@@ -635,6 +635,7 @@ func (a *boardApp) hiddenGroup(snapshot *OpsWorkspaceSnapshot, row *OpsTreeRow) 
 // renderWorkspace paints the Agents body: the Usage band, the list and
 // its divider; the conversation pane joins with agents_focus.
 func (a *boardApp) renderWorkspace(buffer *tui.Buffer, area tui.Rect, layout agentsBody) {
+	a.glance.tight = false
 	if layout.placement.conversation == nil {
 		if composer := a.composerProjection(); composer != nil {
 			// Without a conversation pane the composer takes the body's last rows.

@@ -130,6 +130,9 @@ type waitingMessage struct {
 	// that messages older than this one were not read.
 	from    *string
 	earlier bool
+	// unidentified: Core recorded that the sender had no identity, as opposed
+	// to one that is not known here.
+	unidentified bool
 }
 
 // convDetail is what a conversation shows for one row.
@@ -312,7 +315,7 @@ func (a *boardApp) detailSent(id string, sender *string) ([]restoredSend, []wait
 			held := restoredSend{request: request, atMS: at, text: text, truncated: truncated, capture: readCapture(send),
 				messageState: messageState(send), canSendNow: canSendNow(send), working: isWorking(send), keepReply: keepReplyMarkOf(send.Get("keepReply"))}
 			if other, ok := send.Get("waitingFrom").(*Object); ok {
-				message := waitingMessage{restoredSend: held, earlier: other.Get("earlier") == true}
+				message := waitingMessage{restoredSend: held, earlier: other.Get("earlier") == true, unidentified: other.Get("unidentified") == true}
 				if from, ok := Str(other.Get("identityId")); ok {
 					message.from = &from
 				}
