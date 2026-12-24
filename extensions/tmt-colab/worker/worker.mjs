@@ -198,6 +198,7 @@ export class Page {
     this.env = env;
     this.busy = new Map();
     this.generation = 0;
+    this.spending = 0;
     this.suspended();
   }
   suspended() {
@@ -251,6 +252,7 @@ export class Page {
     }
     const n = this.busy.get(key) ?? 0;
     if (n >= 3 || (guest && this.busy.size >= 12)) return refuse(503, 'BUSY');
+    let spending = false;
     const large = r.op === 'mcp' || r.op === 'publish';
     if (large && this.reading) return refuse(503, 'BUSY');
     if (large) this.reading = true;
@@ -271,14 +273,12 @@ export class Page {
       };
       const arg = await input(req, r, recheck);
       recheck();
-      if (!recovery.has(r.op) && !(await allowance(this, r.op))) return daily();
-      if (r.op === 'upload' || r.op === 'stage') {
-        try {
-          return await upload(this, db, r, req, arg.secret, refuse);
-        } finally {
-          this.charge(db);
-        }
+      if (!recovery.has(r.op)) {
+        spending = await allowance(this, r.op);
+        if (!spending) return daily();
       }
+      if (r.op === 'upload' || r.op === 'stage')
+        return await upload(this, db, r, req, arg.secret, refuse);
       if (r.op === 'publish') {
         if (this.uploading) return refuse(503, 'BUSY');
         return await this.ctx.blockConcurrencyWhile(async () => {
@@ -298,26 +298,28 @@ export class Page {
       const left = this.busy.get(key) - 1;
       if (left) this.busy.set(key, left);
       else this.busy.delete(key);
+      if (spending) this.charge(db);
     }
   }
   finish(db, r, arg) {
-    try {
-      if (!recovery.has(r.op)) db.credit = this.credit;
-      const result = db.run(r.id, r.op, arg);
-      if (result.status === 429) return daily();
-      if (result.status === 204 && r.op === 'remove') this.generation++;
-      if (result.status === 204 && (r.op === 'end' || r.op === 'remove'))
-        close(this.ctx, r.address);
-      if (result.change || result.commented) send(this, db, r.id, result);
-      if (result.object) return download(this, db, r, result, headers);
-      return response(result);
-    } finally {
-      if (!recovery.has(r.op) && r.op !== 'stage' && r.op !== 'upload') this.charge(db);
+    if (!recovery.has(r.op)) db.credit = this.credit;
+    const result = db.run(r.id, r.op, arg);
+    if (result.status === 429) return daily();
+    if (result.status === 204 && r.op === 'remove') {
+      this.generation++;
+      if (db.retired()) this.ctx.storage.kv.delete('balance');
     }
+    if (result.status === 204 && (r.op === 'end' || r.op === 'remove')) close(this.ctx, r.address);
+    if (result.change || result.commented) send(this, db, r.id, result);
+    if (result.object) return download(this, db, r, result, headers);
+    return response(result);
   }
   charge(db) {
+    const idle = --this.spending === 0;
+    const keep = idle && db.live();
     this.credit.read -= db.read;
     this.credit.write -= db.written;
+    if (keep) this.ctx.storage.kv.put('balance', this.credit);
   }
   async alarm() {
     this.suspended();

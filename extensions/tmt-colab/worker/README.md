@@ -59,8 +59,8 @@ incoming file at once. A live object admits up to 600 guest actions per minute,
 `sharepage.HostedBytes` with a 4 MiB ceiling. File bytes travel separately.
 
 `limits.mjs` allocates at most 30,000 admitted operations, 3,000,000 row reads
-and 60,000 row writes per UTC day in batches. Unused allocations lapse on
-eviction. Where a batch will not fit, the service returns `SHARE_DAILY_LIMIT`
+and 60,000 row writes per UTC day in batches. A sleeping page keeps its remaining
+allocation. A crash during spending can forfeit that batch. Where a batch will not fit, the service returns `SHARE_DAILY_LIMIT`
 with HTTP 429 and a retry time. Keep the tab open for unsent edits. Owner
 listing, retrieval, ending and removal do not spend these allocations.
 

@@ -118,9 +118,9 @@ export async function message(page, ws, body) {
     if (!live(db, a) || !page.admit(a.address) || (!a.joined && f.type !== 'page-join'))
       return ws.close(1008);
     const ok = await allowance(page, f.type);
-    if (!live(db, a) || page.env.CLOSED === 'true') return ws.close(1008);
     if (!ok) return ws.close(1013, 'SHARE_DAILY_LIMIT');
     try {
+      if (!live(db, a) || page.env.CLOSED === 'true') return ws.close(1008);
       db.credit = page.credit;
       const result = db.run(a.id, 'socket', { ...a, body });
       if (result.status === 429) return ws.close(1013, 'SHARE_DAILY_LIMIT');
