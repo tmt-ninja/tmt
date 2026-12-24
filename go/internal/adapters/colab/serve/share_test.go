@@ -484,6 +484,46 @@ func TestOnlyWhoDeletedABlockAtALinkBringsItBack(t *testing.T) {
 	}
 }
 
+// All programs at one address are one person, and no browser's.
+func TestAProgramAndABrowserDoNotUndoEachOther(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	edit := func(op string) object {
+		return object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": op, "id": id(typedBlock)}}}}
+	}
+	program := func(op string) error {
+		visit := s.visit(must2(s.addresses().OpenAddress(t.Context(), id(mcpLink)))(t))
+		read, err := visit.Read(t.Context())
+		must(t, err)
+		_, _, err = visit.Edit(t.Context(), read.Revision, edit(op))
+		return err
+	}
+	tab := s.tabJoined(editLink, sam, 81)
+	browser := func(op string) {
+		t.Helper()
+		tab.send(colabschema.PageOp{Edit: edit(op)})
+	}
+
+	browser("delete")
+	tab.changed()
+	var refused *colabschema.BlockRefused
+	if err := program("restore"); !errors.As(err, &refused) || refused.Code != "COLAB_GUEST" {
+		t.Fatal(err)
+	}
+	browser("restore")
+	tab.changed()
+
+	must(t, program("delete"))
+	tab.changed()
+	browser("restore")
+	var got struct{ Code string }
+	if tab.next("page-refused", &got); got.Code != "COLAB_GUEST" {
+		t.Fatal(got)
+	}
+	must(t, program("restore")) // another call, the same address
+	tab.changed()
+}
+
 func (s *sharer) tabJoined(link, person, writer int) *guestTab {
 	s.t.Helper()
 	g := s.tab(link, person)
