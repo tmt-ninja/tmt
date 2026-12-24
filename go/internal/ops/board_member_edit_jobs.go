@@ -297,12 +297,7 @@ func applyEdit(core *Core, plan *editPlan, config *Config, preset *launchPreset,
 				lines = editFailed(lines, "Rename readback", editConflict("The renamed room could not be confirmed."))
 				return stop()
 			}
-			revision, ok := U64(Path(shown, "room", "revision"))
-			if !ok {
-				lines = editFailed(lines, "Rename readback", editConflict("The room revision is unavailable."))
-				return stop()
-			}
-			room.name, room.revision = name, revision
+			room.name = name
 		}
 	}
 	if op := plan.membership; op != nil {
