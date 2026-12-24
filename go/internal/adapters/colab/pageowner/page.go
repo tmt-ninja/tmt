@@ -41,6 +41,7 @@ var keepChanges, keepBytes = 200, 1 << 20 // tests keep fewer
 
 // Page is the owner of one page. What it holds is a copy of what is stored.
 type Page struct {
+	away   *Away
 	mu     sync.Mutex
 	store  *pagestore.Store
 	page   *pagestore.Page // its Parts are only set while it loads
@@ -301,6 +302,8 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 		}
 		w.out = colabschema.AppliedChange{Revision: last.Revision, Writer: name, Number: c.Number}
 		return s, nil, nil
+	case p.away.Has(p.page.ID):
+		return s, nil, ErrShared
 	case c.Number != last.Number+1 || c.Base > s.revision:
 		return s, nil, ErrInvalid
 	case !s.keeps(c.Base):

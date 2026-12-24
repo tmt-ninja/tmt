@@ -17,6 +17,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -323,6 +324,9 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 		data, err = s.owner.AdvanceEpoch(ctx, v, m.ID, uint64(time.Now().UnixMilli()))
 	} else {
 		var by *colabstore.DeleteActor
+		if (m.Operation == "page.delete" || m.Operation == "page.archive") && s.owner.Away.Has(m.Page) {
+			return nil, pageowner.ErrShared // the text would have nowhere to go back to
+		}
 		if m.Operation == "page.delete" {
 			by = &colabstore.DeleteActor{Kind: "cli"}
 			if device != "" {
@@ -449,6 +453,9 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 	defer s.writer.Unlock()
 	s.hub.Lock()
 	defer s.hub.Unlock()
+	if s.owner.Away.Has(m.PageID) && slices.ContainsFunc(m.Entries, func(e colabmodel.PublicationEntry) bool { return e.Namespace == "content" }) {
+		return nil, pageowner.ErrShared
+	}
 	named := req.Agent != "" && s.owner.Pages != nil
 	if named {
 		// The page store takes what came before on its own, without this name.

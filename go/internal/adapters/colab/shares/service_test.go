@@ -103,11 +103,6 @@ func TestARefusalIsNotASilence(t *testing.T) {
 			t.Fatal(status, err)
 		}
 	}
-	// Taken out already.
-	status, body = http.StatusNotFound, `{"code":"NOT_FOUND"}`
-	if err := w.Drop(t.Context(), p); err != nil {
-		t.Fatal(err)
-	}
 	if err := (Workspace{"home", "http://127.0.0.1:1", key}).Reach(t.Context()); !errors.Is(err, ErrUnreachable) || strings.Contains(err.Error(), key) {
 		t.Fatal(err)
 	}

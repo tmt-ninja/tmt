@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
@@ -106,6 +107,17 @@ func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementReq
 				return nil, colabstore.ErrInvalid
 			}
 			return s.applyGuest(ctx, r.OperationID, r.Operation, r.Page, payload)
+		case "share.read", "share.start", "share.address", "share.copy", "share.end", "share.stop":
+			if r.ExpectedRevision != "" {
+				return nil, colabstore.ErrInvalid
+			}
+			out, err := s.applySharing(ctx, r.Operation, r.Page, payload)
+			if err != nil {
+				return nil, err
+			}
+			delete(out, "address") // the panel compares its lists
+			out["operationId"] = r.OperationID
+			return out, nil
 		case "template.default":
 			if r.ExpectedRevision != "" || r.Page != colabmodel.SpaceScopePage {
 				return nil, colabstore.ErrInvalid
@@ -141,7 +153,12 @@ func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementReq
 
 func (s *Server) manageFailed(w http.ResponseWriter, err error) {
 	status, code := 503, "UNAVAILABLE"
+	var coded codedError
 	switch {
+	case errors.As(err, &coded):
+		status, code = coded.status, coded.code
+	case errors.Is(err, pageowner.ErrShared):
+		status, code = 409, sharedCode
 	case errors.Is(err, colabstore.ErrUnsigned):
 		status, code = 409, "STOPPED"
 	case errors.Is(err, errExpired):

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -221,6 +222,8 @@ func contentCode(err error) string {
 		return "COLAB_CAPACITY"
 	case errors.Is(err, page.ErrTeamTaken):
 		return "COLAB_TEAM_TAKEN"
+	case errors.Is(err, pageowner.ErrShared):
+		return sharedCode
 	case errors.Is(err, colabdecoder.ErrInvalidInput), errors.Is(err, page.ErrInvalid), errors.Is(err, colabschema.ErrInvalid):
 		return "COLAB_INVALID"
 	}
