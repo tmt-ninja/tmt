@@ -9,6 +9,7 @@ import (
 )
 
 func TestChildExitedUnreapedReapsNothing(t *testing.T) {
+	// Throwaway proof (#8939): this line makes the test a changed one.
 	cmd := exec.Command("/bin/sleep", "30")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

@@ -289,3 +289,17 @@ describe('the ten runs (#8939)', () => {
     expect(result.printed).toContain('Did not run and pass: TestOpens');
   });
 });
+
+describe('throwaway proof (#8939), never merged', () => {
+  it('fails on the seventh run of ten', () => {
+    const file = '/tmp/tmt-repeat-proof-8939';
+    let run = 1;
+    try {
+      run = Number(readFileSync(file, 'utf8')) + 1;
+    } catch {
+      // the first run
+    }
+    writeFileSync(file, String(run));
+    expect(run).not.toBe(7);
+  });
+});
