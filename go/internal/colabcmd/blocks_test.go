@@ -2,6 +2,7 @@ package colabcmd
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -314,44 +315,35 @@ func TestAnchorsUseOriginalSource(t *testing.T) {
 	}
 }
 
-func TestOpenPrefixKeepsDeletedPagesInScope(t *testing.T) {
-	const first = "aaaaaaaa-1111-4111-8111-111111111111"
-	const second = "aaaaaaaa-2222-4222-8222-222222222222"
-	catalog := &colabstore.Catalog{All: []colabstore.PageID{{ID: first, Deleted: true}, {ID: second}}}
-	for _, prefix := range []string{"aaaaaaaa", "aaaaaaaa-", first, "aaaaaaa"} {
-		if _, err := resolvePage(catalog, prefix); err == nil {
-			t.Fatalf("resolved %q", prefix)
-		}
-	}
-	if id, err := resolvePage(catalog, "aaaaaaaa-2"); err != nil || id != second {
-		t.Fatal(id, err)
-	}
+// namedPages answers a selector as the owner's store does.
+type namedPages map[string][]colabstore.NamedPage
+
+func (n namedPages) NamedPages(_ context.Context, selector string) (*colabstore.NamedPages, error) {
+	return &colabstore.NamedPages{Pages: n[selector]}, nil
 }
 
-func TestResolvePageByWorkNumber(t *testing.T) {
+func TestAPageSelectorOpensOneLivePageOrSaysWhyNot(t *testing.T) {
 	const live = "aaaaaaaa-1111-4111-8111-111111111111"
-	const gone = "bbbbbbbb-2222-4222-8222-222222222222"
-	const twinA = "cccccccc-3333-4333-8333-333333333333"
-	const twinB = "dddddddd-4444-4444-8444-444444444444"
-	catalog := &colabstore.Catalog{All: []colabstore.PageID{
-		{ID: live, WorkNumber: "W-1"}, {ID: gone, Deleted: true, WorkNumber: "W-2"},
-		{ID: twinA, WorkNumber: "PLAN-3"}, {ID: twinB, WorkNumber: "PLAN-3"},
-	}}
-	for selector, want := range map[string]string{"W-1": live, "w-1": live, "aaaaaaaa": live} {
-		if id, err := resolvePage(catalog, selector); err != nil || id != want {
-			t.Fatalf("%s: %q %v", selector, id, err)
+	const gone = "aaaaaaaa-2222-4222-8222-222222222222"
+	pages := namedPages{
+		"W-1":      {{ID: live}},
+		"W-2":      {{ID: gone, Deleted: true}},
+		"aaaaaaaa": {{ID: live}, {ID: gone, Deleted: true}},
+	}
+	for _, c := range []struct{ selector, id, refusal string }{
+		{"W-1", live, ""},
+		{"W-2", gone, "COLAB_PAGE_DELETED"},
+		{"aaaaaaaa", "", "COLAB_PAGE_AMBIGUOUS"},
+		{"W-9", "", "COLAB_PAGE_NOT_FOUND"},
+	} {
+		id, err := onePage(t.Context(), pages, c.selector)
+		refusal := ""
+		if err != nil {
+			refusal = err.Error()
 		}
-	}
-	for selector, want := range map[string]string{"W-2": "COLAB_PAGE_DELETED", "PLAN-3": "COLAB_PAGE_AMBIGUOUS", "W-9": "COLAB_PAGE_NOT_FOUND", "W-01": "COLAB_PAGE_NOT_FOUND", "W-": "COLAB_PAGE_NOT_FOUND", "W1": "COLAB_PAGE_NOT_FOUND"} {
-		if id, err := resolvePage(catalog, selector); err == nil || err.Error() != want {
-			t.Fatalf("%s: %q %v, want %s", selector, id, err, want)
+		if id != c.id || refusal != c.refusal {
+			t.Errorf("%s: %q %q, want %q %q", c.selector, id, refusal, c.id, c.refusal)
 		}
-	}
-	if got := deletedPage(catalog, "w-2"); got != gone {
-		t.Fatal(got)
-	}
-	if catalog.Number(live) != "W-1" || catalog.Number("eeeeeeee-5555-4555-8555-555555555555") != "" {
-		t.Fatal("catalog number")
 	}
 }
 
@@ -375,6 +367,20 @@ func TestWorkNumberOperandsAndOutput(t *testing.T) {
 	}
 	if err := c.local(t.Context(), []string{"page", "show", "W-2"}); err == nil || err.Error() != "COLAB_PAGE_NOT_FOUND" {
 		t.Fatal(err)
+	}
+	// A deleted sub-page keeps its number, which opens nothing.
+	child := run("subpage", "create", "W-1", "--title", "Part")["childPage"].(string)
+	operation, revision := newID(), run("ls")["revision"].(string)
+	for range 2 { // A delete retried under its operation names the page it deleted.
+		if err := c.pagePolicy(t.Context(), "delete", []string{child[:8], "--yes", "--operation-id", operation, "--expected-revision", revision}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.local(t.Context(), []string{"page", "show", "W-2"}); err == nil || err.Error() != "COLAB_PAGE_DELETED" {
+		t.Fatal(err)
+	}
+	if part := run("subpage", "ls", "W-1")["subpages"].([]any)[0].(object); part["pageId"] != child || part["workNumber"] != "W-2" {
+		t.Fatal(part)
 	}
 	var human bytes.Buffer
 	c.out, c.json = &human, false

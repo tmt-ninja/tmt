@@ -1,7 +1,9 @@
 package serve
 
 import (
+	"bytes"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -65,17 +67,24 @@ func (f *fixture) deleteSeeded(t *testing.T, from, count int) {
 		must(t, err)
 		_, err = tx.ExecContext(t.Context(), "INSERT INTO membership_log VALUES (?,?,?)", fmt.Sprintf("%020d", head.Revision), head.Hash[:], raw)
 		must(t, err)
+		_, err = tx.ExecContext(t.Context(), "INSERT INTO page_deletions VALUES (?,?,1,'device',NULL)", id(from+i), head.Revision)
+		must(t, err)
 	}
 	_, err = tx.ExecContext(t.Context(), "UPDATE owner_state SET revision=?,hash=?", fmt.Sprintf("%020d", head.Revision), head.Hash[:])
 	must(t, err)
 	must(t, tx.Commit())
 }
 
+// counts are the pages the list names and those the space has had.
 func (f *fixture) counts(t *testing.T) (live, known int, revision string) {
 	t.Helper()
 	c, err := f.Catalog(t.Context())
 	must(t, err)
-	return len(c.Pages), len(c.All), c.Revision
+	db, err := sql.Open("sqlite", filepath.Join(f.root, "colab", "space.db")+"?_pragma=busy_timeout(5000)")
+	must(t, err)
+	defer db.Close()
+	must(t, db.QueryRowContext(t.Context(), "SELECT count(*) FROM pages").Scan(&known))
+	return len(c.Pages), known, c.Revision
 }
 
 // tryCreate asks for a page as the command does and returns its refusal.
@@ -163,24 +172,6 @@ func TestSpaceOverThePageLimitStillWorks(t *testing.T) {
 	if live, known, _ := f.counts(t); live != 1100 || known != 1101 {
 		t.Fatal(live, known)
 	}
-
-	// What one list reads stays bounded, and creation stops there too.
-	f.seedPages(t, 1<<21, 4000-1101)
-	if _, known, _ := f.counts(t); known != 4000 {
-		t.Fatal(known)
-	}
-	// At both limits: deleting cannot be undone and would not help, so no advice to do it.
-	if err := f.tryCreate(t, 2); !errors.Is(err, colabstore.ErrSpaceUsedUp) || errors.Is(err, colabstore.ErrSpaceFull) {
-		t.Fatal(err)
-	}
-	f.managePage(t, id(1<<20), "page.delete", object{"pageId": id(1 << 20)})
-	f.seedPages(t, 1<<22, 1)
-	if _, err := f.Catalog(t.Context()); !errors.Is(err, colabstore.ErrCapacity) {
-		t.Fatal(fmt.Errorf("a list past its bound: %w", err))
-	}
-	if err := f.owner.Store.AdmitPages(t.Context(), f.owner.Key, 1); !errors.Is(err, colabstore.ErrSpaceUsedUp) {
-		t.Fatal(err)
-	}
 }
 
 // Two pages asked for at once with room for one: the check and the write are
@@ -209,22 +200,105 @@ func TestTwoPagesAtOnceNeverPassTheLimit(t *testing.T) {
 	}
 }
 
-// Deleting pages makes no room once a space has had as many as a list may read,
-// so the refusal must not advise it.
-func TestSpaceThatHasHadItsLastPageSaysSo(t *testing.T) {
-	for _, target := range []error{colabstore.ErrSpaceUsedUp, colabstore.ErrSpaceFull} {
-		if !errors.Is(target, colabstore.ErrCapacity) || contentCode(target) == "COLAB_CAPACITY" {
-			t.Fatal(target, contentCode(target))
-		}
-	}
+// A space takes new pages for as long as it holds fewer than the limit, however
+// many were deleted before, and its list names none of the deleted ones.
+func TestASpaceWithThousandsOfDeletedPagesStillTakesNewOnes(t *testing.T) {
 	f := start(t)
+	f.register(t, 4)
 	f.create(t)
 	f.managePage(t, id(2), "page.create", object{"pageId": id(2), "title": "Short", "source": ""})
-	f.managePage(t, id(2), "page.delete", object{"pageId": id(2)})
-	f.seedPages(t, 1<<20, 3998)
-	f.deleteSeeded(t, 1<<20, 3000)
-	err := f.tryCreate(t, 3)
-	if !errors.Is(err, colabstore.ErrSpaceUsedUp) || errors.Is(err, colabstore.ErrSpaceFull) {
-		t.Fatal(err)
+	before := f.request(t, "GET", "/api/pages", nil, device(t, 4), 200)
+	const deleted = 4100
+	f.seedPages(t, 1<<20, deleted)
+	f.deleteSeeded(t, 1<<20, deleted)
+
+	after := f.request(t, "GET", "/api/pages", nil, device(t, 4), 200)
+	if live, known, _ := f.counts(t); live != 2 || known != deleted+2 {
+		t.Fatal(live, known)
 	}
+	if grew := len(after) - len(before); grew > 100 || bytes.Contains(after, []byte(id(1<<20))) {
+		t.Fatalf("the list grew by %d bytes with deleted pages", grew)
+	}
+	must(t, f.tryCreate(t, 3))
+	f.managePage(t, id(2), "page.delete", object{"pageId": id(2)})
+	if live, known, _ := f.counts(t); live != 2 || known != deleted+3 {
+		t.Fatal(live, known)
+	}
+	// The deleted pages are read in bounded parts, each one once.
+	gone, parts, from := map[string]bool{}, 0, uint64(0)
+	for more := true; more; parts++ {
+		part, err := f.owner.Store.DeletedPages(t.Context(), f.owner.Key, from)
+		must(t, err)
+		if len(part.Deleted) > colabstore.MaxDeletedPages {
+			t.Fatal(len(part.Deleted))
+		}
+		for _, page := range part.Deleted {
+			if gone[page.PageID] || page.At == nil {
+				t.Fatal(page)
+			}
+			gone[page.PageID] = true
+		}
+		from, more = colabmodel.Decimal(part.Next, false)
+	}
+	if len(gone) != deleted+1 || parts != 5 || !gone[id(2)] {
+		t.Fatal(len(gone), parts)
+	}
+	if report, err := backupOf(t, f.root, filepath.Join(t.TempDir(), "backup")); err != nil || report.Pages != 2 {
+		t.Fatal(report, err)
+	}
+}
+
+// A short link of a deleted page never names another page: the list says how
+// much of an ID is its own, and a lookup still knows the deleted ones.
+func TestAShortLinkOfADeletedPageNeverNamesAnotherPage(t *testing.T) {
+	f := start(t)
+	f.register(t, 4)
+	f.create(t)
+	// Seeded IDs differ only at their end; 5 is deleted between 4 and 6.
+	f.seedPages(t, 1<<20, 7)
+	f.deleteSeeded(t, 1<<20+5, 1)
+	f.seedPages(t, 1<<21, 1)
+	c, err := f.Catalog(t.Context())
+	must(t, err)
+	lengths := map[string]int{}
+	for _, p := range c.Pages {
+		lengths[p.ID] = p.ShortLength
+	}
+	if lengths[id(1<<20+4)] != 36 || lengths[id(1<<20+6)] != 36 || c.ShortID(id(1<<20+6)) != id(1<<20+6) {
+		t.Fatal(lengths)
+	}
+	if short := c.ShortID(id(1 << 21)); len(short) >= 36 || !strings.HasPrefix(id(1<<21), short) {
+		t.Fatal(short)
+	}
+	read := func(selector string) (named colabstore.NamedPages) {
+		t.Helper()
+		must(t, json.Unmarshal(f.request(t, "GET", "/api/pages/named/"+selector, nil, device(t, 4), 200), &named))
+		return named
+	}
+	if n := read(id(1<<20 + 5)); len(n.Pages) != 1 || !n.Pages[0].Deleted || n.More {
+		t.Fatal(n)
+	}
+	common := id(1 << 20)[:35]
+	if n := read(common); len(n.Pages) != 7 || !n.Pages[5].Deleted || n.Pages[4].Deleted {
+		t.Fatal(n)
+	}
+	if n := read(c.ShortID(id(1 << 21))); len(n.Pages) != 1 || n.Pages[0].ID != id(1<<21) {
+		t.Fatal(n)
+	}
+	for _, selector := range []string{"0000000", "ffffffff", "W-99", "W-9999999999999999999"} {
+		if n := read(selector); len(n.Pages) != 0 {
+			t.Fatal(selector, n)
+		}
+	}
+	f.seedPages(t, 1<<22, 30)
+	if n := read(id(1)[:8]); len(n.Pages) != colabstore.MaxNamedPages || !n.More {
+		t.Fatal(len(n.Pages), n.More)
+	}
+	// The number of a deleted page stays its own.
+	number := read(c.Number(id(1)))
+	f.managePage(t, id(1), "page.delete", object{"pageId": id(1)})
+	if gone := read(c.Number(id(1))); len(number.Pages) != 1 || len(gone.Pages) != 1 || gone.Pages[0] != (colabstore.NamedPage{ID: id(1), Deleted: true}) {
+		t.Fatal(number, gone)
+	}
+	f.request(t, "GET", "/api/pages/named/"+id(1), nil, nil, 403)
 }

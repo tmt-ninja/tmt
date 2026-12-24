@@ -146,7 +146,7 @@ func (c *command) saveTemplate(ctx context.Context, selector string, args []stri
 		if err != nil {
 			return err
 		}
-		id, err = resolvePage(catalog, selector)
+		id, err = resolvePage(ctx, o, selector)
 		short = catalog.ShortID(id)
 		return err
 	})

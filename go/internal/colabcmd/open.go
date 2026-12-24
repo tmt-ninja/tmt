@@ -14,45 +14,38 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
-// Keep tombstones in the match set so an old short link cannot silently
+// A pageFinder is the store, or one read of it.
+type pageFinder interface {
+	NamedPages(ctx context.Context, selector string) (*colabstore.NamedPages, error)
+}
+
+type ownerPages struct{ *page.Owner }
+
+func (o ownerPages) NamedPages(ctx context.Context, selector string) (*colabstore.NamedPages, error) {
+	return o.Store.NamedPages(ctx, o.Key, selector)
+}
+
+func resolvePage(ctx context.Context, o *page.Owner, selector string) (string, error) {
+	return onePage(ctx, ownerPages{o}, selector)
+}
+
+// Deleted pages stay in the match set so an old short link cannot silently
 // select another page when their prefixes collide. A work number names its
-// page exactly; two pages holding one number are refused, never chosen.
-func resolvePage(catalog *colabstore.Catalog, selector string) (string, error) {
-	var found colabstore.PageID
-	for _, p := range catalog.All {
-		if named(p, selector) {
-			if found.ID != "" {
-				return "", errors.New("COLAB_PAGE_AMBIGUOUS")
-			}
-			found = p
-		}
-	}
-	if found.ID == "" {
+// page exactly; two pages holding one number are refused, never chosen. The
+// refusal of a deleted page comes with its ID.
+func onePage(ctx context.Context, pages pageFinder, selector string) (string, error) {
+	named, err := pages.NamedPages(ctx, selector)
+	switch {
+	case err != nil:
+		return "", err
+	case len(named.Pages) == 0:
 		return "", errors.New("COLAB_PAGE_NOT_FOUND")
+	case len(named.Pages) > 1:
+		return "", errors.New("COLAB_PAGE_AMBIGUOUS")
+	case named.Pages[0].Deleted:
+		return named.Pages[0].ID, errors.New("COLAB_PAGE_DELETED")
 	}
-	if found.Deleted {
-		return "", errors.New("COLAB_PAGE_DELETED")
-	}
-	return found.ID, nil
-}
-
-// deletedPage is the one deleted page a selector names.
-func deletedPage(catalog *colabstore.Catalog, selector string) string {
-	for _, p := range catalog.All {
-		if p.Deleted && named(p, selector) {
-			return p.ID
-		}
-	}
-	return ""
-}
-
-// named reports whether a selector names a page: by its work number, or by
-// a page ID prefix of at least eight characters.
-func named(p colabstore.PageID, selector string) bool {
-	if number := colabstore.WorkNumber(selector); number != "" {
-		return p.WorkNumber == number
-	}
-	return len(selector) >= 8 && strings.HasPrefix(p.ID, selector)
+	return named.Pages[0].ID, nil
 }
 
 func serving(root string) (bool, error) {
@@ -124,7 +117,7 @@ func (c *command) open(ctx context.Context, args []string) error {
 		if operand == "" {
 			return nil
 		}
-		id, err := resolvePage(catalog, operand)
+		id, err := resolvePage(ctx, o, operand)
 		if err != nil {
 			return err
 		}

@@ -104,7 +104,7 @@ func TestBrowserManagementRequiresTheDeviceSignatureAndAnswersTheHead(t *testing
 	f.register(t, 3)
 	f.request(t, "POST", BrowserManagementPath, body, device(t, 3), 403)
 	f.request(t, "POST", BrowserManagementPath, envelope(id(67), object{"pageId": id(1)}, sign, now, "page.delete"), device(t, 2), 200)
-	list, err := f.owner.Store.DeletedPages(t.Context(), f.owner.Key)
+	list, err := f.owner.Store.DeletedPages(t.Context(), f.owner.Key, 0)
 	must(t, err)
 	if len(list.Deleted) != 1 {
 		t.Fatal(list)

@@ -193,7 +193,7 @@ func (c *command) projectMembership(ctx context.Context, cat *colabstore.Catalog
 	if len(names) == 0 {
 		return errInputInvalid
 	}
-	id, err := resolvePage(cat, selector)
+	id, err := c.pageID(ctx, selector)
 	if err != nil {
 		return err
 	}

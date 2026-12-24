@@ -180,9 +180,6 @@ func (c *command) refusal(args []string, err error) (string, string) {
 	if errors.Is(err, colabstore.ErrSpaceFull) {
 		code = "COLAB_SPACE_FULL"
 	}
-	if errors.Is(err, colabstore.ErrSpaceUsedUp) {
-		code = "COLAB_SPACE_USED_UP"
-	}
 	if errors.Is(err, page.ErrSourcePublication) {
 		code = "COLAB_EXPORT_FAILED"
 	}

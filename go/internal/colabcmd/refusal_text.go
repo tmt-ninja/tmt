@@ -60,7 +60,6 @@ var refusals = map[string]string{
 	"COLAB_READ_RANGE":                   "The page does not have these lines. Read it whole with tmt colab page read PAGE.",
 	"COLAB_READ_TOO_LARGE":               "This part of the page is too long to print. Ask for fewer lines with --lines FIRST:LAST, or write the page to a file with --out FILE.",
 	"COLAB_SPACE_FULL":                   "The space holds as many pages as it can, archived ones included, so nothing was created. Delete a page you no longer need with tmt colab delete PAGE --yes.",
-	"COLAB_SPACE_USED_UP":                "The space has no room for another change, so this one was not made. See what takes the room with tmt colab storage.",
 	"COLAB_STALE_BASE":                   moved,
 	"COLAB_STATE_MISSING":                "The page has no such conversation or file now. tmt colab threads PAGE lists the conversations, and tmt colab show PAGE --json the files.",
 	"COLAB_STREAM_GAP":                   moved,
