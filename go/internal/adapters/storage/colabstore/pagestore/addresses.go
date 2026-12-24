@@ -42,7 +42,7 @@ func (s *Store) AllowAddresses(ctx context.Context) error {
 		return err
 	}
 	err := s.alone(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, addressSchema)
+		_, err := tx.ExecContext(ctx, addressSchema+commentSchema)
 		return err
 	})
 	if err == nil {

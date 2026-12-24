@@ -487,7 +487,9 @@ func (s *Store) Delete(ctx context.Context, pages ...string) error {
 			all = append(all, removal{"DELETE FROM " + table + " WHERE page=?", page})
 		}
 		if s.addresses.Load() {
-			all = append(all, removal{"DELETE FROM addresses WHERE page=?", page})
+			for _, table := range []string{"addresses", "threads", "comments"} {
+				all = append(all, removal{"DELETE FROM " + table + " WHERE page=?", page})
+			}
 		}
 		if s.guests.Load() { // the member stays until Remote revoked them
 			all = append(all, removal{"DELETE FROM guest_devices WHERE member IN (SELECT member FROM guests WHERE page=?)", page},

@@ -14,7 +14,27 @@ var (
 	ErrNoThread = errors.New("COLAB_THREAD_NOT_FOUND")
 	// ErrStale reports a change of a comment that is not the newest one.
 	ErrStale = errors.New("the comment was changed meanwhile")
+	// ErrFull reports a page that holds as many comments as it may.
+	ErrFull = errors.New("the page has no room for another comment")
 )
+
+// What a shared page holds of comments. Deleted ones count, as their rows stay.
+// At home they find room on pages of their own.
+const (
+	CommentBytes = 16 << 10
+	PageComments = 2000
+	CommentsText = 2 << 20
+)
+
+// Said is a comment on its way to the store: who wrote it, and where the rules
+// placed it.
+type Said struct {
+	Guest  string // whose right to write the store checks
+	Writer string // signs it for everybody
+	Name   string // what they call themself
+	At     uint64
+	Placed
+}
 
 // Quote is the words in a block that a thread is about.
 type Quote struct {
