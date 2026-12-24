@@ -39,7 +39,7 @@ export function openPanel(page: Page): Locator {
   return page.locator(`.tmt-ui-drawer[open], ${tab('chat')}, ${commentsSelector}`);
 }
 
-/** Goes to the end of Comments' list of `count` threads. A long list draws only the cards near the
+/** Goes to the end of Comments' list of `count` threads. A list over 200 draws only the cards near the
  * view (#8490), so an old thread's card is there once the list has moved to it. */
 export async function lastCards(page: Page, count: number) {
   const rows = commentsRegion(page)

@@ -6,7 +6,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react';
-import { useWindowedRows } from '../windowed-list/index.js';
+import { useWindowedRows, type WindowPart } from '../windowed-list/index.js';
 import './thread-list.css';
 
 export interface BrowserThreadListItem {
@@ -43,11 +43,15 @@ export interface BrowserThreadListProps {
 /** A card with a one-line quote and the gap below it, until it is measured. */
 const ROW_ESTIMATE = 98;
 
+/** The longest list drawn whole. At six elements a card it keeps the 1,500-element budget (#8490). */
+const DRAWN_WHOLE = 200;
+
 /** The Comments panel's threads as cards (m3, #7089): each names its quote, the latest message and
  * a quiet meta line; a card opens its thread. The list is one tab stop; arrow keys, Home and End move
- * between all cards and Enter or Space opens one. Only the cards near the viewport and the tab stop
- * are drawn (#8490): each names its place in the whole list, but the browser's find in page sees the
- * drawn cards only. Order and wording belong to the host. */
+ * between all cards and Enter or Space opens one. A list over `DRAWN_WHOLE` draws only the cards near
+ * the viewport and the tab stop: each names its place in the whole list, but the browser's find in
+ * page and a screen reader's browse mode see the drawn cards only. Order and wording belong to the
+ * host. */
 export function BrowserThreadList({ empty, ...list }: BrowserThreadListProps) {
   return list.items.length ? <ThreadCards {...list} /> : (empty ?? null);
 }
@@ -73,6 +77,9 @@ function ThreadCards({
     estimate: ROW_ESTIMATE,
     kept: stop,
   });
+  // A short list measures its rows all the same, so one that grows past the limit keeps its place.
+  const drawn: WindowPart[] =
+    items.length > DRAWN_WHOLE ? parts : items.map((_, index) => ({ kind: 'row', index }));
   // A key can move to a card that was not drawn: focus follows once it is the tab stop.
   useLayoutEffect(() => {
     if (!moved.current) return;
@@ -99,7 +106,7 @@ function ThreadCards({
   };
   return (
     <ul ref={list} className="tmt-thread-list" aria-label={label}>
-      {parts.map((part, at) => {
+      {drawn.map((part, at) => {
         if (part.kind === 'space')
           return <li key={`space-${at}`} aria-hidden="true" style={{ height: part.height }} />;
         const { index } = part;

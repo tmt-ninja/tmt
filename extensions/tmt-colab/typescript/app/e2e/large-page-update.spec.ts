@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { commentsRegion, discussionThread, lastCards } from '../test/comments-region.js';
+import { commentsRegion, discussionThread } from '../test/comments-region.js';
 import { text } from '../src/strings.js';
 import { chooseThreadFilter, pageAction, selectDiscussion } from '../test/page-actions.js';
 import { slowFrame } from './slow-frame.js';
@@ -125,7 +125,6 @@ test('a comment whose text the page could not get to says so, and not that it ch
   const drawer = commentsRegion(page);
   await chooseThreadFilter(page, 'All');
   const cards = drawer.getByTestId('comments-list').getByRole('button');
-  await lastCards(page, 120);
   await cards.filter({ hasText: 'Comment on paragraph 7.' }).click();
   await expect(drawer.getByText(text.commentQuoteUnsearched)).toBeVisible();
   await expect(drawer.getByText(text.commentQuoteChanged)).toHaveCount(0);
@@ -195,7 +194,7 @@ test('a reply on a large page updates its thread and leaves the document alone',
   // more than a hundred unrelated discussions before the measurement starts.
   await chooseThreadFilter(page, 'All');
   const cards = drawer.getByTestId('comments-list').getByRole('button');
-  await lastCards(page, 120);
+  await expect(cards).toHaveCount(120);
   await cards.filter({ hasText: 'Comment on paragraph 7.' }).click();
   await expect(
     drawer.getByTestId('comment-entry').getByText('Comment on paragraph 7.'),

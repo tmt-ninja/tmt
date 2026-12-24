@@ -185,7 +185,7 @@ test("the selected thread's composer keeps its node and reads nothing across a w
   expect(await reads(page)).toBe(before);
 });
 
-// A long list draws the cards near the viewport (#8490): the open tab keeps the element budget of
+// A list over 200 draws the cards near the viewport (#8490): the open tab keeps the element budget of
 // perf-baseline.spec.ts, while the keyboard, the order and the list's size still cover every thread.
 for (const width of [1440, 390])
   test(`${width}: 500 threads keep the element budget and stay reachable`, async ({ page }) => {
@@ -244,3 +244,27 @@ for (const width of [1440, 390])
     await expect(card(251)).toBeFocused();
     await expect(card(251)).toBeInViewport({ ratio: 1 });
   });
+
+test('200 threads draw every card; one more windows the list and moves nothing in view', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(fixturePage);
+  await run(page, 'mount', { history: 'thread' });
+  await run(page, 'scaleThreads', 200);
+  await commentsAction(page).click();
+  await expect(cards(page)).toHaveCount(200);
+  const card = list(page).locator('li[aria-posinset="100"]').getByRole('button');
+  await card.focus();
+  await expect(card).toBeInViewport({ ratio: 1 });
+  await expect(cards(page)).toHaveCount(200);
+  const top = async () => (await card.boundingBox())!.y;
+  const before = await top();
+
+  await run(page, 'scaleThreads', 201);
+  await expect(list(page).locator('li[aria-setsize="201"]').first()).toBeAttached();
+  expect(await cards(page).count()).toBeLessThan(100);
+  await expect(card).toBeFocused();
+  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+  await expect(list(page).locator('li[aria-posinset="101"]')).toBeInViewport();
+});
