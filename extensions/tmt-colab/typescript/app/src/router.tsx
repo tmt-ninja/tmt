@@ -16,7 +16,7 @@ import {
   sectionTotals,
 } from './section-view.js';
 import { isTopic } from './topics.js';
-import { MobileWorkTitle, renameOnOpen } from './work-band.js';
+import { MobileWorkTitle, renameOnOpen, useWorkBandSize } from './work-band.js';
 import { useMedia } from './use-media.js';
 import { Sheet, SheetContent, SheetTitle, UiTheme } from '@tmt/browser-ui/ui';
 import { PageStatusDetails } from './page-status-details.js';
@@ -1812,7 +1812,6 @@ function OpenPage({
   const replyObserver = useMemo(() => new ReplyNotificationObserver(snapshot), [snapshot]);
   const toolbar = useRef<HTMLElement>(null);
   const linkCanvas = useRef<HTMLDivElement>(null);
-  const [workBandSize, setWorkBandSize] = useState(0);
   const [pageProjects, setPageProjects] = useState<PageProjectState>();
   const barLabels = pageProjects?.labels ?? [];
   const [addingSubpage, setAddingSubpage] = useState(false);
@@ -2205,6 +2204,7 @@ function OpenPage({
   const [commentRecoveryRevision, setCommentRecoveryRevision] = useState(0);
   const binding = useRef(snapshot.binding);
   const renderer = useRef<Awaited<ReturnType<typeof mountRenderer>> | null>(null);
+  const band = useWorkBandSize(renderer);
   const host = useRef<HTMLDivElement>(null);
   const structuredStage = useRef<HTMLDivElement>(null);
   const blockPage = view.pageType === 'blocks';
@@ -2948,7 +2948,7 @@ function OpenPage({
     renderer,
     setState,
     toolbar,
-    workBandSize,
+    bandSize: band.height,
     // A phone's bar of page tools runs along the window's bottom (#7026).
     viewportBottom: () => {
       const bar = document.querySelector('.tmt-side-rail')?.getBoundingClientRect();
@@ -3999,10 +3999,7 @@ function OpenPage({
     </div>
   );
   const content = (
-    <section
-      className="page"
-      style={{ '--colab-work-band-size': `${workBandSize}px` } as React.CSSProperties}
-    >
+    <section className="page" ref={band.root}>
       <BrowserNotifications
         pageKey={notificationScope}
         events={notifications.events}
@@ -4387,7 +4384,7 @@ function OpenPage({
                   </div>
                 ) : undefined
               }
-              onSize={setWorkBandSize}
+              onSize={band.onSize}
               headRow={pageHead}
               rename={
                 canRename

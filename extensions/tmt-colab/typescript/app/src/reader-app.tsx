@@ -1,5 +1,5 @@
 import { readerDesignSystem } from './design-system.js';
-import { MobileWorkTitle, WorkBand } from './work-band.js';
+import { MobileWorkTitle, WorkBand, useWorkBandSize } from './work-band.js';
 import { PageBarSummary } from './page-bar-summary.js';
 import { PageStatusDetails } from './page-status-details.js';
 import { useMedia } from './use-media.js';
@@ -86,12 +86,6 @@ export function ReaderApp({
   const statusRow = useRef<HTMLDivElement>(null);
   /** Trusted content above the frame takes room from its viewport-sized minimum. */
   const [noteSize, setNoteSize] = useState(0);
-  const [workBandSize, setWorkBandSize] = useState(0);
-  const bandSize = useRef(workBandSize);
-  bandSize.current = workBandSize;
-  useEffect(() => {
-    renderer.current?.resize();
-  }, [workBandSize]);
   const noteHeight = () => {
     const box = noteBox.current;
     if (!box) return 0;
@@ -141,6 +135,7 @@ export function ReaderApp({
     resetAttachmentDownload();
   }, [source, resetAttachmentDownload]);
   const renderer = useRef<Awaited<ReturnType<typeof mountRenderer>> | null>(null);
+  const { root: bandRoot, height: bandHeight, onSize: onBandSize } = useWorkBandSize(renderer);
   const editLockLayer = useEditLockLayer({
     page: state.kind === 'ready' ? (state.pageId ?? 'reader') : 'reader',
     view: state.kind === 'ready' ? state.view : undefined,
@@ -184,7 +179,7 @@ export function ReaderApp({
       onEditLocks: editLockLayer.onEditLocks,
       // The phone title and reader note scroll away; only the bar is fixed.
       viewportInset: () => toolbarInset(bar.current),
-      frameLead: () => noteHeight() + bandSize.current,
+      frameLead: () => noteHeight() + bandHeight.current,
     })
       .then((handle) => {
         if (controller.signal.aborted) handle.destroy();
@@ -201,7 +196,15 @@ export function ReaderApp({
       resetPageLinks();
       renderer.current = null;
     };
-  }, [source, shell, layout, resetPageLinks, requestPageLink, editLockLayer.onEditLocks]);
+  }, [
+    source,
+    shell,
+    layout,
+    resetPageLinks,
+    requestPageLink,
+    editLockLayer.onEditLocks,
+    bandHeight,
+  ]);
   // The rendered page's outline (#6470): on a phone a bar above the page; otherwise a compact menu
   // button beside the title in the top bar, never over the page's own text.
   const outlineNode =
@@ -338,14 +341,7 @@ export function ReaderApp({
           />
         }
       />
-      <main
-        style={
-          {
-            '--reader-note-size': `${noteSize}px`,
-            '--colab-work-band-size': `${workBandSize}px`,
-          } as CSSProperties
-        }
-      >
+      <main ref={bandRoot} style={{ '--reader-note-size': `${noteSize}px` } as CSSProperties}>
         {state.kind === 'ready' && (
           <div className="reader-status-row" ref={statusRow}>
             <span className="chip" data-mode={canEdit && sourceEditable ? 'edit' : 'read'}>
@@ -394,7 +390,7 @@ export function ReaderApp({
                 <MobileWorkTitle
                   title={title || text.unknownPageTitle}
                   icon={view?.icon}
-                  onSize={setWorkBandSize}
+                  onSize={onBandSize}
                 />
               )}
               <div className="canvas">
