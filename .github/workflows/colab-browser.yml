@@ -1,5 +1,5 @@
 name: Colab browser verification
-run-name: Published Colab .763 and .764 comparison, 9074
+run-name: Published .763 and .764 sidebar and notice, 9074
 on: workflow_dispatch
 permissions: {}
 jobs:
@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [previous, current, leave]
+        suite: [previous, current]
     permissions:
       contents: read
     env:
@@ -80,63 +80,31 @@ jobs:
            await page.emulateMedia({colorScheme:theme,reducedMotion:'reduce'});
            await page.addInitScript(t=>localStorage.setItem('tmt-ui-theme',t),theme);
            await page.goto(new URL(made.path,door.origin).href);
-           const rows=ids.map(id=>page.locator('[data-block-id="'+id+'"]'));
-           await expect(rows[2]).toHaveText('Reopen in March.');
+           const base=width+'-'+theme;
+           const take=async (surface,locator,rows)=>{
+             await expect(locator).toBeVisible();
+             await page.evaluate(()=>document.fonts.ready.then(()=>true));
+             await page.mouse.move(width-1,890);
+             await page.evaluate(async()=>{await Promise.all(document.getAnimations().filter(x=>x.effect.getComputedTiming().endTime<1000).map(x=>x.finished.catch(()=>{})))});
+             const name=base+'-'+surface;
+             const paths=await locator.locator('path').evaluateAll(nodes=>nodes.map(n=>[n.getAttribute('d'),getComputedStyle(n).fill]));
+             const rects=()=>rows.evaluateAll(nodes=>nodes.filter(n=>n.offsetHeight).map(n=>{const {x,y,width,height}=n.getBoundingClientRect();return [x,y,width,height]}));
+             const before=await rects();
+             const box=await locator.boundingBox();
+             record({name,before,box,paths});
+             await page.screenshot({path:path.join(out,name+'.png')});
+             await locator.screenshot({path:path.join(out,name+'-mark.png')});
+             expect(await rects()).toEqual(before);
+           };
+           await expect(page.locator('[data-block-id]').first()).toBeVisible();
            const pill=page.locator('.tmt-ui-shell-bar:visible .tmt-ui-shell-open:visible').first();
-           const mark=pill.locator('.tmt-brand-mark').first();
-           await expect(pill).toBeVisible();await page.evaluate(()=>document.fonts.ready.then(()=>true));
-           await page.mouse.move(width-1,880);
-           await page.screenshot({path:path.join(out,name+'.png'),clip:{x:0,y:0,width,height:390}});
-           await pill.screenshot({path:path.join(out,name+'-pill.png')});
-           const rects=async()=>Promise.all([pill,mark,...rows].map(el=>el.boundingBox({timeout:3000})));
-           const before=await rects();
-           const icon=await page.locator('link[rel="icon"]').first().getAttribute('href');
-           expect(icon.startsWith('data:image/svg+xml;base64,')).toBe(true);
-           const svg=Buffer.from(icon.split(',')[1],'base64');
-           fs.writeFileSync(path.join(out,name+'-icon.svg'),svg);
-           const png=await page.evaluate(async src=>{
-            const img=new Image();img.src=src;await img.decode();
-            const c=document.createElement('canvas');c.width=c.height=16;c.getContext('2d').drawImage(img,0,0,16,16);return c.toDataURL().split(',')[1];
-           },icon);
-           fs.writeFileSync(path.join(out,name+'-icon.png'),Buffer.from(png,'base64'));
-           const paths=await mark.locator('path').evaluateAll(nodes=>nodes.map(n=>[n.getAttribute('d'),getComputedStyle(n).fill]));
-           const after=await rects();
-           record({name,before,after,paths,theme:await page.locator('html').getAttribute('data-theme')});
-           expect(after).toEqual(before);
+           await pill.click();
+           await take('sidebar',page.locator('nav.tmt-ui-rail:visible .tmt-ui-shell-brand .tmt-brand-mark').first(),page.locator('nav.tmt-ui-rail:visible .tmt-ui-shell-brand,nav.tmt-ui-rail:visible a,nav.tmt-ui-rail:visible button'));
+           const response=await page.goto(new URL('/remote/pair/',door.origin).href);
+           await take('notice',page.locator('.header-mark').first(),page.locator('.header,.header-title,#heading,#notice'));
+           expect(response.status()).toBe(404);
            });
           });
-          for(const layout of ['full','column'])for(const theme of ['dark','light'])for(const pick of ['night','blue'])test('9097 '+layout+' '+theme+' '+pick,async()=>{
-           await withWorld(async w=>{
-           const door=await startDoor(w,await freePort()),owner=await pairBrowser(w,'reader');
-           const source='<style>body{margin:0;padding:32px;background:#12161c;color:#dfe6ee;font:17px/1.6 sans-serif}p{padding:18px 22px}</style><h2>Harbor plan</h2><p id="night" style="background:#12161c;color:#dfe6ee">Closed for repair until March.</p><p id="blue" style="background:#2563eb;color:white">A blue card about the pier.</p>';
-           const made=JSON.parse(run(w,w.binaries.colab,['page','create','--html','--reason','Check selected words','--title','Harbor plan','--layout',layout,'--file','-','--json','--no-open'],source));
-           const page=await owner.context.newPage();
-           await page.setViewportSize({width:1440,height:900});await page.emulateMedia({colorScheme:theme});
-           await page.addInitScript(t=>localStorage.setItem('tmt-ui-theme',t),theme);
-           await page.goto(new URL(made.path,door.origin).href);
-           const target=page.frameLocator('iframe').locator('#'+pick);
-           await expect(target).toBeVisible({timeout:15000});
-           await selectInRenderer(page,'#'+pick);await page.getByTestId('selection-ask').click();
-           const field=page.locator('.annotation-new [role=combobox], [data-testid=annotation-window] [role=combobox]').first();
-           await expect(field).toBeFocused();await field.fill('Confirm the date.');
-           const name=layout+'-'+theme+'-'+pick;
-           const result=await target.evaluate(node=>{
-           const ctx=document.createElement('canvas').getContext('2d');
-           const rgb=color=>{ctx.clearRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);return [...ctx.getImageData(0,0,1,1).data]};
-           const lum=a=>a.slice(0,3).map(c=>c/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4).reduce((n,c,i)=>n+c*[.2126,.7152,.0722][i],0);
-           const looks=['::selection','::highlight(colab-selected)'].map(part=>{
-           const style=getComputedStyle(node,part),ink=rgb(style.color),ground=rgb(style.backgroundColor);
-           const a=lum(ink),b=lum(ground);return {part,ink,ground,ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)};
-           });
-           return {looks,selection:getSelection().toString().length,highlight:CSS.highlights.get('colab-selected')?.size??0};
-           });
-           record({name,...result});
-           await page.screenshot({path:path.join(out,name+'.png')});
-           await target.screenshot({path:path.join(out,name+'-words.png')});
-           if(process.env.VERSION==='764')for(const one of result.looks){expect(one.ground[3]).toBe(255);expect(one.ratio).toBeGreaterThanOrEqual(4.5);}
-           });
-          });
-
           PROBES
       - name: Check published binaries
         working-directory: typescript
@@ -145,13 +113,12 @@ jobs:
         run: |
           set -euo pipefail
           tests=(visual.spec.ts)
-          if [[ "$SUITE" == leave ]]; then tests=(structured-page-editing.spec.ts --grep '9068' --repeat-each=10); fi
           env -u TMUX -u TMUX_PANE node scripts/colab-acceptance-run.mjs 1 pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --retries=0 --trace off --reporter=json "${tests[@]}" > "$RUNNER_TEMP/colab-acceptance-private/run.log" 2>&1
       - if: always()
         run: node typescript/scripts/colab-acceptance-report.mjs
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: check-9074-${{ matrix.suite }}
+          name: sidebar-9074-${{ matrix.suite }}
           path: ${{ runner.temp }}/colab-acceptance-results
           retention-days: 7
