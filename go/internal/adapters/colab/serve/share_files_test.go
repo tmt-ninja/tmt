@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
@@ -69,9 +70,8 @@ func TestAVisitorAddsAFile(t *testing.T) {
 		t.Fatal(code, raw)
 	}
 
-	third := s.tabJoined(editLink, sam, 83)
-	third.send(insert(block(41)))
-	for second.changed().Writer != id(83) {
+	first.send(insert(block(41))) // the tab was open before the file came
+	for second.changed().Writer != id(81) {
 	}
 	kill()
 	s.killedShare()
@@ -185,6 +185,42 @@ func TestAnAddressThatEndsDuringAnUploadAddsNothing(t *testing.T) {
 	must(t, err)
 	if n := len(v.AttachmentCandidates()); n != 1 {
 		t.Fatal(n)
+	}
+}
+
+func TestSlowUploadsKeepNoPlaceOfOtherRequests(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	s.sharePlan()
+	codes := make(chan int, uploads)
+	var bodies []*io.PipeWriter
+	for range uploads {
+		body, out := io.Pipe()
+		bodies = append(bodies, out)
+		go func() {
+			code, _ := s.ask("POST", guestFiles+id(sharedPageID)+"/files", linkSecret(editLink), body, http.Header{"Content-Type": {"multipart/form-data; boundary=b"}})
+			codes <- code
+		}()
+	}
+	// A write returns when the client sends it, which can be before the service has its place.
+	for deadline := time.Now().Add(requestWait); len(s.uploads) < uploads; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal(len(s.uploads))
+		}
+	}
+	if n := len(s.requests); n != 0 {
+		t.Error("places taken:", n)
+	}
+	if code, raw := s.upload(editLink, 41, "a.txt", []byte("a")); code != 503 || raw != `{"code":"UNAVAILABLE"}` {
+		t.Error(code, raw)
+	}
+	s.owner("DELETE", "addresses/"+id(editLink), nil, 204)
+	for _, out := range bodies {
+		must(t, out.Close())
+	}
+	for range uploads {
+		if code := <-codes; code != 400 {
+			t.Error(code)
+		}
 	}
 }
 

@@ -151,8 +151,7 @@ func bearer(r *http.Request) string {
 // guest answers a browser that has an address.
 func (h *ShareService) guest(w http.ResponseWriter, r *http.Request, rest string, release func()) {
 	if page, ok := strings.CutSuffix(rest, "/files"); ok && r.Method == http.MethodPost && colabmodel.ValidGeneratedID(page) {
-		defer release()
-		h.takeFile(w, r, page)
+		h.takeFile(w, r, page, release)
 		return
 	}
 	page, file, isFile := strings.Cut(rest, "/files/")

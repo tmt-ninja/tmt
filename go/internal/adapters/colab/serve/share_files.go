@@ -22,17 +22,18 @@ import (
 
 var errFilesFull = errors.New("the page has as many files as it can hold")
 
-// uploads is how many files are in memory at once.
+// uploads is how many files come in at once. More are refused, not kept waiting.
 const uploads = 4
 
 // uploadWithin bounds one upload.
 const uploadWithin = 2 * time.Minute
 
-func (h *ShareService) takeFile(w http.ResponseWriter, r *http.Request, page string) {
+func (h *ShareService) takeFile(w http.ResponseWriter, r *http.Request, page string, release func()) {
 	a, err := h.address(r.Context(), page, bearer(r), pagestore.BrowserAddress)
 	if err == nil && !a.Edit {
 		err = pageops.ErrViewOnly
 	}
+	release() // a slow upload keeps no place that another request needs
 	if err != nil {
 		h.failed(w, err)
 		return
@@ -40,7 +41,8 @@ func (h *ShareService) takeFile(w http.ResponseWriter, r *http.Request, page str
 	select {
 	case h.uploads <- struct{}{}:
 		defer func() { <-h.uploads }()
-	case <-r.Context().Done():
+	default:
+		h.refuse(w, http.StatusServiceUnavailable, "UNAVAILABLE")
 		return
 	}
 	limits := http.NewResponseController(w)
@@ -127,7 +129,12 @@ func (h *ShareService) addFile(ctx context.Context, a pagestore.Address, f newFi
 	if errors.Is(err, objectchannel.ErrUsed) {
 		return errShareExists // a kill came between its record and the list
 	}
-	if err == nil || stored == "" {
+	if err == nil {
+		// The tabs that are open can show the file from now on.
+		_, err = h.owner.Read(ctx, a.Page)
+		return err
+	}
+	if stored == "" {
 		return err
 	}
 	// Whether the list has it is not known if the answer to the write was lost.
