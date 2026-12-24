@@ -195,9 +195,10 @@ test('a comment has the name that was given, and only its writer can change it',
   const { edit } = await service.publish();
   const [sam, kim] = await Promise.all([visitor(browser, edit.url), visitor(browser, edit.url)]);
   await block(sam, INTRO).hover();
-  await block(sam, INTRO)
-    .getByRole('button', { name: /comment/i })
-    .first()
+  await sam.locator('[data-grip]').first().click();
+  await sam
+    .getByRole('menu', { name: 'Block actions' })
+    .getByRole('menuitem', { name: /^Comment/ })
     .click();
   await sam.getByRole('combobox', { name: 'Message' }).fill('Say when.');
   await sam.getByLabel('Your name, shown with your comments').fill('Sam');
