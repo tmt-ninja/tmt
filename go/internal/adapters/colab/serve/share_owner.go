@@ -28,7 +28,7 @@ import (
 const (
 	publishWithin = 5 * time.Minute
 	publishBytes  = 256 << 20 // a page with all its files
-	pageBytes     = 6 << 20
+	pageBytes     = colabschema.MaxStateBytes
 	nameLength    = 64
 )
 
@@ -260,7 +260,7 @@ func readPublication(form *multipart.Reader) (given givenPage, files []newFile, 
 			if name != "page" {
 				return given, nil, errShareInvalid
 			}
-			if err = decodeOwner(io.LimitReader(part, pageBytes), &given); err != nil {
+			if err = decodeOwner(http.MaxBytesReader(nil, part, pageBytes), &given); err != nil {
 				return given, nil, err
 			}
 			if given.Blocks == nil {

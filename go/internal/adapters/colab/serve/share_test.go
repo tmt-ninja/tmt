@@ -653,6 +653,28 @@ func TestAPageTakesCommentsBeyondWhatItHoldsUncombined(t *testing.T) {
 	}
 }
 
+func TestEveryPageThatColabHoldsCanBeShared(t *testing.T) {
+	s := startShare(t, newShareFolder(t))
+	// JSON writes each of these characters as six bytes.
+	text := bytes.Trim(wire(t, strings.Repeat("<&>", 12_000)), `"`)
+	one := wire(t, blocksOf(t, object{"op": "insert", "id": id(typedBlock), "type": "paragraph", "text": "TEXT"})[id(typedBlock)])
+	blocks := object{}
+	for n := range 100 {
+		var block object
+		must(t, json.Unmarshal(bytes.ReplaceAll(one, []byte(id(typedBlock)), []byte(id(100+n))), &block))
+		blocks[id(100+n)] = block
+	}
+	raw := bytes.ReplaceAll(wire(t, blocks), []byte("TEXT"), text)
+	must(t, json.Unmarshal(raw, &blocks))
+	link := []givenAddress{givenLink(editLink, true, "browser", "")}
+	if code, raw := s.post(sharedPageID, object{"title": "Big", "blocks": blocks, "addresses": link}, nil); code != 204 {
+		t.Fatal(code, string(raw))
+	}
+	if shared := s.read(200); len(shared.Blocks) != 100 || !strings.Contains(blockText(shared.Blocks, 100), string(text)) {
+		t.Fatal(len(shared.Blocks))
+	}
+}
+
 func TestACommentIsTakenWhileOthersChangeThePage(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
 	s.sharePlan()
