@@ -31,7 +31,8 @@
       "0a9aadd745 for again, again-tmux, stray, typed"
     ],
     "passes_on": [
-      "0a9aadd745 for stray-other"
+      "0a9aadd745 for stray-other",
+      "b2107a169f (#9031, merged as 4dc1d02542) for all"
     ],
     "by": "qa-claude-2"
   },
@@ -54,26 +55,17 @@
     {
       "name": "again",
       "runs": 3,
-      "what": "the same permission question twice, built-in host",
-      "open": [
-        9008
-      ]
+      "what": "the same permission question twice, built-in host"
     },
     {
       "name": "again-tmux",
       "runs": 3,
-      "what": "the same in tmux",
-      "open": [
-        9008
-      ]
+      "what": "the same in tmux"
     },
     {
       "name": "stray",
       "runs": 3,
-      "what": "Enter in the moment when the question comes back",
-      "open": [
-        9008
-      ]
+      "what": "Enter in the moment when the question comes back"
     },
     {
       "name": "stray-other",
@@ -83,11 +75,8 @@
     {
       "name": "typed",
       "runs": 3,
-      "what": "the question closes while the person types an answer",
-      "open": [
-        9009
-      ]
+      "what": "the question closes while the person types an answer"
     }
   ],
-  "automated_by": "Nothing yet; the fixes of #9008 and #9009 bring their own tests"
+  "automated_by": "TestAMenuThatComesBackIsANewQuestion and TestAFormThatClosesKeepsTheTypedAnswer in go/internal/ops cover the board alone, without an agent"
 }
