@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'vite';
-import type { Page } from '@playwright/test';
+import { test, type Page } from '@playwright/test';
 
 const assets = new URL('../../../assets/', import.meta.url);
 
@@ -81,4 +81,16 @@ export async function openSettings(
     });
   });
   await page.goto(`${origin}/settings/?state=${state}#${section}`);
+}
+
+/** Saves the whole page for a look at it: in the named folder, or on CI beside the test's results. */
+export async function captureSettings(page: Page, name: string) {
+  const file = `${name}.png`;
+  const folder = process.env.TMT_SETTINGS_CAPTURE_DIR;
+  if (!folder && !process.env.CI) return;
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({
+    path: folder ? join(folder, file) : test.info().outputPath(file),
+    fullPage: true,
+  });
 }
