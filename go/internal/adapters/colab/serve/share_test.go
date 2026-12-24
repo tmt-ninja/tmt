@@ -215,7 +215,7 @@ func (g *guestTab) joinAs(writer string) pageJoined {
 	g.put(object{"type": "page-join", "writer": writer, "fresh": writer != ""})
 	var j pageJoined
 	g.next("page-joined", &j)
-	g.revision, g.number = j.Revision, j.Last
+	g.writer, g.revision, g.number = writer, j.Revision, j.Last
 	return j
 }
 

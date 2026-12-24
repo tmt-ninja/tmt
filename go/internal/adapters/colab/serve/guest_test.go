@@ -52,6 +52,7 @@ func (f *fixture) invite(t *testing.T, member int) {
 type guestTab struct {
 	t        *testing.T
 	c        *websocket.Conn
+	writer   string
 	number   uint64
 	revision uint64
 	pending  map[string][]json.RawMessage
@@ -131,7 +132,7 @@ func (g *guestTab) join() pageJoined {
 	g.put(object{"type": "page-join", "writer": id(81), "fresh": true})
 	var j pageJoined
 	g.next("page-joined", &j)
-	g.revision, g.number = j.Revision, j.Last
+	g.writer, g.revision, g.number = id(81), j.Revision, j.Last
 	return j
 }
 
@@ -145,7 +146,7 @@ func (g *guestTab) changed() colabschema.AppliedChange {
 	var c colabschema.AppliedChange
 	g.next("page-changed", &c)
 	g.revision = c.Revision
-	if c.Writer == id(81) {
+	if c.Writer == g.writer {
 		g.number = c.Number
 	}
 	return c
