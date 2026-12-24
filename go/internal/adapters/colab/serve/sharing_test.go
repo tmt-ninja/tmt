@@ -4,7 +4,6 @@ package serve
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -37,7 +36,11 @@ func (h *fakeShare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.fail != nil {
 		if status := h.fail(r.Method, path); status != 0 {
 			w.WriteHeader(status)
-			_, _ = io.WriteString(w, `{"code":"UNAVAILABLE"}`)
+			code := "UNAVAILABLE"
+			if status == 507 {
+				code = shareDisk
+			}
+			_ = json.NewEncoder(w).Encode(object{"code": code})
 			return
 		}
 	}
@@ -297,7 +300,7 @@ func TestAPageWhoseServiceIsGoneOpensAgain(t *testing.T) {
 	h.Lock()
 	h.fail = func(string, string) int { return 507 }
 	h.Unlock()
-	if got := f.guestAction(t, 101, "share.stop", confirmed, 409); got["code"] != "COLAB_SHARE_REFUSED" {
+	if got := f.guestAction(t, 101, "share.stop", confirmed, 409); got["code"] != "COLAB_SHARE_DISK" {
 		t.Fatal(got)
 	}
 }

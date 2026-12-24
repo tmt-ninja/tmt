@@ -16,6 +16,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -106,6 +107,10 @@ func (c *command) attachment(ctx context.Context, args []string) error {
 		if errors.As(err, &refused) && refused.code == "COLAB_STALE_BASE" {
 			// The serve discarded the upload and its slot, so there is nothing to resume.
 			fmt.Fprintln(os.Stderr, "The page changed while the file was being attached. Nothing was attached. Run the same command again.")
+			return err
+		}
+		if refused.code == pageowner.ErrShared.Error() {
+			fmt.Fprintf(os.Stderr, "Nothing was attached. The file waits here. When the page is no longer shared, run: tmt colab attachment attach %s --resume %s\n", id, slot)
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "The outcome is uncertain. Rerun to finish without a second upload: tmt colab attachment attach %s --resume %s\n", id, slot)

@@ -67,7 +67,7 @@ esac
 }
 
 // mcp calls a tool as a client does that has only the address.
-func mcp(t *testing.T, url, tool string, arguments object, want int) string {
+func mcpAnswer(t *testing.T, url, tool string, arguments object, want int) string {
 	t.Helper()
 	r, err := http.NewRequestWithContext(t.Context(), "POST", url, bytes.NewReader(wire(t, object{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": object{"name": tool, "arguments": arguments}})))
 	must(t, err)
@@ -79,10 +79,20 @@ func mcp(t *testing.T, url, tool string, arguments object, want int) string {
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
 	must(t, err)
-	if resp.StatusCode != want || strings.Contains(string(raw), `"isError":true`) {
+	if resp.StatusCode != want {
 		t.Fatal(resp.StatusCode, string(raw))
 	}
 	return string(raw)
+}
+
+// mcp makes a call that the service must take.
+func mcp(t *testing.T, url, tool string, arguments object, want int) string {
+	t.Helper()
+	said := mcpAnswer(t, url, tool, arguments, want)
+	if strings.Contains(said, `"isError":true`) {
+		t.Fatal(said)
+	}
+	return said
 }
 
 // opens is a browser that got the address.
@@ -130,6 +140,15 @@ func TestTwoBrowsersAndAnAgentWriteThroughAKillAndThePageComesHome(t *testing.T)
 	mcp(t, agentURL, "edit_blocks", object{"ops": []any{object{"op": "insert", "type": "paragraph", "text": "From an agent."}}}, 200)
 	mcp(t, agentURL, "comment", object{"body": "I added this.", "block": id(typedBlock)}, 200)
 
+	for want, op := range map[string]object{
+		"FILE_NOT_FOUND": {"op": "insert", "type": "image", "props": object{"images": []any{object{"src": "colab-attachment:" + id(77), "alt": "None"}}}},
+		"64 KiB":         {"op": "insert", "type": "paragraph", "text": strings.Repeat("x", 100_000)},
+		"at most 1 MiB":  {"op": "insert", "type": "paragraph", "text": strings.Repeat("x", 2_000_000)},
+	} {
+		if said := mcpAnswer(t, agentURL, "edit_blocks", object{"ops": []any{op}}, 200); !strings.Contains(said, want) || !strings.Contains(said, `"isError":true`) {
+			t.Errorf("%s: %.500v", want, said)
+		}
+	}
 	first, second := s.opens(remote, secret, sam, 81), s.opens(remote, secret, kim, 82)
 	first.send(typed("Sam. "))
 	first.changed()
