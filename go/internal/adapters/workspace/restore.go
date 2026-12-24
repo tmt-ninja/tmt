@@ -143,7 +143,7 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 	live := make([]restoreLiveSession, 0, len(observed))
 	fresh := make(map[string]tmux.RestoredTarget)
 	for _, session := range observed {
-		row := restoreLiveSession{id: session.ID, name: session.Name, marker: session.Marker}
+		row := restoreLiveSession{id: session.ID, name: session.Name, marker: session.Marker, viewed: session.Viewed}
 		if session.Fresh != nil {
 			row.freshWindow = &session.Fresh.Index
 			fresh[session.Name] = *session.Fresh

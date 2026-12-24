@@ -800,6 +800,9 @@ func restoreShellWord(value string) string {
 type RestoreSessionEvidence struct {
 	ID, Name, Marker string
 	Fresh            *RestoredTarget
+	// Viewed are the windows of a session that a view kept alive, see viewSessions:
+	// its id is another one than the id that was saved for them.
+	Viewed []string
 }
 
 // RestoreSessions reads session markers and positively identifies an unbound
@@ -809,7 +812,7 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 		return nil, nil
 	}
 	format := fields("pid", "start_time", "session_id", "session_name", "window_id", "window_index",
-		"pane_id", "pane_pid", AgentOption, flavor.OptionNamespace+"workspace-command", workspaceRestoredOption, workspacePaneOption)
+		"pane_id", "pane_pid", AgentOption, flavor.OptionNamespace+"workspace-command", workspaceRestoredOption, workspacePaneOption, viewOfOption)
 	raw, err := h.run(ctx, "list-panes", 1024*1024, "list-panes", "-a", "-F", format)
 	if err != nil {
 		return nil, err
@@ -818,11 +821,13 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 		name, marker string
 		first        []string
 		count        int
+		windows      []string
 	}
 	order := []string{}
 	sessions := make(map[string]*pending)
+	var rows [][]string
 	for line := range strings.SplitSeq(strings.TrimSuffix(raw, "\n"), "\n") {
-		row, ok := decodeRow(line, 12)
+		row, ok := decodeRow(line, 13)
 		// A row that is not a row is tmux answering unexpectedly (native
 		// inspect_live, :744-773). Native skips such a row and refuses only
 		// when every row is shapeless; Go refuses at the first one, a
@@ -835,13 +840,19 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 		}
 		// Native parses the window index of every admitted row as a decimal
 		// u64 (:761-769, number :1264-1269), before any planning.
-		index, err := strconv.ParseUint(row[5], 10, 64)
-		if err != nil || !decimal(row[5]) {
+		if _, err := strconv.ParseUint(row[5], 10, 64); err != nil || !decimal(row[5]) {
 			return nil, restoreUnexpected("a number")
 		}
-		if isView(row[3]) {
-			continue
-		}
+		rows = append(rows, row)
+	}
+	rows, err = sessionsOnly(ctx, h.client, h.socket, rows, func(row *[]string) (*string, string) { return &(*row)[3], (*row)[4] })
+	if errors.Is(err, errViewSessions) {
+		return nil, ErrWorkspaceRestoreChanged
+	} else if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		index, _ := strconv.ParseUint(row[5], 10, 64)
 		session := sessions[row[2]]
 		if session == nil {
 			session = &pending{name: row[3], marker: row[10], first: row}
@@ -857,6 +868,9 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 			return nil, ErrWorkspaceRestoreChanged
 		}
 		session.count++
+		if row[12] != "" {
+			session.windows = append(session.windows, row[4])
+		}
 		// A pane whose pid cannot be read is not found again, nothing else.
 		pid, _ := strconv.ParseUint(row[7], 10, 31)
 		h.live = append(h.live, markedPane{mark: row[11], RestoredTarget: RestoredTarget{Session: row[2], Window: row[4], Pane: row[6],
@@ -866,8 +880,8 @@ func (h *WorkspaceRestoreHost) RestoreSessions(ctx context.Context) ([]RestoreSe
 	for _, id := range order {
 		session := sessions[id]
 		row := session.first
-		evidence := RestoreSessionEvidence{ID: id, Name: session.name, Marker: session.marker}
-		if session.count == 1 && session.marker == "" && row[8] == "" && row[9] == "" {
+		evidence := RestoreSessionEvidence{ID: id, Name: session.name, Marker: session.marker, Viewed: session.windows}
+		if session.count == 1 && session.marker == "" && len(session.windows) == 0 && row[8] == "" && row[9] == "" {
 			// The scan has shown it is a number; a fresh target's index
 			// must also fit tmux's own bound (Go-only, same sentence).
 			index, err := strconv.ParseUint(row[5], 10, 31)

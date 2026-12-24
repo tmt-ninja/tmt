@@ -487,7 +487,7 @@ func TestWorkspaceRestoreSessionListThatCannotBeReadIsRefusedWithItsCause(t *tes
 		{"a session name with a line break", func(real string) string {
 			first, rest, _ := strings.Cut(real, "\n")
 			fields := strings.Split(first, "\t")
-			if len(fields) != 12 {
+			if len(fields) != 13 {
 				t.Fatalf("real session list row = %q", first)
 			}
 			// The escaped form tmux's own substitution in fields() produces.

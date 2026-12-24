@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"strconv"
@@ -251,7 +252,7 @@ func TestNoServerEndsWithAView(t *testing.T) {
 		case 2:
 			killed(t, pid)
 		}
-		if err := ended(t, left); errors.Is(err, ErrViewKept) {
+		if err := ended(t, left); errors.As(err, new(*ViewKept)) {
 			t.Fatalf("view %d was kept beside the pane's own session", number)
 		}
 		eventually(t, "only the pane's own session", func() bool {
@@ -260,42 +261,125 @@ func TestNoServerEndsWithAView(t *testing.T) {
 	}
 }
 
-// The person closes the pane's own session under the view: now the view holds the
-// last windows, and its end must not end the member in them.
-func TestTheLastSessionOfAPaneOutlivesItsView(t *testing.T) {
-	server := tmuxtest.Start(t)
+// The person closes the member's own session under one view, or under two. The
+// member lives on, no scan loses it, and a view that stays is that session again.
+func TestAClosedSessionLivesOnInItsView(t *testing.T) {
 	path, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("TERM", "xterm-256color")
-	client := Client{Path: path, Process: process.Runner{}}
-	member := func() string {
-		return strings.TrimSpace(server.Run("list-panes", "-a", "-F", "#{pane_id} #{pane_pid}"))
-	}
-	before := member()
-	pane := strings.Fields(before)[0]
-	for number, end := range []string{"detached", "client killed"} {
-		left, name, pid, _, _ := viewing(t, client, server, pane)
-		if number == 0 {
-			server.Run("kill-session", "-t", "=t")
-		}
-		if end == "detached" {
-			server.Run("detach-client", "-t", name)
-		} else {
-			killed(t, pid)
-		}
-		// Beside a second view the first one's session may go; one of them stays.
-		if err := ended(t, left); number == 0 && !errors.Is(err, ErrViewKept) {
-			t.Fatalf("%s: %v", end, err)
-		}
-		eventually(t, "one session with the member", func() bool {
-			return len(strings.Fields(server.Run("list-sessions", "-F", "#{session_name}"))) == 1 && member() == before
+	for _, views := range []int{1, 2} {
+		t.Run(strconv.Itoa(views), func(t *testing.T) {
+			server := tmuxtest.Start(t)
+			client := Client{Path: path, Process: process.Runner{}}
+			// A name that tmux could read as a format and as two commands.
+			const name = "my #S; team;"
+			server.Run("rename-session", "-t", "=t", `my ##S; team\;`)
+			server.Run("set-option", "-t", "$0", workspaceRestoredOption, "7/$1")
+			pid := strings.Fields(server.Run("list-panes", "-a", "-F", "#{pane_id} #{pane_pid}"))
+			scans := func(when string, session string) {
+				t.Helper()
+				names, err := client.WorkspaceSessionNames(t.Context(), server.Socket)
+				if err != nil || len(names) != 1 || names[0] != session {
+					t.Fatalf("%s: sessions %q, %v", when, names, err)
+				}
+				topology, err := client.WorkspaceTopology(t.Context(), server.Socket)
+				if err != nil || len(topology.Rows) != 1 || topology.Rows[0].SessionName != session || topology.Rows[0].Pane.ID != pid[0] {
+					t.Fatalf("%s: topology %+v, %v", when, topology.Rows, err)
+				}
+				host, err := client.BeginWorkspaceRestore(t.Context(), server.Socket)
+				if err != nil {
+					t.Fatal(err)
+				}
+				found, err := host.RestoreSessions(t.Context())
+				if err != nil || len(found) != 1 || found[0].Name != session || found[0].Marker != "7/$1" {
+					t.Fatalf("%s: restore sees %+v, %v", when, found, err)
+				}
+			}
+			scans("before", name)
+			ends := make(chan error, views)
+			for number := range views {
+				_, slave := terminalOf(t, 60, 20)
+				go func() {
+					ends <- client.View(context.Background(), ports.PaneRef{Server: server.Socket, PaneID: pid[0]}, false, slave, slave, slave)
+				}()
+				eventually(t, "the view", func() bool {
+					return strings.Count(server.Run("list-clients", "-F", "#{session_name}"), viewPrefix) == number+1
+				})
+			}
+			scans("beside its views", name)
+			server.Run("kill-session", "-t", "$0")
+			scans("only views hold it", name)
+			for number := range views {
+				server.Run("detach-client", "-t", strings.Fields(server.Run("list-clients", "-F", "#{client_name}"))[0])
+				select {
+				case err := <-ends:
+					var kept *ViewKept
+					last := number == views-1
+					if errors.As(err, &kept) != last || last && kept.Session != name {
+						t.Fatalf("end %d: %v", number, err)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatal("the view did not end")
+				}
+				scans("after an end", name)
+			}
+			if now := strings.Fields(server.Run("list-panes", "-a", "-F", "#{pane_id} #{pane_pid}")); strings.Join(now, " ") != strings.Join(pid, " ") {
+				t.Fatalf("the member was %q and is %q", pid, now)
+			}
+			if local := server.Run("show-options", "-t", server.Run("list-sessions", "-F", "#{session_id}")[:2]); strings.Contains(local, "status") || strings.Contains(local, "detach-on-destroy") {
+				t.Fatalf("the session keeps options of the view:\n%s", local)
+			}
 		})
-		client.endLeftViews(t.Context(), server.Socket)
-		if member() != before {
-			t.Fatalf("%s: the member ended with a left view", end)
+	}
+}
+
+// Somebody took the old name in the meantime, and a killed process left a view.
+func TestALeftViewBecomesASessionUnderAFreeName(t *testing.T) {
+	server := tmuxtest.Start(t)
+	path, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := Client{Path: path, Process: process.Runner{}}
+	server.Run("new-session", "-d", "-t", "t", "-s", viewPrefix+"left", ";", "set-option", "-t", viewPrefix+"left", viewOfOption, "t")
+	server.Run("kill-session", "-t", "=t")
+	server.Run("new-session", "-d", "-s", "t", "cat")
+	names, err := client.WorkspaceSessionNames(t.Context(), server.Socket)
+	if err != nil || len(names) != 2 {
+		t.Fatalf("sessions %q, %v", names, err)
+	}
+	topology, err := client.WorkspaceTopology(t.Context(), server.Socket)
+	if err != nil || len(topology.Rows) != 2 || topology.Rows[0].SessionName == topology.Rows[1].SessionName {
+		t.Fatalf("topology %+v, %v", topology.Rows, err)
+	}
+	client.endLeftViews(t.Context(), server.Socket)
+	if now := strings.Fields(server.Run("list-sessions", "-F", "#{session_name}")); strings.Join(now, " ") != "t t-2" {
+		t.Fatalf("sessions %q", now)
+	}
+}
+
+func TestViewSessionsCountsEachGroupOnce(t *testing.T) {
+	row := func(values ...string) string { return strings.Join(values, "\t") + "\n" }
+	one, two, three := viewPrefix+"1", viewPrefix+"2", viewPrefix+"3"
+	for name, test := range map[string]struct {
+		text string
+		want map[string]string
+	}{
+		"beside its session":    {row("team", "team", "") + row(one, "team", "team"), map[string]string{one: ""}},
+		"listed first":          {row(one, "team", "team") + row("team", "team", ""), map[string]string{one: ""}},
+		"two views alone":       {row(one, "team", "team") + row(two, "team", "team"), map[string]string{one: "team", two: ""}},
+		"the name is taken":     {row("team", "", "") + row(one, "team", "team"), map[string]string{one: one}},
+		"two teams of one name": {row(one, "a", "team") + row(two, "b", "team"), map[string]string{one: "team", two: two}},
+		"an unknown name":       {row(three, "team", ""), map[string]string{three: three}},
+	} {
+		if got, err := parseViewSessions(test.text); err != nil || !maps.Equal(got, test.want) {
+			t.Errorf("%s: %v, %v", name, got, err)
 		}
+	}
+	if _, err := parseViewSessions("one field\n"); err == nil {
+		t.Error("a row that is no row was read")
 	}
 }
 

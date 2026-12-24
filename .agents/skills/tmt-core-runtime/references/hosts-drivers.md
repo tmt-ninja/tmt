@@ -364,6 +364,12 @@ a non-tmux member's own host, as named `check` does. Reply notices (immediate an
 batched, using the supervisor's real-key idle time for typing-quiet checks) deliver to a
 built-in member through `pty` and `sendNowChannel` without requiring tmux.
 
+A tmux member outside tmux opens in a view: a session of its own beside the member's, in the same session group.
+Pane and binding scans prefer any other session of the pane. `view_sessions.go` owns the rule for the session scans
+(workspace save, restore and names): a view counts only when no other session holds its windows, then exactly one
+does, under the name of the closed session, and a restore knows it by its windows. The end
+of a view never ends a member; the last session of the windows stays and becomes that session again.
+
 - **One process per member, no daemon.** `tmt __pty-serve DIRECTORY ID COLS ROWS PROGRAM...`
   (hidden; `go/internal/adapters/pty`) leaves its session, takes the member's lock,
   binds the socket, starts the program on a new pseudo-terminal (a new session whose

@@ -341,10 +341,11 @@ func (app application) focusOrView(ctx context.Context, root home.Root, inv invo
 			}
 			err = client.View(ctx, pane, true, app.stdin, out, diagnostics)
 		}
-		if errors.Is(err, tmux.ErrViewKept) {
+		var kept *tmux.ViewKept
+		if errors.As(err, &kept) {
 			// Its end would have ended the member.
 			name := terminal.identity.Name
-			_, _ = fmt.Fprintf(stderr, "The tmux session of %s was closed in the meantime. %s runs on.\n", name, name)
+			_, _ = fmt.Fprintf(stderr, "The tmux session of %s was closed in the meantime. %s runs on in the tmux session %s.\n", name, name, kept.Session)
 			_ = clistyle.WriteHint(stderr, outputTerminal(stderr), "go to it with: "+flavor.Binary+" attach -- "+core.CommandWord(string(name)))
 			return 0
 		}
