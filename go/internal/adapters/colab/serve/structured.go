@@ -126,7 +126,7 @@ func structuredEdit(f frame) (colabdecoder.ContentEdit, error) {
 }
 
 var ErrIdentityUnknown = errors.New("COLAB_IDENTITY_UNKNOWN")
-var errIdentityUnverified = errors.New("COLAB_IDENTITY_UNVERIFIED")
+var ErrIdentityUnverified = errors.New("COLAB_IDENTITY_UNVERIFIED")
 
 func validSelector(value any) bool {
 	s, ok := value.(string)
@@ -137,24 +137,31 @@ func validSelector(value any) bool {
 // can choose a fallback for an unavailable directory.
 func LookupIdentity(core, selector string, stop func() bool) (object, error) {
 	if selector == "" {
-		return nil, errIdentityUnverified
+		return nil, ErrIdentityUnverified
 	}
 	id, name, err := observeIdentity(core, selector, stop)
 	if err != nil {
 		return nil, err
 	}
 	if id == "" || colabmodel.ValidCoreID(selector) && selector != id {
-		return nil, errIdentityUnverified
+		return nil, ErrIdentityUnverified
 	}
 	return object{"id": id, "name": name}, nil
 }
+
+// errNoCaller is Core's answer that this command runs in no agent's pane.
+var errNoCaller = errors.New("no agent runs this command")
+
+// identityWait covers the several programs Core starts to check a pane. On a
+// busy machine they take longer than a second (#8836).
+const identityWait = 5 * time.Second
 
 func observeIdentity(core, selector string, stop func() bool) (string, string, error) {
 	args := []string{"identity", "show", "--json"}
 	if selector != "" {
 		args = append(args, "--", selector)
 	}
-	out, failure := invoke.Run(invoke.Request{Program: core, Args: args, Deadline: time.Now().Add(time.Second), MaxStreamBytes: 64 << 10}, stop)
+	out, failure := invoke.Run(invoke.Request{Program: core, Args: args, Deadline: time.Now().Add(identityWait), MaxStreamBytes: 64 << 10}, stop)
 	var result struct {
 		Identity struct{ ID, Name string }
 		Error    struct{ Code string }
@@ -170,24 +177,31 @@ func observeIdentity(core, selector string, stop func() bool) (string, string, e
 			}
 		} else if result.Error.Code == "NAME_NOT_FOUND" || result.Error.Code == "IDENTITY_NOT_FOUND" {
 			return "", "", ErrIdentityUnknown
+		} else if selector == "" && (result.Error.Code == "IDENTITY_REQUIRED" || result.Error.Code == "PANE_NOT_FOUND") {
+			return "", "", errNoCaller
 		}
 	}
-	return "", "", errIdentityUnverified
+	return "", "", ErrIdentityUnverified
 }
 
 // EditCaller keeps the optional canonical ID separate from the display label.
-func EditCaller(core string, stop func() bool) (string, *string) {
+// It fails only when Core could not be asked, never because no agent runs the
+// command.
+func EditCaller(core string, stop func() bool) (string, *string, error) {
 	id, name, err := observeIdentity(core, "", stop)
-	if err != nil {
-		return "", nil
+	if errors.Is(err, errNoCaller) {
+		return "", nil, nil
 	}
-	return id, &name
+	if err != nil {
+		return "", nil, err
+	}
+	return id, &name, nil
 }
 
 // PublisherLabel observes the caller of a CLI edit. It is display-only,
 // independent of the original creator and notification recipient.
 func PublisherLabel(core string, stop func() bool) *string {
-	_, name := EditCaller(core, stop)
+	_, name, _ := EditCaller(core, stop)
 	return name
 }
 
@@ -242,7 +256,7 @@ func (s *Server) resolveSelection(ctx context.Context, action string, body objec
 func AttributeResource(edit object, writer, core string, stop func() bool) error {
 	id, name, err := observeIdentity(core, "", stop)
 	if err != nil || id == "" {
-		return errIdentityUnverified
+		return ErrIdentityUnverified
 	}
 	attribute(edit, writer)
 	edit["attribution"].(object)["displayAgent"] = object{"id": id, "name": name}

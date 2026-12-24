@@ -1185,7 +1185,7 @@ document. The following roots are exhaustive:
 bytes without control characters. It is a publisher-asserted display-only label,
 never an identity binding, agent ID or publication authority. CLI page create/write
 captures it best-effort through the fixed public `identity show --json` command via
-`tmt_invoke` and the invoking TMT executable (one-second deadline, 64 KiB output
+`tmt_invoke` and the invoking TMT executable (five-second deadline, 64 KiB output
 cap). Unknown/unbound callers, invalid output and invocation failures produce no
 label; an unknown CLI writer removes the previous label. Browser Save carries no
 CLI label and so removes it the same way. Content folding and epoch baselines preserve it in the
@@ -8569,11 +8569,12 @@ lock, and neither does an insert into an empty page. Removing an attachment need
 The check reads the same view the change is prepared from, again on each stale retry, so a lock that
 went away meanwhile refuses the change.
 
-| Code                      | When                                                                                                                                                        | Written                   |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| `COLAB_LOCK_REQUIRED`     | A needed block is not locked by the caller. The message ends with the exact `block lock` command, which names every block of the change and repeats `--as`. | Nothing; locks held stay. |
-| `COLAB_REGION_LOCKED`     | `block lock` names a block, or one inside or around it, that another live holder has locked.                                                                | Nothing.                  |
-| `COLAB_IDENTITY_REQUIRED` | The agent has no identity. `--as NAME` names a saved identity for one command.                                                                              | Nothing.                  |
+| Code                        | When                                                                                                                                                        | Written                   |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `COLAB_LOCK_REQUIRED`       | A needed block is not locked by the caller. The message ends with the exact `block lock` command, which names every block of the change and repeats `--as`. | Nothing; locks held stay. |
+| `COLAB_REGION_LOCKED`       | `block lock` names a block, or one inside or around it, that another live holder has locked.                                                                | Nothing.                  |
+| `COLAB_IDENTITY_REQUIRED`   | The agent has no identity. `--as NAME` names a saved identity for one command.                                                                              | Nothing.                  |
+| `COLAB_IDENTITY_UNVERIFIED` | The agent could not be checked in time, or the check failed. The same command can be run again.                                                             | Nothing.                  |
 
 A successful change releases every lock its caller held on the page, in the follow-up publication and with
 the `lockRelease` receipt that `page patch` has. A failed change keeps them. There is no automatic lock:

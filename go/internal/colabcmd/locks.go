@@ -136,7 +136,9 @@ func (c *command) pageLock(ctx context.Context, verb, selector string, args []st
 	if !stale {
 		who, name := c.caller.id, &c.caller.name
 		if who == "" {
-			who, name = serve.EditCaller(c.core, c.stop.Load)
+			if who, name, err = serve.EditCaller(c.core, c.stop.Load); err != nil {
+				return err
+			}
 		}
 		if who == "" {
 			return errNoHolder

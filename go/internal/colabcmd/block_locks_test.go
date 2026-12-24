@@ -33,7 +33,7 @@ func TestAgentLocksBlocksBeforeChangingThem(t *testing.T) {
 		t.Helper()
 		show := fmt.Sprintf(`echo '{"identity":{"id":"%s","name":"Writer"}}'`, who)
 		if who == "" {
-			show = "exit 1"
+			show = `echo '{"error":{"code":"IDENTITY_REQUIRED"}}'; exit 1`
 		}
 		script := fmt.Sprintf(`#!/bin/sh
 case "$*" in

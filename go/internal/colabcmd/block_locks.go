@@ -59,7 +59,11 @@ func (c *command) blockCaller(args []string) (blockCaller, []string, error) {
 		who.agent, who.id, who.name = true, identity["id"].(string), identity["name"].(string)
 		who.as = " --as '" + strings.ReplaceAll(who.name, "'", `'\''`) + "'"
 	} else if who.agent {
-		if id, label := serve.EditCaller(c.core, c.stop.Load); id != "" {
+		id, label, err := serve.EditCaller(c.core, c.stop.Load)
+		if err != nil {
+			return who, nil, err
+		}
+		if id != "" {
 			who.id, who.name = id, *label
 		}
 	}
@@ -241,11 +245,14 @@ func (c *command) blockLock(ctx context.Context, id string, args []string) error
 	}
 	if who.id == "" {
 		// A person may lock too, under the identity of their pane.
-		if named, label := serve.EditCaller(c.core, c.stop.Load); named != "" {
-			who.id, who.name = named, *label
-		} else {
+		named, label, err := serve.EditCaller(c.core, c.stop.Load)
+		if err != nil {
+			return err
+		}
+		if named == "" {
 			return errUnnamed()
 		}
+		who.id, who.name = named, *label
 	}
 	var count, frames int
 	result, err := c.publishLocks(ctx, id, func(v *page.View, local string) (lockChange, error) {
