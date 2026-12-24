@@ -15,7 +15,8 @@ from, an empty repository, and give the session the text of `task.txt`. It start
 a time and then prints numbered parts with a checksum. Save these parts, as they are, in one or more
 files for `judge`. A need may take 15 minutes at most.
 
-`run.pyz` refuses every computer except a cloud session. It holds the needs and the prepared state,
+`run.pyz` refuses every computer except a cloud session. To test the scripts themselves it also runs in
+a private world of `scripts/qa` whose `claude` is a scripted agent inside that world. It holds the needs and the prepared state,
 but no expected result, title or number of points. Never give the session a file from `cases/`.
 
 ## A case

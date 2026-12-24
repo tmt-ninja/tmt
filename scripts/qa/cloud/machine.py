@@ -3,7 +3,7 @@
 It gives each need to a new Claude that knows nothing of the other needs, keeps what the store holds
 before and after, and prints everything as numbered parts. It judges nothing and knows no expected
 result."""
-import argparse, base64, concurrent.futures, gzip, hashlib, json, os, platform, pkgutil, re, shlex, sqlite3, subprocess, sys, time
+import argparse, base64, concurrent.futures, gzip, hashlib, json, os, platform, pkgutil, re, shlex, shutil, sqlite3, subprocess, sys, time
 
 OUT = os.path.expanduser('~/qa-run')
 PART = 12000
@@ -25,11 +25,13 @@ gone() { tmux kill-window -t ":=$1"; sleep 1; }"""
 
 
 def fresh():
-    """Only a cloud session or a private world of scripts/qa. It must never run on a person's computer."""
+    """Only a cloud session, or a private world of scripts/qa with a scripted `claude` of its own: never a real one there."""
     if platform.system() == 'Linux' and os.environ.get('CLAUDE_CODE_REMOTE') == 'true':
         return True
     home, world = os.path.realpath(os.environ['HOME']), os.environ.get('QA_CLOUD_WORLD', '')
-    return bool(world) and os.path.basename(world).startswith('tmtqa-') and home.startswith(os.path.realpath(world) + '/')
+    inside = os.path.realpath(world) + '/'
+    return (bool(world) and os.path.basename(world).startswith('tmtqa-') and home.startswith(inside)
+            and os.path.realpath(shutil.which('claude') or '/').startswith(inside))
 
 
 def ask(*argv, env=None):

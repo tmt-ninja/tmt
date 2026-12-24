@@ -31,7 +31,7 @@ const GO_API_FIXTURE =
 
 const QA_WORLD = 'QA worlds: every tmux command goes through scripts/private-tmux.sh';
 const QA_CLOUD =
-  'QA on a cloud machine: each need has its own server, and every tmux command goes through scripts/private-tmux.sh';
+  'QA on a cloud machine: each need has its own server, started and ended through scripts/private-tmux.sh; its helpers run plain tmux only in a pane of that server';
 const QA_RESTORE =
   'QA restore proof: asserts that its -S socket directory is new and not a host one before any command';
 
