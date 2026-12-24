@@ -33,7 +33,7 @@ test('a return to a tab goes on from what the window had, and shows what changed
     page.on('websocket', (socket) =>
       socket.on('framesent', ({ payload }) => {
         const frame = typeof payload === 'string' && payload.startsWith('{') && JSON.parse(payload);
-        if (frame && frame.page === plan.pageId && Array.isArray(frame.cursors))
+        if (frame && frame.type === 'hello' && frame.page === plan.pageId)
           known.push(frame.cursors.length);
       }),
     );
