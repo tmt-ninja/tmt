@@ -54,23 +54,28 @@ func (w *restartWorld) runsIn(name, pane string, starts int) fakeAgentRecord {
 	return w.starts()[starts-1]
 }
 
-// agentOf is the process at the end of a pane's chain: shell, launcher, agent.
+// agentOf is the claude process below a pane. How many shells and launchers
+// stand between them depends on the system's shell.
 func (w *restartWorld) agentOf(pane string) string {
 	w.t.Helper()
-	table := strings.Split(w.system("/bin/ps", "-Aww", "-o", "pid=,ppid="), "\n")
-	last := strings.TrimSpace(w.server.Run("display-message", "-p", "-t", pane, "#{pane_pid}"))
-	for range 2 {
-		at := ""
-		for _, line := range table {
-			if fields := strings.Fields(line); len(fields) == 2 && fields[1] == last {
-				at = fields[0]
+	table := w.system("/bin/ps", "-Aww", "-o", "pid=,ppid=,comm=")
+	below := []string{strings.TrimSpace(w.server.Run("display-message", "-p", "-t", pane, "#{pane_pid}"))}
+	for len(below) > 0 {
+		parent := below[0]
+		below = below[1:]
+		for line := range strings.Lines(table) {
+			fields := strings.Fields(line)
+			if len(fields) < 3 || fields[1] != parent {
+				continue
 			}
-		}
-		if last = at; last == "" {
-			w.t.Fatal("the agent's process was not found")
+			if filepath.Base(fields[2]) == "claude" {
+				return fields[0]
+			}
+			below = append(below, fields[0])
 		}
 	}
-	return last
+	w.t.Fatal("the agent's process was not found")
+	return ""
 }
 
 // detached runs the CLI without a terminal or a host, as a script does.
@@ -156,6 +161,9 @@ func TestAPlainResumeStartsAnEndedMember(t *testing.T) {
 		refused("worker is already running")
 		agent := w.agentOf(first)
 		w.system("/bin/kill", "-STOP", agent)
+		w.until("the agent is suspended", func() bool {
+			return strings.HasPrefix(w.system("/bin/ps", "-o", "stat=", "-p", agent), "T")
+		})
 		refused("type fg there")
 		w.system("/bin/kill", "-CONT", agent)
 		if len(w.starts()) != 1 {
