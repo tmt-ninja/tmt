@@ -14,6 +14,7 @@ import {
 import type { WorkBundleSource } from '@tmt/browser-ui/blocks';
 import type { Mark } from '../src/blocks.js';
 import type { AskBinding } from '../src/ask-panel.js';
+import type { AgentDestination } from '../src/live-ask.js';
 import type { ThreadBinding } from '../src/thread-store.js';
 import type { QuoteSelector, ThreadView } from '../src/thread-records.js';
 import type { ParentPageViewSource } from '../src/parent-page-view.js';
@@ -633,6 +634,13 @@ const RECIPIENT_AGENTS = [
   agent: fixtureId(n as number),
   agentName: agentName as string,
 }));
+/** The agents an @ names, at once as after the page's own read. */
+const mentionAgents = {
+  directory: {
+    destinations: async () =>
+      ['tmt-gui-lead', 'gui-2'].map((agentName) => ({ agentName }) as AgentDestination),
+  },
+};
 const QUESTION_ID = '7a1c2e3f-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
 const QUESTION_ATTRIBUTION = { writerId: '30000000-0000-4000-8000-000000000001', timeMs: 1_000 };
 
@@ -1425,7 +1433,7 @@ export function mount(
       sendStale,
       view.seq,
       content === 'spec' ? files : undefined,
-      ['tmt-gui-lead', 'gui-2'],
+      mentionAgents,
       content === 'spec' ? pages : undefined,
       drafts,
       undefined,

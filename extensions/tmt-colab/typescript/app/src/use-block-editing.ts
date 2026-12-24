@@ -81,6 +81,7 @@ import {
   AttachmentUploadError,
   type StoredAttachment,
 } from './attachment-service.js';
+import { type DirectorySource, useAgentDirectory } from './agent-directory.js';
 import { AttachmentReadError } from './attachments.js';
 import { type BlockFiles, fileBlock, fitsAttachments, readBlockFile } from './block-uploads.js';
 import {
@@ -537,8 +538,8 @@ export function useBlockEditing(
   seq?: number,
   /** The page's files, when this tab may add them (#6202). */
   files?: BlockFiles,
-  /** The agents an @ can name (#6203). */
-  agents: readonly string[] = [],
+  /** The agents an @ can name (#6203): the page's creator and those of the directory. */
+  { creator, directory: agentSource }: { creator?: string; directory?: DirectorySource } = {},
   /** Other pages an @ can name, under the page list's authority (#6208); absent without it. */
   pages?: MentionPages,
   recovery?: BlockDraftSession,
@@ -702,6 +703,15 @@ export function useBlockEditing(
   }>();
   const mentionRef = useRef(mentionAt);
   mentionRef.current = mentionAt;
+  // Only the open menu shows the agents, so their list draws the page only then.
+  const { directory } = useAgentDirectory(agentSource, !!mentionAt);
+  const agents = useMemo(
+    () => [
+      ...(creator ? [creator] : []),
+      ...(directory.state === 'ready' ? directory.agents.map((agent) => agent.agentName) : []),
+    ],
+    [creator, directory],
+  );
   const agentsRef = useRef(agents);
   agentsRef.current = agents;
   /** The other pages in the @ menu (#6208): the list, or the page opened in it. Every read takes the

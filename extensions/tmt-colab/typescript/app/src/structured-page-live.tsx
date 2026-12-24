@@ -24,7 +24,6 @@ import { StructuredPage } from './structured-page.js';
 import { resendStale, SaveHeld, SaveKept } from './save.js';
 import type { PageBinding } from './transport.js';
 import { heldText, useBlockEditing } from './use-block-editing.js';
-import { useAgentDirectory } from './agent-directory.js';
 import { EarlierTextDialog, RemovedBlocksDialog } from './earlier-content.js';
 import { topicCodes } from './topics.js';
 import type { MentionPages } from './mention-pages.js';
@@ -158,15 +157,7 @@ export function LiveStructuredPage({
   const records = useMemo(() => blockRecords(blocks).records, [blocks]);
   const codes = useMemo(() => topicCodes(records), [records]);
   // The agents an @ names (#6203): the ones this page can ask, and its creator.
-  const { directory } = useAgentDirectory(questionPage?.ask);
-  const creator = questionPage?.creator?.agent.name;
-  const agents = useMemo(
-    () => [
-      ...(creator ? [creator] : []),
-      ...(directory.state === 'ready' ? directory.agents.map((agent) => agent.agentName) : []),
-    ],
-    [creator, directory],
-  );
+  const agents = { creator: questionPage?.creator?.agent.name, directory: questionPage?.ask };
   const write: BlockWrite | undefined = useMemo(() => binding?.blocks?.bind(binding), [binding]);
   const pageFiles = write ? binding?.files : undefined;
   const editable = !!write || held;
