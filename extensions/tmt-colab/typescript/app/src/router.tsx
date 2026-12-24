@@ -1113,12 +1113,13 @@ function markOpen(name: string, from?: string) {
 }
 /**
  * What the reader sees while a page loads: the real header with the title the list already held (the
- * space home loaded; else the neutral word) and one spinner centred in the page area. It mounts no
+ * space home loaded; else the neutral word), the page's own head and one ring where its text comes. It mounts no
  * renderer, frame or page action and fetches nothing. The open has no deadline: the spinner stays
  * while the open progresses and gives way only to the router's error state when it really fails.
  */
 /** Set while the opening frame is drawn: the shell then names the page being opened (#5911). */
 const OpeningFrame = createContext<(shown: boolean) => void>(() => {});
+const nothing = () => {};
 function PageFrame() {
   const { transport, space } = root.useRouteContext();
   const opening = useContext(OpeningFrame);
@@ -1129,29 +1130,40 @@ function PageFrame() {
   const pageId = useParams({ strict: false }).pageId;
   // The list the space home last loaded, which the quick switcher also shows at once.
   const listed = new SwitcherSourceStore(transport, space).initial();
-  const title =
-    listed.state === 'ready' ? listed.pages.find((row) => row.id === pageId)?.title : undefined;
+  const row =
+    listed.state === 'ready' ? listed.pages.find((page) => page.id === pageId) : undefined;
+  const title = row?.title || text.loading;
   useEffect(() => markOpen(openMarks.frame, openMarks.start), []);
   return (
-    // The opening frame has no head row: it keeps the bar's offset until the page draws (#7305).
-    <div data-page-frame="" aria-busy="true" data-shell-head-none>
+    <div data-page-frame="" aria-busy="true">
       <ColabHeader
         page
         pageRoute
         remoteMenu={false}
-        title={title || text.loading}
+        title={title}
         remote={{ deviceName: transport.backendName }}
       />
-      <div className="page-opening">
-        <span role="status" aria-label={text.openingPage} className="page-opening-mark">
-          <BusyMark />
-        </span>
+      {/* The page's own head, where it stays (#9038): its text comes under it and moves nothing. */}
+      <div className="workspace">
+        <MobileWorkTitle
+          title={title}
+          workNumber={row?.workNumber}
+          onSize={nothing}
+          headRow
+          opening
+        />
+        <div className="structured-layout">
+          <div className="structured-page-stage page-opening" data-shell-content-column>
+            <span role="status" aria-label={text.openingPage} className="page-opening-mark">
+              <BusyMark className="tmt-ui-busy-steps" />
+            </span>
+          </div>
+        </div>
       </div>
       <OpeningTools />
     </div>
   );
 }
-const nothing = () => {};
 /** The rail and the panels of a page on its way, in their places and without its content: a switch of
  * pages moves and empties nothing around the page (#8815). The choice of a panel is the window's, so
  * it works while the page loads, and the page then opens as the reader left it. */

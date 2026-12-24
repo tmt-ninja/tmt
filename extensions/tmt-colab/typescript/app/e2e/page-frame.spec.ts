@@ -62,7 +62,9 @@ test('a fast open shows no frame', async ({ page }) => {
   expect(await frameSeen(page)).toBe(false);
 });
 
-test('a held open shows the frame by 400 ms and keeps it for at least 200 ms', async ({ page }) => {
+test('a held open shows the frame by 400 ms and gives way as soon as the page is here', async ({
+  page,
+}) => {
   await mount(page);
   await openAlpha(page);
   await page.clock.runFor(390);
@@ -93,12 +95,9 @@ test('a held open shows the frame by 400 ms and keeps it for at least 200 ms', a
   );
   expect(animations).toBe(0);
 
-  // The load ends 40 ms after the frame appeared; the frame stays until 200 ms have passed.
+  // The load ends just after the frame appeared: nothing holds the page back (#9038).
   await release(page);
-  await page.clock.runFor(100);
-  await expect(frame(page)).toBeVisible();
-  await expect(app(page).locator('iframe')).toHaveCount(0);
-  await page.clock.runFor(200);
+  await page.clock.runFor(20);
   await expect(body(page)).toBeVisible();
   await expect(frame(page)).toHaveCount(0);
 });
@@ -198,7 +197,7 @@ test('going back to the list while the open is held works without an error', asy
 
 for (const scheme of ['light', 'dark'] as const) {
   for (const width of [1440, 390]) {
-    test(`the spinner is centred under the header at ${width} px in ${scheme}`, async ({
+    test(`the ring is centred where the page's text comes at ${width} px in ${scheme}`, async ({
       page,
     }) => {
       await page.emulateMedia({ colorScheme: scheme });
@@ -215,18 +214,15 @@ for (const scheme of ['light', 'dark'] as const) {
       );
       expect(overflow).toBeLessThanOrEqual(0);
 
-      // The header is intact, and the spinner is the middle of the area below it: the area a loaded
-      // page gets, from the header to the bottom of the window.
-      const title = await barTitle(page, 'Alpha plan').boundingBox();
+      // The page's own head is there, and the ring is in the middle of its column below it.
+      const title = await frame(page).locator('.page-mobile-title h1').boundingBox();
       const area = await frame(page).locator('.page-opening').boundingBox();
       const mark = await spinner(page).boundingBox();
       expect(title!.y + title!.height).toBeLessThanOrEqual(area!.y + 0.5);
-      expect(area!.y + area!.height).toBeCloseTo(900, 0);
+      expect(area!.y + area!.height).toBeLessThanOrEqual(900);
       expect(mark!.width).toBeCloseTo(24, 0);
       expect(mark!.height).toBeCloseTo(24, 0);
-      // The page's column is the shell's main column, beside the rail and module menu.
-      const column = (await page.locator('.tmt-ui-shell-main').boundingBox())!;
-      expect(mark!.x + mark!.width / 2).toBeCloseTo(column.x + column.width / 2, 0);
+      expect(mark!.x + mark!.width / 2).toBeCloseTo(area!.x + area!.width / 2, 0);
       expect(mark!.y + mark!.height / 2).toBeCloseTo(area!.y + area!.height / 2, 0);
 
       // The secondary colour, with no words beside it.

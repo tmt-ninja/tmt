@@ -552,6 +552,38 @@ for (const [width, wait] of [
     expect(seen[0]).not.toContain('absent');
   });
 
+for (const width of [1440, 390])
+  for (const [kind, n] of [
+    ['blocks', 3],
+    ['HTML', 4],
+  ] as const)
+    test(`a slow ${kind} page's title stands where it stays at ${width} px (#9038)`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await mount(page, at(8), { wait: 1500 });
+      await shown(page, 1);
+      const view = page.locator('#tabs-fixture');
+      if (width === 390) {
+        await view.getByRole('button', { name: '8 tabs' }).click();
+        await page
+          .getByRole('dialog', { name: '8 tabs' })
+          .getByRole('button', { name: TITLES[n], exact: true })
+          .click();
+      } else await tab(page, n).click();
+      const title = view.locator('.page-mobile-title .page-title-text:visible');
+      const waiting = view.locator('[data-page-frame]');
+      await expect(waiting).toBeVisible();
+      await expect(title).toHaveText(TITLES[n]!);
+      const before = await title.boundingBox();
+      await reviewScreenshot(page, `9038-opening-${kind}-${width}.png`);
+      await expect(waiting).toHaveCount(0);
+      await shown(page, n);
+      await expect(title).toHaveText(TITLES[n]!);
+      await reviewScreenshot(page, `9038-opened-${kind}-${width}.png`);
+      expect(await title.boundingBox()).toEqual(before);
+    });
+
 for (const [action, after] of [
   ['close', null],
   ['Escape', null],
