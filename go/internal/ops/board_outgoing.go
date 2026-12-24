@@ -622,7 +622,7 @@ func findReply(replies []*Object, key messageKey) *Object {
 // awaitsSendReceipt: a send to this conversation has no receipt yet, so
 // its new sent history waits; replies stay live.
 func (a *boardApp) awaitsSendReceipt(key sentKey) bool {
-	session := a.conversation.sessions[sessionKey{viewer: key.sender, agent: key.agent}]
+	session := a.conversation.sessions[keyOf(&key.sender, key.agent)]
 	return session != nil && slices.ContainsFunc(session.outgoing, (*outgoingEntry).pending)
 }
 

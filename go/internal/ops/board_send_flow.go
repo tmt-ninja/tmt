@@ -367,6 +367,9 @@ func (a *boardApp) finishedSend(completed sendCompleted) {
 	session.resolveUpdateSplit(entry)
 	session.observeCaptures()
 	session.stale = true
+	if a.rowDetails.sentStale {
+		a.selected.requested = nil // the history that waited for this receipt
+	}
 }
 
 // chatFallback says the last send became a request because the agent could
