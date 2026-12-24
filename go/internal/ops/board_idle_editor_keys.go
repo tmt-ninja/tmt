@@ -153,6 +153,30 @@ func (a *boardApp) idleAlertClose() {
 	a.say("⠋ Saving idle alert · " + e.name + ". " + reopen)
 }
 
+func idleSwitch(enabled bool) string {
+	if enabled {
+		return "On"
+	}
+	return "Off"
+}
+
+// Reconcile against the settings that were on screen when Save was chosen.
+// Keep comparisons with the draft, even if it is hidden or edited again.
+func (e *idleEditor) reconcileIdle(before, current IdleAlert) {
+	if e.enabled == before.Enabled {
+		e.enabled = current.Enabled
+		e.savedAlert = ""
+	} else if current.Enabled != before.Enabled {
+		e.savedAlert = idleSwitch(current.Enabled)
+	}
+	if e.after.String() == idleThreshold(before.After) {
+		e.after = tui.NewEditor(idleThreshold(current.After))
+		e.savedAfter = ""
+	} else if current.After != before.After {
+		e.savedAfter = idleThreshold(current.After)
+	}
+}
+
 // idleJob loads the squad's setting, or saves the draft, on the lane.
 func (a *boardApp) idleJob(save *idleSave) {
 	e := a.idleEditor
@@ -186,15 +210,9 @@ func (a *boardApp) idleJob(save *idleSave) {
 			if err == nil {
 				editor.name = squad.Name
 				if refresh != "" {
-					// Keep edits and take the new values for untouched fields.
 					before, _ := save.config.IdleAlert(name)
 					current, _ := config.IdleAlert(editor.name)
-					if save.enabled == before.Enabled {
-						editor.enabled = current.Enabled
-					}
-					if save.after == idleThreshold(before.After) {
-						editor.after = tui.NewEditor(idleThreshold(current.After))
-					}
+					editor.reconcileIdle(before, current)
 					editor.config, editor.pending, editor.notice = config, false, &refresh
 					editor.focus, editor.choice = 2, 1
 					editor.invalidate()
@@ -287,6 +305,7 @@ func (a *boardApp) finishIdleAlert(owner uint64, saved bool, config, recovered *
 	e.pending = false
 	if recovered != nil {
 		e.config = recovered
+		e.savedAlert, e.savedAfter = "", ""
 	}
 	defer e.invalidate()
 	if err != nil {
@@ -296,6 +315,7 @@ func (a *boardApp) finishIdleAlert(owner uint64, saved bool, config, recovered *
 	}
 	if saved {
 		e.config = config
+		e.savedAlert, e.savedAfter = "", ""
 		text := "✓ Saved · squad idle alert"
 		e.notice = &text
 		return true

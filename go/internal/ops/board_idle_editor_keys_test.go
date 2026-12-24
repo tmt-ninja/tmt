@@ -77,6 +77,56 @@ func TestIdleAlertRefreshKeepsOnlyEditedFields(t *testing.T) {
 	}
 }
 
+func TestIdleAlertComparesConcurrentEditsUntilSave(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	app.workspace.Selected = ptr(squadTarget(sceneRoom))
+	core := idleTMT(t, app)
+	app.openIdleAlert(nil)
+	runJobs(t, app, core)
+	e := app.idleEditor
+	e.enabled = true
+	e.after = tui.NewEditor("15m")
+	path := app.snapshot().ConfigPath
+	current := "[squad.product.idle_alert]\nenabled = true\nafter = \"1h\"\n"
+	if err := os.WriteFile(path, []byte(current), 0600); err != nil {
+		t.Fatal(err)
+	}
+	paint := func() string { return screenOf(app, 120, 40) }
+	paint()
+	pressKey(app, tui.KeyEnter, 0)
+	runJobs(t, app, core)
+	text := paint()
+	if !strings.Contains(text, "After · saved 1h · yours 15m") || !strings.Contains(text, "Alert · saved On · yours On") ||
+		!strings.Contains(text, "← choose Save · ⏎ cancel") || e.focus != 2 || e.choice != 1 {
+		t.Fatal(text)
+	}
+	pressKey(app, tui.KeyEnter, 0)
+	if e.shown || len(app.jobs) != 0 {
+		t.Fatal("Enter did not cancel")
+	}
+	app.openIdleAlert(nil)
+	if !strings.Contains(paint(), "After · saved 1h · yours 15m") {
+		t.Fatal("reopen lost the comparison")
+	}
+	pressKey(app, tui.KeyUp, 0)
+	pressKey(app, tui.KeyRight, 0)
+	pressKey(app, tui.KeyRight, 0)
+	if !strings.Contains(paint(), "After · saved 1h · yours 30m") {
+		t.Fatal("comparison did not follow draft")
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != current {
+		t.Fatal("changed before review", err)
+	}
+	pressKey(app, tui.KeyEnter, 0)
+	runJobs(t, app, core)
+	if text := paint(); strings.Contains(text, "· yours") || !strings.Contains(text, "Saved · squad idle alert") {
+		t.Fatal(text)
+	}
+	if raw, err := os.ReadFile(path); err != nil || !strings.Contains(string(raw), `after = "30m"`) {
+		t.Fatal("reviewed draft not saved", string(raw), err)
+	}
+}
+
 func TestIdleAlertOpensOnTheSquadLoadsChoosesAPresetAndSaves(t *testing.T) {
 	app := sceneBoard(t, boardLooks()[0].look)
 	selected := squadTarget(sceneRoom)

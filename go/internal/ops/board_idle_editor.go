@@ -25,6 +25,8 @@ type idleEditor struct {
 	pending       bool
 	reopened      bool
 	notice        *string
+	// Values saved elsewhere for fields also edited in this draft.
+	savedAlert, savedAfter string
 	// owner tells a stale lane result from this editor's; shown is false
 	// while a kept draft or a running save is closed.
 	owner uint64
@@ -171,8 +173,17 @@ func (a *boardApp) renderIdleEditor(buffer *tui.Buffer, body tui.Rect) {
 	invalid := available && !valid
 	probe := modal.Areas(body, [2]uint16{66, 18}, true, false)
 	var impact []string
-	for _, text := range a.idleImpact(e, draft, valid) {
+	addLine := func(text string) {
 		impact = append(impact, noteWrap(sanitize(clistyle.Escape(text)), int(probe.Content.Width))...)
+	}
+	if e.savedAlert != "" {
+		addLine("Alert · saved " + e.savedAlert + " · yours " + idleSwitch(e.enabled))
+	}
+	if e.savedAfter != "" {
+		addLine("After · saved " + e.savedAfter + " · yours " + e.after.String())
+	}
+	for _, text := range a.idleImpact(e, draft, valid) {
+		addLine(text)
 	}
 	demand := 1
 	if available {
@@ -291,6 +302,9 @@ func (a *boardApp) renderIdleEditor(buffer *tui.Buffer, body tui.Rect) {
 	footer := "Esc close"
 	if available {
 		footer = "↑↓ row · ←→ choose · type a time · Enter save · Esc cancel"
+		if e.focus == 2 && e.choice == 1 {
+			footer = "← choose Save · ⏎ cancel"
+		}
 	}
 	paint(areas.Footer, footer, clistyle.RoleMuted)
 }
