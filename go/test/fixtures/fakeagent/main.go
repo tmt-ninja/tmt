@@ -271,6 +271,12 @@ func (a *agent) remember() error {
 		dir = filepath.Join(os.Getenv("CODEX_HOME"), "sessions", now.Format("2006/01/02"))
 		file = "rollout-" + now.Format("2006-01-02T15-04-05") + "-" + file
 	}
+	if a.name == "pi" {
+		if os.Getenv("PI_CODING_AGENT_DIR") == "" {
+			return nil
+		}
+		dir, file = filepath.Join(os.Getenv("PI_CODING_AGENT_DIR"), "sessions", "fake"), "1_"+file
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
