@@ -164,11 +164,7 @@ func TestAResumeStartsInTheFolderOfItsConversation(t *testing.T) {
 			t.Errorf("it moved from %s to %s", place, now)
 		}
 		// A new terminal, as the kept one is closed.
-		// The last hook of a turn can still write when the agent says it is idle.
-		w.until("the terminal closed", func() bool {
-			status, _ := w.detached("stop", "worker", "--close")
-			return status == 0
-		})
+		w.run(0, "stop", "worker", "--close")
 		if _, said := w.detached("resume", "--host", "pty", "--", "worker"); strings.Count(said, saysItsFolder) != 1 {
 			t.Errorf("not said once: %s", said)
 		}

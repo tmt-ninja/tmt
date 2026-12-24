@@ -387,7 +387,10 @@ func (a *agent) run(args []string) error {
 			text := strings.TrimSpace(typed)
 			typed = ""
 			// Lines typed during a turn arrive together with the next one.
-			if slices.Contains(strings.Split(text, "\n"), "/quit") {
+			if slices.ContainsFunc(strings.Split(text, "\n"), func(line string) bool {
+				line = strings.TrimLeft(line, "\x1b") // an Escape key that came first
+				return line == "/quit" || line == "/exit"
+			}) {
 				return a.end()
 			}
 			if text != "" {
