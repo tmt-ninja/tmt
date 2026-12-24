@@ -655,3 +655,50 @@ func TestWriteExpectedPageChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// As many blocks as a page holds go one after another between two others, in
+// their order (#9122), with marks and a block elsewhere among them.
+func TestARunOfInsertsFitsBetweenTwoBlocks(t *testing.T) {
+	who := fieldsMap{"writerId": testID(1), "timeMs": number(1)}
+	insert := func(n int, after any) fieldsMap {
+		return fieldsMap{"op": "insert", "id": testID(n), "type": "paragraph", "text": "word", "after": after}
+	}
+	last := maxBlocks - 1
+	page := newSmallOwner(PageState{Meta: fieldsMap{"title": "P", "pageType": "blocks"}, Blocks: fieldsMap{}})
+	change := func(number uint64, ops ...any) {
+		t.Helper()
+		edit := fieldsMap{"kind": "blocks", "action": "block.batch", "body": fieldsMap{"ops": ops}}
+		if _, err := page.change("w", PageChange{Number: number, Base: page.revision, Ops: []PageOp{{Edit: edit}}}, who); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change(1, insert(0, nil), insert(last, testID(0)))
+	var ops []any
+	want := []string{testID(0)}
+	for n := 1; n < last; n++ {
+		ops = append(ops, insert(n, testID(n-1)))
+		if n%7 == 0 {
+			ops = append(ops, fieldsMap{"op": "text", "id": testID(n), "format": fieldsMap{"from": number(0), "to": number(4), "mark": "bold", "value": true}})
+		}
+		want = append(want, testID(n))
+	}
+	want = append(want, testID(last))
+	// One that is taken out of the run starts another behind it.
+	middle := len(ops) / 2
+	ops = slices.Insert(ops, middle, any(fieldsMap{"op": "move", "id": testID(last), "after": nil}), any(fieldsMap{"op": "move", "id": testID(last), "after": testID(0)}))
+	want = slices.Insert(want[:len(want)-1], 1, testID(last))
+	change(2, ops...)
+	longest := 0
+	got := slices.SortedFunc(maps.Keys(page.page.Blocks), func(a, b string) int {
+		return strings.Compare(stringOf(obj(page.page.Blocks[a])["pos"]), stringOf(obj(page.page.Blocks[b])["pos"]))
+	})
+	for _, id := range got {
+		longest = max(longest, len(stringOf(obj(page.page.Blocks[id])["pos"])))
+	}
+	if !slices.Equal(got, want) {
+		t.Fatal("the blocks are not in their order")
+	}
+	if longest > maxPosBytes/2 {
+		t.Fatalf("a position of %d bytes", longest)
+	}
+}

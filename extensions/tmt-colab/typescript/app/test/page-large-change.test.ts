@@ -169,7 +169,7 @@ it('sends a paste of many paragraphs with their marks, and names the count of wh
   const over = blocksOverFrame(scope, ops.slice(0, 257))!;
   expect(over).toEqual({ size: 257, most: 256, count: true, store: true });
   expect(text.blockEdit.pasteTooBig(over)).toBe(
-    'Nothing was pasted. It has 257 blocks and formats and one change here can take 256. Use smaller parts, or ask the owner to turn on the page store (tmt colab settings).',
+    'Nothing was pasted. It has 257 blocks and formats and one change here can take 256. Use smaller parts. More at once needs the page store, which the owner turns on with tmt colab settings.',
   );
 });
 
