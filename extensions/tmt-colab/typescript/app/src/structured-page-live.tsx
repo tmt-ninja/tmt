@@ -344,6 +344,7 @@ export function LiveStructuredPage({
     closeMenu,
     selected,
     selectionFocus,
+    selectionStill,
     selectionRequest,
     selectForKeyboard,
     selectStop,
@@ -589,6 +590,7 @@ export function LiveStructuredPage({
       onCloseMenu={closeMenu}
       selected={selected}
       selectionFocus={selectionFocus}
+      selectionStill={selectionStill}
       selectionRequest={selectionRequest}
       onSelectBlock={write ? selectForKeyboard : undefined}
       onSelectStop={write ? selectStop : undefined}

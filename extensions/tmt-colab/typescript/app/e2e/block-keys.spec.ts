@@ -251,6 +251,9 @@ test('a drag resting at the window edge scrolls on', async ({ page }) => {
   await drag(page, 'p2', 'p5');
   await page.mouse.move(400, page.viewportSize()!.height - 6);
   await expect(block(page, 'p60')).toHaveAttribute('data-selected');
+  // Beside the text, and under the pointer's height all the same.
+  await page.mouse.move(2, page.viewportSize()!.height - 6);
+  await expect(block(page, 'p120')).toHaveAttribute('data-selected');
   await page.mouse.up();
   expect((await where(page)) as { blocks: string[] }).toMatchObject({
     blocks: expect.arrayContaining(['p2', 'p60']),
@@ -278,12 +281,16 @@ test.describe('with the clipboard', () => {
       .toEqual(['list', 'todo']);
     await press(page, 'ControlOrMeta+z');
     await expect.poll(() => drawn(page)).toEqual(before);
+    expect(await at(page), 'the keys stay on the page').toEqual(['task']);
     await block(page, 'short').click();
     await press(page, 'Shift+ArrowDown', 3);
     await press(page, 'ControlOrMeta+x');
     await expect(block(page, 'item')).toHaveCount(0);
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Hi\n\n');
-    await press(page, 'ControlOrMeta+z');
+    await press(page, 'ControlOrMeta+v');
+    await expect.poll(() => drawn(page)).toHaveLength(before.length - 2);
+    expect((await drawn(page)).slice(3, 5), 'back where it was cut').toEqual(await at(page));
+    await press(page, 'ControlOrMeta+z', 2);
     await expect.poll(() => drawn(page)).toEqual(before);
   });
 });
@@ -309,6 +316,8 @@ test('typing over selected blocks makes one paragraph; one undo brings all back'
   await press(page, 'ControlOrMeta+z');
   await expect.poll(() => drawn(page)).toEqual(before);
   expect(await at(page)).toEqual(['short', 'blank', 'blank2', 'item']);
+  await expect.poll(() => page.evaluate(() => window.serveText('item'))).toContain('An item');
+  await expect(page.getByText('The block was deleted.')).toHaveCount(0);
   await press(page, 'ControlOrMeta+Shift+z');
   await expect(block(page, id)).toHaveText('new words');
   await expect(block(page, 'item')).toHaveCount(0);
@@ -340,4 +349,79 @@ test('a guest cannot type over, cut or delete a question with the blocks around 
     expect(await at(page)).toEqual(['end', 'ask']);
   }
   expect(await page.evaluate(() => window.sent)).toHaveLength(0);
+});
+
+test('the caret keeps its x through a to-do, a card and a table, and stays in sight', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 420 });
+  await mount(page);
+  await block(page, 'item').click({ position: { x: 100, y: 12 } });
+  const start = ((await where(page)) as { x: number }).x;
+  await press(page, 'ArrowDown');
+  expect(Math.abs(((await where(page)) as { x: number }).x - start)).toBeLessThan(9);
+  for (const key of ['ArrowDown', 'ArrowUp'])
+    for (let n = 0; n < 9; n++) {
+      await press(page, key);
+      const now = await where(page);
+      if ('blocks' in now || now.y === undefined) continue;
+      expect(now.y, `${key} to ${now.id}`).toBeGreaterThan(60);
+      expect(now.y, `${key} to ${now.id}`).toBeLessThan(420 - 88);
+    }
+  // As many up as down: the to-do again, and the item above it.
+  expect(await at(page)).toBe('task');
+  await press(page, 'ArrowUp');
+  expect(await at(page)).toBe('item');
+  expect(Math.abs(((await where(page)) as { x: number }).x - start)).toBeLessThan(9);
+});
+
+test('selecting everything leaves the page where it is', async ({ page }) => {
+  await mount(page, 'long');
+  await block(page, 'p3').click();
+  await press(page, 'Escape');
+  await press(page, 'ControlOrMeta+a');
+  expect(await at(page)).toHaveLength(200);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
+test('an empty line inside a text is a line like any other', async ({ page }) => {
+  await mount(page);
+  await block(page, 'closed').scrollIntoViewIfNeeded();
+  await page.getByText('three', { exact: true }).click();
+  await press(page, 'ArrowDown');
+  const first = await where(page);
+  expect(first).toMatchObject({ id: 'code' });
+  await press(page, 'ArrowDown', 2);
+  const last = await where(page);
+  expect(last, 'two lines on').toMatchObject({ id: 'code' });
+  expect((last as { y: number }).y).toBeGreaterThan((first as { y: number }).y + 20);
+  await press(page, 'ArrowDown');
+  expect(await at(page)).toEqual(['line']);
+  await press(page, 'ArrowUp', 3);
+  expect(await at(page)).toBe('code');
+  await press(page, 'ArrowUp');
+  expect(await at(page)).toBe('row2.a');
+});
+
+test('the text of a numbered to-do does not move when the caret enters it', async ({ page }) => {
+  await mount(page);
+  const place = () =>
+    block(page, 'task').evaluate((host) => {
+      const walk = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode())
+        if (walk.currentNode.textContent!.startsWith('A task')) {
+          const range = document.createRange();
+          range.selectNodeContents(walk.currentNode);
+          const { left, top } = range.getBoundingClientRect();
+          return { left, top };
+        }
+      throw new Error('no text');
+    });
+  const rest = await place();
+  await block(page, 'item').click();
+  await press(page, 'ArrowDown');
+  expect(await at(page)).toBe('task');
+  const typing = await place();
+  expect(Math.abs(typing.left - rest.left)).toBeLessThan(1.5);
+  expect(Math.abs(typing.top - rest.top)).toBeLessThan(1);
 });

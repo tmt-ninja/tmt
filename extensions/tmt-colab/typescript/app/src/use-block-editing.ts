@@ -1217,9 +1217,11 @@ export function useBlockEditing(
   useEffect(() => {
     const id = blockMenu?.id ?? selection?.focus;
     if (!id || !pageTree.get(id)?.deleted || drafts.has(id)) return;
+    // This tab's own undo is bringing it back: the page shows it before the serve does.
+    if (tree.visible(id)) return;
     setBlockMenu(undefined);
     noticeRef.current(strings.blockDelete.remote);
-  }, [pageTree, blockMenu, selection, drafts]);
+  }, [pageTree, tree, blockMenu, selection, drafts]);
 
   // A selected block the page no longer draws leaves the selection.
   useEffect(() => {
@@ -1363,7 +1365,7 @@ export function useBlockEditing(
       const id = stop.kind === 'cell' ? stop.row : stop.id;
       const text = drawnText(treeRef.current, { id, cell }) ?? '';
       const element = text ? textElement(stop.element, text) : stop.element;
-      const at = !text ? 0 : element ? entry(element, direction, x) : undefined;
+      const at = element && entry(element, direction, x);
       if (cell) focusCell(cell.table, id, cell.column, at);
       else focus(id, at);
       column.current =
@@ -2523,6 +2525,15 @@ export function useBlockEditing(
         }
         setSelection({ anchor: restored[0]!, focus: restored[restored.length - 1]! });
       }
+      // Selected blocks this step takes away (a paste, a copy) hand the selection to the one before
+      // them, so the keys stay on the page.
+      const gone = new Set(ops.filter((op) => op.op === 'delete').map((op) => op.id));
+      if (!restored.length && !sync.current && gone.size) {
+        const order = tree.flat().map((block) => block.id);
+        const first = order.findIndex((id) => gone.has(id));
+        const near = order.slice(0, Math.max(first, 0)).at(-1) ?? order.find((id) => !gone.has(id));
+        setSelection((now) => (now && gone.has(now.focus) && near ? selectBlock(near) : now));
+      }
       void out(undefined, ops);
     },
     [edit, out, fits, open, questionRefused],
@@ -2654,7 +2665,7 @@ export function useBlockEditing(
   );
   /** Delete these blocks: they go at once, and the status line offers Undo. */
   const deleteIds = useCallback(
-    (chosen: readonly string[], readingOrder?: readonly string[]) => {
+    (chosen: readonly string[], readingOrder?: readonly string[], cut = false) => {
       const before = treeRef.current;
       const ops = deleteBlocks(before, chosen);
       if (!ops.length || guestRefused(ops)) return;
@@ -2664,7 +2675,10 @@ export function useBlockEditing(
       const stays = (id: string) => !ops.some((op) => before.within(id, op.id));
       const last = Math.max(...chosen.map((id) => ids.indexOf(id)));
       const first = Math.min(...chosen.map((id) => ids.indexOf(id)));
-      const next = ids.slice(last + 1).find(stays) ?? ids.slice(0, first).reverse().find(stays);
+      const below = ids.slice(last + 1).find(stays);
+      const above = ids.slice(0, first).reverse().find(stays);
+      // What was cut pastes after the selected block, so back where it was.
+      const next = cut ? (above ?? below) : (below ?? above);
       setSelection(next ? selectBlock(next) : undefined);
       clearTimeout(toastTimer.current);
       setToast((now) => ({ count: ops.length, id: (now?.id ?? 0) + 1 }));
@@ -2780,7 +2794,7 @@ export function useBlockEditing(
       const from = anchor ?? current?.cell?.table ?? current?.id ?? selection?.anchor;
       if (from === undefined || !treeRef.current.visible(from)) return false;
       if (anchor === undefined && current && from === focus) return false;
-      selectInstead(extendTo(selectBlock(from), focus));
+      selectInstead({ ...extendTo(selectBlock(from), focus), still: anchor !== undefined });
       return true;
     },
     [selection, selectInstead],
@@ -2832,11 +2846,10 @@ export function useBlockEditing(
       const copy = copiedBlocks(tree, ids);
       event.clipboardData.setData('text/plain', copy.text);
       event.clipboardData.setData('text/html', copy.html);
-      if (event.type === 'cut')
-        deleteIds(
-          ids,
-          drawnBlocks(event.currentTarget, tree).map((block) => block.dataset.blockId!),
-        );
+      if (event.type === 'cut') {
+        const order = drawnBlocks(event.currentTarget, tree).map((block) => block.dataset.blockId!);
+        deleteIds(ids, order, true);
+      }
       return true;
     },
     [chosen, gesture, deleteIds],
@@ -2995,7 +3008,7 @@ export function useBlockEditing(
         target instanceof Element &&
         target.closest('button, a[href], [role="menuitem"], [role="option"]');
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'a') {
-        if (ids.length) setSelection({ anchor: ids[0]!, focus: ids.at(-1)! });
+        if (ids.length) setSelection({ anchor: ids[0]!, focus: ids.at(-1)!, still: true });
         return true;
       }
       // One typed character; Space keeps scrolling the page.
@@ -3196,6 +3209,7 @@ export function useBlockEditing(
     closeMenu,
     selected,
     selectionFocus: selection?.focus,
+    selectionStill: selection?.still,
     selectForKeyboard,
     selectStop,
     selectRange,

@@ -323,6 +323,8 @@ export interface StructuredPageProps {
   /** The selected blocks, and the one keyboard focus sits on. */
   selected?: readonly string[];
   selectionFocus?: string;
+  /** The selection moved without moving the page. */
+  selectionStill?: boolean;
   onSelectBlock?(id: string): void;
   /** A click on a block without a text of its own, at this x. */
   onSelectStop?(id: string, x: number): void;
@@ -1021,7 +1023,9 @@ function Blocks({
         const lost = !active || active === document.body;
         if (pointer.focus.applied !== block.id) {
           pointer.focus.applied = block.id;
-          node.focus();
+          // The browser's own scroll would put the block in the middle of the window.
+          node.focus({ preventScroll: true });
+          if (!rest.selectionStill) node.scrollIntoView({ block: 'nearest', behavior: 'instant' });
         } else if (lost && pointer.focus.inBlocks) {
           // Focus a redraw took comes back without moving the page: the person may be reading far
           // from the selected block, answering a question there (#7419).
@@ -2458,7 +2462,8 @@ function Content({
               <span className="tmt-block-todo-number">{rest.todoNumbers[block.id]}</span>{' '}
             </>
           )}
-          {text}
+          {/* Its own element, so the caret finds the text beside the number (#9057). */}
+          {typing ? text : <span>{text}</span>}
         </TodoBlock>
       );
     case 'card':

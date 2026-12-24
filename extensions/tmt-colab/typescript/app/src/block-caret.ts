@@ -15,14 +15,12 @@ export const drawnText = (node: Node): string =>
       ? '\n'
       : [...node.childNodes].map(drawnText).join('');
 
-/** The innermost element in `host` that draws exactly `text`; a marker or checkbox sits beside it. */
+/** The innermost element in `host` that draws exactly `text`; a marker or a checkbox, whose name
+ * may repeat the text, sits beside it. */
 export function textElement(host: Element, text: string): Element | undefined {
-  let found: Element | undefined;
-  for (let at: Element | undefined = host; at;) {
-    const inner: Element | undefined = [...at.children].find((child) => drawnText(child) === text);
-    if (inner) found = inner;
-    at = inner ?? (found ? undefined : [...at.children].find((c) => drawnText(c).includes(text)));
-  }
+  const same = (at: Element) => drawnText(at) === text && at.getClientRects().length > 0;
+  let found: Element | undefined = [host, ...host.querySelectorAll('*')].find(same);
+  for (let at = found; at; at = [...at.children].find(same)) found = at;
   return found;
 }
 
@@ -136,6 +134,13 @@ function caretBox(root: Element): (Line & { x: number }) | undefined {
   const box = [...range.getClientRects()].at(-1);
   if (box) return { x: box.left, top: box.top, bottom: box.bottom };
   // No box beside a line break or in an empty text.
+  if (node.nodeType === Node.TEXT_NODE) {
+    // An empty line of a text with line feeds: the feed at the caret stands on it.
+    const all = spots(root);
+    const spot = all.find((one) => one.node === node);
+    const feed = spot && charBox(all, spot.start + selection.focusOffset);
+    return feed && { x: feed.left, top: feed.top, bottom: feed.bottom };
+  }
   const beside = node instanceof Element ? node.childNodes[selection.focusOffset] : undefined;
   const at = beside instanceof Element ? beside : isText(root) ? undefined : root;
   const edge = at?.getBoundingClientRect() ?? undefined;
