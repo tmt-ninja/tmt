@@ -650,6 +650,8 @@ export function mountShell(
   openModule.className = 'tmt-ui-shell-open-module';
   const openMachine = document.createElement('span');
   openMachine.className = 'tmt-ui-shell-brand-machine';
+  // The page's name needs the room beside it on a phone; the menu's head shows the whole name.
+  openMachine.style.maxWidth = '8ch';
   openMachine.hidden = true;
   const openDot = document.createElement('span');
   openDot.className = 'tmt-ui-shell-open-dot';

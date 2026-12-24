@@ -1799,6 +1799,7 @@ function mountShell(root, view, select, layerHost) {
 	openModule.className = "tmt-ui-shell-open-module";
 	const openMachine = document.createElement("span");
 	openMachine.className = "tmt-ui-shell-brand-machine";
+	openMachine.style.maxWidth = "8ch";
 	openMachine.hidden = true;
 	const openDot = document.createElement("span");
 	openDot.className = "tmt-ui-shell-open-dot";
