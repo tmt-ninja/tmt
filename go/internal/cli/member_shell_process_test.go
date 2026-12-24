@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"path/filepath"
 	"strconv"
@@ -197,5 +198,16 @@ func TestARestartFreesAStuckTerminal(t *testing.T) {
 	}
 	if err := syscall.Kill(supervisor, 0); err != syscall.ESRCH {
 		t.Fatalf("the silent supervisor %d is left: %v", supervisor, err)
+	}
+}
+
+func TestNameOutsideAMembersTerminalOffersRun(t *testing.T) {
+	for _, tmux := range []bool{false, true} {
+		app := application{caller: callerSelector{lookup: func(key string) (string, bool) { return "", tmux && key == "TMUX_PANE" }}}
+		var stdout, stderr bytes.Buffer
+		code := app.run(t.Context(), []string{"this", "scout"}, &stdout, &stderr)
+		if offered := strings.Contains(stderr.String(), "tmt run -- scout claude"); code != 3 || offered == tmux {
+			t.Fatalf("in tmux %v: exit %d, %q", tmux, code, stderr.String())
+		}
 	}
 }

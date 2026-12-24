@@ -193,7 +193,7 @@ anything else in progress becomes `failed`. The record is a description, never p
 every stop, handoff and launch makes its own checks.
 
 `tmt restart <identity> [--driver <driver>] [--model <model>] [--effort <effort>] [--new]
-[--when-idle] [--json]` records a restart and answers `{"identity": {"id", "name"},
+[--when-idle] [--force] [--json]` records a restart and answers `{"identity": {"id", "name"},
 "operation"}` before anything is stopped. With `--when-idle` a member is never replaced
 inside a turn: one that starts a turn while it is `queued` goes back to `waiting`. `--cancel` removes one that is `waiting`; any other
 state refuses with `OPERATION_NOT_WAITING`. A second restart of a member that is already

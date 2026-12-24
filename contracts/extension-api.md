@@ -701,7 +701,9 @@ still run there. Otherwise the binding is checked as for `terminal.stream`.
 
 By command, `tmt restart <name>` ends an idle shell on that terminal by itself. A program in
 the shell, or a silent supervisor, is refused with `TERMINAL_BUSY` and named; `--force` ends
-it and restarts.
+it and restarts. A suspended agent goes on first, so that it can end. A restart that fails
+within about 2 s answers `RESTART_FAILED` with the reason; later progress is the member's
+`operation`.
 
 ### Relaunch after the terminal is gone
 
