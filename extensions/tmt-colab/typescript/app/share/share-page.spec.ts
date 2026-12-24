@@ -128,6 +128,8 @@ test('a visitor adds a picture and a file, which others see and download after a
   await expect(reader.locator('input[type="file"]')).toHaveCount(0);
 
   await service.kill();
+  await expect(reader.getByText('Reconnecting…')).toBeVisible();
+  expect(await draws(reader, 'point.png')).toBe(true);
   await service.start();
   await reader.reload();
   await expect.poll(() => draws(reader, 'point.png'), { timeout: 10_000 }).toBe(true);

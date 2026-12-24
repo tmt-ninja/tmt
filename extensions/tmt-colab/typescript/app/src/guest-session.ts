@@ -211,6 +211,7 @@ export class GuestSession {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
+    for (const go of this.#waiting.splice(0)) go();
     removeEventListener('online', this.#online);
     this.#wake?.();
     this.#line?.socket.close();
@@ -333,6 +334,7 @@ export class GuestSession {
       this.#told = guestDiscussion(whole);
       if (!this.#live && this.#line) {
         this.#live = true;
+        for (const go of this.#waiting.splice(0)) go();
         this.#failures = 0;
         for (const [operation, pending] of this.#pending) this.#say(operation, pending);
       }
@@ -449,7 +451,11 @@ export class GuestSession {
     throw new AttachmentUploadError({ kind: 'refused', reason: 'unavailable' });
   }
 
+  /** Files that are asked for while the service is away. */
+  readonly #waiting: (() => void)[] = [];
   async #file(descriptor: attachment.AttachmentDescriptor): Promise<Uint8Array> {
+    if (!this.#live) await new Promise<void>((resolve) => this.#waiting.push(resolve));
+    if (this.#closed) throw new Error('Page closed');
     const response = await this.#fetch(`/files/${descriptor.attachmentId}`, ANSWER_MS);
     requireValue(response.ok);
     const bytes = new Uint8Array(await response.arrayBuffer());
@@ -501,7 +507,8 @@ export class GuestSession {
         images: {
           binding: this.#images,
           descriptors: (page.meta.attachments ?? []) as attachment.AttachmentDescriptor[],
-          ready: !held,
+          // Also while the service is away: what is drawn stays, and the rest waits.
+          ready: true,
         },
       },
     });
