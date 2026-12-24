@@ -117,7 +117,9 @@ func newScaleTeam(t *testing.T, w *restoreWorld) *scaleTeam {
 	}
 	w.install(w.restoreProgram("tmt-workspace-board", restoreScaleBoardSource), "tmt-workspace-board", nil)
 	for name, value := range map[string]string{"HOME": filepath.Join(w.root, "home"), w.rt.homeKey: w.globalDir,
-		"CLAUDE_CONFIG_DIR": filepath.Join(w.root, "home", ".claude"), "TMT_DIGEST_PRICING_URL": "off"} {
+		"CLAUDE_CONFIG_DIR": filepath.Join(w.root, "home", ".claude"), "TMT_DIGEST_PRICING_URL": "off",
+		// A provider callback that ran out of time says so in the pane.
+		"TMT_HOOK_DEBUG": "1"} {
 		w.tmux("set-environment", "-g", name, value)
 	}
 	team := &scaleTeam{w: w}
@@ -375,17 +377,26 @@ func (s *scaleTeam) restore(wantExit int, generation ...string) (result restored
 		wantExit = 1 // It never had an agent: a save that holds it cannot bring it back.
 	}
 	if res.ExitCode != wantExit {
-		for _, row := range result.Revival {
-			if row.Status == "failed" || row.Status == "unconfirmed" {
-				s.w.t.Logf("%s (%s) in pane %s:\n%s", row.Name, row.Status, row.Native, s.w.tmux("-u", "capture-pane", "-p", "-t", row.Native))
-				s.w.t.Logf("the members:\n%s", s.w.run(restoreRun{outside: true}, "ls", "--json").Stdout)
-				break
-			}
-		}
+		s.logUnstarted(result.Revival)
 		s.w.t.Fatalf("restore exit %d, want %d: %s%s", res.ExitCode, wantExit, res.Stdout, res.Stderr)
 	}
 	s.w.adoptServer()
 	return result
+}
+
+// logUnstarted shows the panes of the members whose start was not seen.
+func (s *scaleTeam) logUnstarted(rows []restoredMember) {
+	s.w.t.Helper()
+	some := false
+	for _, row := range rows {
+		if row.Status == "failed" || row.Status == "unconfirmed" {
+			some = true
+			s.w.t.Logf("%s (%s) in pane %s:\n%s", row.Name, row.Status, row.Native, s.w.tmux("-u", "capture-pane", "-p", "-t", row.Native))
+		}
+	}
+	if some {
+		s.w.t.Logf("the members:\n%s", s.w.run(restoreRun{outside: true}, "ls", "--json").Stdout)
+	}
 }
 
 // fullest is the saved workspace a person picks from the list: most agents, then

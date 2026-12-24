@@ -20,6 +20,8 @@ const builtinStoreKey = "pty"
 type BuiltinSnapshot struct {
 	CapturedAtMs uint64          `json:"capturedAtMs"`
 	Members      []BuiltinMember `json:"members"`
+	// Listed is the same as in a tmux snapshot.
+	Listed bool `json:"listed,omitzero"`
 }
 
 type BuiltinMember struct {
@@ -60,6 +62,10 @@ func DecodeBuiltin(data []byte) (BuiltinSnapshot, error) {
 			Cwd: snapshotNullable(member["cwd"], decoder.text), Identity: decoder.identity(member["identity"]),
 		}
 	})
+	listed := false
+	if value, found := document["listed"]; found {
+		listed = decoder.boolean(value)
+	}
 	bindings := make(map[string]bool, len(members))
 	for _, member := range members {
 		binding := member.Identity.Binding
@@ -69,7 +75,7 @@ func DecodeBuiltin(data []byte) (BuiltinSnapshot, error) {
 	if decoder.invalid {
 		return BuiltinSnapshot{}, errSnapshot
 	}
-	return BuiltinSnapshot{CapturedAtMs: captured, Members: members}, nil
+	return BuiltinSnapshot{CapturedAtMs: captured, Members: members, Listed: listed}, nil
 }
 
 func (s BuiltinSnapshot) agents() int {
@@ -207,6 +213,11 @@ func acquireBuiltin(root home.Root, selector, expect string) (BuiltinDocument, e
 	}
 	if selector != "" {
 		document.entry.Name = &selector
+	}
+	if selector == "" {
+		if owed, _, _ := loadOwed(store, catalogue, builtinOwed); owed.generation != "" {
+			document.snapshot, _ = document.snapshot.only(func(id string) bool { return owed.owes(id, false) })
+		}
 	}
 	if catalogue != nil && catalogue.Protected != nil {
 		baseline, _ := catalogue.Find(*catalogue.Protected)

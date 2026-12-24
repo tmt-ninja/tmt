@@ -724,12 +724,14 @@
     margin-inline: var(--tmt-ui-sticky-tools-leading, calc(-1 * var(--tmt-ui-ref-space-4)))
       calc(-1 * var(--tmt-ui-ref-space-4));
     padding-inline: var(--tmt-ui-ref-space-4);
+    /* Beside the pill the search field needs the room more than the buttons do. */
+    gap: var(--tmt-ui-space-xs);
   }
   .home[data-compact][data-document-strip] .page-list-controls.tmt-ui-shell-sticky-tools {
     --tmt-ui-sticky-tools-leading: calc(-1 * var(--tmt-ui-ref-space-4));
   }
   /* Pill clearance already supplies the leading gap. Give the active filter chip the space
-     used by that inset and the decorative search glyph. */
+     used by that inset, the box's own insets and the decorative search glyph. */
   .home[data-compact]:not([data-document-strip])
     .tmt-ui-shell-sticky-tools:has(.tmt-rich-input-chip[data-kind='project']) {
     padding-inline-start: 0;
@@ -739,6 +741,17 @@
     .tmt-rich-input:has(.tmt-rich-input-chip[data-kind='project'])
     .tmt-rich-input-leading {
     display: none;
+  }
+  .home[data-compact]
+    .tmt-ui-shell-sticky-tools
+    .page-list-search-box:has(.tmt-rich-input-chip[data-kind='project']) {
+    padding-inline: 0;
+  }
+  .home[data-compact]
+    .tmt-ui-shell-sticky-tools
+    .page-list-search-box:has(.tmt-rich-input-chip[data-kind='project'])
+    .page-list-search-field.rich-input-field {
+    padding-inline-end: 0;
   }
 }
 @media (max-width: 760px) {

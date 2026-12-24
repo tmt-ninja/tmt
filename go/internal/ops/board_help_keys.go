@@ -2,6 +2,12 @@ package ops
 
 import "github.com/tmt-ninja/tmt/go/internal/tui"
 
+// helpKey: this key is bound to Help here.
+func (a *boardApp) helpKey(event string) bool {
+	action := a.bindings()[event]
+	return action != nil && uiIs(action, "Help")
+}
+
 // openHelp opens the panel unless another dialog is open.
 func (a *boardApp) openHelp(settings bool) {
 	if a.help == nil && (a.modal || a.newMember != nil && a.newMember.shown || a.restartBatch != nil || a.confirm != nil || a.form != nil && a.form.shown) {

@@ -16,7 +16,8 @@ import (
 // restoredEverybody is the part of a plain restore's document read here.
 type restoredEverybody struct {
 	Status  string
-	Members []restoredMember
+	Members []restoredMember // of the built-in host, when that comes first
+	Revival []restoredMember // of a tmux server, when that comes first
 	Others  []struct {
 		Status  string
 		Revival []restoredMember
@@ -26,14 +27,24 @@ type restoredEverybody struct {
 		Host         *string
 		NextStep     string
 	}
+	EndedBefore []struct{ Name, NextStep string }
+
+	WindowsNotOpened []struct {
+		Generation string
+		Windows    int
+	}
 }
 
-func (r restoredEverybody) started() (names []string) {
-	rows := slices.Clone(r.Members)
+func (r restoredEverybody) rows() []restoredMember {
+	rows := slices.Concat(r.Members, r.Revival)
 	for _, other := range r.Others {
 		rows = append(rows, other.Revival...)
 	}
-	for _, row := range rows {
+	return rows
+}
+
+func (r restoredEverybody) started() (names []string) {
+	for _, row := range r.rows() {
 		if row.Status == "started" {
 			names = append(names, row.Name)
 		}
@@ -42,8 +53,8 @@ func (r restoredEverybody) started() (names []string) {
 }
 
 // Members of one team run on two hosts and the computer restarts (#8844). One
-// plain restore brings each one back where they were, names the member that no
-// open workspace held, and starts nobody twice when it is asked again.
+// plain restore brings each one back where they were, also the member whose
+// session was closed before, and starts nobody twice when it is asked again.
 func TestOnePlainRestoreBringsEveryMemberBackOnEveryHost(t *testing.T) {
 	withScaleTeamIn(t, shortWorld, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
 		moved, closed := team.members[:3], team.members[scaleMembers-1]
@@ -76,17 +87,19 @@ func TestOnePlainRestoreBringsEveryMemberBackOnEveryHost(t *testing.T) {
 			if started := restored.started(); len(started) != starts {
 				t.Fatalf("%s started %d members, want %d: %v", round, len(started), starts, started)
 			}
-			if len(restored.Missing) != 1 || restored.Missing[0].Name != closed || !strings.HasSuffix(restored.Missing[0].NextStep, " resume -- "+closed) {
-				t.Fatalf("%s: missing = %+v, want only %s", round, restored.Missing, closed)
+			if len(restored.Missing) != 0 {
+				t.Fatalf("%s: missing = %+v", round, restored.Missing)
 			}
-			if tmux, builtin := len(team.live()), team.onBuiltin(); tmux != scaleMembers-len(moved)-1 || !slices.Equal(builtin, moved) {
+			if starts != 0 && (len(restored.EndedBefore) != 1 || restored.EndedBefore[0].Name != closed || !strings.HasSuffix(restored.EndedBefore[0].NextStep, " stop "+closed)) {
+				t.Fatalf("%s: ended before = %+v, want only %s", round, restored.EndedBefore, closed)
+			}
+			if tmux, builtin := len(team.live()), team.onBuiltin(); tmux != scaleMembers-len(moved) || !slices.Equal(builtin, moved) {
 				t.Fatalf("%s: %d members run in tmux and %v on the built-in host", round, tmux, builtin)
 			}
 		}
-		check("the first plain restore", scaleMembers-1)
+		check("the first plain restore", scaleMembers)
 		check("the second plain restore", 0)
-		// The command it names brings the last one back.
-		w.requireOK(w.run(restoreRun{outside: true, limit: 30 * time.Second}, "resume", "--host", "pty", "--", closed), "the named command")
+		w.requireOK(w.run(restoreRun{outside: true, limit: 30 * time.Second}, "resume", "--move", "--host", "pty", "--", closed), "move the last one")
 		builtin = append(builtin, closed)
 		saved(closed)
 		if running := team.onBuiltin(); !slices.Equal(running, builtin) {

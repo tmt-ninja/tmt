@@ -564,16 +564,22 @@ shortest-retention write rate (Anthropic 5-minute, OpenAI 30-minute). It exclude
 long-context, fast, priority, regional and batch modifiers, explicit-cache storage fees,
 negotiated discounts, subscription allowances and historical price reconstruction.
 
-Each row was verified on its `source` page on the row's `asOf`. Version `2026-12-18` adds
-`gpt-6.3-astra` and Gemini 4 Neon; its other rows keep their 2026-11-27 check. The table prices the
-Claude Opus/Sonnet 5.5 rows, GPT-6/6.1/6.2 Sol, GPT-6.1 Terra and GPT-6/6.2/6.3 Astra from
-OpenAI's model pages, and these exact Gemini IDs
+Each row was verified on its `source` page on the row's `asOf`. Version `2026-12-24` adds
+Claude Opus/Sonnet 5.6 and Fable 5.1/5.2, GPT-6 Luna, GPT-5.6 Sol, Terra and Luna, Gemini 4 Carbon, Gemini Helium
+and the `xhigh` labels of Gemini 4 Hydrogen and Neon; its other rows keep their earlier check. The
+table prices Claude Opus/Sonnet 5.5 and 5.6 and Fable 5.1/5.2 from Anthropic's pricing page;
+GPT-6/6.1/6.2 Sol, GPT-6.1 Terra, GPT-6 Luna, GPT-6/6.2/6.3 Astra and the GPT-5.6 rows from
+OpenAI's model pages; and these exact Gemini IDs
 from Google's paid Standard text pricing: `gemini-3-flash-preview`,
 `gemini-3.1-flash-lite`, `gemini-3.1-pro-preview`, `gemini-3.5-flash-lite`,
-`gemini-3.6-flash`, `gemini-3.8-flash`, `gemini-4-argon`, `gemini-4-hydrogen` and `gemini-4-neon`. Agy's
+`gemini-3.6-flash`, `gemini-3.8-flash`, `gemini-4-argon`, `gemini-4-carbon`,
+`gemini-4-hydrogen`, `gemini-4-neon` and `gemini-helium`. Agy's
 normalized `gemini-3.8-flash-{low,medium,high}`, `gemini-4-argon-{low,medium,high}`,
-`gemini-4-hydrogen-{low,medium,high}` and `gemini-4-neon-{low,medium,high}` labels have explicit rows at their family's rates;
-effort is not a separate provider price tier. Other aliases and unverified slugs remain
+`gemini-4-carbon-{low,medium,high}`, `gemini-4-hydrogen-{low,medium,high,xhigh}`,
+`gemini-4-neon-{low,medium,high,xhigh}` and `gemini-helium-{low,medium,high,xhigh}` labels have explicit rows at their family's rates;
+effort is not a separate provider price tier. `claude-haiku-5-5` stays unpriced: a request over
+100,000 tokens costs five times as much, a size that coding agents pass often and that Digest
+does not see. Other aliases and unverified slugs remain
 unpriced. Google's page states dated rates, which are dated rows: `gemini-4-argon` and its
 labels move from $2/M input ($0.10 cached, $10 output) to $4/M ($0.20, $20) on
 2026-12-01, and `gemini-3.6-flash`, `gemini-3.8-flash` and its labels from $0.75/M

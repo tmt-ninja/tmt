@@ -23,7 +23,7 @@ import { rememberedMenu } from '../src/shell-host.js';
 const origin = 'http://127.0.0.1:50711';
 const colab: ShellModule = {
   extension: 'colab',
-  rail: { label: 'Colab', icon: 'file-text', path: `${origin}/r/abc/x/colab/`, order: 100 },
+  rail: { label: 'Work', icon: 'file-text', path: `${origin}/r/abc/x/colab/`, order: 100 },
   menu: [
     {
       id: 'pages',
@@ -81,7 +81,7 @@ it('replaces Home with the described Work row only when the module claims Home',
     expect(atHome.homeOwner).toBeUndefined();
     expect(atHome.main.map((item) => item.label)).toEqual([
       'Home',
-      'Colab',
+      'Work',
       'Design',
       'Remote',
       'Digest',
@@ -110,7 +110,7 @@ it('shows the same rail items on every route, with or without an answer, whateve
     [...rail.main, ...rail.bottom].map((item) => [item.id, item.label, item.icon]);
   const expected = [
     ['home', 'Home', 'house'],
-    ['colab', 'Colab', 'file-text'],
+    ['colab', 'Work', 'file-text'],
     ['design', 'Design', 'palette'],
     ['remote', 'Remote', 'monitor-smartphone'],
     ['digest', 'Digest', 'chart-column'],

@@ -8,7 +8,7 @@ import {
   type ShareView,
 } from './share-port.js';
 import { size } from './storage-section.js';
-import { text } from './strings.js';
+import { shareText } from './share-strings.js';
 
 const NAME_LENGTH = 64;
 const KINDS = ['browser edit', 'browser view', 'mcp edit', 'mcp view'] as const;
@@ -20,11 +20,11 @@ const pageHref = (id: string) =>
 
 /** The refusals that a person can do something about. */
 const REASONS: Record<string, string> = {
-  COLAB_SHARE_TOO_LARGE: text.share.tooLarge,
-  COLAB_SHARE_UNFINISHED: text.share.unfinished,
-  COLAB_SHARE_NO_ROOM: text.share.noRoom,
-  COLAB_SHARE_LOST: text.share.lost,
-  COLAB_SHARE_DISK: text.share.disk,
+  COLAB_SHARE_TOO_LARGE: shareText.tooLarge,
+  COLAB_SHARE_UNFINISHED: shareText.unfinished,
+  COLAB_SHARE_NO_ROOM: shareText.noRoom,
+  COLAB_SHARE_LOST: shareText.lost,
+  COLAB_SHARE_DISK: shareText.disk,
 };
 
 /** With many files a stop pauses after a while. This goes on with it, as the command does. */
@@ -71,7 +71,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
       const next = await port.read(pageId, signal);
       if (!signal.aborted) setView(next);
     } catch {
-      if (!signal.aborted) setError(text.share.unread);
+      if (!signal.aborted) setError(shareText.unread);
     }
   }
   useEffect(() => {
@@ -96,8 +96,8 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
       if (signal.aborted) return;
       setError(
         !(failure instanceof ShareRefused)
-          ? text.share.unknown
-          : (REASONS[failure.code ?? ''] ?? text.share.refused),
+          ? shareText.unknown
+          : (REASONS[failure.code ?? ''] ?? shareText.refused),
       );
       setAsking(undefined);
       // It may have been done all the same: show what is there now.
@@ -135,53 +135,51 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
       aria-labelledby={heading}
       aria-busy={busy || undefined}
     >
-      <h3 id={heading}>{text.share.heading}</h3>
+      <h3 id={heading}>{shareText.heading}</h3>
       {error && <p role="alert">{error}</p>}
       {!view && error && (
         <button disabled={busy} onClick={again}>
-          {text.share.again}
+          {shareText.again}
         </button>
       )}
       {stopped && (
         <p role="status">
-          {stopped.saved ? text.share.stoppedNew : text.share.stopped}{' '}
-          {stopped.saved && <a href={pageHref(stopped.saved)}>{text.share.openSaved}</a>}
+          {stopped.saved ? shareText.stoppedNew : shareText.stopped}{' '}
+          {stopped.saved && <a href={pageHref(stopped.saved)}>{shareText.openSaved}</a>}
           {stopped.comments && (
             <>
               {' '}
-              {text.share.commentsNew}{' '}
+              {shareText.commentsNew}{' '}
               {stopped.comments.map((id, index) => (
                 <Fragment key={id}>
                   {index > 0 && ', '}
                   <a href={pageHref(id)}>
-                    {text.share.openComments(index + 1, stopped.comments!.length)}
+                    {shareText.openComments(index + 1, stopped.comments!.length)}
                   </a>
                 </Fragment>
               ))}
             </>
           )}
-          {stopped.unconfirmed && ` ${text.share.earlierOpen}`}
+          {stopped.unconfirmed && ` ${shareText.earlierOpen}`}
         </p>
       )}
-      {view && !shared && view.unavailable && <p>{text.share.blocksOnly}</p>}
+      {view && !shared && view.unavailable && <p>{shareText.blocksOnly}</p>}
       {view && !shared && !view.unavailable && !view.workspaces.length && (
-        <p>{text.share.noWorkspace}</p>
+        <p>{shareText.noWorkspace}</p>
       )}
       {view && !shared && !view.unavailable && view.workspaces.length > 0 && (
         <>
-          <p>{text.share.about}</p>
+          <p>{shareText.about}</p>
           {goes && (
             <p className="share-goes">
-              {text.share.goes(goes.pictures, goes.files, size(goes.bytes))}
+              {shareText.goes(goes.pictures, goes.files, size(goes.bytes))}
             </p>
           )}
-          {goes && goes.missing.length > 0 && (
-            <p role="alert">{text.share.missing(goes.missing)}</p>
-          )}
+          {goes && goes.missing.length > 0 && <p role="alert">{shareText.missing(goes.missing)}</p>}
           {view.workspaces.length > 1 && (
             <PageMenu
-              label={text.share.where}
-              valueLabel={chosen?.name ?? text.share.choose}
+              label={shareText.where}
+              valueLabel={chosen?.name ?? shareText.choose}
               items={view.workspaces.map((one) => ({
                 key: one.name,
                 label: `${one.name} · ${one.address}`,
@@ -198,7 +196,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
               void run(() => port.start(pageId, chosen!.name));
             }}
           >
-            {busy ? text.share.sharing : text.share.start}
+            {busy ? shareText.sharing : shareText.start}
           </button>
         </>
       )}
@@ -206,19 +204,19 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
         <>
           <p>
             {!shared.reachable
-              ? text.share.unreachable(shared.workspace)
+              ? shareText.unreachable(shared.workspace)
               : shared.addresses.length
-                ? text.share.sharedIn(shared.workspace)
-                : text.share.closed(shared.workspace)}
+                ? shareText.sharedIn(shared.workspace)
+                : shareText.closed(shared.workspace)}
           </p>
           {!shared.reachable && (
             <button disabled={busy} onClick={again}>
-              {text.share.again}
+              {shareText.again}
             </button>
           )}
-          <ul className="share-addresses" aria-label={text.share.links}>
+          <ul className="share-addresses" aria-label={shareText.links}>
             {shared.addresses.map((address) => {
-              const label = text.share.kinds[kindOf(address)];
+              const label = shareText.kinds[kindOf(address)];
               return (
                 <li key={address.id}>
                   <span>
@@ -227,21 +225,21 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
                   </span>
                   <button
                     disabled={busy}
-                    aria-label={text.share.copyOne(label, address.name)}
+                    aria-label={shareText.copyOne(label, address.name)}
                     onClick={() => void copy(address)}
                   >
-                    {copied === address.id ? text.share.copied : text.share.copy}
+                    {copied === address.id ? shareText.copied : shareText.copy}
                   </button>
                   <button
                     disabled={busy || !shared.reachable}
-                    aria-label={text.share.endOne(label, address.name)}
+                    aria-label={shareText.endOne(label, address.name)}
                     onClick={() => setAsking(address)}
                   >
-                    {text.share.end}
+                    {shareText.end}
                   </button>
                   {shown?.id === address.id && (
                     <label className="share-shown">
-                      {text.share.byHand}
+                      {shareText.byHand}
                       <input
                         readOnly
                         value={shown.url}
@@ -251,9 +249,9 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
                   )}
                   {typeof asking === 'object' && asking.id === address.id && (
                     <Confirm
-                      title={text.share.endTitle}
-                      body={text.share.endBody}
-                      action={text.share.endConfirm}
+                      title={shareText.endTitle}
+                      body={shareText.endBody}
+                      action={shareText.endConfirm}
                       busy={busy}
                       run={() => void run(() => port.end(pageId, address.id))}
                       keep={() => setAsking(undefined)}
@@ -264,7 +262,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
             })}
           </ul>
           <span className="share-status" role="status">
-            {copied && text.share.copiedStatus}
+            {copied && shareText.copiedStatus}
           </span>
           {shared.reachable && (
             <form
@@ -284,11 +282,11 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
               }}
             >
               <PageMenu
-                label={text.share.newLink}
-                valueLabel={text.share.kinds[kind]}
+                label={shareText.newLink}
+                valueLabel={shareText.kinds[kind]}
                 items={KINDS.map((one) => ({
                   key: one,
-                  label: text.share.kinds[one],
+                  label: shareText.kinds[one],
                   checked: one === kind,
                   role: 'menuitemradio' as const,
                 }))}
@@ -296,7 +294,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
               />
               {client === 'mcp' && (
                 <label>
-                  {text.share.agentName}
+                  {shareText.agentName}
                   <input
                     value={name}
                     maxLength={NAME_LENGTH}
@@ -306,14 +304,14 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
                   />
                 </label>
               )}
-              <button disabled={busy || nameless}>{text.share.add}</button>
+              <button disabled={busy || nameless}>{shareText.add}</button>
             </form>
           )}
           {asking === 'stop' ? (
             <Confirm
-              title={text.share.stopTitle}
-              body={text.share.stopBody}
-              action={busy ? text.share.stopping : text.share.stop}
+              title={shareText.stopTitle}
+              body={shareText.stopBody}
+              action={busy ? shareText.stopping : shareText.stop}
               busy={busy}
               run={() =>
                 void run(async () => {
@@ -330,7 +328,7 @@ export function ShareSection({ port, pageId }: { port: SharePort; pageId: string
               disabled={busy || !shared.reachable}
               onClick={() => setAsking('stop')}
             >
-              {text.share.stopAsk}
+              {shareText.stopAsk}
             </button>
           )}
         </>
@@ -362,7 +360,7 @@ function Confirm({
         {action}
       </button>
       <button disabled={busy} onClick={keep}>
-        {text.share.keep}
+        {shareText.keep}
       </button>
     </div>
   );

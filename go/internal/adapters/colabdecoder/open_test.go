@@ -32,14 +32,25 @@ func blockOps(t *testing.T, ops ...object) ContentEdit {
 
 func blockName(n int) string { return fmt.Sprintf("10000000-0000-4000-8000-%012d", n) }
 
-// openPageFixture is a page of blocks this owner wrote, and how many children ran.
-func openPageFixture(t *testing.T) (*Owner, childFixture, Batch, object) {
+// contentOwner gives its children a minute: these tests are about content, and
+// a loaded runner takes longer than a page may (#9075).
+func contentOwner(t *testing.T, f childFixture) *Owner {
 	t.Helper()
-	f := newChildFixture(t, "")
 	owner, err := NewOwner(f.program)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := owner.SetDeadline(time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	return owner
+}
+
+// openPageFixture is a page of blocks this owner wrote, and how many children ran.
+func openPageFixture(t *testing.T) (*Owner, childFixture, Batch, object) {
+	t.Helper()
+	f := newChildFixture(t, "")
+	owner := contentOwner(t, f)
 	page := object{"html": "", "meta": object{"title": "Page", "pageType": "blocks"}, "blocks": object{}}
 	updates, err := owner.InitialUpdates(page, nil)
 	if err != nil {
@@ -88,11 +99,7 @@ func TestEditsOfAnOpenPageAreWhatAChildReads(t *testing.T) {
 		}
 		batch, view = batch.with(updates), next
 		if i%10 == 0 {
-			reader, err := NewOwner(f.program)
-			if err != nil {
-				t.Fatal(err)
-			}
-			read, err := reader.Decode(batch, nil)
+			read, err := contentOwner(t, f).Decode(batch, nil)
 			if err != nil || !reflect.DeepEqual(read.Projection, view) {
 				t.Fatalf("after edit %d a child reads another page: %v", i, err)
 			}
@@ -115,11 +122,7 @@ func TestAnEditThatWasNotStoredIsForgotten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reader, err := NewOwner(f.program)
-	if err != nil {
-		t.Fatal(err)
-	}
-	read, err := reader.Decode(batch.with(stored), nil)
+	read, err := contentOwner(t, f).Decode(batch.with(stored), nil)
 	if err != nil || !reflect.DeepEqual(read.Projection, shown) {
 		t.Fatalf("the next edit needs the one not stored: %v", err)
 	}

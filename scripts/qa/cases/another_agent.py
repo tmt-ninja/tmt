@@ -39,11 +39,11 @@ def switch(w):
         return
     board.send('\r')
     try:
-        until('the message', lambda: w.deliveries(MESSAGE), 20, Failed)
+        until('the message', lambda: MESSAGE in w.screen(panes['bert']), 20, Failed)  # The agent records it before it shows it.
     except Failed:
         pass
     seen = {name: w.screen(pane) for name, pane in panes.items()}
-    w.check(MESSAGE in seen['bert'] and MESSAGE not in seen['anna'], 'the message goes to bert and not to anna', seen)
+    w.check(len(w.deliveries(MESSAGE)) == 1 and MESSAGE in seen['bert'] and MESSAGE not in seen['anna'], 'the message goes to bert and not to anna', seen)
     board.clicked(*board.find('─ anna'))
     try:
         board.wait(DRAFT, 5, Failed)
@@ -52,7 +52,7 @@ def switch(w):
     w.check(DRAFT in board.text() and DRAFT not in seen['anna'], 'the text begun for anna is still there, and was not sent', board.text()[-2500:])
 
 
-def sentence(text, pause=1):
+def sentence(text, pause=1, says=None):
     """A person types to bert at once. The list has the keyboard, so nothing of it may change a member or run anywhere."""
     def case(w):
         _, board = clicked(w)
@@ -60,10 +60,14 @@ def sentence(text, pause=1):
         for key in text:
             board.send(key, .06)
         time.sleep(pause)
-        board.send('\r', 3)
+        board.send('\r', .5)
+        shown = ' '.join(board.text().split())
+        time.sleep(2.5)
         after = w.must('ls')
         w.check(before == after, f'"{text}" and Enter right after the click change no member', f'before:\n{before}\nafter:\n{after}')
         w.check(not os.path.exists(ran), 'and run nothing in a shell', board.text()[-1500:])
+        if says:
+            w.check(says in shown, 'the board says why Enter did nothing, and what to do', shown[-1500:])
     return case
 
 
@@ -85,5 +89,6 @@ def command(w):
 
 if __name__ == '__main__':
     main({'switch': switch, 'sentence': sentence('ok yes do it'), 'sentence-x': sentence('x-ray the build'),
+          'sentence-j': sentence('just do it'), 'sentence-k': sentence('keep going'),
           'sentence-t': sentence('try it; echo it >$HOME/ran'),
-          'sentence-bang': sentence('!touch $HOME/ran', .06), 'command': command}, __doc__)
+          'sentence-bang': sentence('!touch $HOME/ran', .06, 'Press it again'), 'command': command}, __doc__)

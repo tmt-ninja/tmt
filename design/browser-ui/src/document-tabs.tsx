@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Check,
   ChevronDown,
+  Ellipsis,
   FileText,
   Layers,
   LoaderCircle,
@@ -10,6 +11,8 @@ import {
   X,
 } from 'lucide-react';
 import { BrowserAvatar } from './avatar.js';
+import { orderAfterMove, useTabDrag } from './document-tabs-order.js';
+import { BrowserMenu } from './menu.js';
 import { browserUiClasses } from './static.js';
 
 /** Its own entry (`document-tabs.css`), like the tree: the shared stylesheet carries none of it. */
@@ -138,6 +141,17 @@ export interface BrowserDocumentTabsProps {
   onCloseOthers?(id: string): void;
   /** A "+" after the tabs, and the sheet's first row on a phone. `opener` takes the focus back. */
   add?: { label: string; onAdd(opener: HTMLElement): void };
+  /** Tabs take another order (#8819): by dragging, by Ctrl+Shift+Left and Right on a focused tab,
+   * and by each listed row's menu. `onOrder` gets every tab in the new order. */
+  order?: {
+    onOrder(ids: string[]): void;
+    up: string;
+    down: string;
+    /** The row menu's name. */
+    actions(title: string): string;
+    /** Said once a tab has moved. */
+    moved(title: string, place: number, count: number): string;
+  };
   words?: BrowserDocumentTabsWords;
 }
 
@@ -149,16 +163,35 @@ export interface BrowserDocumentTabsProps {
  * open, which is current and what each one's attention is.
  */
 export function BrowserDocumentTabs({
-  tabs,
+  tabs: given,
   current,
   label,
   onSelect,
   onClose,
   onCloseOthers,
   add,
+  order,
   words = ENGLISH,
 }: BrowserDocumentTabsProps) {
   const strip = useRef<HTMLDivElement>(null);
+  // The host takes a new order in its own time; until it has, the tabs stand as they were let go.
+  const givenIds = given.map((tab) => tab.id);
+  const [held, setHeld] = useState<{ was: string; ids: readonly string[] }>();
+  const tabs =
+    held?.was === givenIds.join()
+      ? held.ids.map((id) => given.find((tab) => tab.id === id)!)
+      : given;
+  // Only until the host answers: an address that comes back to the old order means it.
+  const givenOrder = givenIds.join();
+  useLayoutEffect(() => setHeld(undefined), [givenOrder]);
+  const [said, setSaid] = useState('');
+  const arrange = (ids: string[], id: string) => {
+    if (!order || ids.join() === tabs.map((tab) => tab.id).join()) return;
+    setHeld({ was: givenIds.join(), ids });
+    const title = tabs.find((tab) => tab.id === id)!.title;
+    setSaid(order.moved(title, ids.indexOf(id) + 1, ids.length));
+    order.onOrder(ids);
+  };
   const [width, setWidth] = useState(Infinity);
   const [phone, setPhone] = useState(false);
   const [listOpen, setListOpen] = useState(false);
@@ -186,6 +219,18 @@ export function BrowserDocumentTabs({
     layout = documentTabsLayout(tabs, current, room);
   }
   const { shown, hidden, tabWidth } = layout;
+  const rowIds = shown.map((tab) => tab.id);
+  const toPlace = (id: string, place: number) =>
+    arrange(
+      orderAfterMove(
+        tabs.map((tab) => tab.id),
+        rowIds,
+        id,
+        place,
+      ),
+      id,
+    );
+  const { drag, press, shift, wasDrag } = useTabDrag(rowIds, tabWidth + TAB_GAP, toPlace);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const canExpand = compact || hidden.length > 0;
@@ -261,6 +306,12 @@ export function BrowserDocumentTabs({
     const at = shown.findIndex((tab) => tab.id === tabbable);
     if (at < 0) return;
     let next: string | undefined;
+    const aside = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+    if (order && aside && event.ctrlKey && event.shiftKey) {
+      event.preventDefault();
+      if (shown[at + aside]) toPlace(shown[at]!.id, at + aside);
+      return;
+    }
     if (event.key === 'ArrowRight') next = shown[Math.min(at + 1, shown.length - 1)]!.id;
     else if (event.key === 'ArrowLeft') next = shown[Math.max(at - 1, 0)]!.id;
     else if (event.key === 'Home') next = shown[0]!.id;
@@ -294,6 +345,23 @@ export function BrowserDocumentTabs({
         <span className={c.tabTitle}>{tab.title}</span>
         {tab.attention && <span className="tmt-ui-attention-dot" aria-hidden="true" />}
       </button>
+      {order && tabs.length > 1 && (
+        <BrowserMenu
+          label={order.actions(tab.title)}
+          icon={<Ellipsis aria-hidden="true" />}
+          items={[
+            { key: 'up', label: order.up, disabled: tabs[0] === tab },
+            { key: 'down', label: order.down, disabled: tabs.at(-1) === tab },
+          ]}
+          onSelect={(key) => {
+            const ids = tabs.map((one) => one.id);
+            const from = ids.indexOf(tab.id);
+            ids.splice(from, 1);
+            ids.splice(from + (key === 'up' ? -1 : 1), 0, tab.id);
+            arrange(ids, tab.id);
+          }}
+        />
+      )}
       {tab.id === current ? (
         <Check className={c.tabIcon} aria-hidden="true" />
       ) : (
@@ -307,6 +375,11 @@ export function BrowserDocumentTabs({
         </button>
       )}
     </li>
+  );
+  const announced = order && (
+    <span role="status" className={c.visuallyHidden}>
+      {said}
+    </span>
   );
   if (compact)
     return (
@@ -326,6 +399,7 @@ export function BrowserDocumentTabs({
             )}
           </button>
         </div>
+        {announced}
         {listOpen && (
           <>
             <div className={c.scrim} aria-hidden="true" />
@@ -367,25 +441,33 @@ export function BrowserDocumentTabs({
     );
   return (
     <div className={c.tabs} ref={strip}>
+      {announced}
       <div className={c.row}>
         <div role="tablist" aria-label={label} onKeyDown={keydown}>
-          {shown.map((tab) => (
+          {shown.map((tab, at) => (
             <div
               key={tab.id}
               className={c.tab}
-              style={{ width: tabWidth }}
+              style={{
+                width: tabWidth,
+                transform: shift(at) ? `translateX(${shift(at)}px)` : undefined,
+              }}
+              data-drag={drag && (at === drag.from ? 'held' : 'beside')}
+              aria-keyshortcuts={order && 'Control+Shift+ArrowLeft Control+Shift+ArrowRight'}
               role="tab"
               data-document-tab={tab.id}
               aria-selected={tab.id === current}
               tabIndex={tab.id === tabbable ? 0 : -1}
               title={tab.title}
               onFocus={() => setFocused(tab.id)}
-              // A mouse chooses on its press, as a browser's tabs do; a finger may still be scrolling.
+              // A mouse chooses on its press, as a browser's tabs do, and a drag moves the chosen tab; a
+              // finger may still be scrolling.
               onPointerDown={(event) => {
                 if (event.pointerType === 'mouse' && event.button === 0 && !onButton(event))
                   onSelect(tab.id);
+                if (order) press(event, tab.id);
               }}
-              onClick={() => tab.id !== current && onSelect(tab.id)}
+              onClick={() => wasDrag() || (tab.id !== current && onSelect(tab.id))}
               onMouseDown={(event) => event.button === 1 && event.preventDefault()}
               onAuxClick={(event) => event.button === 1 && closable && close(tab.id)}
             >

@@ -1,0 +1,78 @@
+{
+  "id": "QA-136",
+  "title": "A stopped member comes back as it was started",
+  "area": "restore",
+  "severity": "high",
+  "origin": [
+    8858,
+    9054,
+    9055
+  ],
+  "start": [
+    "A saved Claude member that was started in its own project folder, with `--permission-mode acceptEdits`, and has a conversation.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Stop the member.",
+    "Run the command that `tmt ls` offers, `tmt resume NAME`, in the folder of the member.",
+    "Do the same in a new terminal, which begins in the home folder."
+  ],
+  "expect": [
+    "In its own folder the member returns with its conversation.",
+    "In another folder it returns too, or TMT names the folder that it needs.",
+    "The options of the person are there again, or TMT says that they are not."
+  ],
+  "symptom": [
+    "`tmt resume` ends with \"No conversation found\" and the hint \"when the cause is fixed\", and names no cause.",
+    "The member comes back and stops at a permission question that it did not have before."
+  ],
+  "control": "Before the stop the member runs with the option, in its folder.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.936 (fa24af41e2) for other-folder and options; options also with a real Claude on a cloud machine"
+    ],
+    "passes_on": [
+      "5.0.0-alpha.936 (fa24af41e2) for same-folder"
+    ],
+    "by": "qa-claude, 3 runs of each"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 90,
+  "run": "resume_as_started.py",
+  "variants": [
+    {
+      "name": "same-folder",
+      "runs": 3,
+      "what": "resume where the member lived"
+    },
+    {
+      "name": "other-folder",
+      "runs": 3,
+      "what": "resume in a new terminal, in the home folder",
+      "open": [
+        9055
+      ]
+    },
+    {
+      "name": "options",
+      "runs": 3,
+      "what": "a member with an option for permissions",
+      "open": [
+        9054
+      ]
+    }
+  ],
+  "automated_by": "No test resumes from another folder, or looks at the options of the person"
+}

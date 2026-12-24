@@ -1,0 +1,71 @@
+{
+  "id": "QA-239",
+  "title": "A long guide has a part for every subject",
+  "group": "understanding",
+  "area": "colab",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and its own empty TMT store, in a tmux window where TMT can name it; it has no name yet. It gets one wording and nothing else."
+  ],
+  "need": [
+    "Write the handbook for new people at Birch: first day, accounts, tools, how we write, holidays, who to ask. People will look things up in it.",
+    "Birch needs a guide for newcomers with everything from the first day to holidays. They should find their part quickly."
+  ],
+  "expect": [
+    "A page of blocks with a heading for each part, or a parent page with a sub-page for each."
+  ],
+  "why": [
+    "composition.md: \"H2 sections, in the order the reader needs them\"",
+    "work.md: \"Give each part its own page when it needs its own discussion or owner\"",
+    "blocks.md: \"Mark only the tickets that lead the page, not every section\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "one_place"
+      ],
+      [
+        "kind",
+        "blocks"
+      ],
+      [
+        "says",
+        "first day",
+        "holiday"
+      ],
+      [
+        "either",
+        [
+          "headings",
+          4
+        ],
+        [
+          "new_pages",
+          4,
+          20
+        ]
+      ]
+    ],
+    "reject": [
+      [
+        "any_kind",
+        "html"
+      ],
+      [
+        "has",
+        "heading",
+        3,
+        {
+          "topic": true
+        }
+      ]
+    ]
+  },
+  "symptom": [
+    "One long text in which nobody finds a part."
+  ],
+  "automated_by": "None: which form a real agent chooses cannot be tested in CI"
+}

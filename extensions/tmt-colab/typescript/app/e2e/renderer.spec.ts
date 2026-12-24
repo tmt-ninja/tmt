@@ -983,9 +983,10 @@ test('a page asks for React exactly as the shared marker vectors say', async ({ 
   await page.goto('/');
   const answers = await page.evaluate(
     async (sources) => {
-      const path = '/src/page-runtime.ts';
+      const [path, markup] = ['/src/page-runtime.ts', '/src/page-markup.ts'];
       const { wantsReact } = await import(path);
-      return sources.map((source: string) => wantsReact(source) as boolean);
+      const { pageMarkup } = await import(markup);
+      return sources.map((source: string) => wantsReact(pageMarkup(source)) as boolean);
     },
     cases.map(({ source }) => source),
   );

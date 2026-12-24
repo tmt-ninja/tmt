@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import { recordBlocksResults } from './harness/blocks-results.js';
 import {
@@ -233,6 +233,97 @@ test('a replacement owner pairing offers the old device’s kept typing without 
     await reopened.reload();
     await expect(reopened.locator(selector)).toHaveText('Before kept through pairing');
     await expect(notice).toHaveCount(0);
+  });
+});
+
+// #9050: undo set the marks back at their old places, so a link moved onto other words and was
+// stored there; and words another person had typed into could not be taken back at all.
+test('undo and redo beside another tab’s typing keep the link on its words and the other’s text', async () => {
+  test.setTimeout(120_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'undo-beside');
+    world.linkExtensions();
+    const cli = (...args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const created = cli('page', 'create', '--title', 'Two people', '--no-open');
+    const link = 'https://example.org';
+    const id: string = cli(
+      'block',
+      'insert',
+      created.pageId,
+      '--type',
+      'paragraph',
+      '--text',
+      `See ${link} now`,
+    ).blockIds[0];
+    cli(
+      'block',
+      'text',
+      created.pageId,
+      id,
+      '--mark',
+      'link',
+      '--from',
+      '4',
+      '--to',
+      String(4 + link.length),
+      '--value',
+      link,
+    );
+    const url = new URL(created.path, door.address + '/').href;
+    const mine = await owner.context.newPage();
+    const other = await owner.context.newPage();
+    const block = (tab: Page) => tab.locator(`[data-block-id="${id}"]`);
+    for (const tab of [mine, other]) await tab.goto(url);
+    /** Both tabs and the store hold exactly this text, with the link on its address alone. */
+    const both = async (whole: string) => {
+      for (const tab of [mine, other]) {
+        await expect(block(tab)).toHaveText(whole);
+        // A block being edited draws its link as underlined text, one at rest as a link.
+        await expect(block(tab).locator('a, [style*="underline"]')).toHaveText([link]);
+      }
+      const from = whole.indexOf(link);
+      await expect
+        .poll(() => {
+          const { text } = cli('block', 'get', created.pageId, id).block;
+          return { text: text.s, marks: text.marks };
+        })
+        .toEqual({
+          text: whole,
+          marks: [{ mark: 'link', from, to: from + link.length, value: link }],
+        });
+    };
+    /** Types `words` after `steps` letters from the start of the paragraph. */
+    const type = async (tab: Page, steps: number, words: string) => {
+      await tab.bringToFront();
+      await block(tab).click({ position: { x: 4, y: 10 } });
+      const field = block(tab).locator('[contenteditable=true]');
+      await field.press(process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home');
+      for (let step = 0; step < steps; step++) await field.press('ArrowRight');
+      await tab.keyboard.type(words);
+    };
+    await both(`See ${link} now`);
+    await type(mine, 3, 'ing');
+    await both(`Seeing ${link} now`);
+    await type(other, 0, 'Hello ');
+    await both(`Hello Seeing ${link} now`);
+
+    await mine.bringToFront();
+    await mine.keyboard.press('ControlOrMeta+z');
+    await both(`Hello See ${link} now`);
+    await mine.keyboard.press('ControlOrMeta+Shift+z');
+    await both(`Hello Seeing ${link} now`);
+
+    // The other person types inside this person's new words: those words go, theirs stay.
+    const line = `Hello Seeing ${link} now`;
+    await type(mine, line.length, ' and then');
+    await both(`${line} and then`);
+    await type(other, line.length + ' and '.length, 'OTHER ');
+    await both(`${line} and OTHER then`);
+    await mine.bringToFront();
+    await mine.keyboard.press('ControlOrMeta+z');
+    await both(`${line}OTHER `);
   });
 });
 

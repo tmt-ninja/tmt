@@ -1316,6 +1316,9 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 			paint.separate()
 		}
 		name := "unknown sender"
+		if message.unidentified {
+			name = "a sender without an identity"
+		}
 		if message.from != nil {
 			name = "unknown agent"
 			if agent, ok := paint.inventory.agents[*message.from]; ok {

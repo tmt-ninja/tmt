@@ -134,15 +134,40 @@ V1 read admission accepts existing catalogues of up to 35 entries. Reads and
 unchanged captures do not rewrite them. The next changed publication commits the
 current retention selection before pruning, leaving at most 25 verified generations.
 
-Compare each capture with the protected baseline (or the preceding capture
-before a baseline exists). Losing at least half of either nonzero pane count or
-unique annotated identity count marks a shrink. The smaller capture is retained,
+A capture is a shrink when it lacks a member that the store [owes](#owed-members). Counts of panes and
+agents do not decide. The smaller capture is retained,
 while the baseline remains pinned across server restarts, repeated small
 captures and recent-generation pruning. The protected baseline is the latest generation that
-is not a shrink; ordinary declines advance it. A completed explicit generation
+is not a shrink; closed plain panes and members taken out on purpose advance it. A completed explicit generation
 restore may accept a smaller baseline, only if
 the baseline has not changed since acquisition; it never overwrites a newer
 concurrent recovery choice.
+
+## Owed members
+
+Each store has a private file `owed-members` beside `generations.json`. It lists every member that a restore of this store must
+bring back: everybody it saved who was not taken out on purpose. An entry holds the member's saved window itself, with
+its session, folder and layout, so pruning a generation loses nobody and the list has no limit of its own. Each member is
+listed once, from the newest capture that has it.
+
+- A member leaves the list only through `tmt unbind`, `tmt stop` or `tmt rm`, or once the list of the host or server it moved to
+  has it. A server, an agent or a pane that ends removes nobody: `/exit` cannot be told from a crash.
+- `unbind`, `stop` and `rm` take the member off every store under the same lock as a capture, so a capture that began before
+  cannot put it back. They wait up to 5 seconds for it. When a list could not be written, they say so and name it (`stillListed` in JSON). A
+  capture keeps a member whose agent has ended on the list and does not put it there. `restart` takes nobody out.
+- After a restore, a pane that was opened for an owed member still stands for it while the pane is an idle shell. A capture
+  saves the member there with `ended: true`. When another member or program uses the pane, it belongs to that one, and the owed member
+  keeps its older window.
+- A move is finished in the order bind, first capture at the new place, removal from the old list. After a crash in between
+  the member is on both lists, and a restore starts it once, where it was saved last. A list that saw the member after the
+  move keeps it: the member has moved back.
+- The generation is written first, the list after it. The list never stops a capture or a restore: when it is missing, damaged or
+  behind, it is made again from the retained generations, and a restore names the damaged file (`damagedLists`).
+
+A generation of a release with this list has `listed: true`, which older releases ignore. When an older release wrote the
+latest generations, its `unbind` did not know the list: a listed member that is in none of them is named with reason
+`maybe_taken_out` and not started, until it runs again. The first list of a store starts from the protected generation and those
+after it in the same way; members that only older ones hold are named.
 
 ## Selection and consent
 
@@ -171,13 +196,27 @@ under its current name.
 bounded document and its digest once. An explicit generation must exist in the
 committed index; it never falls back to another generation. Without a selector,
 choose the newest agent-bearing generation, preferring the protected baseline
-when the newer choice is a shrink. When the file of that choice cannot be read, the
+when the newer choice is a shrink and its tmux server is not the same run as the baseline's. Members that were
+taken out since are left out. A restore without a selector then opens the windows of every owed member that this generation
+lacks, newest first, each in the live session of its saved name. Members whose agent had ended before the last save are
+started too; the result names them (`endedBefore`) with the command that takes them out for good.
+
+So the newest generation opens first, with one exception. When it lacks an owed member and comes from another run of the
+tmux server than the protected one, as after a crash, the protected one opens first: it holds the plain windows and the
+board of the whole team, and from any other generation only the windows with owed members open. A member that both hold
+opens in its place of the protected one. Windows without a member that only the newest generation holds then stay closed.
+The end of the restore says how many, and of which generation (`windowsNotOpened`: `host`, `socket`, `generation`,
+`capturedAtMs`, `windows`). That generation is not kept for it: the captures that
+follow a restore can prune it at once. To know that a window was already brought back, a capture records the saved pane that a
+restore opened a pane for (`standsFor`), which older releases ignore. About a generation of such a release nothing is said.
+
+When the file of that choice cannot be read, the
 next readable generation with agents stands in for it and a restore without options says so. If no generation has agent annotations,
 full automatic restore refuses with `WORKSPACE_NO_AGENT_GENERATION`; a user may
 choose layout-only recovery explicitly. Legacy and manually named snapshots
 retain their existing decoding and name semantics.
 
-A choice smaller than the protected baseline requires interactive confirmation
+An explicit choice smaller than the protected baseline requires interactive confirmation
 before any identity or host effect. JSON and noninteractive calls return
 `WORKSPACE_SMALLER_CONSENT_REQUIRED` with the exact explicit selection and
 `--expect <digest>` retry. An explicit selector with its matching digest supplies
@@ -225,8 +264,8 @@ the built-in store only when it already exists and reports it in the same counts
 Members end one by one at logout or reboot, so a built-in capture that only lost members is a
 shrink and the baseline keeps the last full set. A capture that lost members but started others
 publishes the baseline plus the new members instead, so a member started after an unexplained end
-(an exit or a crash) is protected at once. Only a member stopped (`tmt stop`) or removed (`tmt rm`)
-on purpose leaves the baseline: a derived document without it becomes the protected generation,
+(an exit or a crash) is protected at once. Only a member taken out on purpose (`tmt unbind`, `tmt stop`, `tmt rm`) or one that
+[moved](#owed-members) leaves the baseline: a derived document without it becomes the protected generation,
 so the default restore never brings it back.
 
 `tmt workspace ls|show|save|rm --host pty` select this store, exclusive with `--socket`; `restore --host pty`
@@ -279,7 +318,7 @@ a snapshot of it is refused with the command that starts its members.
   choose. A member that several of them hold starts once, from the newest one, and never when it already runs on any host;
   its pane in the older snapshot stays a plain shell. One host that is refused does not stop the others.
 - **At a terminal** the screen first lists, for each host, how many members will start, already run or cannot start and why,
-  the age of the snapshot, a fuller snapshot of the same store, and known members that no listed snapshot holds. Then it asks one question.
+  the age of the snapshot, members whose agent had ended before it, and known members that no listed snapshot holds. Then it asks one question.
   Enter, the first answer, is everybody where they were. The other answers are everybody in one usable host, and another saved
   workspace, which shows the nine most useful ones with the most complete one of the store saved last marked, and asks the same
   question for it. Seeing the counts is the consent for a smaller snapshot. `q` or the end of input opens nothing and returns
@@ -293,7 +332,7 @@ a snapshot of it is refused with the command that starts its members.
   because a person may have taken them out of it.
 
 The JSON document is that of the caller's tmux server, else of the built-in host, else of the newest snapshot, unchanged, with
-two more fields. `others` holds the document of each other host, or `{host, socket?, status, ...}` with `status`
+two more fields, and `endedBefore`, `damagedLists` and `windowsNotOpened` when there is something to say. `others` holds the document of each other host, or `{host, socket?, status, ...}` with `status`
 `failed` and `error`, or `not_opened` and `nextStep`. `missing` holds `{identityId, name, host, reason, message, nextStep}`
 for each member that does not run; `host` is null for a member in no pane, and `nextStep` is null only when nothing can bring the
 member back. `reason` is the status of its restore row, `not_running`, `not_opened`, `unconfirmed`, `conflict`,

@@ -25,6 +25,8 @@ type unbindReport struct {
 	Pane     string          `json:"pane"`
 	Lifetime core.Lifetime   `json:"lifetime"`
 	Retired  bool            `json:"retired"`
+	// StillListed names the lists of saved members that still hold it.
+	StillListed []string `json:"stillListed,omitempty"`
 }
 
 func (r unbindReport) workspaceServer() *core.ServerEvidence { return r.server }
@@ -39,7 +41,10 @@ func (r unbindReport) Human(w io.Writer) error {
 	if r.Retired {
 		ending = "retired"
 	}
-	return success(w, fmt.Sprintf("Unbound '%s' from pane %s; identity %s", r.Name, r.Pane, ending))
+	if err := success(w, fmt.Sprintf("Unbound '%s' from pane %s; identity %s", r.Name, r.Pane, ending)); err != nil {
+		return err
+	}
+	return warnStillListed(w, r.Name, r.StillListed)
 }
 
 func (app application) runUnbind(ctx context.Context, root home.Root) output.Report {

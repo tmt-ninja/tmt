@@ -1570,11 +1570,6 @@ func (b bindingCLI) rename(ctx context.Context, selector, change string, enabled
 	}}
 }
 
-type removedBindingReport struct {
-	bindingReport
-	id core.IdentityID
-}
-
 func (b bindingCLI) remove(ctx context.Context, selector string, force bool) output.Report {
 	entry, err := b.findEntry(ctx, selector)
 	if err != nil {
@@ -1611,18 +1606,20 @@ func (b bindingCLI) remove(ctx context.Context, selector string, force bool) out
 		// removed member's kept terminal, advisory.
 		_ = pty.CloseRemovedMember(ctx, b.root, *binding)
 	}
-	return removedBindingReport{id: identity.ID, bindingReport: bindingReport{
+	still := takeOut(ctx, b.root, identity.ID)
+	return bindingReport{
 		server: workspaceBindingServer(binding), badge: &paneBadgeUpdate{binding: binding, identity: identity, ended: true},
 		document: struct {
 			Removed       bool             `json:"removed"`
 			Identity      identityDocument `json:"identity"`
 			TerminalsLeft []string         `json:"terminalsLeft,omitempty"`
-		}{true, identityJSON(&identity), left}, render: func(w io.Writer) error {
+			StillListed   []string         `json:"stillListed,omitempty"`
+		}{true, identityJSON(&identity), left, still}, render: func(w io.Writer) error {
 			if err := success(w, fmt.Sprintf("Removed identity '%s'; exchanges are retained", identity.Name)); err != nil {
 				return err
 			}
-			return warnRunningTerminals(w, left)
-		}}}
+			return errors.Join(warnRunningTerminals(w, left), warnStillListed(w, identity.Name, still))
+		}}
 }
 
 // retireFailedAutoLaunch is native binding::retire_failed_auto_launch

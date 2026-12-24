@@ -41,6 +41,9 @@ func TestWorkspaceUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations(t *tes
 				if err != nil {
 					t.Fatal(err)
 				}
+				for i := range snapshot.Panes {
+					snapshot.Panes[i].Command = nil // Its members can be started, so they are owed.
+				}
 				return snapshot
 			}
 			capture := func(snapshot Snapshot) (published, observed bool, err error) {

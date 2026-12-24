@@ -156,6 +156,9 @@ func captureRounds(ctx context.Context, root home.Root, key string, event bool,
 		due := store.takeMissed() || again > 0
 		changed, err := round(ctx, store, due)
 		store.close()
+		if changed {
+			finishMoves(ctx, root, key)
+		}
 		published = published || changed
 		if err != nil {
 			if event {
@@ -266,6 +269,9 @@ func CaptureRecorded(ctx context.Context, root home.Root, nowMs uint64, capture 
 			continue
 		}
 		attempted, reason := captureRecordedStore(ctx, root, key, nowMs, capture)
+		if attempted && reason == "" {
+			finishMoves(ctx, root, key)
+		}
 		report.count(reason, attempted)
 	}
 	return report, nil

@@ -1185,7 +1185,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       fixture.tmux(['send-keys', '-t', shell.pane, 'C-r', '?']);
       try {
         await fixture.waitFor(
-          () => /\b0\s+show effective scoped bindings\b/.test(fixture.capture(24, shell.pane)),
+          () => /\b0\s+show the keys that work here\b/.test(fixture.capture(24, shell.pane)),
           5_000,
           'manual refresh adopting the edited key in effective Help'
         );
@@ -1194,17 +1194,14 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       }
       fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
       await fixture.waitForCapture(
-        (screen) => !screen.includes('effective scoped bindings') && /1\s+Agents/.test(screen),
+        (screen) => !screen.includes('keys that work here') && /1\s+Agents/.test(screen),
         shell.pane
       );
       fixture.tmux(['send-keys', '-t', shell.pane, '0']);
-      await fixture.waitForCapture(
-        (screen) => screen.includes('effective scoped bindings'),
-        shell.pane
-      );
+      await fixture.waitForCapture((screen) => screen.includes('keys that work here'), shell.pane);
       fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
       await fixture.waitForCapture(
-        (screen) => !screen.includes('effective scoped bindings') && /1\s+Agents/.test(screen),
+        (screen) => !screen.includes('keys that work here') && /1\s+Agents/.test(screen),
         shell.pane
       );
       fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
@@ -1875,10 +1872,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       dropRequest();
       await fixture.waitFor(() => reports() === '000', 2_000, 'request dropped again');
       fixture.tmux(['send-keys', '-t', shell.pane, '?']);
-      await fixture.waitForCapture(
-        (screen) => screen.includes('effective scoped bindings'),
-        shell.pane
-      );
+      await fixture.waitForCapture((screen) => screen.includes('keys that work here'), shell.pane);
       expect(reports(), 'an open overlay does not ask').toBe('000');
       fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
       await fixture.waitFor(() => reports() === '110', 5_000, 'mouse asked again after overlay');
@@ -2156,7 +2150,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         for (const key of keys) {
           if (key === 'C-c') {
             await fixture.waitForCapture(
-              (screen) => screen.includes('effective scoped bindings'),
+              (screen) => screen.includes('keys that work here'),
               shell.pane
             );
           }
@@ -2602,7 +2596,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       // The help caption reads `1–27 of 117 · 90 more ↓`.
       const range = (screen: string) => /(\d+)–\d+ of \d+/.exec(screen)?.[1];
       let shown = await fixture.waitForCapture(
-        (screen) => screen.includes('effective scoped bindings') && range(screen) !== undefined,
+        (screen) => screen.includes('keys that work here') && range(screen) !== undefined,
         shell.pane
       );
 
@@ -2614,13 +2608,13 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           (screen) => range(screen) !== undefined && range(screen) !== before,
           shell.pane
         );
-        expect(shown, `${key}: Help is still open`).toContain('effective scoped bindings');
+        expect(shown, `${key}: Help is still open`).toContain('keys that work here');
       }
       expect(requestAttempts(fixture), 'nothing was sent from Help').toEqual([]);
 
       fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
       await fixture.waitForCapture(
-        (screen) => !screen.includes('effective scoped bindings') && screen.includes(draft),
+        (screen) => !screen.includes('keys that work here') && screen.includes(draft),
         shell.pane
       );
       // Enter reopens the kept draft; the next Enter sends it.

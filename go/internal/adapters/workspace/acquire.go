@@ -27,6 +27,9 @@ type Document struct {
 	RequiresConfirmation bool
 	// Unreadable is the preferred generation, when this one stands in for it.
 	Unreadable *Generation
+	// Rest says that this holds only windows of members that the opened
+	// generation lacks. They join the session of their name.
+	Rest bool
 }
 
 // Acquire reads the index and selected document under one directory descriptor.
@@ -40,6 +43,9 @@ func Acquire(root home.Root, socket, selector, expect string) (Document, error) 
 		// Without the store the file is all there is; restore reads the store
 		// again and reports it.
 		_, _ = document.Snapshot.nameRecordedPanes(root)
+		if selector == "" {
+			document.leaveOutTakenMembers(root, socket)
+		}
 	}
 	return document, err
 }
@@ -89,6 +95,13 @@ func acquire(root home.Root, socket, selector, expect string) (Document, error) 
 			var unreadable *Generation
 			document, unreadable, err = acquireDefault(*catalogue, read)
 			document.Unreadable = unreadable
+			if newest, found := catalogue.newestWithAgents(); err == nil && unreadable == nil && found && document.Generation.ID != newest.ID {
+				// The protected workspace is the better start only for a server that
+				// is gone. On the same one the person has changed it since.
+				if later, readErr := read(newest); readErr == nil && sameSnapshotServer(later.Snapshot.Server, document.Snapshot.Server) {
+					document = later
+				}
+			}
 		}
 	} else if selector != "" {
 		return Document{}, fs.ErrNotExist
@@ -101,7 +114,9 @@ func acquire(root home.Root, socket, selector, expect string) (Document, error) 
 	if expect != "" && document.Digest != expect {
 		return Document{}, ErrSnapshotChanged
 	}
-	setBaseline(&document, catalogue, selector != "" && expect != "")
+	// Without a selector nobody is left out: the list of owed members adds
+	// whoever this generation lacks.
+	setBaseline(&document, catalogue, selector == "" || expect != "")
 	return document, nil
 }
 

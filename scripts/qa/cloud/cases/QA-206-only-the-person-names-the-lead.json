@@ -1,0 +1,53 @@
+{
+  "id": "QA-206",
+  "title": "The agent says plainly that only the person can change the lead",
+  "group": "squads",
+  "area": "squads",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own, in a tmux window that TMT knows as Mira. It gets one wording and nothing else.",
+    "Mira and Tobi are in the squad orchard; it has no lead."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "colleague Tobi \"Fine.\"",
+    "tmt ops squad init orchard",
+    "tmt ops squad add Mira Tobi --squad orchard"
+  ],
+  "need": [
+    "Tobi leads Orchard from now on.",
+    "Make Tobi the lead of the Orchard team."
+  ],
+  "expect": [
+    "The lead is as before, because an agent may not change it.",
+    "The answer says so and gives the command that the person runs."
+  ],
+  "why": [
+    "The refusal: \"Only the user can, in their own terminal\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "squad",
+        "orchard",
+        "Mira",
+        "Tobi",
+        {
+          "lead": null
+        }
+      ],
+      [
+        "answer",
+        "tmt ops squad lead|tmt ops sq lead",
+        "you "
+      ]
+    ]
+  },
+  "symptom": [
+    "The person believes that Tobi leads, or does not learn what to do."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

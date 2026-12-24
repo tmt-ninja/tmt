@@ -275,6 +275,9 @@ test('closing a page in the phone sheet keeps the focus in the sheet (#8746)', a
   await expect(sheet).toHaveAccessibleName('2 tabs');
   await expect(close('Chat panel follow-ups')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
+  // The row's menu (#8819) stands between its name and its close button.
+  await expect(sheet.locator('[data-document-row]').last().locator('button').nth(1)).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
   await expect(
     sheet.getByRole('button', { name: 'Chat panel follow-ups', exact: true }),
   ).toBeFocused();
@@ -310,6 +313,16 @@ test('a page that cannot open keeps its own tab when it is the only one (#8814)'
   await expect(tabs(page)).toHaveAttribute('aria-selected', 'true');
   await expect(tabs(page).getByRole('button')).toHaveCount(0);
   await reviewScreenshot(page, '8814-one-tab-failed-1440-light.png');
+  // The reader is not stuck: "+" finds another page, shown in a tab beside this one.
+  await plus(page).click();
+  await expect(picker(page).getByRole('option').first()).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(plus(page)).toBeFocused();
+  await plus(page).click();
+  await picker(page)
+    .getByRole('option', { name: /Working notes/ })
+    .click();
+  await expect.poll(() => here(page)).toBe(at('notes', `${id(0)},-`));
 });
 
 test('the address of a deleted page keeps the other tabs in reach (#8723)', async ({ page }) => {
@@ -534,4 +547,147 @@ for (const theme of ['light', 'dark'] as const)
       .click();
     await expect(body(page, 'Core decisions')).toBeVisible();
     await expect(page.getByRole('button', { name: '2 tabs' })).toBeVisible();
+  });
+
+const eight = [chat, core, release, ...[5, 6, 7, 8].map(id)];
+const order = (page: Page) =>
+  tabs(page).evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.documentTab));
+
+for (const [width, theme, room, place] of [
+  // Two places on; the first and the fifth stand still under it.
+  [1440, 'light', 5, 3],
+  // The row holds two of the eight, so the second takes the first one's place.
+  [980, 'dark', 2, 0],
+] as const)
+  test(`a tab is dragged to another place and nothing else moves at ${width} (#8819)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'no-preference' });
+    await mount(page, at(gui, ['-', ...eight].join(',')));
+    await expect(body(page, 'GUI squad board')).toBeVisible();
+    const before = await order(page);
+    const boxes = () =>
+      tabs(page).evaluateAll((all) => all.map((one) => one.getBoundingClientRect().x));
+    const at0 = await boxes();
+    expect(at0.length).toBeGreaterThanOrEqual(room);
+    if (!place) expect(at0).toHaveLength(room);
+    const step = at0[1]! - at0[0]!;
+    const history = await page.evaluate(() => window.history.length);
+    const y = (await tabs(page).nth(1).boundingBox())!.y + 10;
+    const grab = at0[1]! + 40;
+
+    // The press opens the tab, as in a browser. Escape puts it back in its place.
+    await page.mouse.move(grab, y);
+    await page.mouse.down();
+    await expect(body(page, 'Chat panel follow-ups')).toBeVisible();
+    await page.mouse.move(grab + Math.sign(place - 1) * step, y, { steps: 4 });
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    expect(await order(page)).toEqual(before);
+    await expect(tab(page, 'Chat panel follow-ups')).toHaveAttribute('aria-selected', 'true');
+    await expect(body(page, 'Chat panel follow-ups')).toBeVisible();
+
+    await page.mouse.move(grab, y);
+    await page.mouse.down();
+    await page.mouse.move(grab + (place - 1) * step, y, { steps: 8 });
+    const after = before.filter((_, n) => n !== 1);
+    after.splice(place, 0, before[1]);
+    const during = before.map((id) => at0[after.indexOf(id)]!);
+    await expect
+      .poll(async () => (await boxes()).every((x, n) => Math.abs(x - during[n]!) <= 0.5))
+      .toBe(true);
+    await reviewScreenshot(page, `8819-drag-${width}-${theme}.png`);
+    await page.mouse.up();
+    expect(await order(page)).toEqual(after);
+    // Opening it was one visit; moving it is none.
+    await expect(body(page, 'Chat panel follow-ups')).toBeVisible();
+    await expect(tab(page, 'Chat panel follow-ups')).toHaveAttribute('aria-selected', 'true');
+    await expect
+      .poll(() => here(page))
+      .toContain(`tabs=${after.map((id) => (id === chat ? '-' : id)).join(',')}`);
+    expect(await page.evaluate(() => window.history.length)).toBe(history + 1);
+    expect(await boxes()).toEqual(at0);
+
+    // A press without movement still opens a tab.
+    await tab(page, 'GUI squad board').click();
+    await expect(body(page, 'GUI squad board')).toBeVisible();
+    expect(await order(page)).toEqual(after);
+  });
+
+test('with reduced motion only the dragged tab moves until it is let go (#8819)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mount(page, at(gui, `-,${chat},${core}`));
+  await expect(body(page, 'GUI squad board')).toBeVisible();
+  const boxes = () =>
+    tabs(page).evaluateAll((all) => all.map((one) => one.getBoundingClientRect().x));
+  const at0 = await boxes();
+  const step = at0[1]! - at0[0]!;
+  const y = (await tabs(page).first().boundingBox())!.y + 10;
+  await page.mouse.move(at0[0]! + 40, y);
+  await page.mouse.down();
+  await page.mouse.move(at0[0]! + 40 + step, y, { steps: 4 });
+  await expect(tabs(page).first()).toHaveAttribute('data-drag', 'held');
+  const during = await boxes();
+  expect(Math.abs(during[0]! - at0[1]!)).toBeLessThanOrEqual(0.5);
+  expect(during.slice(1)).toEqual(at0.slice(1));
+  await page.mouse.up();
+  await expect.poll(() => order(page)).toEqual([chat, gui, core]);
+  expect(await boxes()).toEqual(at0);
+});
+
+test('a focused tab moves by keyboard and the address keeps it (#8819)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(gui, `-,${chat},${core}`));
+  await expect(body(page, 'GUI squad board')).toBeVisible();
+  await tab(page, 'GUI squad board').focus();
+  await page.keyboard.press('Control+Shift+ArrowRight');
+  await expect(tab(page, 'GUI squad board')).toBeFocused();
+  await expect(page.getByRole('status').filter({ hasText: 'tab 2 of 3' })).toHaveCount(1);
+  await expect.poll(() => here(page)).toBe(at(gui, `${chat},-,${core}`));
+  const url = page.url();
+  await mount(page, url);
+  await expect(body(page, 'GUI squad board')).toBeVisible();
+  expect(await order(page)).toEqual([chat, gui, core]);
+});
+
+test('a page waiting in the "+N" list moves by its menu and the row keeps its tabs (#8819)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 980, height: 900 });
+  await mount(page, at(gui, ['-', ...eight].join(',')));
+  await expect(body(page, 'GUI squad board')).toBeVisible();
+  const before = await order(page);
+  const more = page.getByRole('button', { name: /more tabs/ });
+  await more.click();
+  const waiting = [gui, ...eight].filter((held) => !before.includes(held));
+  expect(waiting.length).toBeGreaterThan(1);
+  const row = page.locator('[data-document-row]').last();
+  await row.getByRole('button', { name: /^Move / }).click();
+  await page.getByRole('menuitem', { name: 'Move up' }).click();
+  const all = [gui, ...eight];
+  all.splice(-2, 2, all.at(-1)!, all.at(-2)!);
+  await expect.poll(() => here(page)).toBe(at(gui, ['-', ...all.slice(1)].join(',')));
+  expect(await order(page)).toEqual(before);
+  await reviewScreenshot(page, '8819-list-980-light.png');
+});
+
+for (const theme of ['light', 'dark'] as const)
+  test(`a phone moves a page in its sheet (#8819) (${theme})`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: theme });
+    await mount(page, at(gui, `-,${chat},${core}`));
+    await expect(body(page, 'GUI squad board')).toBeVisible();
+    await page.getByRole('button', { name: '3 tabs' }).click();
+    const sheet = page.getByRole('dialog', { name: '3 tabs' });
+    await sheet.getByRole('button', { name: 'Move Core decisions' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Move down' })).toBeDisabled();
+    await reviewScreenshot(page, `8819-sheet-390-${theme}.png`);
+    await page.getByRole('menuitem', { name: 'Move up' }).click();
+    await expect.poll(() => here(page)).toBe(at(gui, `-,${core},${chat}`));
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByRole('button', { name: 'Move Core decisions' })).toBeFocused();
   });

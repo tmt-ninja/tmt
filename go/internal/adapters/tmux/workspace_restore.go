@@ -685,6 +685,16 @@ func (h *WorkspaceRestoreHost) StartEnded(started RestoredTarget) bool {
 	return status == sys.ArgsRead && !slices.Equal(argv, server)
 }
 
+// Mark is what an earlier restore opened this live pane for, or nothing.
+func (h *WorkspaceRestoreHost) Mark(pane string) string {
+	for _, live := range h.live {
+		if live.Pane == pane {
+			return live.mark
+		}
+	}
+	return ""
+}
+
 // IdlePane finds the pane an earlier restore opened for the same saved pane
 // and proves nobody uses it: its shell waits at the prompt with nothing below.
 func (h *WorkspaceRestoreHost) IdlePane(ctx context.Context, marker string) (RestoredTarget, bool) {

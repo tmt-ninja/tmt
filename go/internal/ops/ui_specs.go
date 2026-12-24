@@ -56,7 +56,7 @@ var uiSpecs = []uiSpec{
 	{"First", "first", "first", "select the first visible target", 23},
 	{"Last", "last", "last", "select the last visible target", 23},
 	{"Search", "search", "search", "search the current list", 15},
-	{"Help", "help", "help", "show effective scoped bindings", 25},
+	{"Help", "help", "help", "show the keys that work here", 25},
 	{"Quit", "quit", "quit", "close the board", 26},
 	{"Sort", "sort", "sort", "cycle the squad tree sort", 10},
 	{"PaneTalk", "pane-talk", "Talk", "show the Talk pane", 11},

@@ -23,6 +23,16 @@ func generationIDs(entries []Generation) []string {
 	return ids
 }
 
+// appendByCount judges as a team that lost half of its members would be: the
+// members themselves decide in a store, see owed_test.go.
+func appendByCount(history *Catalogue, entry Generation) {
+	var previous Generation
+	if history.Protected != nil {
+		previous, _ = history.Find(*history.Protected)
+	}
+	history.appendJudged(entry, entry.Agents <= previous.Agents/2 && previous.Agents != 0)
+}
+
 func protectedGeneration(t *testing.T, history Catalogue) Generation {
 	t.Helper()
 	if history.Protected == nil {
@@ -39,9 +49,9 @@ func protectedGeneration(t *testing.T, history Catalogue) Generation {
 func TestGenerationsRepeatedShrinkCannotAgeOutTheProtectedBaseline(t *testing.T) {
 	var history Catalogue
 	good := generationEntry(1, 20, 10)
-	history.append(good)
+	appendByCount(&history, good)
 	for number := uint64(2); number <= 100; number++ {
-		history.append(generationEntry(number, 1, 1))
+		appendByCount(&history, generationEntry(number, 1, 1))
 		preferred, found := history.Preferred()
 		latest := history.Entries[len(history.Entries)-1]
 		if protectedGeneration(t, history) != good || !found || preferred != good || !latest.Shrink || len(history.Entries) > maxReadEntries {
@@ -51,7 +61,7 @@ func TestGenerationsRepeatedShrinkCannotAgeOutTheProtectedBaseline(t *testing.T)
 	if history.Entries[len(history.Entries)-recentGenerations].ID != generationEntry(96, 1, 1).ID {
 		t.Fatalf("retained = %v", generationIDs(history.Entries))
 	}
-	history.append(generationEntry(101, 20, 10))
+	appendByCount(&history, generationEntry(101, 20, 10))
 	latest := history.Entries[len(history.Entries)-1]
 	if protectedGeneration(t, history) != latest || latest.Shrink {
 		t.Fatalf("recovered history = %+v", history)
@@ -63,7 +73,7 @@ func TestGenerationsOrdinaryDeclineKeepsTheLatestNonShrinkGenerationProtected(t 
 	var history Catalogue
 	for index, count := range []uint16{20, 18, 16, 14} {
 		next := generationEntry(uint64(index)+1, count, count)
-		history.append(next)
+		appendByCount(&history, next)
 		if protectedGeneration(t, history) != next || history.Entries[len(history.Entries)-1].Shrink {
 			t.Fatalf("after %d panes: %+v", count, history)
 		}
@@ -74,15 +84,15 @@ func TestGenerationsOrdinaryDeclineKeepsTheLatestNonShrinkGenerationProtected(t 
 func TestGenerationsCrashAfterGradualDeclinePrefersTheLayoutImmediatelyBeforeIt(t *testing.T) {
 	var history Catalogue
 	for index, count := range []uint16{20, 18, 16, 14} {
-		history.append(generationEntry(uint64(index)+1, count, count))
+		appendByCount(&history, generationEntry(uint64(index)+1, count, count))
 	}
 	before := generationEntry(4, 14, 14)
-	history.append(generationEntry(5, 1, 1))
+	appendByCount(&history, generationEntry(5, 1, 1))
 	if preferred, found := history.Preferred(); !history.Entries[len(history.Entries)-1].Shrink || !found || preferred != before {
 		t.Fatalf("after the crash: %+v", history)
 	}
 	for number := uint64(6); number <= 100; number++ {
-		history.append(generationEntry(number, 1, 1))
+		appendByCount(&history, generationEntry(number, 1, 1))
 		if preferred, found := history.Preferred(); protectedGeneration(t, history) != before || !found || preferred != before {
 			t.Fatalf("after %d: %+v", number, history)
 		}
@@ -99,7 +109,7 @@ func TestGenerationsKeepTheFullestOfEachHourAndDayWhileALayoutDegrades(t *testin
 		number++
 		entry := generationEntry(number, 37, agents)
 		entry.CapturedAtMs = at
-		history.append(entry)
+		appendByCount(&history, entry)
 		return entry
 	}
 	yesterday := add(1000*24*hour, 20)
@@ -131,7 +141,7 @@ func TestGenerationsRetentionKeepsFiveRecentDistinctGenerations(t *testing.T) {
 	for number := uint64(1); number <= 8; number++ {
 		next := generationEntry(number, 20, 10)
 		next.CapturedAtMs = number
-		history.append(next)
+		appendByCount(&history, next)
 		if number >= 4 {
 			want = append(want, next.ID)
 		}
@@ -140,7 +150,7 @@ func TestGenerationsRetentionKeepsFiveRecentDistinctGenerations(t *testing.T) {
 		t.Fatalf("retained = %v, want %v", got, want)
 	}
 	before := Catalogue{Entries: append([]Generation(nil), history.Entries...), Protected: history.Protected}
-	history.append(generationEntry(8, 20, 10))
+	appendByCount(&history, generationEntry(8, 20, 10))
 	if !reflect.DeepEqual(history, before) {
 		t.Fatalf("a repeated generation changed the history: %+v", history)
 	}
@@ -152,13 +162,13 @@ func TestGenerationsClockRollbackKeepsFiveRecentGenerationsAndTheProtectedBaseli
 	for number := uint64(1); number <= 200; number++ {
 		next := generationEntry(number, 20, 10)
 		next.CapturedAtMs = number * 300_000
-		history.append(next)
+		appendByCount(&history, next)
 	}
 	var want []string
 	for number := uint64(201); number <= 250; number++ {
 		next := generationEntry(number, 1, 1)
 		next.CapturedAtMs = 0
-		history.append(next)
+		appendByCount(&history, next)
 		if number >= 246 {
 			want = append(want, next.ID)
 		}

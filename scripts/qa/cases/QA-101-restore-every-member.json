@@ -10,7 +10,8 @@
     8927,
     8948,
     8959,
-    8960
+    8960,
+    9066
   ],
   "start": [
     "21 members in one team: tmux and built-in host, Claude and Codex.",
@@ -107,10 +108,7 @@
     {
       "name": "coldls",
       "runs": 20,
-      "what": "a reboot, then an upgrade; the person types `tmt ls` first",
-      "open": [
-        8927
-      ]
+      "what": "a reboot, then an upgrade; the person types `tmt ls` first"
     },
     {
       "name": "coldboard",
@@ -125,18 +123,12 @@
     {
       "name": "busy",
       "runs": 5,
-      "what": "a reboot, and each tmux call takes 0.3 s longer, as on a busy computer (#8948)",
-      "open": [
-        8948
-      ]
+      "what": "a reboot, and each tmux call takes 0.3 s longer, as on a busy computer (#8948)"
     },
     {
       "name": "busier",
       "runs": 5,
-      "what": "the same with 0.6 s",
-      "open": [
-        8948
-      ]
+      "what": "the same with 0.6 s"
     },
     {
       "name": "partial",
@@ -219,12 +211,17 @@
       ]
     },
     {
+      "name": "locked",
+      "runs": 5,
+      "what": "the store takes no write for 4.5 s while sixteen members start",
+      "open": [
+        9066
+      ]
+    },
+    {
       "name": "interrupted",
       "runs": 5,
-      "what": "Ctrl-C after the layout and before the first start, then a second restore (#8948)",
-      "open": [
-        8948
-      ]
+      "what": "Ctrl-C after the layout and before the first start, then a second restore (#8948)"
     },
     {
       "name": "pruned",
@@ -245,9 +242,8 @@
     {
       "name": "midreboot",
       "runs": 5,
-      "what": "a restore on a busy computer stops in the middle, then the whole computer restarts (#8948, #8959)",
+      "what": "a provider cannot start during the restore, the person works on with the others, then the whole computer restarts (#8959)",
       "open": [
-        8948,
         8959
       ]
     },

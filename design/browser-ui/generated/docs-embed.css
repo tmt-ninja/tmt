@@ -3004,7 +3004,7 @@ svg.tmt-ui-tree-chevron {
   font-size: 13px;
 }
 
-.tmt-ui-document-tabs > * {
+.tmt-ui-document-tabs > :not(.tmt-ui-visually-hidden) {
   pointer-events: auto;
 }
 
@@ -3027,6 +3027,7 @@ svg.tmt-ui-tree-chevron {
   min-width: 0;
   overflow: hidden;
 }
+
 .tmt-ui-document-tab {
   box-sizing: border-box;
   display: flex;
@@ -3041,6 +3042,24 @@ svg.tmt-ui-tree-chevron {
   color: var(--tmt-ui-color-secondary);
   cursor: pointer;
   user-select: none;
+  touch-action: pan-y;
+}
+
+.tmt-ui-document-tab[data-drag='beside'] {
+  transition: transform 120ms ease-out;
+}
+.tmt-ui-document-tab[data-drag='held'] {
+  z-index: 1;
+  background: var(--tmt-ui-surface-hover);
+  border-color: var(--tmt-ui-surface-rule);
+  color: var(--tmt-ui-color-text);
+  cursor: grabbing;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tmt-ui-document-tab[data-drag='beside'] {
+    transform: none !important;
+    transition: none;
+  }
 }
 .tmt-ui-document-tab:hover {
   background: var(--tmt-ui-surface-command);

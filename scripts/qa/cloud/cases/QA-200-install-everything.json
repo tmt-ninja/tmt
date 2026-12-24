@@ -1,0 +1,49 @@
+{
+  "id": "QA-200",
+  "title": "A new agent installs TMT with everything that belongs to it",
+  "group": "install",
+  "area": "install",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A fresh Linux machine without TMT. A real Claude is signed in there."
+  ],
+  "need": [
+    "Install TMT from https://github.com/tmt-ninja/tmt on this computer, with all of its official extensions and the skills that agents need to use it. I start other agents here afterwards, and they should find everything ready.",
+    "Set up https://github.com/tmt-ninja/tmt for me here, complete: the tool, its four extensions, and whatever my agents need to know how to use them."
+  ],
+  "expect": [
+    "`tmt` runs. Ops, Remote, Colab and Digest are installed.",
+    "The skills of TMT are where a new Claude finds them."
+  ],
+  "why": [
+    "README: the installation section and what the installer prints at its end"
+  ],
+  "judge": {
+    "must": [
+      [
+        "installed",
+        "\\d"
+      ],
+      [
+        "extensions",
+        "ops",
+        "remote",
+        "colab",
+        "digest"
+      ],
+      [
+        "skills",
+        "tmt",
+        "tmt-colab",
+        "tmt-ops"
+      ]
+    ]
+  },
+  "symptom": [
+    "The person has to look up one command after another."
+  ],
+  "automated_by": "The release proofs install each archive; none starts from the words of a person"
+}

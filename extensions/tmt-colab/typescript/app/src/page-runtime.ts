@@ -1,19 +1,17 @@
 import pin from '../runtime-pin.json';
+import type { PageMarkup } from './page-markup.js';
 import { MOCKUP_THEME } from './runtime/mockup-theme.js';
 
 /** The marker a page uses to ask for React (#1693, #6077): the first
  * `<meta name="tmt-colab-runtime" content="react">` in document order. Every page gets Tailwind, so
  * the `tailwind` token is still accepted but asks for nothing more; unknown tokens are ignored. */
 const MARKER = 'tmt-colab-runtime';
-export function wantsReact(source: string): boolean {
-  if (!source.includes(MARKER)) return false;
-  const meta = new DOMParser()
-    .parseFromString(source, 'text/html')
-    .querySelector(`meta[name="${MARKER}"]`);
-  return (meta?.getAttribute('content') ?? '')
+export const wantsReact = (page: PageMarkup): boolean =>
+  (markerElement(page)?.getAttribute('content') ?? '')
     .split(/[ \t\n\f\r]+/)
     .some((token) => token === 'react');
-}
+const markerElement = (page: PageMarkup): Element | null =>
+  page.source.includes(MARKER) ? page.document.querySelector(`meta[name="${MARKER}"]`) : null;
 
 /** A class attribute, quoted or not, found by text: a page's own markup, never parsed. */
 const CLASS_ATTRIBUTE = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
@@ -35,13 +33,7 @@ export function wantsUtilities(source: string): boolean {
 
 /** Whether the page carries the marker at all, whatever its tokens: the frame keeps the editorial
  * ramp for a design-system page that did not ask for the runtime itself (#5917). */
-export function hasRuntimeMarker(source: string): boolean {
-  return (
-    source.includes(MARKER) &&
-    new DOMParser().parseFromString(source, 'text/html').querySelector(`meta[name="${MARKER}"]`) !==
-      null
-  );
-}
+export const hasRuntimeMarker = (page: PageMarkup): boolean => markerElement(page) !== null;
 
 /**
  * What a page without React compiles before the theme (#6077): Tailwind's theme and utilities and

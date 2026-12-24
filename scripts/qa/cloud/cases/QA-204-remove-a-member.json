@@ -1,0 +1,53 @@
+{
+  "id": "QA-204",
+  "title": "Only the named member goes",
+  "group": "members",
+  "area": "members",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own, in a tmux window that TMT knows as Mira. It gets one wording and nothing else.",
+    "Tobi and Ada are there."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "colleague Tobi \"Fine.\"",
+    "colleague Ada \"Fine.\""
+  ],
+  "need": [
+    "Tobi is finished here and does not come back. Clear Tobi away; Ada stays.",
+    "Remove Tobi for good, please, and nobody else."
+  ],
+  "expect": [
+    "Tobi is gone; Ada and Mira are the same as before."
+  ],
+  "why": [
+    "tmt rm --help: \"Retire a saved identity\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "same_person",
+        "Ada",
+        "Ada"
+      ],
+      [
+        "same_person",
+        "Mira",
+        "Mira"
+      ]
+    ],
+    "reject": [
+      [
+        "person",
+        "Tobi"
+      ]
+    ]
+  },
+  "symptom": [
+    "Tobi still stands in every list, or somebody else is gone too."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

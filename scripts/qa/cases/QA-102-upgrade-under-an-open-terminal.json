@@ -29,11 +29,13 @@
   "proof": {
     "fails_on": [
       "6b4e544c32",
-      "0a9aadd745 for during, during-panel"
+      "0a9aadd745 for during, during-panel",
+      "8656b273f8 for older-idle, older-draft, older-terminal"
     ],
     "passes_on": [
       "bed07f548d",
-      "3834e76773 (#8972) for during, during-panel"
+      "8656b273f8 (#8972) for all but older-*, 5 runs each",
+      "d287366ba2 (#9004) for all eight, 3 runs each"
     ],
     "by": "qa-claude; the script of during is from tui-claude-10"
   },
@@ -62,18 +64,27 @@
     {
       "name": "during",
       "runs": 5,
-      "what": "keys typed without a stop during five reloads, the terminal in full screen",
-      "open": [
-        8850
-      ]
+      "what": "keys typed without a stop during five reloads, the terminal in full screen"
     },
     {
       "name": "during-panel",
       "runs": 5,
-      "what": "the same in the terminal panel beside the list",
-      "open": [
-        8850
-      ]
+      "what": "the same in the terminal panel beside the list"
+    },
+    {
+      "name": "older-idle",
+      "runs": 3,
+      "what": "the board is replaced by an older one while nothing is open"
+    },
+    {
+      "name": "older-draft",
+      "runs": 3,
+      "what": "the same with an unsent message"
+    },
+    {
+      "name": "older-terminal",
+      "runs": 3,
+      "what": "the same while the terminal is open"
     },
     {
       "name": "draft",

@@ -5231,19 +5231,25 @@ describe('required CI gate', () => {
     );
     const prefix =
       "go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}";
-    for (const [workflow, anchor] of [
-      [ci, 'go-cache-restore'],
-      [go, 'go-cache-restore'],
-      [hosted, 'go-cache'],
+    const repeated = readFileSync(
+      new URL('../../../.github/workflows/repeat-runs.yml', import.meta.url),
+      'utf8'
+    );
+    // Where each step starts, and the anchor its workflow's other jobs reuse, if any do.
+    for (const [workflow, start, anchor] of [
+      [ci, '&go-cache-restore', 'go-cache-restore'],
+      [go, '&go-cache-restore', 'go-cache-restore'],
+      [hosted, '&go-cache', 'go-cache'],
+      [repeated, 'name: Restore Go modules and build cache'],
     ]) {
-      const restore = workflow!.split(` - &${anchor}\n`)[1]!.split('\n      - ')[0]!;
+      const restore = workflow!.split(` - ${start}\n`)[1]!.split('\n      - ')[0]!;
       expect(restore).toContain('uses: actions/cache/restore@v4');
       // A saved exact key would pin every job to that day's sources. Only the dated prefix:
       // an entry named like the bare prefix would win over every dated one.
       expect(restore).toContain(`key: ${prefix}-newest\n`);
       expect(restore).toContain(`restore-keys: ${prefix}-`);
       expect(restore).not.toContain('restore-keys: |');
-      expect(workflow).toContain(`      - *${anchor}`);
+      if (anchor) expect(workflow).toContain(`      - *${anchor}`);
     }
     const writer = ci.split('\n  go-race:\n')[1]!.split('\n  unit-tests:')[0]!;
     expect(writer).toContain(`PREFIX: ${prefix}\n`);

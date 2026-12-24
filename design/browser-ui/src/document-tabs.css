@@ -8,8 +8,8 @@
   font-size: 13px;
 }
 /* The room beside the row belongs to the page under the bar; the row, and a phone's button and sheet,
-   take the pointer. */
-.tmt-ui-document-tabs > * {
+   take the pointer. Words only read aloud do not. */
+.tmt-ui-document-tabs > :not(.tmt-ui-visually-hidden) {
   pointer-events: auto;
 }
 /* One surround, the pill's height and surface: a page scrolls under the bar, never through a tab. */
@@ -32,6 +32,7 @@
   min-width: 0;
   overflow: hidden;
 }
+/* A finger drags a tab along the row; up and down stays the page's scroll. */
 .tmt-ui-document-tab {
   box-sizing: border-box;
   display: flex;
@@ -46,6 +47,24 @@
   color: var(--tmt-ui-color-secondary);
   cursor: pointer;
   user-select: none;
+  touch-action: pan-y;
+}
+/* A tab under the pointer follows it, and those it passes make room (#8819). */
+.tmt-ui-document-tab[data-drag='beside'] {
+  transition: transform 120ms ease-out;
+}
+.tmt-ui-document-tab[data-drag='held'] {
+  z-index: 1;
+  background: var(--tmt-ui-surface-hover);
+  border-color: var(--tmt-ui-surface-rule);
+  color: var(--tmt-ui-color-text);
+  cursor: grabbing;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tmt-ui-document-tab[data-drag='beside'] {
+    transform: none !important;
+    transition: none;
+  }
 }
 .tmt-ui-document-tab:hover {
   background: var(--tmt-ui-surface-command);

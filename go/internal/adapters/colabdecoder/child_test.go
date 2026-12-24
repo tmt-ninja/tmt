@@ -24,7 +24,8 @@ func TestMain(m *testing.M) {
 }
 
 // childFixture is a wrapper program that records its PID and then becomes
-// the behavior, so every outcome can prove the exact child was reaped.
+// the behavior, so every outcome can prove the exact child was reaped. The
+// record appears by a rename: it is complete or not there (#9075).
 type childFixture struct {
 	dir, program string
 }
@@ -40,7 +41,10 @@ func newChildFixture(t *testing.T, behavior string) childFixture {
 	if behavior == "" {
 		behavior = "exec " + shellQuote(executable) + ` "$@"`
 	}
-	script := "#!/bin/sh\nprintf '%s\\n' \"$$\" > " + shellQuote(filepath.Join(dir, "pid")) + "\n" + behavior + "\n"
+	record := filepath.Join(dir, "pid")
+	// Two children may run at once, so each has its own first name.
+	script := "#!/bin/sh\nprintf '%s\\n' \"$$\" > " + shellQuote(record) + ".$$ && /bin/mv " +
+		shellQuote(record) + ".$$ " + shellQuote(record) + " || exit 99\n" + behavior + "\n"
 	if err := os.WriteFile(f.program, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}

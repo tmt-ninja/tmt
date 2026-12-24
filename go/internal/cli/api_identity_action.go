@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -105,6 +108,9 @@ func (app application) verifiedStop(ctx context.Context, root home.Root, binder 
 		if closePane {
 			stopped.Pane = "none"
 		}
+		if !once {
+			stopped.StillListed = takeOut(ctx, root, identity.ID)
+		}
 		return stopped, nil
 	}
 	if resume == nil || resume.Selected == nil {
@@ -127,7 +133,33 @@ func (app application) verifiedStop(ctx context.Context, root home.Root, binder 
 		return stopVerification("RESUME_UNAVAILABLE", "The old binding has no exact recorded agent session."), nil
 	}
 	fence := &stopAPIFence{resume: *resume, evidence: probe, root: root, waiting: waiting, once: once}
-	return app.stopWithAuxiliaryCleanup(ctx, root, closePane, identity, binding, fence), fence
+	report := app.stopWithAuxiliaryCleanup(ctx, root, closePane, identity, binding, fence)
+	if stopped, ok := report.(stopReport); ok && !once {
+		stopped.StillListed = takeOut(ctx, root, identity.ID)
+		return stopped, fence
+	}
+	return report, fence
+}
+
+// takeOut keeps every later restore from starting a member that a person took
+// out. It answers the lists that could not be written.
+func takeOut(ctx context.Context, root home.Root, id core.IdentityID) []string {
+	err := workspace.ForgetMember(context.WithoutCancel(ctx), root, id, uint64(wallClock{}.NowMs()))
+	var kept *workspace.TakenOutError
+	if errors.As(err, &kept) {
+		return kept.Files
+	}
+	if err != nil {
+		return []string{filepath.Join(root.Dir, "workspace")}
+	}
+	return nil
+}
+
+func warnStillListed(w io.Writer, name core.Name, files []string) error {
+	if len(files) == 0 {
+		return nil
+	}
+	return warn(w, fmt.Sprintf("the next restore may start %s again, because this could not be written: %s", name, strings.Join(files, ", ")))
 }
 
 func reportStopAPI(result *identityActionResult, report stopReport) {
@@ -138,6 +170,7 @@ func reportStopAPI(result *identityActionResult, report stopReport) {
 	if report.PaneReason != "" {
 		result.PaneReason = report.PaneReason
 	}
+	result.StillListed = report.StillListed
 	if len(report.TerminalsLeft) != 0 {
 		result.TerminalsLeft = report.TerminalsLeft
 	}
@@ -243,4 +276,5 @@ type identityActionResult struct {
 	TerminalsLeft []string        `json:"terminalsLeft,omitempty"`
 	Pane          string          `json:"pane,omitempty"`
 	PaneReason    string          `json:"paneReason,omitempty"`
+	StillListed   []string        `json:"stillListed,omitempty"`
 }

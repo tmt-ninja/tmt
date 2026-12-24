@@ -4,6 +4,7 @@ Start both through browser-slot.sh.
   browser-slot.sh --identity <self> --tests N --minutes M [--calm] [--lead-ok <ref>] -- <command...>
   browser-slot.sh --heavy [--wait-min N] -- <command...>
   browser-slot.sh --quick [--wait-min N] -- <command...>
+  any of the three with --rank 1 or --rank 2 before the --
   browser-slot.sh --two-places <reason> | --all-places
   browser-slot.sh --status | --pause <reason> | --resume
 
@@ -15,6 +16,10 @@ long to show in the load.
 
 A quick job has one more place and its own line. After 60 s its process group is
 stopped and the exit code is 76: run it with --heavy instead.
+
+--rank puts a call before the ones that wait without it: 1 before 2, and 2 before the
+rest, in the order they came within a rank. It stops no running job and skips no gate.
+tmt-infra-lead says which seats use it and until when. The logs name the rank.
 
 Either kind gets GOMAXPROCS=3 unless one is set, and a call below a process that
 holds a place passes through. Exit 75: no place in time, the command did not run;
@@ -163,13 +168,14 @@ def locked(handle):
         return False
 
 
-def take_ticket(root, record):
-    """A new last place in line. The returned handle holds the ticket while it is open."""
+def take_ticket(root, record, rank=None):
+    """A new last place in line, or in its rank. The returned handle holds the ticket while it is open."""
     with mutex(root):
         counter = root / "sequence"
         number = int(counter.read_text() if counter.exists() else 0) + 1
         counter.write_text(str(number))
-        path = root / "tickets" / f"{number:012d}"
+        # "!" sorts before every digit, so a ranked ticket stands before the others.
+        path = root / "tickets" / (f"!{rank}-{number:012d}" if rank else f"{number:012d}")
         handle = open(path, "w+")
         fcntl.flock(handle, fcntl.LOCK_EX)
         handle.write(json.dumps(record))
@@ -183,12 +189,10 @@ def holding(entry):
     return f"{(time.time() - entry['since']) / 60:.0f} of {entry.get('minutes')} min"
 
 
-def queued(root, before=None):
+def queued(root):
     """The live tickets in order, dropping those whose process is gone. Call under the mutex."""
     live = []
     for path in sorted((root / "tickets").iterdir()):
-        if before and path.name >= before:
-            break
         with open(path) as handle:
             if locked(handle):
                 path.unlink()
@@ -197,12 +201,25 @@ def queued(root, before=None):
     return live
 
 
-def wait_for_turn(root, mine, describe_first=None, deadline=None):
-    """Waits until no live ticket is older than `mine`; False once `deadline` passes."""
+def ahead_of(root, mine):
+    """The live tickets that go before `mine`. Call under the mutex.
+
+    A browser run that has its turn comes first, also when a ranked ticket sorts before it."""
+    others = [path for path in queued(root) if path != mine]
+    having = [path for path in others if (read_json(path) or {}).get("since")]
+    return having + [path for path in others if path not in having and path.name < mine.name]
+
+
+def wait_for_turn(root, mine, describe_first=None, deadline=None, claim=None):
+    """Waits until no live ticket goes before `mine`; False once `deadline` passes.
+
+    `claim` runs under the mutex that found the turn, so that no later ticket sees it free."""
     announced = None
     while True:
         with mutex(root):
-            ahead = queued(root, mine.name)
+            ahead = ahead_of(root, mine)
+            if not ahead and claim:
+                claim()
         if not ahead:
             return True
         if deadline is not None and time.time() >= deadline:
@@ -667,17 +684,19 @@ def take_quick(root):
     return (QUICK, taken) if taken else None
 
 
-def acquire(root, command, deadline, quick):
-    """(place, lock handle) in arrival order, or None at the deadline."""
+def acquire(root, command, deadline, quick, rank):
+    """(place, lock handle) in the order of the line, or None at the deadline."""
     queue = queue_dir(root / ("quick-queue" if quick else "queue"))
     kind = "quick" if quick else "heavy"
-    ticket, handle = take_ticket(queue, {"pid": os.getpid(), "worktree": os.getcwd(), "command": command})
+    record = {"pid": os.getpid(), "worktree": os.getcwd(), "command": command}
+    ticket, handle = take_ticket(queue, record, rank)
     try:
         first = lambda entry: f"pid {entry.get('pid')} is next for a {kind} place"
-        if not wait_for_turn(queue, ticket, first, deadline):
-            return None
         announced = None
         while True:
+            # Asked each time: a ranked ticket may have come before this one.
+            if not wait_for_turn(queue, ticket, first, deadline):
+                return None
             if quick and two_places(root):
                 say("the quick place was switched off while waiting; run it again")
                 return None
@@ -716,7 +735,7 @@ def stop_overdue(child):
     child.wait()
 
 
-def log_job(root, place, waited, ran, code, load):
+def log_job(root, place, waited, ran, code, load, rank):
     entry = {
         "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "place": place,
@@ -724,6 +743,7 @@ def log_job(root, place, waited, ran, code, load):
         "ranSeconds": round(ran),
         "exit": code,
         "load1": None if load is None else round(load, 1),
+        **({"rank": rank} if rank else {}),
     }
     try:
         with open(root / "jobs.log", "a") as log:
@@ -732,7 +752,7 @@ def log_job(root, place, waited, ran, code, load):
         say(f"the job was not logged: {error}")
 
 
-def run_job(command, wait_minutes, quick):
+def run_job(command, wait_minutes, quick, rank):
     root = heavy_dir()
     if quick and two_places(root):
         say("only places 1 and 2 are given now: --quick runs as a heavy job")
@@ -746,10 +766,10 @@ def run_job(command, wait_minutes, quick):
     place = handle = load = None
     asked = started = time.time()
     if not inside:
-        got = acquire(root, command, asked + wait_minutes * 60, quick)
+        got = acquire(root, command, asked + wait_minutes * 60, quick, rank)
         if not got:
             say(f"no {'quick' if quick else 'heavy'} place in time, command NOT run")
-            log_job(root, None, time.time() - asked, 0, NO_PLACE, host_reading()[0])
+            log_job(root, None, time.time() - asked, 0, NO_PLACE, host_reading()[0], rank)
             return NO_PLACE
         place, handle = got
         say(f"got {'the quick place' if quick else f'heavy place {place}'}")
@@ -792,7 +812,7 @@ def run_job(command, wait_minutes, quick):
     elif code < 0:
         code = 128 - code
     if place:
-        log_job(root, place, started - asked, time.time() - started, code, load)
+        log_job(root, place, started - asked, time.time() - started, code, load, rank)
     return code
 
 
@@ -827,13 +847,10 @@ def status(root):
     if paused.exists():
         print(f"paused: {paused.read_text().strip()}")
     with mutex(root):
-        for place, path in enumerate(sorted((root / "tickets").iterdir())):
-            with open(path) as handle:
-                if locked(handle):
-                    continue
+        for path in queued(root):
             entry = read_json(path) or {}
-            role = "holds" if place == 0 else "waits"
-            held = f" ({holding(entry)})" if place == 0 else ""
+            role = "holds" if entry.get("since") else "waits"
+            held = f" ({holding(entry)})" if entry.get("since") else ""
             print(f"{role}: {entry.get('seat')} pid {entry.get('pid')}{held} {' '.join(entry.get('command', []))}")
     previous = read_json(root / "holder.json")
     if previous:
@@ -851,6 +868,7 @@ def arguments(argv):
     parser.add_argument("--heavy", action="store_true")
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--wait-min", type=int, help="heavy and quick jobs only")
+    parser.add_argument("--rank", type=int, choices=(1, 2), help="before the waiting calls without it")
     parser.add_argument("--two-places", metavar="REASON", help="no extra place and no quick place")
     parser.add_argument("--all-places", action="store_true")
     parser.add_argument("--status", action="store_true")
@@ -862,7 +880,7 @@ def arguments(argv):
     if args.heavy or args.quick:
         other = args.identity or args.tests or args.minutes or args.lead_ok or args.calm
         if not args.command or other or (args.heavy and args.quick):
-            parser.error("--heavy or --quick takes only --wait-min and -- <command>")
+            parser.error("--heavy or --quick takes only --wait-min, --rank and -- <command>")
         return args
     if args.wait_min is not None:
         parser.error("--wait-min goes with --heavy or --quick")
@@ -877,7 +895,7 @@ def main():
     args = arguments(sys.argv[1:])
     if args.heavy or args.quick:
         wait = HEAVY_WAIT_MINUTES if args.wait_min is None else args.wait_min
-        return run_job(args.command, wait, args.quick)
+        return run_job(args.command, wait, args.quick, args.rank)
     if args.two_places is not None:
         (heavy_dir() / "two-places").write_text(args.two_places)
         return 0
@@ -922,18 +940,21 @@ def main():
         "minutes": args.minutes,
         "leadOk": args.lead_ok,
         "calm": args.calm,
+        **({"rank": args.rank} if args.rank else {}),
         "fingerprint": print_id,
     }
     asked = time.time()
-    ticket, handle = take_ticket(root, record)
+    ticket, handle = take_ticket(root, record, args.rank)
     started = None
+
+    def claim():
+        handle.seek(0)
+        handle.truncate()
+        handle.write(json.dumps({**record, "since": time.time()}))
+        handle.flush()
+
     try:
-        wait_for_turn(root, ticket)
-        with mutex(root):
-            handle.seek(0)
-            handle.truncate()
-            handle.write(json.dumps({**record, "since": time.time()}))
-            handle.flush()
+        wait_for_turn(root, ticket, claim=claim)
         wait_while_paused(root)
         clear_previous(root)
         gate(args.calm)

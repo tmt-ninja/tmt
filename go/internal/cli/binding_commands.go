@@ -442,6 +442,10 @@ func (app application) presentBinding(ctx context.Context, root home.Root, stdou
 			completion = slot
 		}
 	}
+	if unbound, ok := report.(unbindReport); ok {
+		unbound.StillListed = takeOut(ctx, root, unbound.ID)
+		report = unbound
+	}
 	status := publish(stdout, stderr, report, asJSON)
 	if status == 0 && completion != nil && !asJSON {
 		completion.writeWarning(stderr)
@@ -454,9 +458,6 @@ func (app application) presentBinding(ctx context.Context, root home.Root, stdou
 			_ = (styledFailure{listed.failure}).Human(stderr)
 		}
 		return status
-	}
-	if removed, ok := report.(removedBindingReport); ok {
-		_, _ = workspace.ForgetBuiltinMember(ctx, root, removed.id, uint64(wallClock{}.NowMs()))
 	}
 	if observed, ok := report.(interface{ workspaceServer() *core.ServerEvidence }); ok {
 		if server := observed.workspaceServer(); server != nil {

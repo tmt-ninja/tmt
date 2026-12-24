@@ -164,8 +164,8 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 	if unknown > 0 {
 		extra = fmt.Sprintf(" (%d unnamed)", unknown)
 	}
-	stamp := time.UnixMilli(int64(f.traffic.observedAtMS)).UTC().Format("15:04:05")
-	summary := fmt.Sprintf(" %s   ╱   %s%d messages%s · %d routes", mode, status, total, extra, len(edges))
+	stamp := time.UnixMilli(int64(f.traffic.observedAtMS)).In(a.zone()).Format("15:04:05 MST")
+	summary := fmt.Sprintf(" %s   ╱   %s%d %s%s · %d %s", mode, status, total, plural(int(min(total, 2)), "message", "messages"), extra, len(edges), plural(len(edges), "route", "routes"))
 	summaryWidth := int(r.Width)
 	if branches {
 		var held uint64
@@ -180,7 +180,7 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 		b.SetString(r.Right()-uint16(clistyle.DisplayWidth(hint))-1, r.Y, hint, a.role(clistyle.RoleWaiting).WithModifier(tui.ModifierBold))
 		summary = fitCaption(summary, summaryWidth)
 	}
-	for _, part := range []string{fmt.Sprintf("   ╱   %d senders → %d receivers", len(sent), len(received)), "   ╱   " + stamp + " UTC"} {
+	for _, part := range []string{fmt.Sprintf("   ╱   %d %s → %d %s", len(sent), plural(len(sent), "sender", "senders"), len(received), plural(len(received), "receiver", "receivers")), "   ╱   " + stamp} {
 		if clistyle.DisplayWidth(summary+part) <= summaryWidth {
 			summary += part
 		}
@@ -233,7 +233,7 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 	start, end := 0, min(len(edges), limit)
 	if compact {
 		start, end = f.rangeFor(len(edges), limit)
-		label = fmt.Sprintf(" %s · %d/%d · %d routes", mode, f.page+1, f.pages, len(edges))
+		label = fmt.Sprintf(" %s · %d/%d · %d %s", mode, f.page+1, f.pages, len(edges), plural(len(edges), "route", "routes"))
 	}
 	line(table, table.Y, label, title)
 	var peak uint64
@@ -298,7 +298,7 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 			}
 		}
 	}
-	axis := fmt.Sprintf(" %d/%d routes  ‹ %d/%d › ", len(shown), len(edges), a.flow.page+1, a.flow.pages)
+	axis := fmt.Sprintf(" %d/%d %s  ‹ %d/%d › ", len(shown), len(edges), plural(len(edges), "route", "routes"), a.flow.page+1, a.flow.pages)
 	mid := x + satSub16(right-x, uint16(utf8.RuneCountInString(axis)))/2
 	b.SetString(mid, r.Y+2, axis, a.role(clistyle.RoleMuted))
 	positions := [2]map[string]uint16{{}, {}}

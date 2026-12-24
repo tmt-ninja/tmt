@@ -6,6 +6,7 @@ import type { PageAsk } from './ask-panel.js';
 import { byteLength } from './closed.js';
 import { MessageComposer } from './components/message-composer.js';
 import { cardOrder, threadCard, threadKey } from './comments-listing.js';
+import { guestText } from './share-strings.js';
 import { text } from './strings.js';
 import { ThreadWindow } from './thread-panel.js';
 import {
@@ -102,7 +103,7 @@ function Composer({
       {naming ? (
         <BrowserField
           controlId={field}
-          label={text.guest.yourName}
+          label={guestText.yourName}
           renderControl={(control) => (
             <input
               {...control}
@@ -116,11 +117,11 @@ function Composer({
         />
       ) : (
         <div className="guest-name">
-          <span>{text.guest.commentAs(name)}</span>
+          <span>{guestText.commentAs(name)}</span>
           <BrowserAction
             type="button"
             variant="text"
-            label={text.guest.changeName}
+            label={guestText.changeName}
             onActivate={() => setNaming(true)}
           />
         </div>
@@ -139,7 +140,7 @@ function Composer({
       <BrowserAction
         type="button"
         variant="primary"
-        label={text.guest.commentSend}
+        label={guestText.commentSend}
         busy={busy}
         busyMark={<BusyMark />}
         disabled={!ready}

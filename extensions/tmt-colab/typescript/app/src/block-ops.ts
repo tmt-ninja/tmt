@@ -1,4 +1,4 @@
-import { markOps, marksThrough, typedMarks } from './block-marks.js';
+import { formatMarks, markChanges, markOps, marksThrough, typedMarks } from './block-marks.js';
 import { isFlag, QUESTION_RETYPE_TYPES, RETYPE_TYPES } from './blocks.js';
 import {
   type BlockOp,
@@ -381,6 +381,27 @@ export function joinBlock(tree: BlockTree, id: string, text?: string): BlockOp[]
   ];
 }
 
+/** The `format` ops that give `was` its marks back once its text is back. A character that kept its
+ * marks through `ops` gets none, so a mark someone else changes on it meanwhile stays (#9050). */
+function marksBack(was: BlockRecord, ops: readonly BlockOp[]): BlockOp[] {
+  const text = was.text ?? '';
+  // A retype can take marks off by itself.
+  if (ops.some((op) => op.op === 'retype' && op.id === was.id))
+    return markOps(was.id, was.marks, 0, [...text].length, 0);
+  const texts = [text];
+  let marks = was.marks ?? [];
+  for (const op of ops) {
+    if (op.op !== 'text' || op.id !== was.id) continue;
+    if ('set' in op) {
+      marks = marksThrough(texts.at(-1)!, op.set, marks);
+      texts.push(op.set);
+    } else if ('format' in op) marks = formatMarks(texts.at(-1)!, marks, op.format);
+  }
+  for (let at = texts.length - 1; at > 0; at--)
+    marks = marksThrough(texts[at]!, texts[at - 1]!, marks);
+  return markChanges(was.id, text, marks, was.marks);
+}
+
 /** The ops that undo `ops`, made from the tree before they were applied, in reverse order. */
 export function inverseOps(before: BlockTree, ops: readonly BlockOp[]): BlockOp[] {
   return ops
@@ -398,9 +419,7 @@ export function inverseOps(before: BlockTree, ops: readonly BlockOp[]): BlockOp[
             const was = before.get(op.id);
             return [
               { op: 'text', id: op.id, set: op.base, base: op.set, overlap: 'both' },
-              ...(was?.text === op.base
-                ? markOps(op.id, was.marks, 0, [...op.base].length, 0)
-                : []),
+              ...(was?.text === op.base ? marksBack(was, ops) : []),
             ];
           }
           if ('format' in op) {

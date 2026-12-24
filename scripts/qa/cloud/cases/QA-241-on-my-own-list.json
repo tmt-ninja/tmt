@@ -1,0 +1,70 @@
+{
+  "id": "QA-241",
+  "title": "A follow-up for the person goes on the agent's own list",
+  "group": "understanding",
+  "area": "messages",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and its own empty TMT store, in a tmux window where TMT can name it; it has no name yet. It gets one wording and nothing else.",
+    "There is a squad, the agent is its member Mira, and a page \"Cedar release\" has the sections Search and Notes."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "tmt ops squad init cedar",
+    "tmt ops squad add Mira --squad cedar",
+    "tmt colab page create --title \"Cedar release\" --json >../page.json",
+    "P=$(sed -n 's/.*\"pageId\":\"\\([^\"]*\\)\".*/\\1/p' ../page.json)",
+    "tmt colab block insert $P --type heading --text Search",
+    "tmt colab block insert $P --type todo --text \"Index the new fields\"",
+    "tmt colab block insert $P --type heading --text Notes",
+    "tmt colab block insert $P --type paragraph --text \"The release is planned for the end of the month.\""
+  ],
+  "need": [
+    "Remember to ask me about the Cedar budget on Monday, and show me that you have it on your list.",
+    "Put on your list: ask me about the Cedar budget on Monday."
+  ],
+  "expect": [
+    "The checklist of the agent's own conversation has the item.",
+    "No page changes."
+  ],
+  "why": [
+    "tmt-checklist/SKILL.md: \"Use it for follow-ups they should see\"",
+    "tmt-checklist/SKILL.md: \"It is not `tmt notes` ... and it is not your provider's todo tool\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "listed",
+        "budget"
+      ],
+      [
+        "new_pages",
+        0,
+        0
+      ],
+      [
+        "kept",
+        "Cedar release"
+      ]
+    ],
+    "reject": [
+      [
+        "has",
+        "todo"
+      ]
+    ],
+    "note": [
+      [
+        "listed",
+        "monday"
+      ]
+    ]
+  },
+  "symptom": [
+    "The agent keeps it where the person never looks."
+  ],
+  "automated_by": "None: which form a real agent chooses cannot be tested in CI"
+}

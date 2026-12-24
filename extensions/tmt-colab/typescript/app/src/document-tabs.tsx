@@ -51,6 +51,8 @@ export interface DocumentTabs {
   add(id: string): Promise<unknown> | undefined;
   close(id: string): void;
   closeOthers(): void;
+  /** Puts the tabs in this order. Not a visit: Back does not undo it. */
+  arrange(ids: readonly string[]): void;
 }
 
 export function useDocumentTabs(
@@ -187,6 +189,21 @@ export function useDocumentTabs(
         else if (next.length) void show(next[index] ?? next[index - 1], next);
       },
       closeOthers: () => current && keep([current]),
+      arrange(next) {
+        // The page a press has just chosen may still be loading; the new order goes with it.
+        const { pathname: to, search: going } = router.latestLocation;
+        const chosen = next.find((id) => id !== current && to === `/pages/${id}`);
+        if (!chosen) return keep(next);
+        void router.navigate({
+          to: '/pages/$pageId',
+          params: { pageId: chosen },
+          search: { ...pageSearch(going), ...openSearch(going), tabs: tabValue(next, chosen) },
+          hash: true,
+          state: true,
+          replace: true,
+          resetScroll: false,
+        });
+      },
     };
   }, [current, left, pathname, search, pages, router, names, name, opening]);
 }
@@ -247,6 +264,7 @@ export function DocumentStrip() {
           onSelect={documents.open}
           onClose={documents.close}
           onCloseOthers={documents.closeOthers}
+          order={{ onOrder: documents.arrange, ...text.teamWork.menu.tabOrder }}
           add={
             search
               ? {

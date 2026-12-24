@@ -50,6 +50,8 @@ type SourceMember struct {
 	// Unnamed says that an older release saved its pane without a name, and
 	// that TMT found the member from its record.
 	Unnamed bool
+	// Ended says that its agent had ended before the last save.
+	Ended bool
 }
 
 // Members lists the members once each, in the saved order.
@@ -62,7 +64,7 @@ func (s Source) Members() []SourceMember {
 			continue
 		}
 		members = append(members, SourceMember{ID: identity.ID, Name: identity.Name, Unverified: identity.Unverified != nil,
-			Unnamed: identity.Unverified != nil && *identity.Unverified == paneUnnamed})
+			Unnamed: identity.Unverified != nil && *identity.Unverified == paneUnnamed, Ended: identity.Ended})
 	}
 	return members
 }
@@ -119,6 +121,10 @@ func AcquireBuiltinSource(root home.Root, selector, expect string) (Source, erro
 	if err != nil {
 		return Source{}, err
 	}
+	return builtinSource(choice), nil
+}
+
+func builtinSource(choice BuiltinRestoreChoice) Source {
 	saved := choice.document
 	snapshot := Snapshot{CapturedAtMs: saved.snapshot.CapturedAtMs}
 	session := SnapshotSession{ID: "$0", Name: builtinSession}
@@ -137,7 +143,7 @@ func AcquireBuiltinSource(root home.Root, selector, expect string) (Source, erro
 	if saved.entry.Generation != nil {
 		document.Generation = &Generation{ID: *saved.entry.Generation, Agents: uint16(saved.entry.Agents), Panes: uint16(saved.entry.Panes)}
 	}
-	return Source{Host: builtinStoreKey, Document: document, Name: saved.entry.Name, builtin: &choice}, nil
+	return Source{Host: builtinStoreKey, Document: document, Name: saved.entry.Name, builtin: &choice}
 }
 
 // BuiltinMembers is the same snapshot for the built-in host, which has members

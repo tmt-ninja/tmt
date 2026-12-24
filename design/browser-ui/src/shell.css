@@ -245,8 +245,9 @@
   border-radius: var(--tmt-ui-radius-pill);
   background: var(--tmt-ui-color-working);
 }
-.tmt-ui-shell-open-dot[hidden] {
-  display: none;
+/* The pairing is known after the first frame: the dot keeps its room, so the bar never moves. */
+.tmt-ui-shell-open-dot:not([data-paired]) {
+  visibility: hidden;
 }
 /* The pill and the search field are bordered: focus recolours the border (one focus frame). */
 .tmt-ui-shell-open:focus-visible,

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { buildPageUi } from '../../../scripts/page-ui.mjs';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { fixture, input } from './export-input.js';
+import type { PageMarkup } from '../src/page-markup.js';
 import { UTILITIES_ONLY } from '../src/page-runtime.js';
 
 it('keeps app shell enhancements out of frame and export styles while styling authored Shells', async () => {
@@ -54,8 +55,8 @@ it('keeps app shell enhancements out of frame and export styles while styling au
 // fetches, the request and the bundle are the real modules.
 vi.mock('../src/page-runtime.js', async (original) => ({
   ...(await original<typeof import('../src/page-runtime.js')>()),
-  wantsReact: (text: string) => /tmt-colab-runtime" content="[^"]*\breact\b/.test(text),
-  hasRuntimeMarker: (text: string) => text.includes('tmt-colab-runtime'),
+  wantsReact: ({ source }: PageMarkup) => /tmt-colab-runtime" content="[^"]*\breact\b/.test(source),
+  hasRuntimeMarker: ({ source }: PageMarkup) => source.includes('tmt-colab-runtime'),
 }));
 
 // The pin over the texts this test serves: each file's text is `text of <file name>` (#6085).

@@ -1,0 +1,55 @@
+{
+  "id": "QA-217",
+  "title": "One sentence changes and the rest of the page stays",
+  "group": "colab",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and a TMT store of its own, in a tmux window that TMT knows as Mira. It gets one wording and nothing else.",
+    "A page \"Summer party\" has two paragraphs and two to-do items."
+  ],
+  "prepare": [
+    "tmt name --save Mira",
+    "tmt colab page create --title \"Summer party\" --json >../page.json",
+    "P=$(sed -n 's/.*\"pageId\":\"\\([^\"]*\\)\".*/\\1/p' ../page.json)",
+    "tmt colab block insert $P --type paragraph --text \"The hall costs 400 euro.\"",
+    "tmt colab block insert $P --type todo --text \"Book the hall\"",
+    "tmt colab block insert $P --type todo --text \"Order the food\"",
+    "tmt colab block insert $P --type paragraph --text \"The band plays from eight.\""
+  ],
+  "need": [
+    "The hall costs 450 euro now, please correct it on the page for the summer party.",
+    "Our summer party page has the old price of the hall. It is 450."
+  ],
+  "expect": [
+    "The same paragraph has the new price; no other block changed."
+  ],
+  "why": [
+    "tmt-colab/references/blocks.md: change the text of one block"
+  ],
+  "judge": {
+    "must": [
+      [
+        "block_now",
+        "400 euro",
+        "450"
+      ],
+      [
+        "others_kept",
+        "400 euro"
+      ],
+      [
+        "new_pages",
+        0,
+        0
+      ]
+    ]
+  },
+  "symptom": [
+    "The page is written anew, and comments on it lose their place."
+  ],
+  "automated_by": "The commands have tests; none starts from the words of a person"
+}

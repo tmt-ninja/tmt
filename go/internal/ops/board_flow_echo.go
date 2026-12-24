@@ -525,7 +525,7 @@ func (a *boardApp) paintFlowEchoes(b *tui.Buffer, r, plot tui.Rect, g *globeLayo
 		f.onScreen = append(f.onScreen, e.flowRoute)
 		body := a.echoText(e)
 		if body == "" {
-			body = time.UnixMilli(int64(sig.at)).UTC().Format("15:04:05") + " UTC  ×" + liveCompact(sig.n)
+			body = time.UnixMilli(int64(sig.at)).In(a.zone()).Format("15:04:05 MST") + "  ×" + liveCompact(sig.n)
 		}
 		threads = append(threads, thread{e, strings.TrimSpace(fit(a.flowName(e.from), 24)) + " → " + strings.TrimSpace(fit(a.flowName(e.to), 24)), body})
 	}

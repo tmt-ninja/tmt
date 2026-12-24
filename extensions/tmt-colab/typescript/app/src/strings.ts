@@ -32,137 +32,22 @@ const waitingOnPr = 'Waiting on a PR';
 export const FAILED_MARK = '✕';
 
 export const text = {
-  /** One person on one shared page (#8764): the share dialog's section and the guest's own view. */
+  /** A shared page at its owner's; the rest is in `share-strings.ts`. */
   share: {
-    heading: 'Share with a link',
-    about:
-      'Makes a copy of this page that others open by link, in a browser or with an agent. They can edit its text and blocks and comment, or only read. This page is read-only until you stop sharing.',
-    where: 'Workspace',
-    choose: 'Choose a workspace',
-    noWorkspace: 'There is no workspace to share in. Add one with: tmt colab share workspace add',
-    blocksOnly: 'Only a page of blocks can be shared.',
-    goes: (pictures: number, files: number, size: string) =>
-      `Goes out: 1 page${pictures ? `, ${pictures} ${pictures === 1 ? 'picture' : 'pictures'}` : ''}${files ? `, ${files} ${files === 1 ? 'file' : 'files'}` : ''}, ${size}. Comments, chat and history stay here.`,
-    missing: (names: readonly string[]) =>
-      `The page cannot be shared: ${names.join(', ')} ${names.length === 1 ? 'is' : 'are'} not on this computer. Remove the block or add the file again.`,
-    start: 'Share page',
-    sharing: 'Sharing…',
-    sharedIn: (workspace: string) =>
-      `Shared in ${workspace}. Whoever has a link can open the shared page, so give it only to people you trust.`,
-    unreachable: (workspace: string) =>
-      `${workspace} does not answer. Links cannot be opened, made or ended until it runs again. If it is gone for good, tmt colab share stop PAGE --keep-local opens this page without the shared text.`,
-    closed: (workspace: string) =>
-      `No link is open. The shared page is still in ${workspace}. Stop sharing to take it home, or make a new link.`,
-    links: 'Links',
-    kinds: {
-      'browser edit': 'Link to edit',
-      'browser view': 'Link to view',
-      'mcp edit': 'Agent (MCP), can edit',
-      'mcp view': 'Agent (MCP), can view',
-    },
-    copy: 'Copy',
-    copied: 'Copied',
-    copiedStatus: 'The address is on the clipboard.',
-    copyOne: (kind: string, name = '') => `Copy: ${kind} ${name}`.trim(),
-    byHand: 'The clipboard is not available. Select and copy the address.',
-    end: 'End…',
-    endOne: (kind: string, name = '') => `End: ${kind} ${name}`.trim(),
-    endTitle: 'End this link?',
-    endBody: 'Whoever uses it loses the page at once. The other links go on.',
-    endConfirm: 'End link',
-    newLink: 'New link',
-    agentName: 'Name of the agent',
-    add: 'Make link',
-    stopAsk: 'Stop sharing…',
-    stopTitle: 'Stop sharing this page?',
-    stopBody:
-      'Every link ends. The shared text comes back into this page, with the comments as a list at its end.',
-    stop: 'Stop sharing',
-    stopping: 'Stopping…',
-    stopped: 'Sharing has stopped. The shared text is in this page again.',
-    earlierOpen:
-      'An earlier link of this page may still open. When its service runs, end it with tmt colab share stop PAGE.',
-    stoppedNew:
-      'Sharing has stopped. The shared text could not go into this page, so it is in a new one.',
-    openSaved: 'Open that page',
-    commentsNew: 'The comments did not fit beside the text, so they are in new pages:',
-    openComments: (number: number, of: number) =>
-      of > 1 ? `Open comments ${number}` : 'Open comments',
-    tooLarge:
-      'This page is too large to share, and nothing was changed. Move a part of it to another page and share that.',
-    unfinished:
-      'Stopping takes longer than usual. Nothing is lost. Stop sharing again, and it goes on.',
-    lost: 'The service at this address does not have the page, or is another service. Nothing was changed. If the right one is gone for good, tmt colab share stop PAGE --keep-local opens this page without the shared text.',
-    disk: 'The disk of the computer that shares pages is full or read-only, so this was not finished. Free some space there, then try again.',
-    noRoom:
-      'The files of the shared page do not fit into Colab on this computer. Delete pages with files, then stop sharing again. Until then the text and the files stay in the workspace.',
-    keep: 'Keep',
-    again: 'Try again',
-    unread: 'Whether this page is shared could not be read.',
-    refused: 'That was refused, and nothing was changed.',
-    unknown: 'No clear answer came back. What is shown here is how it is now.',
     local: 'This page is shared. It is read-only here until you stop sharing.',
     openShared: 'Open shared page',
     unknownOpen: 'The shared page could not be opened. Try again.',
   },
+  /** What the editor says to one person on one shared page (#8764); the rest is there too. */
   guest: {
-    product: 'tmt',
-    heading: 'People',
-    name: 'Name',
-    role: 'Can edit',
-    invite: 'Create invite link',
-    inviting: 'Creating…',
-    sees: 'They see this page and its comments. They cannot talk to your agents.',
-    linkOnce:
-      'Send this link to them. It works once, for 24 hours, and is shown only here and only now.',
-    linkFor: (name: string) => `Invite link for ${name}`,
-    invited: (when: string) => `Not opened yet. The link ends ${when}.`,
-    expired: 'The link ended before it was opened.',
-    joined: 'Can edit and comment',
-    cancel: 'Cancel invite',
-    remove: 'Remove…',
-    removeTitle: (name: string) => `Remove ${name}?`,
-    removeBody:
-      'They lose this page at once, on every device. What they wrote stays. What they already read or copied cannot be taken back.',
-    removeConfirm: 'Remove',
-    keep: 'Keep',
-    cleaning: 'Access has ended. The clean-up of their sign-in is still running.',
-    otherPage: 'One person can be a guest at a time, and someone already is on another page.',
-    blocksOnly: 'Only a page made of blocks can be shared with a person.',
-    failed: 'That did not work, and nothing changed. Try again.',
-    unknown: 'The answer did not arrive. Check who is listed before you try again.',
-    unread: 'The people on this page could not be loaded.',
-    again: 'Try again',
     noFilesNow: 'Files cannot be added to this page now, so nothing was added.',
     filesFull:
       'This page has no room for more files, so nothing was added. The person who shared it can make room: stop sharing, then share it again.',
-    fileViewOnly: 'This link is only for reading, so the file was not added.',
-    fileDisk:
-      'The computer that has this page has no room for the file. Try again later, or tell the person who shared it.',
     moveOnly: 'You can move this block, but not copy or delete it.',
     refused: 'Only the page’s owner can change that, so nothing changed.',
     question: 'Only the page’s owner answers this.',
     questionAnswered: 'Answered by the page’s owner',
     listClosed: 'Only the page’s owner sees this list.',
-    opening: 'Opening shared page…',
-    openingBody: 'Checking your link and loading the page.',
-    tab: 'Shared page · tmt',
-    viewing: 'View only',
-    disk: 'Not saved: the computer that has this page is full. Your text is kept here and sent again. If this stays, tell the person who shared it.',
-    yourName: 'Your name, shown with your comments',
-    commentAs: (name: string) => `Commenting as ${name}`,
-    changeName: 'Change',
-    reconnecting: 'Reconnecting…',
-    ended: 'This link has ended',
-    endedBody:
-      'Nothing more can be read or changed with it. Ask the person who shared the page for a new link.',
-    noAddress: 'Open the page with its link',
-    noAddressBody: 'A part of the link is missing here. Open the link that you were sent, in full.',
-    unsent: 'Not sent. Copy anything you want to keep:',
-    openFailed: 'The page could not be opened',
-    openFailedBody: 'Check your connection, then try again.',
-    comments: (count: number) => (count ? `Comments (${count})` : 'Comments'),
-    commentSend: 'Send comment',
   },
   updatedJustNow: 'Updated just now',
   /** An agent's lock on blocks of the page (#8722). */
@@ -1728,6 +1613,13 @@ export const text = {
     menu: {
       openTab: 'Open in new tab',
       openPages: 'Open pages',
+      tabOrder: {
+        up: 'Move up',
+        down: 'Move down',
+        actions: (title: string) => `Move ${title}`,
+        moved: (title: string, place: number, count: number) =>
+          `${title}: tab ${place} of ${count}.`,
+      },
       unlistedPage: 'Unknown page',
       row: 'Teams',
       filter: 'Filter teams and agents',

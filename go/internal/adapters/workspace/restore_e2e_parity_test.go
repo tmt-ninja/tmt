@@ -477,8 +477,10 @@ func (w *restoreWorld) recoveryInput(snapshot any) []byte {
 	if err := os.WriteFile(w.snapshotPath(), data, 0600); err != nil {
 		w.t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(filepath.Dir(w.snapshotPath()), "generations.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		w.t.Fatal(err)
+	for _, name := range []string{"generations.json", owedFile} {
+		if err := os.Remove(filepath.Join(filepath.Dir(w.snapshotPath()), name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			w.t.Fatal(err)
+		}
 	}
 	return data
 }

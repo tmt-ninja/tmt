@@ -16,7 +16,7 @@ const workspaceCommandOption = flavor.OptionNamespace + "workspace-command"
 
 var errWorkspaceTopology = errors.New("tmux workspace topology is incomplete or ambiguous")
 
-// workspaceTopologyFormat is native tmux/workspace.rs capture: the 26 raw
+// workspaceTopologyFormat is native tmux/workspace.rs capture: the raw
 // formats joined by the field separator. Values are not escaped, so a value
 // holding a newline or the separator breaks its row and refuses the capture.
 var workspaceTopologyFormat = rawFields(
@@ -24,7 +24,7 @@ var workspaceTopologyFormat = rawFields(
 	"session_id", "session_name", "window_id", "window_index", "window_active",
 	"window_name", "window_layout", "window_visible_layout", "window_width", "window_height",
 	"pane_id", "pane_index", "pane_active", "pane_left", "pane_top", "pane_width", "pane_height",
-	"pane_current_path", "pane_pid", AgentOption, workspaceCommandOption, "pane_tty",
+	"pane_current_path", "pane_pid", AgentOption, workspaceCommandOption, "pane_tty", workspacePaneOption,
 )
 
 func rawFields(names ...string) string {
@@ -67,6 +67,8 @@ type WorkspaceTopologyRow struct {
 	PaneActive                     bool
 	Left, Top, Width, Height       uint64
 	CWD, BindingJSON, Command, TTY string
+	// StandsFor is the saved pane that a restore opened this one for.
+	StandsFor string
 }
 
 // WorkspaceTopology observes topology on one exact socket with no server writes.
@@ -129,7 +131,7 @@ func parseWorkspaceTopology(text, socket string) (WorkspaceTopology, error) {
 	var server []string
 	for _, line := range nativeLines(text) {
 		row := strings.Split(line, workspaceSessionSeparator)
-		if len(row) != 26 {
+		if len(row) != 27 {
 			return WorkspaceTopology{}, errWorkspaceTopology
 		}
 		if server == nil {
@@ -180,7 +182,7 @@ func parseWorkspaceTopologyRow(row []string) (WorkspaceTopologyRow, error) {
 		Pane:      core.PaneObservation{ID: row[14], PID: number[8], Marker: bindingMarker(row[23])},
 		PaneIndex: number[3], PaneActive: row[16] == "1",
 		Left: number[4], Top: number[5], Width: number[6], Height: number[7],
-		CWD: row[21], BindingJSON: row[23], Command: row[24], TTY: row[25],
+		CWD: row[21], BindingJSON: row[23], Command: row[24], TTY: row[25], StandsFor: row[26],
 	}, nil
 }
 

@@ -503,6 +503,11 @@ func (s *convSession) observeCaptures() {
 				changed = true
 			}
 		}
+		// A read that began before the handover can arrive after it. What the
+		// agent has got does not go back to waiting.
+		if accepted.messageState.handedOver() && send.messageState.waits() {
+			continue
+		}
 		if !optionalFeedbackEqual(accepted.messageState, send.messageState) || accepted.working != send.working {
 			accepted.messageState, accepted.canSendNow, accepted.working = send.messageState, send.canSendNow, send.working
 			entry.clock = nil

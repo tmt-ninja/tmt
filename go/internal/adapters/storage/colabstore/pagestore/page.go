@@ -269,7 +269,7 @@ func (p *Page) rows(ctx context.Context, tx *sql.Tx, step *Step) error {
 			if t.Until > 0 {
 				until = int64(t.Until)
 			}
-			err = run("INSERT OR REPLACE INTO trash(page,id,root,until,revision,size,value,who) VALUES(?,?,?,?,?,?,?,?)", p.ID, id, t.Root, until, revision, colabschema.PartBytes(id, len(t.Value)),
+			err = run("INSERT OR REPLACE INTO trash(page,id,root,until,revision,size,value,who) VALUES(?,?,?,?,?,?,?,?)", p.ID, id, t.Root, until, revision, colabschema.TrashBytes(id, t.Value),
 				p.keys.seal(t.Value, "trash", p.ID, id, t.Root, int64(t.Until), revision), p.keys.sealWho(t.Who, "trash", p.ID, id, revision))
 		}
 		if err != nil {

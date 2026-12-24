@@ -103,6 +103,9 @@ function webResourceIdentity(authoredHref: string): string {
 }
 
 function links(body: string, context: ResourceContext): Candidate[] {
+  // The rail count and related pages need this index even with Resources closed. Every
+  // supported URL or citation contains a literal :// or /p/ before Markdown parsing.
+  if (!body.includes('://') && !/\/p\//iu.test(body)) return [];
   const found: Candidate[] = [];
   const classify = (raw: string) => {
     if (/[\s\p{Cc}\\]/u.test(raw) || !/^(?:https?:\/\/|\/(?:colab\/)?p\/)/iu.test(raw))

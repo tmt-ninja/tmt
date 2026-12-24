@@ -96,7 +96,7 @@ func (s *publicationStore) forgetBuiltinMember(id core.IdentityID, nowMs uint64)
 	if len(members) == len(snapshot.Members) {
 		return false, nil
 	}
-	snapshot.Members, snapshot.CapturedAtMs = members, nowMs
+	snapshot.Members, snapshot.CapturedAtMs, snapshot.Listed = members, nowMs, true
 	body, err := EncodeBuiltin(snapshot)
 	if err != nil {
 		return false, err
@@ -105,11 +105,18 @@ func (s *publicationStore) forgetBuiltinMember(id core.IdentityID, nowMs uint64)
 	if err != nil {
 		return false, err
 	}
+	owed, _, _ := loadOwed(s.directory, catalogue, builtinOwed)
 	catalogue.appendJudged(entry, false)
-	return s.commitGeneration(catalogue, body, func(name string) (string, error) {
+	published, err := s.commitGeneration(catalogue, body, func(name string) (string, error) {
 		document, err := readBuiltinDocument(s.directory, name)
 		return document.entry.Digest, err
 	})
+	if published {
+		owed.drop(func(member string) bool { return member == string(id) })
+		owed.generation = entry.ID
+		err = s.writeOwed(owed.wire(builtinOwed))
+	}
+	return published, err
 }
 
 func (s *publicationStore) builtinPrevious() (latest *BuiltinDocument, catalogue *Catalogue, err error) {
@@ -157,16 +164,21 @@ func (s *publicationStore) builtinBaseline(latest *BuiltinDocument, catalogue *C
 }
 
 func (s *publicationStore) commitBuiltin(snapshot BuiltinSnapshot, previous *BuiltinDocument, catalogue *Catalogue) (bool, error) {
+	snapshot.Listed = true
 	body, err := EncodeBuiltin(snapshot)
 	if err != nil {
 		return false, err
 	}
 	if previous != nil {
 		sameTime := previous.snapshot
-		sameTime.CapturedAtMs = snapshot.CapturedAtMs
+		sameTime.CapturedAtMs, sameTime.Listed = snapshot.CapturedAtMs, true
 		old, err := EncodeBuiltin(sameTime)
-		if err != nil || bytes.Equal(body, old) {
+		if err != nil {
 			return false, err
+		}
+		if bytes.Equal(body, old) {
+			repairOwed(s, catalogue, builtinOwed)
+			return false, nil
 		}
 	}
 	// Only a changed snapshot's publication checks the retained
@@ -186,6 +198,7 @@ func (s *publicationStore) commitBuiltin(snapshot BuiltinSnapshot, previous *Bui
 			catalogue.appendJudged(entry, false)
 		}
 	}
+	seen := snapshot
 	shrink := false
 	if protected != nil {
 		snapshot, shrink = snapshot.against(protected.snapshot)
@@ -198,11 +211,18 @@ func (s *publicationStore) commitBuiltin(snapshot BuiltinSnapshot, previous *Bui
 	if err != nil {
 		return false, err
 	}
+	owed, _, _ := loadOwed(s.directory, catalogue, builtinOwed)
 	catalogue.appendJudged(entry, shrink)
-	return s.commitGeneration(catalogue, body, func(name string) (string, error) {
+	published, err := s.commitGeneration(catalogue, body, func(name string) (string, error) {
 		document, err := readBuiltinDocument(s.directory, name)
 		return document.entry.Digest, err
 	})
+	if published {
+		// Only who runs is new; the others keep the time they were last seen.
+		owed.take(seen, entry.ID)
+		_ = s.writeOwed(owed.wire(builtinOwed))
+	}
+	return published, err
 }
 
 // against preserves the protected set across an unexplained exit. If a new

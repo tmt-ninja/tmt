@@ -99,6 +99,18 @@ func (a *boardApp) movePair(action string) {
 	a.matrixSelect(row, col, matrixHeaderNone)
 }
 
+// paintNoPairs says why a squad's talks are empty: only talks between its own
+// agents count here. everyone is the text for a view of all agents.
+func (a *boardApp) paintNoPairs(b *tui.Buffer, r tui.Rect, what, everyone string) {
+	scope := a.senderScope()
+	if scope == nil || scope.scope.room == "" {
+		a.deckText(b, r, "  "+everyone, clistyle.RoleMuted)
+		return
+	}
+	a.deckText(b, takeTop(&r, 1), "  "+what+" between agents of "+singleLine(scope.title)+" in the last hour.", clistyle.RoleMuted)
+	a.deckText(b, r, "  Talks with people or other squads are left out.", clistyle.RoleMuted)
+}
+
 func (a *boardApp) paintHotPairs(b *tui.Buffer, r tui.Rect, focused bool) {
 	if r.Height < 2 || r.Width < 32 {
 		return
@@ -124,11 +136,11 @@ func (a *boardApp) paintHotPairs(b *tui.Buffer, r tui.Rect, focused bool) {
 	}
 	group, pairs, selected := a.hotPairs()
 	if len(pairs) == 0 {
-		label := "No talks or holds reported in this group."
+		hint := ""
 		if focused {
-			label += "  / switch squad"
+			hint = "  / switch squad"
 		}
-		a.deckText(b, r, "  "+label, clistyle.RoleMuted)
+		a.paintNoPairs(b, r, "No talks or holds", "No talks or holds reported in this group."+hint)
 		return
 	}
 	if !focused {

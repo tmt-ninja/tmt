@@ -1,3 +1,4 @@
+import { textMerge } from '@tmt/colab-client';
 import { typedMarks } from './block-marks.js';
 import type { BlockOp, BlockRecord } from './block-model.js';
 import { inverseOps } from './block-ops.js';
@@ -33,7 +34,77 @@ export type Typed =
       readonly text: string;
       readonly base?: string;
     };
-type Entry = { ops: BlockOp[]; inverse: BlockOp[]; run?: Run };
+/** The text of each block a step names, as the step found it or left it. */
+type Texts = ReadonlyMap<string, string>;
+type Entry = { ops: BlockOp[]; inverse: BlockOp[]; run?: Run; before?: Texts; after?: Texts };
+
+/** The texts `ops` change or mark, before them and after them. */
+function texts(tree: BlockTree, ops: readonly BlockOp[]): { before: Texts; after: Texts } {
+  const before = new Map(ops.map(({ id }) => [id, tree.get(id)?.text ?? '']));
+  const after = new Map(before);
+  for (const op of ops)
+    if (op.op === 'insert') after.set(op.id, op.text ?? '');
+    else if (op.op === 'text' && 'set' in op) after.set(op.id, op.set);
+  return { before, after };
+}
+
+/**
+ * A recorded step's `ops` for the page as it is now (#9050). They were made for the texts in
+ * `from`; others may have typed there since. Each text op takes only this tab's own characters, and
+ * each mark lands on the characters it was made for, wherever they are now. A text nobody else
+ * changed keeps its op as recorded.
+ */
+function rebased(ops: readonly BlockOp[], from: Texts | undefined, tree: BlockTree): BlockOp[] {
+  /** `text` as the step expects it, `now` as it is, `placed` where its characters are in `now`. */
+  type At = { text: string; now: string; placed?: (number | undefined)[] };
+  const blocks = new Map<string, At>();
+  const at = (id: string, text: string): At => {
+    const known = blocks.get(id);
+    if (known?.text === text) return known;
+    const now = tree.get(id)?.text ?? text;
+    return {
+      text,
+      now,
+      ...(now !== text && { placed: textMerge.mergeOwn(text, now, text).placed }),
+    };
+  };
+  return ops.flatMap((op): BlockOp[] => {
+    if (op.op === 'insert') {
+      blocks.set(op.id, at(op.id, op.text ?? ''));
+      return [op];
+    }
+    if (op.op === 'table' && op.action === 'set-cell' && op.base !== undefined) {
+      const row = tree.get(op.row);
+      const now = row?.cells?.[op.column] ?? '';
+      if (!row || now === op.base) return [op];
+      const { text } = textMerge.mergeOwn(op.base, now, op.text);
+      return text === now ? [] : [{ ...op, text, base: now }];
+    }
+    if (op.op !== 'text') return [op];
+    if ('set' in op) {
+      const { now } = at(op.id, op.base);
+      if (now === op.base) {
+        blocks.set(op.id, { text: op.set, now: op.set });
+        return [op];
+      }
+      const { text, placed } = textMerge.mergeOwn(op.base, now, op.set);
+      blocks.set(op.id, { text: op.set, now: text, placed });
+      return text === now ? [] : [{ ...op, set: text, base: now }];
+    }
+    if (!('format' in op)) return [op];
+    const text = blocks.get(op.id)?.text ?? from?.get(op.id);
+    const placed = text === undefined ? undefined : at(op.id, text).placed;
+    if (!placed) return [op];
+    const parts: { from: number; to: number }[] = [];
+    for (const to of placed.slice(op.format.from, op.format.to)) {
+      if (to === undefined) continue;
+      const last = parts.at(-1);
+      if (last?.to === to) last.to++;
+      else parts.push({ from: to, to: to + 1 });
+    }
+    return parts.map((part) => ({ ...op, format: { ...op.format, ...part } }));
+  });
+}
 
 /** How many characters differ between `a` and `b`, after their common start and end. */
 function changed(a: string, b: string): number {
@@ -78,8 +149,8 @@ function runEntry(run: Run): { ops: BlockOp[]; inverse: BlockOp[] } {
 /**
  * This tab's undo and redo of its own gestures (#6005): each entry is one gesture's ops and the
  * ops that take it back, made from the tree it was applied to. Undo sends the inverse as a new
- * batch, so it merges with whatever others wrote meanwhile like any other edit; it never rewinds
- * another writer's change. A new gesture clears redo.
+ * batch, moved to where its text is by then (`rebased`), so it merges with whatever others wrote
+ * meanwhile; it never rewinds another writer's change. A new gesture clears redo.
  */
 export class BlockHistory {
   readonly #undo: Entry[] = [];
@@ -90,7 +161,7 @@ export class BlockHistory {
    * text it keeps (a typed Markdown conversion, #7218). */
   record(before: BlockTree, ops: readonly BlockOp[], inverse = inverseOps(before, ops)) {
     if (!ops.length) return;
-    this.#push({ ops: [...ops], inverse });
+    this.#push({ ops: [...ops], inverse, ...texts(before, ops) });
   }
   /**
    * Typing just sent in one block or one table cell (#6742): `before` is the block (the row, for a
@@ -137,19 +208,19 @@ export class BlockHistory {
   canRedo(): boolean {
     return this.#redo.length > 0;
   }
-  /** The ops that take the latest gesture back, or nothing to undo. */
-  undo(): BlockOp[] | undefined {
+  /** The ops that take the latest gesture back on the page as it is in `tree`, or nothing to undo. */
+  undo(tree: BlockTree): BlockOp[] | undefined {
     const entry = this.#undo.pop();
     if (!entry) return undefined;
     if (entry.run) entry.run.open = false;
     this.#redo.push(entry);
-    return entry.inverse;
+    return rebased(entry.inverse, entry.after, tree);
   }
-  /** The ops that make the latest undone gesture again. */
-  redo(): BlockOp[] | undefined {
+  /** The ops that make the latest undone gesture again on the page as it is in `tree`. */
+  redo(tree: BlockTree): BlockOp[] | undefined {
     const entry = this.#redo.pop();
     if (!entry) return undefined;
     this.#undo.push(entry);
-    return entry.ops;
+    return rebased(entry.ops, entry.before, tree);
   }
 }

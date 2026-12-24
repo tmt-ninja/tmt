@@ -1,5 +1,6 @@
 import { editLockTarget, type EditLockTarget } from './edit-locks.js';
 import { rendererBase } from './entry.js';
+import { pageMarkup, type PageMarkup } from './page-markup.js';
 import { loadRuntime, wantsReact, wantsUtilities, type PageRuntime } from './page-runtime.js';
 import {
   loadDesignSystem,
@@ -306,9 +307,24 @@ export function admitOutline(
   return { snapshot: report.snapshot as number, entries };
 }
 
+/** The page's elements that the parent serves with data, by its design system's component tags. Not
+ * part of the mount's own scope, so an open frame does not keep the parsed page. */
+async function pageDataElements(
+  page: PageMarkup,
+  designSystem: Promise<FrameDesignSystem | undefined>,
+): Promise<{ lists: Element[]; data: Element[] }> {
+  const design = await designSystem;
+  const written = (tags: readonly string[] = []) =>
+    tags.length
+      ? [...page.document.querySelectorAll('*')].filter((node) => tags.includes(node.localName))
+      : [];
+  return { lists: written(design?.pageViewTags), data: written(design?.pageDataTags) };
+}
+
 export async function mountRenderer(
   host: HTMLElement,
-  source: string,
+  /** The page's source, or its markup when the caller has read it already. */
+  content: string | PageMarkup,
   options: {
     signal: AbortSignal;
     onState(state: RenderState): void;
@@ -453,12 +469,16 @@ export async function mountRenderer(
   const previousHeight = host.querySelector('iframe')?.getBoundingClientRect().height;
   // Start design-system and runtime resolution before awaiting the source digest so they overlap.
   const base = rendererBase();
-  const designSystem = loadDesignSystem(source, options.designSystem).catch(() =>
+  const page = typeof content === 'string' ? pageMarkup(content) : content;
+  const { source } = page;
+  const designSystem = loadDesignSystem(page, options.designSystem).catch(() =>
     noticeFrame('unknown-release'),
   );
-  const react = wantsReact(source);
+  const dataElements = pageDataElements(page, designSystem);
+  const react = wantsReact(page);
   const utilities = wantsUtilities(source);
-  const needsDesign = namesDesignSystem(source) || writesDesignSystemTags(source);
+  const named = namesDesignSystem(page);
+  const needsDesign = named || writesDesignSystemTags(source);
   // The base starts loading at once; the chunks follow from the verified design system (#6085).
   // A script-free mockup/page that writes zero design-system component tags skips React (and skips
   // the entire runtime when it also uses no Tailwind utilities, #8043).
@@ -521,9 +541,7 @@ export async function mountRenderer(
     });
   };
   const stopWorkBundles: (() => void)[] = [];
-  let admittedTags:
-    | { pageViewTags?: readonly string[]; pageDataTags?: readonly string[] }
-    | undefined;
+  let admittedElements: Awaited<ReturnType<typeof pageDataElements>> = { lists: [], data: [] };
   let frameDesign: FrameDesignSystem | undefined;
   const channel = new MessageChannel();
   let imageInput = options.images ?? { descriptors: [] };
@@ -1127,14 +1145,8 @@ export async function mountRenderer(
     sendTaskCheckboxes();
     queueViewport();
     images(imageInput);
-    const sourceElements = [
-      ...new DOMParser().parseFromString(source, 'text/html').querySelectorAll('*'),
-    ];
-    const listTags = new Set(admittedTags?.pageViewTags ?? []);
-    const dataTags = new Set(admittedTags?.pageDataTags ?? []);
     const indices = new Map<string, number>();
-    for (const node of sourceElements) {
-      if (!listTags.has(node.localName)) continue;
+    for (const node of admittedElements.lists) {
       const tag = node.localName;
       const index = indices.get(tag) ?? 0;
       indices.set(tag, index + 1);
@@ -1203,8 +1215,8 @@ export async function mountRenderer(
     }
     if (parentPageViews.length) sendPageViewSlots();
     const workPages = new Set(
-      sourceElements
-        .filter((element) => dataTags.has(element.localName) && element.hasAttribute('page'))
+      admittedElements.data
+        .filter((element) => element.hasAttribute('page'))
         .map((node) => node.getAttribute('page') ?? '')
         .filter((page) => /^[A-Za-z0-9_-]{1,128}$/.test(page))
         .slice(0, 20),
@@ -2016,7 +2028,8 @@ export async function mountRenderer(
     let bundle: PageRuntime | undefined;
     const ds = await designSystem;
     if (stopped) return;
-    admittedTags = ds;
+    admittedElements = await dataElements;
+    if (stopped) return;
     frameDesign = ds;
     if (runtime)
       try {
@@ -2058,7 +2071,7 @@ export async function mountRenderer(
   };
   const useSlimMockup =
     options.inlinePreview === true &&
-    !usesColabPageUi(source, Boolean(options.designSystem && namesDesignSystem(source)));
+    !usesColabPageUi(source, Boolean(options.designSystem && named));
   frame.src = useSlimMockup ? mockupRendererUrl(base) : rendererUrl(base);
   // Preserve the current offset through replacement, without replaying an older
   // offset when a later height report arrives after the person has scrolled.
@@ -2197,7 +2210,9 @@ export async function mountRenderer(
     // (#5966). Such a page has no pin, so this never reads a release or a draft; a pinned page never gets here, because its frame key changes with every
     // source. A check that fails keeps the frame as drawn.
     if (sourceFrameKey(source).startsWith('design')) {
-      const next = await loadDesignSystem(source, options.designSystem).catch(() => frameDesign);
+      const next = await loadDesignSystem(pageMarkup(source), options.designSystem).catch(
+        () => frameDesign,
+      );
       if (stopped || turn !== updates) return 'superseded';
       if (!sameFrameDesign(next, frameDesign)) return 'remount';
     }
@@ -2232,7 +2247,9 @@ export async function mountRenderer(
     if (!ready || !frameDesign) return 'remount';
     const turn = ++designUpdates;
     pendingDesign?.settle('superseded');
-    const next = await loadDesignSystem(source, options.designSystem).catch(() => undefined);
+    const next = await loadDesignSystem(pageMarkup(source), options.designSystem).catch(
+      () => undefined,
+    );
     if (stopped || turn !== designUpdates) return 'superseded';
     // Only the style changes in place; anything the frame's scripts were built from remounts.
     if (!next || !sameFrameDesign(next, frameDesign, { style: false })) return 'remount';

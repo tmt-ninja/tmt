@@ -7,6 +7,7 @@
  * below supports runtimes 2 through 5 and ships with the app, never in a bundle.
  */
 
+import type { PageMarkup } from './page-markup.js';
 import { runtimeChunkNames, runtimeHasLibraries, usedComponents } from './runtime-chunks.js';
 import {
   checkElements,
@@ -130,19 +131,13 @@ export function parsePin(content: string | null | undefined): DesignSystemPin | 
     : { system: match[1]! };
 }
 /** The page's pin: the first `<meta name="tmt-ds">` in document order, parsed with scripting off. */
-export function designSystemPin(source: string): DesignSystemPin | null {
-  if (!source.includes(MARKER)) return null;
-  return parsePin(
-    new DOMParser()
-      .parseFromString(source, 'text/html')
-      .querySelector(`meta[name="${MARKER}"]`)
-      ?.getAttribute('content'),
-  );
-}
+export const designSystemPin = (page: PageMarkup): DesignSystemPin | null =>
+  parsePin(pinElement(page)?.getAttribute('content'));
+/** The text test keeps a page that names no system from being parsed for it. */
+const pinElement = (page: PageMarkup): Element | null =>
+  page.source.includes(MARKER) ? page.document.querySelector(`meta[name="${MARKER}"]`) : null;
 /** Whether the page names a design system at all, pinned well or not. */
-export const namesDesignSystem = (source: string) =>
-  source.includes(MARKER) &&
-  !!new DOMParser().parseFromString(source, 'text/html').querySelector(`meta[name="${MARKER}"]`);
+export const namesDesignSystem = (page: PageMarkup): boolean => pinElement(page) !== null;
 
 /** What a bundle's own hash covers: its JSON without the `hash` field, in written key order. */
 export function bundleBody(bundle: DesignSystemBundle): string {
@@ -408,8 +403,7 @@ export const bodyElements = (body: Element) =>
   }));
 /** Every element of the page's source as `{tag, attrs}`, parsed inertly: a leading `style` the
  * parser puts in the head is the author's too. */
-export const pageElements = (source: string) =>
-  bodyElements(new DOMParser().parseFromString(source, 'text/html').documentElement);
+export const pageElements = (page: PageMarkup) => bodyElements(page.document.documentElement);
 
 /** A frame script that lists the page check's findings at the top of the page. */
 export function findingsScript(findings: readonly Finding[]): string {
@@ -452,8 +446,8 @@ function outcome(pin: DesignSystemPin, from: DesignSystemSource): Promise<Outcom
 export const pinnedBundle = (pin: DesignSystemPin, from: DesignSystemSource) => outcome(pin, from);
 
 /** The system a page follows live (its pin has no lock), for the renderer to watch. */
-export function followedSystem(source: string): string | undefined {
-  const pin = namesDesignSystem(source) ? designSystemPin(source) : null;
+export function followedSystem(page: PageMarkup): string | undefined {
+  const pin = designSystemPin(page);
   return pin && !pin.lock ? pin.system : undefined;
 }
 
@@ -533,13 +527,14 @@ async function ownStyle(from: DesignSystemSource): Promise<string> {
 }
 
 export async function loadDesignSystem(
-  source: string,
+  page: PageMarkup,
   from: DesignSystemSource | undefined,
 ): Promise<FrameDesignSystem | undefined> {
-  const named = namesDesignSystem(source);
+  const { source } = page;
+  const named = namesDesignSystem(page);
   if (!named && !writesDesignSystemTags(source)) return undefined;
-  const pin = named ? designSystemPin(source) : null;
-  const elements = pageElements(source);
+  const pin = designSystemPin(page);
+  const elements = pageElements(page);
   if (!named) return { style: '', script: findingsScript(checkPageElements(elements, null, null)) };
   if (!pin || !from) return noticeFrame('unknown-release');
   if (from === readerDesignSystem && pin.system !== BUILT_IN_SYSTEM)

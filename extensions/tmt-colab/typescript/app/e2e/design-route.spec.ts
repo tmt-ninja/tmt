@@ -970,7 +970,7 @@ for (const width of [1440, 390])
       await railMenu(page);
       await page
         .locator('.tmt-ui-rail a[data-id="colab"]')
-        .getByText('Colab', { exact: true })
+        .getByText('Work', { exact: true })
         .click();
       await expect(page.locator('.design-workspace')).toHaveCount(0);
       await expect(page).toHaveURL(/\/colab\/$/);

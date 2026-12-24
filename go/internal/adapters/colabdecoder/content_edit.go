@@ -78,8 +78,9 @@ func patchMap(m *crdt.YMap, kind string, before, after object) ([]mutation, erro
 	return ops, nil
 }
 
-// patchText changes the text first and then sets each mark, so that a text with
-// very many marks can be written in several updates.
+// patchText changes the text first and then the marks that differ after that, a
+// limited number at a time, so that a text with very many marks can be written
+// in several updates and one letter typed into it does not set them all again.
 func patchText(text *crdt.YText, old, next object) []mutation {
 	marks := next["marks"].([]any)
 	if old == nil && len(marks) == 0 {
@@ -104,24 +105,61 @@ func patchText(text *crdt.YText, old, next object) []mutation {
 	for i, r := range b {
 		offsets[i+1] = offsets[i] + utf16.RuneLen(r)
 	}
-	removed := len(utf16.Encode(a[left : len(a)-right]))
-	inserted := string(b[left : len(b)-right])
-	reset := crdt.Attributes{}
-	previous, _ := old["marks"].([]any)
-	for _, mark := range previous {
-		reset[asObject(mark)["mark"].(string)] = nil
+	var ops []mutation
+	if string(a) != string(b) {
+		removed := len(utf16.Encode(a[left : len(a)-right]))
+		inserted := string(b[left : len(b)-right])
+		ops = append(ops, mutation{itemBytes + len(inserted), func(tx *crdt.Transaction) {
+			if removed > 0 {
+				text.Delete(tx, offsets[left], removed)
+			}
+			if inserted != "" {
+				text.Insert(tx, offsets[left], inserted, crdt.Attributes{})
+			}
+		}})
 	}
-	ops := []mutation{{itemBytes + len(inserted), func(tx *crdt.Transaction) {
-		if removed > 0 {
-			text.Delete(tx, offsets[left], removed)
+	previous, _ := old["marks"].([]any)
+	had, want := markSpans(previous), markSpans(marks)
+	names := slices.Collect(maps.Keys(want))
+	for name := range had {
+		if want[name] == nil {
+			names = append(names, name)
 		}
-		if inserted != "" {
-			text.Insert(tx, offsets[left], inserted, crdt.Attributes{})
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		changes := changedSpans(had[name], want[name], left, len(a)-right, len(b)-right)
+		for len(changes) > 0 {
+			var delta []crdt.Delta
+			at, size := 0, 0
+			for len(changes) > 0 && size < 16<<10 {
+				c := changes[0]
+				changes = changes[1:]
+				if offsets[c.from] > at {
+					delta = append(delta, crdt.Delta{Op: crdt.DeltaOpRetain, Retain: offsets[c.from] - at})
+				}
+				at = offsets[c.to]
+				delta = append(delta, crdt.Delta{Op: crdt.DeltaOpRetain, Retain: at - offsets[c.from], Attributes: crdt.Attributes{name: c.value}})
+				// A mark is two structs, one at each end, that both name its value.
+				size += 2 * (itemBytes + len(name) + len(appendJSON(nil, c.value)))
+			}
+			ops = append(ops, mutation{size, func(tx *crdt.Transaction) { text.ApplyDelta(tx, delta) }})
 		}
-		if len(reset) > 0 && len(b) > 0 {
-			text.Format(tx, 0, offsets[len(b)], reset)
-		}
-	}}}
+	}
+	return ops
+}
+
+// span is a stretch of a text, in characters, and the value one mark has there:
+// nil where it has none.
+type span struct {
+	from, to int
+	value    any
+}
+
+// markSpans sorts the marks of a checked text by name and place. Those of one
+// name never overlap.
+func markSpans(marks []any) map[string][]span {
+	spans := make(map[string][]span)
 	for _, raw := range marks {
 		mark := asObject(raw)
 		from, _ := mark["from"].(json.Number).Int64()
@@ -130,12 +168,58 @@ func patchText(text *crdt.YText, old, next object) []mutation {
 		if value == nil {
 			value = true
 		}
-		// A mark is two structs, one at each end, that both name its value.
-		ops = append(ops, mutation{2 * (itemBytes + len(appendJSON(nil, mark))), func(tx *crdt.Transaction) {
-			text.Format(tx, offsets[from], offsets[to]-offsets[from], crdt.Attributes{mark["mark"].(string): value})
-		}})
+		name := mark["mark"].(string)
+		spans[name] = append(spans[name], span{int(from), int(to), value})
 	}
-	return ops
+	for _, s := range spans {
+		slices.SortFunc(s, func(a, b span) int { return a.from - b.from })
+	}
+	return spans
+}
+
+// changedSpans is what to set for one mark after the characters from left to
+// oldEnd became those from left to newEnd. The new ones took over what stood
+// before them, so all of them are set.
+func changedSpans(had, want []span, left, oldEnd, newEnd int) []span {
+	var kept []span
+	for _, s := range had {
+		if s.from < left {
+			kept = append(kept, span{s.from, min(s.to, left), s.value})
+		}
+		if s.to > oldEnd {
+			kept = append(kept, span{max(s.from, oldEnd) + newEnd - oldEnd, s.to + newEnd - oldEnd, s.value})
+		}
+	}
+	cuts := []int{left, newEnd}
+	for _, s := range slices.Concat(kept, want) {
+		cuts = append(cuts, s.from, s.to)
+	}
+	slices.Sort(cuts)
+	cuts = slices.Compact(cuts)
+	// valueAt is asked from left to right.
+	valueAt := func(spans *[]span, at int) any {
+		for len(*spans) > 0 && (*spans)[0].to <= at {
+			*spans = (*spans)[1:]
+		}
+		if len(*spans) > 0 && (*spans)[0].from <= at {
+			return (*spans)[0].value
+		}
+		return nil
+	}
+	var changes []span
+	for i := range len(cuts) - 1 {
+		from, to := cuts[i], cuts[i+1]
+		was, is := valueAt(&kept, from), valueAt(&want, from)
+		if was == is && (from < left || from >= newEnd) {
+			continue
+		}
+		if n := len(changes); n > 0 && changes[n-1].to == from && changes[n-1].value == is {
+			changes[n-1].to = to
+		} else {
+			changes = append(changes, span{from, to, is})
+		}
+	}
+	return changes
 }
 
 func contentDoc(inputs [][]byte) (*crdt.Doc, object, error) {

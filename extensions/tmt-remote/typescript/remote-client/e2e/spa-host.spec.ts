@@ -677,7 +677,7 @@ test.describe('the app in a browser', () => {
         for (const expected of [
           /^Search TMT$/,
           /^Home/,
-          /^Colab/,
+          /^Work/,
           /^Design/,
           /^Remote/,
           /^Digest/,

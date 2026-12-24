@@ -1,0 +1,90 @@
+{
+  "id": "QA-137",
+  "title": "A restarted or edited member keeps what it had",
+  "area": "host",
+  "severity": "high",
+  "origin": [
+    8858,
+    9054
+  ],
+  "start": [
+    "Poet, a saved member in its own project folder, with a squad and a task, notes, a checklist item and a question of Ada that waits. For the options variants it was started with an option of the person.",
+    "Fake providers that report through the real TMT hooks; own HOME, store and tmux server. No provider account is used."
+  ],
+  "steps": [
+    "Run `tmt restart Poet`.",
+    "Restart it with another model and effort.",
+    "Restart it with the other tool (`--driver codex`), and back.",
+    "On the board, open Edit agent (`e`) and choose Restart."
+  ],
+  "expect": [
+    "The identity, place, folder, squad, task, notes, checklist and open question are the same after each step.",
+    "The conversation goes on, also when the first tool comes back. The new model and effort are used.",
+    "The options that the person gave at the start stay, or TMT names them and says that they do not."
+  ],
+  "symptom": [
+    "A member comes back without the options of the person, and nothing says so."
+  ],
+  "control": "Before the restart the member runs with the option.",
+  "proof": {
+    "fails_on": [
+      "5.0.0-alpha.936 (fa24af41e2) with Ops alpha.461 for options-claude, options-codex, options-board"
+    ],
+    "passes_on": [
+      "the same for keeps-tmux and keeps-built-in"
+    ],
+    "by": "qa-claude, 3 runs of each"
+  },
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "tmux",
+      "go",
+      "git",
+      "python3"
+    ],
+    "provider": "fake"
+  },
+  "limit_seconds": 240,
+  "run": "restart_keeps.py",
+  "variants": [
+    {
+      "name": "keeps-tmux",
+      "runs": 3,
+      "what": "restart, model and effort, Codex and back, in tmux"
+    },
+    {
+      "name": "keeps-built-in",
+      "runs": 3,
+      "what": "the same in the built-in terminal"
+    },
+    {
+      "name": "options-claude",
+      "runs": 3,
+      "what": "an option of the person, Claude",
+      "open": [
+        9054
+      ]
+    },
+    {
+      "name": "options-codex",
+      "runs": 3,
+      "what": "an option of the person, Codex",
+      "open": [
+        9054
+      ]
+    },
+    {
+      "name": "options-board",
+      "runs": 3,
+      "what": "the same through Edit agent on the board",
+      "open": [
+        9054
+      ]
+    }
+  ],
+  "automated_by": "Go tests cover the steps of a restart, not what the person gave at the start. Not covered here: a change of the squad in the form, and a real Claude or Codex"
+}

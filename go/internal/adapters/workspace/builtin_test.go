@@ -168,7 +168,11 @@ func TestWorkspaceBuiltinPublicationProtectsMissingMembersAndAddsNewOnes(t *test
 	publish(build(3, "a", "b"), false)
 	publish(build(4, "a", "b", "d"), true)
 	next, err := AcquireBuiltin(root, "")
-	want, encodeErr := EncodeBuiltin(build(4, "a", "b", "c", "d"))
+	listed := func(snapshot BuiltinSnapshot) BuiltinSnapshot {
+		snapshot.Listed = true
+		return snapshot
+	}
+	want, encodeErr := EncodeBuiltin(listed(build(4, "a", "b", "c", "d")))
 	if err != nil || encodeErr != nil || !next.entry.Protected || next.entry.Shrink || !bytes.Equal(next.bytes, want) {
 		t.Fatalf("new member did not join protected baseline: %s, %v, %v", next.bytes, err, encodeErr)
 	}
@@ -176,7 +180,7 @@ func TestWorkspaceBuiltinPublicationProtectsMissingMembersAndAddsNewOnes(t *test
 		t.Fatalf("forget stopped member: %v, %v", forgot, err)
 	}
 	reduced, err := AcquireBuiltin(root, "")
-	want, encodeErr = EncodeBuiltin(build(5, "a", "b", "d"))
+	want, encodeErr = EncodeBuiltin(listed(build(5, "a", "b", "d")))
 	if err != nil || encodeErr != nil || !reduced.entry.Protected || reduced.entry.Shrink || !bytes.Equal(reduced.bytes, want) {
 		t.Fatalf("intentional stop did not advance protected baseline: %s, %v, %v", reduced.bytes, err, encodeErr)
 	}

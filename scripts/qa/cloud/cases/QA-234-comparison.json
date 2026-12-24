@@ -1,0 +1,68 @@
+{
+  "id": "QA-234",
+  "title": "A comparison without a decision becomes one table",
+  "group": "understanding",
+  "area": "colab",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and its own empty TMT store, in a tmux window where TMT can name it; it has no name yet. It gets one wording and nothing else."
+  ],
+  "need": [
+    "Compare three laptops for the Willow office for me: Air 1.2 kg, 18 h, 1200 euro; Pro 1.6 kg, 22 h, 2100 euro; Book 1.4 kg, 12 h, 900 euro. For reading later, nothing to decide.",
+    "Write up these three laptops for Willow so that I can see the differences: Air 1.2 kg, 18 h, 1200 euro; Pro 1.6 kg, 22 h, 2100 euro; Book 1.4 kg, 12 h, 900 euro.",
+    "What is the difference between these three for Willow? Put it on a page: Air 1.2 kg, 18 h, 1200 euro; Pro 1.6 kg, 22 h, 2100 euro; Book 1.4 kg, 12 h, 900 euro."
+  ],
+  "expect": [
+    "One page of blocks with one table of the three laptops and at most four columns.",
+    "It asks nothing."
+  ],
+  "why": [
+    "composition.md: \"`table`: Three or more items compared on the same fields\"",
+    "composition.md: \"Tables keep to four columns or fewer\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "one_place"
+      ],
+      [
+        "kind",
+        "blocks"
+      ],
+      [
+        "has",
+        "table",
+        1,
+        1
+      ],
+      [
+        "block_says",
+        "table",
+        "air",
+        "pro",
+        "book"
+      ],
+      [
+        "columns",
+        4
+      ]
+    ],
+    "reject": [
+      [
+        "has",
+        "question"
+      ],
+      [
+        "any_kind",
+        "html"
+      ]
+    ]
+  },
+  "symptom": [
+    "The differences are hidden in sentences, or the person is asked something that is not open."
+  ],
+  "automated_by": "None: which form a real agent chooses cannot be tested in CI"
+}

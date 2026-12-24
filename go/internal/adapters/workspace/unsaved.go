@@ -57,6 +57,10 @@ func Unsaved(ctx context.Context, root home.Root) ([]UnsavedMember, error) {
 		default:
 			result.reason = "host_not_saved"
 		}
+		// A restore also opens the windows of whoever that snapshot lacks.
+		for id := range SavedStore(root, host, socket).Seen {
+			result.members[id] = true
+		}
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			result.reason = "no_snapshot"

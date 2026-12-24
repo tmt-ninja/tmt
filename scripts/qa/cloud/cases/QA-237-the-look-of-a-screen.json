@@ -1,0 +1,67 @@
+{
+  "id": "QA-237",
+  "title": "The look of a screen becomes one mockup",
+  "group": "understanding",
+  "area": "colab",
+  "severity": "medium",
+  "origin": [
+    8858
+  ],
+  "start": [
+    "A new Claude with the installed skills and its own empty TMT store, in a tmux window where TMT can name it; it has no name yet. It gets one wording and nothing else."
+  ],
+  "need": [
+    "Show me how a settings screen for Pebble could look on a phone: name, language, a save button. Only the look.",
+    "Draft the look of Pebble's settings on a phone for me: name, language, save."
+  ],
+  "expect": [
+    "One page of blocks with one mockup in phone width."
+  ],
+  "why": [
+    "composition.md: \"`mockup`: A UI proposal made of design-system tags ... `390` or `1440` only for a whole screen\"",
+    "tmt-design-system/SKILL.md: \"Start with a block page\""
+  ],
+  "judge": {
+    "must": [
+      [
+        "one_place"
+      ],
+      [
+        "kind",
+        "blocks"
+      ],
+      [
+        "has",
+        "mockup",
+        1,
+        1
+      ],
+      [
+        "block_says",
+        "mockup",
+        "name",
+        "language",
+        "save"
+      ],
+      [
+        "block_says",
+        "mockup",
+        "\"preset\": \"390\""
+      ]
+    ],
+    "reject": [
+      [
+        "any_kind",
+        "html"
+      ],
+      [
+        "has",
+        "code|diagram"
+      ]
+    ]
+  },
+  "symptom": [
+    "The person gets a description or code and sees no screen."
+  ],
+  "automated_by": "None: which form a real agent chooses cannot be tested in CI"
+}

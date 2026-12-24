@@ -1529,12 +1529,14 @@ async function loadShellAnswer(address) {
 }
 /**
 * The one rail (spec c5ccd17a): the same items in the same order on every page, whatever module
-* hosts it. A module the composed answer does not describe stays, dimmed, with the reason.
+* hosts it. A module the composed answer does not describe stays, dimmed, with the reason. Each
+* `label` is the word the module's own description uses, so the pill does not change its width when
+* the answer comes.
 */
 var RAIL = [
 	{
 		id: "colab",
-		label: "Colab",
+		label: "Work",
 		icon: "file-text",
 		path: "/colab/"
 	},
@@ -1869,7 +1871,7 @@ function mountShell(root, view, select, layerHost) {
 		pairing.href = remoteHref();
 		const live = remote?.kind === "confirmed" ? remote.liveSessions : 0;
 		pairingText.textContent = `${paired ? "Paired" : "Not paired"}${live ? ` · ${live} live ${live === 1 ? "session" : "sessions"}` : ""}`;
-		openDot.hidden = !paired;
+		openDot.toggleAttribute("data-paired", paired);
 		open.setAttribute("aria-description", paired ? "Paired" : "Not paired");
 	};
 	pairing.onclick = (event) => {

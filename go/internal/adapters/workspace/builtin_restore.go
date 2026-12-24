@@ -27,8 +27,9 @@ func PrepareBuiltinRestore(root home.Root, selector, expect string) (BuiltinRest
 	}
 	smaller := document.baseline != nil && (document.entry.Panes < int(document.baseline.Panes) ||
 		document.entry.Agents < int(document.baseline.Agents))
-	explicitDigest := expect != "" && (selector != "" || document.entry.Generation == nil)
-	return BuiltinRestoreChoice{document: document, RequiresConsent: smaller && !explicitDigest}, nil
+	// Without a selector the list of owed members adds whoever this one lacks.
+	covered := expect != "" || selector == "" && document.entry.Generation != nil
+	return BuiltinRestoreChoice{document: document, RequiresConsent: smaller && !covered}, nil
 }
 
 func (choice BuiltinRestoreChoice) Selection() (SnapshotEntry, *Generation) {

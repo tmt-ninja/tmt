@@ -4,6 +4,7 @@ import type { PageRouting } from './page-routing.js';
 import type { MountMockup } from './structured-page.js';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ImageDownload } from './image-download.js';
+import { pageMarkup } from './page-markup.js';
 import { followedSystem, readerDesignSystem, type DesignSystemSource } from './design-system.js';
 import { mountRenderer, sourceFrameKey } from './renderer.js';
 import type {
@@ -139,7 +140,7 @@ export function usePageRenderer({
   const frameKey = useMemo(() => sourceFrameKey(renderSource), [renderSource]);
   const [remounts, setRemounts] = useState(0);
   // A page that follows a design system's draft (#5967) redraws when the draft changes.
-  const followed = useMemo(() => followedSystem(renderSource), [renderSource]);
+  const followed = useMemo(() => followedSystem(pageMarkup(renderSource)), [renderSource]);
   const [drafts, setDrafts] = useState(0);
   useEffect(
     () =>
@@ -363,14 +364,15 @@ export function useMockupMount(
     (frameHost, source, signal, theme, onReady, fit, onFitWidth, onEscape) => {
       // Keep a ref-counted follow on any custom design-system draft so mockups on the page share
       // one compiled draft and doc cache instead of compiling per frame (#8043).
-      const followed = followedSystem(source);
+      const page = pageMarkup(source);
+      const followed = followedSystem(page);
       let stopFollow = followed ? designSystems?.watch(followed, () => {}) : undefined;
       const releaseFollow = () => {
         stopFollow?.();
         stopFollow = undefined;
       };
       signal.addEventListener('abort', releaseFollow, { once: true });
-      return mountRenderer(frameHost, source, {
+      return mountRenderer(frameHost, page, {
         signal,
         images: imageInput.current,
         fitContent: true,

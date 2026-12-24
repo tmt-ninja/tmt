@@ -66,6 +66,15 @@ func (c Catalogue) Preferred() (Generation, bool) {
 	return Generation{}, false
 }
 
+func (c Catalogue) newestWithAgents() (Generation, bool) {
+	for _, entry := range slices.Backward(c.Entries) {
+		if entry.Agents != 0 {
+			return entry, true
+		}
+	}
+	return Generation{}, false
+}
+
 // defaults are the generations a choice without a selector may use, in order:
 // the preferred one, then every other one with agents, newest first. A bad file
 // must not hide the good ones that were kept beside it.

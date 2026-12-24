@@ -48,8 +48,15 @@ for (const renderer of ['react', 'native', 'hosted'])
         await observe(page, 'zero');
         await expect(pairing).toHaveText('Paired');
         // Unconfirmed, only the owner's answer says paired; the hosted fixture has none.
+        // Remote's own sheet takes the room of everything that is `hidden`.
+        await page.addStyleTag({ content: '[hidden] { display: none !important; }' });
+        const paired = await opener.boundingBox();
         await observe(page, 'unknown');
         await expect(pairing).toHaveText(renderer === 'hosted' ? 'Not paired' : 'Paired');
+        // The pairing is known after the first frame: the dot comes without moving the bar.
+        if (renderer === 'hosted')
+          await expect(opener.locator('.tmt-ui-shell-open-dot')).toBeHidden();
+        expect(await opener.boundingBox()).toEqual(paired);
         // Hidden with the menu once search opens; it still mirrors the dialog's state.
         const search = menu(page).getByRole('button', {
           name: 'Search TMT',

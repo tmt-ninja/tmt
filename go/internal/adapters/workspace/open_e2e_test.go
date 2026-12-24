@@ -117,8 +117,8 @@ func (w *restoreWorld) endLeftovers() {
 }
 
 // A person whose computer restarted types one command. The newest snapshot lacks
-// a session closed before that (#8732 row 15): the screen says that a fuller one
-// exists, and picking another workspace has the whole team marked.
+// a session closed before that (#8732 row 15): the screen says that its members
+// come back too, and picking another workspace has the whole team marked.
 func TestAPersonPicksTheFullerWorkspaceWithoutFlags(t *testing.T) {
 	withScaleTeam(t, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
 		before := team.place()
@@ -142,14 +142,19 @@ func TestAPersonPicksTheFullerWorkspaceWithoutFlags(t *testing.T) {
 			}
 		}
 		w.tmux("send-keys", "-t", "=0:0", shellWord(w.rt.executable)+" workspace restore; echo exit=$?", "Enter")
-		// The event that saved it may have named one pane more.
-		step("a fuller workspace has 2", "")
+		step("had ended before the last save", "")
 		step("4  another saved workspace", "4")
 		w.tmux("send-keys", "-t", "=0:0", "Enter")
 		step("(most complete)", "Enter")
 		step("22 members will start", "Enter")
 		step("\nexit=", "")
 		shown := screen()
+		if strings.Contains(shown, "still starting") {
+			for _, pane := range strings.Fields(w.tmux("list-panes", "-a", "-F", "#{pane_id}")) {
+				t.Logf("pane %s:\n%s", pane, strings.TrimSpace(w.tmux("-u", "capture-pane", "-p", "-t", pane)))
+			}
+			t.Logf("the members:\n%s", w.run(restoreRun{outside: true}, "ls", "--json").Stdout)
+		}
 		// The anchor never had an agent. A save that holds it says so with exit 1.
 		if want := map[bool]string{true: "\nexit=1", false: "\nexit=0"}[strings.Contains(shown, "anchor (tmux)")]; !strings.Contains(shown, want) {
 			t.Errorf("the restore did not end with %q", want)

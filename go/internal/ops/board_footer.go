@@ -224,7 +224,11 @@ func (a *boardApp) agentsLegend() (keys, tail []keyHint, ok bool) {
 	keys = append(keys, a.heldHint()...)
 	if enter := bindings["enter"]; enter != nil && a.rowAllows(enter) &&
 		!(enter.UI != nil && (enter.UI.action == "PaneTalk" || enter.UI.action == "PaneMeasure" || uiIs(enter, "Quit", "Help", "KeepReply"))) {
-		keys = append(keys, keyHint{"⏎", a.hintWord(enter)})
+		word := a.hintWord(enter)
+		if a.formOpen() {
+			word = "form"
+		}
+		keys = append(keys, keyHint{"⏎", word})
 	}
 	var row [][3]string
 	selected := a.workspace.Selected
@@ -282,7 +286,7 @@ func (a *boardApp) agentsLine(width int) ([]keyHint, bool) {
 	if hintText(fitted) == hintText(complete) && a.moving == nil && a.selectedMember() != nil {
 		at := -1
 		for index, hint := range fitted {
-			if hint.key == "⏎" && hint.label == "talk" {
+			if hint.key == "⏎" && (hint.label == "talk" || hint.label == "form") {
 				at = index + 1
 				break
 			}
@@ -535,6 +539,10 @@ func helpOnly(action *Action) bool {
 // owns it (footer.rs workspace_pairs). The Activity legend and the usage
 // chart's keys join with their owners.
 func (a *boardApp) workspacePairs(width int) []keyHint {
+	formTakes, own := a.formFooter()
+	if own != nil {
+		return fitHints(own, nil, width)
+	}
 	bindings := a.bindings()
 	pane, shown := a.focusedPane()
 	replies := shown && pane == PaneReplies
@@ -546,7 +554,7 @@ func (a *boardApp) workspacePairs(width int) []keyHint {
 	for _, event := range sortedEvents(bindings) {
 		action := bindings[event]
 		switch {
-		case event == "click" || event == "double-click", helpOnly(action),
+		case event == "click" || event == "double-click", helpOnly(action), formTakes != nil && formTakes(event),
 			uiIs(action, "ScrollUp", "ScrollDown") && (replies || a.isFramed()),
 			action.UI != nil && (!footerHint(action) || uiIs(action, "KeepReply")),
 			uiIs(action, "Agents", "Activity", "First", "Last", "PageUp", "PageDown", "ScrollTop", "ScrollBottom", "ScrollPageUp", "ScrollPageDown", "OpenWeb"),
@@ -568,7 +576,10 @@ func (a *boardApp) workspacePairs(width int) []keyHint {
 		return rank(entries[i]) < rank(entries[j])
 	})
 	var hints, tail []keyHint
-	if replies {
+	if formTakes != nil {
+		tail = append(tail, keyHint{"←", "list"})
+	}
+	if replies && (formTakes == nil || !formTakes("esc")) {
 		tail = append(tail, keyHint{"Esc", "back"})
 	}
 	if a.workspace.Query != "" {

@@ -18,6 +18,7 @@ import {
   type PageLine,
 } from './page-channel.js';
 import type { CommentView, ThreadAnchor, ThreadView } from './thread-records.js';
+import { guestText } from './share-strings.js';
 import { text } from './strings.js';
 import type { PageBinding } from './transport.js';
 
@@ -447,8 +448,8 @@ export class GuestSession {
       return this.#upload(input, until, false);
     }
     if (code === 'FILES_FULL') throw new BlockFileRefused(text.guest.filesFull);
-    if (code === 'SHARE_VIEW_ONLY') throw new BlockFileRefused(text.guest.fileViewOnly);
-    if (code === 'SHARE_DISK') throw new BlockFileRefused(text.guest.fileDisk);
+    if (code === 'SHARE_VIEW_ONLY') throw new BlockFileRefused(guestText.fileViewOnly);
+    if (code === 'SHARE_DISK') throw new BlockFileRefused(guestText.fileDisk);
     throw new AttachmentUploadError({ kind: 'refused', reason: 'unavailable' });
   }
 

@@ -1,6 +1,7 @@
 package colabschema
 
 import (
+	"bytes"
 	"cmp"
 	"slices"
 )
@@ -105,16 +106,31 @@ func tableRows(blocks fieldsMap, table string) (n int) {
 }
 
 // WithinPageLimits refuses a page with too many blocks or too much in them,
-// deleted ones included, as ValidateBlocks does.
-func WithinPageLimits(blocks, bytes int) error {
+// deleted ones included, as ValidateBlocks
+// does. A page that is larger already may shrink.
+func WithinPageLimits(blocks, size, before int) error {
 	if blocks > maxBlocks {
 		return tooManyBlocks(blocks)
 	}
-	if bytes > blockDocumentBytes {
+	if size > max(before, blockDocumentBytes) {
 		return errBlockLimit
 	}
 	return nil
 }
 
-// PartBytes is what a block adds to the page's size.
-func PartBytes(id string, encoded int) int { return encoded + len(id) + len(`"":,`) }
+// markBytes is what a mark counts for besides its encoding: it takes more room
+// and time to write back than text of its length, so a page can hold fewer.
+const markBytes = 128
+
+// PartBytes is what a block on the page adds to its size.
+func PartBytes(id string, encoded []byte) int {
+	return partBytes(id, encoded, markBytes)
+}
+
+// TrashBytes is what a deleted block still adds to it. Its marks are written
+// back as well, but count half, so that deleting makes room.
+func TrashBytes(id string, encoded []byte) int { return partBytes(id, encoded, markBytes/2) }
+
+func partBytes(id string, encoded []byte, mark int) int {
+	return len(encoded) + len(id) + len(`"":,`) + mark*bytes.Count(encoded, []byte(`"mark":`))
+}

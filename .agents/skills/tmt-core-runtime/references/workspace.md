@@ -24,12 +24,14 @@ hosts without a capture port skip.
 
 The built-in host has its own store ([contract](../../../../contracts/workspace-v1.md#built-in-host-snapshots)).
 The workspace adapter picks the directory and applies each document kind's
-codec, counts and shrink judgment. Publication, index, retention, named saves
+codec and counts. Publication, index, retention, named saves
 and selection have shared rules and the tmux store's bytes are pinned by tests.
 Built-in capture reads the bound built-in identities through the same read-only projection and
 checks each member through the host adapter. The built-in snapshot owns its
-shrink rule, baseline merge and explicit-stop removal. Stop and rm update
-recovery after their own effect.
+baseline merge, which only older releases need.
+`owed.go` owns the list of [owed members](../../../../contracts/workspace-v1.md#owed-members) for both
+hosts: each save judges its shrink by it and then takes the save in, and `loadOwed` makes it again when it is missing, damaged or behind. Stop, unbind and rm
+go through `ForgetMember` after their own effect; restart does not.
 Built-in restore (`go/internal/cli/workspace_builtin_restore.go`) is a sequential loop over the
 recorded members: it rechecks each through `builtin_member_check` (that member alone, on
 the host it is bound to now) and `member_plan` at that member's turn and starts it only by running ordinary `tmt resume --host pty` as a bounded child
@@ -45,7 +47,7 @@ named save continues to copy that legacy projection byte-for-byte. Recovery
 content equality excludes capture time, so no-change publication preserves
 recovery bytes and timestamps. The pure Core catalogue retains recent distinct
 generations, the fullest of each recent hour and day, and the protected baseline.
-It owns the bound and shrink classification; IO callers do not duplicate them.
+It owns the bound; the list of owed members decides what is a shrink.
 Existing v1 history remains readable within the contract's admission bound and
 is trimmed on the next changed publication, preserving no-write reads and unchanged captures.
 

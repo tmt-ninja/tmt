@@ -16,7 +16,7 @@ func TestLaunchModelsUsesOnlyListedSlugsInCacheOrder(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", home)
 	models, fromProvider, err := LaunchModels()
-	if err != nil || fromProvider || len(models) != 8 {
+	if err != nil || fromProvider || len(models) != 11 || models[0] != "gpt-6.3-astra" {
 		t.Fatalf("missing cache: %v, %v, %v", models, fromProvider, err)
 	}
 	fallback := models

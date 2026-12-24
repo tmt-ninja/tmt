@@ -53,6 +53,12 @@ export function ReviewCard({
   }, [outcome]);
   const working = outcome?.state === 'working';
   const closed = state.kind === 'closed';
+  // The recorded note takes the place of its field at once. With both, the card grows and then
+  // shrinks when the agent is told, and a press on the next section can miss its button.
+  if (working && changing && state.kind === 'changes' && state.note === change.trim()) {
+    setChanging(false);
+    setChange('');
+  }
   // Work in flight fences every action without greying it; only the one pressed carries the mark,
   // in a slot every action reserves, so nothing moves when the mark shows.
   const [pressed, setPressed] = useState<string>();

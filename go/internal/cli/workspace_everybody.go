@@ -35,8 +35,8 @@ type restorePart struct {
 	// elsewhere is the same snapshot for another host, where the pane of a
 	// member that a newer snapshot opens would only be an empty tab.
 	elsewhere workspace.Source
-	// fuller is a snapshot of the same store that holds more members.
-	fuller *savedChoice
+	// note is who else the store knows; the first part of a store carries it.
+	note workspace.StoreNote
 	// failure is why this part cannot open; it never stops the others.
 	failure *output.Failure
 }
@@ -61,12 +61,13 @@ type everybody struct {
 	parts []restorePart
 	// later are saved tmux servers that this restore only names.
 	later []restorePart
+	// notOpened are plain windows that only the newest workspace of a server has.
+	notOpened []*workspace.WindowsNotOpened
 	// noAgents says that a snapshot was found but none holds a member.
 	noAgents bool
 }
 
-// findEverybody reads every store. Each member belongs to the newest snapshot
-// that holds it, so nobody is started twice.
+// findEverybody reads every store.
 func (app application) findEverybody(root home.Root, asked bool) everybody {
 	var found everybody
 	var servers []restorePart
@@ -104,17 +105,59 @@ func (app application) findEverybody(root home.Root, asked bool) everybody {
 		found.parts = append(found.parts, restorePart{source: workspace.Source{Host: "pty"},
 			failure: workspaceSnapshotFailure(err, "WORKSPACE_RESTORE_UNAVAILABLE", false)})
 	}
-	slices.SortStableFunc(found.parts, newest)
+	found.withRest(root)
+	return found
+}
 
-	choices, _ := savedChoices(root)
-	claimed := make(map[string]bool)
-	kept := found.parts[:0]
+// withRest adds the owed members that the first workspace of each store lacks.
+// Each member belongs to the store that saw it last, and there to its newest
+// workspace, so nobody is started twice.
+func (e *everybody) withRest(root home.Root) {
+	found := e
+	var parts []restorePart
+	seen := make(map[string]uint64)
 	for _, part := range found.parts {
+		if part.failure == nil {
+			part.note = workspace.SavedStore(root, part.source.Host, part.source.Socket)
+			for id, at := range part.note.Seen {
+				seen[id] = max(seen[id], at)
+			}
+		}
+		parts = append(parts, part)
+		if part.failure == nil {
+			more := workspace.Rest(root, part.source)
+			if left := workspace.NotOpened(root, part.source, more); left != nil {
+				found.notOpened = append(found.notOpened, left)
+			}
+			for _, rest := range more {
+				parts = append(parts, restorePart{source: rest, note: workspace.StoreNote{Seen: part.note.Seen}})
+			}
+		}
+	}
+	// The first workspace of a store opens before the rest of it joins.
+	slices.SortStableFunc(parts, func(a, b restorePart) int {
+		if a.source.Document.Rest != b.source.Document.Rest {
+			if a.source.Document.Rest {
+				return 1
+			}
+			return -1
+		}
+		return cmp.Compare(b.savedAt(), a.savedAt())
+	})
+	claimed := make(map[string]bool)
+	kept := parts[:0]
+	for _, part := range parts {
 		if part.failure != nil {
 			kept = append(kept, part)
 			continue
 		}
 		saved := len(part.source.Members())
+		moved := make(map[string]bool)
+		for _, member := range part.source.Members() {
+			at, listed := part.note.Seen[member.ID]
+			moved[member.ID] = listed && at < seen[member.ID]
+		}
+		part.source = part.source.Without(moved, part.source.Host == "tmux")
 		part.elsewhere = part.source.Without(claimed, false)
 		part.source = part.source.Without(claimed, part.source.Host == "tmux")
 		if part.members = part.source.Members(); len(part.members) == 0 {
@@ -124,15 +167,9 @@ func (app application) findEverybody(root home.Root, asked bool) everybody {
 		for _, member := range part.members {
 			claimed[member.ID] = true
 		}
-		for _, choice := range choices {
-			if choice.fullest && choice.host == part.source.Host && choice.socket == part.source.Socket && choice.entry.Agents > saved {
-				part.fuller = &choice
-			}
-		}
 		kept = append(kept, part)
 	}
 	found.parts = kept
-	return found
 }
 
 // ownTmuxSocket is the server the caller's pane is in, or nothing.
@@ -254,6 +291,12 @@ func (e everybody) missingMembers(rows []bindingPresence, outcomes map[string]me
 			saved = append(saved, missing)
 		}
 	}
+	doubted := make(map[string]bool)
+	for _, part := range e.parts {
+		for _, member := range part.note.Doubted {
+			doubted[member.ID] = true
+		}
+	}
 	servers := make(map[string]bool)
 	for _, part := range e.later {
 		servers[part.source.Socket] = true
@@ -282,6 +325,9 @@ func (e everybody) missingMembers(rows []bindingPresence, outcomes map[string]me
 			missing.Reason, missing.Message = "not_in_snapshot", "it is not in the snapshot"
 		default:
 			missing.Reason, missing.Message = "host_not_saved", flavor.Binary+" does not save members of this host"
+		}
+		if doubted[string(row.identity.ID)] && row.conflict == nil {
+			missing.Reason, missing.Message = "maybe_taken_out", "only an older saved workspace holds it, so it may have been taken out on purpose"
 		}
 		others = append(others, missing)
 	}
@@ -384,11 +430,43 @@ func savedAge(at uint64) string {
 	return clistyle.RelativeTime(time.Duration(max(0, wallClock{}.NowMs()-int64(at))) * time.Millisecond)
 }
 
-func (p restorePart) fullerText() string {
-	if p.fuller == nil {
+func (p restorePart) damagedText() string {
+	if p.note.Damaged == "" {
 		return ""
 	}
-	return fmt.Sprintf("a fuller workspace has %s, saved %s", counted(p.fuller.entry.Agents, "member", "members"), savedAge(p.fuller.entry.CapturedAtMs))
+	return "the list of its members could not be read and was made again from the saved workspaces: " + p.note.Damaged
+}
+
+// endedMember is a saved member that no longer ran when its host was saved.
+type endedMember struct {
+	IdentityID core.IdentityID `json:"identityId"`
+	Name       string          `json:"name"`
+	NextStep   string          `json:"nextStep"`
+}
+
+func (e everybody) ended() []endedMember {
+	var ended []endedMember
+	for _, part := range e.parts {
+		for _, member := range part.members {
+			if member.Ended {
+				ended = append(ended, endedMember{core.IdentityID(member.ID), member.Name, flavor.Binary + " stop " + core.CommandWord(member.Name)})
+			}
+		}
+	}
+	return ended
+}
+
+func (m endedMember) line() string {
+	return fmt.Sprintf("  %s had ended before the last save. To leave it out of every restore, run %s\n", clistyle.Escape(m.Name), clistyle.Escape(m.NextStep))
+}
+
+func (e everybody) notOpenedText() string {
+	var text strings.Builder
+	for _, left := range e.notOpened {
+		fmt.Fprintf(&text, "Not opened: %s without a member, which only the workspace saved %s had (%s).\n",
+			counted(left.Windows, "window", "windows"), savedAge(left.CapturedAtMs), left.Generation)
+	}
+	return text.String()
 }
 
 func (p restorePart) unreadableText() string {
@@ -443,7 +521,7 @@ func (r everybodyReport) Human(w io.Writer) error {
 		if err := report.Human(&text); err != nil {
 			return err
 		}
-		for _, note := range []string{r.parts[i].unreadableText(), r.parts[i].fullerText()} {
+		for _, note := range []string{r.parts[i].unreadableText(), r.parts[i].damagedText()} {
 			if note != "" {
 				fmt.Fprintf(&text, "  %s: %s\n", r.parts[i].origin(), note)
 			}
@@ -465,9 +543,13 @@ func (r everybodyReport) Human(w io.Writer) error {
 			text.WriteString(member.line())
 		}
 	}
+	for _, member := range r.found.ended() {
+		text.WriteString(member.line())
+	}
 	if others := othersText(r.others); others != "" {
 		text.WriteString("Also not running:\n" + others)
 	}
+	text.WriteString(r.found.notOpenedText())
 	if r.stopped {
 		text.WriteString(restoreStoppedText)
 	}
@@ -511,7 +593,13 @@ func (r everybodyReport) JSON() any {
 		others = append(others, notOpenedDocument{part.source.Host, part.source.Socket, "not_opened", len(part.source.Members()), laterCommand(part)})
 	}
 	missing := append(append([]missingMember{}, r.saved...), r.others...)
-	return joinedDocument{r.reports[r.primary].JSON(), others, missing, r.unchecked}
+	var damaged []string
+	for _, part := range r.parts {
+		if part.note.Damaged != "" {
+			damaged = append(damaged, part.note.Damaged)
+		}
+	}
+	return joinedDocument{r.reports[r.primary].JSON(), others, missing, r.unchecked, r.found.ended(), damaged, r.found.notOpened}
 }
 
 // joinedDocument appends members to a finished document, in its own order.
@@ -520,6 +608,9 @@ type joinedDocument struct {
 	others    []any
 	missing   []missingMember
 	unchecked string
+	ended     []endedMember
+	damaged   []string
+	notOpened []*workspace.WindowsNotOpened
 }
 
 func (d joinedDocument) MarshalJSON() ([]byte, error) {
@@ -531,7 +622,11 @@ func (d joinedDocument) MarshalJSON() ([]byte, error) {
 		Others    []any           `json:"others"`
 		Missing   []missingMember `json:"missing"`
 		Unchecked string          `json:"missingUnknown,omitempty"`
-	}{d.others, d.missing, d.unchecked})
+		Ended     []endedMember   `json:"endedBefore,omitempty"`
+		Damaged   []string        `json:"damagedLists,omitempty"`
+
+		NotOpened []*workspace.WindowsNotOpened `json:"windowsNotOpened,omitempty"`
+	}{d.others, d.missing, d.unchecked, d.ended, d.damaged, d.notOpened})
 	if err != nil {
 		return nil, err
 	}
@@ -665,9 +760,13 @@ func (app application) describe(ctx context.Context, root home.Root, out io.Writ
 			fmt.Fprintf(out, ", with %s", counted(plan.Others, "plain shell or TMT command", "plain shells and TMT commands"))
 		}
 		fmt.Fprintln(out)
-		notes := append([]string{part.unreadableText(), part.fullerText()}, plan.Waiting...)
+		notes := append([]string{part.unreadableText(), part.damagedText()}, plan.Waiting...)
 		var unnamed []string
 		for _, member := range part.members {
+			if member.Ended {
+				notes = append(notes, member.Name+" had ended before the last save. To leave it out of every restore, run "+
+					flavor.Binary+" stop "+core.CommandWord(member.Name))
+			}
 			if member.Unnamed {
 				unnamed = append(unnamed, member.Name)
 			} else if member.Unverified {

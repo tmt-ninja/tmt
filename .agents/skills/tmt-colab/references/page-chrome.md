@@ -87,7 +87,8 @@ Every Colab page route (an open page, its opening frame, a shell page) uses the
 scrolled; Work and section routes keep the standard bar. On a page route the bar reserves no background and no rule, content passes under the bare
 bar area, and only the pill, the tabs and the state chip keep their own opaque fill (Ben, 12-02).
 The bar names no project; the meta line's label chips do. The page's tab carries its icon and title
-at all times, so the pill keeps to its module (#8814). When the page heading passes above the bar, a
+at all times, so the pill keeps to its module (#8814). Its tabs take another order by drag, keyboard or
+a listed row's menu (#8819). When the page heading passes above the bar, a
 chip at the bar's right end shows the meta line's computed state and live to-do count, on a phone
 their dot and number, until the heading comes back into view. Its place is always kept. A mount
 without document tabs joins the icon, ticket, title and state into the pill instead. On a phone, the

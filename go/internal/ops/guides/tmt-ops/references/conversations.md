@@ -44,8 +44,8 @@ The command menu also offers Copy command and Show full.
 
 ## Conversation and message editing
 
-Talk also lists messages from other agents and from an unknown sender, such as
-`tmt talk` in a plain shell, while they wait for delivery: the newest 20, with a
+Talk also lists messages from other agents and from a sender without an identity,
+such as `tmt talk` in a plain shell, while they wait for delivery: the newest 20, with a
 count of the older ones.
 
 The workspace shows the selected agent's conversation in its Auto/Side/Stack

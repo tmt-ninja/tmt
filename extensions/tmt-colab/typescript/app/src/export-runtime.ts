@@ -13,19 +13,20 @@ import {
   hasRuntimeMarker,
   wantsReact,
 } from './page-runtime.js';
+import { pageMarkup, type PageMarkup } from './page-markup.js';
 import { usesDesign, type StandaloneDesignSystem, type StandaloneRequest } from './standalone.js';
 
 /** The design system a page pins (#6157), resolved and verified as the frame resolves it, with the
  * runtime its copy carries; or why it cannot be carried. A draft-following page carries the draft
  * it resolved, locked by `lock` to what the author saw. */
 async function pinnedDesignSystem(
-  source: string,
+  page: PageMarkup,
   base: string,
   from: DesignSystemSource | undefined,
 ): Promise<
   StandaloneDesignSystem | { reason: Extract<StandaloneRequest, { reason: string }>['reason'] }
 > {
-  const pin = designSystemPin(source);
+  const pin = designSystemPin(page);
   if (!pin || !from) return { reason: 'design-unknown-release' };
   const bundle = await pinnedBundle(pin, from);
   if ('failure' in bundle)
@@ -41,7 +42,7 @@ async function pinnedDesignSystem(
     bundle: JSON.stringify(bundle),
     pin: pin.lock ? `${pin.system}@${pin.lock.version}#${pin.lock.hash}` : pin.system,
     lock: `${bundle.version}#${bundle.hash}`,
-    prose: !hasRuntimeMarker(source),
+    prose: !hasRuntimeMarker(page),
     ...runtime,
   };
 }
@@ -60,9 +61,10 @@ export async function standaloneRequest(
   designSystems?: DesignSystemSource,
 ): Promise<StandaloneRequest | undefined> {
   if (page.pageType === 'shell') return undefined;
-  const namedDesign = namesDesignSystem(page.source);
+  const markup = pageMarkup(page.source);
+  const namedDesign = namesDesignSystem(markup);
   // A pinned design system brings every chunk, which serves a React page as well.
-  const react = !namedDesign && wantsReact(page.source);
+  const react = !namedDesign && wantsReact(markup);
   const wantsDesign = usesDesign(page.source);
   const base = rendererBase();
   // An exported page has no parent to send it chunks: a React page carries all of them, any other
@@ -79,7 +81,7 @@ export async function standaloneRequest(
           };
         }),
     wantsDesign ? loadDesign(base) : undefined,
-    namedDesign ? pinnedDesignSystem(page.source, base, designSystems) : undefined,
+    namedDesign ? pinnedDesignSystem(markup, base, designSystems) : undefined,
   ]);
   if (runtime.status === 'rejected') return { reason: 'runtime-unavailable' };
   if (design.status === 'rejected') return { reason: 'design-unavailable' };

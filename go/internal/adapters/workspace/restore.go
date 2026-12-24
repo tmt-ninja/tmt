@@ -118,6 +118,14 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 		}
 		revival = prepareRevival(snapshot, records, executable)
 		skipRunningMembers(ctx, revival, records, running)
+		if r.document.Rest {
+			// A window without anybody to start would only be an empty shell.
+			snapshot, _ = snapshot.only(func(id string) bool {
+				return slices.ContainsFunc(revival, func(row preparedRevival) bool {
+					return len(row.argv) != 0 && row.saved.Identity != nil && row.saved.Identity.ID == id
+				})
+			})
+		}
 	}
 	caller := ctx
 	ctx = context.WithoutCancel(ctx)
@@ -139,13 +147,13 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 		}
 		live = append(live, row)
 	}
-	sessions, err := planRestoreSessions(snapshot, live, host.Process() == snapshot.Server.Process)
+	sessions, err := planRestoreSessions(snapshot, live, host.Process() == snapshot.Server.Process, r.document.Rest)
 	if err != nil {
 		return LayoutRestoreResult{}, err
 	}
 	state := restoreApplication{
 		progress: r.Progress, stopped: func() bool { return caller.Err() != nil },
-		host: host, snapshot: snapshot, owned: make(map[string]tmux.RestoredTarget),
+		host: host, snapshot: snapshot, sameServer: host.Process() == snapshot.Server.Process, owned: make(map[string]tmux.RestoredTarget),
 		windows: make(map[string]restoreWindow, len(r.windows)),
 		result: LayoutRestoreResult{Sessions: []RestoreSessionResult{}, Windows: []RestoreCoordinate{},
 			Panes: []RestoreCoordinate{}, Fallbacks: []RestoreFallback{}, Failures: []string{}},
@@ -241,9 +249,11 @@ func restoreSessionFailure(row RestoreSessionResult, failed []error) string {
 type restoreApplication struct {
 	host     *tmux.WorkspaceRestoreHost
 	snapshot Snapshot
-	windows  map[string]restoreWindow
-	owned    map[string]tmux.RestoredTarget
-	idle     map[string]bool
+	// sameServer says that the server which was saved still runs.
+	sameServer bool
+	windows    map[string]restoreWindow
+	owned      map[string]tmux.RestoredTarget
+	idle       map[string]bool
 	// targets are the panes this restore opened, and adopted those that an
 	// earlier one opened in a session it did not finish.
 	targets, adopted map[string]tmux.RestoredTarget
@@ -350,6 +360,10 @@ func (r *restoreApplication) applySession(ctx context.Context, plan restoreSessi
 				break
 			}
 		}
+	}
+	if plan.joins {
+		result.Action = "completed"
+		return
 	}
 	if err := r.host.MarkSession(ctx, anchor, restoredFrom(r.snapshot.Server, plan.recorded.ID)); err != nil {
 		r.fail(ctx, "it could not be marked as complete", err)
@@ -730,6 +744,10 @@ func (r *restoreApplication) revivePane(ctx context.Context, root home.Root, row
 	target, mapped := r.targets[row.Recorded]
 	member := row.saved.Command == nil && len(row.argv) != 0
 	marker := r.mark(row.Recorded)
+	if r.sameServer && !mapped {
+		// The pane is still there, and has the mark of the restore that opened it.
+		marker = cmp.Or(r.host.Mark(row.Recorded), marker)
+	}
 	if adopted, found := r.adopted[row.Recorded]; found && !mapped {
 		row.Native = &adopted.Pane
 		if row.saved.Command != nil && len(row.argv) != 0 {

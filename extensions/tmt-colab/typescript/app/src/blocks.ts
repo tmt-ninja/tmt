@@ -110,6 +110,13 @@ export interface BlockEntry {
 
 /** The schemes a link mark, and a file's `href`, may use. */
 const LINK_SCHEMES = ['https://', 'http://', 'mailto:'] as const;
+// Keep token boundaries identical to the link mark's whitespace and control rule.
+const URL_SEPARATORS = String.raw`\p{Cc} \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000`;
+const URL_BREAK = new RegExp(`[${URL_SEPARATORS}]`, 'u');
+const URL_TOKEN = new RegExp(
+  `(?:^|${URL_BREAK.source})[([<"']*(https?://[^${URL_SEPARATORS}]*)`,
+  'gu',
+);
 /** The one URL rule: at most 2048 bytes, one of `schemes` followed by something, and no control or
  * whitespace character. A `javascript:` or `data:` URL, a relative one and one with a space are
  * all refused, whatever block or mark carries them. Mirrors `safe_url` in `blocks/text.rs`. */
@@ -118,7 +125,7 @@ export function safeUrl(value: unknown, schemes: readonly string[]): boolean {
     typeof value === 'string' &&
     byteLength(value) <= 2048 &&
     schemes.some((scheme) => value.length > scheme.length && value.startsWith(scheme)) &&
-    !/[\p{Cc} \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u.test(value)
+    !URL_BREAK.test(value)
   );
 }
 const ATTACHMENT = 'colab-attachment:';
@@ -136,9 +143,6 @@ export function attachmentToken(value: unknown): string | null {
 export function imageSource(value: unknown): boolean {
   return attachmentToken(value) !== null || safeUrl(value, LINK_SCHEMES.slice(0, 1));
 }
-/** What ends a URL token: a control character or a space, the characters the URL rule refuses. */
-const URL_BREAK = /[\p{Cc} \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u;
-const URL_OPENERS = new Set(['(', '[', '<', '"', "'"]);
 const URL_TRAILING = new Set(['.', ',', ';', ':', '!', '?', '*', '>', '"', "'"]);
 const URL_CLOSERS: Readonly<Record<string, string>> = { ')': '(', ']': '[' };
 const count = (text: string, char: string) => text.split(char).length - 1;
@@ -156,36 +160,45 @@ export interface Autolink {
  * `blocks-v1.json` holds the shared cases.
  */
 export function autolinks(text: string, marks: readonly Mark[] = []): Autolink[] {
-  const chars = Array.from(text);
-  const covered = (from: number, to: number) =>
-    marks.some(
-      (run) => (run.mark === 'link' || run.mark === 'code') && run.from < to && run.to > from,
-    );
+  if (!text.includes('http')) return [];
   const out: Autolink[] = [];
-  let at = 0;
-  while (at < chars.length) {
-    if (URL_BREAK.test(chars[at]!)) {
-      at += 1;
-      continue;
+  // RegExp indices are UTF-16 offsets. Count each scalar once, only up to the last link.
+  let unit = 0;
+  let scalar = 0;
+  const offset = (end: number) => {
+    while (unit < end) {
+      unit += text.codePointAt(unit)! > 0xffff ? 2 : 1;
+      scalar++;
     }
-    let end = at;
-    while (end < chars.length && !URL_BREAK.test(chars[end]!)) end += 1;
-    let start = at;
-    while (start < end && URL_OPENERS.has(chars[start]!)) start += 1;
-    if (/^https?:\/\//.test(chars.slice(start, end).join(''))) {
-      let stop = end;
-      while (stop > start) {
-        const last = chars[stop - 1]!;
+    return scalar;
+  };
+  for (const match of text.matchAll(URL_TOKEN)) {
+    const token = match[1]!;
+    const start = match.index + match[0].length - token.length;
+    let stop = token.length;
+    const excess: Record<string, number> = {};
+    while (stop > 0) {
+      const last = token[stop - 1]!;
+      if (!URL_TRAILING.has(last)) {
         const opener = URL_CLOSERS[last];
-        const url = chars.slice(start, stop).join('');
-        if (URL_TRAILING.has(last) || (opener && count(url, opener) < count(url, last))) stop -= 1;
-        else break;
+        if (!opener) break;
+        // Only closing brackets can be stripped. Count each kind at most once.
+        excess[last] ??= count(token, last) - count(token, opener);
+        if (excess[last] <= 0) break;
+        excess[last]--;
       }
-      const value = chars.slice(start, stop).join('');
-      if (safeUrl(value, LINK_SCHEMES.slice(0, 2)) && !covered(start, stop))
-        out.push({ from: start, to: stop, value });
+      stop--;
     }
-    at = end;
+    const value = token.slice(0, stop);
+    if (!safeUrl(value, LINK_SCHEMES.slice(0, 2))) continue;
+    const from = offset(start);
+    const to = offset(start + stop);
+    if (
+      !marks.some(
+        (run) => (run.mark === 'link' || run.mark === 'code') && run.from < to && run.to > from,
+      )
+    )
+      out.push({ from, to, value });
   }
   return out;
 }
