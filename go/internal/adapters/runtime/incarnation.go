@@ -88,6 +88,9 @@ func (o Observation) Match(expected Incarnation) State {
 
 type Observer struct {
 	Process ports.Process
+	// AcceptSuspended reads a suspended process as alive, for a stop: its
+	// identity is as certain, and a stop has to end it too.
+	AcceptSuspended bool
 	// ReportCallerProbeFailure distinguishes an ancestry command failure or a
 	// known non-live caller from missing evidence.
 	ReportCallerProbeFailure bool
@@ -150,7 +153,11 @@ func nativeProcessObservation(pid int, start sys.ProcessStart, owned bool) Obser
 // Observe prefers a native start-time read and falls back to bounded ps.
 // Both produce the same second-resolution UTC token.
 func (o Observer) Observe(ctx context.Context, pid int) (Observation, error) {
-	return o.observe(ctx, pid, false)
+	observed, err := o.observe(ctx, pid, false)
+	if o.AcceptSuspended && observed.State == Suspended {
+		observed.State = Alive
+	}
+	return observed, err
 }
 
 // ObserveOwnedChild samples the exact process returned by starting an
