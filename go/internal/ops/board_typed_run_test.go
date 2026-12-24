@@ -14,13 +14,15 @@ type person struct {
 	t *testing.T
 	b *BoardSession
 	a *boardApp
+	// closes, when set, closes the agent's form while an answer is on its way.
+	closes func()
 }
 
 func newPerson(t *testing.T) *person {
 	a := sceneBoard(t, boardLooks()[0].look)
 	a.snapshot().Preferences.LiveBoardOff = false
 	a.references.agents = map[string]inventoryAgent{sceneMember: {name: "worker", canonical: "worker"}}
-	p := &person{t, &BoardSession{app: a}, a}
+	p := &person{t: t, b: &BoardSession{app: a}, a: a}
 	p.b.Draw(160, 40)
 	return p
 }
@@ -174,7 +176,7 @@ func TestASentenceThatBeginsWithAMoveChangesNothing(t *testing.T) {
 // Both answer the selection. T only changes the pane.
 func TestKeysOfASelectionAndAPaneBeginNoRun(t *testing.T) {
 	a := selectionCase(t, "selection-menu-bottom", boardLooks()[0].look)
-	p := &person{t, &BoardSession{app: a}, a}
+	p := &person{t: t, b: &BoardSession{app: a}, a: a}
 	if a.conversation.selection == nil || a.focused() != PaneReplies {
 		t.Fatal("no text is selected in the chat")
 	}

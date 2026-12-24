@@ -55,7 +55,12 @@ type glanceState struct {
 	editing      bool
 	text         tui.Editor
 	sending      string
-	hits         []glanceHit
+	// answered: this board sent the menu an answer, so what shows next is a
+	// new question, also when it looks the same.
+	answered bool
+	// unsure: Core could not see whether the typed answer arrived.
+	unsure bool
+	hits   []glanceHit
 	// asking: Esc asked to cancel the form, and waits for the answer.
 	asking       bool
 	confirming   bool
@@ -243,14 +248,80 @@ func (a *boardApp) setGlance(id string, view *memberGlance) {
 		return
 	}
 	if g.member == id && (view == nil || view.menu == nil || view.menu.id != g.menu) {
-		g.confirming = false
-		g.visibleScope = ""
+		a.glanceClosed(id)
 	}
 	if g.views == nil {
 		g.views = map[string]*memberGlance{}
 	}
 	g.views[id] = view
 	a.clock.changesAt(nowMS())
+}
+
+// glanceClosed: the menu that the choice belongs to is gone from the agent's
+// screen. The same menu may come back, and is a new question then. sendGlance
+// holds the text of an answer that is on its way.
+func (a *boardApp) glanceClosed(id string) {
+	g := &a.glance
+	g.menu, g.confirming, g.visibleScope = "", false, ""
+	if text := strings.TrimSpace(g.text.String()); g.sending != id && (text != "" || g.editing) {
+		a.keepTypedAnswer(id, text, g.unsure)
+	}
+	g.editing, g.unsure, g.text = false, false, tui.NewEditor("")
+}
+
+// keepTypedAnswer puts the text of a form that closed into the message to its
+// agent, after a draft that is there. The person may still be typing: the rest
+// of that run is for nothing else on the board (#9009).
+func (a *boardApp) keepTypedAnswer(id, text string, unsure bool) {
+	said := "Question closed, answer not sent."
+	if unsure {
+		said = "Question closed, answer maybe sent."
+	}
+	switch {
+	case text == "":
+	case a.addToMessage(id, text):
+		name := "the agent"
+		if snapshot := a.snapshot(); snapshot != nil && snapshot.Roster.Members[id] != nil {
+			name = singleLine(snapshot.Roster.Members[id].Name)
+		}
+		said += " Your text is in " + name + "'s message field."
+	default:
+		said += " Your text: " + text
+	}
+	a.say(said)
+	if shown, _ := a.glanceMember(); shown == id && a.glance.editing && a.focused() == PaneReplies && a.input == nil && !a.searching && !a.modalOpen() && a.menu == nil {
+		a.typed = typedRun{at: time.Now(), closed: said}
+	}
+}
+
+// addToMessage adds text to the message for an agent, open or kept.
+func (a *boardApp) addToMessage(id, text string) bool {
+	if a.view.meID == nil {
+		return false
+	}
+	key := draftKey{sender: *a.view.meID, recipient: id}
+	if input := a.input; input != nil && input.draftKey != nil && *input.draftKey == key {
+		if !input.text.IsEmpty() {
+			// The person may be writing in it: the cursor stays.
+			return input.text.Append("\n\n"+text, messageLimit)
+		}
+		return input.text.Insert(text, messageLimit)
+	}
+	draft := a.composer.drafts[key]
+	draft.text = draft.text.Clone()
+	if end := draft.text.Len(); end > 0 {
+		text = "\n\n" + text
+		if !draft.text.ReplaceRange(tui.ByteRange{Start: end, End: end}, text, messageLimit) {
+			return false
+		}
+	} else if !draft.text.Insert(text, messageLimit) {
+		return false
+	}
+	if a.composer.drafts == nil {
+		a.composer.drafts = map[draftKey]composerDraft{}
+	}
+	a.composer.drafts[key] = draft
+	return true
 }
 
 // glanceMember is the agent whose open menu the right pane shows.
@@ -266,13 +337,16 @@ func (a *boardApp) glanceMember() (string, *glanceMenu) {
 }
 
 func (g *glanceState) follow(member string, menu *glanceMenu, now uint64) {
-	if g.member == member && g.menu == menu.id {
+	same := g.member == member && g.menu == menu.id
+	if same && !g.answered {
 		g.choice = min(g.choice, len(menu.options)-1)
 		return
 	}
-	g.confirming = false
-	g.visibleScope = ""
-	g.member, g.menu, g.armedMS, g.editing, g.asking, g.text = member, menu.id, now+glanceArmMS, false, false, tui.NewEditor("")
+	if !same {
+		g.text, g.unsure = tui.NewEditor(""), false
+	}
+	g.confirming, g.visibleScope, g.answered = false, "", false
+	g.member, g.menu, g.armedMS, g.editing, g.asking = member, menu.id, now+glanceArmMS, false, false
 	g.choice = max(0, slices.IndexFunc(menu.options, func(option glanceOption) bool { return option.cursor }))
 }
 
@@ -463,7 +537,8 @@ func (a *boardApp) answerGlance(member string, menu *glanceMenu) {
 	case text != "":
 		done = "✓ Answered · " + singleLine(text)
 	}
-	a.sendGlance(member, done, Obj("identityId", member, "state", menu.state, "option", Num(uint64(g.choice)), "text", text))
+	// A mark leaves the menu open, and the choice where it is.
+	a.sendGlance(member, done, option.check == "", Obj("identityId", member, "state", menu.state, "option", Num(uint64(g.choice)), "text", text))
 }
 
 // cancelGlance closes the form with its own Escape key; the agent learns that
@@ -479,7 +554,7 @@ func (a *boardApp) cancelGlance(member string, menu *glanceMenu) {
 		a.notice = &boardNotice{text: "This terminal host takes no answer from here · press t to cancel it in the terminal.", failed: true}
 		return
 	}
-	a.sendGlance(member, "✓ Cancelled · the agent got no answer", Obj("identityId", member, "state", menu.state, "cancel", true))
+	a.sendGlance(member, "✓ Cancelled · the agent got no answer", true, Obj("identityId", member, "state", menu.state, "cancel", true))
 }
 
 // openForms are the member's recorded forms without the ones that this board
@@ -488,16 +563,22 @@ func (a *boardApp) openForms(snapshot *OpsWorkspaceSnapshot, member string) []pr
 	return slices.DeleteFunc(snapshot.memberForms(member), func(form providerForm) bool { return a.glance.done[form.formID] })
 }
 
-func (a *boardApp) sendGlance(member, done string, input *Object) {
+// sendGlance sends an answer; closes says that the menu goes with it.
+func (a *boardApp) sendGlance(member, done string, closes bool, input *Object) {
 	a.glance.sending = member
+	typed, answer := strings.TrimSpace(a.glance.text.String()), input.Get("text")
+	menu := a.menuOf(member).id
 	a.submit("", func(core *Core) func(*boardApp) {
 		value, err := core.APIWithin("pane.choose", input, 9*time.Second)
 		return func(a *boardApp) {
 			g := &a.glance
 			g.sending, g.next = "", time.Time{}
+			unsure := false
 			switch {
 			case err == nil:
-				g.editing, g.text = false, tui.NewEditor("")
+				if g.member == member {
+					g.editing, g.text, g.answered = false, tui.NewEditor(""), closes
+				}
 				view := parseGlance(value)
 				a.setGlance(member, view)
 				if snapshot := a.snapshot(); snapshot != nil && (view == nil || view.menu == nil) {
@@ -510,9 +591,16 @@ func (a *boardApp) sendGlance(member, done string, input *Object) {
 			case err.Code == "FORM_CLOSED":
 				a.notice = &boardNotice{text: "The form changed in the terminal before the answer; nothing was sent.", failed: true}
 			case err.Code == "FORM_DELIVERY_UNCERTAIN" || err.Code == "SQUAD_CORE_UNAVAILABLE":
+				unsure = answer != nil && answer != ""
+				if g.member == member {
+					g.answered, g.unsure = closes, unsure
+				}
 				a.notice = &boardNotice{text: "Answer sent, but the form did not change · press v to check its screen.", failed: true}
 			default:
 				a.notice = &boardNotice{text: "✕ " + singleLine(err.Message), failed: true}
+			}
+			if open := a.menuOf(member); err != nil && typed != "" && (open == nil || open.id != menu) {
+				a.keepTypedAnswer(member, typed, unsure) // it closed meanwhile
 			}
 		}
 	})

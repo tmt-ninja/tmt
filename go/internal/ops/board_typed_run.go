@@ -6,14 +6,17 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
-// typedRun is a run of typing that began on the agent list: keys with less
-// than typingGap between them. Its first key may be a shortcut; what follows
-// is text that a person types, and runs nothing (#8932).
+// typedRun is a run of typing that began on the agent list, or in an agent's
+// form that then closed: keys with less than typingGap between them. Its first
+// key on the list may be a shortcut; what follows is text that a person types,
+// and runs nothing (#8932, #9009).
 type typedRun struct {
 	at   time.Time
 	last tui.KeyCode
 	// acted: last ran its shortcut, so the same key again repeats it.
 	acted bool
+	// closed: the run began in an agent's form that closed; what to say to it.
+	closed string
 }
 
 // typedKey is one key of the person. It keeps a run of typing from the list's
@@ -62,6 +65,8 @@ func (a *boardApp) typedOn(key tui.KeyEvent) bool {
 	}
 	switch {
 	case repeats:
+	case run.closed != "":
+		a.say(run.closed)
 	case list:
 		a.sayTyped()
 	case enter:

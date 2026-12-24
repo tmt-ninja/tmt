@@ -156,6 +156,16 @@ func (e *Editor) Insert(value string, maxBytes int) bool {
 	return true
 }
 
+// Append adds value at the end and leaves the cursor and the selection where
+// they are.
+func (e *Editor) Append(value string, maxBytes int) bool {
+	if len(e.text)+len(value) > maxBytes {
+		return false
+	}
+	e.replace(ByteRange{Start: len(e.text), End: len(e.text)}, value)
+	return true
+}
+
 // ReplaceRange replaces an admitted grapheme-aligned byte range atomically.
 func (e *Editor) ReplaceRange(r ByteRange, value string, maxBytes int) bool {
 	if r.Start < 0 || r.Start > r.End || r.End > len(e.text) ||
