@@ -5,7 +5,13 @@ import type { MountMockup } from './structured-page.js';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ImageDownload } from './image-download.js';
 import { pageMarkup } from './page-markup.js';
-import { followedSystem, readerDesignSystem, type DesignSystemSource } from './design-system.js';
+import {
+  followedSystem,
+  loadDesignFrame,
+  readerDesignSystem,
+  type DesignSystemSource,
+} from './design-system.js';
+import { whenIdle } from './when-idle.js';
 import { mountRenderer, sourceFrameKey } from './renderer.js';
 import type {
   AnchorCheck,
@@ -366,6 +372,8 @@ export function useMockupMount(
   requestPageLink: NonNullable<RendererOptions['onLink']>,
   images: DocumentImageInput,
 ) {
+  // An open page has what a frame draws a design system with before a frame first asks (#9095).
+  useEffect(() => whenIdle(loadDesignFrame), []);
   // A mockup's markup and screens read the page's own `colab-attachment:` images through the same
   // gated binding and list as the page frame (#8036): every open mockup frame follows each change.
   const imageInput = useRef(images);

@@ -21,7 +21,7 @@ import {
   type UserLibraryReference,
 } from '../../../../../design/systems/compiler.mjs';
 import { libraryPeers, lowerUserLibrary } from './design-library-lower.js';
-import { addDesignLibrary, declineLibraryProposal } from './design-system-pages.js';
+import { addDesignLibrary, declineLibraryProposal } from './design-system-changes.js';
 import type { DesignLibraryLookup, DesignLibraryLookupResult, PageTransport } from './transport.js';
 
 /** The text a registry search takes; the native side checks it again. */

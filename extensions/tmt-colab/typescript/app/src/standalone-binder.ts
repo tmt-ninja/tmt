@@ -21,13 +21,13 @@ import {
   bundleBody,
   checkPageElements,
   findingsScript,
-  frameDesignSystem,
   noticeFrame,
   parsePin,
   verifyRelease,
   type DesignSystemBundle,
   type FrameDesignSystem,
 } from './design-system.js';
+import { frameDesignSystem } from './design-frame.js';
 import type { Bundle } from '../../../../../design/systems/compiler.mjs';
 import { sha256Hex } from './sha256.js';
 import { runtimeHasLibraries } from './runtime-chunks.js';

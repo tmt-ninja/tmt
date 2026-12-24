@@ -5,7 +5,8 @@ import {
   USER_LIBRARY_BYTES,
   USER_LIBRARY_TOTAL_BYTES,
 } from '../../../../../design/systems/compiler.mjs';
-import { DS_SCRIPT_BYTES, frameDesignSystem } from '../src/design-system.js';
+import { DS_SCRIPT_BYTES } from '../src/design-system.js';
+import { frameDesignSystem } from '../src/design-frame.js';
 
 // #8033: the frame bootstrap admits a design system's script up to the cap the parent builds to,
 // which is the added libraries' total plus the system's own 512 KiB; renderer.html mirrors it.

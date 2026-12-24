@@ -8,12 +8,8 @@ import {
 } from '../../../../../design/systems/compiler.mjs';
 import { runtimeChunkNames, runtimeHasLibraries } from '../src/runtime-chunks.js';
 import { describe, expect, it, vi } from 'vite-plus/test';
-import {
-  bundleHash,
-  frameDesignSystem,
-  resolveDesignSystem,
-  type DesignSystemBundle,
-} from '../src/design-system.js';
+import { bundleHash, resolveDesignSystem, type DesignSystemBundle } from '../src/design-system.js';
+import { frameDesignSystem } from '../src/design-frame.js';
 
 const bundle = (runtime: string, code: string, parts?: string[]): DesignSystemBundle => ({
   schema: 1,
