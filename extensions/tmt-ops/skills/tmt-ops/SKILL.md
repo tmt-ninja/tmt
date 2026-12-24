@@ -178,6 +178,10 @@ tmt ops squad delete <squad> --yes                # move agents to Common pool, 
   were given a receipt). Adding a note to a row is the user's board key, not a command, and
   agents never call hidden or `__` commands (TMT's CLI style, "Hidden commands").
   Without a lead, select one with `tmt ops squad lead <name> --squad <squad>`.
+- A member at an approval, permission or trust prompt waits for the user. Never
+  press a key there, not even to refuse. Tell the user which member waits, what it
+  asks and how to get there. Before you type into a pane by hand, look at it first,
+  and type nothing while such a prompt is open.
 
 ## Keep your notebook current
 
