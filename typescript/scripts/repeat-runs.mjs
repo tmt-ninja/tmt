@@ -1,0 +1,261 @@
+/**
+ * Ten hosted runs of the process tests a pull request adds or changes (#8939), every other one
+ * beside busy processes. `plan` selects them and reads the runner queue; `run` runs them. No retry:
+ * one failed run is a red job. `.github/workflows/repeat-runs.yml` calls both.
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { availableParallelism, tmpdir } from 'node:os';
+import { join, posix, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { goEvents } from './hosted-test.mjs';
+import { selectRepeats } from './repeat-select.mjs';
+
+export const RUNS = 10;
+/** The job waits for no one: at this many queued jobs the runners belong to others. */
+export const QUEUE_LIMIT = 60;
+const STALE_MS = 24 * 60 * 60 * 1000;
+const RUNS_READ = 80;
+const RUN_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** Queued jobs of queued and running workflow runs, counted only up to the limit. */
+export function waitingJobs(api, now) {
+  const runs = ['queued', 'in_progress']
+    .flatMap((status) => api(`actions/runs?status=${status}&per_page=100`).workflow_runs)
+    // GitHub leaves dead runs `queued` for weeks.
+    .filter((run) => now - Date.parse(run.created_at) <= STALE_MS);
+  let waiting = 0;
+  for (const run of runs.slice(0, RUNS_READ)) {
+    if (waiting >= QUEUE_LIMIT) break;
+    const { jobs } = api(`actions/runs/${run.id}/jobs?per_page=100`);
+    waiting += jobs.filter((job) => job.status === 'queued').length;
+    if (!jobs.length && run.status === 'queued') waiting += 1;
+  }
+  return waiting;
+}
+
+export function describePlan(selection, waiting) {
+  const count = selection.go.length + selection.ts.length;
+  const run = count > 0 && waiting < QUEUE_LIMIT;
+  const lines = [];
+  for (const { dir, tests } of selection.go) lines.push(`Selected ${dir}: ${tests.join(', ')}`);
+  for (const { file, tests } of selection.ts)
+    lines.push(`Selected ${file}: lines ${tests.map((test) => test.line).join(', ')}`);
+  for (const name of selection.untraced) lines.push(`Not traced to a test, run by hand: ${name}`);
+  for (const name of selection.skipped) lines.push(`Left out: ${name}`);
+  let skipped = '';
+  if (!count) skipped = 'No added or changed process test was found. Nothing was run.';
+  else if (!run)
+    skipped = `Skipped, not passed: ${waiting} or more jobs wait for a runner (limit ${QUEUE_LIMIT}). Start it again later.`;
+  if (skipped) lines.push(skipped);
+  return { run, skipped, lines };
+}
+
+/** What one run of every selected test is: the commands, and the check that each test ran. */
+export function commands(selection, root, env, temp) {
+  const version = () => readFileSync(join(root, 'go/VERSION'), 'utf8').trim();
+  const go = selection.go.flatMap(({ dir, tests }) => {
+    const command = (build, tags) => ({
+      build,
+      label: `${dir} (${build})`,
+      program: 'go',
+      args: [
+        'test',
+        '-json',
+        ...tags,
+        '-count=1',
+        '-timeout',
+        '9m',
+        '-run',
+        `^(${tests.join('|')})$`,
+        `./${posix.relative('go', dir)}`,
+      ],
+      cwd: join(root, 'go'),
+      env: {
+        ...env,
+        GOFLAGS: `-trimpath -ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=${version()}`,
+      },
+      // A test the build leaves out, or one that skips itself, has not run.
+      ran: (output) => {
+        const passed = new Set(
+          goEvents(output)
+            .filter((event) => event.Action === 'pass' && event.Test)
+            .map((event) => event.Test)
+        );
+        return tests.filter((name) => !passed.has(name));
+      },
+      text: (output) =>
+        goEvents(output)
+          .map((event) => event.Output ?? '')
+          .join(''),
+    });
+    return [command('nativecompat', ['-tags', 'nativecompat']), command('standalone', [])];
+  });
+  const typescript = selection.ts.map(({ file, tests }, index) => {
+    const report = join(temp, `repeat-${index}.json`);
+    const name = posix.relative('typescript', file);
+    return {
+      build: 'nativecompat',
+      label: name,
+      program: 'pnpm',
+      args: [
+        'exec',
+        'vp',
+        'test',
+        'run',
+        '--config',
+        'vitest.config.ts',
+        '--reporter=default',
+        '--reporter=json',
+        `--outputFile=${report}`,
+        name,
+        '-t',
+        tests.map((test) => `(?:${test.pattern})`).join('|'),
+      ],
+      cwd: join(root, 'typescript'),
+      env,
+      report,
+      // `-t` that matches nothing still exits 0.
+      ran: () => {
+        const results = existsSync(report)
+          ? JSON.parse(readFileSync(report, 'utf8')).testResults.flatMap(
+              (entry) => entry.assertionResults
+            )
+          : [];
+        return tests
+          .filter(
+            (test) =>
+              !results.some(
+                (result) =>
+                  result.status === 'passed' &&
+                  new RegExp(test.pattern).test([...result.ancestorTitles, result.title].join(' '))
+              )
+          )
+          .map((test) => `line ${test.line}`);
+      },
+      text: (output) => output,
+    };
+  });
+  return [...go, ...typescript];
+}
+
+/**
+ * Runs 1 to RUNS of every nativecompat command, even runs under load, and the standalone build once.
+ */
+export function repeat(list, { execute, load, print, now }) {
+  const failures = [];
+  for (let run = 1; run <= RUNS; run += 1) {
+    const busy = run % 2 === 0;
+    const stop = busy ? load() : () => {};
+    try {
+      for (const command of list) {
+        if (command.build === 'standalone' && run !== 1) continue;
+        if (command.report) rmSync(command.report, { force: true });
+        const start = now();
+        const result = execute(command);
+        const missing = result.status === 0 ? command.ran(result.output) : [];
+        const failed = result.status !== 0 || missing.length > 0;
+        const name = `run ${run}/${RUNS}${busy ? ' under load' : ''} ${command.label}`;
+        print(`${failed ? 'FAIL' : 'pass'} ${name} ${((now() - start) / 1000).toFixed(1)}s`);
+        if (!failed) continue;
+        failures.push(name);
+        if (missing.length) print(`Did not run and pass: ${missing.join(', ')}`);
+        print(`::group::Log of ${name}`);
+        print(command.text(result.output) + result.errors);
+        print('::endgroup::');
+      }
+    } finally {
+      stop();
+    }
+  }
+  print(
+    failures.length
+      ? `Red: ${failures.length} failed: ${failures.join('; ')}`
+      : `Green: ${RUNS} runs, ${RUNS / 2} under load.`
+  );
+  return failures.length ? 1 : 0;
+}
+
+function busyProcesses() {
+  const busy = Array.from({ length: availableParallelism() * 2 }, () =>
+    spawn(process.execPath, ['-e', 'for(;;){}'], { stdio: 'ignore', timeout: RUN_TIMEOUT_MS * 2 })
+  );
+  return () => busy.forEach((child) => child.kill('SIGKILL'));
+}
+
+function execute({ program, args, cwd, env }) {
+  const result = spawnSync(program, args, {
+    cwd,
+    env,
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024,
+    timeout: RUN_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
+  });
+  return {
+    status: result.status ?? 1,
+    output: result.stdout ?? '',
+    errors: `${result.stderr ?? ''}${result.error ? `\n${result.error.message}` : ''}`,
+  };
+}
+
+function read(program, args, cwd) {
+  const result = spawnSync(program, args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (result.status !== 0)
+    throw new Error(`${program} ${args[0]} failed: ${result.stderr ?? result.error?.message}`);
+  return result.stdout;
+}
+
+export function plan(env, root, now = Date.now()) {
+  const diff = read(
+    'git',
+    ['diff', '--no-renames', '-U0', '--src-prefix=a/', '--dst-prefix=b/', `${env.BASE_SHA}...HEAD`],
+    root
+  );
+  const selection = selectRepeats(diff, {
+    read: (path) =>
+      existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : undefined,
+    list: (dir) => readdirSync(join(root, dir)),
+  });
+  const api = (route) =>
+    JSON.parse(read('gh', ['api', `repos/${env.GITHUB_REPOSITORY}/${route}`], root));
+  const waiting = selection.go.length + selection.ts.length > 0 ? waitingJobs(api, now) : 0;
+  return { selection, ...describePlan(selection, waiting) };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const [mode] = process.argv.slice(2);
+  const env = process.env;
+  if (mode === 'plan') {
+    const { selection, run, skipped, lines } = plan(env, root);
+    console.log(lines.join('\n'));
+    if (skipped) console.log(`::warning title=Repeat runs not run::${skipped}`);
+    if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${lines.join('\n\n')}\n`);
+    if (env.GITHUB_OUTPUT)
+      appendFileSync(
+        env.GITHUB_OUTPUT,
+        [
+          `run=${run}`,
+          `go=${selection.go.length > 0}`,
+          `ts=${selection.ts.length > 0}`,
+          `selection=${JSON.stringify(selection)}`,
+          '',
+        ].join('\n')
+      );
+  } else if (mode === 'run') {
+    const testEnv = { ...env };
+    delete testEnv.TMUX;
+    delete testEnv.TMUX_PANE;
+    const list = commands(JSON.parse(env.SELECTION), root, testEnv, env.RUNNER_TEMP ?? tmpdir());
+    process.exitCode = repeat(list, {
+      execute,
+      load: busyProcesses,
+      print: (line) => console.log(line),
+      now: Date.now,
+    });
+  } else {
+    console.error('usage: repeat-runs.mjs plan|run');
+    process.exitCode = 2;
+  }
+}

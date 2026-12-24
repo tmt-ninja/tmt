@@ -1,0 +1,39 @@
+import type { Selection } from './repeat-select.mjs';
+export const RUNS: number;
+export const QUEUE_LIMIT: number;
+export interface Command {
+  build: 'nativecompat' | 'standalone';
+  label: string;
+  program: string;
+  args: string[];
+  cwd: string;
+  env: Record<string, string | undefined>;
+  report?: string;
+  ran: (output: string) => string[];
+  text: (output: string) => string;
+}
+export function waitingJobs(api: (route: string) => any, now: number): number;
+export function describePlan(
+  selection: Selection,
+  waiting: number
+): { run: boolean; skipped: string; lines: string[] };
+export function commands(
+  selection: Selection,
+  root: string,
+  env: Record<string, string | undefined>,
+  temp: string
+): Command[];
+export function repeat(
+  list: Command[],
+  ports: {
+    execute: (command: Command) => { status: number; output: string; errors: string };
+    load: () => () => void;
+    print: (line: string) => void;
+    now: () => number;
+  }
+): number;
+export function plan(
+  env: Record<string, string | undefined>,
+  root: string,
+  now?: number
+): { selection: Selection; run: boolean; skipped: string; lines: string[] };

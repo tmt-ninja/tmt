@@ -1,0 +1,211 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vite-plus/test';
+import { commands, describePlan, repeat, waitingJobs } from '../../scripts/repeat-runs.mjs';
+import {
+  changedLines,
+  selectGoTests,
+  selectRepeats,
+  selectTsTests,
+  startsPrograms,
+} from '../../scripts/repeat-select.mjs';
+
+const none = { go: [], ts: [], untraced: [], skipped: [] };
+const lines = (...numbers: number[]) => new Set(numbers);
+
+const TS = [
+  "import { helperless } from './other.js';", // 1
+  'const port = () => 1;', // 2
+  'const start = () => port();', // 3
+  'const unused = 2;', // 4
+  "describe('the door', () => {", // 5
+  '  beforeEach(() => {});', // 6
+  "  it('opens', () => start());", // 7
+  "  it.each([1])('closes %s times (%d)', () => {});", // 8
+  '});', // 9
+  'it(`stays ${state}`, () => {});', // 10
+  'it(named, () => {});', // 11
+].join('\n');
+
+describe('which TypeScript tests changed (#8939)', () => {
+  const select = (...changed: number[]) => {
+    const { tests, untraced } = selectTsTests(TS, lines(...changed));
+    return { at: tests.map((test) => test.line), patterns: tests.map((t) => t.pattern), untraced };
+  };
+
+  it('names the changed test with its suite, and any row or template value', () => {
+    expect(select(8).patterns).toEqual(['^the door closes .* times \\(.*\\)$']);
+    expect(select(10).patterns).toEqual(['^stays .*$']);
+    expect(select(1).at).toEqual([]);
+  });
+
+  it('follows a helper to the tests that name it, and a hook to its suite', () => {
+    expect(select(2).at).toEqual([7]);
+    expect(select(6).at).toEqual([7, 8]);
+  });
+
+  it('names what it cannot follow instead of guessing', () => {
+    expect(select(4)).toMatchObject({ at: [], untraced: ['unused'] });
+    expect(select(11)).toMatchObject({ at: [], untraced: ['test at line 11 (computed title)'] });
+  });
+});
+
+const GO = [
+  'package door', // 1
+  'func serve() int {', // 2
+  '\treturn 1', // 3
+  '}', // 4
+  'func wait() { serve() }', // 5
+  'func TestOpens(t *testing.T) {', // 6
+  '\twait()', // 7
+  '}', // 8
+  'func TestCloses(t *testing.T) {}', // 9
+  'func alone() {}', // 10
+].join('\n');
+
+describe('which Go tests changed (#8939)', () => {
+  const select = (line: number) =>
+    selectGoTests(
+      [{ path: 'go/door/a_test.go', source: GO }],
+      new Map([['go/door/a_test.go', lines(line)]])
+    );
+
+  it('names a changed test, and the tests that reach a changed helper', () => {
+    expect(select(9)).toEqual({ tests: ['TestCloses'], untraced: [] });
+    expect(select(3)).toEqual({ tests: ['TestOpens'], untraced: [] });
+    expect(select(10)).toEqual({ tests: [], untraced: ['alone'] });
+  });
+});
+
+describe('the selection over a real diff (#8939)', () => {
+  it('reads git, keeps tests that start programs, and reports a changed support file', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'tmt-repeat-'));
+    try {
+      const git = (...args: string[]) =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+          cwd: root,
+          encoding: 'utf8',
+        });
+      const write = (file: string, text: string) => {
+        mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+        writeFileSync(path.join(root, file), text);
+      };
+      git('init', '-q');
+      git('commit', '-q', '--allow-empty', '-m', 'base');
+      write(
+        'typescript/test/tooling/a.test.ts',
+        "import '../support/run.js';\nit('runs', () => {});\n"
+      );
+      write('typescript/test/support/run.ts', "import 'node:child_process';\n");
+      write('typescript/test/tooling/b.test.ts', "it('adds', () => {});\n");
+      git('add', '.');
+      git('commit', '-q', '-m', 'head');
+      const read = (file: string) => {
+        try {
+          return readFileSync(path.join(root, file), 'utf8');
+        } catch {
+          return undefined;
+        }
+      };
+      const diff = git('diff', '-U0', '--src-prefix=a/', '--dst-prefix=b/', 'HEAD~1...HEAD');
+      expect(selectRepeats(diff, { read, list: () => [] })).toEqual({
+        go: [],
+        ts: [
+          { file: 'typescript/test/tooling/a.test.ts', tests: [{ line: 2, pattern: '^runs$' }] },
+        ],
+        untraced: ['typescript/test/support/run.ts'],
+        skipped: ['typescript/test/tooling/b.test.ts (starts no program)'],
+      });
+      expect(startsPrograms('typescript/test/tooling/b.test.ts', read)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('marks the lines around a removal, so a shortened test still counts', () => {
+    expect(changedLines('+++ b/a\n@@ -3,2 +2,0 @@\n').get('a')).toEqual(lines(2, 3));
+    expect(changedLines('+++ b/a\n@@ -3 +3,2 @@\n').get('a')).toEqual(lines(3, 4));
+  });
+});
+
+describe('when the runs happen (#8939)', () => {
+  const selection = { ...none, go: [{ dir: 'go/door', tests: ['TestOpens'] }] };
+  const now = Date.parse('2026-12-24T00:00:00Z');
+  const queue = (jobs: number) => (route: string) =>
+    route.includes('/jobs')
+      ? { jobs: Array.from({ length: jobs }, () => ({ status: 'queued' })) }
+      : {
+          workflow_runs: route.includes('status=queued')
+            ? [
+                { id: 1, status: 'queued', created_at: '2026-12-23T23:00:00Z' },
+                { id: 2, status: 'queued', created_at: '2026-11-01T00:00:00Z' },
+              ]
+            : [],
+        };
+
+  it('counts waiting jobs, not dead runs', () => {
+    expect(waitingJobs(queue(7), now)).toBe(7);
+  });
+
+  it('says skipped, not passed, at 60 waiting jobs', () => {
+    expect(describePlan(selection, 59)).toMatchObject({ run: true, skipped: '' });
+    expect(describePlan(selection, 60)).toMatchObject({ run: false });
+    expect(describePlan(selection, 60).skipped).toContain('Skipped, not passed');
+    expect(describePlan(none, 0)).toMatchObject({ run: false });
+  });
+});
+
+describe('the ten runs (#8939)', () => {
+  const root = fileURLToPath(new URL('../../../', import.meta.url));
+  const list = commands(
+    { ...none, go: [{ dir: 'go/internal/adapters/storage', tests: ['TestOpens'] }] },
+    root,
+    {},
+    os.tmpdir()
+  );
+  const passed = JSON.stringify({ Action: 'pass', Test: 'TestOpens' });
+  const run = (status: (call: number) => number, output = passed) => {
+    const printed: string[] = [];
+    let loaded = 0;
+    let calls = 0;
+    const builds: string[] = [];
+    const code = repeat(list, {
+      execute: (command) => {
+        builds.push(command.build);
+        return { status: status(++calls), output, errors: 'trace' };
+      },
+      load: () => {
+        loaded += 1;
+        return () => {};
+      },
+      print: (line) => printed.push(line),
+      now: () => 0,
+    });
+    return { code, loaded, builds, printed: printed.join('\n') };
+  };
+
+  it('runs nativecompat ten times, half under load, and the standalone build once', () => {
+    const result = run(() => 0);
+    expect(result.code).toBe(0);
+    expect(result.loaded).toBe(5);
+    expect(result.builds.filter((build) => build === 'nativecompat')).toHaveLength(10);
+    expect(result.builds.filter((build) => build === 'standalone')).toHaveLength(1);
+  });
+
+  it('is red after one failure in ten, with that log and every other run made', () => {
+    const result = run((call) => (call === 5 ? 1 : 0));
+    expect(result.code).toBe(1);
+    expect(result.builds).toHaveLength(11);
+    expect(result.printed).toContain('FAIL run 4/10 under load');
+    expect(result.printed).toContain('trace');
+  });
+
+  it('is red when a selected test did not run', () => {
+    const result = run(() => 0, '');
+    expect(result.code).toBe(1);
+    expect(result.printed).toContain('Did not run and pass: TestOpens');
+  });
+});

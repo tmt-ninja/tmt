@@ -357,7 +357,7 @@ export function dispatch(args, { run, root, sleep, print, nonce = randomUUID(), 
 const words = (value) => (value ?? '').split(' ').filter(Boolean);
 
 /** `go test -json` events; a line that is not JSON (a stray write to stdout) is skipped. */
-function goEvents(jsonLines) {
+export function goEvents(jsonLines) {
   return jsonLines.split('\n').flatMap((line) => {
     try {
       const event = JSON.parse(line);

@@ -16,6 +16,7 @@ export const EXIT: Record<
 export const WORKFLOW: string;
 export const JOBS: { go: string; ts: string };
 export const FAIL_MARK: string;
+export function goEvents(jsonLines: string): Record<string, string>[];
 export function parseArguments(args: string[]): { go: string[]; ts: string[] };
 export function affectedPackages(changed: string[], packages: Package[]): string[];
 export function selectTests(
