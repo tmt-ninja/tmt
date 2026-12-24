@@ -1148,7 +1148,7 @@ const allPages = createRoute({
 });
 /**
  * Timings of opening a page, for whoever profiles it: local performance entries only, no report.
- * The frame appears after `pendingMs` and stays `pendingMinMs`; a fast open never shows it.
+ * The frame appears after `SLOW_OPEN_MS`, never for a page the window still holds.
  */
 const openMarks = { start: 'colab:page-open', frame: 'colab:page-frame', page: 'colab:page-shown' };
 function markOpen(name: string, from?: string) {
@@ -1307,6 +1307,8 @@ function openedPage(snapshot: PageSnapshot, signal: AbortSignal): OpenedPage {
   signal.addEventListener('abort', () => delete opened.snapshot, { once: true });
   return opened;
 }
+/** How long the page on screen stands in for one whose content has not arrived. */
+const SLOW_OPEN_MS = 400;
 const page = createRoute({
   getParentRoute: () => root,
   path: '/pages/$pageId',
@@ -1315,17 +1317,19 @@ const page = createRoute({
     ...openSearch(search),
   }),
   beforeLoad: () => markOpen(openMarks.start),
-  loader: async ({ context, params, abortController: { signal } }) => {
+  loader: async ({ context, params, route, abortController: { signal } }) => {
+    // The router's wait is a clock, which also runs while the computer draws. A page this window holds
+    // has nothing to wait for, and hiding the screen for a frame would only draw it once more (#9038).
+    route.update({ pendingMs: context.transport.keeps?.(params.pageId) ? Infinity : SLOW_OPEN_MS });
     const snapshot = await context.transport.page(params.pageId, signal);
     context.rememberPage?.(snapshot);
     return openedPage(snapshot, signal);
   },
-  // The router keeps the old screen until the load resolves; a slow one gets this frame instead.
-  // Its tab says at once that it loads (document-tabs.tsx), so most pages come straight after the one
-  // on screen, without a frame that flashes between the two and holds them up.
+  // The router keeps the old screen until the load resolves, and its tab says at once that it loads
+  // (document-tabs.tsx). Only a page whose content is still not here gets this frame instead, and
+  // the page takes its place as soon as it is.
   pendingComponent: PageFrame,
-  pendingMs: 400,
-  pendingMinMs: 200,
+  pendingMs: SLOW_OPEN_MS,
   onEnter: () => markOpen(openMarks.page, openMarks.start),
   // A loaded page owns a live connection that closes when the reader leaves it. The router must not
   // keep the match, or entering the page again shows that closed snapshot as Live while it reloads.

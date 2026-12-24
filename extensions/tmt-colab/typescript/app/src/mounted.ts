@@ -778,6 +778,7 @@ export async function mountedTransport(
         );
         return request;
       },
+      keeps: (id) => kept.has(id),
       async page(id, signal, before) {
         const pageSignal = scopedSignal(signal);
         let bound = current;
