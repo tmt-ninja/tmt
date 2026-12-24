@@ -8,13 +8,13 @@ import { capturePath } from './captures.js';
  */
 const START = new Date('2026-10-09T00:00:00Z');
 
-async function mount(page: Page) {
+async function mount(page: Page, listedType?: 'blocks') {
   await page.clock.install({ time: START });
   await page.goto('/');
-  await page.evaluate(async () => {
+  await page.evaluate(async (listedType) => {
     const path = '/test/page-reentry-browser.tsx';
-    (await import(/* @vite-ignore */ path)).mount();
-  });
+    (await import(/* @vite-ignore */ path)).mount(undefined, listedType);
+  }, listedType);
   await expect(app(page).getByRole('link', { name: 'Alpha plan' })).toBeVisible();
 }
 const app = (page: Page) => page.locator('#reentry-fixture');
@@ -218,7 +218,7 @@ for (const scheme of ['light', 'dark'] as const) {
         document.documentElement.dataset.theme = theme;
       }, scheme);
       await page.setViewportSize({ width, height: 900 });
-      await mount(page);
+      await mount(page, 'blocks');
       await openAlpha(page);
       await page.clock.runFor(450);
       await expect(spinner(page)).toBeVisible();
@@ -253,3 +253,16 @@ for (const scheme of ['light', 'dark'] as const) {
     });
   }
 }
+
+test('a page the list says nothing of opens with the ring alone, in the middle', async ({
+  page,
+}) => {
+  await mount(page);
+  await openAlpha(page);
+  await page.clock.runFor(450);
+  const mark = (await spinner(page).boundingBox())!;
+  await expect(frame(page).locator('.page-mobile-title')).toHaveCount(0);
+  await expect(frame(page).locator('.page-outline')).toHaveCount(0);
+  const area = (await frame(page).locator('.workspace').boundingBox())!;
+  expect(mark.x + mark.width / 2).toBeCloseTo(area.x + area.width / 2, 0);
+});

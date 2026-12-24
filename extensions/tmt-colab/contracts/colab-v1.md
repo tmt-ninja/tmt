@@ -6114,6 +6114,9 @@ no credential. Pages returns exactly `{spaceId, ownerKey, revision, projects, pa
 `projects` is the space's [project names](#projects-3747), sorted by code point;
 `pages` names no deleted page. A row carries `shortLength`, 9 to 36, when the first 8 characters of
 its ID do not name it alone among all pages the space has had, deleted ones included; that many do.
+The app also accepts an optional display-only `pageType`, exactly `blocks`, on a row: with it, the
+frame of a slow first open draws the page's head in its place, and without it the ring alone. No serve
+sends it yet, because an app that was loaded before it was known refuses the whole list.
 `pageIds` repeats the IDs of `pages`, in ID order, each exactly `{pageId, deleted: false}`. Only an app
 loaded before #8678 uses it: it refuses a list without it, and its reader would then see an error
 in place of the notice to reload. It goes once no release before #8678 is upgraded from.

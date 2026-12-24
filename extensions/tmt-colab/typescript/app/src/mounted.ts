@@ -296,6 +296,7 @@ export async function mountedTransport(
                 workNumber: page.workNumber,
                 shortLength: page.shortLength,
                 ...(page.pinned ? { pinned: true } : {}),
+                ...(page.pageType ? { pageType: page.pageType } : {}),
                 summary: page.summary,
                 state: page.state,
                 stateError: page.stateError,
