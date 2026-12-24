@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -245,6 +247,51 @@ func TestASpaceWithThousandsOfDeletedPagesStillTakesNewOnes(t *testing.T) {
 	}
 	if report, err := backupOf(t, f.root, filepath.Join(t.TempDir(), "backup")); err != nil || report.Pages != 2 {
 		t.Fatal(report, err)
+	}
+}
+
+// An open list hears that a page is gone, and so does one that was cut off
+// while it happened and asks again with the token it had.
+func TestAnOpenListDropsAPageDeletedMeanwhile(t *testing.T) {
+	f := start(t)
+	f.register(t, 4)
+	f.create(t)
+	f.seedPages(t, 1<<20, 1)
+	before, err := f.Catalog(t.Context())
+	must(t, err)
+	named := func(body []byte) (ids []string) {
+		var list struct {
+			ListToken string
+			Pages     []struct{ PageID string }
+		}
+		must(t, json.Unmarshal(body, &list))
+		if list.ListToken == before.Token {
+			t.Fatal("the list kept its token")
+		}
+		for _, p := range list.Pages {
+			ids = append(ids, p.PageID)
+		}
+		return ids
+	}
+	held := make(chan []byte, 1)
+	req, err := http.NewRequestWithContext(t.Context(), "GET", "http://localhost/api/pages/after/"+before.Token, nil)
+	must(t, err)
+	req.Header = device(t, 4)
+	go func() {
+		var body bytes.Buffer
+		if res, err := f.client.Do(req); err == nil {
+			_, _ = body.ReadFrom(res.Body)
+			res.Body.Close()
+		}
+		held <- body.Bytes()
+	}()
+	settle(func() int { return len(f.holds) }, func(n int) bool { return n == 1 })
+	f.managePage(t, id(1), "page.delete", object{"pageId": id(1)})
+	if ids := named(<-held); !slices.Equal(ids, []string{id(1 << 20)}) {
+		t.Fatal("open", ids)
+	}
+	if ids := named(f.request(t, "GET", "/api/pages/after/"+before.Token, nil, device(t, 4), 200)); !slices.Equal(ids, []string{id(1 << 20)}) {
+		t.Fatal("again", ids)
 	}
 }
 
