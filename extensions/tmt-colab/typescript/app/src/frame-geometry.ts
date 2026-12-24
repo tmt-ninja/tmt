@@ -103,7 +103,7 @@ export function placeStructuredComments(
     const id = row.dataset.blockId!;
     const lane = row.querySelector<HTMLElement>(':scope > .structured-annotation-markers');
     const buttons = lane?.querySelectorAll<HTMLElement>(':scope > [data-structured-marker]') ?? [];
-    const action = row.querySelector<HTMLElement>(':scope > .structured-comment-action');
+    const action = row.querySelector<HTMLElement>(':scope > .block-comment-action');
     if (!buttons.length && !action) return [];
     const box = row.getBoundingClientRect();
     const text = textOf(id);

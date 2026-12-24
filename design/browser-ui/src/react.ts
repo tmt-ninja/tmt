@@ -22,7 +22,7 @@ export { BrowserAction } from './action';
 export type { BrowserActionProps } from './action';
 export { busyMarkDelayMs, busyMarkHoldMs, useBusyMark } from './busy-mark';
 export { BusyMark } from './spinner.js';
-export { BrowserIconAction } from './icon-action.js';
+export { BrowserIconAction, BrowserIconActionTooltip } from './icon-action.js';
 export type { BrowserIconActionProps } from './icon-action.js';
 export { BrowserToggle } from './toggle';
 export { BrowserCheckbox } from './checkbox.js';

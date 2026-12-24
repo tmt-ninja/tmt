@@ -600,6 +600,8 @@ const LAYOUT_PAGE: BlockRecord[] = (() => {
 
 declare global {
   interface Window {
+    /** Confirms or takes back the right to annotate, as a page does after its first drawing. */
+    annotatable(offered: boolean): void;
     releaseMockup(): void;
     /** Releases a held discussionPending state so verified threads appear (#8043). */
     resolveDiscussion(): void;
@@ -1419,6 +1421,8 @@ export function mount(
     'fixture',
   );
   function Page() {
+    const [annotatable, setAnnotatable] = useState(false);
+    window.annotatable = setAnnotatable;
     const [view, setView] = useState({ records: blocks, seq });
     const [held, setHeld] = useState(false);
     useEffect(() => {
@@ -1544,6 +1548,7 @@ export function mount(
           facts={
             content === 'spec'
               ? {
+                  annotatable,
                   workSource,
                   pageViewSource,
                   imageSource: pageImages,
@@ -1566,9 +1571,7 @@ export function mount(
                     ...(options.recipients && { metadata: ownerBinding }),
                   },
                 }
-              : content === 'keys'
-                ? { todoNumbers: { task: 'W-4' } }
-                : {}
+              : { annotatable, ...(content === 'keys' && { todoNumbers: { task: 'W-4' } }) }
           }
         >
           <StructuredPage

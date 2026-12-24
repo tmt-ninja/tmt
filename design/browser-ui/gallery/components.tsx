@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Copy, Plus, Settings, Trash2, TriangleAlert } from 'lucide-react';
 import {
   BrandLockup,
@@ -11,6 +11,7 @@ import {
   BrowserField,
   BrowserHeader,
   BrowserIconAction,
+  BrowserIconActionTooltip,
   BrowserList,
   BrowserListRow,
   BrowserPageSubheader,
@@ -289,7 +290,34 @@ export function IconActionsSection() {
           </Cells>
         )}
       </Pair>
+      <Pair title="One tooltip for many equal actions">{() => <SharedTooltipDemo />}</Pair>
     </Section>
+  );
+}
+
+function SharedTooltipDemo() {
+  const id = useId();
+  const rows = useRef<HTMLDivElement>(null);
+  return (
+    <>
+      <div ref={rows}>
+        <Cells>
+          {['First row', 'Second row'].map((row) => (
+            <Cell key={row} label={row}>
+              <BrowserIconAction
+                type="button"
+                variant="text"
+                label={`Add to ${row}`}
+                icon={<Plus />}
+                sharedTooltipId={id}
+                onActivate={noop}
+              />
+            </Cell>
+          ))}
+        </Cells>
+      </div>
+      <BrowserIconActionTooltip id={id} label="Add an item" root={rows} />
+    </>
   );
 }
 

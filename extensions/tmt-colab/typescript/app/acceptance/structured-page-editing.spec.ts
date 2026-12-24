@@ -1703,7 +1703,7 @@ for (const width of [1440, 1280]) {
       }, sentence);
       await page.mouse.move(origin.x, origin.y);
       const action = block.getByRole('button', { name: 'Comment on block', exact: true });
-      const slot = block.locator('.structured-comment-action');
+      const slot = block.locator('.block-comment-action');
       await expect(slot).toHaveCSS('opacity', '1');
       await expect(action).toBeVisible();
       const target = (await action.boundingBox())!;
@@ -1778,7 +1778,7 @@ for (const width of [1440, 1280]) {
       // No geometry feedback during width changes: the lane remains stable across animation frames.
       const plain = page.locator('.tmt-block').filter({ hasText: 'Update the release notes.' });
       await expect(plain).toBeAttached();
-      const plainAction = plain.locator('.structured-comment-action');
+      const plainAction = plain.locator('.block-comment-action');
       const laneOffset = (node: HTMLElement) => {
         const row = node.parentElement!;
         const contentEnd =

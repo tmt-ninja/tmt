@@ -57,6 +57,7 @@ export const covered = {
   BrowserHeader: 'header',
   BrowserAction: 'actions',
   BrowserIconAction: 'icon-actions',
+  BrowserIconActionTooltip: 'icon-actions',
   busyMarkDelayMs: 'busy',
   busyMarkHoldMs: 'busy',
   useBusyMark: 'busy',

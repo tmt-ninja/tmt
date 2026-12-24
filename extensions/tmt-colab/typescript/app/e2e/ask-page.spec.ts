@@ -3108,7 +3108,7 @@ test('a comment-only reader can comment on a whole block at 390 in each theme', 
       const comment = block.getByRole('button', { name: 'Comment on block', exact: true });
       await expect(comment).toBeVisible();
       await expect(comment).toBeInViewport({ ratio: 1 });
-      await expect(block.locator('.structured-comment-action')).toHaveCSS('opacity', '1');
+      await expect(block.locator('.block-comment-action')).toHaveCSS('opacity', '1');
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({ path: capturePath(`comment-only-block-lane-390-${theme}.png`) });
       await comment.click();

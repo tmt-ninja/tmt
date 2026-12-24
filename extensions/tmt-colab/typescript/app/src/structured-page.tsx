@@ -33,6 +33,7 @@ import {
   BrowserAction,
   BrowserDialog,
   BrowserIconAction,
+  BrowserIconActionTooltip,
   BrowserNotice,
 } from '@tmt/browser-ui/react';
 import { createPortal } from 'react-dom';
@@ -641,8 +642,9 @@ export function StructuredPage(props: StructuredPageProps) {
     props.onAnnotateBlock(record.text?.trim() || undefined, node, true);
   };
   const narrow = useNarrow();
+  const commentTooltip = useId();
   return (
-    <CommentTooltips>
+    <CommentTooltip value={commentTooltip}>
       {!!props.recoveryProblems?.length && (
         <aside className="deleted-draft-notice">
           <BrowserNotice
@@ -801,7 +803,13 @@ export function StructuredPage(props: StructuredPageProps) {
           )}
         </div>
       )}
-    </CommentTooltips>
+      <BrowserIconActionTooltip
+        id={commentTooltip}
+        label={strings.blockActions.commentHelp}
+        root={root}
+      />
+      <CommentRight root={root} />
+    </CommentTooltip>
   );
 }
 
@@ -858,19 +866,16 @@ function CommentPlaces({
   return null;
 }
 
-const CommentTooltipHost = createContext<HTMLElement | null>(null);
+const CommentTooltip = createContext<string | undefined>(undefined);
 
-/** Where the comment buttons draw their tooltips: one element after the blocks, outside their text.
- * Its arrival draws the buttons that wait for it, and no block. */
-function CommentTooltips({ children }: { children: ReactNode }) {
-  const offered = usePageFact('annotatable');
-  const [host, setHost] = useState<HTMLElement | null>(null);
-  return (
-    <CommentTooltipHost.Provider value={host}>
-      {children}
-      {offered && <div ref={setHost} />}
-    </CommentTooltipHost.Provider>
-  );
+/** Every block has its comment button from its first drawing. The right to annotate comes later and
+ * can go: it shows or hides all of them by one attribute, and draws no block (#9038). */
+function CommentRight({ root }: { root: RefObject<HTMLElement | null> }) {
+  const offered = !!usePageFact('annotatable');
+  useLayoutEffect(() => {
+    root.current?.toggleAttribute('data-annotatable', offered);
+  }, [root, offered]);
+  return null;
 }
 
 function EmptyDocument({
@@ -1245,16 +1250,12 @@ function CommentMarkers({ block, onOpen }: { block: string; onOpen?(id: string):
 }
 
 function BlockCommentAction({ shown, activate }: { shown: boolean; activate(): void }) {
-  const offered = usePageFact('annotatable');
-  const tooltipHost = useContext(CommentTooltipHost);
-  if (!offered || !tooltipHost) return null;
   return (
-    <span className="structured-comment-action" data-shown={shown || undefined}>
+    <span className="block-comment-action" data-shown={shown || undefined}>
       <BrowserIconAction
         type="button"
         label={strings.blockActions.commentOnBlock}
-        tooltipLabel={strings.blockActions.commentHelp}
-        tooltipHost={tooltipHost}
+        sharedTooltipId={useContext(CommentTooltip)}
         icon={<MessageSquare aria-hidden="true" />}
         variant="text"
         onActivate={(event) => {

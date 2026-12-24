@@ -587,7 +587,7 @@ test('the collapsed desktop board uses one centered column for all block types a
     const fullSize = stage.getByRole('button', { name: 'Full screen', exact: true });
     for (const id of Object.values(ids))
       await expect(
-        stage.locator(`[data-block-id="${id}"] > .structured-comment-action button`),
+        stage.locator(`[data-block-id="${id}"] > .block-comment-action button`),
       ).toBeAttached();
 
     for (const width of [1440, 1280, 1512, 1920, 2560]) {
@@ -611,9 +611,8 @@ test('the collapsed desktop board uses one centered column for all block types a
               {
                 left: rect.left + parseFloat(style.paddingLeft),
                 right: rect.right - parseFloat(style.paddingRight),
-                commentLeft: edges(
-                  node.querySelector(':scope > .structured-comment-action button')!,
-                ).left,
+                commentLeft: edges(node.querySelector(':scope > .block-comment-action button')!)
+                  .left,
                 inherited: style.getPropertyValue('--colab-comment-inline'),
               },
             ];

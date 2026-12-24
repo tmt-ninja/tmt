@@ -711,7 +711,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   padding-inline-end: var(--colab-comment-lane);
 }
 .structured-annotation-markers,
-.structured-comment-action {
+.block-comment-action {
   position: absolute;
   inset-inline-start: var(--colab-comment-inline, calc(100% - 8px + var(--colab-comment-gap)));
   z-index: 1;
@@ -725,20 +725,24 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   inset-inline-start: 0;
   cursor: pointer;
 }
-.structured-comment-action {
+.block-comment-action {
   --tmt-ui-host-icon-action-size: var(--colab-comment-target);
   inset-block-start: var(--colab-comment-top, 0px);
   display: flex;
   opacity: 0;
   pointer-events: none;
 }
-.structured-comment-action[data-shown],
-.structured-comment-action:focus-within {
+/* Nobody meets the buttons, by pointer, keyboard or screen reader, before the right is confirmed. */
+.tmt-block-doc:not([data-annotatable]) .block-comment-action {
+  visibility: hidden;
+}
+.block-comment-action[data-shown],
+.block-comment-action:focus-within {
   opacity: 1;
   pointer-events: auto;
 }
 /* Keep the pointer in the row on the way to its action, including from a nested card. */
-.structured-comment-action[data-shown]::before {
+.block-comment-action[data-shown]::before {
   content: '';
   position: absolute;
   inset-block: 0;
@@ -746,10 +750,10 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   inline-size: var(--colab-comment-bridge, 0px);
 }
 @media (max-width: 900px) {
-  .structured-comment-action {
+  .block-comment-action {
     display: none;
   }
-  .tmt-block[data-readonly] > .structured-comment-action {
+  .tmt-block[data-readonly] > .block-comment-action {
     display: flex;
     opacity: 1;
     pointer-events: auto;

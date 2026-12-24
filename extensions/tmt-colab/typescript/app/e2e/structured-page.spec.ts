@@ -7456,3 +7456,66 @@ for (const [width, theme] of [
     expect(afterResendConfirm).toEqual(beforeResend);
     expect(await shifts()).toEqual({ cls: 0, total: 0 });
   });
+
+test('the right to comment shows the buttons that are there, and adds nothing (#9038)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const blocks = await host.locator('[data-block-id]').count();
+  expect(blocks).toBeGreaterThan(1);
+  await expect(host.locator('.block-comment-action button')).toHaveCount(blocks);
+  const comments = host.getByRole('button', { name: 'Comment on block', exact: true });
+  await expect(comments).toHaveCount(0);
+  const plan = host.locator('[data-block-id="p"]');
+  await plan.hover();
+  await expect(plan.locator('.block-comment-action')).toBeHidden();
+  // The keyboard passes a button that is not offered.
+  const hidden = plan.locator('.block-comment-action button');
+  await hidden.evaluate((button) => button.focus());
+  await expect(hidden).not.toBeFocused();
+  await page.mouse.move(0, 0);
+
+  const added = await host.evaluate(async (node) => {
+    let nodes = 0;
+    const seen = new MutationObserver((records) => {
+      for (const record of records) nodes += record.addedNodes.length + record.removedNodes.length;
+    });
+    seen.observe(node, { childList: true, subtree: true });
+    window.annotatable(true);
+    for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+    seen.disconnect();
+    return nodes;
+  });
+  expect(added).toBe(0);
+  await expect(comments).toHaveCount(blocks);
+
+  // One help for all: it follows the keyboard, then the pointer, and Escape puts it away.
+  const help = page.locator('.tmt-ui-icon-action-tooltip:popover-open');
+  const button = plan.getByRole('button', { name: 'Comment on block', exact: true });
+  await expect(button).toHaveAccessibleDescription(text.blockActions.commentHelp);
+  const before = host.locator('[data-block-id="h"]').getByRole('button', {
+    name: 'Comment on block',
+    exact: true,
+  });
+  await before.focus();
+  await page.keyboard.press('Tab');
+  await expect(button).toBeFocused();
+  await expect(help).toHaveText(text.blockActions.commentHelp);
+  const beside = async (target: typeof button) => {
+    const [tip, box] = [(await help.boundingBox())!, (await target.boundingBox())!];
+    return Math.abs(tip.y - (box.y + box.height)) < 2 || Math.abs(tip.y + tip.height - box.y) < 2;
+  };
+  expect(await beside(button)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(help).toHaveCount(0);
+  const todo = host.locator('[data-block-id="t"]');
+  await todo.hover();
+  const other = todo.getByRole('button', { name: 'Comment on block', exact: true });
+  await other.hover();
+  await expect(help).toHaveCount(1);
+  expect(await beside(other)).toBe(true);
+
+  // The right can go again: nobody meets the buttons.
+  await page.evaluate(() => window.annotatable(false));
+  await expect(comments).toHaveCount(0);
+});
