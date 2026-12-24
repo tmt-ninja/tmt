@@ -34,7 +34,7 @@ async function twoTabs(world: AcceptanceWorld, name: string) {
   };
   await expect(block(plan.block)).toBeVisible();
   await expectLive(page);
-  return { door, browser, colab, add, plan, notes, page, block, press, show };
+  return { door, browser, colab, add, plan, notes, page, block, show };
 }
 const type = async (page: Page, block: string, words: string) => {
   await page.locator(`[data-block-id="${block}"]`).click();
@@ -69,14 +69,18 @@ test('a kept page goes on after the serve was restarted', async () => {
 test('a kept page is not shown to a device that was removed meanwhile', async () => {
   test.setTimeout(150_000);
   await withWorld(async (world) => {
-    const { browser, plan, notes, page, block, press, show } = await twoTabs(world, 'removed');
+    const { browser, plan, notes, page, block, show } = await twoTabs(world, 'removed');
     await show(notes);
     revokeMachine(world, browser);
     await expect(page.locator('.tmt-ui-notice')).toContainText(text.failurePairingRemoved, {
       timeout: 90_000,
     });
-    await press(plan.id);
-    await expect(page.locator('.tmt-ui-notice')).toBeVisible();
+    // No tab leads there any more, and the browser's Back opens nothing of it either (#8762).
+    await expect(page.locator('[data-document-tab]')).toHaveCount(0);
+    await expect(block(notes.block)).toHaveCount(0);
+    await page.goBack();
+    await expect.poll(() => new URL(page.url()).pathname).toContain(plan.id);
+    await expect(page.locator('.tmt-ui-notice')).toContainText(text.failurePairingRemoved);
     await expect(block(plan.block)).toHaveCount(0);
   });
 });
