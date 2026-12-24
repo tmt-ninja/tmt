@@ -132,12 +132,20 @@ describe('the selection over a real diff (#8939)', () => {
   });
 });
 
-describe('which paths start the workflow (#8939)', () => {
-  it('names every shared Go helper package, as the selection does', () => {
-    const workflow = readFileSync(
-      new URL('../../../.github/workflows/repeat-runs.yml', import.meta.url),
-      'utf8'
+describe('what the workflow starts for and compares with (#8939)', () => {
+  const workflow = readFileSync(
+    new URL('../../../.github/workflows/repeat-runs.yml', import.meta.url),
+    'utf8'
+  );
+
+  it('compares a pull request with the main it was merged into, not an older one', () => {
+    expect(workflow).toContain(
+      "BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || 'origin/main' }}"
     );
+    expect(workflow).not.toMatch(/\$\{\{[^}]*base\.sha/);
+  });
+
+  it('names every shared Go helper package, as the selection does', () => {
     const paths = [...workflow.matchAll(/^      - '([^']+)'$/gm)].map((match) => match[1]);
     expect(paths).toEqual(['**/*_test.go', 'typescript/test/**', ...GO_HELPER_PATHS]);
     for (const file of ['go/test/clitest/a.go', 'go/test/tmuxtest/a.go', 'go/test/fixtures/x/a.go'])

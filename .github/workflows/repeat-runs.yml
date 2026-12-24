@@ -56,7 +56,9 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+          # A pull request is checked out as its merge into main, whose first parent is that main.
+          # The event's base.sha can be older, and would add the tests others merged since.
+          BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || 'origin/main' }}
         run: node typescript/scripts/repeat-runs.mjs plan
 
   repeat:
