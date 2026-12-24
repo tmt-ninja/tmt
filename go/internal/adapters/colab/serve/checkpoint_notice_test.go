@@ -127,3 +127,65 @@ func TestPageCombineNotifiesSubscribersBeforeReply(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A tab that was away while its page was combined names the single updates it
+// holds. The serve never takes them in silence, or the tab's page revision
+// would stay old: it asks for a full catch-up, or sends the checkpoint.
+func TestAReturningTabLearnsThatItsPageWasCombined(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	f.register(t, 5)
+	ctx := t.Context()
+	v, err := f.owner.Read(ctx, id(1))
+	must(t, err)
+	writer := page.Writer{ID: id(4), Seed: [32]byte{4}}
+	op := id(70)
+	msg := object{"version": 1, "kind": "edit-request", "operationId": op, "baseSha256": digest([]byte("first")), "sourceSha256": digest([]byte("new")), "source": "new"}
+	pub, err := f.owner.PrepareOwn(ctx, v, writer, op, []page.Record{{Root: "intents", Key: op, Value: msg}})
+	must(t, err)
+	_, _, err = f.owner.Commit(ctx, pub)
+	must(t, err)
+	snap, err := f.owner.Store.Snapshot(ctx, f.owner.Key, id(1))
+	must(t, err)
+	last := func(stream string) object {
+		updates := snap.Streams[stream].Updates
+		e := updates[len(updates)-1]
+		return object{"streamId": stream, "namespace": string(e.Namespace), "seq": number(e.Sequence), "envelopeHash": encode(e.Hash[:])}
+	}
+	serves, folded := last(f.local.ID), last(writer.ID)
+	a := f.dial(t, 4)
+	f.hello(t, a, 4)
+	f.send(t, a, "compact", object{})
+	for range 4 {
+		receive(t, a, "checkpoint")
+		f.send(t, a, "ack", object{"cursors": []any{}})
+	}
+	receive(t, a, "compactresult")
+	back := func(cursors ...any) *websocket.Conn {
+		c := f.dial(t, 5)
+		f.send(t, c, "hello", object{"device": id(5), "membershipRevision": "0", "cursors": cursors})
+		return c
+	}
+	for _, cursors := range [][]any{{serves}, {serves, folded}} {
+		if got := receive(t, back(cursors...), "error"); got["code"] != "RESYNC_REQUIRED" {
+			t.Fatal(got)
+		}
+	}
+	// A fold keeps the update at its cut, so this position still holds. The
+	// checkpoint of the other namespace then says that the stream was combined.
+	c, told := back(folded), false
+	for more := true; more; {
+		out := receive(t, c, "catchup")
+		for _, stream := range out["streams"].([]any) {
+			if s := stream.(object); s["streamId"] == writer.ID && s["checkpoint"] != nil {
+				told = true
+			}
+		}
+		more = out["more"] == true
+		f.send(t, c, "ack", object{"cursors": []any{}})
+	}
+	if !told {
+		t.Fatal("a combined stream looked unchanged")
+	}
+}
