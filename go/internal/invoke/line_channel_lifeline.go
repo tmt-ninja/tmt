@@ -39,7 +39,7 @@ func (l *LineChannel) ExchangeFrames(payload []byte, deadline time.Time, stop fu
 		c := l.child
 		l.child = nil
 		c.terminateWithin(lifelineGrace)
-		err.Cleanup, err.CleanupErr = c.cleanup()
+		c.cleanup(err, cleanup)
 		return nil, err
 	}
 	if drain != nil {

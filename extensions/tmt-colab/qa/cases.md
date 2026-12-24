@@ -504,6 +504,24 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** The notice appears once. About keeps the same recovery date after dismissal.
   The original content and both edits survive, and the page stays editable.
 
+### QA-063 Go on reading pages after one page took too long
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Keep the computer busy, for example with a large build, and open Colab with several pages.
+  2. Open a long page, so that reading it passes its time limit.
+  3. When the computer is calm again, open the other pages, edit one and reload it.
+- **Expected:** The other pages open and save without a restart of Colab. The long page opens too
+  when the computer has time for it. No process of an earlier read is left over.
+- **Reproduce:** The gap is short, so give the clean-up of a stopped read no time: set `cleanup` in
+  `go/internal/invoke/run.go` to 0, let one read pass its deadline, then send 50 more. Without the
+  fix all 50 are refused with "Colab decoder cleanup is unconfirmed"; with it all 50 are answered.
+- **Automated by:** `TestAChildThatEndsLateBlocksOnlyUntilThen` in
+  `go/internal/adapters/colabdecoder` and `TestAChildThatEndsAfterTheCleanupBudgetIsStillReaped`
+  in `go/internal/invoke`.
+- **Origin:** #9075
+
 ### QA-032 Type in Chat while comments are being resolved
 
 - **Kind:** performance

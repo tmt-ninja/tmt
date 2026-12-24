@@ -50,6 +50,33 @@ func TestDeadlineConfirmsCleanupBeforeOwnerReuse(t *testing.T) {
 	}
 }
 
+// A child whose end is not confirmed blocks the next one, and only until it has
+// ended: one slow second must not close every page until a restart (#9075).
+func TestAChildThatEndsLateBlocksOnlyUntilThen(t *testing.T) {
+	owner := contentOwner(t, newChildFixture(t, ""))
+	read := func() error {
+		_, err := owner.Decode(Batch{Namespace: "content"}, nil)
+		return err
+	}
+	var ended [2]bool
+	for i := range ended {
+		owner.fence(&invoke.Error{Kind: invoke.FailureDeadline, Cleanup: invoke.CleanupUnconfirmed, Ended: func() bool { return ended[i] }})
+	}
+	for i := range ended {
+		if err := read(); !errors.Is(err, ErrCleanupBlocked) {
+			t.Fatalf("a read beside %d children that may still run = %v", len(ended)-i, err)
+		}
+		ended[i] = true
+	}
+	if err := read(); err != nil {
+		t.Fatalf("the owner stays closed after its children ended: %v", err)
+	}
+	owner.fence(&invoke.Error{Kind: invoke.FailureDeadline, Cleanup: invoke.CleanupUnconfirmed})
+	if _, err := owner.Merge("content", nil, nil); !errors.Is(err, ErrCleanupBlocked) {
+		t.Fatalf("a child nobody can ask about no longer blocks: %v", err)
+	}
+}
+
 // TestOwnerAdmitsTheChildReply runs the native source rows through a real
 // child and the owner's reply checks: decode, merge and the pending rebuild.
 func TestOwnerAdmitsTheChildReply(t *testing.T) {

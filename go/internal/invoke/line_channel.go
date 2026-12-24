@@ -78,7 +78,7 @@ func StartLineChannel(options LineChannelOptions, stop func() bool) (*LineChanne
 	if options.CloseInput {
 		if err := c.stdin.Close(); err != nil {
 			failure := ioFailure(err)
-			failure.Cleanup, failure.CleanupErr = c.cleanup()
+			c.cleanup(failure, cleanup)
 			return nil, failure
 		}
 		c.stdin = nil
@@ -117,7 +117,7 @@ func (l *LineChannel) Exchange(payload []byte, deadline time.Time, stop func() b
 	if err != nil {
 		c := l.child
 		l.child = nil
-		err.Cleanup, err.CleanupErr = c.cleanup()
+		c.cleanup(err, cleanup)
 		return nil, err
 	}
 	return frame, nil
@@ -144,7 +144,7 @@ func (l *LineChannel) Receive(deadline time.Time, stop func() bool) ([]byte, *Er
 		// receive closes and reaps here, like a failed exchange.
 		c := l.child
 		l.child = nil
-		err.Cleanup, err.CleanupErr = c.cleanup()
+		c.cleanup(err, cleanup)
 		return nil, err
 	}
 	return frame, nil
@@ -272,7 +272,7 @@ func (l *LineChannel) Close(deadline time.Time, stop func() bool) (*Output, *Err
 	c.stdin = nil
 	output, err := c.observe(nil, deadline, max(0, l.limit-len(l.stderrBytes)), stopped)
 	if err != nil {
-		err.Cleanup, err.CleanupErr = c.cleanup()
+		c.cleanup(err, cleanup)
 		return nil, err
 	}
 	output.Stderr = append(l.stderrBytes, output.Stderr...)
