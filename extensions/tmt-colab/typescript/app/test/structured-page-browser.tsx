@@ -1439,7 +1439,7 @@ export function mount(
       undefined,
       held,
       blocked,
-      false,
+      undefined,
       options.copyBlockLink
         ? (id) => {
             void navigator.clipboard.writeText(`https://colab.example/p/page#anchor=block-${id}`);
