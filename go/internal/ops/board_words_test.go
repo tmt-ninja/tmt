@@ -58,7 +58,7 @@ func TestCutFormCountsItsOptions(t *testing.T) {
 	if strings.Contains(draw(), "options shown") {
 		t.Fatal("every option is there")
 	}
-	b := tui.EmptyBuffer(tui.NewRect(0, 0, 60, 6))
+	b := tui.EmptyBuffer(tui.NewRect(0, 0, 60, 5))
 	a.paintFormCard(b, b.Area, a.openForm(a.snapshot(), sceneMember))
 	if !bufferContains(b, "of 3 options shown") {
 		lines, _ := encodeFrame(b)
@@ -172,8 +172,8 @@ func TestHeldCellWithoutADigestClock(t *testing.T) {
 	m := status.members[sceneMember]
 	m.delivery = digestDelivery{state: "unknown", reason: "no_tick"}
 	status.members[sceneMember] = m
-	if b := draw(); !bufferContains(b, "◷   2") || bufferContains(b, "?   2") {
-		t.Error("the held count is unreadable")
+	if b := draw(); !bufferContains(b, "?   2") || bufferContains(b, "◷   2") {
+		t.Error("unknown delivery must not look like a normal wait")
 	}
 	a.digest.hover = &a.digest.cells[0].target
 	if !bufferContains(draw(), "delivery unknown: no Digest tick recorded") {
@@ -191,5 +191,49 @@ func TestNewAgentSaysOnceThatItIsEmpty(t *testing.T) {
 	screen := screenOf(waitingTalk(t, nil, false), 160, 40)
 	if !strings.Contains(screen, "No messages here yet") || strings.Contains(screen, "no response in loaded history") {
 		t.Fatal(screen)
+	}
+}
+
+// fourOptions is a question whose options fit only without blank rows.
+func fourOptions(t *testing.T, width, height uint16) string {
+	t.Helper()
+	a, _ := glanceScene(t)
+	a.setGlance(sceneMember, &memberGlance{phase: "menu", answerable: true, menu: &glanceMenu{id: "q", state: "q.0", title: "Which language?",
+		options: []glanceOption{{label: "Go", cursor: true}, {label: "Python"}, {label: "Rust"}, {label: "Another one"}}}})
+	return screenOf(a, width, height)
+}
+
+func TestSmallScreensShowEveryOption(t *testing.T) {
+	for _, size := range [][2]uint16{{80, 24}, {100, 30}, {140, 40}} {
+		screen := fourOptions(t, size[0], size[1])
+		for _, option := range []string{"1  Go", "2  Python", "3  Rust", "4  Another one", "⏎ Answer"} {
+			if !strings.Contains(screen, option) {
+				t.Errorf("%v: no %q", size, option)
+			}
+		}
+		if strings.Contains(screen, "options shown") {
+			t.Errorf("%v: nothing is cut", size)
+		}
+		if t.Failed() {
+			t.Log(screen)
+		}
+	}
+}
+
+// The agent's name comes before the hint beside it.
+func TestOpenHintNeverCutsTheName(t *testing.T) {
+	hint := tui.RawLine("z open")
+	for _, c := range []struct {
+		width uint16
+		hint  bool
+	}{{40, true}, {24, true}, {22, false}, {18, false}} {
+		area := tui.NewRect(0, 0, c.width, 1)
+		b := tui.EmptyBuffer(area)
+		source := OpsTreeRow{Target: memberTarget(ptr(sceneRoom), sceneMember), Title: "qa-claude-2"}
+		paintTreeRow(b, area, []fieldSlot{{FieldAgent, area}}, &treeRowPaint{source: &source, selected: true, openHint: &hint}, boardLooks()[0].look)
+		if !bufferContains(b, "qa-claude-2") || bufferContains(b, "z open") != c.hint {
+			lines, _ := encodeFrame(b)
+			t.Errorf("%d: %q", c.width, lines[0])
+		}
 	}
 }

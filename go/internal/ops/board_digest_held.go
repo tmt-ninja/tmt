@@ -62,7 +62,7 @@ func (a *boardApp) heldMark(offline bool, d digestDelivery) (string, clistyle.Ro
 	case d.state == "late":
 		return "!", clistyle.RoleBlocked
 	case d.state == "unknown":
-		return clock, clistyle.RoleMuted
+		return "?", clistyle.RoleMuted
 	default:
 		return clock, clistyle.RoleWaiting
 	}

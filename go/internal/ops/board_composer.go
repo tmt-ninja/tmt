@@ -124,16 +124,29 @@ func (a *boardApp) draftPreview(text *tui.Editor) *tui.Editor {
 
 // composerStart is the key that starts a message.
 func (a *boardApp) composerStart() string {
+	return a.composerKey(func(string) bool { return false })
+}
+
+// composerHint is the key that starts a message now: an open form keeps some
+// keys, or all of them, for itself. "" leaves the mouse.
+func (a *boardApp) composerHint() string {
+	takes, own := a.formFooter()
+	return a.composerKey(func(event string) bool {
+		return own != nil || takes != nil && takes(event) || event == "enter" && a.formOpen()
+	})
+}
+
+func (a *boardApp) composerKey(taken func(event string) bool) string {
 	bindings := a.bindings()
 	starts := func(action *Action) bool {
 		return action != nil && (action.Verb == "reply" || action.Verb == "talk") && a.rowAllows(action)
 	}
-	owned := a.memberLinkOwnsEnter()
+	owned := a.memberLinkOwnsEnter() || taken("enter")
 	if !owned && starts(bindings["enter"]) {
 		return "enter"
 	}
 	for _, event := range sortedEvents(bindings) {
-		if !(event == "enter" && owned) && starts(bindings[event]) {
+		if !(event == "enter" && owned) && !taken(event) && starts(bindings[event]) {
 			return event
 		}
 	}
@@ -259,11 +272,14 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 		return
 	}
 	start := "click"
-	if key := a.composerStart(); key != "" && !(key == "enter" && a.formOpen()) {
+	if key := a.composerHint(); key != "" {
 		start = keyLabel(key)
+		if a.formOpen() {
+			start += " or click"
+		}
 	}
 	checklist := a.conversationChecklistKey()
-	padded := composerPadded(a.screen.Height)
+	padded := composerPadded(a.screen.Height) && !a.glance.tight
 	if !projection.focused && projection.text != nil {
 		projection.text = a.draftPreview(projection.text)
 	}

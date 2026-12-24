@@ -37,12 +37,13 @@ func waitingTalk(t *testing.T, items []string, cut bool) *boardApp {
 }
 
 func historyItem(index int, sender, state, text string) string {
-	identity := "null"
+	identity, kind := "null", "unknown"
 	if sender != "" {
+		kind = "verified"
 		identity = `"` + sender + `"`
 	}
-	return fmt.Sprintf(`{"requestId":"req-%d","kind":"request","preparedAtMs":%d,"sender":{"identityId":%s},"recipientId":"AGENT","preview":"%s","messageState":{"state":"%s","canSendNow":true,"reason":{"text":"waiting for delivery"}}}`,
-		index, oracleNow-60_000+uint64(index), identity, text, state)
+	return fmt.Sprintf(`{"requestId":"req-%d","kind":"request","preparedAtMs":%d,"sender":{"kind":"%s","identityId":%s},"recipientId":"AGENT","preview":"%s","messageState":{"state":"%s","canSendNow":true,"reason":{"text":"waiting for delivery"}}}`,
+		index, oracleNow-60_000+uint64(index), kind, identity, text, state)
 }
 
 // A message waits in Core until the agent can take it, whoever sent it. The
@@ -51,7 +52,7 @@ func TestTalkListsWaitingMessagesOfOthers(t *testing.T) {
 	items := []string{historyItem(3, waitingPeer, "batched", "from-peer"), historyItem(2, "", "sent", "from-a-shell"), historyItem(1, "", "delivered", "already-there")}
 	a := waitingTalk(t, items, false)
 	screen := screenOf(a, 160, 40)
-	for _, want := range []string{"from-peer", "from a plain terminal", "from-a-shell", "waiting for delivery"} {
+	for _, want := range []string{"from-peer", "from a sender without an identity", "from-a-shell", "waiting for delivery"} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("no %q", want)
 		}

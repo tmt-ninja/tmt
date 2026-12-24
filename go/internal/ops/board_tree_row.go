@@ -277,18 +277,8 @@ func paintTreeRow(buffer *tui.Buffer, area tui.Rect, slots []fieldSlot, row *tre
 			}
 			if hint := row.openHint; hint != nil {
 				available := max(nameWidth-(hint.Width()+1), 0)
-				first := 0
-				if r, _ := utf8.DecodeRuneInString(name); name != "" {
-					first = clistyle.DisplayWidth(string(r))
-				}
-				minimum := first
-				if member && row.squads > 1 {
-					// Keep the membership count ahead of the optional open hint.
-					minimum = clistyle.DisplayWidth(name)
-				} else if clistyle.DisplayWidth(name) > available {
-					minimum++
-				}
-				if first > 0 && available >= minimum && nameWidth > hint.Width() {
+				// The whole name, with its membership count, comes first.
+				if name != "" && available >= clistyle.DisplayWidth(name) {
 					openHint = hint
 				}
 			}
