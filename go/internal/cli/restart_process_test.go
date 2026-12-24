@@ -199,6 +199,35 @@ func (w *restartWorld) beforeStop(change string) {
 	}
 }
 
+// replacedAtOnce has the store itself count, at each change of an operation,
+// the members whose old agent is being stopped and whose launcher did not take
+// over yet. That is what a restart's turn protects. "starting" lasts longer: the
+// next member's turn begins while the new agent still comes up.
+func (w *restartWorld) replacedAtOnce() (result func() (members, most int)) {
+	w.t.Helper()
+	database := w.database()
+	const inTurn = `(json_extract(value, '$.state') = 'handoff' OR
+		json_extract(value, '$.state') = 'starting' AND json_extract(value, '$.owner') IS NOT NULL)`
+	statements := []string{`CREATE TABLE test_replaced (identity_id TEXT, members INTEGER)`}
+	for _, event := range []string{"INSERT", "UPDATE"} {
+		statements = append(statements, `CREATE TRIGGER replaced_`+event+` AFTER `+event+` ON identity_metadata WHEN NEW.key = 'member.operation'
+			BEGIN INSERT INTO test_replaced SELECT NEW.identity_id, count(*) FROM identity_metadata WHERE key = 'member.operation' AND `+inTurn+`
+			HAVING sum(identity_id = NEW.identity_id) > 0; END`)
+	}
+	for _, statement := range statements {
+		if _, err := database.ExecContext(w.ctx, statement); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	return func() (members, most int) {
+		w.t.Helper()
+		if err := database.QueryRowContext(w.ctx, `SELECT count(DISTINCT identity_id), COALESCE(max(members), 0) FROM test_replaced`).Scan(&members, &most); err != nil {
+			w.t.Fatal(err)
+		}
+		return members, most
+	}
+}
+
 func (w *restartWorld) screens() string {
 	var screens strings.Builder
 	// A hook that spent its budget recorded nothing, and says so only here.
@@ -577,22 +606,17 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 		}
 		w.start("three", "codex")
 		w.mode("claude-die", true)
+		replaced := w.replacedAtOnce()
 		for _, name := range []string{"one", "two", "three"} {
 			w.run(0, "restart", "--effort", "high", "--", name)
-		}
-		starting := 0
-		for name := range slices.Values([]string{"one", "two", "three"}) {
-			if operation := w.member(name).Operation; operation != nil && operation.State == "starting" {
-				starting++
-			}
-		}
-		if starting > 1 {
-			t.Fatalf("%d members are replaced at once", starting)
 		}
 		for name, want := range map[string]string{"one": "failed", "two": "failed", "three": "done"} {
 			if member := w.settled(name, "done", "failed"); member.Operation.State != want {
 				t.Errorf("%s: %+v", name, member.Operation)
 			}
+		}
+		if members, most := replaced(); members != 3 || most != 1 {
+			t.Fatalf("%d members were replaced, up to %d at once", members, most)
 		}
 		w.mode("claude-die", false)
 		if member := w.restart("one"); member.Operation.State != "done" || member.Resume.Model != "claude-opus-5-6" {
