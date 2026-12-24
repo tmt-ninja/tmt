@@ -11,6 +11,7 @@ import {
   selectThread,
   selectDiscussion,
   chooseThreadFilter,
+  sidePanelAtRest,
 } from '../test/page-actions.js';
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { text } from '../src/strings.js';
@@ -555,6 +556,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
     // Wide Discussion floats without narrowing the authored page.
     await expect(commentsRegion(first)).toBeVisible();
     await expect(first.locator('.tmt-ui-drawer[open]')).toHaveCount(0);
+    await sidePanelAtRest(first);
     const frameWidth = (await first.locator('iframe').boundingBox())!.width;
     expect(frameWidth).toBe(beforeCommentsWidth);
     await first

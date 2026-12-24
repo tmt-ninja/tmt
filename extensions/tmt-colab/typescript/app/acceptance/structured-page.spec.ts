@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { backToComments, discussionThread, openCard } from '../test/comments-region.js';
-import { pageAction } from '../test/page-actions.js';
+import { pageAction, sidePanelAtRest } from '../test/page-actions.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, freePort, openChat, run } from './harness/ask.js';
 import { pageTest } from './harness/page-journey.js';
@@ -1022,6 +1022,7 @@ for (const width of [1440, 390])
         .getByRole('button', { name: /^Comments/ })
         .click();
       await expect(page.locator('.tmt-side-panel[aria-label="Page panel"]')).toBeVisible();
+      await sidePanelAtRest(page);
       await page.getByRole('button', { name: 'Image 1: open viewer' }).press('Enter');
       const viewer = page.getByRole('dialog', { name: 'Release sketch' });
       await expect(viewer).toBeVisible();

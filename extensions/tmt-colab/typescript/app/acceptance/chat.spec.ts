@@ -1,5 +1,5 @@
 import { discussionThread } from '../test/comments-region.js';
-import { pageAction } from '../test/page-actions.js';
+import { pageAction, sidePanelAtRest } from '../test/page-actions.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -133,6 +133,7 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
       ),
     );
     expect(panelWidth).toBe(384);
+    await sidePanelAtRest(first);
     const sheet = (await first.locator('.tmt-side-panel:visible').boundingBox())!;
     const rail = (await first.locator('.tmt-side-rail:visible').boundingBox())!;
     expect(sheet.width).toBe(panelWidth);

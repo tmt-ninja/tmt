@@ -11,6 +11,10 @@ export function commentsAction(host: Page | Locator) {
 export function chatAction(host: Page | Locator) {
   return host.locator('.tmt-side-rail').getByRole('button', { name: CHAT_NAME });
 }
+/** The side panel and the page's column stand still: a place read before that is one on the way. */
+export async function sidePanelAtRest(page: Page) {
+  await expect(page.locator('[data-side-panel-moving]')).toHaveCount(0);
+}
 /** The page's More menu: the side rail's last control, the phone bar's too (Ben, 12-02). A fixture
  * can keep a hidden earlier page beside the live one, so this is the shown rail's. */
 export function moreAction(host: Page | Locator) {
