@@ -10,7 +10,8 @@
     8927,
     8948,
     8959,
-    8960
+    8960,
+    9066
   ],
   "start": [
     "21 members in one team: tmux and built-in host, Claude and Codex.",
@@ -207,6 +208,14 @@
       "what": "two terminals restore at the same moment (#8960)",
       "open": [
         8960
+      ]
+    },
+    {
+      "name": "locked",
+      "runs": 5,
+      "what": "the store takes no write for 4.5 s while sixteen members start",
+      "open": [
+        9066
       ]
     },
     {

@@ -3,7 +3,7 @@
 Each case gets a private World of restore_proof.py and returns (faults, what TMT said); no fault is right.
 The rule behind all of them: after a restart, one plain restore brings back every member that was saved
 and was not taken out on purpose, once, on the host where it was last."""
-import glob, json, os, re, time
+import glob, json, os, re, sqlite3, time
 
 WAIT = 25
 
@@ -208,6 +208,39 @@ def interrupted(w):
     return faults, f'started before the interrupt: {reached}\n{first}\n===== typed again\n{said}'
 
 
+def locked(w):
+    """The store takes no write for 4.5 s while the members start: longer than one start waits (#9066)."""
+    members = team(w, *((f'T{n}', 'tmux') for n in range(1, 17)))
+    w.kill_all()
+    asked = [ask(w, 0)]
+    pane, end = asked[0][0], time.time() + 40
+    while time.time() < end and not w.agents():
+        if 'Which one?' in (w.screen(pane).rstrip().splitlines() or [''])[-1]:
+            w.type(pane, '')
+            asked[0] = (pane, asked[0][1])
+        time.sleep(.05)
+    store = sqlite3.connect(w.home + '/tmt/tmt.db', isolation_level=None, timeout=10)
+    try:
+        store.execute('BEGIN IMMEDIATE')
+        early = len(w.agents())
+        time.sleep(4.5)
+        store.execute('ROLLBACK')
+    finally:
+        store.close()
+    if early == len(members):
+        raise RuntimeError('not tested: the lock came too late, everybody runs')
+    said = answered(w, asked)
+    faults = judge(w, members)
+
+    def unrecorded():
+        rows = dict(w.query('SELECT i.name, b.runtime_pid FROM identities i JOIN bindings b ON b.identity_id = i.id'))
+        return [name for name, m in members.items() if rows.get(name) not in [agent['pid'] for agent in running(w, m)]]
+    settled(w, lambda: not unrecorded(), 20)
+    if unrecorded():
+        faults.append(f'they run, but TMT does not know it: {unrecorded()}')
+    return faults, f'{early} agents ran when the lock began\n{said}\n{w.run("tmt", "ls")[1]}'
+
+
 def pruned(w):
     """New members and many saves come before the restore, in the same hour; the old team must still be there."""
     members = team(w, ('Old1', 'tmux'), ('Old2', 'tmux'))
@@ -284,5 +317,5 @@ def run(w, kind):
 
 CASES = {'partial': partial, 'newteam': newteam, 'unboundtmux': unbound('tmux'), 'unboundpty': unbound('pty'), 'moved': moved,
          'badlatest': damaged('latest'), 'badoldest': damaged('oldest'), 'badnewest': damaged('newest'), 'badindex': damaged('index'),
-         'together': together, 'interrupted': interrupted,
+         'together': together, 'interrupted': interrupted, 'locked': locked,
          'pruned': pruned, 'unknown': unknown, 'midreboot': midreboot}
