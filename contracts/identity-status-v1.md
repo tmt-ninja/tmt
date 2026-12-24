@@ -194,8 +194,14 @@ every stop, handoff and launch makes its own checks.
 
 `tmt restart <identity> [--driver <driver>] [--model <model>] [--effort <effort>] [--new]
 [--when-idle] [--json]` records a restart and answers `{"identity": {"id", "name"},
-"operation"}`, the operation as recorded, once the old agent has gone or after about 2 s. A
-restart that fails within that time answers `RESTART_FAILED` with the reason. What
+"operation"}`, the operation as recorded. Before queuing an exact restart of an ended
+agent, a confirmed missing conversation returns `RESUME_UNAVAILABLE` and offers
+`restart --new`. Only an explicit choice starts a new conversation in that case.
+For an immediate restart the command checks until the old agent has gone or about
+2 s have elapsed. If it observes this operation in `failed`, it exits 1 with
+`RESTART_FAILED` and the reason, even if the old agent has gone. Otherwise
+`Restart requested` acknowledges the request. Follow `operation` with
+`tmt ls -- <identity>` for the outcome, including a later failure. What
 runs in a built-in terminal's shell is [asked about first](extension-api.md#reset-a-terminal). With `--when-idle` a member is never replaced
 inside a turn: one that starts a turn while it is `queued` goes back to `waiting`. `--cancel` removes one that is `waiting`; any other
 state refuses with `OPERATION_NOT_WAITING`. A second restart of a member that is already

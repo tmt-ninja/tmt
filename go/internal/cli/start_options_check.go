@@ -723,6 +723,9 @@ func (app application) checkRestartOptions(ctx context.Context, root home.Root, 
 		return nil, failure
 	}
 	app.providers = providers
+	if failure := app.checkRestartSource(ctx, root, view, operation); failure != nil {
+		return nil, failure
+	}
 	if !operation.Fresh {
 		exact, err := exactConversation(ctx, app.store, &view.resume, operation.Driver)
 		if err != nil {

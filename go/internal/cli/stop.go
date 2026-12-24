@@ -506,6 +506,10 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 				return nil
 			}
 			if fence.once != nil {
+				if fence.launched && (proven.resume.Selected != nil || proven.binding.Session.ProviderSessionID != nil) {
+					refusal = stopRefusal("IDENTITY_CONFLICT", stopReplaced)
+					return nil
+				}
 				if may, err := fence.once.may(tx); err != nil || !may {
 					fence.refused = err == nil
 					refusal = stopRefusal("IDENTITY_CONFLICT", "The agent began another turn before the stop.")

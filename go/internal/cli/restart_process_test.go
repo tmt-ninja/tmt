@@ -307,6 +307,19 @@ func (w *restartWorld) restart(name string, options ...string) listedMember {
 	return w.settled(name, "done", "failed")
 }
 
+// A driver that exits at launch can fail before the command returns or
+// afterwards. In either case the caller checks the final operation too.
+func (w *restartWorld) requestFailedLaunch(name, driver string, options ...string) {
+	w.t.Helper()
+	args := append(append([]string{"restart"}, options...), "--", name)
+	res, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.tmt, Args: args, Env: w.env, Dir: w.dir, Timeout: 20 * time.Second, MaxOut: 1 << 20})
+	requested := res.ExitCode == 0 && strings.Contains(string(res.Stdout), "Restart requested for "+name+" — see it with: "+flavor.Binary+" ls -- "+name)
+	failed := res.ExitCode == 1 && strings.Contains(string(res.Stderr), "Restart of "+name+" failed. "+driver+" ended before it was ready")
+	if err != nil || !requested && !failed || strings.Contains(string(res.Stdout)+string(res.Stderr), "✓") {
+		w.t.Fatalf("%q exit %d (%v): %s%s", args, res.ExitCode, err, res.Stdout, res.Stderr)
+	}
+}
+
 func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 	bin := t.TempDir()
 	tmt := filepath.Join(bin, flavor.Binary)
@@ -540,11 +553,36 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			t.Fatalf("again %v, failure %+v, %d changes, ended %+v", again, failure, changes, w.ended())
 		}
 	})
+	// QA-167: no restart is queued for a conversation known to be gone.
+	// Run the offered command as printed, in the same world.
+	run("a missing conversation needs an explicit fresh start", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		session := w.starts()[0].Session
+		w.quit("worker", pane)
+		w.backAtShell(pane)
+		if err := os.Remove(filepath.Join(w.dir, "claude", "projects", "fake", session+".jsonl")); err != nil {
+			t.Fatal(err)
+		}
+		status, text := w.detached("restart", "worker")
+		if status != 1 || !strings.Contains(text, "conversation is missing") || strings.Contains(text, "✓") ||
+			w.member("worker").Operation != nil || len(w.starts()) != 1 {
+			t.Fatalf("restart %d: %s, launches %+v", status, text, w.starts())
+		}
+		next := w.named(text)
+		if next != "restart --new -- worker" {
+			t.Fatalf("next step %q", next)
+		}
+		w.run(0, strings.Fields(next)...)
+		if member := w.settled("worker", "done", "failed"); member.Operation.State != "done" || member.Resume.Session == "" || member.Resume.Session == session || len(w.starts()) != 2 {
+			t.Fatalf("fresh start %+v, launches %+v", member, w.starts())
+		}
+	})
 	run("a failed start loses no conversation", func(t *testing.T, w *restartWorld) {
 		w.start("worker", "claude")
 		claude := w.starts()[0].Session
 		w.mode("codex-die", true)
-		member := w.restart("worker", "--driver", "codex")
+		w.requestFailedLaunch("worker", "codex", "--driver", "codex")
+		member := w.settled("worker", "failed")
 		if member.Operation.State != "failed" || !strings.HasPrefix(member.Operation.Reason, "codex ended before it was ready (exit status 1).") {
 			t.Fatalf("operation %+v", member.Operation)
 		}
@@ -613,9 +651,10 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 		w.start("three", "codex")
 		w.mode("claude-die", true)
 		replaced := w.replacedAtOnce()
-		for _, name := range []string{"one", "two", "three"} {
-			w.run(0, "restart", "--effort", "high", "--", name)
+		for _, name := range []string{"one", "two"} {
+			w.requestFailedLaunch(name, "claude", "--effort", "high")
 		}
+		w.run(0, "restart", "--effort", "high", "--", "three")
 		for name, want := range map[string]string{"one": "failed", "two": "failed", "three": "done"} {
 			if member := w.settled(name, "done", "failed"); member.Operation.State != want {
 				t.Errorf("%s: %+v", name, member.Operation)

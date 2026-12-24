@@ -18,6 +18,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/workspace"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -72,14 +73,20 @@ func (r restartReport) JSON() any                  { return r }
 func (r restartReport) HumanStream() output.Stream { return output.Stdout }
 func (r restartReport) ExitStatus() int            { return 0 }
 func (r restartReport) Human(w io.Writer) error {
-	switch {
-	case r.Operation == nil:
+	if r.Operation == nil {
 		return success(w, fmt.Sprintf("Cancelled the restart of %s", r.Identity.Name))
-	case r.Operation.State == core.OperationWaiting:
-		return success(w, fmt.Sprintf("%s restarts when its turn ends; cancel with: %s restart --cancel -- %s",
-			r.Identity.Name, flavor.Binary, core.CommandWord(string(r.Identity.Name))))
 	}
-	return success(w, fmt.Sprintf("Restarting %s; follow it with: %s ls -- %s", r.Identity.Name, flavor.Binary, core.CommandWord(string(r.Identity.Name))))
+	word := core.CommandWord(string(r.Identity.Name))
+	line := fmt.Sprintf("Restart requested for %s", r.Identity.Name)
+	if r.Operation.State == core.OperationWaiting {
+		line += " after this turn"
+	}
+	line += " — see it with: " + flavor.Binary + " ls -- " + word
+	if r.Operation.State == core.OperationWaiting {
+		line += "\nCancel with: " + flavor.Binary + " restart --cancel -- " + word
+	}
+	_, err := fmt.Fprintln(w, line)
+	return err
 }
 
 func restartRefusal(code, reason string) *output.Failure {
@@ -266,7 +273,7 @@ func (app application) runRestart(ctx context.Context, root home.Root, inv invoc
 	}
 	if operation.State != core.OperationWaiting {
 		if reason := app.refusedRestart(ctx, identity.ID, *operation); reason != "" {
-			return restartRefusal("RESTART_FAILED", fmt.Sprintf("%s was not restarted. %s", identity.Name, reason))
+			return restartRefusal("RESTART_FAILED", fmt.Sprintf("Restart of %s failed. %s", identity.Name, reason))
 		}
 	}
 	report.Operation = projectOperation(*operation)
@@ -277,8 +284,8 @@ func (app application) runRestart(ctx context.Context, root home.Root, inv invoc
 // at once; the old agent usually leaves well before.
 const restartRefusedWithin = 2 * time.Second
 
-// refusedRestart is why the old agent could not be stopped, or nothing once it
-// has gone: from then on the progress is the operation's.
+// Report any failure already observed for this operation. Once the old
+// process is gone, leave further observation to the worker.
 func (app application) refusedRestart(ctx context.Context, id core.IdentityID, operation core.MemberOperation) string {
 	for end := time.Now().Add(restartRefusedWithin); ctx.Err() == nil && time.Now().Before(end); waitPoll(ctx, 4*endingAgentPoll) {
 		var current *core.MemberOperation
@@ -289,16 +296,70 @@ func (app application) refusedRestart(ctx context.Context, id core.IdentityID, o
 		}); err != nil || current == nil || current.ID != operation.ID {
 			return ""
 		}
-		// The new agent can fail just as fast, so a failure alone does not say
-		// that the old one stays.
-		if !processAlive(ctx, operation.Runtime) {
-			return ""
-		}
-		if current.Finished() {
+		if current.State == core.OperationFailed {
 			return current.Reason
+		}
+		if current.Finished() || !processAlive(ctx, operation.Runtime) {
+			return ""
 		}
 	}
 	return ""
+}
+
+// A new driver waiting for sign-in or trust has no provider conversation.
+// Neither a plain program nor an agent bound by hand qualifies.
+func (v restartView) beforeConversation() bool {
+	return v.binding != nil && v.binding.Session.PlainProgram == nil &&
+		v.binding.Session.ProviderSessionID == nil && v.resume.Selected == nil && !v.reported()
+}
+
+// checkRestartSource runs before recording a restart and again when its
+// turn comes. The stop itself still proves ownership under the writer.
+func (app application) checkRestartSource(ctx context.Context, root home.Root, view restartView, operation core.MemberOperation) *output.Failure {
+	b := view.binding
+	if b != nil && processAlive(ctx, b.Session.Runtime) {
+		if operation.Runtime != nil && *operation.Runtime != *b.Session.Runtime {
+			return restartRefusal("IDENTITY_CONFLICT", fmt.Sprintf("The program running for %s changed. Nothing was stopped. Check it with: %s ls -- %s",
+				view.identity.Name, flavor.Binary, core.CommandWord(string(view.identity.Name))))
+		}
+		if !view.beforeConversation() {
+			return nil
+		}
+		binder := newBindingCLI(app.store, nil)
+		binder.root = root
+		probe := func(ctx context.Context) core.BindingEvidence {
+			return lifecycleBindingEvidence(ctx, root, binder, view.identity, *b)
+		}
+		bounded, cancel := context.WithTimeout(ctx, stopAllowance)
+		defer cancel()
+		err := app.store.Read(bounded, func(tx ports.StoreTx) error {
+			proven, err := proveAgent(bounded, tx, runtime.Observer{Process: process.Runner{}, AcceptSuspended: true}, probe, *b)
+			if err != nil {
+				return err
+			}
+			if proven.gone || proven.resume.Selected != nil || proven.binding.Session.ProviderSessionID != nil {
+				return errAgentReplaced
+			}
+			return nil
+		})
+		if err != nil {
+			return restartRefusal("RESTART_FAILED", fmt.Sprintf("Could not verify the program running for %s. Nothing was stopped. Check it with: %s ls -- %s",
+				view.identity.Name, flavor.Binary, core.CommandWord(string(view.identity.Name))))
+		}
+		return nil
+	}
+	if operation.Fresh || operation.Driver != operation.From || view.resume.Selected == nil {
+		return nil
+	}
+	probe := app.caller.lookup
+	probe = providerProbeLookup(probe, resumeProbeEntries(root, &view.resume, app.providers, probe))
+	failure := resumeSessionPresenceFailure(ctx, &view.resume, false, probe)
+	if failure != nil && failure.Reason == "session_missing" {
+		operation.Fresh = true
+		failure.Message = fmt.Sprintf("%s's conversation is missing. Nothing started. Start a new conversation with: %s",
+			view.identity.Name, projectOperation(operation).command(view.identity.Name))
+	}
+	return failure
 }
 
 // prepareRestart checks what can be known before anything is stopped.
@@ -344,8 +405,7 @@ func (app application) prepareRestart(ctx context.Context, root home.Root, view 
 		operation.Runtime = view.binding.Session.Runtime
 	}
 	if target == current && view.resume.Selected == nil {
-		// Nothing to continue, such as after a tool that never came up: its
-		// notes are what the next agent starts from.
+		// There is no conversation to continue.
 		operation.Fresh = true
 	}
 	if last := view.operation; last != nil && last.State == core.OperationDone && last.Driver == target && !view.reported() {
@@ -629,7 +689,7 @@ func (w restartWorker) replace(ctx context.Context) (again bool, refused *output
 	}
 	binding := view.binding
 	alive := binding != nil && processAlive(ctx, binding.Session.Runtime)
-	handedOff := alive && (operation.Driver != operation.From || operation.Fresh)
+	handedOff := alive && !view.beforeConversation() && (operation.Driver != operation.From || operation.Fresh)
 	if handedOff {
 		if err := w.advance(ctx, func(o *core.MemberOperation) { o.State = core.OperationHandoff }); err != nil {
 			return false, nil

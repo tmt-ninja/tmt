@@ -44,6 +44,7 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 		return fail(failure)
 	}
 	var choice *core.ResumeSnapshot
+	var firstStart bool
 	continues := false // the chosen driver's remembered session, not a new one
 	for waited := true; waited; {
 		err := store.Read(ctx, func(tx ports.StoreTx) error {
@@ -52,6 +53,15 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 				return err
 			}
 			choice, err = tx.Bindings().ReadResumeDriver(identity.ID, driver)
+			if err == nil && choice != nil && choice.Selected == nil && inv.has("operation") {
+				// The first launch may have waited for sign-in without ever
+				// opening a conversation. Do not invent an initial turn.
+				current, readErr := tx.Bindings().ReadResume(identity.ID)
+				if readErr != nil {
+					return readErr
+				}
+				firstStart = current != nil && current.Selected == nil
+			}
 			return err
 		})
 		if err != nil {
@@ -140,7 +150,7 @@ func (app application) runResumeSwitch(ctx context.Context, root home.Root, inv 
 		}
 		return wrap(failure, switchLaunchEffect(spawned))
 	}
-	return app.launchSwitch(ctx, root, store, target, choice, driver, request, plan, closeStore, lost, bound, stdout, stderr)
+	return app.launchSwitch(ctx, root, store, target, choice, driver, request, plan, firstStart, closeStore, lost, bound, stdout, stderr)
 }
 
 // prepareRecordedSwitch is select_command on D's remembered record
@@ -223,7 +233,7 @@ func switchLaunchUnavailable() *output.Failure {
 // ended: the handoff context as D's initial message, the bind, then
 // switch_driver::activate before the launch.
 func (app application) launchSwitch(ctx context.Context, root home.Root, store ports.Store,
-	target moveTarget, choice *core.ResumeSnapshot, driver core.DriverName, request switchRequest, plan runPlan, closeStore func() error,
+	target moveTarget, choice *core.ResumeSnapshot, driver core.DriverName, request switchRequest, plan runPlan, firstStart bool, closeStore func() error,
 	fail func(*output.Failure) int, bound func(*core.Binding), stdout, stderr io.Writer,
 ) int {
 	if choice.Selected != nil && plan.resume != nil {
@@ -277,6 +287,9 @@ func (app application) launchSwitch(ctx context.Context, root home.Root, store p
 		}
 		return nil
 	}
+	if firstStart {
+		return app.launchPreparedSwitch(ctx, root, store, choice.Identity, plan, closeStore, fail, bind, activate, stdout, stderr)
+	}
 	return app.launchHandoff(ctx, root, store, choice.Identity, driver, plan, closeStore, fail, bind, activate, stdout, stderr)
 }
 
@@ -305,6 +318,14 @@ func (app application) launchHandoff(ctx context.Context, root home.Root, store 
 		return fail(bindingFailure("RESUME_UNSUPPORTED", "The driver refused the handoff; no new agent was launched.", 1))
 	}
 	plan.command.Args = args
+	return app.launchPreparedSwitch(ctx, root, store, identity, plan, closeStore, fail, bind, activate, stdout, stderr)
+}
+
+func (app application) launchPreparedSwitch(ctx context.Context, root home.Root, store ports.Store, identity core.Identity,
+	plan runPlan, closeStore func() error, fail func(*output.Failure) int,
+	bind func(runPlan) (bindingEntry, *output.Failure), activate func(bindingEntry, *runPlan) *output.Failure,
+	stdout, stderr io.Writer,
+) int {
 	plan.closeStore = closeStore
 	// run.rs:473-484: the old session's preset stays under its driver's key.
 	if err := store.Write(ctx, func(tx ports.StoreTx) error {

@@ -114,9 +114,10 @@ func (app application) verifiedStop(ctx context.Context, root home.Root, binder 
 		return stopped, nil
 	}
 	// TMT's own launcher proves a program that never recorded a conversation.
-	// A restart starts such a member another way and does not stop it here.
-	launched := once == nil && resume != nil && binding.Session.ProviderSessionID == nil &&
-		binding.Session.Runtime != nil && binding.Session.LaunchOwner != nil
+	// A restart uses that path only before the first provider conversation.
+	launched := resume != nil && binding.Session.ProviderSessionID == nil &&
+		binding.Session.Runtime != nil && binding.Session.LaunchOwner != nil &&
+		(once == nil || resume.Selected == nil && binding.Session.PlainProgram == nil)
 	if !launched && (resume == nil || resume.Selected == nil) {
 		return stopRefusal("RESUME_UNAVAILABLE", stopNoRememberedSession), nil
 	}
