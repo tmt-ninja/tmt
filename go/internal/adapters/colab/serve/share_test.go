@@ -193,9 +193,14 @@ func (s *sharer) sharePlan() {
 
 func (s *sharer) dialPage(n int) *websocket.Conn {
 	s.t.Helper()
+	return s.dial(id(n))
+}
+
+func (s *sharer) dial(page string) *websocket.Conn {
+	s.t.Helper()
 	ctx, cancel := context.WithTimeout(s.t.Context(), receiveWait)
 	defer cancel()
-	c, _, err := websocket.Dial(ctx, strings.Replace(s.base, "http", "ws", 1)+"/api/guest/"+id(n), &websocket.DialOptions{Subprotocols: []string{guestProtocol}})
+	c, _, err := websocket.Dial(ctx, strings.Replace(s.base, "http", "ws", 1)+"/api/guest/"+page, &websocket.DialOptions{Subprotocols: []string{guestProtocol}})
 	must(s.t, err)
 	c.SetReadLimit(1 << 20)
 	s.t.Cleanup(func() { c.CloseNow() })

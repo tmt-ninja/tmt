@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/shares"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
@@ -242,5 +243,44 @@ func TestCommentsGetAsManyPagesAsTheyNeed(t *testing.T) {
 		if len(parts) != c.pages || all != c.n {
 			t.Errorf("%+v: %d pages, %d comments", c, len(parts), all)
 		}
+	}
+}
+
+// An earlier build made this page of comments, and was cut off before the page
+// here was open again.
+func TestCommentsThatAreHomeAlreadyComeOnce(t *testing.T) {
+	f, h := sharingFixture(t)
+	must(t, f.Server.fill(t.Context(), id(1), grown(f.blocks(t), 2048, 1)))
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	p, _, err := f.sharedPage(id(1))
+	must(t, err)
+	comment := func(writer, n int, body string) object {
+		return object{"writer": id(writer), "id": id(n), "at": "60000", "deviceName": "Sam", "body": body}
+	}
+	thread := func(writer, n int, comments ...any) object {
+		return object{"writer": id(writer), "id": id(n), "at": "60000", "comments": comments}
+	}
+	h.Lock()
+	h.pages[p.Remote]["threads"] = []any{thread(201, 60, comment(201, 60, "One."), comment(202, 60, "Two."), comment(202, 61, "Three.")), thread(203, 60, comment(203, 60, "Four."))}
+	h.Unlock()
+	line := func(n int, body string) object {
+		return object{"op": "insert", "id": workID("share-comment", p.Remote, id(60)+id(n)), "type": "list", "text": "Sam, 1970-01-01 00:01 UTC: " + body}
+	}
+	const heading = "Comments made while this page was shared"
+	var before shares.Home
+	before.Meta.Title = "Comments: Page"
+	made, err := f.newHome(t.Context(), "share-comments", p.Remote+"0", &before,
+		[]any{object{"op": "insert", "id": workID("share-comment", p.Remote, "heading"), "type": "heading", "text": heading}, line(60, "One."), line(61, "Three.")}, nil)
+	must(t, err)
+
+	stopped := f.guestAction(t, 101, "share.stop", object{}, 200)
+	if pages, _ := stopped["comments"].([]any); len(pages) != 1 || pages[0] != made {
+		t.Fatal(stopped)
+	}
+	said := f.lists(t, made)
+	slices.Sort(said)
+	want := []string{heading, "Sam, 1970-01-01 00:01 UTC: Four.", "Sam, 1970-01-01 00:01 UTC: One.", "Sam, 1970-01-01 00:01 UTC: Three.", "Sam, 1970-01-01 00:01 UTC: Two."}
+	if !slices.Equal(said, want) {
+		t.Fatalf("%q", said)
 	}
 }

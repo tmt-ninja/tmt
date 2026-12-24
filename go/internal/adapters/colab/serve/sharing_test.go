@@ -425,3 +425,46 @@ func TestABuildThatSharesSaysSo(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
+
+func TestEveryCommentOfASharedPageComesHome(t *testing.T) {
+	f, s := typedFixture(t), startShare(t, newShareFolder(t))
+	_, err := shares.Change(t.Context(), f.root, func(w *shares.Workspaces) error {
+		return w.Add(shares.Workspace{Name: "home", Address: s.base, Key: s.ownerKey})
+	})
+	must(t, err)
+	f.guestAction(t, 100, "share.start", object{"workspace": "home"}, 200)
+	p, _, err := f.sharedPage(id(1))
+	must(t, err)
+	visitor := func(person int) *guestTab {
+		g := &guestTab{t: t, c: s.dial(p.Remote), pending: map[string][]json.RawMessage{}}
+		g.put(object{"type": "open", "secret": p.Addresses[0].Secret, "person": id(person)})
+		g.joinAs(id(person + 20))
+		return g
+	}
+	say := func(g *guestTab, name string, c page.GuestComment) {
+		t.Helper()
+		g.put(object{"type": "comment", "operation": id(90), "name": name, "comment": c})
+		var answer object
+		if g.next("commented", &answer); answer["code"] != nil {
+			t.Fatal(name, answer)
+		}
+	}
+	first, second, third := visitor(sam), visitor(kim), visitor(63)
+	say(first, "Sam", page.GuestComment{Block: id(typedBlock), Body: "Why?"})
+	var got struct{ Threads []page.Thread }
+	for len(got.Threads) == 0 {
+		second.next("threads", &got)
+	}
+	say(second, "Kim", page.GuestComment{Thread: &page.Reference{Writer: got.Threads[0].Writer, Id: got.Threads[0].Id}, Body: "Because."})
+	say(third, "Lee", page.GuestComment{Block: id(typedBlock), Body: "Another."})
+
+	if stopped := f.guestAction(t, 101, "share.stop", object{}, 200); stopped["share"].(object)["shared"] != nil || stopped["saved"] != nil || stopped["comments"] != nil {
+		t.Fatal(stopped)
+	}
+	said := strings.Join(f.lists(t, id(1)), "\n")
+	for _, want := range []string{"Start.", ": Why?", ": Because.", ": Another."} {
+		if strings.Count(said, want) != 1 {
+			t.Errorf("%q in %q", want, said)
+		}
+	}
+}
