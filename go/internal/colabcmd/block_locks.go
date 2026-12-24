@@ -116,8 +116,8 @@ func siblings(blocks object, parent string) []string {
 	return ids
 }
 
-// places counts the frames a lock on ids draws: runs of neighbours, without
-// blocks inside another locked block.
+// places counts the runs of neighbours in ids, without blocks inside another
+// locked block. The page may draw runs that are close together as one region.
 func places(blocks object, ids map[string]bool) int {
 	parents := map[string]bool{}
 	count := 0

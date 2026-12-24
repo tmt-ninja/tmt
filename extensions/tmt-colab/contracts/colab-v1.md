@@ -8612,22 +8612,24 @@ no such target. A page that does not draw frames, such as a shared reader, shows
 The layer is part of the page's own lazy chunk. It changes no block, takes no room and moves nothing.
 Without a frame to draw it watches nothing on the page.
 
-- Each run of neighbouring locked blocks is one frame with the holder's name. When a
-  frame's top has scrolled away its name stays in view: beside the column where that is free, else at the
-  column's end. Two holders have frames of different tones. The tint leaves out blocks that show a
-  picture (images, mockups, diagrams), so their colours stay as they are.
-- A label names who is working and how many blocks are locked; each click goes to the next frame. On
-  a phone the label shows only while no frame is in view, and elsewhere not while a frame's name is at
-  its place.
-- All names stop under the page's bar, so they never meet its title or its document tabs. The label too
-  stands beside the column where there is room.
-- A click in a locked block asks once whether to wait or edit anyway. Typing is never held back.
-  Whoever waits is told when the holder is done.
-- A frame stays at least 1 second. Locks that follow each other within that second are one visit, and a
-  block the holder left earlier goes after at most 10 seconds.
-- When a visit ends, the blocks that someone else changed during it say "Updated just now" and the
-  holder's name for 3 seconds, in place of the page's own update mark. A visit that changed nothing
-  just ends. The name is the lock holder's: if another person changed a locked block, it is still named.
+- An agent's locked blocks are one region when at most two free blocks of the same container are between
+  them (#8818), and one frame goes around it. Blocks further apart are separate regions. A frame takes no
+  room between blocks. Its tint leaves out blocks that show a picture (images, mockups, diagrams), so their
+  colours stay as they are.
+- An agent's name shows once: at its first region in sight. When that region's top has scrolled away the
+  name stays in view, beside the column where that is free, else at the column's end. All names stop under
+  the page's bar, so they never meet its title or its document tabs. Two agents have different tones, and
+  an agent keeps its tone while the page is open.
+- A label names the agents at work of whom no region is in sight, and how many blocks are locked; each
+  click goes to the next region. It too stands beside the column where there is room.
+- The outline marks the sections in which an agent is at work, and those it changed just now.
+- A lock shows once it has lasted 1 second. A quicker change shows only its result.
+- When a lock ends with a change, the same region turns to "Updated just now" with the holder's name, in
+  place of the page's own update mark, for 3 seconds, and then fades. Changes that follow each other within
+  that time stay one mark. A lock that ends without a change stays 1 second, fades and never says it
+  updated. The name is the lock holder's: if another person changed a locked block, it is still named.
+- A click in a locked block asks once per visit whether to wait or edit anyway. Typing is never held back.
+  Whoever waits is told when the holder has held no lock for 1 second.
 
 ### Agent patch overlap refusal (#5295)
 
