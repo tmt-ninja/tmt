@@ -338,14 +338,7 @@ export function ReaderApp({
           />
         }
       />
-      <main
-        style={
-          {
-            '--reader-note-size': `${noteSize}px`,
-            '--colab-work-band-size': `${workBandSize}px`,
-          } as CSSProperties
-        }
-      >
+      <main style={{ '--reader-note-size': `${noteSize}px` } as CSSProperties}>
         {state.kind === 'ready' && (
           <div className="reader-status-row" ref={statusRow}>
             <span className="chip" data-mode={canEdit && sourceEditable ? 'edit' : 'read'}>

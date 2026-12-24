@@ -4011,10 +4011,7 @@ function OpenPage({
     </div>
   );
   const content = (
-    <section
-      className="page"
-      style={{ '--colab-work-band-size': `${workBandSize}px` } as React.CSSProperties}
-    >
+    <section className="page">
       <BrowserNotifications
         pageKey={notificationScope}
         events={notifications.events}

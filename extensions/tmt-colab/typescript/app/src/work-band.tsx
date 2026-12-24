@@ -303,15 +303,19 @@ export function MobileWorkTitle({
   useLayoutEffect(() => {
     const node = element.current;
     if (!node) return;
+    const page = node.closest<HTMLElement>('section.page');
     const { dispose } = watchMeasure(node, () => {
       const height = node.getBoundingClientRect().height;
       return () => {
+        // The outline needs this offset before paint. React can commit the frame size later.
+        page?.style.setProperty('--colab-work-band-size', `${height}px`);
         if (node.hasAttribute('data-editable') && height > 0) setEditableHeight(height);
         onSize(height);
       };
     });
     return () => {
       dispose();
+      page?.style.removeProperty('--colab-work-band-size');
       onSize(0);
     };
   }, [onSize]);
