@@ -35,11 +35,17 @@ func newTypist(t *testing.T) *typist {
 
 func typistOn(t *testing.T, space *fixture) *typist {
 	t.Helper()
+	return typistWith(t, space, Object{})
+}
+
+// typistWith has the tab open on a page that was made with blocks.
+func typistWith(t *testing.T, space *fixture, blocks Object) *typist {
+	t.Helper()
 	f := &typist{fixture: space, t: t, text: "Start."}
 	if f.Pages == nil {
 		f.startPages(t)
 	}
-	check(t, f.Create(t.Context(), id(typedPage), f.local, Object{"html": "", "meta": Object{"title": "Typed", "pageType": "blocks"}, "blocks": Object{}}))
+	check(t, f.Create(t.Context(), id(typedPage), f.local, Object{"html": "", "meta": Object{"title": "Typed", "pageType": "blocks"}, "blocks": blocks}))
 	v, err := f.Read(t.Context(), id(typedPage))
 	check(t, err)
 	_, err = f.batch(v, Object{"op": "insert", "id": id(firstBlock), "type": "paragraph", "text": f.text})
@@ -331,6 +337,80 @@ func TestAnyAmountOfTextIsWrittenBack(t *testing.T) {
 			f.typed("More. ") // and it goes on
 			check(t, f.WriteBack(t.Context(), id(typedPage)))
 		})
+	}
+}
+
+// A page takes marks until it is full, and all that it took is written back.
+func TestAPageFullOfMarksIsWrittenBack(t *testing.T) {
+	f := newTypist(t)
+	p, err := f.Pages.Open(t.Context(), id(typedPage), time.Now())
+	check(t, err)
+	var refused *colabschema.BlockRefused
+	blocks := 0
+	for ; refused == nil && blocks < 20; blocks++ {
+		_, revision := p.View()
+		insert := Object{"op": "insert", "id": id(100 + blocks), "type": "paragraph", "markdown": true, "text": strings.Repeat("**a**b", 5000)}
+		_, err = p.Change(t.Context(), f.sub, colabschema.PageChange{Number: f.number + 1, Base: revision, Ops: []colabschema.PageOp{
+			{Edit: Object{"kind": "blocks", "action": "block.batch", "body": Object{"ops": []any{insert}}}},
+		}}, Object{"writerId": id(2), "timeMs": json.Number("1")})
+		if err == nil {
+			f.number++
+		} else if !errors.As(err, &refused) {
+			t.Fatal(err)
+		}
+	}
+	if refused == nil || !strings.Contains(refused.Reason, "each mark") || blocks < 4 {
+		t.Fatal(blocks, refused)
+	}
+	for _, more := range []string{"", "More. "} {
+		if more != "" {
+			f.typed(more)
+		}
+		typed, _ := p.View()
+		check(t, f.WriteBack(t.Context(), id(typedPage)))
+		v, err := f.readStored(t.Context(), id(typedPage))
+		check(t, err)
+		stored, err := pageowner.PageState(v.Content)
+		check(t, err)
+		if !reflect.DeepEqual(stored.Blocks, typed.Blocks) {
+			t.Fatal("space.db has other blocks than the page", len(stored.Blocks), len(typed.Blocks))
+		}
+	}
+}
+
+// A page from before the limit can hold more marks than that. It opens, exports
+// and takes what makes it smaller, until it can be typed into again.
+func TestAPageWithTooManyMarksCanShrink(t *testing.T) {
+	var runs []colabschema.TextRun
+	for range 5000 {
+		runs = append(runs, colabschema.TextRun{Text: "a", Marks: map[string]*string{"bold": nil}}, colabschema.TextRun{Text: "b"})
+	}
+	text, ok := colabschema.RichTextValue(runs)
+	if !ok {
+		t.Fatal("no text")
+	}
+	blocks := Object{}
+	for n := range 6 {
+		blocks[id(100+n)] = Object{"type": "paragraph", "parent": "root", "pos": string(rune('a'+n)) + "V", "props": Object{}, "text": text}
+	}
+	f := typistWith(t, setup(t), blocks)
+	v, err := f.Read(t.Context(), id(typedPage))
+	check(t, err)
+	bundle, err := v.Export(10, ExportAssets{RenderBlocks: RenderBlocksHTML})
+	check(t, err)
+	if n := strings.Count(string(bundle.File("page.html")), "<strong>"); n != 30_000 || len(object(v.Content["blocks"])) != 7 {
+		t.Fatal(n, len(object(v.Content["blocks"])))
+	}
+	var refused *colabschema.BlockRefused
+	if err = f.tryTyped("x"); !errors.As(err, &refused) || !strings.Contains(refused.Reason, "remove formatting or split the page") {
+		t.Fatal(err)
+	}
+	f.change(colabschema.PageOp{ID: id(100), Format: &colabschema.TextFormat{From: 0, To: 10_000, Mark: "bold", Value: false}})
+	f.change(colabschema.PageOp{Edit: Object{"kind": "blocks", "action": "block.batch", "body": Object{"ops": []any{Object{"op": "delete", "id": id(101)}}}}})
+	f.typed("More. ")
+	check(t, f.WriteBack(t.Context(), id(typedPage)))
+	if f.stored() != "More. Start." {
+		t.Fatal(f.stored())
 	}
 }
 

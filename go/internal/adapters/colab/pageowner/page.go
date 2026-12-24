@@ -120,7 +120,7 @@ func open(ctx context.Context, store *pagestore.Store, space Space, g *gate, id 
 		return nil, err
 	}
 	for id, raw := range loaded.Parts {
-		p.now.measure(id, len(raw))
+		p.now.measure(id, raw)
 	}
 	loaded.Parts = nil
 	for _, c := range loaded.Changes {
@@ -158,15 +158,15 @@ func parse(parts map[string][]byte) (colabschema.PageState, error) {
 	return s, nil
 }
 
-// measure counts a block's size in the page, or takes it out with 0.
-func (s *state) measure(id string, size int) {
+// measure counts a block's size in the page, or takes it out with nil.
+func (s *state) measure(id string, encoded []byte) {
 	if id == htmlPart || id == metaPart {
 		return
 	}
 	s.bytes -= s.sizes[id]
 	delete(s.sizes, id)
-	if size > 0 {
-		s.sizes[id] = colabschema.PartBytes(id, size)
+	if encoded != nil {
+		s.sizes[id] = colabschema.PartBytes(id, encoded)
 		s.bytes += s.sizes[id]
 	}
 }
@@ -343,13 +343,13 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 	count, size := p.page.Left.Blocks+len(after.Blocks), p.page.Left.Bytes+after.bytes
 	for id, t := range step.Trash {
 		if old := trash[id]; old != nil {
-			count, size = count-1, size-colabschema.PartBytes(id, len(old.Value))
+			count, size = count-1, size-colabschema.TrashBytes(id, old.Value)
 		}
 		if t != nil {
-			count, size = count+1, size+colabschema.PartBytes(id, len(t.Value))
+			count, size = count+1, size+colabschema.TrashBytes(id, t.Value)
 		}
 	}
-	if err = colabschema.WithinPageLimits(count, size); err != nil {
+	if err = colabschema.WithinPageLimits(count, size, p.page.Left.Bytes+s.bytes); err != nil {
 		return s, nil, err
 	}
 	step.Writer, step.Guest, step.From = name, who.Guest, pagestore.Writer{Device: w.from.Device, Number: c.Number, Revision: after.revision, Hash: hash}
@@ -385,7 +385,7 @@ func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult,
 	put := func(id string, value any) error {
 		raw, err := json.Marshal(value)
 		step.Parts[id] = raw
-		next.measure(id, len(raw))
+		next.measure(id, raw)
 		return err
 	}
 	var err error
@@ -403,7 +403,7 @@ func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult,
 	for id := range s.Blocks {
 		if r.Page.Blocks[id] == nil {
 			step.Parts[id] = nil
-			next.measure(id, 0)
+			next.measure(id, nil)
 		}
 	}
 	for id := range trash {
