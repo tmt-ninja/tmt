@@ -110,6 +110,10 @@ func liveSupervisor(ctx context.Context, binding core.Binding) error {
 // the member's binding is unchanged.
 func EndTerminalProgram(ctx context.Context, root home.Root, identity core.Identity, binding core.Binding, force bool) error {
 	programs, err := ReadTerminalPrograms(ctx, root, identity, binding)
+	if err != nil || programs.Silent {
+		// On a busy host one read can come too late.
+		programs, err = ReadTerminalPrograms(ctx, root, identity, binding)
+	}
 	switch {
 	case err != nil:
 		return err

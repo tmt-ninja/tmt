@@ -373,6 +373,10 @@ func (app application) terminalOccupant(ctx context.Context, root home.Root, ide
 		return nil, nil
 	}
 	programs, err := pty.ReadTerminalPrograms(ctx, root, identity, *binding)
+	if err != nil {
+		// On a busy host one read can come too late.
+		programs, err = pty.ReadTerminalPrograms(ctx, root, identity, *binding)
+	}
 	refuse := func(code, reason string, answer personAnswer) *output.Failure {
 		failure := restartRefusal(code, reason)
 		failure.Suggestion = "Nothing was ended."
@@ -382,12 +386,24 @@ func (app application) terminalOccupant(ctx context.Context, root home.Root, ide
 		return failure
 	}
 	unfinished := func(err error) *output.Failure {
-		return restartRefusal(terminalBusy, fmt.Sprintf("The terminal of %s could not be freed: %s. No agent was started.", name, err))
+		reason := err.Error()
+		if pty.TerminalSilent(err) {
+			reason = "it did not answer in time"
+		}
+		failure := restartRefusal(terminalBusy, fmt.Sprintf("The terminal of %s could not be freed: %s. No agent was started.", name, reason))
+		failure.Suggestion = "Try again with: " + again
+		return failure
 	}
 	agreed := false
 	switch {
-	case err != nil || programs.Ended:
-		// The launch that follows judges a terminal that cannot be read.
+	case err != nil && newBindingCLI(app.store, nil).processGone(ctx, core.ProcessIncarnation{PID: binding.Server.PID, StartIdentity: binding.Server.StartTime}):
+		return nil, nil // The terminal is gone, and nothing is left in it.
+	case err != nil:
+		// Never go on as if it were free: a program may run there.
+		failure := restartRefusal(terminalBusy, "What runs in the terminal of "+name+" could not be read. Nothing was ended.")
+		failure.Suggestion = "Try again with: " + again
+		return nil, failure
+	case programs.Ended:
 		return nil, nil
 	case programs.Inside:
 		failure := restartRefusal(terminalBusy, "This shell runs in the terminal of "+name+".")
