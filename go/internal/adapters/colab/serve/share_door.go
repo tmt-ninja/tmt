@@ -13,7 +13,8 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/share"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagemcp"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -31,9 +32,6 @@ const (
 	readWithin  = 10 * time.Second
 	writeWithin = time.Minute
 )
-
-// MCPHandler answers one request of an MCP client that has an address.
-type MCPHandler func(w http.ResponseWriter, r *http.Request, v share.Visit)
 
 func (h *ShareService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	header := w.Header()
@@ -105,7 +103,7 @@ func (h *ShareService) refuse(w http.ResponseWriter, status int, code string) {
 // failed answers what went wrong and says nothing of what there is.
 func (h *ShareService) failed(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, share.ErrEnded):
+	case errors.Is(err, pageops.ErrEnded):
 		h.refuse(w, http.StatusUnauthorized, shareEnded)
 	case colabstore.DiskRefuses(err):
 		h.refuse(w, http.StatusInsufficientStorage, shareDisk)
@@ -125,15 +123,15 @@ func (h *ShareService) failed(w http.ResponseWriter, err error) {
 }
 
 // address finds the open address of a page that has this secret. Whatever is
-// wrong with them, the answer is share.ErrEnded.
+// wrong with them, the answer is pageops.ErrEnded.
 func (h *ShareService) address(ctx context.Context, page, secret, kind string) (pagestore.Address, error) {
 	raw, ok := colabmodel.Binary(secret, 32)
 	if !ok || len(raw) != 32 || !colabmodel.ValidGeneratedID(page) {
-		return pagestore.Address{}, share.ErrEnded
+		return pagestore.Address{}, pageops.ErrEnded
 	}
 	a, err := h.addresses().FindAddress(ctx, page, sha256.Sum256(raw), kind)
 	if errors.Is(err, pagestore.ErrDenied) {
-		err = share.ErrEnded
+		err = pageops.ErrEnded
 	}
 	return a, err
 }
@@ -187,7 +185,7 @@ func (h *ShareService) guest(w http.ResponseWriter, r *http.Request, rest string
 func (h *ShareService) stillOpen(ctx context.Context, id string) (pagestore.Address, error) {
 	a, err := h.addresses().OpenAddress(ctx, id)
 	if errors.Is(err, pagestore.ErrDenied) {
-		err = share.ErrEnded
+		err = pageops.ErrEnded
 	}
 	return a, err
 }
@@ -309,12 +307,12 @@ func markOwn(threads []page.Thread, writer string) {
 
 func (h *ShareService) mcpRequest(w http.ResponseWriter, r *http.Request, rest string) {
 	page, secret, ok := strings.Cut(rest, "/")
-	if !ok || h.MCP == nil {
+	if !ok {
 		h.refuse(w, http.StatusNotFound, "NOT_FOUND")
 		return
 	}
 	a, err := h.address(r.Context(), page, secret, pagestore.MCPAddress)
-	if errors.Is(err, share.ErrEnded) {
+	if errors.Is(err, pageops.ErrEnded) {
 		h.refuse(w, http.StatusNotFound, shareEnded) // 401 starts a sign-in in a client
 		return
 	}
@@ -339,7 +337,7 @@ func (h *ShareService) mcpRequest(w http.ResponseWriter, r *http.Request, rest s
 			delete(h.mcp, a.ID)
 		}
 	}()
-	h.MCP(w, r, h.visit(a))
+	pagemcp.Serve(w, r, h.visit(a), h.Version)
 }
 
 // isOwner checks the key of whoever shares.

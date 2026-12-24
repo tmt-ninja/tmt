@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/share"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -24,14 +24,14 @@ type visit struct {
 	in *sync.Mutex
 }
 
-func (h *ShareService) visit(a pagestore.Address) share.Visit {
+func (h *ShareService) visit(a pagestore.Address) pageops.Visit {
 	turn, _ := h.turns.LoadOrStore(a.ID, &sync.Mutex{})
 	return &visit{h, a, turn.(*sync.Mutex)}
 }
 
 func (v *visit) Edits() bool { return v.a.Edit }
 
-func (v *visit) Read(ctx context.Context) (*share.Page, error) {
+func (v *visit) Read(ctx context.Context) (*pageops.Page, error) {
 	if _, err := v.h.stillOpen(ctx, v.a.ID); err != nil {
 		return nil, err
 	}
@@ -46,16 +46,16 @@ func (v *visit) Read(ctx context.Context) (*share.Page, error) {
 	}
 	state, revision := owner.View()
 	state.HTML, state.Meta = "", colabschema.GuestMeta(state.Meta, state.Blocks)
-	out := &share.Page{ID: v.a.Page, Revision: revision, PageState: state, Threads: plainThreads(view.Conversations())}
+	out := &pageops.Page{ID: v.a.Page, Revision: revision, PageState: state, Threads: plainThreads(view.Conversations())}
 	_, err = v.h.stillOpen(ctx, v.a.ID)
 	return out, err
 }
 
-func plainThreads(c page.Conversations) []share.Thread {
-	out := []share.Thread{}
+func plainThreads(c page.Conversations) []pageops.Thread {
+	out := []pageops.Thread{}
 	for _, t := range c.GuestThreads() {
 		at := t.Anchor.(page.BlockAnchor) // as every thread that a guest gets
-		thread := share.Thread{ID: t.Id, Block: at.Block, Resolved: t.Resolved}
+		thread := pageops.Thread{ID: t.Id, Block: at.Block, Resolved: t.Resolved}
 		if at.Quote != nil {
 			thread.Quote = at.Quote.Exact
 		}
@@ -64,7 +64,7 @@ func plainThreads(c page.Conversations) []share.Thread {
 				continue
 			}
 			when, _ := strconv.ParseUint(m.At, 10, 64)
-			thread.Comments = append(thread.Comments, share.Comment{ID: m.Id, Author: m.DeviceName, Text: m.Body, At: when})
+			thread.Comments = append(thread.Comments, pageops.Comment{ID: m.Id, Author: m.DeviceName, Text: m.Body, At: when})
 		}
 		out = append(out, thread)
 	}
@@ -75,7 +75,7 @@ func (v *visit) Edit(ctx context.Context, base uint64, edit map[string]any) (uin
 	var none colabschema.BlockReceipt
 	s := v.h.Server
 	if !v.a.Edit {
-		return 0, none, share.ErrViewOnly
+		return 0, none, pageops.ErrViewOnly
 	}
 	if !s.admit() {
 		return 0, none, ErrUnavailable
@@ -97,17 +97,17 @@ func (v *visit) Edit(ctx context.Context, base uint64, edit map[string]any) (uin
 	}
 	defer owner.Leave(sub)
 	change := colabschema.PageChange{Number: joined.Last + 1, Base: base, Ops: []colabschema.PageOp{{Edit: edit}}}
-	done, err := owner.Change(ctx, sub, change, s.attribution())
+	done, receipt, err := owner.Edit(ctx, sub, change, s.attribution())
 	if err != nil {
 		return 0, none, v.refused(ctx, err)
 	}
-	return done.Revision, none, nil
+	return done.Revision, receipt, nil
 }
 
-func (v *visit) Comment(ctx context.Context, operation string, c share.Written) error {
+func (v *visit) Comment(ctx context.Context, operation string, c pageops.Written) error {
 	s := v.h.Server
 	if !v.a.Edit {
-		return share.ErrViewOnly
+		return pageops.ErrViewOnly
 	}
 	if !s.admit() {
 		return ErrUnavailable
@@ -125,7 +125,7 @@ func (v *visit) Comment(ctx context.Context, operation string, c share.Written) 
 		threads := view.Conversations().GuestThreads()
 		i := slices.IndexFunc(threads, func(t page.Thread) bool { return t.Id == c.Thread })
 		if i < 0 {
-			return share.ErrInvalid
+			return pageops.ErrInvalid
 		}
 		comment.Thread = &page.Reference{Writer: threads[i].Writer, Id: c.Thread}
 	}
@@ -144,18 +144,18 @@ func (v *visit) refused(ctx context.Context, err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, pageowner.ErrTooOld):
-		return share.ErrTooOld
+		return pageops.ErrTooOld
 	case colabstore.DiskRefuses(err):
-		return share.ErrDisk
+		return pageops.ErrDisk
 	case errors.Is(err, colabstore.ErrCapacity):
-		return share.ErrFull
+		return pageops.ErrFull
 	case errors.Is(err, colabstore.ErrDenied), errors.Is(err, pagestore.ErrDenied):
 		if _, e := v.h.stillOpen(ctx, v.a.ID); e != nil {
 			return e
 		}
-		return share.ErrViewOnly
+		return pageops.ErrViewOnly
 	case errors.Is(err, page.ErrInvalid), errors.Is(err, page.ErrThreadNotFound), errors.Is(err, colabschema.ErrInvalid):
-		return errors.Join(share.ErrInvalid, err)
+		return errors.Join(pageops.ErrInvalid, err)
 	}
 	return err
 }

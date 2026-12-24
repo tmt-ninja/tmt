@@ -18,16 +18,16 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/share"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageops"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -259,7 +259,7 @@ func TestTwoBrowsersAndAnAgentUseASharedPage(t *testing.T) {
 	if got := second.changed(); got.Revision != revision || got.Ops[0].ID != id(33) {
 		t.Fatalf("%+v", got)
 	}
-	must(t, visit.Comment(t.Context(), id(91), share.Written{Block: id(33), Text: "I added this."}))
+	must(t, visit.Comment(t.Context(), id(91), pageops.Written{Block: id(33), Text: "I added this."}))
 	if read, err = visit.Read(t.Context()); err != nil || len(read.Threads) != 1 || read.Threads[0].Comments[0].Author != "Robin" || read.Threads[0].Comments[0].Text != "I added this." {
 		t.Fatalf("%+v %v", read, err)
 	}
@@ -350,10 +350,10 @@ func TestALinkToViewWritesNothing(t *testing.T) {
 	a, err := s.addresses().FindAddress(t.Context(), id(sharedPageID), sha256.Sum256(raw), "browser")
 	must(t, err)
 	visit := s.visit(a)
-	if _, _, err := visit.Edit(t.Context(), 1, insert(object{"id": id(36), "type": "paragraph", "text": "x"}).Edit); !errors.Is(err, share.ErrViewOnly) {
+	if _, _, err := visit.Edit(t.Context(), 1, insert(object{"id": id(36), "type": "paragraph", "text": "x"}).Edit); !errors.Is(err, pageops.ErrViewOnly) {
 		t.Fatal(err)
 	}
-	if err := visit.Comment(t.Context(), id(92), share.Written{Block: id(typedBlock), Text: "x"}); !errors.Is(err, share.ErrViewOnly) {
+	if err := visit.Comment(t.Context(), id(92), pageops.Written{Block: id(typedBlock), Text: "x"}); !errors.Is(err, pageops.ErrViewOnly) {
 		t.Fatal(err)
 	}
 	after := s.read(200)
@@ -463,13 +463,13 @@ func TestAnAddressOpensOnePageUntilItEnds(t *testing.T) {
 	s.owner("DELETE", "pages/"+id(sharedPageID), nil, 409)
 	s.owner("DELETE", "pages/"+id(sharedPageID)+"/addresses", nil, 204)
 	viewer.closed()
-	if _, err = visit.Read(t.Context()); !errors.Is(err, share.ErrEnded) {
+	if _, err = visit.Read(t.Context()); !errors.Is(err, pageops.ErrEnded) {
 		t.Fatal(err)
 	}
-	if _, _, err = visit.Edit(t.Context(), read.Revision, insert(object{"id": id(36), "type": "paragraph", "text": "Late."}).Edit); !errors.Is(err, share.ErrEnded) {
+	if _, _, err = visit.Edit(t.Context(), read.Revision, insert(object{"id": id(36), "type": "paragraph", "text": "Late."}).Edit); !errors.Is(err, pageops.ErrEnded) {
 		t.Fatal(err)
 	}
-	if err = visit.Comment(t.Context(), id(93), share.Written{Block: id(34), Text: "Late."}); !errors.Is(err, share.ErrEnded) {
+	if err = visit.Comment(t.Context(), id(93), pageops.Written{Block: id(34), Text: "Late."}); !errors.Is(err, pageops.ErrEnded) {
 		t.Fatal(err)
 	}
 	// Whoever shared takes the page home and then away.
@@ -557,7 +557,7 @@ func TestTheDoorIsAClosedList(t *testing.T) {
 		{"GET", guest, linkSecret(editLink), "http://" + host, 200}, {"GET", guest, linkSecret(editLink), "https://evil.example", 400}, {"GET", guest, linkSecret(editLink), "null", 400},
 		{"GET", "/owner/pages", "", "", 401}, {"GET", "/owner/pages", linkSecret(editLink), "", 401}, {"GET", "/owner/pages", s.ownerKey, "https://evil.example", 400},
 		{"GET", "/owner/pages/" + id(sharedPageID) + "/addresses", s.ownerKey, "", 404}, {"GET", "/owner/", s.ownerKey, "", 404},
-		{"POST", "/mcp/" + id(sharedPageID) + "/" + linkSecret(mcpLink), "", "", 404}, // no tools yet
+		{"GET", mcpAddress(sharedPageID, mcpLink), "", "", 405}, {"POST", mcpAddress(sharedPageID, mcpLink), "", "https://evil.example", 400},
 	} {
 		more := http.Header{}
 		if c.origin != "" {
@@ -578,18 +578,36 @@ func TestTheDoorIsAClosedList(t *testing.T) {
 	}
 }
 
+// tool uses a tool as an MCP client does that has the address.
+func (s *sharer) tool(path, name string, arguments object) (int, object) {
+	s.t.Helper()
+	call := wire(s.t, object{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": object{"name": name, "arguments": arguments}})
+	code, raw := s.ask("POST", path, "", bytes.NewReader(call), http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"}})
+	var out struct {
+		Result struct {
+			IsError           bool
+			StructuredContent object
+		}
+	}
+	if code == 200 {
+		must(s.t, json.Unmarshal(raw, &out))
+		if out.Result.IsError || out.Result.StructuredContent == nil {
+			s.t.Fatal(string(raw))
+		}
+	}
+	return code, out.Result.StructuredContent
+}
+
+func mcpAddress(page, link int) string { return "/mcp/" + id(page) + "/" + linkSecret(link) }
+
 func TestMCPNeedsItsOwnKindOfAddress(t *testing.T) {
 	s := startShare(t, newShareFolder(t))
-	s.MCP = func(w http.ResponseWriter, _ *http.Request, v share.Visit) {
-		respond(w, 200, object{"edits": v.Edits()})
-	}
 	s.sharePlan()
-	path := "/mcp/" + id(sharedPageID) + "/"
-	if code, raw := s.ask("POST", path+linkSecret(mcpLink), "", nil, nil); code != 200 || string(raw) != `{"edits":true}` {
-		t.Fatal(code, string(raw))
+	if code, page := s.tool(mcpAddress(sharedPageID, mcpLink), "read_page", object{}); code != 200 || page["title"] != "Plan" || page["right"] != "edit" {
+		t.Fatal(code, page)
 	}
-	for _, wrong := range []string{path + linkSecret(editLink), path + linkSecret(9), "/mcp/" + id(otherSharedPage) + "/" + linkSecret(mcpLink), path} {
-		if code, _ := s.ask("POST", wrong, "", nil, nil); code != 404 {
+	for _, wrong := range []string{mcpAddress(sharedPageID, editLink), mcpAddress(sharedPageID, 9), mcpAddress(otherSharedPage, mcpLink), "/mcp/" + id(sharedPageID) + "/"} {
+		if code, _ := s.tool(wrong, "read_page", object{}); code != 404 {
 			t.Fatal(wrong, code)
 		}
 	}
@@ -682,6 +700,10 @@ func TestWhatWasConfirmedLastsThroughAKillAndACopy(t *testing.T) {
 	if first.next("commented", &answer); answer["code"] != nil {
 		t.Fatal(answer)
 	}
+	if _, said := s.tool(mcpAddress(sharedPageID, mcpLink), "edit_blocks", object{"ops": []any{object{"op": "insert", "id": id(37), "type": "paragraph", "text": "By an agent."}}}); said["revision"] == nil {
+		t.Fatal(said)
+	}
+	first.changed()
 	kill()
 	copied := newShareFolder(t)
 	must(t, os.CopyFS(copied, os.DirFS(s.dir)))
@@ -704,7 +726,7 @@ func TestWhatWasConfirmedLastsThroughAKillAndACopy(t *testing.T) {
 			t.Fatal("the key of whoever shares changed")
 		}
 		after := again.read(200)
-		if text := blockText(after.Blocks, typedBlock); !strings.Contains(text, "Before the kill. Start.") || len(after.Threads) != 1 || after.Threads[0].Comments[0].Body != "Kept?" {
+		if text := blockText(after.Blocks, typedBlock); !strings.Contains(text, "Before the kill. Start.") || !strings.Contains(blockText(after.Blocks, 37), "By an agent.") || len(after.Threads) != 1 || after.Threads[0].Comments[0].Body != "Kept?" {
 			t.Fatalf("%s %+v", text, after.Threads)
 		}
 		if code, raw := again.ask("GET", "/api/guest/"+id(sharedPageID)+"/files/"+id(pictureID), linkSecret(editLink), nil, nil); code != 200 || !bytes.Equal(raw, picture) {
@@ -772,7 +794,7 @@ func TestABackupOfARunningShareServiceStarts(t *testing.T) {
 // fullDisk is a store for files on a disk without room.
 type fullDisk struct{ FileStore }
 
-func (fullDisk) Put(string, []byte) error { return &os.PathError{Op: "write", Err: syscall.ENOSPC} }
+func (fullDisk) Put(string, []byte) error { return &os.PathError{Op: "write", Err: sys.ErrDiskFull} }
 
 func TestAPageWhoseFilesFindNoRoomIsNotPublished(t *testing.T) {
 	s := startShare(t, newShareFolder(t))

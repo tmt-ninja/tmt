@@ -98,6 +98,7 @@ func serveShares(args []string, stdout io.Writer, embedded fs.FS) error {
 	if err != nil {
 		return err
 	}
+	s.Version = Version
 	if err = announceShares(ctx, stdout, s); err != nil {
 		return errors.Join(err, s.Close())
 	}

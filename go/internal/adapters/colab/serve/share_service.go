@@ -34,8 +34,8 @@ type ShareService struct {
 	turns    sync.Map // one MCP writer's edits at a time, by address
 	ctx      context.Context
 	end      context.CancelFunc
-	// MCP answers a request to an address for MCP. Without it there is none.
-	MCP MCPHandler
+	// Version is what an MCP client hears of the service.
+	Version string
 }
 
 const (
