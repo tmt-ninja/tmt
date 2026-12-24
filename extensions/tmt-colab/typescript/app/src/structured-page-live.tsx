@@ -385,14 +385,23 @@ export function LiveStructuredPage({
     guest,
   );
   settled.current = settle;
+  /** The question about leaving while it is open: whoever wants to leave meanwhile shares its answer. */
+  const staying = useRef<Promise<boolean> | undefined>(undefined);
   useBlocker({
     disabled: !editable,
     enableBeforeUnload: () => recovery?.unsafe() ?? false,
-    shouldBlockFn: async () => {
+    shouldBlockFn: ({ current, next }) => {
+      // A new order of the tabs or an open panel changes the address, not the page.
+      if (next.pathname === current.pathname) return false;
       flush();
       if (!recovery?.unsafe()) return false;
-      if (await recovery.waitForStorage()) return false;
-      return recovery.unsafe() && !window.confirm(strings.blockEdit.leaveUnsaved);
+      staying.current ??= recovery
+        .waitForStorage()
+        .then(() => recovery.unsafe() && !window.confirm(strings.blockEdit.leaveUnsaved))
+        .finally(() => {
+          staying.current = undefined;
+        });
+      return staying.current;
     },
   });
   useEffect(() => {

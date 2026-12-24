@@ -231,6 +231,8 @@ export function BrowserDocumentTabs({
       id,
     );
   const { drag, press, shift, wasDrag } = useTabDrag(rowIds, tabWidth + TAB_GAP, toPlace);
+  /** The tab a mouse press has chosen; the click of the same press chooses nothing. */
+  const pressed = useRef<string | undefined>(undefined);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const canExpand = compact || hidden.length > 0;
@@ -463,11 +465,19 @@ export function BrowserDocumentTabs({
               // A mouse chooses on its press, as a browser's tabs do, and a drag moves the chosen tab; a
               // finger may still be scrolling.
               onPointerDown={(event) => {
-                if (event.pointerType === 'mouse' && event.button === 0 && !onButton(event))
+                pressed.current = undefined;
+                if (event.pointerType === 'mouse' && event.button === 0 && !onButton(event)) {
+                  pressed.current = tab.id;
                   onSelect(tab.id);
+                }
                 if (order) press(event, tab.id);
               }}
-              onClick={() => wasDrag() || (tab.id !== current && onSelect(tab.id))}
+              onClick={() => {
+                // The page may stay for now, or for good, while its text is not stored (#9068).
+                const again = pressed.current === tab.id;
+                pressed.current = undefined;
+                if (!wasDrag() && !again && tab.id !== current) onSelect(tab.id);
+              }}
               onMouseDown={(event) => event.button === 1 && event.preventDefault()}
               onAuxClick={(event) => event.button === 1 && closable && close(tab.id)}
             >

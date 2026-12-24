@@ -517,6 +517,16 @@ it('drags a tab to another place, and by keyboard (#8819)', () => {
   draw([four[0]!, four[2]!, four[1]!, four[3]!]);
   draw(four);
 
+  // The page may stay for now, as while its text is stored: the click of the press asks no more.
+  onSelect.mockClear();
+  pointer(row()[1]!, 'pointerdown', 300, 'mouse');
+  pointer(document, 'pointerup', 300, 'mouse');
+  act(() => row()[1]!.click());
+  expect(onSelect.mock.calls).toEqual([['p2']]);
+  // A click without a press, as a screen reader makes it, still opens the tab.
+  act(() => row()[1]!.click());
+  expect(onSelect).toHaveBeenCalledTimes(2);
+
   // Escape puts it back.
   onOrder.mockClear();
   pointer(row()[3]!, 'pointerdown', 500);
