@@ -1,0 +1,44 @@
+{
+  "id": "QA-155",
+  "title": "The disk is full or read-only while people write",
+  "area": "colab",
+  "severity": "high",
+  "origin": [
+    8980
+  ],
+  "start": [
+    "Two people on two computers: two tmt worlds, each with its own HOME, store and Colab, and two browser profiles. No provider account is used.",
+    "The share service runs as its own process with its own folder, on loopback. One page of blocks is shared from the first computer; from then on the service is its only home, and both people open it by link.",
+    "The data folder lies on a small volume of its own, which can be filled up and made read-only.",
+    "Two people and an MCP client write. A record notes each change at the moment that the page or the MCP answer calls it saved."
+  ],
+  "steps": [
+    "Fill the volume in the middle of the writing, and make room again after a minute.",
+    "Make it read-only in the middle of the writing, and writable again after a minute.",
+    "In both states: type, comment, end an address, make a new one, end the service with `kill -9`, and start it when the volume is usable again."
+  ],
+  "expect": [
+    "While the service cannot store, no change is shown as saved, in no browser and in no MCP answer. The page says so in plain words and keeps what was typed.",
+    "The other person does not see a change that is not stored.",
+    "An address counts as ended only when that is stored. Otherwise the command or the button says that it still works.",
+    "When the volume is usable again, the writing goes on by itself, and the kept text is saved once.",
+    "After the restart, every change in the record is there, once, and the page opens without a repair by hand."
+  ],
+  "symptom": [
+    "The page says saved, but the text is gone after the restart."
+  ],
+  "control": "Before the volume is full, changes are saved and in the record.",
+  "needs": {
+    "platform": [
+      "macos",
+      "linux"
+    ],
+    "tools": [
+      "python3",
+      "node",
+      "chromium"
+    ],
+    "provider": "fake"
+  },
+  "automated_by": "No script yet: the feature is being built (#8980)"
+}
