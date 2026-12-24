@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -616,6 +617,25 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 			}
 		})
 	}
+	run("a sign-in that finishes just before the stop keeps its agent", func(t *testing.T, w *restartWorld) {
+		pane := w.shell()
+		w.mode("claude-login", true)
+		w.say(pane, w.tmt+" run --save worker claude")
+		w.until("at the sign-in", func() bool { return len(w.starts()) == 1 && w.member("worker").Pane == pane })
+		w.beforeStop(`UPDATE identity_session_preferences SET remembered_harness = 'claude', runtime_mode = 'default',
+			provider_session_id = 'ed3e0815-19b0-468f-897d-c4217150d2df'`)
+		var agent int
+		if err := w.database().QueryRowContext(w.ctx, "SELECT runtime_pid FROM bindings").Scan(&agent); err != nil {
+			t.Fatal(err)
+		}
+		status, text := w.detached("restart", "worker")
+		if member := w.settled("worker", "done", "failed"); status != 1 || !strings.Contains(text, "nothing was stopped") ||
+			member.Operation.State != "failed" || syscall.Kill(agent, 0) != nil || len(w.starts()) != 1 {
+			t.Fatalf("restart %d: %s, member %+v, operation %+v", status, text, member, member.Operation)
+		}
+		// Its cleanup types into the agent, which reads once at the sign-in.
+		w.mode("claude-login", false)
+	})
 	run("a failed start loses no conversation", func(t *testing.T, w *restartWorld) {
 		w.start("worker", "claude")
 		claude := w.starts()[0].Session
