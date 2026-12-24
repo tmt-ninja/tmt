@@ -12,7 +12,8 @@ export default defineConfig({
   },
   test: {
     clearMocks: false,
-    include: ['test/**/*.test.ts'],
     passWithNoTests: false,
+    // Vitest 5.0.1 leaves its transform cache in the temporary folder without a project.
+    projects: [{ extends: true, test: { name: 'colab-client', include: ['test/**/*.test.ts'] } }],
   },
 });

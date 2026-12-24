@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage disposable macOS seat directories and the shared Go build cache.
+"""Manage disposable macOS seat directories, leftovers of test runs and the shared Go build cache.
 
 new SEAT scratch|evidence prints a private directory. After merge, release SEAT
 PATH marks it disposable. sweep prints a JSON-lines manifest. --apply enables
@@ -12,8 +12,10 @@ import json
 import os
 import re
 import secrets
+import shutil
 import stat
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -26,6 +28,13 @@ GO_IDLE = 6 * 3600
 SEAT = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 TASK = re.compile(r"(scratch|evidence)-[a-f0-9]{24}")
 PGREP = "/usr/bin/pgrep"
+# What stopped or careless test runs leave in the user's temporary folder.
+LEFTOVERS = {
+    "vitest cache": re.compile(r"(?!tmtgo-tmux-)[A-Za-z0-9_-]{21}"),
+    "Go build folder": re.compile(r"go-build\d+"),
+    "Go test home": re.compile(r"tmt-core-test-process-\d+"),
+    "Go test folder": re.compile(r"Test[A-Z]\w*\d+"),
+}
 
 
 def report(path, action, reason, size=0):
@@ -155,6 +164,58 @@ def sweep_seats(now, apply):
             report(seat, "keep", str(error))
 
 
+def temporary():
+    # _CS_DARWIN_USER_TEMP_DIR, which Python has no name for. TMPDIR may point elsewhere.
+    return Path(os.confstr(65537)).resolve() if sys.platform == "darwin" else None
+
+
+def leftover(path, kind, cutoff):
+    """(identity, allocated bytes) of a finished run's folder, or ValueError with what speaks against it."""
+    top = directory(path, private=False)
+    size = 0
+    for base, dirs, files in os.walk(path, onerror=fail):
+        # Nobody deletes a Colab store, also not one of a test.
+        if {"pages.db", "space.db"} & set(files):
+            raise ValueError("Colab store")
+        if kind == "vitest cache":
+            root = Path(base) == path
+            if (root and (files or not dirs or not set(dirs) <= {"ssr", "client", "web"})
+                    or not root and (dirs or not all(re.fullmatch("[0-9a-f]{40}", name) for name in files))):
+                raise ValueError("not only a vitest cache")
+        for item in [Path(base), *(Path(base) / name for name in files)]:
+            info = item.lstat()
+            if info.st_dev != top.st_dev or info.st_uid != os.getuid():
+                raise ValueError("foreign contents")
+            if info.st_mtime >= cutoff:
+                raise ValueError("used in the last day")
+            size += info.st_blocks * 512
+    return identity(top), size
+
+
+def sweep_leftovers(now, apply):
+    folder = temporary()
+    if not folder or not folder.exists():
+        return
+    for path in list(folder.iterdir()):
+        kind = next((name for name, form in LEFTOVERS.items() if form.fullmatch(path.name)), None)
+        try:
+            if not kind or path.lstat().st_mtime >= now - DAY:
+                continue
+            seen, size = leftover(path, kind, now - DAY)
+            # Asked last: a program may have opened it since.
+            if not idle(path):
+                report(path, "keep", "busy or unknown")
+                continue
+            report(path, "eligible", f"{kind} older than a day", size)
+            if apply:
+                if identity(directory(path, private=False)) != seen:
+                    raise ValueError("changed since inspection")
+                shutil.rmtree(path)
+                report(path, "removed", kind, size)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            report(path, "keep", str(error))
+
+
 def sweep_go(now, apply):
     if not CACHE.exists():
         return
@@ -214,10 +275,12 @@ def daily(now):
             raise ValueError("invalid preview marker")
         if datetime.date.fromisoformat(marker.read_text()) < today:
             sweep_seats(now, True)
+            sweep_leftovers(now, True)
             sweep_go(now, True)
             return
     report(ROOT, "preview", "first daily run for review")
     sweep_seats(now, False)
+    sweep_leftovers(now, False)
     sweep_go(now, False)
     if not marker.exists():
         with marker.open("x") as first:
@@ -247,6 +310,7 @@ def main():
     else:
         now = time.time()
         sweep_seats(now, args.apply)
+        sweep_leftovers(now, args.apply)
         sweep_go(now, args.apply)
 
 

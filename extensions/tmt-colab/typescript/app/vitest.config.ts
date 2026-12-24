@@ -1,4 +1,9 @@
 import { defineConfig } from 'vite-plus';
 export default defineConfig({
-  test: { clearMocks: false, include: ['test/**/*.test.ts'], passWithNoTests: false },
+  test: {
+    clearMocks: false,
+    passWithNoTests: false,
+    // Vitest 5.0.1 leaves its transform cache in the temporary folder without a project.
+    projects: [{ extends: true, test: { name: 'app', include: ['test/**/*.test.ts'] } }],
+  },
 });
