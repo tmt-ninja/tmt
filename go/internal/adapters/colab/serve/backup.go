@@ -222,7 +222,7 @@ func (s *Server) copyStores(ctx context.Context, folder string) (copied storeCop
 		return storeCopy{}, err
 	}
 	if s.owner.Pages != nil {
-		m, file, err := s.owner.Pages.Hold(ctx)
+		m, file, err := s.owner.Pages.Local.Hold(ctx)
 		if err != nil {
 			return storeCopy{}, err
 		}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -385,7 +386,7 @@ func (s *Server) checkRecoveryCopies(ctx context.Context, root string, check *Pa
 	for _, id := range check.failed {
 		err := s.owner.Pages.CheckCopy(ctx, id)
 		switch {
-		case errors.Is(err, pagestore.ErrNoPage):
+		case errors.Is(err, colabpage.ErrNoPage):
 			report.UnreadablePages = append(report.UnreadablePages, id)
 		case err != nil:
 			return nil, fmt.Errorf("page %s cannot be read from either store: %w", id, err)
@@ -402,6 +403,6 @@ func (s *Server) openForMove(ctx context.Context, root string, pending []string)
 		return err
 	}
 	set := pageowner.NewSet(store, s.owner, pending, s.pageProblem)
-	s.owner.Pages = &page.Pages{Set: set, Writer: s.local}
+	s.owner.Pages = &page.Pages{Local: store, Set: set, Writer: s.local}
 	return nil
 }

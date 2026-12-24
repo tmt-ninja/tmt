@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
@@ -81,7 +81,7 @@ func (p *peer) joinPage(ctx context.Context, f frame) error {
 	}
 	now := time.Now()
 	owner, err := s.owner.Pages.Open(ctx, f.Page, now)
-	if errors.Is(err, pagestore.ErrNoPage) || errors.Is(err, pageowner.ErrStopped) {
+	if errors.Is(err, colabpage.ErrNoPage) || errors.Is(err, pageowner.ErrStopped) {
 		return none()
 	}
 	if err != nil {

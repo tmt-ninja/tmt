@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/colabpage"
 )
 
 // A share service lets whoever has an address use one page. The addresses lie
@@ -60,7 +62,7 @@ func (s *Store) findAddresses(ctx context.Context) error {
 // nothing, also after they ended.
 func (s *Store) MakeAddresses(ctx context.Context, hashes [][32]byte, list []Address) error {
 	if !s.addresses.Load() || len(hashes) != len(list) {
-		return ErrDenied
+		return colabpage.ErrDenied
 	}
 	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		for i, a := range list {
@@ -69,7 +71,7 @@ func (s *Store) MakeAddresses(ctx context.Context, hashes [][32]byte, list []Add
 				return err
 			}
 			if _, err = tx.ExecContext(ctx, "INSERT INTO addresses(id,hash,page,edit,kind,name,made) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
-				a.ID, hashes[i][:], a.Page, a.Edit, a.Kind, k.sealWho(Who{Name: a.Name}, "address", a.Page, a.ID), int64(a.Made)); err != nil {
+				a.ID, hashes[i][:], a.Page, a.Edit, a.Kind, k.sealWho(colabpage.Who{Name: a.Name}, "address", a.Page, a.ID), int64(a.Made)); err != nil {
 				return err
 			}
 			var name []byte
@@ -92,7 +94,7 @@ func (s *Store) MakeAddresses(ctx context.Context, hashes [][32]byte, list []Add
 // change can be stored through them. It returns the ones it ended.
 func (s *Store) EndAddresses(ctx context.Context, id, page string, now uint64) (ended []string, err error) {
 	if !s.addresses.Load() {
-		return nil, ErrDenied
+		return nil, colabpage.ErrDenied
 	}
 	err = s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		return each(ctx, tx, func(rows *sql.Rows) error {
@@ -109,7 +111,7 @@ func (s *Store) EndAddresses(ctx context.Context, id, page string, now uint64) (
 }
 
 // FindAddress returns a page's open address of a kind that has this secret, and
-// ErrDenied for anything else.
+// colabpage.ErrDenied for anything else.
 func (s *Store) FindAddress(ctx context.Context, page string, hash [32]byte, kind string) (Address, error) {
 	return s.oneAddress(ctx, "page=? AND hash=? AND kind=?", page, hash[:], kind)
 }
@@ -122,7 +124,7 @@ func (s *Store) OpenAddress(ctx context.Context, id string) (Address, error) {
 func (s *Store) oneAddress(ctx context.Context, where string, args ...any) (Address, error) {
 	list, err := s.listAddresses(ctx, "ended IS NULL AND "+where, args...)
 	if err == nil && len(list) != 1 {
-		err = ErrDenied
+		err = colabpage.ErrDenied
 	}
 	if err != nil {
 		return Address{}, err

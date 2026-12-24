@@ -43,7 +43,7 @@ persistence remain proposals in the [storage design](../../../../extensions/tmt-
 | `go/internal/adapters/colab/pageops`                                              | The operations on blocks that every way in uses. Stores nothing.             |
 | `go/internal/adapters/colab/pagemcp`                                              | The MCP tools of a shared page over `pageops.Visit`. Stores nothing.         |
 | `go/internal/adapters/colab/shares`                                               | What this Colab shares, with keys and addresses; client of the service.      |
-| `go/internal/adapters/colab/pageowner` and `colabstore/pagestore`                 | The owner of each page and its sealed store. Off; only tests turn it on.     |
+| `go/internal/adapters/colab/pageowner` and `colabstore/pagestore`                 | The owner of each page and its local sealed store.                           |
 | `extensions/tmt-colab/typescript/colab-client`                                    | WebCrypto primitives tested against the shared vectors.                      |
 | `extensions/tmt-colab/typescript/app`                                             | Trusted parent chrome, renderer, fold Worker, writer, Ask and browser tests. |
 
@@ -618,7 +618,10 @@ group and socket after stop.
   `pagestore` use SQL, and only `openOwner` and `openPages` (`serve/server.go`) open them, after
   `AcquireServeLock`. `serve/page_switch.go` has the owner's switch and the stop rule, `serve/backup.go` the copy of a
   space, and `sqliteopen.Hold` keeps a database at one moment while it is written. `go/internal/archtest` guards both, and the [contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#one-owner-and-stored-changes-8101)
-  states what a replacement must keep. There is no interface until a second store is built. A server
+  states what a replacement must keep. The owner takes a `pageowner.Store`. The owner and store exchange `colabpage` records.
+  Each load hands the owner a handle valid only for that store and page until the next load.
+  The local `page.Pages` keeps the SQLite store for backup, guests and addresses. With no `Space` the owner
+  has no write-back. Each store runs `go/test/colabpages/storetest.Run` with its own fixture. A server
   database would take `colabstore`'s place and file storage the place of Remote's attachment files. Several
   serves on one database would need a lease with a number that grows with each owner, checked by the store
   inside every write transaction, so that a serve that lost the lease cannot write (#8232).
