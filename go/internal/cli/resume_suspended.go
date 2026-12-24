@@ -20,7 +20,8 @@ import (
 // suspended with Ctrl-Z. In a built-in terminal it goes on, where it is. In any
 // other pane a shell owns the terminal, and only `fg` typed there helps; TMT
 // types nothing, because it cannot know that the shell's input line is empty.
-// handled is false for any other member, which the resume then starts as usual.
+// handled is false for any other member, which the resume then treats as usual.
+// It reads the store, so it runs only after the invocation was accepted.
 func (app application) resumeSuspended(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) (status int, handled bool) {
 	for _, option := range []string{"new", "move", "driver", "model", "effort"} {
 		if inv.has(option) {
@@ -32,19 +33,14 @@ func (app application) resumeSuspended(ctx context.Context, root home.Root, inv 
 		return 0, false
 	}
 	name, binding := entry.identity.Name, *entry.binding
-	reach := newBindingCLI(app.store, app.caller.lookup).reachCommand(name, binding)
 	if binding.Server.Host != "pty" {
-		if caller, ok := focusCaller(app.caller.lookup); ok && caller.Socket == binding.Server.Socket && caller.PaneID == binding.PaneID {
-			return app.refuseLaunch(stdout, stderr, bindingFailure("RUNTIME_CONFLICT",
-				fmt.Sprintf("%s is paused in this pane. No new agent was launched. To let it go on, type here: fg", name), 5)), true
-		}
-		return 0, false
+		return 0, false // The resume refuses, and says where to type fg.
 	}
 	if err := pty.ResumeTerminal(ctx, root, *entry.identity, binding); err != nil {
 		return app.refuseLaunch(stdout, stderr, suspendedFailure(string(name), binding)), true
 	}
 	if err := errors.Join(success(stdout, fmt.Sprintf("%s was paused; it goes on", name)),
-		clistyle.WriteHint(stdout, outputTerminal(stdout), "go to it with: "+reach)); err != nil {
+		clistyle.WriteHint(stdout, outputTerminal(stdout), "go to it with: "+newBindingCLI(app.store, app.caller.lookup).reachCommand(name, binding))); err != nil {
 		return 1, true
 	}
 	return 0, true
