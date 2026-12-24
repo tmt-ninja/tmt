@@ -17,6 +17,9 @@ import (
 )
 
 func (c *command) share(ctx context.Context, args []string) error {
+	if known, err := c.shareService(ctx, args); known {
+		return err
+	}
 	yes := slices.Index(args, "--yes")
 	if yes >= 0 {
 		args = slices.Delete(args, yes, yes+1)
