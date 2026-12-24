@@ -193,11 +193,11 @@ export class Live implements PageBinding {
     this.#retainedFold?.fold.close();
     this.#retainedFold = null;
   }
-  /** A page that is left while it is live and whole keeps its state for the way back. */
+  /** A page that is left while it is live and whole keeps its state for the way back, and so does
+   * one that is waiting for its connection to come back: only a lost connection retains a fold. */
   #keep() {
-    if (!this.kept || this.#error || !this.texts.idle) return;
-    // Left again before its return began: the state it came with.
-    const state = this.#connection ? this.#connection.leave() : this.#retainedFold;
+    if (!this.kept || (this.#error && !this.#retainedFold) || !this.texts.idle) return;
+    const state = this.#connection?.leave() ?? this.#retainedFold;
     if (!state) return;
     this.#retainedFold = null;
     this.kept.keep(this.page.pageId, {
@@ -1914,7 +1914,10 @@ export class Live implements PageBinding {
   close() {
     if (this.#closed) return;
     this.#closed = true;
-    this.#keep();
+    // What was typed or sent just before is still on its way: the connection stays for its answer,
+    // out of sight, and a return waits for it.
+    const last = this.kept && !this.#error && this.#connection?.busy ? this.#connection : undefined;
+    if (!last) this.#keep();
     this.#discardFold();
     this.#workFactsRequest?.abort();
     clearTimeout(this.#workFactsTimer);
@@ -1928,8 +1931,18 @@ export class Live implements PageBinding {
     this.#pendingView = null;
     this.#admitted = { source: '', title: '' };
     this.#writer.close();
-    this.#connection?.close();
-    this.texts.close();
     this.#listeners.clear();
+    const end = () => {
+      this.#connection?.close();
+      this.texts.close();
+    };
+    if (!last) return end();
+    this.kept!.leaving(
+      this.page.pageId,
+      last.settled().then(() => {
+        this.#keep();
+        end();
+      }),
+    );
   }
 }

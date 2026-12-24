@@ -75,3 +75,17 @@ it('keeps nothing once the session has ended', () => {
   expect(late.close).toHaveBeenCalledOnce();
   expect(kept.take('b')).toBeUndefined();
 });
+
+it('lets a return wait for a page that is still being left', async () => {
+  const kept = new KeptPages();
+  const a = state();
+  const answer = Promise.withResolvers<void>();
+  kept.leaving(
+    'a',
+    answer.promise.then(() => kept.keep('a', a.held)),
+  );
+  const taken = kept.left('a').then(() => kept.take('a'));
+  await kept.left('b');
+  answer.resolve();
+  expect(await taken).toBe(a.held);
+});

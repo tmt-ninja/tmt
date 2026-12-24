@@ -75,3 +75,75 @@ test('a return to a tab goes on from what the window had, and shows what changed
     expect(known.at(-1)).toBe(0);
   });
 });
+
+// #9038: a page is left at its worst moments: right after a key, again before its return is
+// ready, and while an agent changes it so often that the serve combines the changes.
+test('text typed right before a tab change is stored once, and quick or late returns are whole', async () => {
+  test.setTimeout(240_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'owner');
+    const { TMT_AGENT: _, ...person } = world.env();
+    const colab = async (...args: string[]) =>
+      JSON.parse(
+        (await promisify(execFile)(world.binaries.colab, [...args, '--json'], { env: person }))
+          .stdout,
+      );
+    const add = async (id: string, text: string): Promise<string> =>
+      (await colab('block', 'insert', id, '--type', 'paragraph', '--text', text)).blockIds[0];
+    const plan = await colab('page', 'create', '--title', 'Plan', '--no-open');
+    const notes = await colab('page', 'create', '--title', 'Notes', '--no-open');
+    const typed = await add(plan.pageId, 'start');
+    const other = await add(notes.pageId, 'The first note');
+
+    const page = await owner.context.newPage();
+    const url = new URL(plan.path, door.origin);
+    url.searchParams.set('tabs', `-,${notes.pageId}`);
+    await page.goto(url.href);
+    const block = (id: string) => page.locator(`[data-block-id="${id}"]`);
+    const tab = (id: string) => page.locator(`[data-document-tab="${id}"]`);
+    const live = async (id: string) => {
+      await expect(block(id)).toBeVisible();
+      await expect(page.locator('.page-connection .status-label')).toHaveText('Live');
+    };
+    const stored = async () => (await colab('block', 'get', plan.pageId, typed)).block.base;
+    const type = async (text: string) => {
+      await block(typed).click();
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
+      await page.keyboard.type(text);
+    };
+    await live(typed);
+
+    // Left right after the last key. The page is not opened again before the text is stored.
+    await type(' one');
+    await tab(notes.pageId).click();
+    await expect.poll(stored, { timeout: 30_000 }).toBe('start one');
+    await live(other);
+
+    // Left and opened again without waiting for either page.
+    await tab(plan.pageId).click();
+    await live(typed);
+    await type(' two');
+    for (const id of [notes, plan, notes, plan, notes]) await tab(id.pageId).click();
+    await live(other);
+    await add(plan.pageId, 'Added while away');
+    await tab(plan.pageId).click();
+    await live(typed);
+    await expect(page.getByText('Added while away', { exact: true })).toBeVisible();
+    await expect(block(typed)).toHaveText('start one two');
+    await expect.poll(stored, { timeout: 30_000 }).toBe('start one two');
+
+    // Sixty changes while the page is hidden; the serve combines them.
+    await tab(notes.pageId).click();
+    await live(other);
+    for (let n = 0; n < 60; n++) await add(plan.pageId, `Change ${n}`);
+    const { usage } = await colab('page', 'read', plan.pageId);
+    expect(usage.checkpointBytes, 'the serve combined the changes').toBeGreaterThan(0);
+    await tab(plan.pageId).click();
+    await live(typed);
+    await expect(page.getByText('Change 59', { exact: true })).toBeVisible();
+    await type(' three');
+    await expect.poll(stored, { timeout: 30_000 }).toBe('start one two three');
+    await expect(block(typed)).toHaveText('start one two three');
+  });
+});

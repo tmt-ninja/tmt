@@ -598,6 +598,74 @@ it('a return that is left before it is ready leaves the decoder alive for the ne
   expect(kept.take(pageId)?.state).toBe(state);
 });
 
+/** A `Live` of one page over `kept`, and what it is left with. */
+function keptPage() {
+  connections.length = 0;
+  const pageId = '10000000-0000-4000-8000-000000000001';
+  const close = vi.fn();
+  const state = {
+    objects: { admission: {}, epoch: '1' },
+    fold: { close },
+    baseline: null,
+    bytes: 1,
+  } as unknown as RetainedFold;
+  const kept = new KeptPages();
+  const live = new Live(
+    new URL('https://example.test/colab/'),
+    {
+      space: 'space',
+      revision: '1',
+      owner: new Uint8Array(32),
+      pages: [],
+    } as unknown as Bootstrap,
+    { deviceId: 'device' } as Registration,
+    { pageId, epoch: '1', sharing: 'private' } as PageInfo,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    kept,
+  );
+  return { pageId, close, state, kept, live };
+}
+
+it.each(['answered', 'lost'] as const)(
+  'a page left with a change on its way stays connected until that is %s (#9038)',
+  async (end) => {
+    const { pageId, state, kept, live } = keptPage();
+    await live.snapshot();
+    const answer = Promise.withResolvers<void>();
+    const connection = connections[0]!;
+    Object.assign(connection, {
+      busy: true,
+      settled: () => answer.promise,
+      leave: () => (end === 'answered' ? state : null),
+    });
+    live.close();
+    expect(connection.close).not.toHaveBeenCalled();
+    let returned = false;
+    const left = kept.left(pageId).then(() => (returned = true));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(returned).toBe(false);
+    answer.resolve();
+    await left;
+    expect(connection.close).toHaveBeenCalledOnce();
+    expect(kept.take(pageId)?.state).toBe(end === 'answered' ? state : undefined);
+  },
+);
+
+it('a return whose connection is lost before it is ready keeps the state for the next (#9038)', async () => {
+  const { pageId, close, state, kept, live } = keptPage();
+  await live.snapshot();
+  const first = connections[0]!;
+  Object.assign(first, { leave: () => null });
+  // What the connection does when its socket drops: it retains the state it did not touch.
+  first.reconnectOptions!.retain(state);
+  live.close();
+  expect(close).not.toHaveBeenCalled();
+  expect(kept.take(pageId)?.state).toBe(state);
+});
+
 it.each(['admitted', 'refused', 'unreachable while online'] as const)(
   'guards cursor reuse when readmission is %s after an offline outage',
   async (result) => {
