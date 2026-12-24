@@ -86,14 +86,16 @@ for (const width of [1280, 1440, 1800, 390]) {
       };
     });
     expect(column).toBe(width > 760 ? width - 56 : width);
-    expect(geometry.viewport).toBe(column);
-    // The frame keeps a 28 px marker lane at the right edge; the starter's container is centred in
-    // the rest.
-    const usable = column - 28;
+    // Above a phone the page is a sheet with 72 px at both sides (#9003).
+    const sheet = width > 640 ? column - 2 * 72 : column;
+    expect(geometry.viewport).toBe(sheet);
+    // The marker lane is beside the sheet; a phone's frame keeps 28 px for it at the right edge. The
+    // starter's container is centred in the rest.
+    const usable = width > 640 ? sheet : sheet - 28;
     expect(geometry.width).toBe(Math.min(usable, 1280));
     expect(geometry.x).toBe((usable - geometry.width) / 2);
     expect(geometry.gutter).toBe(16);
-    expect(geometry.scrollWidth).toBe(column);
+    expect(geometry.scrollWidth).toBe(sheet);
     for (const block of geometry.content) {
       expect(block.x, block.selector).toBe(geometry.x + geometry.gutter);
       expect(block.width, block.selector).toBe(geometry.width - 2 * geometry.gutter);

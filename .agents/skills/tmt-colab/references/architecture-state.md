@@ -176,7 +176,7 @@ guidance CSP and pairing failure/reload guard alongside the app lifecycle tests 
 
 First paint (`index.html` and what it names) has a byte budget in `scripts/verify-runtime.mjs`, which prints the
 bytes left. Dialogs a person opens with a click, and Settings, are one late chunk: `dialogs.ts` lists them and
-`late-dialogs.tsx` draws them. Import such a dialog from `late-dialogs.js`; a direct value import puts it back in
+`late-dialogs.tsx` draws them. It also holds `shareClient`, the requests of sharing by address, for `mounted.ts`. Import such a dialog from `late-dialogs.js`; a direct value import puts it back in
 first paint. An owner's app loads the chunk when idle, anyone else's on the first click. A chunk that cannot load
 says to reload and keeps drafts. Only the code is late: a dialog's stylesheet stays in first paint, imported where
 the dialog's module would be, so the order of the styles does not change. What the chunk imports must not reach

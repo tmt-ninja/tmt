@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { slowFrame } from './slow-frame.js';
+import { sheetMarkers } from './sheet-markers.js';
 
 /**
  * A large page settles (#4089): once it has opened, an idle page does no work, and scrolling it sends
@@ -51,7 +52,7 @@ async function open(page: Page, width: number) {
   await page.goto('/');
   await run(page, 'mount', {});
   await run(page, 'largePage', { paragraphs: 400, threads: 120 });
-  const marks = page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]');
+  const marks = sheetMarkers(page);
   await expect(marks).toHaveCount(120);
   // The opening work finishes: the frame has measured and drawn everything it will.
   for (let i = 0; i < 40; i++) await nextFrame(page);

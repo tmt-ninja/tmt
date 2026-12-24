@@ -122,6 +122,7 @@ func compactOpenDatabase(ctx context.Context, root home.Root, conn *sql.Conn, ga
 		}
 	}
 
+	defer sys.HoldSuspend()()
 	// VACUUM takes its own write lock. The immediate probe ends first
 	// because SQLite will not vacuum inside an open transaction.
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE; COMMIT;"); err != nil {

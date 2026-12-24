@@ -345,8 +345,8 @@ using only the documented subset in `components.md` looks like the product's com
 `<tmt-icon` or `tmt-starter`; the bootstrap writes `data-colab-design` on the root) with the paper, ink and
 link accent tokens of the viewer theme (`src/page-base.css`), on `body`, so components with no fill of
 their own stay readable in dark; the starter and any author CSS win over it. The frame's paint measurement
-also writes `data-colab-scheme` on that root, and the design tokens follow it, so components take the scheme
-the page paints, not the viewer's. Any other page keeps the white canvas in both themes.
+also writes `data-colab-scheme` on that root, and on a sheet's, and the design tokens follow it, so components
+and marked passages take the scheme the page paints, not the viewer's. Any other page keeps the white canvas in both themes.
 
 **Page frame (#3913).** `mountRenderer({ layout })` adds an optional `layout` to the bind; only
 `column` and `full` make the bootstrap set `data-colab-layout` and the generated `src/page-frame.css`
@@ -356,8 +356,10 @@ parent's `.canvas[data-layout] .inline-block-layer` rule in `style.css` repeats 
 so reading and review bands sit on it; every band also keeps out of the marker lane below. Question
 blocks keep the frame's own measurement of their passage. The frame's chip marker is out of flow,
 so it adds no blank line between blocks. `PageSnapshot.layout` and `PageView.layout` carry the verified
-`meta.layout` (and `layoutReason` for a canvas); `freeform`, `canvas` and absent bind no column. Every
-page, framed or not, gets the frame's 28 px right marker lane (`--colab-lane`) from its first paint:
+`meta.layout` (and `layoutReason` for a canvas); `freeform`, `canvas` and absent bind no column: a
+mounted one is a sheet (#9003, `.canvas[data-sheet]` in `style.css`), with the same space at both sides, the
+outline in the left one and the markers, drawn by `sheet-markers.tsx`, in the right one. Every other
+page gets the frame's 28 px right marker lane (`--colab-lane`) from its first paint:
 the renderer stands a comment's number there, centred on its line, so it never covers text and the
 first thread moves none (on a framed page 4 px after the column's end, beside its text; otherwise at
 the frame's edge); threads on lines closer than one marker share a `+n` pill that posts

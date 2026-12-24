@@ -201,6 +201,7 @@ func singleConnectionPool(db *sql.DB) *sql.DB {
 }
 
 func prepareStorage(ctx context.Context, db *sql.DB, path string) error {
+	defer sys.HoldSuspend()()
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("open storage connection: %w", err)
@@ -362,6 +363,7 @@ func (s *Storage) checkpoint() error {
 }
 
 func checkpointSQLite(db *sql.DB) error {
+	defer sys.HoldSuspend()()
 	ctx := context.Background()
 	conn, err := db.Conn(ctx)
 	if err != nil {

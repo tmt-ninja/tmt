@@ -521,6 +521,7 @@
           inlinePreview,
           mockupFit,
           hasPinnedDesign,
+          asSheet,
         ) {
           let sourceDigest = renderId.split(':')[1];
           // Once this frame offers saved tasks, a temporary loss of admission pauses them.
@@ -548,6 +549,8 @@
           document.documentElement.dataset.theme = theme;
           // A block preview uses its stage width; pages reserve their marker lane.
           if (inlinePreview) document.documentElement.dataset.colabInlinePreview = '';
+          // A sheet's lane and markers are beside the frame (#9003).
+          if (asSheet) document.documentElement.dataset.colabSheet = '';
           // A mockup's Auto stage lays the page out at its natural width, centred (#7244).
           if (mockupFit) document.documentElement.dataset.colabMockupFit = '';
           const framed = layout === 'column' || layout === 'full';
@@ -1018,7 +1021,8 @@
             // The design system's components take the scheme the page paints (#5057), not the viewer's:
             // light components on a light page under a dark viewer. A page that paints nothing is painted
             // by the frame's paper, so it measures as the viewer's own scheme.
-            if (document.documentElement.hasAttribute('data-colab-design'))
+            // A sheet's marked passages do too (#9003): a dark viewer's tint does not show on white.
+            if (asSheet || document.documentElement.hasAttribute('data-colab-design'))
               document.documentElement.dataset.colabScheme = next;
             if (next === scheme) return;
             scheme = next;
@@ -1104,7 +1108,7 @@
           const sizeObserver = new ResizeObserver(() => {
             scheduleHeight();
             schedule();
-            capture();
+            selectionMoved();
             scheduleOutline();
           });
           // BEGIN FRAME LINKS
@@ -1468,7 +1472,7 @@
           // END GENERATED PAGE ICONS
           // BEGIN GENERATED PAGE FRAME
           const pageFrame =
-            '@layer colab-frame { html { --colab-lane: 28px !important; box-sizing: border-box !important; padding-inline-end: var(--colab-lane) !important; } html[data-colab-inline-preview] { --colab-lane: 0px !important; } html:is([data-colab-layout="column"], [data-colab-layout="full"]) { --colab-column: 1280px !important; --colab-gutter: 16px !important; margin-inline: 0 !important; padding-inline-start: 0 !important; border-inline: 0 !important; > body { display: flex !important; flex-direction: column !important; flex-wrap: nowrap !important; align-items: stretch !important; justify-content: flex-start !important; box-sizing: border-box !important; row-gap: 16px !important; column-gap: 0 !important; width: auto !important; min-width: 0 !important; max-width: none !important; margin-inline: 0 !important; padding-inline: 0 !important; border-inline: 0 !important; > :not( script, style, template, noscript, link, meta, [hidden], [data-colab-highlight], [data-colab-block-slot], [data-colab-chip-slot] ) { box-sizing: border-box !important; flex: none !important; align-self: center !important; width: min(var(--colab-column), 100% - 2 * var(--colab-gutter)) !important; min-width: 0 !important; max-width: none !important; margin: 0 !important; &[data-width="full"] { --colab-side: max(var(--colab-gutter), (100% - var(--colab-column)) / 2) !important; align-self: stretch !important; width: auto !important; margin-inline-end: calc(-1 * var(--colab-lane)) !important; padding-inline: var(--colab-side) calc(var(--colab-side) + var(--colab-lane)) !important; border-inline: 0 !important; } & ~ :not( script, style, template, noscript, link, meta, [hidden], [data-colab-highlight], [data-colab-block-slot], [data-colab-chip-slot] ) { &[data-gap="tight"] { margin-block-start: -8px !important; } &[data-gap="loose"] { margin-block-start: 24px !important; } } } > [data-colab-block-slot] { margin-block-start: -16px !important; } > [data-colab-rule] { margin-block-end: -10px !important; &[data-gap="tight"] { margin-block-end: -2px !important; } &[data-gap="loose"] { margin-block-end: -34px !important; } } } } html[data-colab-mockup-fit] > body { display: flex !important; flex-direction: column !important; align-items: safe center !important; > * { max-width: 100% !important; } } html[data-colab-mockup-fit] [data-colab-fill] { align-self: stretch !important; } html[data-colab-mockup-fit] > body[data-colab-measure] { width: min-content !important; > * { max-width: none !important; } [data-tmt-ds-scope] { container-type: normal !important; } } [data-colab-scope-fallback] { container-type: inline-size !important; } [data-colab-rule] { display: block !important; margin: 0 0 6px !important; padding: 0 !important; border: 0 !important; background: none !important; pointer-events: none !important; user-select: none !important; > span { all: initial !important; display: inline-block !important; box-sizing: border-box !important; max-width: 100% !important; padding: 2px 8px !important; border-radius: var(--tmt-ui-radius-menu, 18px) !important; background: var(--colab-rule-surface) !important; color: var(--colab-rule-ink) !important; font: 500 11px/16px var(--tmt-ui-font-mono, ui-monospace, monospace) !important; overflow-wrap: anywhere !important; user-select: none !important; } } :root[data-tmt-ui-viewport] :is(.tmt-ui-dialog, [data-slot="dialog-overlay"], [data-slot="sheet-overlay"]):not( [data-tmt-ds-scope] * ), :root[data-tmt-ui-viewport] :is(.tmt-ui-dialog, .tmt-ui-drawer):not([data-tmt-ds-scope] *)::backdrop { inset: var(--tmt-ui-viewport-top) 0 calc(100% - var(--tmt-ui-viewport-top) - var(--tmt-ui-viewport-height)) !important; } :root[data-tmt-ui-viewport] .tmt-ui-dialog:not([data-tmt-ds-scope] *) { max-height: calc(var(--tmt-ui-viewport-height) - 2 * var(--tmt-ui-space-l)) !important; } :root[data-tmt-ui-viewport] .tmt-block-menu[data-placement="sheet"]:not([data-tmt-ds-scope] *) { max-height: calc(0.6 * var(--tmt-ui-viewport-height, 100vh)) !important; } :root[data-tmt-ui-viewport] .tmt-ui-shell:not([data-tmt-ds-scope] *) { min-height: var(--tmt-ui-viewport-height, 100vh) !important; } :root[data-tmt-ui-viewport] .tmt-ui-rail:not([data-tmt-ds-scope] *) { height: var(--tmt-ui-viewport-height, 100vh) !important; } :root[data-tmt-ui-viewport] .tmt-ui-drawer:not([data-tmt-ds-scope] *) { top: calc(var(--tmt-ui-viewport-top) + var(--tmt-ui-drawer-gutter)) !important; bottom: auto !important; height: calc(var(--tmt-ui-viewport-height) - 2 * var(--tmt-ui-drawer-gutter)) !important; } }';
+            '@layer colab-frame { html { --colab-lane: 28px !important; box-sizing: border-box !important; padding-inline-end: var(--colab-lane) !important; } html:is([data-colab-inline-preview], [data-colab-sheet]) { --colab-lane: 0px !important; } html[data-colab-sheet-lane] { --colab-lane: 28px !important; } html:is([data-colab-layout="column"], [data-colab-layout="full"]) { --colab-column: 1280px !important; --colab-gutter: 16px !important; margin-inline: 0 !important; padding-inline-start: 0 !important; border-inline: 0 !important; > body { display: flex !important; flex-direction: column !important; flex-wrap: nowrap !important; align-items: stretch !important; justify-content: flex-start !important; box-sizing: border-box !important; row-gap: 16px !important; column-gap: 0 !important; width: auto !important; min-width: 0 !important; max-width: none !important; margin-inline: 0 !important; padding-inline: 0 !important; border-inline: 0 !important; > :not( script, style, template, noscript, link, meta, [hidden], [data-colab-highlight], [data-colab-block-slot], [data-colab-chip-slot] ) { box-sizing: border-box !important; flex: none !important; align-self: center !important; width: min(var(--colab-column), 100% - 2 * var(--colab-gutter)) !important; min-width: 0 !important; max-width: none !important; margin: 0 !important; &[data-width="full"] { --colab-side: max(var(--colab-gutter), (100% - var(--colab-column)) / 2) !important; align-self: stretch !important; width: auto !important; margin-inline-end: calc(-1 * var(--colab-lane)) !important; padding-inline: var(--colab-side) calc(var(--colab-side) + var(--colab-lane)) !important; border-inline: 0 !important; } & ~ :not( script, style, template, noscript, link, meta, [hidden], [data-colab-highlight], [data-colab-block-slot], [data-colab-chip-slot] ) { &[data-gap="tight"] { margin-block-start: -8px !important; } &[data-gap="loose"] { margin-block-start: 24px !important; } } } > [data-colab-block-slot] { margin-block-start: -16px !important; } > [data-colab-rule] { margin-block-end: -10px !important; &[data-gap="tight"] { margin-block-end: -2px !important; } &[data-gap="loose"] { margin-block-end: -34px !important; } } } } html[data-colab-mockup-fit] > body { display: flex !important; flex-direction: column !important; align-items: safe center !important; > * { max-width: 100% !important; } } html[data-colab-mockup-fit] [data-colab-fill] { align-self: stretch !important; } html[data-colab-mockup-fit] > body[data-colab-measure] { width: min-content !important; > * { max-width: none !important; } [data-tmt-ds-scope] { container-type: normal !important; } } [data-colab-scope-fallback] { container-type: inline-size !important; } [data-colab-rule] { display: block !important; margin: 0 0 6px !important; padding: 0 !important; border: 0 !important; background: none !important; pointer-events: none !important; user-select: none !important; > span { all: initial !important; display: inline-block !important; box-sizing: border-box !important; max-width: 100% !important; padding: 2px 8px !important; border-radius: var(--tmt-ui-radius-menu, 18px) !important; background: var(--colab-rule-surface) !important; color: var(--colab-rule-ink) !important; font: 500 11px/16px var(--tmt-ui-font-mono, ui-monospace, monospace) !important; overflow-wrap: anywhere !important; user-select: none !important; } } :root[data-tmt-ui-viewport] :is(.tmt-ui-dialog, [data-slot="dialog-overlay"], [data-slot="sheet-overlay"]):not( [data-tmt-ds-scope] * ), :root[data-tmt-ui-viewport] :is(.tmt-ui-dialog, .tmt-ui-drawer):not([data-tmt-ds-scope] *)::backdrop { inset: var(--tmt-ui-viewport-top) 0 calc(100% - var(--tmt-ui-viewport-top) - var(--tmt-ui-viewport-height)) !important; } :root[data-tmt-ui-viewport] .tmt-ui-dialog:not([data-tmt-ds-scope] *) { max-height: calc(var(--tmt-ui-viewport-height) - 2 * var(--tmt-ui-space-l)) !important; } :root[data-tmt-ui-viewport] .tmt-block-menu[data-placement="sheet"]:not([data-tmt-ds-scope] *) { max-height: calc(0.6 * var(--tmt-ui-viewport-height, 100vh)) !important; } :root[data-tmt-ui-viewport] .tmt-ui-shell:not([data-tmt-ds-scope] *) { min-height: var(--tmt-ui-viewport-height, 100vh) !important; } :root[data-tmt-ui-viewport] .tmt-ui-rail:not([data-tmt-ds-scope] *) { height: var(--tmt-ui-viewport-height, 100vh) !important; } :root[data-tmt-ui-viewport] .tmt-ui-drawer:not([data-tmt-ds-scope] *) { top: calc(var(--tmt-ui-viewport-top) + var(--tmt-ui-drawer-gutter)) !important; bottom: auto !important; height: calc(var(--tmt-ui-viewport-height) - 2 * var(--tmt-ui-drawer-gutter)) !important; } }';
           // END GENERATED PAGE FRAME
           const accent = 'var(--tmt-ui-color-annotation-rule-selected)';
           const accentTint = (percent) => `color-mix(in srgb,${accent} ${percent}%,transparent)`;
@@ -1638,15 +1642,30 @@
             range.setEnd(map.nodes[end], map.offsets[end] + map.points[end].length);
             return range;
           }
-          /** The text at once, for a selection, which has to answer at once. */
-          function collect() {
-            const deadline = performance.now() + 20,
-              work = collecting(document.body);
-            for (;;) {
-              const step = work.next();
-              if (performance.now() > deadline) throw new Error('text budget');
-              if (step.done) return step.value;
-            }
+          /** The quote of the text in `range`, or null where it holds none. */
+          function* quoted(range) {
+            const map = yield* collecting(document.body);
+            // The points stand in document order, so each end is found by halving.
+            const first = (after) => {
+              let low = 0,
+                high = map.points.length;
+              while (low < high) {
+                const middle = (low + high) >> 1;
+                if (after(middle)) high = middle;
+                else low = middle + 1;
+              }
+              return low;
+            };
+            const start = first((i) => range.comparePoint(map.nodes[i], map.offsets[i]) >= 0),
+              end = first(
+                (i) => range.comparePoint(map.nodes[i], map.offsets[i] + map.points[i].length) > 0,
+              );
+            if (end <= start) return null;
+            return {
+              exact: map.points.slice(start, end).join(''),
+              prefix: map.points.slice(Math.max(0, start - 32), start).join(''),
+              suffix: map.points.slice(end, end + 32).join(''),
+            };
           }
           /** Puts the range of each item found at that item's own index. */
           function* locating(map, items, ranges) {
@@ -1850,9 +1869,9 @@
               getSelection()?.removeAllRanges();
               getSelection()?.addRange(range);
             }
-            const quote = capture();
-            if (quote) parent.postMessage({ type: 'colab.render.annotate', renderId }, '*');
-            else {
+            captureFor((quote) => {
+              if (quote)
+                return parent.postMessage({ type: 'colab.render.annotate', renderId }, '*');
               clearTarget();
               hint = frameNode('span');
               hint.dataset.colabHighlight = '';
@@ -1863,65 +1882,78 @@
               hint.style.cssText = `position:absolute;pointer-events:none;z-index:2147483646;max-width:calc(100vw - 32px);padding:4px 8px;border:1px solid #888;background:#fff;color:#555;font:12px/1.4 sans-serif;left:${Math.max(8, Math.min(innerWidth - 220, event.clientX)) + scrollX}px;top:${event.clientY + scrollY + 12}px`;
               document.body.append(hint);
               hintTimer = setTimeout(clearTarget, 2000);
-            }
+            });
           }
           let selected = JSON.stringify({ selector: null, rect: null });
           let pointerSelecting = false,
             keyboardSelecting = false,
             selectionFrame;
+          let stopReading, afterReading;
+          /** Reads the selection and tells the page. A long page or a busy computer takes several
+           * slices, and what the page knows stands until the end: only a selection that is gone is
+           * reported as none, never one that could not be read (#9049). */
           function capture() {
-            if (stopped || pointerSelecting || keyboardSelecting) return;
-            let selector = null,
-              rect = null;
-            try {
-              const selection = getSelection();
-              if (selection?.rangeCount === 1 && !selection.isCollapsed) {
-                const range = selection.getRangeAt(0),
-                  map = collect();
-                let start = -1,
-                  end = -1;
-                const deadline = performance.now() + 20;
-                for (let i = 0; i < map.points.length; i++) {
-                  if ((i & 127) === 0 && performance.now() > deadline)
-                    throw new Error('selection budget');
-                  const a = range.comparePoint(map.nodes[i], map.offsets[i]),
-                    b = range.comparePoint(map.nodes[i], map.offsets[i] + map.points[i].length);
-                  if (a === 1) break;
-                  if (a === 0 && b === 0) {
-                    if (start < 0) start = i;
-                    end = i + 1;
-                  }
-                }
-                if (start >= 0 && end > start)
-                  selector = {
-                    exact: map.points.slice(start, end).join(''),
-                    prefix: map.points.slice(Math.max(0, start - 32), start).join(''),
-                    suffix: map.points.slice(end, end + 32).join(''),
-                  };
-                if (!validQuote(selector)) selector = null;
-                if (selector) {
-                  // Place the affordance at the focus end, including backward selections.
-                  const end = document.createRange();
-                  end.setStart(selection.focusNode, selection.focusOffset);
-                  end.collapse(true);
-                  let box = end.getBoundingClientRect();
-                  if (!box.height) {
-                    const boxes = range.getClientRects();
-                    const forward =
-                      selection.anchorNode === range.startContainer &&
-                      selection.anchorOffset === range.startOffset;
-                    box = boxes[forward ? boxes.length - 1 : 0] ?? range.getBoundingClientRect();
-                  }
-                  if (box.height > 0)
-                    rect = { x: box.x, y: box.y, width: box.width, height: box.height };
-                  else selector = null;
-                }
-              }
-            } catch {
-              selector = null;
+            stopReading?.();
+            stopReading = undefined;
+            const selection = getSelection(),
+              held = stopped || pointerSelecting || keyboardSelecting;
+            if (held || selection?.rangeCount !== 1 || selection.isCollapsed) {
+              const then = afterReading;
+              afterReading = undefined;
+              if (!held) publishSelection(null, null);
+              then?.(null);
+              return;
             }
-            publishSelection(selector, rect);
-            return selector;
+            const range = selection.getRangeAt(0);
+            let read = false,
+              ended = false,
+              selector = null,
+              rect = null;
+            function* reading() {
+              selector = yield* quoted(range);
+              if (!validQuote(selector)) selector = null;
+              if (selector) {
+                // Place the affordance at the focus end, including backward selections.
+                const end = document.createRange();
+                end.setStart(selection.focusNode, selection.focusOffset);
+                end.collapse(true);
+                let box = end.getBoundingClientRect();
+                if (!box.height) {
+                  const boxes = range.getClientRects();
+                  const forward =
+                    selection.anchorNode === range.startContainer &&
+                    selection.anchorOffset === range.startOffset;
+                  box = boxes[forward ? boxes.length - 1 : 0] ?? range.getBoundingClientRect();
+                }
+                if (box.height > 0)
+                  rect = { x: box.x, y: box.y, width: box.width, height: box.height };
+                else selector = null;
+              }
+              read = true;
+            }
+            const stop = inSlices(reading(), () => {
+              const then = afterReading;
+              ended = true;
+              stopReading = afterReading = undefined;
+              if (read) publishSelection(selector, rect);
+              then?.(selector);
+            });
+            if (!ended) stopReading = stop;
+          }
+          /** Reads the selection for a step that needs its quote, or null where there is none. */
+          function captureFor(then) {
+            afterReading = then;
+            capture();
+          }
+          /** The place of the selection changed, not its text: a reading under way measures it. */
+          const selectionMoved = () => {
+            if (!stopReading) capture();
+          };
+          /** Nothing is selected, or a new selection begins: a reading under way is void. */
+          function dropSelection() {
+            stopReading?.();
+            stopReading = afterReading = undefined;
+            publishSelection(null, null);
           }
           function publishSelection(selector, rect) {
             const next = JSON.stringify({ selector, rect });
@@ -1953,16 +1985,13 @@
           // Always let the next selection report through, even when its matching up event was lost.
           const endGesture = () => {
             resetGesture();
-            return capture();
+            capture();
           };
           const selectionChanged = () => {
             // A new drag collapses the previous range before extending it. Its endpoint, not
             // that intermediate selectionchange, owns completion and annotation admission.
             if (stopped || pointerSelecting || keyboardSelecting) return;
-            if (getSelection()?.isCollapsed) {
-              endGesture();
-              return;
-            }
+            if (getSelection()?.isCollapsed) return dropSelection();
             scheduleCapture();
           };
           // The reader's own input lands in this frame, where the page never sees it: one notice at
@@ -1990,12 +2019,12 @@
               moved: false,
             };
             pointerSelecting = true;
-            publishSelection(null, null);
+            dropSelection();
           };
           const finishSelection = (event) => {
             if (!pointerSelecting) return;
-            const quote = endGesture();
-            if (
+            // The click of this same press belongs to the selection, also while it is being read.
+            completedSelection =
               selecting &&
               event.isTrusted &&
               !event.altKey &&
@@ -2004,24 +2033,26 @@
               !event.shiftKey &&
               (!gesture || gesture.moved || performance.now() - gesture.startedAt < 500) &&
               !editingTarget(event.target) &&
-              !getSelection()?.isCollapsed &&
-              quote
-            ) {
-              completedSelection = true;
-              parent.postMessage({ type: 'colab.render.annotate', renderId }, '*');
-            }
+              !getSelection()?.isCollapsed;
+            resetGesture();
+            if (!completedSelection) return capture();
+            captureFor((quote) => {
+              if (quote) parent.postMessage({ type: 'colab.render.annotate', renderId }, '*');
+            });
           };
           const cancelSelection = () => {
             gesture = undefined;
             pointerSelecting = false;
             keyboardSelecting = false;
-            publishSelection(null, null);
+            dropSelection();
           };
           const finishKeyboardSelection = (event) => {
             if (!keyboardSelecting) return;
-            const quote = endGesture();
-            if (selecting && event.isTrusted && !editingTarget(event.target) && quote)
-              parent.postMessage({ type: 'colab.render.annotate', renderId }, '*');
+            resetGesture();
+            if (!selecting || !event.isTrusted || editingTarget(event.target)) return capture();
+            captureFor((quote) => {
+              if (quote) parent.postMessage({ type: 'colab.render.annotate', renderId }, '*');
+            });
           };
           // The selected thread's passage takes the stronger tint and a solid 2 px underline, above the
           // hover look, so it holds while the pointer crosses it; its lane marker, or the `+n`
@@ -2091,6 +2122,20 @@
               if (!summary?.contains(target)) return true;
             }
             return false;
+          }
+          // Whether nothing before the node takes a row in the column of the page's body.
+          function startsColumn(node) {
+            if (node.parentElement !== document.body) return false;
+            for (let prior = node.previousSibling; prior; prior = prior.previousSibling) {
+              if (prior.nodeType === 3 && prior.data.trim()) return false;
+              if (
+                prior.nodeType === 1 &&
+                prior.getClientRects().length &&
+                !/^(absolute|fixed)$/.test(getComputedStyle(prior).position)
+              )
+                return false;
+            }
+            return true;
           }
           function resolveSlots() {
             if (stopped || !slotRequestId) return;
@@ -2182,6 +2227,11 @@
                 const panelHeight = `${slot.height}px`;
                 if (panel.style.minHeight !== panelHeight) panel.style.minHeight = panelHeight;
                 panel.style.display = 'block';
+                // The frame stylesheet pulls a spacer over the row gap above it. The first
+                // content of the page has no gap above it, and would start above the page (#8950).
+                if (startsColumn(panel))
+                  panel.style.setProperty('margin-block-start', '0px', 'important');
+                else panel.style.removeProperty('margin-block-start');
                 prepared.push({ slot, marker, panel, target });
                 continue;
               }
@@ -2912,7 +2962,7 @@
                     layer.append(mark);
                   }
               }
-              if (positions.length) {
+              if (positions.length && (!asSheet || innerScroll)) {
                 markers = frameNode('div');
                 markers.dataset.colabHighlight = '';
                 markers.dataset.colabMarkers = '';
@@ -3425,7 +3475,7 @@
               // A sent annotation's passage is marked now; the text selection and its control go.
               getSelection()?.removeAllRanges();
               resetGesture();
-              publishSelection(null, null);
+              dropSelection();
               return;
             }
             if (
@@ -3514,6 +3564,7 @@
               v.mode === 'frame'
             ) {
               innerScroll = true;
+              if (asSheet) schedule();
               // The frame scrolls itself now: its own viewport is what the reader sees.
               setVisibleBand(undefined);
               resolveSlots();
@@ -3825,7 +3876,7 @@
               ((event.ctrlKey || event.metaKey) && event.code === 'KeyA')
             ) {
               keyboardSelecting = true;
-              publishSelection(null, null);
+              dropSelection();
               return;
             }
             if (isColabShortcut(event, editing)) {
@@ -3837,11 +3888,16 @@
                 }
                 parent.postMessage({ type: 'colab.render.key', renderId, key: event.key }, '*');
               } else {
-                const type =
-                  !selecting && capture()
-                    ? 'colab.render.annotate'
-                    : 'colab.render.toggle-selection';
-                parent.postMessage({ type, renderId }, '*');
+                const tell = (quote) =>
+                  parent.postMessage(
+                    {
+                      type: quote ? 'colab.render.annotate' : 'colab.render.toggle-selection',
+                      renderId,
+                    },
+                    '*',
+                  );
+                if (selecting) tell(null);
+                else captureFor(tell);
               }
               return;
             }
@@ -3854,8 +3910,9 @@
               event.key === 'Enter'
             ) {
               event.preventDefault();
-              capture();
-              parent.postMessage({ type: 'colab.render.annotate', renderId }, '*');
+              captureFor(() =>
+                parent.postMessage({ type: 'colab.render.annotate', renderId }, '*'),
+              );
             }
           };
           document.addEventListener('keydown', annotate);
@@ -3865,14 +3922,46 @@
           if (!inlinePreview) {
             addEventListener('resize', clearTarget);
             addEventListener('scroll', clearTarget, { passive: true });
-            addEventListener('resize', capture);
-            addEventListener('scroll', capture, { passive: true });
+            addEventListener('resize', selectionMoved);
+            addEventListener('scroll', selectionMoved, { passive: true });
             addEventListener('scroll', scheduleLocks, { passive: true });
             addEventListener('resize', schedule);
             addEventListener('resize', scheduleOutline);
             addEventListener('scroll', scheduleOutline, { passive: true });
           }
           addEventListener('resize', scheduleHeight);
+          // On a phone a sheet's markers lie at its edge (#9003). Where the page's own words reach them,
+          // the page keeps the lane; comments have no say, so the first one moves nothing. A frame wider
+          // than this has room beside it.
+          const clearEdge = () => {
+            const root = document.documentElement;
+            if (!asSheet || stopped) return;
+            delete root.dataset.colabSheetLane;
+            const width = root.clientWidth;
+            if (width > 496 || innerScroll || !document.body) return;
+            const words = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            const range = document.createRange();
+            for (let left = 5000; left && words.nextNode(); left--) {
+              if (
+                !words.currentNode.data.trim() ||
+                words.currentNode.parentElement.closest(excluded)
+              )
+                continue;
+              range.selectNodeContents(words.currentNode);
+              for (const { right, width: size } of range.getClientRects())
+                if (size && right > width - 24 && right <= width + 1)
+                  return void (root.dataset.colabSheetLane = '');
+            }
+          };
+          if (asSheet) {
+            document.addEventListener('DOMContentLoaded', clearEdge);
+            addEventListener('load', clearEdge);
+            let last = innerWidth;
+            addEventListener('resize', () => {
+              if (last !== innerWidth) clearEdge();
+              last = innerWidth;
+            });
+          }
           // The line at the top of the visible band (#8816). A new frame width wraps the text above it
           // again, so the parent is told how far the line goes and scrolls the window by that.
           let place, placeTimer, kept;
@@ -3958,6 +4047,7 @@
               stopped = true;
               clearTimeout(timer);
               stopPass?.();
+              stopReading?.();
               clearTimeout(heightTimer);
               clearTimeout(schemeTimer);
               cancelAnimationFrame(selectionFrame);
@@ -3988,8 +4078,8 @@
               document.removeEventListener('keydown', annotate);
               removeEventListener('resize', clearTarget);
               removeEventListener('scroll', clearTarget);
-              removeEventListener('resize', capture);
-              removeEventListener('scroll', capture);
+              removeEventListener('resize', selectionMoved);
+              removeEventListener('scroll', selectionMoved);
               removeEventListener('scroll', scheduleLocks);
               CSS.highlights?.delete('colab-edit-locks');
               removeEventListener('resize', schedule);
@@ -4064,7 +4154,9 @@
                 (Object.hasOwn(value, 'ds') ? 1 : 0) +
                 (Object.hasOwn(value, 'taskCheckboxes') ? 1 : 0) +
                 (Object.hasOwn(value, 'inlinePreview') ? 1 : 0) +
-                (Object.hasOwn(value, 'mockupFit') ? 1 : 0) ||
+                (Object.hasOwn(value, 'mockupFit') ? 1 : 0) +
+                (Object.hasOwn(value, 'sheet') ? 1 : 0) ||
+            (Object.hasOwn(value, 'sheet') && value.sheet !== true) ||
             (Object.hasOwn(value, 'taskCheckboxes') && value.taskCheckboxes !== true) ||
             (Object.hasOwn(value, 'inlinePreview') && value.inlinePreview !== true) ||
             (Object.hasOwn(value, 'mockupFit') && value.mockupFit !== true) ||
@@ -4102,6 +4194,7 @@
               value.inlinePreview === true,
               value.mockupFit === true,
               !!value.ds,
+              value.sheet === true,
             );
           const acknowledgement =
             '<script>window.__colabRenderStart();delete window.__colabRenderStart;<\/script>';

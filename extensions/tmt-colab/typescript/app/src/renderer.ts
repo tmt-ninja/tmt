@@ -359,6 +359,11 @@ export async function mountRenderer(
     fitContent?: boolean;
     /** A desktop block preview uses the full iframe width, without a page annotation lane. */
     inlinePreview?: boolean;
+    /** The page is a sheet of its own (#9003): no comment lane in the frame, and no markers, which
+     * the parent draws beside the sheet from `onAnchorPlaces`. */
+    sheet?: boolean;
+    /** Where each comment's passage ends, in the frame; empty while the frame scrolls itself. */
+    onAnchorPlaces?(places: ReadonlyMap<string, SelectionRect>): void;
     /** A mockup's frame (#7828): Tailwind's whole default theme (palette, shadows, radii) under the
      * same paint roles, where a page keeps the restricted runtime theme. */
     mockupTheme?: boolean;
@@ -377,6 +382,8 @@ export async function mountRenderer(
      * note). It takes room from a frame that fills the viewport, but not from where a revealed
      * element lands: that content has scrolled away by then. Absent is none. */
     frameLead?(): number;
+    /** Space the host keeps under the frame: a frame no taller than the window leaves room for it. */
+    frameTail?(): number;
     /** Height of the trusted phone outline that stays above a revealed heading. */
     outlineInset?(): number;
     /** The trusted chrome a revealed anchor lands under (the bar, a phone's outline band): while a
@@ -637,7 +644,8 @@ export async function mountRenderer(
   /** A phone's outline band, sticky under the bar: a scroll target lands below it too. */
   const outlineInset = () =>
     Math.max(0, Math.min(window.innerHeight, options.outlineInset?.() ?? 0));
-  const viewportHeight = () => Math.max(1, window.innerHeight - inset() - lead());
+  const tail = () => Math.max(0, options.frameTail?.() ?? 0);
+  const viewportHeight = () => Math.max(1, window.innerHeight - inset() - lead() - tail());
   /** The least height the frame takes while it follows its page (window scrolling). */
   const floorHeight = () => (options.fitContent ? 1 : viewportHeight());
   let reportedHeight = 0,
@@ -1674,6 +1682,9 @@ export async function mountRenderer(
       }
       anchorReveal?.align();
     }
+    options.onAnchorPlaces?.(
+      new Map(innerScroll ? [] : [...positions].map(([id, { rect }]) => [id, rect])),
+    );
     options.onAnchors?.([...value.resolved] as string[], value.limited ? 'limited' : true);
   };
   // The selection belongs to the current highlight request: the frame accepts it only with that
@@ -2059,6 +2070,7 @@ export async function mountRenderer(
         ...(taskCheckboxes ? { taskCheckboxes: true } : {}),
         ...(options.layout ? { layout: options.layout } : {}),
         ...(options.inlinePreview ? { inlinePreview: true } : {}),
+        ...(options.sheet ? { sheet: true } : {}),
         ...(fitting ? { mockupFit: true } : {}),
         ...(bundle ? { runtime: bundle } : {}),
         ...(ds && (bundle || ds.script === '')
