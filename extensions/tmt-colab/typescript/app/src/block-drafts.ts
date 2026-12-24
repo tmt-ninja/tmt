@@ -528,9 +528,13 @@ export class BlockDraftSession {
       return ok;
     }
   }
-  matching(id: string, cell: TableCell | undefined, value: string) {
+  /** The newest draft kept for a place. */
+  kept(id: string, cell: TableCell | undefined): BlockDraft | undefined {
     const target = this.targets.get(JSON.stringify([id, cell?.table, cell?.column]));
-    const draft = target && this.latest.get(target);
+    return target === undefined ? undefined : this.latest.get(target);
+  }
+  matching(id: string, cell: TableCell | undefined, value: string) {
+    const draft = this.kept(id, cell);
     return draft && draft.value === value ? draft : undefined;
   }
   /** `draft`'s batch landed (or its text needs no recovery): the store drops it and anything older

@@ -2,7 +2,10 @@ import { textMerge } from '@tmt/colab-client';
 import {
   type BlockOp,
   type BlockRecord,
+  canHold,
   isColumnId,
+  PAGE_PARENT,
+  type Parent,
   ROW_TYPE,
   tableColumns,
 } from './block-model.js';
@@ -26,36 +29,53 @@ function marked({ marks: _was, ...entry }: BlockRecord, marks: BlockRecord['mark
  */
 export function applyOps(blocks: readonly BlockRecord[], ops: readonly BlockOp[]): BlockRecord[] {
   const map = new Map(blocks.map((entry) => [entry.id, entry]));
-  const posAfter = (parent: string, after: string | null, moving: string) => {
-    const siblings = new BlockTree(map.values()).children(parent).filter((b) => b.id !== moving);
+  const siblingsOf = (parent: Parent) => new BlockTree(map.values()).children(parent);
+  const placeAfter = (siblings: readonly BlockRecord[], parent: Parent, after: string | null) => {
     const at = after === null ? 0 : siblings.findIndex((b) => b.id === after) + 1;
     if (after !== null && at === 0) throw new Error(`${after} is not in ${parent}`);
-    return posBetween(siblings[at - 1]?.pos, siblings[at]?.pos);
+    return { at, pos: posBetween(siblings[at - 1]?.pos, siblings[at]?.pos) };
   };
+  // The children that inserts in a row go between: a large paste reads and sorts the page once.
+  let run: { parent: Parent; siblings: BlockRecord[] } | undefined;
   const held = (id: string) => {
     const current = map.get(id);
     if (!current) throw new Error(`${id} is not on the page`);
     return current;
   };
   for (const op of ops) {
+    if (op.op !== 'insert' && op.op !== 'text') run = undefined;
     switch (op.op) {
-      case 'insert':
+      case 'insert': {
         if (map.has(op.id)) throw new Error(`${op.id} is already on the page`);
-        map.set(op.id, {
+        if (run?.parent !== op.parent)
+          run = { parent: op.parent, siblings: [...siblingsOf(op.parent)] };
+        const { at, pos } = placeAfter(run.siblings, op.parent, op.after);
+        const entry: BlockRecord = {
           id: op.id,
           type: op.type,
           parent: op.parent,
-          pos: posAfter(op.parent, op.after, op.id),
+          pos,
           props: op.props ?? {},
           ...(op.text !== undefined && { text: op.text }),
           deleted: false,
-        });
+        };
+        map.set(op.id, entry);
+        const parent = map.get(op.parent)?.type;
+        // One that its parent cannot hold is drawn at the top level instead.
+        if (op.parent === PAGE_PARENT || (parent && canHold(parent, op.type)))
+          run.siblings.splice(at, 0, entry);
+        else run = undefined;
         break;
+      }
       case 'move':
         map.set(op.id, {
           ...held(op.id),
           parent: op.parent,
-          pos: posAfter(op.parent, op.after, op.id),
+          pos: placeAfter(
+            siblingsOf(op.parent).filter((b) => b.id !== op.id),
+            op.parent,
+            op.after,
+          ).pos,
         });
         break;
       case 'retype': {

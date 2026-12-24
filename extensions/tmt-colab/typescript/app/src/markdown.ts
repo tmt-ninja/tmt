@@ -40,6 +40,8 @@ interface MarkdownOptions {
   shell?: boolean;
   /** Structured paste keeps standalone rule text as it did before message dividers. */
   thematicBreaks?: boolean;
+  /** A paste is a whole document (#9122): the limits of a message are not its own. */
+  document?: boolean;
   /** A question's description (#7452): paragraphs and lists only, with the inline subset. Headings,
    * fences, quotes, rules and tables stay the literal text the author wrote. */
   description?: boolean;
@@ -48,7 +50,7 @@ interface Budget extends MarkdownOptions {
   nodes: number;
 }
 const spend = (budget: Budget) => {
-  if (++budget.nodes > MAX_NODES) throw new Overflow();
+  if (++budget.nodes > MAX_NODES && !budget.document) throw new Overflow();
 };
 
 /** What a link target is: a page of this space (opens in the app), an outside URL (shown inert until
@@ -102,7 +104,7 @@ const plain = (source: string): Block[] =>
 /** The tree of a body; a body that is too large or too deep for the subset stays plain text. */
 export function parseMarkdown(source: string, origin: string, options?: MarkdownOptions): Block[] {
   const normalized = source.replace(/\r\n?/g, '\n');
-  if (normalized.length > MAX_SOURCE) return plain(normalized);
+  if (normalized.length > MAX_SOURCE && !options?.document) return plain(normalized);
   try {
     return blocks(normalized.split('\n'), 0, { ...options, nodes: 0 }, origin);
   } catch (error) {
