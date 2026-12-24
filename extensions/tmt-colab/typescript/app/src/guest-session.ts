@@ -490,7 +490,7 @@ export class GuestSession {
     const shown: GuestPage = {
       id: told.page,
       title: typeof page.meta.title === 'string' ? page.meta.title : '',
-      blocks: page.blocks,
+      blocks: this.#texts.blocks,
       seq: this.#texts.order,
       threads: told.threads,
       asks: told.asks,

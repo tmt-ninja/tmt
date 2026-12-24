@@ -160,7 +160,7 @@ function RecoveryNotice({
 }: {
   draft: RecoveryDraft;
   missing: boolean;
-  props: Pick<StructuredPageProps, 'onRestore' | 'onForget' | 'recoveryHeld'>;
+  props: Pick<StructuredPageProps, 'onRestore' | 'onForget' | 'recoveryHeld' | 'readonly'>;
 }) {
   return (
     <div className="deleted-draft-notice">
@@ -169,27 +169,44 @@ function RecoveryNotice({
         variant="tinted"
         announcement="status"
         mark={<TriangleAlert size="1em" />}
-        stateLabel={missing ? strings.blockDelete.draft : strings.blockEdit.restored}
+        stateLabel={
+          props.readonly
+            ? strings.unsentDraft
+            : missing
+              ? strings.blockDelete.draft
+              : strings.blockEdit.restored
+        }
         body={draft.value || '“”'}
         actions={
-          <>
+          // The page takes no text now, and this is kept: it can only be copied.
+          props.readonly ? (
             <BrowserAction
               type="button"
-              variant="primary"
+              variant="secondary"
               presentation="compact"
-              label={missing ? strings.blockDelete.keep : strings.blockEdit.keepRestored}
-              disabled={props.recoveryHeld}
-              onActivate={() => props.onRestore?.(draft)}
+              label={strings.copyDraft}
+              onActivate={() => void navigator.clipboard.writeText(draft.value).catch(() => {})}
             />
-            <BrowserAction
-              type="button"
-              variant="text"
-              presentation="compact"
-              label={strings.blockDelete.discard}
-              disabled={props.recoveryHeld}
-              onActivate={() => props.onForget?.(draft)}
-            />
-          </>
+          ) : (
+            <>
+              <BrowserAction
+                type="button"
+                variant="primary"
+                presentation="compact"
+                label={missing ? strings.blockDelete.keep : strings.blockEdit.keepRestored}
+                disabled={props.recoveryHeld}
+                onActivate={() => props.onRestore?.(draft)}
+              />
+              <BrowserAction
+                type="button"
+                variant="text"
+                presentation="compact"
+                label={strings.blockDelete.discard}
+                disabled={props.recoveryHeld}
+                onActivate={() => props.onForget?.(draft)}
+              />
+            </>
+          )
         }
       />
     </div>

@@ -96,6 +96,7 @@ import {
   SaveNotApplied,
   SaveOutcomeUnknown,
   SaveRefused,
+  SHARED_ELSEWHERE,
   canSendAgain,
 } from './save.js';
 import { text as strings } from './strings.js';
@@ -877,6 +878,10 @@ export function useBlockEditing(
         if (late) setSlow((now) => now - 1);
       };
       sent.then(landed, landed);
+      sent.catch((error: unknown) => {
+        if (error instanceof SaveRefused && error.code === 'COLAB_SHARED')
+          window.dispatchEvent(new Event(SHARED_ELSEWHERE));
+      });
       const drop = () => setPending((now) => now.filter((batch) => batch.key !== key));
       // The live page resolves a batch when its commit is admitted, a little before the view that
       // shows it reaches `records`: dropping the batch then would take its block away and bring it

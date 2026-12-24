@@ -175,8 +175,16 @@ export class PageChannel implements OrderedTexts {
   #over?: { page: PageContent; signed: Projection['blocks']; view: Partial<PageView> };
   /** The blocks that left while this tab looked on. */
   #gone: Record<string, BlockEntry> = {};
-  /** What this page shows instead of the signed content. A block that left is not on the page,
-   * but undo and what was said about it still need to know it. */
+  #known?: { page: PageContent; blocks: Record<string, BlockEntry> };
+  /** The page's blocks and those that left: they are not on the page, but undo and what was said
+   * about them still need to know them. */
+  get blocks(): Record<string, BlockEntry> {
+    const page = this.#page!;
+    if (this.#known?.page !== page)
+      this.#known = { page, blocks: { ...this.#gone, ...page.blocks } };
+    return this.#known.blocks;
+  }
+  /** What this page shows instead of the signed content. */
   over(signed: Projection): Partial<PageView> | undefined {
     const page = this.#page;
     if (!page) return undefined;
@@ -186,7 +194,7 @@ export class PageChannel implements OrderedTexts {
         .filter(([id, block]) => !page.blocks[id] && block.deleted !== undefined);
       const view = projectionOf({
         ...page,
-        blocks: { ...Object.fromEntries(left), ...this.#gone, ...page.blocks },
+        blocks: { ...Object.fromEntries(left), ...this.blocks },
       });
       this.#over = {
         page,
