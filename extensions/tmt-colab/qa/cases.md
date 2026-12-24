@@ -170,6 +170,25 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** The heading keeps its final title. The draft keeps its text and recipient until
   Send. After reload there is one message and one reply.
 
+### QA-070 Read the selected words while writing a comment
+
+- **Kind:** visual
+- **Severity:** medium
+- **Steps:**
+  1. Open an HTML page with a sentence in light text (`#dfe6ee`) on a dark background
+     (`#12161c`) and another in white on a blue card (`#2563eb`). Check that both sentences
+     are readable before selecting them.
+  2. Drag across the first sentence with the mouse, release and choose the comment action.
+     Type in the comment field. Check the words on the page while the field has focus.
+  3. Repeat on the blue card. Try selecting with Shift and the arrow keys where supported.
+     Check that the intended words are selected before opening the comment.
+  4. Clear the selection, press C and click a passage to comment on it. Type in the field.
+     Repeat each method on both backgrounds in light and dark themes.
+- **Expected:** The words stay readable against their highlight while the comment has focus.
+  The displayed text has at least 4.5:1 contrast against the displayed background.
+- **Control:** Select inside the page itself. A scripted range without focus can skip the
+  frame's blur event and give a misleading contrast result (#9192).
+
 ### QA-059 Undo beside another person's typing
 
 - **Kind:** functional
