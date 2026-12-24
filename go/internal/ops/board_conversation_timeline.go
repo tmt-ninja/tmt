@@ -336,11 +336,17 @@ func nextKnown(times []*uint64) []*uint64 {
 	return known
 }
 
+// plainTerminal is a sender without an identity: tmt talk in a shell of its own.
+const plainTerminal = "a plain terminal"
+
 func senderName(sender timelineSender) string {
 	if sender.name != nil {
 		return *sender.name
 	}
-	return "unknown sender"
+	if sender.identity != nil {
+		return "unknown agent"
+	}
+	return plainTerminal
 }
 
 // attribution names who a final answered when the viewer did not ask; a
@@ -357,7 +363,7 @@ func attribution(entry timelineEntry, inputs []timelineEntry, viewer *string, in
 				continue
 			}
 			seen[key.identity] = true
-			name := "unknown sender"
+			name := "unknown agent"
 			if agent, ok := inventory.agents[key.identity]; inventory != nil && ok {
 				name = agent.name
 			} else if at := slices.IndexFunc(inputs, func(input timelineEntry) bool {
@@ -1315,7 +1321,7 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 			paint.notice(feedbackLabel(deliveryFeedback{state: feedbackWaiting, text: count + " more waiting for delivery"}, paint.glyphs))
 			paint.separate()
 		}
-		name := "unknown sender"
+		name := plainTerminal
 		if message.from != nil {
 			name = "unknown agent"
 			if agent, ok := paint.inventory.agents[*message.from]; ok {

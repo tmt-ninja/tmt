@@ -590,11 +590,11 @@ func TestPulseLiveRouteWindow(t *testing.T) {
 		lines, _ := encodeFrame(frame)
 		return strings.Join(lines, "\n")
 	}
-	if s := draw(); !strings.Contains(s, "1/1 routes") || strings.Contains(s, "OBS +1") {
+	if s := draw(); !strings.Contains(s, "1/1 route ") || strings.Contains(s, "OBS +1") {
 		t.Fatal(s)
 	}
 	a.key(plainKey(tui.CharKey('W')))
-	if s := draw(); !strings.Contains(s, "Reading exchange traffic") || strings.Contains(s, "1/1 routes") || strings.Contains(s, "OBS +1") {
+	if s := draw(); !strings.Contains(s, "Reading exchange traffic") || strings.Contains(s, "1/1 route ") || strings.Contains(s, "OBS +1") {
 		t.Fatal(s)
 	}
 }

@@ -136,8 +136,8 @@ func recoverySafe(text string) string {
 	return sanitize(clistyle.Escape(b.String()))
 }
 
-func recoveryCaptured(ms uint64) string {
-	return time.UnixMilli(int64(ms)).UTC().Format("2006-01-02 15:04:05 UTC")
+func (c *recoveryController) captured(ms uint64) string {
+	return time.UnixMilli(int64(ms)).In(c.zone).Format("2006-01-02 15:04:05 MST")
 }
 
 func recoveryMode(layoutOnly bool) string {
@@ -171,7 +171,7 @@ func (c *recoveryController) rows(now uint64) []recoveryRow {
 		for _, entry := range c.entries {
 			label := ""
 			if entry.name != nil {
-				label = entry.label() + " · " + recoveryCaptured(entry.capturedAtMs) + " · immutable saved"
+				label = entry.label() + " · " + c.captured(entry.capturedAtMs) + " · immutable saved"
 			} else {
 				clock := time.UnixMilli(int64(entry.capturedAtMs)).In(c.zone).Format("15:04")
 				label = c.captureLabel(entry) + " · " + clock + " · " + requestAge(now, entry.capturedAtMs) + " ago"
@@ -267,25 +267,25 @@ func (c *recoveryController) notes() []string {
 			notes = append(notes, "16 named snapshots retained; explicitly delete a named save before saving another.")
 		}
 		if c.preview != nil {
-			notes = append(notes, "Selected "+selectedLabel()+" · captured "+recoveryCaptured(c.preview.capturedAtMs), c.preview.countsFor(c.fresh))
+			notes = append(notes, "Selected "+selectedLabel()+" · captured "+c.captured(c.preview.capturedAtMs), c.preview.countsFor(c.fresh))
 		}
 	case recoverySave:
 		notes = append(notes, "Save latest capture — keeps the latest automatic snapshot under a name; it does not take a new capture.")
 		for _, entry := range c.entries {
 			if entry.name == nil {
-				notes = append(notes, "Capture time retained: "+recoveryCaptured(entry.capturedAtMs))
+				notes = append(notes, "Capture time retained: "+c.captured(entry.capturedAtMs))
 				break
 			}
 		}
 		notes = append(notes, "Name: 1–64 lowercase letters, digits, _ or -; latest is reserved.")
 	case recoveryDelete:
 		if entry := c.selectedEntry(); entry != nil {
-			notes = append(notes, "Delete named snapshot "+entry.label()+" (captured "+recoveryCaptured(entry.capturedAtMs)+")?")
+			notes = append(notes, "Delete named snapshot "+entry.label()+" (captured "+c.captured(entry.capturedAtMs)+")?")
 		}
 		notes = append(notes, "This removes the named save only. It does not remove Latest or any live resource.")
 	case recoveryPreviewScreen, recoveryConfirm:
 		if p := c.preview; p != nil {
-			notes = append(notes, "Snapshot: "+selectedLabel()+" · captured "+recoveryCaptured(p.capturedAtMs), "Digest: "+p.digest, "Mode: "+c.restoreMode(), p.countsFor(c.fresh))
+			notes = append(notes, "Snapshot: "+selectedLabel()+" · captured "+c.captured(p.capturedAtMs), "Digest: "+p.digest, "Mode: "+c.restoreMode(), p.countsFor(c.fresh))
 			if p.members != nil {
 				notes = append(notes, "Core starts members one at a time through tmt resume. Running members are left alone. Each start has 20 seconds, with 2 minutes total. Check the results for retry commands.")
 			} else {

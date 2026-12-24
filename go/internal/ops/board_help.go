@@ -41,6 +41,8 @@ func shortKeys(keys string) string {
 	for index, key := range parts {
 		if label, ok := ctrlLabel(key); ok {
 			parts[index] = label
+		} else if key == "backtab" {
+			parts[index] = "Shift+Tab"
 		}
 	}
 	return strings.Join(parts, ", ")
@@ -231,6 +233,21 @@ func (a *boardApp) helpModel() tui.KeyHelp {
 			{"Esc / q", "Leave Reminders or quit the board."},
 		})}}
 	}
+	if a.flow.open {
+		return tui.KeyHelp{Sections: []tui.KeyHelpSection{helpSection("flow", "Flow", [][2]string{
+			{"Space / [ ]", "Switch Lines and Globe."},
+			{"v", "Choose the view from a list."},
+			{"← / →", "Page the routes."},
+			{"↑ / ↓", "Turn the Globe."},
+			{"H", "Switch live and history order."},
+			{"W", "Change the time window."},
+			{"c", "Show or hide message previews on the Globe."},
+			{"h", "Open the held messages."},
+			{"Click", "Talk to an agent."},
+			{"1 / 2 / Esc", "Go to Agents, go to Activity, or leave Flow."},
+			{"q", "Quit the board."},
+		})}}
+	}
 	bindings := a.bindings()
 	keys := make([]string, 0, len(bindings))
 	for key := range bindings {
@@ -259,7 +276,7 @@ func (a *boardApp) helpModel() tui.KeyHelp {
 		}
 		entries = append(entries, helpEntry("binding-"+key, key, description))
 	}
-	sections := []tui.KeyHelpSection{{ID: "bindings", Title: "effective scoped bindings", Entries: entries}}
+	sections := []tui.KeyHelpSection{{ID: "bindings", Title: "keys that work here", Entries: entries}}
 	if a.tab == TabActivity || a.tab == TabAgents {
 		guide := tui.KeyHelpSection{ID: "local-shortcuts", Title: "On this page"}
 		add := func(key, desc string) {

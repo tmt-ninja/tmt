@@ -62,7 +62,7 @@ func (a *boardApp) heldMark(offline bool, d digestDelivery) (string, clistyle.Ro
 	case d.state == "late":
 		return "!", clistyle.RoleBlocked
 	case d.state == "unknown":
-		return "?", clistyle.RoleMuted
+		return clock, clistyle.RoleMuted
 	default:
 		return clock, clistyle.RoleWaiting
 	}
@@ -78,7 +78,7 @@ func (a *boardApp) paintHeldCell(buffer *tui.Buffer, stripe tui.Rect, slots []fi
 		return
 	}
 	m, fresh := a.heldStatus(row.Target)
-	label, role := "?", clistyle.RoleMuted
+	label, role := "—", clistyle.RoleMuted
 	clock := cardGlyph{ascii: a.asciiGlyphs}.pick("◷", "@")
 	if a.labels.digestSource == 1 {
 		label = "…"

@@ -259,7 +259,7 @@ func (a *boardApp) paintComposer(buffer *tui.Buffer, body tui.Rect) {
 		return
 	}
 	start := "click"
-	if key := a.composerStart(); key != "" {
+	if key := a.composerStart(); key != "" && !(key == "enter" && a.formOpen()) {
 		start = keyLabel(key)
 	}
 	checklist := a.conversationChecklistKey()

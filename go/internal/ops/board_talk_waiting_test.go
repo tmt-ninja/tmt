@@ -51,7 +51,7 @@ func TestTalkListsWaitingMessagesOfOthers(t *testing.T) {
 	items := []string{historyItem(3, waitingPeer, "batched", "from-peer"), historyItem(2, "", "sent", "from-a-shell"), historyItem(1, "", "delivered", "already-there")}
 	a := waitingTalk(t, items, false)
 	screen := screenOf(a, 160, 40)
-	for _, want := range []string{"from-peer", "from unknown sender", "from-a-shell", "waiting for delivery"} {
+	for _, want := range []string{"from-peer", "from a plain terminal", "from-a-shell", "waiting for delivery"} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("no %q", want)
 		}

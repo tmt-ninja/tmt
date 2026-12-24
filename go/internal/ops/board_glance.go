@@ -435,6 +435,41 @@ func (a *boardApp) glanceKey(key tui.KeyEvent) bool {
 	return true
 }
 
+// formOpen: the selected agent's form takes Enter, from the list too.
+func (a *boardApp) formOpen() bool {
+	_, menu := a.glanceMember()
+	return menu != nil
+}
+
+// formFooter is the bottom line's part of the keys while a form has the
+// keyboard: every key it takes for itself, and whether it takes them all.
+func (a *boardApp) formFooter() (takes func(event string) bool, own []keyHint) {
+	_, menu := a.glanceMember()
+	if menu == nil || a.input != nil || a.focused() != PaneReplies {
+		return nil, nil
+	}
+	g := &a.glance
+	switch {
+	case g.confirming:
+		return nil, []keyHint{{"y", "confirm"}, {"Esc", "back"}}
+	case g.asking:
+		return nil, []keyHint{{"⏎", "cancel it"}, {"Esc", "keep it"}}
+	case g.editing:
+		return nil, []keyHint{{"↑↓", "choose"}, {"⏎", "answer"}, {"Esc", "stop typing"}}
+	}
+	return func(event string) bool {
+		switch event {
+		case "up", "down", "left", "enter", "j", "k":
+			return true
+		case "esc":
+			return menu.cancels()
+		case "space":
+			return menu.options[min(g.choice, len(menu.options)-1)].check != ""
+		}
+		return len(event) == 1 && event[0] >= '1' && event[0] <= '9'
+	}, nil
+}
+
 // choose moves the choice. An option that takes text is ready for typing at
 // once, as in the agent's own terminal.
 func (g *glanceState) choose(menu *glanceMenu, at int) {
@@ -619,6 +654,9 @@ type formCard struct {
 	button               string
 	note                 string
 	cancels              bool
+	// unkeyed: another part of the board has the keyboard, so the buttons
+	// here take only the mouse.
+	unkeyed bool
 }
 
 func glanceKind(menu *glanceMenu) string {
@@ -685,6 +723,7 @@ func (a *boardApp) openForm(snapshot *OpsWorkspaceSnapshot, identity string) *fo
 				card.foot = nil
 			}
 		}
+		card.unkeyed = a.focused() != PaneReplies || a.input != nil
 		switch {
 		case g.sending == identity:
 			card.note, card.button, card.cancels = "Sending…", "", false
@@ -737,7 +776,7 @@ func (a *boardApp) openForm(snapshot *OpsWorkspaceSnapshot, identity string) *fo
 		card.note = message
 	}
 	if a.providerAnswerHint() != "" {
-		card.foot, card.button = []keyHint{{"f", "answer"}}, "Answer"
+		card.foot, card.button, card.unkeyed = []keyHint{{"f", "answer"}}, "Answer", true
 	} else {
 		card.foot = []keyHint{{"v", "screen"}, {"t", "answer in the terminal"}}
 	}
@@ -916,6 +955,7 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 		head = append([]formRow{{line: tui.StyledLine("… "+itoa(cut)+" more lines · v shows the screen", muted), option: -1}}, head[cut:]...)
 	}
 	room := max(1, limit-len(head)-len(foot)-1)
+	cut := ""
 	if len(rows) > room {
 		at := slices.IndexFunc(rows, func(row formRow) bool { return row.caret > 0 })
 		if at < 0 {
@@ -923,6 +963,21 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 		}
 		from := min(max(0, at-room/2), len(rows)-room)
 		rows = rows[from : from+room]
+		shown := map[int]bool{}
+		for _, row := range rows {
+			if row.option >= 0 {
+				shown[row.option] = true
+			}
+		}
+		total := 0
+		for _, option := range card.options {
+			if option.check != "title" {
+				total++
+			}
+		}
+		if len(shown) < total {
+			cut = "   " + itoa(len(shown)) + " of " + itoa(total) + " options shown"
+		}
 	}
 	all := append(append(head, rows...), foot...)
 	height := min(uint16(len(all)+3), area.Height)
@@ -942,6 +997,9 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 		b.SetString(outer.X, y, glyph.pick("┃", "|"), edge.Patch(wash))
 	}
 	title := []tui.Span{roleChip("◆", clistyle.RoleWaiting, look), tui.StyledSpan("  "+card.kind, ink)}
+	if cut != "" {
+		title = append(title, tui.StyledSpan(cut, muted))
+	}
 	if card.tabs != "" {
 		title = append(title, tui.StyledSpan("   "+singleLine(card.tabs), muted))
 	}
@@ -998,7 +1056,9 @@ func (a *boardApp) paintFormCard(b *tui.Buffer, area tui.Rect, card *formCard) t
 	}
 	if card.button != "" {
 		label := " ⏎ " + card.button + " "
-		if card.scopeState != "" && a.glance.confirming {
+		if card.unkeyed {
+			label = " " + card.button + " "
+		} else if card.scopeState != "" && a.glance.confirming {
 			label = " y Confirm "
 		}
 		style := tui.ScreenChip(look.Theme, tui.ChipKindSecondary, tui.ChipStateHot, look.Depth)

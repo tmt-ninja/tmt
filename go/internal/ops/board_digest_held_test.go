@@ -295,7 +295,7 @@ func TestHeldDeliveryEvidence(t *testing.T) {
 		{"", "", false, "@", "", clistyle.RoleWaiting},
 		{"ok", "not_deliverable", false, "@", "", clistyle.RoleWaiting},
 		{"late", "not_idle", false, "!", "! Late: failing for 3h 12m, limit 5m. Agent not idle.", clistyle.RoleBlocked},
-		{"unknown", "no_data", false, "?", "? Delivery unknown: missing data.", clistyle.RoleMuted},
+		{"unknown", "no_data", false, "@", "@ Delivery unknown: missing data.", clistyle.RoleMuted},
 		{"late", "error", true, "@", "@ Waiting: agent is offline.", clistyle.RoleMuted},
 	} {
 		t.Run(tc.state+tc.reason, func(t *testing.T) {
