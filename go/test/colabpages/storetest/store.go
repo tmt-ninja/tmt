@@ -182,6 +182,8 @@ func absent(t *testing.T, s pageowner.Store) {
 	}
 }
 
+// checkCreate forces a full disk during creation. SQLite uses one transaction
+// for the page and its rows. A process kill needs a separate recovery test.
 func checkCreate(t *testing.T, f Fixture) {
 	ctx := t.Context()
 	initial := parts(strings.Repeat("a", 128<<10))
