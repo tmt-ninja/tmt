@@ -1,5 +1,5 @@
 name: Colab browser verification
-run-name: Published Colab .768 QA-060 and Comments vs .767
+run-name: Published Colab .768 QA-060 store on, Core .949 Ops .471 Remote .472
 on: workflow_dispatch
 permissions: {}
 jobs:
@@ -7,13 +7,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ['1440 light','390 light','1440 dark','390 dark','before','after']
+        suite: ['1440 light','390 light','1440 dark','390 dark']
     runs-on: ubuntu-24.04
     timeout-minutes: 32
     permissions:
       contents: read
     env:
-      VERSION: ${{ matrix.suite == 'before' && '767' || '768' }}
+      VERSION: '768'
       SUITE: ${{ matrix.suite }}
       GOFLAGS: -trimpath
       TMT_ACCEPTANCE_KEEP: '1'
@@ -37,8 +37,9 @@ jobs:
           echo "PLAYWRIGHT_JSON_OUTPUT_FILE=$RUNNER_TEMP/colab-acceptance-private/results.json" >> "$GITHUB_ENV"
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/colab-chrome-browsers" >> "$GITHUB_ENV"
           get() { mkdir -p "dl/$2"; gh release download "$1" -R "$GITHUB_REPOSITORY" -p "$2-x86_64-unknown-linux-musl.tar.gz" -D "dl/$2"; tar -xzf "dl/$2/$2-x86_64-unknown-linux-musl.tar.gz" -C "dl/$2"; install -m 755 "$(find "dl/$2" -type f -name "$3" | head -1)" "public/$3"; }
-          get v5.0.0-alpha.951 tmt-cli tmt
+          get v5.0.0-alpha.949 tmt-cli tmt
           get tmt-colab-v0.1.0-alpha."$VERSION" tmt-colab tmt-colab
+          get tmt-ops-v0.1.0-alpha.471 tmt-ops tmt-ops
           get tmt-remote-v0.1.0-alpha.472 tmt-remote tmt-remote
           public/tmt --version; public/tmt-colab --version; sha256sum public/tmt* | tee "$RUNNER_TEMP/colab-acceptance-results/binaries.sha256"
       - name: Install frozen app tooling
@@ -60,6 +61,7 @@ jobs:
           set -euo pipefail
           test ! -e try-9114.spec.ts
           cat > try-9114.spec.ts <<'PROBE'
+          import {enable} from './enable.js';
           // A try by hand of #9114, not for the repository.
           import { randomUUID } from 'node:crypto';
           import fs from 'node:fs';
@@ -93,14 +95,14 @@ jobs:
             [390, 'light'],
           ] as const)
             test(`${width} ${scheme}`, async () => {
-              test.setTimeout(480_000);
+              test.setTimeout(900_000);
               const dir = path.join(OUT, `${width}-${scheme}`);
               fs.mkdirSync(dir, { recursive: true });
               const log = (name: string, data: unknown) =>
                 fs.appendFileSync(path.join(dir, 'log.txt'), `## ${name}\n${typeof data === 'string' ? data : JSON.stringify(data)}\n`);
               await withWorld(async (world) => {
                 const door = await startDoor(world, await freePort());
-                const owner = await pairBrowser(world, `try-${width}-${scheme}`);
+                await enable(world,door);const owner = await pairBrowser(world, `try-${width}-${scheme}`);
                 await owner.context.grantPermissions(['clipboard-read','clipboard-write']);
                 const cli = (...args: string[]) => JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
                 const page = await owner.context.newPage();
@@ -241,7 +243,51 @@ jobs:
                 };
 
                 const stopped=[];
+                const drawn=()=>page.locator('[data-block-id]').evaluateAll(nodes=>nodes.map(n=>[n.getAttribute('data-block-id'),[...n.querySelectorAll('[contenteditable=true]')].map(e=>e.textContent)]));
+                const reloadCheck=async(label:string,before:string[],view:unknown)=>{
+                  await settle();
+                  const first=stored();const beforeReload=await drawn();
+                  await page.reload();
+                  await page.locator('[data-block-id]').first().waitFor();await page.evaluate(()=>document.fonts.ready.then(()=>true));
+                  await settle();
+                  const final=stored(),afterReload=await drawn();
+                  const state=cli('settings').pageStore.state;
+                  log('RELOAD '+label,{state,undo:same(before,first),afterReload:same(before,final),beforeView:JSON.stringify(view)===JSON.stringify(beforeReload),afterView:JSON.stringify(view)===JSON.stringify(afterReload)});
+                  if(state!=='on'||JSON.stringify(before)!==JSON.stringify(final)||JSON.stringify(before)!==JSON.stringify(first)||JSON.stringify(view)!==JSON.stringify(afterReload)){
+                    log('check difference '+label,[view,beforeReload,afterReload]);await shot('check-'+label,true);stopped.push(label);
+                  }
+                };
                 const cases: Record<string, () => Promise<void>> = {
+                  priority:async()=>{
+                    for(const op of ['type','cut','Delete','Backspace','paste','quick','drag','insert','replace']){
+                      try{
+                        await make('text');const before=stored(),view=await drawn();
+                        if(op==='paste'||op==='replace'){await text('l1');await key('Shift+ArrowDown');log('copy for '+op,await now());await key(mod+'+c');}
+                        if(op==='drag')await drag('p2','todo');
+                        else if(op==='insert'||op==='paste'){await text('end');await key('End');}
+                        else{await text('p2');await key('Shift+ArrowDown',op==='replace'?2:3);}
+                        log('priority selection '+op,await now());
+                        if(op==='quick'){await key(mod+'+x');await key(mod+'+v');await key(mod+'+z');}
+                        else{
+                          if(op==='paste'||op==='replace')await key(mod+'+v');
+                          else if(op==='cut')await key(mod+'+x');
+                          else if(op==='Delete'||op==='Backspace')await key(op);
+                          else await page.keyboard.type('A new sentence.',{delay:20});
+                          await settle();const changed=same(before,stored());log('change '+op,changed);
+                          if(changed==='SAME')stopped.push('no change '+op);
+                        }
+                        await key(mod+'+z');await reloadCheck(op,before,view);
+                      }catch(error){log('priority stopped',[op,error.name,String(error.stack).match(/try-9114.spec.ts:\d+/)?.[0]]);stopped.push(op);}
+                    }
+                  },
+                  saved: async ()=>{
+                    await make('text');await text('p2');await key('End');await page.keyboard.type(' Kept on reload.',{delay:25});
+                    await settle();const saved=stored();
+                    if(!saved.some(x=>x.startsWith('p2:')&&x.includes('Kept on reload.')))stopped.push('missing typed sentence');
+                    await reloadCheck('saved',saved,await drawn());
+                    log('saved text after reload',await b('p2').innerText());
+                    if(!(await b('p2').innerText()).includes('Kept on reload.'))stopped.push('missing after reload');
+                  },
                   look: async () => {
                     await make('all');
                     await text('p1');
@@ -630,12 +676,12 @@ jobs:
                     await text('p2');await key('Shift+ArrowDown',3);await page.keyboard.type('Write this sentence.',{delay:20});await settle();log('sentence',same(before,stored()));await key(mod+'+z');await settle();log('undo sentence',same(before,stored()));
                   },
                   across: async () => {
-                    await make('all');const before=stored();await text('call');
+                    await make('all');const before=stored(),original=await drawn();await text('call');
                     for(let n=0;n<32;n++){await key('Shift+ArrowDown');if((await now()).chosen.split(' ').includes('he'))break;}
                     log('mixed selection',[await now(),await page.getByTestId('selection-ask').isVisible()]);await shot('mixed',true);
                     await key(mod+'+x');await settle();log('mixed cut',[await status(),same(before,stored())]);
                     await text('end');await key('Escape');await key(mod+'+v');await settle();log('mixed paste',stored());
-                    await key(mod+'+z',2);await settle();log('mixed restored',same(before,stored()));
+                    await key(mod+'+z',2);await settle();log('mixed restored',same(before,stored()));await reloadCheck('across',before,original);
                   },
                   beside:async()=>{
                     await make('all');
@@ -643,10 +689,10 @@ jobs:
                     const file=path.join(world.root,'beside.json');
                     fs.writeFileSync(file,JSON.stringify([{op:'insert',id:ids.beside,after:ids.shut,type:'paragraph',text:'Following the closed card.'}]));
                     cli('block','batch',pageId,'--file',file);await page.reload();await text('beside');
-                    const before=stored();await key('Escape');log('after shut',await now());
+                    const before=stored(),original=await drawn();await key('Escape');log('after shut',await now());
                     await key(mod+'+x');await settle();log('cut after shut',[same(before,stored()),await now()]);
                     await key(mod+'+v');await settle();log('paste after shut',stored());
-                    await key(mod+'+z',2);await settle();log('restore after shut',same(before,stored()));
+                    await key(mod+'+z',2);await settle();log('restore after shut',same(before,stored()));await reloadCheck('beside',before,original);
                   },
                   plainCopy:async()=>{
                     await make('text');const before=stored();
@@ -656,17 +702,17 @@ jobs:
                   },
                   twoPresses: async () => {
                     for(const cmd of ['Delete',mod+'+x']){
-                      await make('text');const before=stored();await text('p2');await key(mod+'+a');log('first select all',await now());await key(mod+'+a');log('second select all',await now());
+                      await make('text');const before=stored(),original=await drawn();await text('p2');await key(mod+'+a');log('first select all',await now());await key(mod+'+a');log('second select all',await now());
                       await key(cmd);await settle();log('all removed',[cmd,stored().length]);
                       if(cmd!=='Delete'){await key(mod+'+v');await settle();log('all pasted',stored());}
-                      await key(mod+'+z',cmd==='Delete'?1:2);await settle();log('all restored',same(before,stored()));
+                      await key(mod+'+z',cmd==='Delete'?1:2);await settle();log('all restored',same(before,stored()));await reloadCheck('twoPresses',before,original);
                     }
                   },
                   marked: async () => {
-                    await make('text');const before=stored();await text('p1');await key('Shift+ArrowDown',2);
+                    await make('text');const before=stored(),original=await drawn();await text('p1');await key('Shift+ArrowDown',2);
                     for(let n=0;n<24;n++){if((await now()).chosen.split(' ').includes('code'))break;await key('Shift+ArrowDown');}
                     log('marked before',[await now(),before]);await key(mod+'+x');await settle();log('marked cut',[await status(),stored()]);
-                    await key(mod+'+v');await settle();log('marked paste',stored());await key(mod+'+z',2);await settle();log('marked restored',same(before,stored()));
+                    await key(mod+'+v');await settle();log('marked paste',stored());await key(mod+'+z',2);await settle();log('marked restored',same(before,stored()));await reloadCheck('marked',before,original);
                   },
                 };
                 for (const [name, body] of Object.entries(cases)) {
@@ -685,160 +731,35 @@ jobs:
               });
             });
           PROBE
-          test ! -e cards.spec.ts
-          cat > cards.spec.ts <<'PROBE'
-          // A try by hand of #9114, not for the repository.
-          import { randomUUID } from 'node:crypto';
+          test ! -e enable.ts
+          cat > enable.ts <<'PROBE'
           import fs from 'node:fs';
           import path from 'node:path';
-          import { chromium, test, expect, type Page } from '@playwright/test';
-          import { pairBrowser, startDoor } from './harness/browser.js';
-          import { freePort, run } from './harness/ask.js';
-          import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
-
-          const OUT = process.env.TRY_OUT!;
-          const ONLY = process.env.TRY_ONLY?.split(',');
-          const PNG = process.env.TRY_PNG!;
-          if (process.platform === 'darwin' && !chromium.executablePath().includes('headless')) {
-            // The headless shell has a clipboard of its own; any other build would use the Mac's.
-            const shell = fs.readdirSync(path.join(process.env.HOME!, 'Library/Caches/ms-playwright'));
-            if (!shell.some((one) => one.startsWith('chromium_headless_shell')))
-              throw new Error('no headless shell: the clipboard would be the real one');
-          }
-          test.afterEach(disposeActiveWorlds);
-
-          async function seed(page:Page,start:number,end:number){
-           await page.evaluate(async({start,end})=>{
-                const find = (): any => {
-                  const seen = new Set<unknown>();
-                  const look = (value: any, depth: number): any => {
-                    if (!value || typeof value !== 'object' || seen.has(value) || depth > 4) return;
-                    if (value instanceof Node || value === window) return;
-                    seen.add(value);
-                    const own = value.discussion;
-                    if (own && typeof own.reply === 'function' && typeof own.create === 'function') return own;
-                    for (const key of Object.keys(value)) {
-                      if (key === '_owner' || key === 'return' || key === 'stateNode') continue;
-                      let next;
-                      try {
-                        next = value[key];
-                      } catch {
-                        continue;
-                      }
-                      const found = look(next, depth + 1);
-                      if (found) return found;
-                    }
-                  };
-                  for (const node of document.querySelectorAll('*')) {
-                    const key = Object.keys(node).find((name) => name.startsWith('__reactFiber$'));
-                    let fiber = key && (node as any)[key];
-                    while (fiber) {
-                      const found = look(fiber.memoizedProps, 0);
-                      if (found) return found;
-                      fiber = fiber.return;
-                    }
-                  }
-                };
-
-             const binding=find();
-             if(!binding)throw Error('no binding');
-             for(let i=start;i<end;i++)await binding.create('Comment '+(i+1)+' on the selected text.',null);
-           },{start,end});
-          }
-          import {commentsRegion,commentsClose} from '../test/comments-region.js';
-          import {pageAction} from '../test/page-actions.js';
-          test('Comments comparison',async()=>{
-           test.setTimeout(22*60_000);
-           await withWorld(async world=>{
-            const door=await startDoor(world,await freePort());
-            const owner=await pairBrowser(world,'cards');
-            world.linkExtensions();
-            const cli=(...args:string[])=>JSON.parse(run(world,world.binaries.colab,[...args,'--json']));
-            const made=cli('page','create','--title','Release plan','--no-open');
-            const file=path.join(world.root,'cards.json');
-            fs.writeFileSync(file,JSON.stringify([{op:'insert',type:'paragraph',text:'A sentence on the page for discussion.'}]));
-            cli('block','batch',made.pageId,'--file',file);
-            const address=new URL(made.path,door.address+'/').href;
-            const log=(...args:any[])=>fs.appendFileSync(path.join(OUT,'cards.ndjson'),JSON.stringify(args)+'\n');
-            const page=await owner.context.newPage();
-            await page.setViewportSize({width:1440,height:900});
-            await page.goto(address);
-            await expect(page.locator('[data-block-id]').first()).toBeVisible({timeout:60000});
-            for(const [start,end] of [[0,200],[200,201],[201,500]]){
-             await seed(page,start,end);
-             log('made',end);
-             if(end===500)break;
-             await (await pageAction(page,'Comments')).click();
-             const cards=commentsRegion(page).locator('.tmt-thread-card');
-             await expect(cards.first()).toBeVisible();
-             if(end===200||process.env.VERSION==='767')await expect.soft(cards).toHaveCount(end);
-             else await expect.soft(commentsRegion(page).locator('li[aria-setsize="201"]').first()).toBeAttached();
-             log('count',end,await cards.count());
-             await commentsClose(page,'empty').click();
-            }
-            await page.close();
-            for(const width of [1440,390])for(const colorScheme of ['light','dark'] as const){
-             const p=await owner.context.newPage();
-             const label=width+'-'+colorScheme;
-             let at='load';
-             try{
-              p.setDefaultTimeout(10000);
-              await p.setViewportSize({width,height:width===390?844:900});
-              await p.emulateMedia({colorScheme,reducedMotion:'reduce'});
-              await p.addInitScript(theme=>localStorage.setItem('tmt-ui-theme',theme),colorScheme);
-              await p.goto(address);
-              await expect(p.locator('[data-block-id]').first()).toBeVisible({timeout:60000});
-              const panel=commentsRegion(p);
-              if(!await panel.isVisible())await (await pageAction(p,'Comments')).click();
-              const list=panel.getByTestId('comments-list');
-              const cards=list.locator('.tmt-thread-card');
-              const region=panel.locator('.discussion-region[data-panel="comments"]');
-              await expect(cards.first()).toBeVisible({timeout:30000});
-              await p.evaluate(()=>document.fonts.ready.then(()=>true));
-              const shot=(s:string)=>p.screenshot({path:path.join(OUT,label+'-'+s+'.png')});
-              const snap=()=>region.evaluate(r=>{
-               const b=r.getBoundingClientRect();
-               const visible=[...r.querySelectorAll('.tmt-thread-card')].filter(c=>{const rect=c.getBoundingClientRect();return rect.top<b.bottom&&rect.bottom>b.top});
-               return [r.scrollTop,r.scrollHeight,r.clientHeight,visible.map(c=>[c.querySelector('.tmt-thread-card-message')?.textContent,Math.round(c.getBoundingClientRect().top-b.top)])];
-              });
-              const frame=()=>p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>done(true))));
-              at='opened';
-              const count=await cards.count(),elements=await panel.evaluate(r=>r.querySelectorAll('*').length);
-              log(label,at,count,elements,await snap());
-              await shot('opened');
-              if(process.env.VERSION==='768'){
-               expect.soft(elements).toBeLessThanOrEqual(1500);
-               await expect.soft(list.locator('li[aria-setsize="500"]').first()).toBeAttached();
-              }else expect.soft(count).toBe(500);
-              const box=(await region.boundingBox())!;
-              await p.mouse.move(box.x+box.width/2,box.y+box.height/2);
-              for(const distance of [2400,await region.evaluate(r=>r.scrollHeight-r.clientHeight)]){
-               at='wheel '+distance;
-               const steps=[];
-               for(let i=1;i<=120;i++){
-                await p.mouse.wheel(0,Math.round(distance*i/120)-Math.round(distance*(i-1)/120));
-                await frame();steps.push(await snap());
-                if(i===60)await shot('half-'+(distance===2400?'short':'long'));
-               }
-               await frame();await frame();log(label,at,steps,await snap());
-               await shot(distance===2400?'short':'end');
-               await p.mouse.wheel(0,-distance*2);
-               await expect.poll(()=>region.evaluate(r=>r.scrollTop)).toBe(0);
-              }
-              at='keyboard';
-              await cards.first().focus();
-              for(const k of ['End','ArrowUp','Home',...Array(60).fill('ArrowDown')]){
-               await p.keyboard.press(k);
-               if(k!=='ArrowDown'){await frame();await frame();log(label,k,await snap(),await p.evaluate(()=>document.activeElement?.textContent?.slice(0,90)));}
-              }
-              await frame();await frame();log(label,'60 Down',await snap(),await p.evaluate(()=>document.activeElement?.textContent?.slice(0,90)));
-              if(process.env.VERSION==='768')await expect.soft(list.locator('li[aria-posinset="61"] .tmt-thread-card')).toBeFocused();
-             }catch(e){log(label,'STOPPED',at,e.name,String(e.stack).match(/cards.spec.ts:\d+/)?.[0]);expect.soft(false,label+' '+at).toBe(true);}
-             finally{await p.close();}
-            }
+          import {expect} from '@playwright/test';
+          import {run} from './harness/ask.js';
+          import {restartColab} from './harness/browser.js';
+          export async function enable(world,door){
+           fs.symlinkSync(path.join(path.dirname(world.binaries.colab),'tmt-ops'),path.join(world.root,'wrap','tmt-ops'));
+           const cli=(...args:string[])=>JSON.parse(run(world,world.binaries.colab,[...args,'--json']));
+           const prior=cli('page','create','--title','Store verification','--no-open');
+           const file=path.join(world.root,'prior.json');
+           fs.writeFileSync(file,JSON.stringify([{op:'insert',type:'paragraph',text:'Before the change.'}]));
+           cli('block','batch',prior.pageId,'--file',file);
+           await restartColab(world,door,async()=>{
+            const dry=cli('settings','page-store','dry-run');
+            expect(dry.ready).toBe(true);expect(dry.contentHash).toMatch(/^[0-9a-f]{64}$/);
+            const on=cli('settings','page-store','on');
+            expect(on.pageStore.state).toBe('on');
+            expect(on.pageStore.move.check.contentHash).toBe(dry.contentHash);
            });
-          });
+           expect(cli('settings').pageStore.state).toBe('on');
+           expect(JSON.stringify(cli('block','ls',prior.pageId))).toContain('Before the change.');
+           fs.appendFileSync(path.join(process.env.TRY_OUT,'store.txt'),'on, matching migration hash, prior text present after restart\n');
+          }
           PROBE
+          sed -i '1i import {enable} from "./enable.js";
+          /const owner = await pairBrowser(world, .cut-paste.);/i await enable(world,door);
+          ' structured-page-editing.spec.ts
           sed -i '/const owner = await pairBrowser(world, .cut-paste.);/,$ { /const page = await owner.context.newPage();/a\
                   const [width,scheme]=process.env.SUITE!.split(" ");await page.setViewportSize({width:Number(width),height:844});await page.emulateMedia({colorScheme:scheme as "light"|"dark"});
           }' structured-page-editing.spec.ts
@@ -850,7 +771,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$SUITE" in
-            before|after) set -- cards.spec.ts ;;
+
             *) set -- try-9114.spec.ts structured-page-editing.spec.ts --grep "$SUITE|9057" --grep-invert 'on the page store' ;;
           esac
           env -u TMUX -u TMUX_PANE node scripts/colab-acceptance-run.mjs 1 pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --retries=0 --trace off --reporter=json "$@" > "$RUNNER_TEMP/colab-acceptance-private/run.log" 2>&1
@@ -859,6 +780,6 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: qa768-${{ strategy.job-index }}
+          name: store768-${{ strategy.job-index }}
           path: ${{ runner.temp }}/colab-acceptance-results
           retention-days: 7
